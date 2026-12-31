@@ -1,5 +1,6 @@
 import {
   isLocalLoopbackHost,
+  isMachineLocalUrlHost,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
@@ -179,6 +180,31 @@ export function isDirectUploadConnection(
     return kind === "loopback" || kind === "lan" || kind === "tailnet" || kind === "vpn";
   } catch {
     return false;
+  }
+}
+
+/**
+ * Whether the server runs on another machine than this client. An address every machine
+ * resolves to itself is this machine, except over SSH, where it is a local forward to the
+ * host. A relay always crosses machines, and a primary server is remote when the page was
+ * loaded from another machine.
+ */
+export function reachesAnotherMachine(
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+): boolean {
+  switch (connection?.target._tag) {
+    case undefined:
+      return false;
+    case "RelayConnectionTarget":
+    case "SshConnectionTarget":
+      return true;
+    case "PrimaryConnectionTarget":
+    case "BearerConnectionTarget":
+      try {
+        return !isMachineLocalUrlHost(new URL(connection.httpBaseUrl).hostname);
+      } catch {
+        return false;
+      }
   }
 }
 

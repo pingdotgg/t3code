@@ -7,10 +7,14 @@ import type {
   PreviewStreamSelectMenu,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 
-export interface PreviewStreamConfiguration {
+/** A thread's browser tab, or the host's own desktop. */
+export type PreviewStreamSource =
+  | { readonly threadId: string; readonly tabId: string; readonly desktop?: false }
+  | { readonly desktop: true };
+
+export type PreviewStreamConfiguration = PreviewStreamSource & {
+  /** Resolved for the source's own stream path. */
   readonly access: DeviceHubAccess;
-  readonly threadId: string;
-  readonly tabId: string;
   readonly interactive: boolean;
   readonly background: string;
   /** Translated in React Native: the WebView cannot load the catalogs. */
@@ -19,8 +23,10 @@ export interface PreviewStreamConfiguration {
     readonly pageInput: string;
     readonly pictureInPictureNotReady: string;
     readonly pictureInPictureUnavailable: string;
+    /** The desktop viewer's keyboard button. */
+    readonly keyboard?: string;
   };
-}
+};
 
 export type PreviewStreamMessage =
   | ({ readonly type: "control" } & PreviewStreamControl)
@@ -31,6 +37,10 @@ export type PreviewStreamMessage =
     }
   | { readonly type: "unauthorized" }
   | { readonly type: "gone" }
+  /** A desktop session is over until the user connects again. */
+  | { readonly type: "ended"; readonly reason: "superseded" | "dropped" }
+  /** A long press took hold on the desktop, for a haptic. */
+  | { readonly type: "hold" }
   | ({ readonly type: "hostSetup" } & PreviewStreamHostSetup)
   | { readonly type: "viewport"; readonly width: number; readonly height: number }
   /** The direction a drag scrolls the page, sent every few dozen pixels of it. */
@@ -62,7 +72,7 @@ export function previewStreamDocument(
   body { margin: 0; }
   body > div { position: fixed; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; }
   canvas, video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  canvas { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  canvas { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transform-origin: 0 0; }
   video { pointer-events: none; }
   /* The agent's pointer, positioned over the letterboxed frame by the viewer script. */
   .agent-cursor {
@@ -79,6 +89,16 @@ export function previewStreamDocument(
     .agent-cursor { transition: none; }
     .agent-cursor .ping { animation: none; opacity: 0; }
   }
+  /* The desktop viewer's keyboard button. */
+  .keyboard {
+    position: absolute; right: 12px; bottom: 12px; width: 44px; height: 44px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center; border: 0; padding: 0;
+    appearance: none; -webkit-appearance: none;
+    background: rgba(0,0,0,.55); color: #fff; touch-action: manipulation;
+    user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  .keyboard:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .keyboard[hidden] { display: none; }
   /* Pinned so focus never scrolls; 16px keeps iOS from zooming on focus. */
   textarea {
     position: fixed; left: 0; top: 0; width: 1px; height: 1px;

@@ -1,5 +1,9 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import {
+  remoteDesktopDescription,
+  remoteDesktopHostNote,
+} from "@t3tools/client-runtime/remote-desktop";
+import {
   hiddenSettingInUse,
   hiddenSettingsTitle,
   hiddenSettingsVisible,
@@ -8,9 +12,14 @@ import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { type ServerSettingsPatch, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { useEnvironmentsWithScope } from "../../state/session";
+import {
+  type ServerSettingsPatch,
+  DEFAULT_SERVER_SETTINGS,
+  requiredScopesForServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import { environmentSession, sessionHasScope, useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
@@ -23,7 +32,7 @@ import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
-import { useEnvironments } from "../../state/environments";
+import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -114,6 +123,14 @@ export function SettingsLabsRouteScreen() {
           icon="arrow.down.right.and.arrow.up.left"
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
+        />
+        <MachineBetaSection
+          title={gt`Remote desktop`}
+          icon="desktopcomputer"
+          capability="remoteDesktop"
+          setting="remoteDesktop"
+          description={m(remoteDesktopDescription)}
+          hostNote={(os) => remoteDesktopHostNote(os, m)}
         />
         {connected ? null : (
           <Text className="px-2 text-sm text-foreground-muted">
@@ -381,7 +398,8 @@ export function NewThreadSettingsSection() {
 type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled";
+  | "backgroundCompactionEnabled"
+  | "remoteDesktop";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 function MachineBetaSection({
@@ -390,59 +408,95 @@ function MachineBetaSection({
   capability,
   setting,
   description,
+  hostNote,
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability?: "deleteOldToolCalls" | "threadGroups";
+  readonly capability?: "deleteOldToolCalls" | "threadGroups" | "remoteDesktop";
   readonly setting: MachineBetaSetting;
   readonly description: string;
+  /** What one kind of host adds to the description, said once for each kind listed. */
+  readonly hostNote?: (os: ExecutionEnvironmentPlatformOs) => string | null;
 }) {
   const gt = useGT();
   const { environments } = useEnvironments();
-  const supported = environments.filter(
-    (environment) =>
-      environment.connection.phase === "connected" &&
-      environment.serverConfig != null &&
-      (capability === undefined ||
-        environment.serverConfig.environment.capabilities[capability] === true),
+  // A machine that stopped offering a beta it has on stays listed, so it can be turned off.
+  const supported = environments.flatMap((environment) =>
+    environment.connection.phase === "connected" &&
+    environment.serverConfig != null &&
+    (capability === undefined ||
+      environment.serverConfig.environment.capabilities[capability] === true ||
+      environment.serverConfig.settings[setting] === true)
+      ? [{ environment, os: environment.serverConfig.environment.platform.os }]
+      : [],
   );
-  const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
+  if (supported.length === 0) return null;
+  const hostNotes = new Set(
+    supported.map(({ os }) => hostNote?.(os) ?? null).filter((note) => note !== null),
+  );
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt`Beta: ${{ feature: title }}`}>
+        {supported.map(({ environment }) => (
+          <MachineBetaRow
+            key={environment.environmentId}
+            environment={environment}
+            icon={icon}
+            setting={setting}
+          />
+        ))}
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">
+        {[description, ...hostNotes].join(" ")}
+      </Text>
+    </View>
+  );
+}
+
+function MachineBetaRow({
+  environment,
+  icon,
+  setting,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
+  readonly setting: MachineBetaSetting;
+}) {
+  const gt = useGT();
+  const value = environment.serverConfig?.settings[setting] === true;
+  // The scopes the host asks of this change, which differ by setting and by direction.
+  const permitted = useAtomValue(
+    environmentSession.sessionStateAtom(environment.environmentId),
+    (session) =>
+      requiredScopesForServerSettingsPatch({ [setting]: !value }).every((scope) =>
+        sessionHasScope(session, scope),
+      ),
+  );
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `${setting} beta update`,
     reportFailure: true,
   });
-  if (supported.length === 0) return null;
+  const policy = environment.serverConfig?.managedPolicy;
+  const managed = isManagedSettingPath(policy, setting);
   return (
-    <View className="gap-3">
-      <SettingsSection title={gt`Beta: ${{ feature: title }}`}>
-        {supported.map((environment) => {
-          const policy = environment.serverConfig?.managedPolicy;
-          const managed = isManagedSettingPath(policy, setting);
-          return (
-            <SettingsSwitchRow
-              key={environment.environmentId}
-              icon={icon}
-              label={environment.label}
-              {...(managed
-                ? {
-                    subtitle: gt`Managed by ${{ organization: policy?.organization }}.`,
-                  }
-                : {})}
-              value={environment.serverConfig?.settings[setting] === true}
-              disabled={managed || !writable.has(environment.environmentId)}
-              onValueChange={(value) =>
-                void updateSettings({
-                  environmentId: environment.environmentId,
-                  input: {
-                    patch: { [setting]: value },
-                  },
-                })
-              }
-            />
-          );
-        })}
-      </SettingsSection>
-      <Text className="px-2 text-sm text-foreground-muted">{description}</Text>
-    </View>
+    <SettingsSwitchRow
+      icon={icon}
+      label={environment.label}
+      {...(managed
+        ? {
+            subtitle: gt`Managed by ${{ organization: policy?.organization }}.`,
+          }
+        : {})}
+      value={value}
+      disabled={managed || !permitted}
+      onValueChange={(next) =>
+        void updateSettings({
+          environmentId: environment.environmentId,
+          input: {
+            patch: { [setting]: next },
+          },
+        })
+      }
+    />
   );
 }

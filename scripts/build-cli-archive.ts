@@ -451,7 +451,8 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
         entry.endsWith(".node") ||
         entry.endsWith(".dylib") ||
         entry.endsWith("spawn-helper") ||
-        entry.endsWith("t3-resource-monitor"),
+        entry.endsWith("t3-resource-monitor") ||
+        entry.endsWith("t3-desktop-remote"),
     )
     .map((entry) => path.join(input.contentDir, entry));
 
@@ -567,8 +568,10 @@ const stripStaleAuthenticodeEntry = Effect.fn("stripStaleAuthenticodeEntry")(fun
   );
 });
 
-const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
+/** Signs `t3.exe` and the helpers it runs, so Windows sees one publisher for all of them. */
+const signWindowsExecutables = Effect.fn("signWindowsExecutables")(function* (
   executablePath: string,
+  helperPaths: ReadonlyArray<string>,
 ) {
   const signing = yield* WindowsSigningConfig;
   const endpoint = Option.getOrUndefined(signing.endpoint);
@@ -579,9 +582,12 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
     return;
   }
   yield* stripStaleAuthenticodeEntry(executablePath);
+  const files = [executablePath, ...helperPaths];
   if ((yield* HostProcess.Platform) !== "win32") {
-    yield* signWithJsign([executablePath]);
-    yield* Effect.log("[cli-archive] Signed t3.exe (Azure Trusted Signing via jsign).");
+    yield* signWithJsign(files);
+    yield* Effect.log(
+      `[cli-archive] Signed ${String(files.length)} executables (Azure Trusted Signing via jsign).`,
+    );
     return;
   }
   const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -594,13 +600,15 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
     "-FileDigest 'SHA256'",
     "-TimestampRfc3161 'http://timestamp.acs.microsoft.com'",
     "-TimestampDigest 'SHA256'",
-    `-Files ${quote(executablePath)}`,
+    `-Files ${quote(files.join(","))}`,
   ].join(" ");
   yield* runCommand(
     ChildProcess.make("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script]),
-    "Invoke-TrustedSigning t3.exe",
+    "Invoke-TrustedSigning",
   );
-  yield* Effect.log("[cli-archive] Signed t3.exe (Azure Trusted Signing).");
+  yield* Effect.log(
+    `[cli-archive] Signed ${String(files.length)} executables (Azure Trusted Signing).`,
+  );
 });
 
 // The server's ETags compare only size and mtime, so only web files with a content hash in their name
@@ -714,6 +722,18 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     resourceMonitorDir,
     "Build the resource monitor or pass --resource-monitor-dir.",
   );
+  // The whole directory is copied, so a directory staged before a helper existed would
+  // quietly ship an archive without it. These are the two places the server looks.
+  const helperKey = `${input.platform === "mac" ? "darwin" : input.platform === "win" ? "win32" : "linux"}-${input.arch}`;
+  for (const helper of ["t3-resource-monitor", "t3-desktop-remote"]) {
+    const helperName = input.platform === "win" ? `${helper}.exe` : helper;
+    if (!(yield* fs.exists(path.join(resourceMonitorDir, helperName)))) {
+      yield* requireInput(
+        path.join(resourceMonitorDir, helperKey, helperName),
+        `Build native/${helper.slice("t3-".length)} for ${helperKey} and stage it there.`,
+      );
+    }
+  }
 
   const stem =
     input.platform === "linux"
@@ -754,7 +774,13 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
       notarySubmissionFile: input.notarySubmissionFile,
     });
   } else if (input.platform === "win") {
-    yield* signWindowsExecutable(executablePath);
+    const helpers = (yield* fs.readDirectory(path.join(contentDir, "resource-monitor"), {
+      recursive: true,
+    })).filter((entry) => entry.endsWith(".exe"));
+    yield* signWindowsExecutables(
+      executablePath,
+      helpers.map((entry) => path.join(contentDir, "resource-monitor", entry)),
+    );
   }
   if (input.platform !== "win") {
     yield* fs.chmod(executablePath, 0o755);

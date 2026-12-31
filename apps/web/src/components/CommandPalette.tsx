@@ -164,6 +164,7 @@ import {
   useThreadHasSubagents,
   waitForProject,
 } from "../state/entities";
+import { useRemoteDesktopAvailability } from "../state/remoteDesktop";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import {
@@ -913,6 +914,8 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadPreviewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
   );
+  const desktopAvailable =
+    useRemoteDesktopAvailability(previewPanelThreadRef?.environmentId ?? null) === "available";
   const supportsThreadFind =
     environments.find((environment) => environment.environmentId === activeThread?.environmentId)
       ?.serverConfig?.threadFind === true;
@@ -1804,6 +1807,21 @@ function OpenCommandPaletteDialog(props: {
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "subagents");
+      },
+    });
+  }
+
+  // A draft has a panel too, so the desktop opens before the first message.
+  if (previewPanelThreadRef !== null && desktopAvailable) {
+    const threadRef = previewPanelThreadRef;
+    actionItems.push({
+      kind: "action",
+      value: "action:open-remote-desktop",
+      searchTerms: ["desktop", "remote desktop", "screen", "screen sharing", "vnc", "rdp", "panel"],
+      title: gt`Show desktop`,
+      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "desktop");
       },
     });
   }

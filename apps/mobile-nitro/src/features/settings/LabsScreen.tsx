@@ -6,11 +6,17 @@ import {
   hiddenSettingsTitle,
   hiddenSettingsVisible,
 } from "@t3tools/client-runtime/hidden-settings";
+import {
+  remoteDesktopDescription,
+  remoteDesktopHostNote,
+} from "@t3tools/client-runtime/remote-desktop";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import {
+  requiredScopesForServerSettingsPatch,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -22,7 +28,7 @@ import {
   savePreferences,
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { environmentSession, serverEnvironment, sessionHasScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -38,7 +44,8 @@ interface LabsEnvironment {
 type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled";
+  | "backgroundCompactionEnabled"
+  | "remoteDesktop";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
   runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
@@ -73,6 +80,18 @@ export function LabsScreen() {
   );
   const oldToolCalls = environments.filter(
     (entry) => entry.config.environment.capabilities.deleteOldToolCalls === true,
+  );
+  // A machine that stopped sharing its desktop while this is on stays listed, to turn it off.
+  const remoteDesktop = environments.filter(
+    (entry) =>
+      entry.config.environment.capabilities.remoteDesktop === true ||
+      entry.config.settings.remoteDesktop,
+  );
+  // One note for each kind of host listed.
+  const remoteDesktopHostNotes = new Set(
+    remoteDesktop
+      .map((entry) => remoteDesktopHostNote(entry.config.environment.platform.os, m))
+      .filter((note) => note !== null),
   );
   return (
     <SettingsPage>
@@ -121,6 +140,17 @@ export function LabsScreen() {
               environment={entry}
               setting="backgroundCompactionEnabled"
             />
+          ))}
+        </GroupedSection>
+      )}
+      {remoteDesktop.length === 0 ? null : (
+        <GroupedSection
+          key="remote-desktop"
+          title={m(msg`Beta: ${{ feature: m(msg("Remote desktop")) }}`)}
+          footer={[m(remoteDesktopDescription), ...remoteDesktopHostNotes].join(" ")}
+        >
+          {remoteDesktop.map((entry) => (
+            <MachineBetaRow key={entry.environmentId} environment={entry} setting="remoteDesktop" />
           ))}
         </GroupedSection>
       )}
@@ -210,7 +240,15 @@ function MachineBetaRow(props: {
 }) {
   const { environment, setting } = props;
   const m = useMessages();
-  const writable = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
+  const value = environment.config.settings[setting] === true;
+  // The scopes the host asks of this change, which differ by setting and by direction.
+  const permitted = useAtomValue(
+    environmentSession.sessionStateAtom(environment.environmentId),
+    (session) =>
+      requiredScopesForServerSettingsPatch({ [setting]: !value }).every((scope) =>
+        sessionHasScope(session, scope),
+      ),
+  );
   const policy = environment.config.managedPolicy;
   const managed = isManagedSettingPath(policy, setting);
   return (
@@ -221,9 +259,9 @@ function MachineBetaRow(props: {
             description: m(msg`Managed by ${{ organization: policy?.organization }}.`),
           }
         : {})}
-      value={environment.config.settings[setting] === true}
-      disabled={managed || !writable}
-      onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
+      value={value}
+      disabled={managed || !permitted}
+      onChange={(next) => updateSettings(environment.environmentId, { [setting]: next })}
     />
   );
 }

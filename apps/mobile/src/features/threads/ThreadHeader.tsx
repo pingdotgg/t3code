@@ -2,6 +2,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { View } from "react-native";
+import { remoteDesktopViewLabel } from "@t3tools/client-runtime/remote-desktop";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -41,6 +42,8 @@ import {
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
 import { useThreadServersMenu } from "./useThreadServersMenu";
+import { useRemoteDesktopAvailability } from "../desktop/useRemoteDesktopAvailability";
+import { useNavigation } from "@react-navigation/native";
 
 export function ThreadHeader(props: {
   readonly thread?: EnvironmentThreadShell;
@@ -141,6 +144,8 @@ export function ThreadHeader(props: {
     }
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const navigation = useNavigation();
+  const canOpenDesktop = useRemoteDesktopAvailability(environmentId) === "available";
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
@@ -152,6 +157,15 @@ export function ThreadHeader(props: {
       disabled: !props.gitControls.canOpenFiles,
       separateBackground: false,
       onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
+    });
+  }
+  if (canOpenDesktop) {
+    actions.push({
+      accessibilityLabel: m(remoteDesktopViewLabel),
+      icon: "desktopcomputer",
+      subtitle: serverConfig?.environment.label,
+      separateBackground: false,
+      onPress: () => navigation.navigate("RemoteDesktop", { environmentId }),
     });
   }
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {

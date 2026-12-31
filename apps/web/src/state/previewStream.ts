@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
+import {
+  DESKTOP_STREAM_BASE_PATH,
+  PREVIEW_STREAM_BASE_PATH,
+} from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
   type DeviceHubAccess,
   resolveDeviceHubAccess,
@@ -17,46 +20,54 @@ import { environmentSession } from "./session";
 
 const ACCESS_RETRY_INTERVAL_MS = 10_000;
 
-const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
-  connectionAtomRuntime
-    .atom((get) => {
-      const prepared = Option.getOrNull(
-        get(environmentSession.preparedConnectionValueAtom(environmentId)),
-      );
-      if (prepared === null) return Effect.never;
-      return resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH });
-    })
-    .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-stream-access:${environmentId}`)),
-);
+const streamAccessAtoms = (hubBasePath: string) => {
+  const accessAtom = Atom.family((environmentId: EnvironmentId) =>
+    connectionAtomRuntime
+      .atom((get) => {
+        const prepared = Option.getOrNull(
+          get(environmentSession.preparedConnectionValueAtom(environmentId)),
+        );
+        if (prepared === null) return Effect.never;
+        return resolveDeviceHubAccess({ prepared, hubBasePath });
+      })
+      .pipe(
+        Atom.setIdleTTL(60_000),
+        Atom.withLabel(`stream-access:${hubBasePath}:${environmentId}`),
+      ),
+  );
+  // Only a surface the user is looking at retries a failed lookup; one-shot readers such as
+  // picture-in-picture see the failure at once.
+  const retryingAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const access = accessAtom(environmentId);
+      const result = get(access);
+      if (AsyncResult.isFailure(result)) {
+        const timer = setTimeout(() => get.refresh(access), ACCESS_RETRY_INTERVAL_MS);
+        get.addFinalizer(() => clearTimeout(timer));
+      }
+      return result;
+    }),
+  );
+  return { accessAtom, retryingAtom };
+};
 
-// Only a surface the user is looking at retries a failed lookup; one-shot readers such as
-// picture-in-picture see the failure at once.
-const retryingPreviewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => {
-    const access = previewStreamAccessAtom(environmentId);
-    const result = get(access);
-    if (AsyncResult.isFailure(result)) {
-      const timer = setTimeout(() => get.refresh(access), ACCESS_RETRY_INTERVAL_MS);
-      get.addFinalizer(() => clearTimeout(timer));
-    }
-    return result;
-  }),
-);
+const browserAccess = streamAccessAtoms(PREVIEW_STREAM_BASE_PATH);
+const desktopAccess = streamAccessAtoms(DESKTOP_STREAM_BASE_PATH);
+const previewStreamAccessAtom = browserAccess.accessAtom;
 
 export function usePreviewStreamAccess(
   environmentId: EnvironmentId,
-  options?: { readonly retry: boolean },
+  options?: { readonly retry: boolean; readonly desktop?: boolean },
 ): DeviceHubAccess | null {
+  const atoms = options?.desktop ? desktopAccess : browserAccess;
   const result = useAtomValue(
-    options?.retry
-      ? retryingPreviewStreamAccessAtom(environmentId)
-      : previewStreamAccessAtom(environmentId),
+    options?.retry ? atoms.retryingAtom(environmentId) : atoms.accessAtom(environmentId),
   );
   return AsyncResult.isSuccess(result) ? result.value : null;
 }
 
-export function refreshPreviewStreamAccess(environmentId: EnvironmentId): void {
-  appAtomRegistry.refresh(previewStreamAccessAtom(environmentId));
+export function refreshPreviewStreamAccess(environmentId: EnvironmentId, desktop = false): void {
+  appAtomRegistry.refresh((desktop ? desktopAccess : browserAccess).accessAtom(environmentId));
 }
 
 export function readPreviewStreamAccess(

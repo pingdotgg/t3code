@@ -164,6 +164,28 @@ export function resourceMonitorExecutableName(platform: typeof BuildPlatform.Typ
   return platform === "win" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
 }
 
+export function desktopRemoteExecutableName(platform: typeof BuildPlatform.Type): string {
+  return platform === "win" ? "t3-desktop-remote.exe" : "t3-desktop-remote";
+}
+
+// The server looks for the remote desktop helper beside the resource monitor, so both crates
+// are built, cached and staged as one unit.
+const RESOURCE_MONITOR_DIRECTORY_HELPERS = [
+  {
+    crate: "resource-monitor",
+    label: "resource monitor",
+    executableName: resourceMonitorExecutableName,
+    env: {},
+  },
+  {
+    crate: "desktop-remote",
+    label: "remote desktop helper",
+    executableName: desktopRemoteExecutableName,
+    // ScreenCaptureKit needs macOS 12.3, so the helper says so instead of failing in dyld.
+    env: { MACOSX_DEPLOYMENT_TARGET: "12.3" },
+  },
+] as const;
+
 const PLATFORM_CONFIG: Record<typeof BuildPlatform.Type, PlatformConfig> = {
   mac: {
     cliFlag: "--mac",
@@ -492,7 +514,7 @@ export class ResourceMonitorBuildOutputMissingError extends Schema.TaggedError<R
   },
 ) {
   override get message(): string {
-    return `Resource monitor build for ${this.rustTarget} did not produce ${this.binaryPath}.`;
+    return `Native helper build for ${this.rustTarget} did not produce ${this.binaryPath}.`;
   }
 }
 
@@ -806,7 +828,7 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
       return `Windows server sidecar is missing ${String(this.missingFiles?.length ?? 0)} unpacked native files.`;
     }
     if (this.reason === "resource-monitor-missing") {
-      return "Windows packaged payload is missing the resource monitor executable.";
+      return `Windows packaged payload is missing ${(this.missingFiles ?? []).join(", ")}.`;
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1163,6 +1185,7 @@ export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
 ] as const;
 export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
   `resource-monitor/${resourceMonitorExecutableName("linux")}`,
+  `resource-monitor/${desktopRemoteExecutableName("linux")}`,
   "kde-capture/t3-kde-snap-shot",
   "hyprland-capture/t3-hyprland-snap-shot",
   "browser-secret/t3-browser-secret",
@@ -2558,77 +2581,75 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const manifestPath = path.join(input.repoRoot, "native/resource-monitor/Cargo.toml");
-  const executableName = resourceMonitorExecutableName(input.platform);
   const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
   const reuseResourceMonitor = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
     Config.withDefault(false),
   );
-  const builtBinaries: string[] = [];
+  const destinationDirectory = path.join(input.stageResourcesDir, "resource-monitor");
+  yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
+  yield* fs.makeDirectory(destinationDirectory, { recursive: true });
 
-  for (const rustTarget of rustTargets) {
-    if (!reuseResourceMonitor) {
-      const spawnCommand = yield* resolveSpawnCommand("cargo", [
-        "build",
-        "--locked",
-        "--release",
-        "--manifest-path",
-        manifestPath,
-        "--target",
-        rustTarget,
-      ]);
+  for (const helper of RESOURCE_MONITOR_DIRECTORY_HELPERS) {
+    const crateDir = path.join(input.repoRoot, "native", helper.crate);
+    const executableName = helper.executableName(input.platform);
+    const builtBinaries: string[] = [];
+
+    for (const rustTarget of rustTargets) {
+      if (!reuseResourceMonitor) {
+        const spawnCommand = yield* resolveSpawnCommand("cargo", [
+          "build",
+          "--locked",
+          "--release",
+          "--manifest-path",
+          path.join(crateDir, "Cargo.toml"),
+          "--target",
+          rustTarget,
+        ]);
+        yield* runCommand(
+          ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+            cwd: input.repoRoot,
+            shell: spawnCommand.shell,
+            env: helper.env,
+            extendEnv: true,
+          }),
+          {
+            label: `cargo build ${helper.label} (${rustTarget})`,
+            verbose: input.verbose,
+          },
+        );
+      }
+
+      const binaryPath = path.join(crateDir, "target", rustTarget, "release", executableName);
+      if (!(yield* fs.exists(binaryPath))) {
+        return yield* new ResourceMonitorBuildOutputMissingError({
+          binaryPath,
+          rustTarget,
+          platform: input.platform,
+          arch: input.arch,
+        });
+      }
+      if (reuseResourceMonitor) {
+        yield* Effect.log(`[desktop-artifact] Reusing cached ${helper.label} (${rustTarget}).`);
+      }
+      builtBinaries.push(binaryPath);
+    }
+
+    const destinationPath = path.join(destinationDirectory, executableName);
+    if (builtBinaries.length === 1) {
+      yield* fs.copyFile(builtBinaries[0]!, destinationPath);
+    } else {
       yield* runCommand(
-        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-          cwd: input.repoRoot,
-          shell: spawnCommand.shell,
-        }),
+        ChildProcess.make("lipo", ["-create", ...builtBinaries, "-output", destinationPath]),
         {
-          label: `cargo build resource monitor (${rustTarget})`,
+          label: `lipo ${helper.label} universal binary`,
           verbose: input.verbose,
         },
       );
     }
 
-    const binaryPath = path.join(
-      input.repoRoot,
-      "native/resource-monitor/target",
-      rustTarget,
-      "release",
-      executableName,
-    );
-    if (!(yield* fs.exists(binaryPath))) {
-      return yield* new ResourceMonitorBuildOutputMissingError({
-        binaryPath,
-        rustTarget,
-        platform: input.platform,
-        arch: input.arch,
-      });
+    if (input.platform !== "win") {
+      yield* fs.chmod(destinationPath, 0o755);
     }
-    if (reuseResourceMonitor) {
-      yield* Effect.log(`[desktop-artifact] Reusing cached resource monitor (${rustTarget}).`);
-    }
-    builtBinaries.push(binaryPath);
-  }
-
-  const destinationDirectory = path.join(input.stageResourcesDir, "resource-monitor");
-  const destinationPath = path.join(destinationDirectory, executableName);
-  yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
-  yield* fs.makeDirectory(destinationDirectory, { recursive: true });
-
-  if (builtBinaries.length === 1) {
-    yield* fs.copyFile(builtBinaries[0]!, destinationPath);
-  } else {
-    yield* runCommand(
-      ChildProcess.make("lipo", ["-create", ...builtBinaries, "-output", destinationPath]),
-      {
-        label: "lipo resource monitor universal binary",
-        verbose: input.verbose,
-      },
-    );
-  }
-
-  if (input.platform !== "win") {
-    yield* fs.chmod(destinationPath, 0o755);
   }
 });
 
@@ -3128,7 +3149,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSCalendarsWriteOnlyAccessUsageDescription:
           "Commands you run in T3 Code may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "T3 Code captures the active window when you use the window capture shortcut.",
+          "T3 Code captures the active window when you use the window capture shortcut, and streams this Mac's screen when you open Desktop from another device.",
         NSCameraUsageDescription:
           "T3 Code lets commands run by terminals and coding agents use the camera.",
         NSMicrophoneUsageDescription:
@@ -3841,16 +3862,18 @@ export const validateWindowsPackagedPayload = Effect.fn(
     });
   }
 
-  const resourceMonitorPath = path.join(
-    resourcesDir,
-    "resource-monitor",
-    resourceMonitorExecutableName("win"),
-  );
-  if (!(yield* isFile(resourceMonitorPath))) {
+  const missingHelpers: string[] = [];
+  for (const helper of RESOURCE_MONITOR_DIRECTORY_HELPERS) {
+    const name = helper.executableName("win");
+    if (!(yield* isFile(path.join(resourcesDir, "resource-monitor", name)))) {
+      missingHelpers.push(`resource-monitor/${name}`);
+    }
+  }
+  if (missingHelpers.length > 0) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "resource-monitor-missing",
       packagedAppDir,
-      missingFiles: ["resource-monitor/t3-resource-monitor.exe"],
+      missingFiles: missingHelpers,
     });
   }
 

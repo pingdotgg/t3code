@@ -48,6 +48,9 @@ const DiffPanel = lazyPanel(() => import("../DiffPanel"));
 const DevicePanel = lazyPanel(async () => ({
   default: (await import("../device/DevicePanel")).DevicePanel,
 }));
+const RemoteDesktopPanel = lazyPanel(async () => ({
+  default: (await import("../remoteDesktop/RemoteDesktopPanel")).RemoteDesktopPanel,
+}));
 const FilePreviewPanel = lazyPanel(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 
@@ -451,6 +454,17 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
               props.onCloseSurface(surface);
               useRightPanelStore.getState().show(threadRef);
             }}
+          />
+        </Suspense>
+      );
+    case "desktop":
+      return (
+        <Suspense fallback={null}>
+          {/* Keyed by thread: a session and its keyboard focus never follow to another thread. */}
+          <RemoteDesktopPanel
+            key={scopedThreadKey(threadRef)}
+            environmentId={props.environmentId}
+            visible={visible}
           />
         </Suspense>
       );

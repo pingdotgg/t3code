@@ -25,6 +25,21 @@ import { assetResponseHeaders } from "../http.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { makePreviewFrameWindow } from "./PreviewFrameWindow.ts";
+import {
+  DEFAULT_FRAME_HEIGHT,
+  DEFAULT_FRAME_WIDTH,
+  FRAME_CAP_SUPPORTED,
+  LATENCY_PROBE,
+  MAX_FRAME_HEIGHT,
+  MAX_FRAME_WIDTH,
+  asFrameCap,
+  intParam,
+  isAck,
+  isPause,
+  isResume,
+  makeBoundedWriter,
+  parseMessage,
+} from "./previewStreamWire.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import { requestUrl } from "../requestUrl.ts";
 
@@ -32,53 +47,8 @@ const PREVIEW_STREAM_ROUTE_PREFIX = "/api/preview-stream";
 const TAB_GONE_CODE = 4404;
 
 const DEFAULT_QUALITY = 70;
-const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
-const LATENCY_PROBE = new Uint8Array(0);
-const textDecoder = new TextDecoder();
-
-const MAX_FRAME_WIDTH = 7680;
-const MAX_FRAME_HEIGHT = 4320;
-const FRAME_CAP_SUPPORTED = JSON.stringify({ type: "frameCapSupported" });
-
-const intValue = (raw: unknown, fallback: number, max: number) => {
-  const value = Number(raw);
-  return Number.isFinite(value) && value > 0 ? Math.min(Math.round(value), max) : fallback;
-};
-
-const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) =>
-  intValue(params.get(name), fallback, max);
 
 type Frame = Extract<ServerBrowser.ServerBrowserViewerOutput, { readonly _tag: "frame" }>;
-
-const isAck = (message: unknown) =>
-  typeof message === "object" && message !== null && "type" in message && message.type === "ack";
-
-const isPause = (message: unknown) =>
-  typeof message === "object" && message !== null && "type" in message && message.type === "pause";
-
-const isResume = (message: unknown) =>
-  typeof message === "object" && message !== null && "type" in message && message.type === "resume";
-
-const asFrameCap = (message: unknown) =>
-  typeof message === "object" &&
-  message !== null &&
-  "type" in message &&
-  message.type === "frameCap" &&
-  "maxWidth" in message &&
-  "maxHeight" in message
-    ? {
-        maxWidth: intValue(message.maxWidth, 0, MAX_FRAME_WIDTH),
-        maxHeight: intValue(message.maxHeight, 0, MAX_FRAME_HEIGHT),
-      }
-    : null;
-
-const parseMessage = (chunk: Uint8Array | string): unknown => {
-  try {
-    return JSON.parse(typeof chunk === "string" ? chunk : textDecoder.decode(chunk));
-  } catch {
-    return null;
-  }
-};
 
 // Request middleware owns tracing, including long-lived WebSocket sessions.
 const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBrowser["Service"]) {
@@ -117,8 +87,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           threadId,
           tabId,
           canOperate,
-          maxWidth: intParam(params, "maxWidth", 1280, MAX_FRAME_WIDTH),
-          maxHeight: intParam(params, "maxHeight", 800, MAX_FRAME_HEIGHT),
+          maxWidth: intParam(params, "maxWidth", DEFAULT_FRAME_WIDTH, MAX_FRAME_WIDTH),
+          maxHeight: intParam(params, "maxHeight", DEFAULT_FRAME_HEIGHT, MAX_FRAME_HEIGHT),
           quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
           ...(paused ? { paused: true } : {}),
         })
@@ -179,22 +149,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       let pending: Frame | null = null;
       // Each unacked frame, with Chromium's ack unless it has been released.
       const held: Array<{ readonly frame: Frame; readonly ack: Effect.Effect<void> | null }> = [];
-      const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
-        Effect.andThen(Effect.interrupt),
-      );
-      const writeAll = (messages: Parameters<typeof writer.writeAll>[0]) =>
-        Effect.suspend(() => {
-          let bytes = 0;
-          for (const data of messages) {
-            bytes += (typeof data === "string" ? Buffer.byteLength(data) : data.byteLength) + 14;
-          }
-          if (transport.writableLength + bytes > MAX_SOCKET_BUFFER_BYTES) {
-            return disconnectSlowViewer;
-          }
-          return writer.writeAll(messages);
-        });
+      const writeAll = makeBoundedWriter(transport, writer);
       const write = (data: Uint8Array | string) => writeAll([data]);
-      // Clients older servers never told this keep reconnecting to change the cap.
       yield* write(FRAME_CAP_SUPPORTED);
       // Frames are frequent and share the session span.
       const sendFrame = Effect.fnUntraced(function* (frame: Frame, now: number) {

@@ -1,3 +1,4 @@
+import { remoteDesktopViewLabel } from "@t3tools/client-runtime/remote-desktop";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -74,6 +75,7 @@ import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { useRemoteDesktopAvailability } from "../desktop/remoteDesktopAvailability.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
 import {
   environmentProjects,
@@ -136,6 +138,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   review: "doc.plaintext",
   copyThreadReference: "link",
   shareWithGuest: "person.badge.plus",
+  desktop: "desktopcomputer",
   moveWorkspace: "folder",
   toggleSidebar: "sidebar.left",
   toggleInspector: "sidebar.right",
@@ -391,6 +394,8 @@ function OpenCommandPaletteContent() {
     (config) => canShareWithGuest(guestSharePermitted, config ?? undefined),
   );
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const canOpenDesktop =
+    useRemoteDesktopAvailability(activeThreadRef?.environmentId ?? null) === "available";
 
   const contentMatchByKey = useMemo(
     () =>
@@ -592,6 +597,18 @@ function OpenCommandPaletteContent() {
           run: () => runCommand(command),
         })),
       );
+      if (canOpenDesktop) {
+        actions.push({
+          key: "desktop",
+          kind: "action",
+          title: m(remoteDesktopViewLabel),
+          searchTerms: ["remote desktop", "screen", "display", "control", "vnc", "rdp"],
+          run: () =>
+            openTabDetail("Chats", "RemoteDesktop", {
+              environmentId: activeThreadRef.environmentId,
+            }),
+        });
+      }
       if (shareWithGuestAllowed) {
         actions.push({
           key: "shareWithGuest",
@@ -682,6 +699,7 @@ function OpenCommandPaletteContent() {
     boringSidebarEnabled,
     canMoveWorkspace,
     shareWithGuestAllowed,
+    canOpenDesktop,
     canTriage,
     labelByEnvironmentId,
     m,

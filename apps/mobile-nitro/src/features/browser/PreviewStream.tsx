@@ -27,18 +27,26 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, prompt, promptSecrets, shareUrl, showAlert } from "../../ui/uikit.ts";
+import {
+  chooseOption,
+  impactHaptic,
+  prompt,
+  promptSecrets,
+  shareUrl,
+  showAlert,
+} from "../../ui/uikit.ts";
 import { type RunScript, WebView } from "../../ui/WebView.tsx";
 import previewStreamScript from "./previewStream.generated.ts";
 import {
   previewStreamDocument,
   previewStreamMessage,
   type PreviewStreamConfiguration,
+  type PreviewStreamSource,
 } from "./previewStreamDocument.ts";
 import { previewPromptText } from "./previewPromptText.ts";
 
-// apps/mobile's PreviewStreamWebView: the server browser tab's frames, drawn by
-// preview-stream.browser.ts in a WebView, with its control, dialogs and menus in native UI.
+// apps/mobile's PreviewStreamWebView: the server browser tab's frames, or the host's own desktop,
+// drawn by preview-stream.browser.ts in a WebView, with its control, dialogs and menus in native UI.
 
 export interface PreviewStreamRef {
   readonly command: (input: PreviewStreamInput) => void;
@@ -61,18 +69,19 @@ type StreamBridge = {
   readonly onPictureInPicture?: (state: PreviewPictureInPictureState, detail?: string) => void;
   /** True while frames show, so commands reach the page. */
   readonly onStreamingChange?: (streaming: boolean) => void;
+  /** The stream is over for good; `message` says why. The desktop then waits for Connect. */
+  readonly onFailed?: (message: string) => void;
   readonly compact?: boolean;
   readonly pdfUri?: string | null;
 };
 
-type StreamProps = StreamBridge & {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: string;
-  readonly tabId: string;
-  readonly interactive: boolean;
-  readonly background: string;
-  readonly paused?: boolean;
-};
+type StreamProps = StreamBridge &
+  PreviewStreamSource & {
+    readonly environmentId: EnvironmentId;
+    readonly interactive: boolean;
+    readonly background: string;
+    readonly paused?: boolean;
+  };
 
 const MAX_REFUSALS = 3;
 
@@ -102,7 +111,10 @@ async function offerDownload(download: PreviewStreamDownload) {
 }
 
 export function PreviewStream(props: StreamProps) {
-  const { access, error, refresh, retryAfter } = usePreviewStreamAccess(props.environmentId);
+  const { access, error, refresh, retryAfter } = usePreviewStreamAccess(
+    props.environmentId,
+    props.desktop === true,
+  );
   const theme = useTheme();
   const m = useMessages();
   if (access && !props.paused) {
@@ -130,7 +142,10 @@ export function PreviewStream(props: StreamProps) {
       {props.compact || !error ? <ActivityIndicator /> : null}
       {props.compact ? null : (
         <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
-          {error || m(msg("Connecting to browser..."))}
+          {error ||
+            (props.desktop
+              ? m(msg("Connecting to desktop..."))
+              : m(msg("Connecting to browser...")))}
         </Text>
       )}
       {!props.compact && error ? (
@@ -158,16 +173,16 @@ function AuthorizedPreviewStream(
   const processRetried = useRef(false);
   const unauthorized = useRef(0);
   const configuration = JSON.stringify({
+    ...(props.desktop ? { desktop: true } : { threadId: props.threadId, tabId: props.tabId }),
     access: props.access,
-    threadId: props.threadId,
-    tabId: props.tabId,
     interactive: props.interactive,
     background: props.background,
     labels: {
-      page: m(msg("Browser page")),
-      pageInput: m(msg("Browser page input")),
+      page: props.desktop ? m(msg("Remote desktop")) : m(msg("Browser page")),
+      pageInput: props.desktop ? m(msg("Remote desktop input")) : m(msg("Browser page input")),
       pictureInPictureNotReady: m(msg("The page has not shown yet. Try again in a moment.")),
       pictureInPictureUnavailable: m(msg("Picture in picture is unavailable.")),
+      keyboard: m(msg({ context: "button that shows or hides the on-screen keyboard" })`Keyboard`),
     },
   } satisfies PreviewStreamConfiguration);
   return (
@@ -203,6 +218,7 @@ function AuthorizedPreviewStream(
 function PreviewStreamDocumentView(
   props: StreamBridge & {
     readonly configuration: string;
+    readonly desktop?: boolean;
     readonly background: string;
     readonly onUnauthorizedMessage: () => boolean;
     readonly onRetry: () => void;
@@ -211,6 +227,7 @@ function PreviewStreamDocumentView(
   },
 ) {
   const { compact, background, pdfUri, onRetry, onRecoverProcess, configuration, ref } = props;
+  const desktop = props.desktop === true;
   const theme = useTheme();
   const m = useMessages();
   const run = useRef<RunScript | null>(null);
@@ -257,7 +274,11 @@ function PreviewStreamDocumentView(
     handlers.current.onControl?.(null);
     setError(message);
     setStatus("error");
+    handlers.current.onFailed?.(message);
   };
+  // The desktop's own page says how to try again, so its viewer failures share one message.
+  const viewerFailure = (browser: string) =>
+    desktop ? resolveNow(msg("The desktop viewer stopped. Reconnect to try again.")) : browser;
   const failRef = useRef(fail);
   useLayoutEffect(() => {
     failRef.current = fail;
@@ -267,7 +288,11 @@ function PreviewStreamDocumentView(
     active.current = true;
     bootstrapTimer.current = setTimeout(
       () =>
-        failRef.current(resolveNow(msg("Browser viewer could not start. Reconnect to try again."))),
+        failRef.current(
+          desktop
+            ? resolveNow(msg("The desktop viewer stopped. Reconnect to try again."))
+            : resolveNow(msg("Browser viewer could not start. Reconnect to try again.")),
+        ),
       15_000,
     );
     return () => {
@@ -278,12 +303,13 @@ function PreviewStreamDocumentView(
       handlers.current.onStreamingChange?.(false);
       handlers.current.onControl?.(null);
     };
-  }, []);
+    // A view shows one source for its whole life, so this still runs once.
+  }, [desktop]);
   const [source] = useState(() => ({
     html: previewStreamDocument(
       configuration,
       previewStreamScript,
-      m(msg("Browser viewer stopped unexpectedly.")),
+      viewerFailure(m(msg("Browser viewer stopped unexpectedly."))),
     ),
   }));
   useImperativeHandle(ref, () => ({
@@ -293,7 +319,9 @@ function PreviewStreamDocumentView(
   }));
   const processTerminated = () => {
     if (!active.current || failed.current) return;
-    if (!onRecoverProcess()) fail(m(msg("Browser viewer stopped. Reconnect to try again.")));
+    // A recreated viewer would connect again, and could take the desktop back from another device.
+    if (desktop || !onRecoverProcess())
+      fail(viewerFailure(m(msg("Browser viewer stopped. Reconnect to try again."))));
   };
   // A page dialog the user controls opens as a native alert; answering it updates control.
   const shownDialog = useRef<string | null>(null);
@@ -376,8 +404,22 @@ function PreviewStreamDocumentView(
       }
       case "unauthorized":
         if (!current.onUnauthorizedMessage()) {
-          fail(m(msg("This session can't open the browser stream. Reconnect to try again.")));
+          fail(
+            desktop
+              ? m(msg("This session can't open the desktop stream."))
+              : m(msg("This session can't open the browser stream. Reconnect to try again.")),
+          );
         }
+        return;
+      case "ended":
+        fail(
+          message.reason === "superseded"
+            ? m(msg("Another device connected to this desktop, so this one disconnected."))
+            : m(msg("The connection to this desktop was lost.")),
+        );
+        return;
+      case "hold":
+        impactHaptic();
         return;
       case "gone":
         setGone(true);
@@ -425,7 +467,10 @@ function PreviewStreamDocumentView(
       case "status":
         if (message.status !== "connecting") clearBootstrapTimer();
         if (message.status === "error") {
-          fail(message.detail ?? m(msg("Browser stream failed.")));
+          fail(
+            message.detail ??
+              (desktop ? m(msg("Desktop stream failed.")) : m(msg("Browser stream failed."))),
+          );
           return;
         }
         setStatus(message.status);
@@ -485,7 +530,9 @@ function PreviewStreamDocumentView(
             };
           }}
           onMessage={onMessage}
-          onLoadError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
+          onLoadError={() =>
+            fail(viewerFailure(m(msg("Browser viewer could not load. Reconnect to try again."))))
+          }
           onTerminate={processTerminated}
         />
         {pdfUri ? (
@@ -513,7 +560,11 @@ function PreviewStreamDocumentView(
           {status === "connecting" ? <ActivityIndicator /> : null}
           {compact ? null : (
             <Text fontSize={14} color={theme.muted} textAlign="center" numberOfLines={0}>
-              {status === "error" ? (error ?? "") : m(msg("Connecting to browser..."))}
+              {status === "error"
+                ? (error ?? "")
+                : desktop
+                  ? m(msg("Connecting to desktop..."))
+                  : m(msg("Connecting to browser..."))}
             </Text>
           )}
           {status === "error" && hostSetup && !compact ? (

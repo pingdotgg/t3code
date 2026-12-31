@@ -593,6 +593,42 @@ describe("settings mutation authorization", () => {
       }),
   );
 
+  it.effect("sharing the desktop takes a terminal's grant as well as the one for access", () =>
+    Effect.gen(function* () {
+      let handled = 0;
+      const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+        RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              group.toLayerHandler(WS_METHODS.serverUpdateSettings, () =>
+                Effect.sync(() => {
+                  handled++;
+                  return DEFAULT_SERVER_SETTINGS;
+                }),
+              ),
+              RpcAuthorization.layer(scopes),
+            ),
+          ),
+        );
+      const settingsOnly = yield* clientWith([AuthSettingsWriteScope, AuthTerminalOperateScope]);
+      expect(
+        yield* settingsOnly[WS_METHODS.serverUpdateSettings]({
+          patch: { remoteDesktop: true },
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+      // Switching it on hands the desktop to every terminal session, so it takes one.
+      const accessOnly = yield* clientWith([AuthAccessWriteScope]);
+      expect(
+        yield* accessOnly[WS_METHODS.serverUpdateSettings]({
+          patch: { remoteDesktop: true },
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
+      expect(handled).toBe(0);
+      yield* accessOnly[WS_METHODS.serverUpdateSettings]({ patch: { remoteDesktop: false } });
+      expect(handled).toBe(1);
+    }),
+  );
+
   it.effect("saving project scripts needs task operation as well as the settings grant", () =>
     Effect.gen(function* () {
       const projectId = ProjectId.make("project-1");

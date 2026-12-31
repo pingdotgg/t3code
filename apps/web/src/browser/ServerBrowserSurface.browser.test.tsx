@@ -1,6 +1,7 @@
 import "~/index.css";
 
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { RemoteDesktopAvailability } from "@t3tools/client-runtime/remote-desktop";
 import type {
   PreviewStreamControl,
   PreviewStreamEvents,
@@ -35,6 +36,8 @@ vi.mock(import("~/state/previewStream"), async (original) => ({
   usePreviewStreamAccess: () => mocks.access as never,
 }));
 
+import { RemoteDesktopView } from "~/components/remoteDesktop/RemoteDesktopPanel";
+
 import { ServerBrowserSurface } from "./ServerBrowserSurface";
 
 function setup() {
@@ -51,7 +54,7 @@ function setup() {
   }));
 }
 
-async function renderSurface(controller: PreviewStreamControl["controller"]) {
+async function renderSurface(controller: PreviewStreamControl["controller"], desktop = false) {
   const container = document.createElement("div");
   container.style.cssText = "width: 400px; height: 300px; display: flex;";
   await using stack = new AsyncDisposableStack();
@@ -59,8 +62,7 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
     await render(
       <ServerBrowserSurface
         environmentId={EnvironmentId.make("environment-copy")}
-        threadId="thread-copy"
-        tabId="tab-copy"
+        {...(desktop ? { desktop } : { threadId: "thread-copy", tabId: "tab-copy" })}
         visible
         followSize={false}
         className="flex-1"
@@ -119,6 +121,152 @@ describe("ServerBrowserSurface clipboard commands", () => {
         { type: "key", action: "up", key: "c", code: "KeyC", keyCode: 67, modifiers: 2 },
       ]);
     }
+  });
+});
+
+describe("ServerBrowserSurface as a desktop", () => {
+  it("keeps forwarded shortcuts for the desktop and lets go of its input on blur", async () => {
+    // Capture phase, as the app's own Mod+S listener is; the surface stops the key after it.
+    const pressSave = async () => {
+      const seen: KeyboardEvent[] = [];
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === "s") seen.push(event);
+      };
+      window.addEventListener("keydown", onKeyDown, true);
+      using _listener = {
+        [Symbol.dispose]: () => window.removeEventListener("keydown", onKeyDown, true),
+      };
+      await userEvent.keyboard("{Control>}s{/Control}");
+      expect(keys().map((key) => `${key.action} ${key.key}`)).toContain("down s");
+      return seen.map((event) => event.defaultPrevented);
+    };
+
+    setup();
+    const tab = await renderSurface("you");
+    {
+      await using _screen = tab.screen;
+      tab.input.focus();
+      // A page's shortcut is also this app's, and a page is pasted into from this device.
+      expect(await pressSave()).toEqual([false]);
+      expect(tab.input.closest("[data-keybinding-capture]")).toBeNull();
+      await userEvent.keyboard("{Control>}v{/Control}");
+      expect(keys().some((key) => key.key === "v")).toBe(false);
+    }
+
+    setup();
+    const { screen, input, canvas } = await renderSurface("you", true);
+    await using _screen = screen;
+    expect(mocks.createClient.mock.calls.at(-1)![0]).toMatchObject({ desktop: true });
+    expect(mocks.createClient.mock.calls.at(-1)![0]).not.toHaveProperty("tabId");
+    input.focus();
+    // Control comes before the first picture, and nothing is typed at a screen not shown yet.
+    const typesBlind = async () => {
+      mocks.sent.length = 0;
+      await userEvent.keyboard("a");
+      return mocks.sent.length > 0;
+    };
+    expect(await typesBlind()).toBe(false);
+    await expect.element(screen.getByRole("status")).toHaveTextContent("Connecting...");
+    const context = canvas.getContext("2d")!;
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    await act(() => mocks.painted?.());
+    await expect.element(screen.getByRole("status")).toHaveTextContent("You have control");
+    expect(await typesBlind()).toBe(true);
+
+    // The host's helper dies: its last picture goes, and a retry waits for a new one.
+    const died = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() => died.onUnavailable?.("The desktop helper stopped."));
+    expect(context.getImageData(0, 0, 1, 1).data[3]).toBe(0);
+    await screen.getByRole("button", { name: "Try again" }).click();
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(2));
+    const retried = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() =>
+      retried.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog: null }),
+    );
+    input.focus();
+    await expect.element(screen.getByRole("status")).toHaveTextContent("Connecting...");
+    expect(await typesBlind()).toBe(false);
+    await act(() => mocks.painted?.());
+    mocks.sent.length = 0;
+    expect(await pressSave()).toEqual([true]);
+    expect(input.closest("[data-keybinding-capture]")).toBe(input);
+
+    // The desktop pastes its own clipboard: it gets the key, and this device's text stays here.
+    mocks.sent.length = 0;
+    await userEvent.keyboard("{Control>}v{/Control}");
+    expect(keys().filter((key) => key.key === "v")).toHaveLength(2);
+    mocks.sent.length = 0;
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "copied on this device");
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true }));
+    expect(mocks.sent.some((sent) => sent.type === "text")).toBe(false);
+    // Menu Copy has no key held to send, and a bare "c" would type over the selection there.
+    expect(document.execCommand("copy")).toBe(true);
+    expect(mocks.sent).toEqual([]);
+
+    mocks.sent.length = 0;
+    await userEvent.keyboard("{Shift>}");
+    input.blur();
+    expect(mocks.sent.slice(-2)).toEqual([
+      expect.objectContaining({ type: "key", action: "up", key: "Shift" }),
+      { type: "releaseControl" },
+    ]);
+  });
+});
+
+describe("RemoteDesktopView", () => {
+  it("opens a session only when asked, and never again by itself", async () => {
+    setup();
+    const environmentId = EnvironmentId.make("environment-desk");
+    const view = (visible: boolean, availability: RemoteDesktopAvailability = "available") => (
+      <RemoteDesktopView
+        environmentId={environmentId}
+        visible={visible}
+        availability={availability}
+        label="Desk"
+        hostNote={null}
+      />
+    );
+    // No router: the only link is the Labs one, which this view never reaches.
+    await using screen = await render(view(true), { router: false });
+    const connect = screen.getByRole("button", { name: "Connect", exact: true });
+    const disconnect = screen.getByRole("button", { name: "Disconnect" });
+    await expect.element(connect).toBeVisible();
+    expect(mocks.createClient).not.toHaveBeenCalled();
+
+    await connect.click();
+    await expect.element(disconnect).toBeVisible();
+    expect(mocks.createClient).toHaveBeenCalledOnce();
+    await disconnect.click();
+    await expect.element(connect).toBeVisible();
+    expect(mocks.stopClient).toHaveBeenCalledOnce();
+
+    // Leaving the view ends the session for good: coming back waits to be asked.
+    await connect.click();
+    await expect.element(disconnect).toBeVisible();
+    await screen.rerender(view(false));
+    await expect.element(disconnect).not.toBeInTheDocument();
+    expect(mocks.stopClient).toHaveBeenCalledTimes(2);
+    await screen.rerender(view(true));
+    await expect.element(connect).toBeVisible();
+    expect(mocks.createClient).toHaveBeenCalledTimes(2);
+
+    // Another device taking the desktop is said, and is not taken back unasked.
+    await connect.click();
+    await expect.element(disconnect).toBeVisible();
+    await act(() => mocks.createClient.mock.calls.at(-1)![1].onEnded?.("superseded"));
+    await expect.element(screen.getByText(/Another device connected/)).toBeVisible();
+    expect(mocks.createClient).toHaveBeenCalledTimes(3);
+    await screen.getByRole("button", { name: "Reconnect" }).click();
+    await expect.element(disconnect).toBeVisible();
+
+    // Losing the Labs switch or the permission ends it too, and regaining it does not resume.
+    await screen.rerender(view(true, "forbidden"));
+    await expect.element(screen.getByText(/needs terminal access/)).toBeVisible();
+    await expect.element(disconnect).not.toBeInTheDocument();
+    await screen.rerender(view(true));
+    await expect.element(connect).toBeVisible();
+    expect(mocks.createClient).toHaveBeenCalledTimes(4);
   });
 });
 

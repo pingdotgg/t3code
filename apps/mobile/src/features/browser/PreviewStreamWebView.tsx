@@ -27,6 +27,7 @@ import { Platform, Pressable, TextInput, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import { WebView } from "react-native-webview";
 import * as Clipboard from "expo-clipboard";
+import * as Haptics from "expo-haptics";
 
 import { AppText } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -43,6 +44,7 @@ import {
   previewStreamDocument,
   previewStreamMessage,
   type PreviewStreamConfiguration,
+  type PreviewStreamSource,
 } from "./preview-stream-document";
 
 export interface PreviewStreamRef {
@@ -69,9 +71,14 @@ type NativeStreamBridge = {
   readonly onPictureInPicture?: (state: PreviewPictureInPictureState, detail?: string) => void;
   /** True while frames show, so commands reach the page. */
   readonly onStreamingChange?: (streaming: boolean) => void;
+  /** The stream is over for good; `message` says why. The desktop then waits for Connect. */
+  readonly onFailed?: (message: string) => void;
   readonly compact?: boolean;
   readonly pdfUri?: string | null;
 };
+
+type StreamTarget = PreviewStreamSource &
+  Pick<PreviewStreamConfiguration, "interactive" | "background">;
 
 async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
   const body = new FormData();
@@ -132,13 +139,16 @@ function offerDownload(download: PreviewStreamDownload, m: M) {
 const MAX_REFUSALS = 3;
 
 export function PreviewStreamWebView(
-  props: Omit<PreviewStreamConfiguration, "access" | "labels"> &
+  props: StreamTarget &
     Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
       readonly environmentId: EnvironmentId;
       readonly paused?: boolean;
     },
 ) {
-  const { access, error, refresh, retryAfter } = usePreviewStreamAccess(props.environmentId);
+  const { access, error, refresh, retryAfter } = usePreviewStreamAccess(
+    props.environmentId,
+    props.desktop === true,
+  );
   const gt = useGT();
   if (access && !props.paused) {
     return (
@@ -167,7 +177,7 @@ export function PreviewStreamWebView(
               error ? "text-center text-sm text-foreground-muted" : "text-sm text-foreground-muted"
             }
           >
-            {error || gt`Connecting to browser...`}
+            {error || (props.desktop ? gt`Connecting to desktop...` : gt`Connecting to browser...`)}
           </AppText>
           {error && (
             <View className="items-center">
@@ -183,7 +193,7 @@ export function PreviewStreamWebView(
 function AuthorizedPreviewStream({
   ref,
   ...props
-}: Omit<PreviewStreamConfiguration, "labels"> & NativeStreamBridge) {
+}: StreamTarget & Pick<PreviewStreamConfiguration, "access"> & NativeStreamBridge) {
   const gt = useGT();
   const [attempt, setAttempt] = useState(0);
   const [previousAccess, setPreviousAccess] = useState(props.access);
@@ -195,16 +205,16 @@ function AuthorizedPreviewStream({
   const processRetried = useRef(false);
   const unauthorized = useRef(0);
   const configuration = JSON.stringify({
+    ...(props.desktop ? { desktop: true } : { threadId: props.threadId, tabId: props.tabId }),
     access: props.access,
-    threadId: props.threadId,
-    tabId: props.tabId,
     interactive: props.interactive,
     background: props.background,
     labels: {
-      page: gt`Browser page`,
-      pageInput: gt`Browser page input`,
+      page: props.desktop ? gt`Remote desktop` : gt`Browser page`,
+      pageInput: props.desktop ? gt`Remote desktop input` : gt`Browser page input`,
       pictureInPictureNotReady: gt`The page has not shown yet. Try again in a moment.`,
       pictureInPictureUnavailable: gt`Picture in picture is unavailable.`,
+      keyboard: gt({ context: "button that shows or hides the on-screen keyboard" })`Keyboard`,
     },
   } satisfies PreviewStreamConfiguration);
   return (
@@ -241,6 +251,7 @@ function AuthorizedPreviewStream({
 function PreviewStreamDocumentView({
   ref,
   configuration,
+  desktop,
   interactive,
   background,
   compact,
@@ -252,11 +263,13 @@ function PreviewStreamDocumentView({
   onControl,
   onPictureInPicture,
   onStreamingChange,
+  onFailed,
   onRetry,
   onStreaming,
   onRecoverProcess,
 }: Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
   readonly configuration: string;
+  readonly desktop?: boolean;
   readonly interactive: boolean;
   readonly background: string;
   readonly onUnauthorized: () => boolean;
@@ -330,9 +343,13 @@ function PreviewStreamDocumentView({
     onControl?.(null);
     setError(message);
     setStatus("error");
+    onFailed?.(message);
   };
+  // The desktop's own page says how to try again, so its viewer failures share one message.
+  const viewerFailure = (browser: string) =>
+    desktop ? messages(msg("The desktop viewer stopped. Reconnect to try again.")) : browser;
   const bootstrapTimedOut = useEffectEvent(() =>
-    fail(messages(msg("Browser viewer could not start. Reconnect to try again."))),
+    fail(viewerFailure(messages(msg("Browser viewer could not start. Reconnect to try again.")))),
   );
   const streamEnded = useEffectEvent(() => {
     onStreamingChange?.(false);
@@ -356,7 +373,7 @@ function PreviewStreamDocumentView({
     html: previewStreamDocument(
       configuration,
       previewStreamScript,
-      gt`Browser viewer stopped unexpectedly.`,
+      viewerFailure(gt`Browser viewer stopped unexpectedly.`),
     ),
     baseUrl: Platform.OS === "android" ? "https://localhost/" : "file:///",
   };
@@ -368,7 +385,9 @@ function PreviewStreamDocumentView({
   }));
   const processTerminated = () => {
     if (!active.current || failed.current) return;
-    if (!onRecoverProcess()) fail(messages(msg("Browser viewer stopped. Reconnect to try again.")));
+    // A recreated viewer would connect again, and could take the desktop back from another device.
+    if (desktop || !onRecoverProcess())
+      fail(viewerFailure(messages(msg("Browser viewer stopped. Reconnect to try again."))));
   };
   return (
     <View className="flex-1" style={{ backgroundColor: background }}>
@@ -407,10 +426,18 @@ function PreviewStreamDocumentView({
           mediaPlaybackRequiresUserAction={false}
           style={{ flex: 1, backgroundColor: background }}
           onError={() =>
-            fail(messages(msg("Browser viewer could not load. Reconnect to try again.")))
+            fail(
+              viewerFailure(
+                messages(msg("Browser viewer could not load. Reconnect to try again.")),
+              ),
+            )
           }
           onHttpError={() =>
-            fail(messages(msg("Browser viewer could not load. Reconnect to try again.")))
+            fail(
+              viewerFailure(
+                messages(msg("Browser viewer could not load. Reconnect to try again.")),
+              ),
+            )
           }
           onContentProcessDidTerminate={processTerminated}
           onRenderProcessGone={processTerminated}
@@ -435,11 +462,27 @@ function PreviewStreamDocumentView({
               case "unauthorized":
                 if (!onUnauthorized()) {
                   fail(
-                    messages(
-                      msg("This session can't open the browser stream. Reconnect to try again."),
-                    ),
+                    desktop
+                      ? messages(msg("This session can't open the desktop stream."))
+                      : messages(
+                          msg(
+                            "This session can't open the browser stream. Reconnect to try again.",
+                          ),
+                        ),
                   );
                 }
+                return;
+              case "ended":
+                fail(
+                  message.reason === "superseded"
+                    ? messages(
+                        msg("Another device connected to this desktop, so this one disconnected."),
+                      )
+                    : messages(msg("The connection to this desktop was lost.")),
+                );
+                return;
+              case "hold":
+                void Haptics.selectionAsync();
                 return;
               case "gone":
                 setGone(true);
@@ -474,7 +517,12 @@ function PreviewStreamDocumentView({
               case "status":
                 if (message.status !== "connecting") clearBootstrapTimer();
                 if (message.status === "error") {
-                  fail(message.detail ?? messages(msg("Browser stream failed.")));
+                  fail(
+                    message.detail ??
+                      (desktop
+                        ? messages(msg("Desktop stream failed."))
+                        : messages(msg("Browser stream failed."))),
+                  );
                   return;
                 }
                 setStatus(message.status);
@@ -644,7 +692,11 @@ function PreviewStreamDocumentView({
               accessibilityLiveRegion="polite"
               className="text-center text-sm text-foreground-muted"
             >
-              {status === "error" ? error : gt`Connecting to browser...`}
+              {status === "error"
+                ? error
+                : desktop
+                  ? gt`Connecting to desktop...`
+                  : gt`Connecting to browser...`}
             </AppText>
           )}
           {status === "error" && hostSetup && !compact ? (

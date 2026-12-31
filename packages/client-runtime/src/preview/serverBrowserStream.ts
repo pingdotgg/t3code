@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser and WebView transport runs without an Effect runtime.
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
+  DESKTOP_STREAM_SUPERSEDED_CLOSE_CODE,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
@@ -10,6 +11,8 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
+/** The host's own desktop, on the same wire as a tab's stream. Resolve its access for this path. */
+export const DESKTOP_STREAM_BASE_PATH = "/api/desktop-stream";
 
 export interface PreviewStreamViewport {
   readonly width: number;
@@ -129,7 +132,7 @@ export interface PreviewStreamFileChooser {
 }
 
 const previewStreamUploadUrl = (
-  target: Pick<PreviewStreamTarget, "access" | "threadId" | "tabId">,
+  target: Pick<PreviewStreamTabTarget, "access" | "threadId" | "tabId">,
   chooser: string,
 ): string =>
   withDeviceHubQuery(
@@ -156,7 +159,7 @@ export async function uploadPreviewStreamFiles(
 }
 
 export const previewStreamDownloadUrl = (
-  target: Pick<PreviewStreamTarget, "access" | "threadId" | "tabId">,
+  target: Pick<PreviewStreamTabTarget, "access" | "threadId" | "tabId">,
   id: string,
 ): string =>
   withDeviceHubQuery(
@@ -232,10 +235,8 @@ export const previewStreamShortcutEditsInput = (event: {
       !event.altKey &&
       !event.shiftKey));
 
-export interface PreviewStreamTarget {
+interface PreviewStreamTargetOptions {
   readonly access: DeviceHubAccess;
-  readonly threadId: string;
-  readonly tabId: string;
   /** Viewer backing-store size in device px. The server never sends larger frames. */
   readonly maxWidth: number;
   readonly maxHeight: number;
@@ -244,6 +245,22 @@ export interface PreviewStreamTarget {
   /** Starts with frame streaming paused while keeping viewer presence attached. */
   readonly paused?: boolean;
 }
+
+export interface PreviewStreamTabTarget extends PreviewStreamTargetOptions {
+  readonly threadId: string;
+  readonly tabId: string;
+  readonly desktop?: false;
+}
+
+/**
+ * The host's desktop. `access` is resolved for `DESKTOP_STREAM_BASE_PATH`. Connecting takes
+ * control from any other viewer, so the client never reconnects on its own: see `onEnded`.
+ */
+export interface PreviewStreamDesktopTarget extends PreviewStreamTargetOptions {
+  readonly desktop: true;
+}
+
+export type PreviewStreamTarget = PreviewStreamTabTarget | PreviewStreamDesktopTarget;
 
 export interface PreviewStreamEvents {
   readonly onFrame: (jpeg: ArrayBuffer) => void;
@@ -262,8 +279,13 @@ export interface PreviewStreamEvents {
   readonly onUnauthorized: () => void;
   readonly onGone?: () => void;
   readonly onHostSetup?: (setup: PreviewStreamHostSetup) => void;
-  /** The server's browser cannot start; `reason` says why. */
+  /** The server's browser cannot start, or its desktop cannot be shared; `reason` says why. */
   readonly onUnavailable?: (reason: string) => void;
+  /**
+   * A desktop session is over and stays over until the user connects again: another viewer
+   * took it, or the connection dropped and a retry could take it back from someone else.
+   */
+  readonly onEnded?: (reason: "superseded" | "dropped") => void;
 }
 
 export interface PreviewStreamClient {
@@ -272,14 +294,33 @@ export interface PreviewStreamClient {
   /**
    * Changes the frame size cap on the open connection, since reconnecting drops control.
    * False when the server cannot (an older one, or not connected yet): reconnect instead.
+   * A desktop never says so: its cap goes out as soon as the host can take it.
    */
   readonly setFrameCap: (maxWidth: number, maxHeight: number) => boolean;
   readonly stop: () => void;
 }
 
+/**
+ * All a desktop host has to say. A tab's other messages act on the viewer, such as writing its
+ * clipboard or offering a command to run, and no desktop stream gets to do that.
+ */
+const DESKTOP_MESSAGE_TYPES: ReadonlySet<unknown> = new Set([
+  "control",
+  "viewport",
+  "frameCapSupported",
+  "unavailable",
+]);
+
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
 const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
+// A desktop host sends a frame or an empty message every second, a still screen included, so
+// silence is a dead link that never closed, with this viewer still seeming in control. Two
+// checks in a row without one end the session: five to ten seconds. The first message gets
+// longer, since a host can take a while to start capturing.
+const DESKTOP_SILENCE_CHECK_MS = 5_000;
+const DESKTOP_START_TIMEOUT_MS = 30_000;
+
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
@@ -288,10 +329,11 @@ export function createPreviewStreamClient(
   let maxWidth = Math.max(1, Math.round(target.maxWidth));
   let maxHeight = Math.max(1, Math.round(target.maxHeight));
   let frameCapSupported = false;
+  // A desktop's cap that changed before its host could take one, sent once it can.
+  let frameCapPending = false;
   const streamUrl = () => {
     const query = new URLSearchParams({
-      threadId: target.threadId,
-      tabId: target.tabId,
+      ...(target.desktop ? {} : { threadId: target.threadId, tabId: target.tabId }),
       maxWidth: String(maxWidth),
       maxHeight: String(maxHeight),
     });
@@ -302,6 +344,7 @@ export function createPreviewStreamClient(
   let stopped = false;
   let socket: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let silenceTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
   let fileChooser: string | null = null;
@@ -326,6 +369,7 @@ export function createPreviewStreamClient(
     if (stopped) return;
     const connectedPaused = paused;
     frameCapSupported = false;
+    frameCapPending = false;
     const ws = new WebSocket(streamUrl());
     ws.binaryType = "arraybuffer";
     socket = ws;
@@ -338,9 +382,29 @@ export function createPreviewStreamClient(
       if (paused !== connectedPaused) ws.send(paused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       events.onConnectedChange(true);
     });
+    let heard = false;
+    let capturing = false;
+    const checkSilence = () => {
+      if (socket !== ws) return;
+      if (!heard) {
+        // The close event of a dead link can be minutes away, so this ends the session itself.
+        closed(1001, "");
+        ws.close();
+        return;
+      }
+      heard = false;
+      silenceTimer = setTimeout(checkSilence, DESKTOP_SILENCE_CHECK_MS);
+    };
+    if (target.desktop) silenceTimer = setTimeout(checkSilence, DESKTOP_START_TIMEOUT_MS);
     ws.addEventListener("message", (event) => {
       if (socket !== ws) return;
       if (event.data instanceof ArrayBuffer) {
+        heard = true;
+        if (target.desktop && !capturing) {
+          capturing = true;
+          if (silenceTimer !== null) clearTimeout(silenceTimer);
+          silenceTimer = setTimeout(checkSilence, DESKTOP_SILENCE_CHECK_MS);
+        }
         failures = 0;
         ws.send(ACK_MESSAGE);
         // An empty message is the server timing the link by its ack.
@@ -381,14 +445,25 @@ export function createPreviewStreamClient(
         selectedIndex,
         message: reason,
       } = message as Record<string, unknown>;
+      if (
+        target.desktop &&
+        (!DESKTOP_MESSAGE_TYPES.has(type) || (type === "control" && dialog !== null))
+      ) {
+        return;
+      }
       if (type === "frameCapSupported") {
         frameCapSupported = true;
+        if (frameCapPending) {
+          frameCapPending = false;
+          ws.send(JSON.stringify({ type: "frameCap", maxWidth, maxHeight }));
+        }
       } else if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
       } else if (type === "unavailable" && typeof reason === "string") {
         unavailable = reason;
       } else if (
         type === "fileChooser" &&
+        !target.desktop &&
         typeof id === "string" &&
         typeof multiple === "boolean" &&
         typeof accept === "string"
@@ -432,6 +507,7 @@ export function createPreviewStreamClient(
         events.onClipboard?.(text);
       } else if (
         type === "download" &&
+        !target.desktop &&
         typeof id === "string" &&
         typeof fileName === "string" &&
         typeof sizeBytes === "number"
@@ -471,38 +547,46 @@ export function createPreviewStreamClient(
         events.onControl?.(nextControl);
       }
     });
-    ws.addEventListener("close", (event) => {
+    const closed = (code: number, reason: string) => {
       if (socket !== ws) return;
       socket = null;
+      if (silenceTimer !== null) clearTimeout(silenceTimer);
+      silenceTimer = null;
       control = null;
       pausedFrame = null;
       withdrawFileChooser();
       withdrawSelectMenu();
       if (opened) events.onConnectedChange(false);
       if (stopped) return;
-      if (event.code === 4404) {
+      if (code === 4404) {
         stopped = true;
         events.onGone?.();
         return;
       }
-      if (event.code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE) {
+      if (code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE && !target.desktop) {
         stopped = true;
-        events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
+        events.onHostSetup?.(hostSetup ?? decodeHostSetup(reason));
         return;
       }
-      if (event.code === PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE) {
+      if (code === PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE) {
         stopped = true;
-        events.onUnavailable?.(unavailable ?? event.reason);
+        events.onUnavailable?.(unavailable ?? reason);
         return;
       }
       // Rejected upgrades surface as 1006 before open for both cookies and tickets.
-      if (event.code === 1008 || event.code === 4401 || (!opened && event.code === 1006)) {
+      if (code === 1008 || code === 4401 || (!opened && code === 1006)) {
         stopped = true;
         events.onUnauthorized();
         return;
       }
+      if (code === DESKTOP_STREAM_SUPERSEDED_CLOSE_CODE || target.desktop) {
+        stopped = true;
+        events.onEnded?.(code === DESKTOP_STREAM_SUPERSEDED_CLOSE_CODE ? "superseded" : "dropped");
+        return;
+      }
       retryTimer = setTimeout(connect, Math.min(500 * 2 ** failures++, 10_000));
-    });
+    };
+    ws.addEventListener("close", (event) => closed(event.code, event.reason));
     ws.addEventListener("error", () => ws.close());
   };
 
@@ -532,13 +616,18 @@ export function createPreviewStreamClient(
       if (stopped || (nextWidth === maxWidth && nextHeight === maxHeight)) return true;
       maxWidth = nextWidth;
       maxHeight = nextHeight;
-      if (socket?.readyState !== WebSocket.OPEN || !frameCapSupported) return false;
-      socket.send(JSON.stringify({ type: "frameCap", maxWidth, maxHeight }));
-      return true;
+      if (socket?.readyState === WebSocket.OPEN && frameCapSupported) {
+        socket.send(JSON.stringify({ type: "frameCap", maxWidth, maxHeight }));
+        return true;
+      }
+      // Every desktop host takes a cap, and reconnecting for one would end the session.
+      frameCapPending = target.desktop === true;
+      return frameCapPending;
     },
     stop: () => {
       stopped = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
+      if (silenceTimer !== null) clearTimeout(silenceTimer);
       const ws = socket;
       socket = null;
       control = null;

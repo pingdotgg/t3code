@@ -8,6 +8,7 @@ import {
 } from "./chat/rightPanelSurfacePreload";
 import type { MessageResolver } from "../i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { remoteDesktopViewLabel } from "@t3tools/client-runtime/remote-desktop";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -35,6 +36,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
   CircleDotIcon,
+  Monitor,
   Smartphone,
   ChevronDown,
   ChevronLeft,
@@ -119,6 +121,7 @@ import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
+import { isInsideKeybindingCapture } from "~/shortcuts/dispatcher";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -173,6 +176,8 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  /** Present only while this client may open the environment's desktop. */
+  onAddDesktop?: (() => void) | undefined;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -368,6 +373,7 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  onAddDesktop?: (() => void) | undefined;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
@@ -448,6 +454,19 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddDesktop
+      ? [
+          {
+            label: remoteDesktopViewLabel,
+            description: msg("See and control this machine's screen."),
+            icon: Monitor,
+            shortcut: "R",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDesktop,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -568,7 +587,7 @@ function RightPanelEmptyState(props: {
           {actions.map((action) =>
             action.available ? (
               <div
-                key={action.label}
+                key={action.shortcut}
                 className="group relative"
                 onMouseEnter={() => {
                   if (rowIndex(view.document.activeElement) === -1) setHighlight(action.shortcut);
@@ -634,7 +653,7 @@ function RightPanelEmptyState(props: {
               </div>
             ) : (
               <DisabledReasonTooltip
-                key={action.label}
+                key={action.shortcut}
                 reason={action.disabledReason}
                 trigger={
                   <div
@@ -689,6 +708,8 @@ function surfaceTitle(
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
+    case "desktop":
+      return resolve(remoteDesktopViewLabel);
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -817,6 +838,8 @@ function SurfaceIcon({
       ) : (
         <Smartphone className="size-3 shrink-0" />
       );
+    case "desktop":
+      return <Monitor className="size-3 shrink-0" />;
   }
 }
 
@@ -1440,6 +1463,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddDesktop
+      ? [
+          {
+            label: remoteDesktopViewLabel,
+            icon: Monitor,
+            shortcut: "R",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddDesktop,
+          },
+        ]
+      : []),
     ...(props.onAddSubagents
       ? [
           {
@@ -1481,6 +1516,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     !addSurfaceMenuOpen && view.document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS) !== null;
   const onNewSurfaceKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
+    // A focused remote desktop takes every key, this shortcut included.
+    if (isInsideKeybindingCapture(event.target)) return;
     if (
       resolveShortcutCommand(event, props.keybindings, {
         matchCommand: (candidate) => candidate === "rightPanel.new",
@@ -1888,7 +1925,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       const Icon = action.icon;
                       if (action.label === "Browser" && action.available) {
                         return (
-                          <MenuSub key={action.label}>
+                          <MenuSub key={action.shortcut}>
                             <MenuSubTrigger
                               className="[&>svg:last-child]:ms-0"
                               aria-keyshortcuts={action.shortcut}
@@ -1928,7 +1965,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       }
                       return (
                         <SurfaceMenuItem
-                          key={action.label}
+                          key={action.shortcut}
                           available={action.available}
                           disabledReason={action.disabledReason}
                           shortcut={action.shortcut}
@@ -2019,6 +2056,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
+            onAddDesktop={props.onAddDesktop}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}

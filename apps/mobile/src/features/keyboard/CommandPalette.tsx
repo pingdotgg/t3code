@@ -58,8 +58,10 @@ import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
+import { remoteDesktopViewLabel } from "@t3tools/client-runtime/remote-desktop";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
+import { useRemoteDesktopAvailability } from "../desktop/useRemoteDesktopAvailability";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
 import {
@@ -251,6 +253,7 @@ export function CommandPalette(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
@@ -322,6 +325,8 @@ export function CommandPalette(props: {
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
+  const canOpenDesktop =
+    useRemoteDesktopAvailability(activeThreadRef?.environmentId ?? null) === "available";
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = useMemo(
@@ -504,6 +509,16 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
+      if (canOpenDesktop) {
+        actions.push({
+          key: "desktop",
+          kind: "action",
+          title: m(remoteDesktopViewLabel),
+          searchTerms: ["remote desktop", "screen", "display", "control", "vnc", "rdp"],
+          run: () =>
+            navigation.navigate("RemoteDesktop", { environmentId: activeThreadRef.environmentId }),
+        });
+      }
       if (canShareWithGuest) {
         actions.push({
           key: "shareWithGuest",
@@ -614,6 +629,7 @@ export function CommandPalette(props: {
     environments.length,
     canTriage,
     canShareWithGuest,
+    canOpenDesktop,
     canMoveThreads,
     canMoveWorkspace,
     navigation,
@@ -626,6 +642,7 @@ export function CommandPalette(props: {
     threads,
     triageEnvironmentId,
     gt,
+    m,
   ]);
   const rankedMessageKeys = useMemo(() => {
     const subjectByKey = new Map(

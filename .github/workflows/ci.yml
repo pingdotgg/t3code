@@ -889,6 +889,7 @@ jobs:
           sparse-checkout: |
             /.cargo/
             /native/resource-monitor/
+            /native/desktop-remote/
             /native/kde-snap-shot/
             /native/hyprland-snap-shot/
           sparse-checkout-cone-mode: false
@@ -902,7 +903,7 @@ jobs:
 
       - name: Check Rust formatting
         run: |
-          for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
+          for crate in resource-monitor desktop-remote kde-snap-shot hyprland-snap-shot; do
             cargo fmt --manifest-path "native/$crate/Cargo.toml" -- --check
           done
 
@@ -914,13 +915,13 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             .cargo-target
-          key: rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust_toolchain.outputs.cachekey }}-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/kde-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.lock') }}
+          key: rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust_toolchain.outputs.cachekey }}-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/desktop-remote/Cargo.lock', 'native/kde-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.lock') }}
           # Same toolchain only: older toolchains' artifacts are dead weight every later save would keep.
           restore-keys: rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust_toolchain.outputs.cachekey }}-
 
       - name: Test Rust crates
         run: |
-          for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
+          for crate in resource-monitor desktop-remote kde-snap-shot hyprland-snap-shot; do
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
 

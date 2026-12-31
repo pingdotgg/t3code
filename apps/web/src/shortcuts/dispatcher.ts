@@ -2,7 +2,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
-import { eventDocument } from "../lib/ownerWindow";
+import { eventDocument, isElementOfAnyWindow } from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -77,7 +77,7 @@ export function blockConfirmationShortcut(event: KeyboardEvent): boolean {
 }
 
 export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
+  return isElementOfAnyWindow(target) && target.closest("[data-keybinding-capture]") !== null;
 }
 
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {

@@ -65,6 +65,7 @@ import { ThreadTerminalRouteScreen } from "./features/terminal/ThreadTerminalRou
 import { DevicePreviewRouteScreen } from "./features/devices/DevicePreviewRouteScreen";
 import { BrowserPreviewRouteScreen } from "./features/browser/BrowserPreviewRouteScreen";
 import { LocalPreviewRouteScreen } from "./features/browser/LocalPreviewRouteScreen";
+import { RemoteDesktopRouteScreen } from "./features/desktop/RemoteDesktopRouteScreen";
 import { GitBranchesSheet } from "./features/threads/git/GitBranchesSheet";
 import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
@@ -922,6 +923,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: LocalPreviewRouteScreen,
       linking: "environments/:environmentId/local-preview",
       options: immersiveRoute({ fullWidth: true }),
+    }),
+    // A drag on the desktop must never dismiss the screen.
+    RemoteDesktop: createNativeStackScreen({
+      screen: RemoteDesktopRouteScreen,
+      options: { ...modalRoute({ header: "solid" }), gestureEnabled: false },
     }),
     ThreadReview: createNativeStackScreen({
       screen: ReviewSheet,

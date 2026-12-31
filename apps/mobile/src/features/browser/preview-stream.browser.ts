@@ -41,6 +41,10 @@ const PROBE_REUSE_MS = 10_000;
 // A sentinel makes backspace fire input; Gboard keydown supplies only keyCode 229.
 const SENTINEL = "\u200b";
 const AGENT_CURSOR_ACTIVE_MS = 700;
+const HOLD_MS = 500;
+const MAX_ZOOM = 4;
+const KEYBOARD_SVG =
+  '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>';
 const AGENT_CURSOR_SVG =
   '<svg width="20" height="20" viewBox="0 0 24 24" fill="#fff" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>';
 
@@ -72,6 +76,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     window.ReactNativeWebView.postMessage(JSON.stringify(message));
   };
   const { interactive } = configuration;
+  const desktop = configuration.desktop === true;
   document.body.style.background = configuration.background;
   const container = document.createElement("div");
   const canvas = document.createElement("canvas");
@@ -89,6 +94,15 @@ export function start(configuration: PreviewStreamConfiguration) {
   input.spellcheck = false;
   input.setAttribute("autocorrect", "off");
   input.disabled = true;
+  // The host's desktop has no page to say where text goes, so a button opens the keyboard. It is
+  // in the page because only a press here may open it on every platform.
+  const keyboardButton = document.createElement("button");
+  keyboardButton.type = "button";
+  keyboardButton.className = "keyboard";
+  keyboardButton.setAttribute("aria-label", configuration.labels.keyboard ?? "");
+  keyboardButton.innerHTML = KEYBOARD_SVG;
+  keyboardButton.hidden = true;
+  if (desktop) container.append(keyboardButton);
   document.body.replaceChildren(container, ...(interactive ? [input] : []));
 
   let stopped = false;
@@ -124,8 +138,14 @@ export function start(configuration: PreviewStreamConfiguration) {
     start: PointerEvent;
     last: PointerEvent;
     readonly startedInPage: boolean;
-    panning: boolean;
+    /** Desktop only: a long press becomes a `hold`, a right click that moving turns into a `drag`. */
+    gesture: "tap" | "pan" | "hold" | "drag";
   } | null = null;
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  // Desktop only: two fingers zoom and move this viewer's picture, never the host's screen.
+  let zoom = { scale: 1, x: 0, y: 0 };
+  const fingers = new Map<number, PointerEvent>();
+  let pinch: { distance: number; x: number; y: number } | null = null;
   let lastTap: {
     time: number;
     x: number;
@@ -138,11 +158,21 @@ export function start(configuration: PreviewStreamConfiguration) {
     streaming = status === "streaming";
     post({ type: "status", status });
   };
+  // Desktop only: the host grants control before it has a picture, and nothing may act on a
+  // screen not yet seen. This applies that control once the first frame is painted.
+  let afterFirstFrame: (() => void) | null = null;
   const painter = createPreviewFramePainter(canvas, () => {
     if (!streaming && !stopped) reportStatus("streaming");
+    const held = afterFirstFrame;
+    afterFirstFrame = null;
+    if (!stopped) held?.();
     sendPictureInPictureFrame();
   });
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
+  const clearHold = () => {
+    if (holdTimer !== null) clearTimeout(holdTimer);
+    holdTimer = null;
+  };
   const clearInput = () => {
     if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
     if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
@@ -150,27 +180,29 @@ export function start(configuration: PreviewStreamConfiguration) {
     pendingWheel = pendingMouse = null;
     mouseButtons = 0;
     Object.assign(mouseClicks, { left: 1, middle: 1, right: 1, none: 1 });
-    probe = probeCache = touch = lastTap = null;
+    probe = probeCache = touch = lastTap = pinch = null;
+    clearHold();
+    fingers.clear();
     keySent = false;
     input.value = SENTINEL;
-    input.disabled = true;
+    input.disabled = keyboardButton.hidden = true;
     input.blur();
   };
 
   const connect = () => {
     if (client) reportStatus("connecting");
     client?.stop();
-    control = null;
+    control = afterFirstFrame = null;
     clearInput();
     if (!cap || stopped) return;
     const next = createPreviewStreamClient(
       {
+        ...(configuration.desktop
+          ? { desktop: true }
+          : { threadId: configuration.threadId, tabId: configuration.tabId, interactive }),
         access: configuration.access,
-        threadId: configuration.threadId,
-        tabId: configuration.tabId,
         maxWidth: cap.width,
         maxHeight: cap.height,
-        interactive,
       },
       {
         onFrame: (jpeg) => painter.paint(jpeg),
@@ -205,23 +237,28 @@ export function start(configuration: PreviewStreamConfiguration) {
           else input.blur();
         },
         onControl: (nextControl) => {
-          const previous = control;
-          control = nextControl;
-          // An HTTP challenge can pause the page before it draws the first frame.
-          if (nextControl.dialog?.type === "auth" && !streaming && !stopped)
-            reportStatus("streaming");
-          post({ type: "control", ...nextControl });
-          if (nextControl.controller === "you") agentCursor.style.opacity = "0";
-          if (nextControl.controller !== "you") clearInput();
-          else {
-            input.disabled = !interactive;
-            if (interactive && size && previous?.controller !== "you")
-              next.send({ type: "resize", ...size });
-          }
+          const apply = () => {
+            const previous = control;
+            control = nextControl;
+            // An HTTP challenge can pause the page before it draws the first frame.
+            if (nextControl.dialog?.type === "auth" && !streaming && !stopped)
+              reportStatus("streaming");
+            post({ type: "control", ...nextControl });
+            if (nextControl.controller === "you") agentCursor.style.opacity = "0";
+            if (nextControl.controller !== "you") clearInput();
+            else {
+              input.disabled = keyboardButton.hidden = !interactive;
+              // The host's screen keeps its own size.
+              if (interactive && !desktop && size && previous?.controller !== "you")
+                next.send({ type: "resize", ...size });
+            }
+          };
+          if (desktop && !streaming) afterFirstFrame = apply;
+          else apply();
         },
         onConnectedChange: (connected) => {
           if (!connected) {
-            control = null;
+            control = afterFirstFrame = null;
             clearInput();
             if (streaming) reportStatus("connecting");
             return;
@@ -231,6 +268,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         onGone: () => post({ type: "gone" }),
         onHostSetup: (setup) => post({ type: "hostSetup", ...setup }),
         onUnavailable: (reason) => post({ type: "status", status: "error", detail: reason }),
+        onEnded: (reason) => post({ type: "ended", reason }),
       },
     );
     client = next;
@@ -243,15 +281,69 @@ export function start(configuration: PreviewStreamConfiguration) {
     const next = { width: Math.round(rect.width), height: Math.round(rect.height) };
     if (size?.width === next.width && size.height === next.height) return;
     size = next;
-    if (interactive) send({ type: "resize", ...next });
-    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
-    const side = Math.max(next.width, next.height);
-    const width = Math.round((interactive ? next.width : side) * ratio);
-    const height = Math.round((interactive ? next.height : side) * ratio);
+    if (interactive && !desktop) send({ type: "resize", ...next });
+    if (zoom.scale !== 1) setZoom(zoom.scale, zoom.x, zoom.y);
+    fitCap();
+  };
+  const fitCap = () => {
+    if (!size) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO) * zoom.scale;
+    const side = Math.max(size.width, size.height);
+    const width = Math.round((interactive ? size.width : side) * ratio);
+    const height = Math.round((interactive ? size.height : side) * ratio);
+    if (desktop) {
+      // Zooming in asks for sharper frames, and zooming back out gives the bandwidth back.
+      if (cap?.width === width && cap.height === height) return;
+      cap = { width, height };
+      // Only the first connection is this viewer's to make: a later one could take the desktop back.
+      if (client) client.setFrameCap(width, height);
+      else connect();
+      return;
+    }
     if (cap && cap.width >= width && cap.height >= height) return;
     cap = { width: Math.max(width, cap?.width ?? 0), height: Math.max(height, cap?.height ?? 0) };
     // Reconnecting makes this a new viewer and drops the control it holds; older servers need it.
     if (!client?.setFrameCap(cap.width, cap.height)) connect();
+  };
+  const setZoom = (scale: number, x: number, y: number) => {
+    if (canvas.width === 0 || canvas.height === 0) return;
+    const box = container.getBoundingClientRect();
+    const fit = Math.min(box.width / canvas.width, box.height / canvas.height);
+    // Along each axis the picture is centered while it fits, and otherwise covers the viewer. The
+    // canvas also holds the bands beside the picture, which zoom with it.
+    const place = (offset: number, view: number, picture: number) => {
+      const shown = picture * fit * scale;
+      const band = ((view - picture * fit) / 2) * scale;
+      return shown <= view
+        ? (view - shown) / 2 - band
+        : Math.min(Math.max(offset, view - shown - band), -band);
+    };
+    zoom = {
+      scale,
+      x: place(x, box.width, canvas.width),
+      y: place(y, box.height, canvas.height),
+    };
+    canvas.style.transform =
+      scale === 1 ? "" : `translate(${zoom.x}px, ${zoom.y}px) scale(${scale})`;
+  };
+  const pinchSpan = () => {
+    const [first, second] = [...fingers.values()];
+    if (!first || !second) return null;
+    const box = container.getBoundingClientRect();
+    return {
+      distance: Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY),
+      x: (first.clientX + second.clientX) / 2 - box.left,
+      y: (first.clientY + second.clientY) / 2 - box.top,
+    };
+  };
+  const movePinch = () => {
+    const next = pinchSpan();
+    if (!pinch || !next || pinch.distance === 0) return;
+    const scale = Math.min(Math.max((zoom.scale * next.distance) / pinch.distance, 1), MAX_ZOOM);
+    const factor = scale / zoom.scale;
+    // The point between the fingers stays under them.
+    setZoom(scale, next.x - (pinch.x - zoom.x) * factor, next.y - (pinch.y - zoom.y) * factor);
+    pinch = next;
   };
   const observer = new ResizeObserver(() => {
     if (resizeTimer !== null) clearTimeout(resizeTimer);
@@ -377,8 +469,27 @@ export function start(configuration: PreviewStreamConfiguration) {
     clickCount,
     modifiers: previewStreamModifiers(event),
   });
+  const endDrag = (event: PointerEvent) => {
+    flushMouse();
+    const point = pagePoint(event.clientX, event.clientY, true);
+    if (point) send(mouseInput(event, point, "up", "left", 0));
+  };
   const onPointerDown = (event: PointerEvent) => {
     if (control?.controller !== "you") return;
+    if (desktop && event.pointerType === "touch") {
+      fingers.set(event.pointerId, event);
+      if (fingers.size > 1) {
+        event.preventDefault();
+        // The first finger's own gesture ends here, letting go of anything it dragged.
+        const ended = touch;
+        touch = null;
+        clearHold();
+        flushWheel();
+        if (ended?.gesture === "drag") endDrag(ended.last);
+        pinch = pinchSpan();
+        return;
+      }
+    }
     if (!event.isPrimary) return;
     event.preventDefault();
     if (event.pointerType !== "touch") {
@@ -395,9 +506,24 @@ export function start(configuration: PreviewStreamConfiguration) {
       return;
     }
     const point = pagePoint(event.clientX, event.clientY, false);
-    touch = { start: event, last: event, startedInPage: point !== null, panning: false };
+    const started: NonNullable<typeof touch> = {
+      start: event,
+      last: event,
+      startedInPage: point !== null,
+      gesture: "tap",
+    };
+    touch = started;
     if (!point) {
       probe = null;
+      return;
+    }
+    if (desktop) {
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (touch !== started || started.gesture !== "tap") return;
+        started.gesture = "hold";
+        post({ type: "hold" });
+      }, HOLD_MS);
       return;
     }
     const cached = probeCache;
@@ -446,22 +572,46 @@ export function start(configuration: PreviewStreamConfiguration) {
       mouseFrame ??= requestAnimationFrame(flushMouse);
       return;
     }
+    if (fingers.has(event.pointerId)) fingers.set(event.pointerId, event);
+    if (pinch) {
+      movePinch();
+      return;
+    }
     if (!touch || touch.start.pointerId !== event.pointerId) return;
+    // A drag from the bands beside the desktop's picture is not a drag on the desktop.
+    if (desktop && !touch.startedInPage) return;
     if (
-      !touch.panning &&
+      (touch.gesture === "tap" || touch.gesture === "hold") &&
       Math.hypot(event.clientX - touch.start.clientX, event.clientY - touch.start.clientY) <
         TAP_SLOP_PX
     ) {
       return;
     }
-    touch.panning = true;
+    clearHold();
     const point = pagePoint(event.clientX, event.clientY, true);
-    if (point) {
-      queueWheel(
-        point,
-        (touch.last.clientX - event.clientX) * point.scale,
-        (touch.last.clientY - event.clientY) * point.scale,
-      );
+    if (touch.gesture === "hold") {
+      // Moving a held finger drags with the left button, from where the finger went down.
+      touch.gesture = "drag";
+      const from = pagePoint(touch.start.clientX, touch.start.clientY, true);
+      if (from) {
+        send(mouseInput(touch.start, from, "move", "none", 0, 0));
+        send(mouseInput(touch.start, from, "down", "left", 1, 1));
+      }
+    }
+    if (touch.gesture === "drag") {
+      if (point) {
+        pendingMouse = mouseInput(event, point, "move", "left", 1, 0);
+        mouseFrame ??= requestAnimationFrame(flushMouse);
+      }
+    } else {
+      touch.gesture = "pan";
+      if (point) {
+        queueWheel(
+          point,
+          (touch.last.clientX - event.clientX) * point.scale,
+          (touch.last.clientY - event.clientY) * point.scale,
+        );
+      }
     }
     touch.last = event;
   };
@@ -486,15 +636,25 @@ export function start(configuration: PreviewStreamConfiguration) {
       releaseMouse(event, cancelled);
       return;
     }
+    if (fingers.delete(event.pointerId) && pinch) {
+      pinch = pinchSpan();
+      if (!pinch) fitCap();
+      return;
+    }
     const ended = touch;
     if (!ended || ended.start.pointerId !== event.pointerId) return;
     touch = null;
+    clearHold();
+    if (ended.gesture === "drag") {
+      endDrag(event);
+      return;
+    }
     const answered = probe;
     // A release can land past the slop with no pointermove before it.
     const moved =
       Math.hypot(event.clientX - ended.start.clientX, event.clientY - ended.start.clientY) >=
       TAP_SLOP_PX;
-    if (cancelled || ended.panning || moved || !ended.startedInPage) {
+    if (cancelled || ended.gesture === "pan" || moved || !ended.startedInPage) {
       if (answered) answered.end = "panned";
       return;
     }
@@ -504,11 +664,20 @@ export function start(configuration: PreviewStreamConfiguration) {
     else if (answered?.editable === false) input.blur();
     if (answered) answered.end = answered.editable === null ? "late" : "acted";
     flushWheel();
-    const clickCount = countClick(event, "left");
+    // A long press that never moved is a right click.
+    const button = ended.gesture === "hold" ? "right" : "left";
+    const clickCount = countClick(event, button);
     const at = { x: point.x, y: point.y, modifiers: 0 };
     send({ type: "mouse", action: "move", ...at, button: "none", buttons: 0, clickCount: 0 });
-    send({ type: "mouse", action: "down", ...at, button: "left", buttons: 1, clickCount });
-    send({ type: "mouse", action: "up", ...at, button: "left", buttons: 0, clickCount });
+    send({
+      type: "mouse",
+      action: "down",
+      ...at,
+      button,
+      buttons: button === "left" ? 1 : 2,
+      clickCount,
+    });
+    send({ type: "mouse", action: "up", ...at, button, buttons: 0, clickCount });
   };
   const onWheel = (event: WheelEvent) => {
     const point = pagePoint(event.clientX, event.clientY, false);
@@ -535,8 +704,12 @@ export function start(configuration: PreviewStreamConfiguration) {
       return;
     }
     const shortcut = event.ctrlKey || event.metaKey;
-    if (shortcut && event.key.toLowerCase() === "v") return;
-    if (event.shiftKey && event.key === "Insert") return;
+    // A page gets this device's clipboard as text. The desktop gets the keys, so its own paste
+    // shortcut pastes its own clipboard, and this device's goes there only through Paste.
+    if (!desktop) {
+      if (shortcut && event.key.toLowerCase() === "v") return;
+      if (event.shiftKey && event.key === "Insert") return;
+    }
     // Enter carries "\r" like Puppeteer's key table, so forms submit and textareas break lines.
     const text = shortcut
       ? undefined
@@ -559,7 +732,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       action === "down" &&
       !shortcut &&
       (text !== undefined || event.key === "Backspace" || event.key === "Delete");
-    if (!shortcut || previewStreamShortcutEditsInput(event)) event.preventDefault();
+    if (!shortcut || desktop || previewStreamShortcutEditsInput(event)) event.preventDefault();
   };
   const resetInput = () => {
     input.value = SENTINEL;
@@ -590,6 +763,13 @@ export function start(configuration: PreviewStreamConfiguration) {
   };
   const onBlur = () => {
     probe = null;
+    if (!desktop) return;
+    // A key's or a finger's release can go missing with focus, so the host lets go of everything.
+    if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
+    mouseFrame = pendingMouse = touch = null;
+    mouseButtons = 0;
+    clearHold();
+    send({ type: "releaseControl" });
   };
 
   if (interactive) {
@@ -601,14 +781,24 @@ export function start(configuration: PreviewStreamConfiguration) {
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("mousedown", preventDefault);
     canvas.addEventListener("contextmenu", preventDefault);
+    // A press that moved focus to the button would close the keyboard before the click toggles it.
+    // From a hardware keyboard the button takes focus as usual, and its click starts typing.
+    keyboardButton.addEventListener("mousedown", preventDefault);
+    keyboardButton.addEventListener("click", () => {
+      if (document.activeElement === input) input.blur();
+      else input.focus({ preventScroll: true });
+    });
     input.addEventListener("keydown", (event) => onKey("down", event));
     input.addEventListener("keyup", (event) => onKey("up", event));
     input.addEventListener("input", onInput);
     input.addEventListener("compositionend", onCompositionEnd);
     input.addEventListener("focus", resetInput);
+    input.addEventListener("blur", onBlur);
     // Copying the input would put its sentinel on this device's clipboard.
     input.addEventListener("copy", preventDefault);
     input.addEventListener("cut", preventDefault);
+    // The system's own paste gestures must not hand this device's clipboard to the desktop.
+    if (desktop) input.addEventListener("paste", preventDefault);
     resetInput();
   }
 
@@ -616,6 +806,7 @@ export function start(configuration: PreviewStreamConfiguration) {
   const videoPrototype: PresentationVideo = HTMLVideoElement.prototype;
   const pictureInPictureSupported =
     interactive &&
+    !desktop &&
     typeof canvas.captureStream === "function" &&
     typeof CanvasCaptureMediaStreamTrack === "function" &&
     ((document.pictureInPictureEnabled === true &&
@@ -705,7 +896,10 @@ export function start(configuration: PreviewStreamConfiguration) {
       if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
       if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
       if (agentCursorTimer !== null) clearTimeout(agentCursorTimer);
+      clearHold();
       painter.stop();
+      // The host lets go of any key or button this viewer still holds.
+      if (desktop) send({ type: "releaseControl" });
       client?.stop();
       client = null;
       track?.stop();
@@ -713,6 +907,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     },
     command: (message) => {
       probe = null;
+      // The desktop takes nothing, a paste included, before the control its first frame applies.
+      if (desktop && control?.controller !== "you") return;
       send(message);
     },
     togglePictureInPicture,

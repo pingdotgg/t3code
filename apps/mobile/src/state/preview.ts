@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
+import {
+  DESKTOP_STREAM_BASE_PATH,
+  PREVIEW_STREAM_BASE_PATH,
+} from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -192,40 +195,47 @@ export function useThreadServerBrowserTabCount(input: {
   );
 }
 
-// The earliest time the next access request may go out.
-const previewStreamNotBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make(0).pipe(Atom.withLabel(`mobile-preview-stream-retry:${environmentId}`)),
-);
-
-const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
-  connectionAtomRuntime
-    .atom((get) => {
-      const prepared = Option.getOrNull(
-        get(environmentSession.preparedConnectionValueAtom(environmentId)),
-      );
-      const notBefore = get(previewStreamNotBeforeAtom(environmentId));
-      if (prepared === null) return Effect.never;
-      const resolve = resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH });
-      // A recompute interrupts the wait, so only the newest retry resolves.
-      const wait = notBefore - Date.now();
-      return wait > 0 ? Effect.andThen(Effect.sleep(wait), resolve) : resolve;
-    })
-    .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`mobile-preview-stream-access:${environmentId}`)),
-);
-
-/** Resolves fresh stream access once `delayMs` has passed. */
-function retryPreviewStreamAccess(environmentId: EnvironmentId, delayMs: number) {
-  appAtomRegistry.set(previewStreamNotBeforeAtom(environmentId), Date.now() + delayMs);
+// One stream path's access. A refresh of one path never reconnects the other's viewer.
+function streamAccessAtoms(hubBasePath: string, label: string) {
+  // The earliest time the next access request may go out.
+  const notBefore = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(Atom.withLabel(`mobile-${label}-stream-retry:${environmentId}`)),
+  );
+  const access = Atom.family((environmentId: EnvironmentId) =>
+    connectionAtomRuntime
+      .atom((get) => {
+        const prepared = Option.getOrNull(
+          get(environmentSession.preparedConnectionValueAtom(environmentId)),
+        );
+        const earliest = get(notBefore(environmentId));
+        if (prepared === null) return Effect.never;
+        const resolve = resolveDeviceHubAccess({ prepared, hubBasePath });
+        // A recompute interrupts the wait, so only the newest retry resolves.
+        const wait = earliest - Date.now();
+        return wait > 0 ? Effect.andThen(Effect.sleep(wait), resolve) : resolve;
+      })
+      .pipe(
+        Atom.setIdleTTL(60_000),
+        Atom.withLabel(`mobile-${label}-stream-access:${environmentId}`),
+      ),
+  );
+  return { notBefore, access };
 }
+const previewStreamAccess = streamAccessAtoms(PREVIEW_STREAM_BASE_PATH, "preview");
+const desktopStreamAccess = streamAccessAtoms(DESKTOP_STREAM_BASE_PATH, "desktop");
 
-export function usePreviewStreamAccess(environmentId: EnvironmentId) {
+/** Access to a thread's browser tabs, or with `desktop` to the host's own desktop. */
+export function usePreviewStreamAccess(environmentId: EnvironmentId, desktop = false) {
+  const atoms = desktop ? desktopStreamAccess : previewStreamAccess;
   const prepared = usePreparedConnection(environmentId);
-  const query = useEnvironmentQuery(previewStreamAccessAtom(environmentId));
+  const query = useEnvironmentQuery(atoms.access(environmentId));
   const access = query.data && query.error === null && Option.isSome(prepared) ? query.data : null;
   return {
     access,
     error: query.error,
     refresh: query.refresh,
-    retryAfter: (delayMs: number) => retryPreviewStreamAccess(environmentId, delayMs),
+    /** Resolves fresh stream access once `delayMs` has passed. */
+    retryAfter: (delayMs: number) =>
+      appAtomRegistry.set(atoms.notBefore(environmentId), Date.now() + delayMs),
   };
 }

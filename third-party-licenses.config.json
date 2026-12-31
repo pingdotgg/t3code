@@ -91,6 +91,12 @@
       ]
     },
     {
+      "bundles": ["desktop", "server"],
+      "license": "MIT AND Apache-2.0 AND IJG AND Unicode-3.0",
+      "name": "Remote desktop helper (Rust crates)",
+      "noticeFile": "native/desktop-remote/THIRD_PARTY_NOTICES.txt"
+    },
+    {
       "bundles": ["device-tools"],
       "includeInBundles": ["mobile", "web"],
       "license": "MIT",

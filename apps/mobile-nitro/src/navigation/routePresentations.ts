@@ -60,6 +60,7 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   ThreadBrowserPreview: modal,
   ThreadDevicePreview: modal,
   ThreadLocalPreview: modal,
+  RemoteDesktop: modal,
   // apps/mobile previews images in QuickLook, a full-screen modal.
   ImagePreview: modal,
   VoiceModels: sheet(0.75),

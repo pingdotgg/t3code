@@ -143,7 +143,7 @@ describe("right panel thumb buttons", () => {
   });
 });
 
-async function pressModT() {
+async function pressModT(target: Element = document.body) {
   const event = new KeyboardEvent("keydown", {
     key: "t",
     ctrlKey: true,
@@ -151,7 +151,7 @@ async function pressModT() {
     cancelable: true,
   });
   await act(() => {
-    document.body.dispatchEvent(event);
+    target.dispatchEvent(event);
   });
   return event.defaultPrevented;
 }
@@ -197,8 +197,16 @@ describe("add surface launcher", () => {
       </RightPanelTabs>,
     );
 
-    expect(await pressModT()).toBe(true);
     const menu = page.getByRole("menu");
+    // A remote desktop's input keeps its keys: the shortcut is the desktop's there.
+    const capture = document.createElement("textarea");
+    capture.setAttribute("data-keybinding-capture", "");
+    document.body.append(capture);
+    using _capture = { [Symbol.dispose]: () => capture.remove() };
+    expect(await pressModT(capture)).toBe(false);
+    await expect.element(menu).not.toBeInTheDocument();
+
+    expect(await pressModT()).toBe(true);
     await expect.element(menu).toBeVisible();
     await vi.waitFor(() => {
       expect(menu.element().contains(document.activeElement)).toBe(true);

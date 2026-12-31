@@ -208,6 +208,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   commandOutputStreaming: Schema.optionalKey(Schema.Boolean),
   /** Hosts headless Chromium tabs streamed over /api/preview-stream for clients without a local runtime. */
   serverBrowser: Schema.optionalKey(Schema.Boolean),
+  /** Whether this host can stream its desktop over /api/desktop-stream once `remoteDesktop` is on.
+      False where it cannot (Wayland, no X11 display, macOS before 12.3, no helper); absent on
+      servers from before it. */
+  remoteDesktop: Schema.optionalKey(Schema.Boolean),
   /** Server links to other environments (`PeerLink`) and its agents can work
       in them. Absent on servers from before linking, which clients must not
       offer linking for. */

@@ -2,6 +2,13 @@ import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
+import {
+  remoteDesktopDescription,
+  remoteDesktopHostNote,
+  remoteDesktopUnavailableText,
+} from "@t3tools/client-runtime/remote-desktop";
+import { AuthAccessWriteScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import { requiredScopesForServerSettingsPatch } from "@t3tools/contracts/settings";
 import { useAuth } from "@clerk/react";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { hiddenSettingInUse, hiddenSettingsVisible } from "@t3tools/client-runtime/hidden-settings";
@@ -22,9 +29,14 @@ import { Switch } from "../ui/switch";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { useEnvironmentsWithScope } from "~/state/session";
 import { hasDesktopNotifications, hasNotificationSound } from "~/threadNotifications";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 import { useNotificationMode } from "./useNotificationMode";
@@ -41,6 +53,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
         <BackgroundCompactionRow />
+        <RemoteDesktopRow />
         {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
         <DeleteOldToolCallsRow />
       </SettingsSection>
@@ -366,6 +379,90 @@ function DeleteOldToolCallsRow() {
           checked={settings.deleteOldToolCalls}
           onCheckedChange={(checked) => updateSettings({ deleteOldToolCalls: Boolean(checked) })}
           aria-label={gt`Delete old tool calls`}
+        />
+      }
+    />
+  );
+}
+
+const REMOTE_DESKTOP_KEYS = ["remoteDesktop"] as const;
+
+/**
+ * Shows once a machine in scope says whether it can share its desktop. The switch follows the
+ * scopes its own patch needs instead of the settings scope other rows lock on.
+ */
+function RemoteDesktopRow() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const mixed = useScopedSettingsMixed(REMOTE_DESKTOP_KEYS);
+  const gt = useGT();
+  const m = useMessages();
+  const holders = {
+    [AuthAccessWriteScope]: useEnvironmentsWithScope(connectedEnvironments, AuthAccessWriteScope),
+    [AuthTerminalOperateScope]: useEnvironmentsWithScope(
+      connectedEnvironments,
+      AuthTerminalOperateScope,
+    ),
+  };
+  const support = (environment: (typeof connectedEnvironments)[number]) =>
+    environment.serverConfig?.environment.capabilities.remoteDesktop;
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    !connectedEnvironments.some((environment) => support(environment) !== undefined)
+  )
+    return null;
+  // A click saves the opposite of what the switch shows, and a mixed one shows off.
+  const turnsOn = mixed || !settings.remoteDesktop;
+  const labels = (environments: typeof connectedEnvironments) =>
+    environments.map((environment) => environment.label).join(", ");
+  // Turning it off stays possible on a machine that stopped supporting it.
+  const unable = turnsOn
+    ? connectedEnvironments.filter((environment) => support(environment) !== true)
+    : [];
+  const required = requiredScopesForServerSettingsPatch({ remoteDesktop: turnsOn });
+  const lacking = connectedEnvironments.filter((environment) =>
+    required.some(
+      (needed) =>
+        !(needed in holders) ||
+        !holders[needed as keyof typeof holders].has(environment.environmentId),
+    ),
+  );
+  const blocked =
+    unable.length > 0
+      ? connectedEnvironments.length === 1
+        ? remoteDesktopUnavailableText(
+            support(unable[0]!) === undefined ? "outdated" : "unsupported",
+            m,
+          )
+        : gt`Not available on ${{ environments: labels(unable) }}. Choose a machine that supports it.`
+      : lacking.length > 0
+        ? gt`This connection lacks permission to change settings on ${{ environments: labels(lacking) }}.`
+        : undefined;
+  // One note for each kind of host in the scope that can share its desktop.
+  const hostNotes = new Set(
+    connectedEnvironments
+      .filter((environment) => support(environment) === true)
+      .map((environment) =>
+        remoteDesktopHostNote(environment.serverConfig?.environment.platform.os, m),
+      )
+      .filter((note) => note !== null),
+  );
+  return (
+    <SettingsRow
+      {...searchableSetting("remote-desktop")}
+      settingKeys={REMOTE_DESKTOP_KEYS}
+      description={[m(remoteDesktopDescription), ...hostNotes].join(" ")}
+      status={blocked}
+      control={
+        <ScopedSwitch
+          settingKeys={REMOTE_DESKTOP_KEYS}
+          checked={settings.remoteDesktop}
+          disabled={blocked !== undefined}
+          onCheckedChange={(checked) => updateSettings({ remoteDesktop: Boolean(checked) })}
+          aria-label={gt`Remote desktop`}
         />
       }
     />

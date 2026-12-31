@@ -21,6 +21,11 @@ login nor a socket handshake authorizes an RPC. Check each method in
   Hide the picker without it. Plain typed answers need only the method grant.
 - Saving project scripts requires both `settings:write` and
   `orchestration:operate` on every path. Keep gate scripts out of MCP scheduling.
+- The [desktop stream](../../apps/server/src/remoteDesktop/RemoteDesktopStream.ts) hands a viewer
+  the OS user's whole session. Require `terminal:operate` and the host's `remoteDesktop` setting on
+  every connection. Switching it on needs `access:write` and `terminal:operate`. End the helper on
+  revocation or switch-off without waiting on the socket. Keep it out of MCP and guest links, and
+  never let a setting or request name the helper.
 
 ## Non-standard principals
 

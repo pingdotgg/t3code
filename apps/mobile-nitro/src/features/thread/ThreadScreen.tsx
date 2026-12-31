@@ -1,3 +1,4 @@
+import { remoteDesktopViewLabel } from "@t3tools/client-runtime/remote-desktop";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -155,6 +156,7 @@ import {
   waitForScrollIdle,
 } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
+import { useRemoteDesktopAvailability } from "../desktop/remoteDesktopAvailability.ts";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
 import { DevicePreviewScreen } from "../devices/DevicePreviewScreen.tsx";
@@ -891,6 +893,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     threadId,
     enabled: deviceSupportEnabled,
   });
+  const canOpenDesktop = useRemoteDesktopAvailability(environmentId) === "available";
   const openBrowserPreviewScreen = useOpenBrowserPreview(environmentId, threadId);
   const openBrowserPreview = () => {
     if (canUseInspectorColumn) toggleInspectorMode("browser");
@@ -1184,6 +1187,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
+    ...(canOpenDesktop && inspectorPreview === undefined
+      ? [
+          {
+            id: "desktop",
+            title: m(remoteDesktopViewLabel),
+            systemImage: "desktopcomputer",
+          },
+        ]
+      : []),
     ...(cwd === null || inspectorPreview !== undefined
       ? []
       : [
@@ -1429,6 +1441,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       openDevicePreview();
                     } else if (id === "browser") {
                       openBrowserPreview();
+                    } else if (id === "desktop") {
+                      navigation.push("RemoteDesktop", { environmentId });
                     } else if (id === "git") {
                       if (canUseInspector) toggleInspectorMode("git");
                       else navigation.push("GitOverview", { environmentId, threadId });

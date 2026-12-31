@@ -1,0 +1,650 @@
+//! Turns viewer input into host input, and remembers what is held so it can always be let go.
+//!
+//! Keys follow one rule on every host: a key that types a character is sent as the host key
+//! that types the same character, whatever key the viewer's own layout had it on. A character
+//! the host layout cannot type as things stand is typed directly instead of pressing a key.
+
+use crate::protocol::{Command, KeyAction, MouseAction, MouseButton};
+
+const ALT: u32 = 1;
+const CTRL: u32 = 2;
+const META: u32 = 4;
+const SHIFT: u32 = 8;
+
+/// DOM wheel px that make one notch of a host wheel, for hosts that scroll in notches. A notch
+/// scrolls most applications about this far, so touch and trackpad scrolling track the finger.
+pub const WHEEL_NOTCH_PX: f64 = 60.0;
+#[cfg(any(target_os = "linux", test))]
+const MAX_WHEEL_NOTCHES: f64 = 20.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
+impl Button {
+    fn of(button: MouseButton) -> Option<Self> {
+        match button {
+            MouseButton::None => None,
+            MouseButton::Left => Some(Self::Left),
+            MouseButton::Middle => Some(Self::Middle),
+            MouseButton::Right => Some(Self::Right),
+        }
+    }
+
+    /// The button's bit in a DOM `buttons` mask.
+    fn mask(self) -> u32 {
+        match self {
+            Self::Left => 1,
+            Self::Right => 2,
+            Self::Middle => 4,
+        }
+    }
+}
+
+/// How one host injects input. Nothing here can fail: an adapter that loses its display
+/// remembers that and reports it from its next `Desktop::pump` or `Desktop::capture`.
+pub trait Backend {
+    /// A host key, in whatever form `key` needs to press and later release it.
+    type Key: Copy + PartialEq;
+
+    /// Moves the pointer to a point in native screen px, already inside the screen.
+    fn pointer(&mut self, x: i32, y: i32);
+    /// `click_count` is the viewer's: 1 for a single click, 2 for the second of a double click.
+    /// Hosts that time double clicks themselves ignore it.
+    fn button(&mut self, button: Button, pressed: bool, click_count: u32);
+    /// Scrolls at the pointer by DOM wheel px: positive is down and right.
+    fn wheel(&mut self, delta_x: f64, delta_y: f64);
+    fn key(&mut self, key: Self::Key, pressed: bool);
+    /// The viewer's keyboard repeated a key that is still held. Hosts that repeat held keys
+    /// themselves ignore this; the others press the key again.
+    fn key_repeat(&mut self, key: Self::Key);
+    /// The key that types `ch` right now, given the host layout and whether Shift is held
+    /// (`shift` is the viewer's, which was forwarded). None if no key would.
+    fn char_key(&mut self, ch: char, shift: bool) -> Option<Self::Key>;
+    /// The key for the character of a shortcut such as Ctrl+C: the host layout's key for `ch`
+    /// whatever its shift level, or failing that the physical key `code`.
+    fn shortcut_key(&mut self, ch: char, code: &str) -> Option<Self::Key>;
+    /// A key with no character, by DOM `key` name ("Enter", "Shift") and physical `code`.
+    fn named_key(&mut self, key: &str, code: &str) -> Option<Self::Key>;
+    /// Types text as characters, leaving nothing held. `\n` is Enter and `\t` is Tab; other
+    /// control characters are skipped. Never more than `TEXT_PIECE_CHARS` at a time.
+    fn type_text(&mut self, text: &str);
+}
+
+/// Characters typed between two looks at whether the session is over.
+const TEXT_PIECE_CHARS: usize = 64;
+
+/// A viewer's text in pieces short enough that a paste cannot hold up releasing what is held,
+/// with every line ending as `\n`.
+pub fn text_pieces(text: &str) -> Vec<String> {
+    let characters: Vec<char> = text
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
+        .collect();
+    characters
+        .chunks(TEXT_PIECE_CHARS)
+        .map(|piece| piece.iter().collect())
+        .collect()
+}
+
+/// Whole notches out of a run of wheel deltas, for hosts whose wheels turn in notches.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+pub struct WheelNotches {
+    remainder: f64,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl WheelNotches {
+    /// Adds a delta in DOM px and takes the notches it completes: positive is down or right.
+    pub fn take(&mut self, delta: f64) -> i32 {
+        if !delta.is_finite() {
+            return 0;
+        }
+        let notches = ((self.remainder + delta) / WHEEL_NOTCH_PX).trunc();
+        if notches.abs() > MAX_WHEEL_NOTCHES {
+            // One absurd delta must not become a long burst of scrolling.
+            self.remainder = 0.0;
+            return (MAX_WHEEL_NOTCHES * notches.signum()) as i32;
+        }
+        self.remainder += delta - notches * WHEEL_NOTCH_PX;
+        notches as i32
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Meta,
+    Modifier,
+    /// Went down while Meta was held, so its release may never be reported.
+    MetaChord,
+    Plain,
+}
+
+struct HeldKey<Key> {
+    /// The DOM `code` (or `key`) that pressed it.
+    id: String,
+    key: Key,
+    role: Role,
+}
+
+pub struct Input<Key> {
+    /// Held keys in press order.
+    keys: Vec<HeldKey<Key>>,
+    /// Held buttons with the click count they went down with.
+    buttons: Vec<(Button, u32)>,
+    alt_graph: bool,
+}
+
+impl<Key: Copy + PartialEq> Input<Key> {
+    pub fn new() -> Self {
+        Self {
+            keys: Vec::new(),
+            buttons: Vec::new(),
+            alt_graph: false,
+        }
+    }
+
+    /// Applies a pointer, wheel or key command; `size` is the screen's in native px.
+    pub fn handle(
+        &mut self,
+        command: &Command,
+        size: (u16, u16),
+        backend: &mut impl Backend<Key = Key>,
+    ) {
+        match command {
+            Command::Mouse {
+                action,
+                x,
+                y,
+                button,
+                buttons,
+                click_count,
+                ..
+            } => {
+                let Some((x, y)) = point(*x, *y, size) else {
+                    return;
+                };
+                backend.pointer(x, y);
+                match (action, Button::of(*button)) {
+                    (MouseAction::Down, Some(button)) if !self.holds(button) => {
+                        let click_count = (*click_count).max(1);
+                        backend.button(button, true, click_count);
+                        self.buttons.push((button, click_count));
+                    }
+                    (MouseAction::Up, Some(button)) => self.release_button(button, backend),
+                    (MouseAction::Move, _) => {
+                        // A viewer that lost the pointer mid-drag never sends the release, but
+                        // its next move no longer reports the button.
+                        for (button, _) in self.buttons.clone() {
+                            if buttons & button.mask() == 0 {
+                                self.release_button(button, backend);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Command::Wheel {
+                x,
+                y,
+                delta_x,
+                delta_y,
+                ..
+            } => {
+                let Some((x, y)) = point(*x, *y, size) else {
+                    return;
+                };
+                backend.pointer(x, y);
+                if delta_x.is_finite() && delta_y.is_finite() {
+                    backend.wheel(*delta_x, *delta_y);
+                }
+            }
+            Command::Key {
+                action: KeyAction::Down,
+                key,
+                code,
+                modifiers,
+            } => self.key_down(key, code, *modifiers, backend),
+            Command::Key {
+                action: KeyAction::Up,
+                key,
+                code,
+                ..
+            } => {
+                if key == "AltGraph" {
+                    self.alt_graph = false;
+                    return;
+                }
+                let id = key_id(key, code);
+                let last_meta = is_meta(key, code)
+                    && !self
+                        .keys
+                        .iter()
+                        .any(|held| held.role == Role::Meta && held.id != id);
+                if last_meta {
+                    // A Mac viewer is never told about the release of a key that was pressed
+                    // with Command held, so the S of Cmd+S would stay down for good.
+                    self.release_where(|held| held.role == Role::MetaChord, backend);
+                }
+                self.release_key(id, backend);
+            }
+            _ => {}
+        }
+    }
+
+    fn key_down(
+        &mut self,
+        key: &str,
+        code: &str,
+        modifiers: u32,
+        backend: &mut impl Backend<Key = Key>,
+    ) {
+        match key {
+            // The character these compose arrives by itself as a later key or text.
+            "Dead" | "Process" | "Compose" => return,
+            "AltGraph" => {
+                // Characters are typed by what they are, so the host needs no AltGr of its own.
+                // Windows viewers report AltGr as Ctrl+Alt and press ControlLeft before it.
+                self.alt_graph = true;
+                self.release_key("ControlLeft", backend);
+                return;
+            }
+            _ => {}
+        }
+        let id = key_id(key, code);
+        if let Some(held) = self.keys.iter().find(|held| held.id == id) {
+            backend.key_repeat(held.key);
+            return;
+        }
+        let mut characters = key.chars();
+        let resolved = match (characters.next(), characters.next()) {
+            (Some(ch), None) if !self.alt_graph && modifiers & (ALT | CTRL | META) != 0 => {
+                backend.shortcut_key(ch, code)
+            }
+            (Some(ch), None) => {
+                let resolved = backend.char_key(ch, modifiers & SHIFT != 0);
+                if resolved.is_none() {
+                    backend.type_text(key);
+                }
+                resolved
+            }
+            _ => backend.named_key(key, code),
+        };
+        if let Some(resolved) = resolved {
+            backend.key(resolved, true);
+            let role = if is_meta(key, code) {
+                Role::Meta
+            } else if matches!(key, "Shift" | "Control" | "Alt") {
+                Role::Modifier
+            } else if modifiers & META != 0 {
+                Role::MetaChord
+            } else {
+                Role::Plain
+            };
+            self.keys.push(HeldKey {
+                id: id.to_owned(),
+                key: resolved,
+                role,
+            });
+        }
+    }
+
+    fn release_key(&mut self, id: &str, backend: &mut impl Backend<Key = Key>) {
+        self.release_where(|held| held.id == id, backend);
+    }
+
+    /// Releases the matching held keys, latest first.
+    fn release_where(
+        &mut self,
+        matches: impl Fn(&HeldKey<Key>) -> bool,
+        backend: &mut impl Backend<Key = Key>,
+    ) {
+        for index in (0..self.keys.len()).rev() {
+            if matches(&self.keys[index]) {
+                backend.key(self.keys.remove(index).key, false);
+            }
+        }
+    }
+
+    fn holds(&self, button: Button) -> bool {
+        self.buttons.iter().any(|(held, _)| *held == button)
+    }
+
+    fn release_button(&mut self, button: Button, backend: &mut impl Backend<Key = Key>) {
+        if let Some(index) = self.buttons.iter().position(|(held, _)| *held == button) {
+            let (button, click_count) = self.buttons.remove(index);
+            backend.button(button, false, click_count);
+        }
+    }
+
+    /// Lets go of every key and button this helper holds on the host.
+    pub fn release_all(&mut self, backend: &mut impl Backend<Key = Key>) {
+        self.release_where(|_| true, backend);
+        while let Some((button, click_count)) = self.buttons.pop() {
+            backend.button(button, false, click_count);
+        }
+        self.alt_graph = false;
+    }
+}
+
+/// A key is known by its physical `code`, so a release finds its press even when Shift changed
+/// `key` in between. On-screen keyboards send no `code`.
+fn key_id<'a>(key: &'a str, code: &'a str) -> &'a str {
+    if code.is_empty() { key } else { code }
+}
+
+fn is_meta(key: &str, code: &str) -> bool {
+    matches!(key, "Meta" | "OS" | "Super") || matches!(code, "MetaLeft" | "MetaRight")
+}
+
+fn point(x: f64, y: f64, (width, height): (u16, u16)) -> Option<(i32, i32)> {
+    if !x.is_finite() || !y.is_finite() || width == 0 || height == 0 {
+        return None;
+    }
+    let inside = |value: f64, edge: u16| value.round().clamp(0.0, f64::from(edge - 1)) as i32;
+    Some((inside(x, width), inside(y, height)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::parse;
+
+    #[derive(Debug, PartialEq)]
+    enum Sent {
+        Pointer(i32, i32),
+        Button(Button, bool, u32),
+        Wheel(f64, f64),
+        Key(u32, bool),
+        Repeat(u32),
+        Text(String),
+    }
+
+    /// A host with a US layout: lowercase letters are keys, capitals need Shift.
+    #[derive(Default)]
+    struct Host {
+        sent: Vec<Sent>,
+    }
+
+    impl Backend for Host {
+        type Key = u32;
+
+        fn pointer(&mut self, x: i32, y: i32) {
+            self.sent.push(Sent::Pointer(x, y));
+        }
+        fn button(&mut self, button: Button, pressed: bool, click_count: u32) {
+            self.sent.push(Sent::Button(button, pressed, click_count));
+        }
+        fn wheel(&mut self, delta_x: f64, delta_y: f64) {
+            self.sent.push(Sent::Wheel(delta_x, delta_y));
+        }
+        fn key(&mut self, key: u32, pressed: bool) {
+            self.sent.push(Sent::Key(key, pressed));
+        }
+        fn key_repeat(&mut self, key: u32) {
+            self.sent.push(Sent::Repeat(key));
+        }
+        fn char_key(&mut self, ch: char, shift: bool) -> Option<u32> {
+            (ch.is_ascii_alphabetic() && ch.is_ascii_uppercase() == shift)
+                .then(|| u32::from(ch.to_ascii_lowercase()))
+        }
+        fn shortcut_key(&mut self, ch: char, code: &str) -> Option<u32> {
+            ch.is_ascii_alphabetic()
+                .then(|| u32::from(ch.to_ascii_lowercase()))
+                .or_else(|| self.named_key("", code))
+        }
+        fn named_key(&mut self, key: &str, code: &str) -> Option<u32> {
+            match (key, code) {
+                ("Shift", _) => Some(1),
+                ("Meta", "MetaRight") => Some(5),
+                ("Meta", _) => Some(4),
+                ("Control", _) | (_, "ControlLeft") => Some(2),
+                ("Enter", _) => Some(3),
+                (_, "KeyC") => Some(u32::from('c')),
+                _ => None,
+            }
+        }
+        fn type_text(&mut self, text: &str) {
+            self.sent.push(Sent::Text(text.to_owned()));
+        }
+    }
+
+    const SIZE: (u16, u16) = (800, 600);
+
+    fn run(lines: &[&str]) -> (Input<u32>, Host) {
+        let mut input = Input::new();
+        let mut host = Host::default();
+        for line in lines {
+            let command = parse(line.as_bytes()).expect(line);
+            input.handle(&command, SIZE, &mut host);
+        }
+        (input, host)
+    }
+
+    fn mouse(action: &str, x: f64, y: f64, button: &str, buttons: u32) -> String {
+        format!(
+            r#"{{"type":"mouse","action":"{action}","x":{x},"y":{y},"button":"{button}","buttons":{buttons},"clickCount":2}}"#
+        )
+    }
+
+    fn key(action: &str, key: &str, code: &str, modifiers: u32) -> String {
+        format!(
+            r#"{{"type":"key","action":"{action}","key":"{key}","code":"{code}","modifiers":{modifiers}}}"#
+        )
+    }
+
+    #[test]
+    fn drags_and_keeps_the_pointer_on_the_screen() {
+        let (_, host) = run(&[
+            &mouse("down", 10.4, 20.6, "left", 1),
+            &mouse("down", 10.0, 21.0, "left", 1),
+            &mouse("move", -50.0, 9000.0, "left", 1),
+            &mouse("up", 800.0, 300.0, "left", 0),
+            &mouse("up", 800.0, 300.0, "left", 0),
+        ]);
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Pointer(10, 21),
+                Sent::Button(Button::Left, true, 2),
+                Sent::Pointer(10, 21),
+                Sent::Pointer(0, 599),
+                Sent::Pointer(799, 300),
+                Sent::Button(Button::Left, false, 2),
+                Sent::Pointer(799, 300),
+            ],
+        );
+    }
+
+    #[test]
+    fn releases_a_button_whose_release_was_lost() {
+        let (_, host) = run(&[
+            &mouse("down", 1.0, 1.0, "left", 1),
+            &mouse("down", 1.0, 1.0, "right", 3),
+            &mouse("move", 2.0, 2.0, "none", 2),
+        ]);
+        assert_eq!(
+            host.sent[4..],
+            [Sent::Pointer(2, 2), Sent::Button(Button::Left, false, 2)]
+        );
+    }
+
+    #[test]
+    fn scrolls_at_the_pointer() {
+        let (_, host) = run(&[r#"{"type":"wheel","x":5,"y":6,"deltaX":0,"deltaY":-120}"#]);
+        assert_eq!(host.sent, [Sent::Pointer(5, 6), Sent::Wheel(0.0, -120.0)]);
+    }
+
+    #[test]
+    fn splits_text_into_short_pieces_with_plain_line_endings() {
+        assert_eq!(text_pieces("a\r\nb\rc\n"), ["a\nb\nc\n"]);
+        let pieces = text_pieces(&"é".repeat(TEXT_PIECE_CHARS * 2 + 1));
+        assert_eq!(
+            pieces
+                .iter()
+                .map(|piece| piece.chars().count())
+                .collect::<Vec<_>>(),
+            [TEXT_PIECE_CHARS, TEXT_PIECE_CHARS, 1],
+        );
+        assert!(text_pieces("").is_empty());
+    }
+
+    #[test]
+    fn turns_wheel_px_into_whole_notches() {
+        let mut notches = WheelNotches::default();
+        assert_eq!(notches.take(40.0), 0);
+        assert_eq!(notches.take(40.0), 1);
+        assert_eq!(notches.take(40.0), 1);
+        assert_eq!(notches.take(-150.0), -2);
+        assert_eq!(notches.take(-30.0), -1);
+        assert_eq!(notches.take(1e12), 20);
+        assert_eq!(notches.take(59.0), 0);
+        assert_eq!(notches.take(f64::NAN), 0);
+    }
+
+    #[test]
+    fn holds_a_key_until_its_release_and_passes_repeats_on() {
+        let (_, host) = run(&[
+            &key("down", "a", "KeyA", 0),
+            &key("down", "a", "KeyA", 0),
+            &key("down", "Shift", "ShiftLeft", 8),
+            // Shift changed `key`, but it is still the same held key.
+            &key("down", "A", "KeyA", 8),
+            &key("up", "A", "KeyA", 8),
+            &key("up", "A", "KeyA", 8),
+            &key("up", "Shift", "ShiftLeft", 0),
+        ]);
+        let a = u32::from('a');
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Key(a, true),
+                Sent::Repeat(a),
+                Sent::Key(1, true),
+                Sent::Repeat(a),
+                Sent::Key(a, false),
+                Sent::Key(1, false),
+            ],
+        );
+    }
+
+    #[test]
+    fn types_a_character_the_layout_has_no_key_for() {
+        let (input, host) = run(&[
+            &key("down", "é", "KeyE", 0),
+            &key("up", "é", "KeyE", 0),
+            // The viewer's Caps Lock made a capital without Shift.
+            &key("down", "A", "KeyA", 0),
+        ]);
+        assert_eq!(host.sent, [Sent::Text("é".into()), Sent::Text("A".into())]);
+        assert!(input.keys.is_empty());
+    }
+
+    #[test]
+    fn sends_shortcuts_as_keys_even_when_the_character_is_foreign() {
+        let (_, host) = run(&[
+            &key("down", "Control", "ControlLeft", 2),
+            &key("down", "C", "KeyC", 10),
+            &key("up", "C", "KeyC", 10),
+            // A Cyrillic layout's Ctrl+C: the character means nothing here, the key does.
+            &key("down", "с", "KeyC", 2),
+        ]);
+        let c = u32::from('c');
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Key(2, true),
+                Sent::Key(c, true),
+                Sent::Key(c, false),
+                Sent::Key(c, true),
+            ],
+        );
+    }
+
+    #[test]
+    fn releases_a_command_chord_whose_key_release_a_mac_never_reports() {
+        let s = u32::from('s');
+        let (input, host) = run(&[
+            &key("down", "Shift", "ShiftLeft", 8),
+            &key("down", "Meta", "MetaLeft", 12),
+            &key("down", "Meta", "MetaRight", 12),
+            &key("down", "S", "KeyS", 12),
+            // The other Command key is still held, so the chord is too.
+            &key("up", "Meta", "MetaRight", 12),
+            &key("up", "Meta", "MetaLeft", 8),
+        ]);
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Key(1, true),
+                Sent::Key(4, true),
+                Sent::Key(5, true),
+                Sent::Key(s, true),
+                Sent::Key(5, false),
+                Sent::Key(s, false),
+                Sent::Key(4, false),
+            ],
+        );
+        // Shift was not part of the chord's missing releases.
+        assert_eq!(input.keys.len(), 1);
+    }
+
+    #[test]
+    fn types_alt_graph_characters_instead_of_holding_modifiers() {
+        let (input, host) = run(&[
+            // A Windows viewer's AltGr+Q on a German layout.
+            &key("down", "Control", "ControlLeft", 2),
+            &key("down", "AltGraph", "AltRight", 3),
+            &key("down", "@", "KeyQ", 3),
+            &key("up", "@", "KeyQ", 3),
+            &key("up", "Control", "ControlLeft", 1),
+            &key("up", "AltGraph", "AltRight", 0),
+            &key("down", "Dead", "Equal", 0),
+        ]);
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Key(2, true),
+                Sent::Key(2, false),
+                Sent::Text("@".into())
+            ],
+        );
+        assert!(!input.alt_graph);
+    }
+
+    #[test]
+    fn releases_everything_held_latest_first() {
+        let (mut input, mut host) = run(&[
+            &key("down", "Shift", "ShiftLeft", 8),
+            &key("down", "Enter", "", 8),
+            &mouse("down", 1.0, 1.0, "right", 2),
+        ]);
+        host.sent.clear();
+        input.release_all(&mut host);
+        input.release_all(&mut host);
+        assert_eq!(
+            host.sent,
+            [
+                Sent::Key(3, false),
+                Sent::Key(1, false),
+                Sent::Button(Button::Right, false, 2),
+            ],
+        );
+    }
+
+    #[test]
+    fn ignores_keys_no_host_key_stands_for() {
+        let (input, host) = run(&[
+            &key("down", "Unidentified", "", 0),
+            &key("up", "Unidentified", "", 0),
+            &key("up", "b", "KeyB", 0),
+        ]);
+        assert!(host.sent.is_empty());
+        assert!(input.keys.is_empty());
+    }
+}

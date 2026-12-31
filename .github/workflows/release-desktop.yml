@@ -136,6 +136,7 @@ jobs:
     timeout-minutes: ${{ inputs.platform == 'win' && 70 || 30 }}
     outputs:
       windows_signed: ${{ steps.build_desktop.outputs.windows_signed }}
+      desktop_remote: ${{ steps.checkout.outputs.desktop_remote }}
     env:
       T3CODE_CLERK_PUBLISHABLE_KEY: ${{ inputs.clerk_publishable_key }}
       T3CODE_CLERK_JWT_TEMPLATE: ${{ inputs.clerk_jwt_template }}
@@ -182,6 +183,7 @@ jobs:
       # in one job on the Windows runners, it wrote the files about 10s faster
       # (about 40% on arm64).
       - name: Checkout
+        id: checkout
         shell: bash
         env:
           CHECKOUT_REF: ${{ inputs.ref }}
@@ -193,6 +195,10 @@ jobs:
           git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
+          # A stable release can build a ref from before the remote desktop helper existed.
+          if [[ -f native/desktop-remote/Cargo.toml ]]; then
+            echo "desktop_remote=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: ./.github/actions/setup-apt-mirrors
         if: inputs.platform == 'linux'
@@ -230,8 +236,11 @@ jobs:
         id: resource_monitor_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: native/resource-monitor/target/${{ inputs.rust_target }}/release/t3-resource-monitor${{ inputs.platform == 'win' && '.exe' || '' }}
-          key: resource-monitor-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
+          # The remote desktop helper ships beside the resource monitor, so one cache holds both.
+          path: |
+            native/resource-monitor/target/${{ inputs.rust_target }}/release/t3-resource-monitor${{ inputs.platform == 'win' && '.exe' || '' }}
+            native/desktop-remote/target/${{ inputs.rust_target }}/release/t3-desktop-remote${{ inputs.platform == 'win' && '.exe' || '' }}
+          key: resource-monitor-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**', 'native/desktop-remote/Cargo.lock', 'native/desktop-remote/Cargo.toml', 'native/desktop-remote/src/**') }}
 
       - name: Cache Linux capture helpers
         if: inputs.platform == 'linux'
@@ -264,7 +273,16 @@ jobs:
         if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
         background: true
         shell: bash
-        run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ inputs.rust_target }}"
+        run: |
+          set -euo pipefail
+          build() {
+            cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path "native/$1/Cargo.toml" --target "${{ inputs.rust_target }}"
+          }
+          build resource-monitor
+          if [[ "${{ steps.checkout.outputs.desktop_remote }}" == "true" ]]; then
+            # ScreenCaptureKit needs macOS 12.3, so the helper says so instead of failing in dyld.
+            MACOSX_DEPLOYMENT_TARGET=12.3 build desktop-remote
+          fi
 
       # Polls instead of using `needs` so the setup below overlaps the bundle build
       # and its download. Ends at "Wait for background setup".
@@ -559,13 +577,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          binary_name="t3-resource-monitor"
-          if [[ "${{ inputs.platform }}" == "win" ]]; then
-            binary_name="${binary_name}.exe"
-          fi
+          suffix="${{ inputs.platform == 'win' && '.exe' || '' }}"
           target_dir="$RUNNER_TEMP/cli-resource-monitor/${{ inputs.resource_key }}"
           mkdir -p "$target_dir"
-          cp "native/resource-monitor/target/${{ inputs.rust_target }}/release/${binary_name}" "$target_dir/$binary_name"
+          cp "native/resource-monitor/target/${{ inputs.rust_target }}/release/t3-resource-monitor$suffix" "$target_dir/"
+          # The server looks for the remote desktop helper beside the resource monitor.
+          if [[ "${{ steps.checkout.outputs.desktop_remote }}" == "true" ]]; then
+            cp "native/desktop-remote/target/${{ inputs.rust_target }}/release/t3-desktop-remote$suffix" "$target_dir/"
+          fi
 
       # The Linux archive ships libatomic.so.1 and points t3's RUNPATH at it. Runner
       # images that carry patchelf skip this wait, so slow apt mirrors cannot delay the
@@ -968,14 +987,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          binary_name="t3-resource-monitor"
-          if [[ "${{ inputs.platform }}" == "win" ]]; then
-            binary_name="${binary_name}.exe"
-          fi
-          source_path="native/resource-monitor/target/${{ inputs.rust_target }}/release/${binary_name}"
+          suffix="${{ inputs.platform == 'win' && '.exe' || '' }}"
           target_dir="resource-monitor-publish/${{ inputs.resource_key }}"
           mkdir -p "$target_dir"
-          cp "$source_path" "$target_dir/$binary_name"
+          cp "native/resource-monitor/target/${{ inputs.rust_target }}/release/t3-resource-monitor$suffix" "$target_dir/"
+          # build-cli-archive.ts requires both helpers in a --resource-monitor-dir.
+          if [[ "${{ steps.checkout.outputs.desktop_remote }}" == "true" ]]; then
+            cp "native/desktop-remote/target/${{ inputs.rust_target }}/release/t3-desktop-remote$suffix" "$target_dir/"
+            # Unlike the app and the CLI archive, this artifact has no license page of its own.
+            cp native/desktop-remote/THIRD_PARTY_NOTICES.txt "$target_dir/"
+          fi
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1123,6 +1144,23 @@ jobs:
           }
           console.log(`Resource monitor sampled ${sample.scannedProcessCount} processes.`);
           EOF
+
+      # Same reason as the resource monitor. The runner may have no interactive desktop, so
+      # this only proves the helper loads and lets go when its input ends: a missing import
+      # ends with an NTSTATUS instead of one of the helper's own exit codes.
+      - name: Smoke-test remote desktop helper
+        if: needs.build.outputs.desktop_remote == 'true'
+        shell: bash
+        env:
+          HELPER: verify/${{ env.UNPACKED_DIR }}/resources/resource-monitor/t3-desktop-remote.exe
+        run: |
+          status=0
+          "$HELPER" < /dev/null > /dev/null || status=$?
+          # 0: stopped when stdin ended. 12: no interactive desktop to stream.
+          if [[ "$status" != 0 && "$status" != 12 ]]; then
+            echo "::error::t3-desktop-remote.exe exited $status"
+            exit 1
+          fi
 
       - name: Wait for the checks
         wait-all:

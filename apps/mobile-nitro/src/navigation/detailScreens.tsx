@@ -1,7 +1,9 @@
+import { remoteDesktopViewLabel } from "@t3tools/client-runtime/remote-desktop";
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
 import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
+import { RemoteDesktopScreen } from "../features/desktop/RemoteDesktopScreen.tsx";
 import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
 import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
 import { ThreadGroupEditSheet } from "../features/home/ThreadGroupEditSheet.tsx";
@@ -219,6 +221,13 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadLocalPreview"
         component={LocalPreviewScreen}
         options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
+      />
+      <DetailStack.Screen
+        name="RemoteDesktop"
+        component={RemoteDesktopScreen}
+        options={{
+          title: m(remoteDesktopViewLabel),
+        }}
       />
       <DetailStack.Screen
         name="ThreadReviewComment"

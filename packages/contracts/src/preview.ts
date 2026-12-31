@@ -172,6 +172,8 @@ export type PreviewStreamHostSetup = typeof PreviewStreamHostSetup.Type;
 export const PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE = 4503;
 /** The server's browser cannot start (not installed, still installing, unsupported). Preceded by an `unavailable` message with its reason. */
 export const PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE = 4500;
+/** The desktop stream has one viewer; a newer connection took it. Do not reconnect unasked. */
+export const DESKTOP_STREAM_SUPERSEDED_CLOSE_CODE = 4409;
 
 export const PreviewSessionSnapshot = Schema.Struct({
   threadId: TrimmedNonEmptyString,

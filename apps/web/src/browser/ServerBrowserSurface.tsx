@@ -24,6 +24,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
   type Ref,
   useEffect,
   useEffectEvent,
@@ -43,6 +44,7 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
@@ -56,6 +58,8 @@ export interface ServerBrowserHandle {
   readonly stopLoading: () => void;
   readonly viewport: (setting: PreviewViewportSetting) => void;
   readonly canvas: () => HTMLCanvasElement | null;
+  /** Raises a touch device's keyboard where no tap can tell that text is wanted. */
+  readonly focusKeyboard: () => void;
 }
 
 const RESIZE_THROTTLE_MS = 150;
@@ -79,12 +83,6 @@ const WHEEL_LINE_PX = 16;
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
 
-const subscribeDocumentVisibility = (onStoreChange: () => void) => {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", onStoreChange);
-  return () => document.removeEventListener("visibilitychange", onStoreChange);
-};
-const getDocumentHidden = () => typeof document !== "undefined" && document.hidden;
 const getServerDocumentHidden = () => false;
 
 type MouseInput = Extract<PreviewStreamInput, { type: "mouse" }>;
@@ -194,29 +192,40 @@ function offerDownload(download: PreviewStreamDownload, m: M) {
   });
 }
 
-export function ServerBrowserSurface(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: string;
-  readonly tabId: string;
-  readonly visible: boolean;
-  readonly followSize?: boolean;
-  readonly controlPosition?: "top" | "bottom";
-  readonly onFirstFrame?: () => void;
-  readonly onNoFrames?: () => void;
-  readonly onViewport?: (viewport: PreviewStreamViewport) => void;
-  readonly onControlBarHeight?: (height: number) => void;
-  readonly onControl?: (control: PreviewStreamControl | null) => void;
-  readonly onPopup?: (tabId: string) => void;
-  readonly className?: string;
-  readonly pdfUrl?: string | null;
-  readonly ref?: Ref<ServerBrowserHandle>;
-}) {
+/** A thread's browser tab, or the environment's own desktop on the same stream wire. */
+type ServerBrowserSource =
+  | { readonly threadId: string; readonly tabId: string; readonly desktop?: false }
+  | { readonly desktop: true; readonly threadId?: undefined; readonly tabId?: undefined };
+
+export function ServerBrowserSurface(
+  props: ServerBrowserSource & {
+    readonly environmentId: EnvironmentId;
+    readonly visible: boolean;
+    readonly followSize?: boolean;
+    readonly controlPosition?: "top" | "bottom";
+    readonly onFirstFrame?: () => void;
+    readonly onNoFrames?: () => void;
+    readonly onViewport?: (viewport: PreviewStreamViewport) => void;
+    readonly onControlBarHeight?: (height: number) => void;
+    readonly onControl?: (control: PreviewStreamControl | null) => void;
+    readonly onPopup?: (tabId: string) => void;
+    /** A desktop session is over; its stream never reconnects by itself. */
+    readonly onEnded?: (reason: "superseded" | "dropped") => void;
+    /** Replaces the take and release control button. */
+    readonly controlAction?: ReactNode;
+    readonly className?: string;
+    readonly pdfUrl?: string | null;
+    readonly ref?: Ref<ServerBrowserHandle>;
+  },
+) {
   const {
     environmentId,
     threadId,
     tabId,
+    desktop = false,
     visible,
-    followSize = true,
+    // A desktop keeps its own screen size.
+    followSize = !desktop,
     controlPosition = "top",
     onFirstFrame,
     onNoFrames,
@@ -224,6 +233,8 @@ export function ServerBrowserSurface(props: {
     onControlBarHeight,
     onControl,
     onPopup,
+    onEnded,
+    controlAction,
     className,
     pdfUrl = null,
     ref,
@@ -271,12 +282,20 @@ export function ServerBrowserSurface(props: {
   const [accessDenied, setAccessDenied] = useState(false);
   const connectedRef = useRef(false);
   const noFrameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A thread pop-out is seen, and paints, while the page that draws it is hidden.
+  const view = useOwnerWindow();
   const documentHidden = useSyncExternalStore(
-    subscribeDocumentVisibility,
-    getDocumentHidden,
+    (onStoreChange) => {
+      view.document.addEventListener("visibilitychange", onStoreChange);
+      return () => view.document.removeEventListener("visibilitychange", onStoreChange);
+    },
+    () => view.document.hidden,
     getServerDocumentHidden,
   );
-  const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
+  const access = usePreviewStreamAccess(environmentId, {
+    retry: visible && !accessDenied,
+    desktop,
+  });
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const pendingMoveRef = useRef<MouseInput | null>(null);
@@ -301,6 +320,8 @@ export function ServerBrowserSurface(props: {
   );
   const firstFrame = useEffectEvent(() => onFirstFrame?.());
   const [framesStalled, setFramesStalled] = useState(false);
+  // A desktop's control is of no use before its first picture, so its status waits for one.
+  const [desktopShown, setDesktopShown] = useState(false);
   const syncNoFrameTimer = useEffectEvent((paused: boolean) => {
     if (noFrameTimerRef.current !== null) clearTimeout(noFrameTimerRef.current);
     noFrameTimerRef.current = null;
@@ -317,6 +338,7 @@ export function ServerBrowserSurface(props: {
   const controlBarResized = useEffectEvent((height: number) => onControlBarHeight?.(height));
   const controlChanged = useEffectEvent((next: PreviewStreamControl | null) => onControl?.(next));
   const popupOpened = useEffectEvent((popupTabId: string) => onPopup?.(popupTabId));
+  const ended = useEffectEvent((reason: "superseded" | "dropped") => onEnded?.(reason));
   // A ref, not state: a new cap goes to the open stream, since reconnecting drops control.
   // Bumping the generation reconnects with it when the stream cannot take it in place.
   const capRef = useRef<{ width: number; height: number } | null>(null);
@@ -324,11 +346,13 @@ export function ServerBrowserSurface(props: {
 
   // Keep clearInput stable: a new identity reconnects the stream.
   const send = (input: PreviewStreamInput) => {
+    // A desktop grants control before its first picture; nothing goes to a screen not shown yet.
+    if (desktop && !hasFrameRef.current) return;
     clientRef.current?.send(input);
   };
 
   const clearInput = () => {
-    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+    if (inputFrameRef.current !== null) view.cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
     pendingMoveRef.current = pendingWheelRef.current = null;
     mouseButtonsRef.current = 0;
@@ -343,7 +367,7 @@ export function ServerBrowserSurface(props: {
   };
 
   const flushInput = () => {
-    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+    if (inputFrameRef.current !== null) view.cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
     const move = pendingMoveRef.current;
     const wheel = pendingWheelRef.current;
@@ -354,12 +378,13 @@ export function ServerBrowserSurface(props: {
   };
 
   const releaseHeldKeys = () => {
-    if (controlRef.current?.controller !== "you" || pressedKeysRef.current.size === 0) {
-      pressedKeysRef.current.clear();
-      return;
-    }
-    for (const { key, code, keyCode } of pressedKeysRef.current.values()) {
-      send({ type: "key", action: "up", key, code, keyCode, modifiers: 0 });
+    if (controlRef.current?.controller === "you") {
+      for (const { key, code, keyCode } of pressedKeysRef.current.values()) {
+        send({ type: "key", action: "up", key, code, keyCode, modifiers: 0 });
+      }
+      // The host lets go of everything it still holds, such as a key whose release went to
+      // another window. A stuck modifier there would outlive this view.
+      if (desktop) send({ type: "releaseControl" });
     }
     pressedKeysRef.current.clear();
   };
@@ -391,7 +416,8 @@ export function ServerBrowserSurface(props: {
   };
 
   const scheduleFlush = () => {
-    if (inputFrameRef.current === null) inputFrameRef.current = requestAnimationFrame(flushInput);
+    if (inputFrameRef.current === null)
+      inputFrameRef.current = view.requestAnimationFrame(flushInput);
   };
 
   const queueWheel = (point: PagePoint, deltaX: number, deltaY: number, modifiers: number) => {
@@ -459,6 +485,7 @@ export function ServerBrowserSurface(props: {
       stopLoading: () => send({ type: "stopLoading" }),
       viewport: (setting) => send({ type: "viewport", setting }),
       canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
+      focusKeyboard: () => inputRef.current?.focus({ preventScroll: true }),
     }),
     [pdfUrl, send],
   );
@@ -551,19 +578,16 @@ export function ServerBrowserSurface(props: {
     const painter = createPreviewFramePainter(canvas, () => {
       if (hasFrameRef.current) return;
       hasFrameRef.current = true;
+      if (desktop) setDesktopShown(true);
       syncNoFrameTimer(true);
       setFramesStalled(false);
       firstFrame();
     });
+    const size = { maxWidth: cap.width, maxHeight: cap.height, paused: view.document.hidden };
     const client = createPreviewStreamClient(
-      {
-        access,
-        threadId,
-        tabId,
-        maxWidth: cap.width,
-        maxHeight: cap.height,
-        paused: getDocumentHidden(),
-      },
+      tabId === undefined
+        ? { access, desktop: true, ...size }
+        : { access, threadId, tabId, ...size },
       {
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;
@@ -601,7 +625,7 @@ export function ServerBrowserSurface(props: {
           controlChanged(next);
           const instanceId = next.dialog?.dialogId ?? next.dialog?.authChallengeId;
           const nextDialogIdentity: DialogIdentity | null =
-            next.dialog && instanceId
+            next.dialog && instanceId && tabId !== undefined
               ? {
                   environmentId,
                   threadId,
@@ -631,7 +655,7 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
           if (connected) {
-            syncNoFrameTimer(getDocumentHidden());
+            syncNoFrameTimer(view.document.hidden);
             return;
           }
           syncNoFrameTimer(true);
@@ -643,6 +667,7 @@ export function ServerBrowserSurface(props: {
         },
         onHostSetup: setHostSetup,
         onUnavailable: setUnavailable,
+        onEnded: ended,
         onUnauthorized: () => {
           const refusals = ++unauthorizedRef.current;
           if (refusals >= MAX_UNAUTHORIZED_REFUSALS) {
@@ -651,7 +676,7 @@ export function ServerBrowserSurface(props: {
             return;
           }
           refreshTimer = setTimeout(
-            () => refreshPreviewStreamAccess(environmentId),
+            () => refreshPreviewStreamAccess(environmentId, desktop),
             refusals === 1 ? 0 : 1_000 * 2 ** (refusals - 1),
           );
         },
@@ -669,18 +694,28 @@ export function ServerBrowserSurface(props: {
       setControl(null);
       controlChanged(null);
       clearInput();
+      // A desktop's next session starts over: this one's picture must not show, or be pointed
+      // at, while the new one has yet to send its own.
+      if (desktop) {
+        hasFrameRef.current = false;
+        setDesktopShown(false);
+        viewportRef.current = null;
+        canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+      }
     };
   }, [
     access,
     accessDenied,
     capGeneration,
     clearInput,
+    desktop,
     environmentId,
     followSize,
     hostSetup,
     tabId,
     threadId,
     unavailable,
+    view,
     visible,
   ]);
 
@@ -718,9 +753,9 @@ export function ServerBrowserSurface(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
   useEffect(
     () => () => {
-      if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+      if (inputFrameRef.current !== null) view.cancelAnimationFrame(inputFrameRef.current);
     },
-    [],
+    [view],
   );
 
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -762,7 +797,8 @@ export function ServerBrowserSurface(props: {
               tapped: false,
             }
           : null;
-        if (point) send({ type: "probe", x: point.x, y: point.y });
+        // A desktop has no page to ask which element a tap lands on.
+        if (point && !desktop) send({ type: "probe", x: point.x, y: point.y });
         return;
       }
       if (!touch || touch.pointerId !== pointerId) return;
@@ -870,7 +906,7 @@ export function ServerBrowserSurface(props: {
     const delta = historyDeltaOf(event.button);
     if (delta === null) return;
     event.preventDefault();
-    send({ type: "history", delta });
+    if (!desktop) send({ type: "history", delta });
   };
 
   const resetInput = (textarea: HTMLTextAreaElement) => {
@@ -891,12 +927,15 @@ export function ServerBrowserSurface(props: {
   const handleClipboard = (key: typeof COPY | typeof CUT, event: ClipboardEvent) => {
     // Keep the sentinel off the clipboard.
     event.preventDefault();
-    if (controlRef.current?.controller !== "you") return;
+    // A desktop holds no Control key for this bare tap, so it would type the letter over the
+    // selection. Its copies stay on its own clipboard anyway; real key presses still reach it.
+    if (desktop || controlRef.current?.controller !== "you") return;
     sendKeyPress(key, CTRL);
   };
 
   const handleKey = (action: "down" | "up", event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (controlRef.current?.controller !== "you") return;
+    if (desktop && !hasFrameRef.current) return;
     keySentRef.current = false;
     if (
       event.nativeEvent.isComposing ||
@@ -913,8 +952,12 @@ export function ServerBrowserSurface(props: {
       return;
     }
     const shortcut = event.ctrlKey || event.metaKey;
-    if (shortcut && event.key.toLowerCase() === "v") return;
-    if (event.shiftKey && event.key === "Insert") return;
+    // A page is pasted into from this device's clipboard, by the paste event these keys fire.
+    // A desktop gets the keys instead and pastes its own, so nothing copied here leaks to it.
+    if (!desktop) {
+      if (shortcut && event.key.toLowerCase() === "v") return;
+      if (event.shiftKey && event.key === "Insert") return;
+    }
     // Enter carries "\r" like Puppeteer's key table, so forms submit and textareas break lines.
     const text = shortcut
       ? undefined
@@ -962,7 +1005,8 @@ export function ServerBrowserSurface(props: {
     ) {
       event.preventDefault();
     }
-    if (shortcut) return;
+    // A page's shortcut may also run here; a desktop's must not, or Ctrl+S saves this app too.
+    if (shortcut && !desktop) return;
     event.preventDefault();
     event.stopPropagation();
   };
@@ -985,7 +1029,7 @@ export function ServerBrowserSurface(props: {
   return (
     <div
       className={cn("relative flex flex-col overflow-hidden", className)}
-      data-server-browser-surface={tabId}
+      data-server-browser-surface={tabId ?? "desktop"}
       onMouseUp={handleMouseUp}
     >
       <div
@@ -996,9 +1040,11 @@ export function ServerBrowserSurface(props: {
         )}
       >
         <span role="status" className="text-xs text-muted-foreground">
-          {previewStreamControlLabel(control, resolve)}
+          {previewStreamControlLabel(desktop && !desktopShown ? null : control, resolve)}
         </span>
-        {control?.canOperate ? (
+        {controlAction !== undefined ? (
+          controlAction
+        ) : control?.canOperate ? (
           <Button
             variant="outline"
             size="xs"
@@ -1039,8 +1085,14 @@ export function ServerBrowserSurface(props: {
         {/* Pin top-left to avoid focus scrolling; 16px prevents iOS focus zoom. */}
         <textarea
           ref={inputRef}
-          aria-label={gt`Browser page`}
-          aria-description={gt`Press Shift+Escape to leave the browser page.`}
+          aria-label={desktop ? gt`Remote desktop` : gt`Browser page`}
+          aria-description={
+            desktop
+              ? gt`Press Shift+Escape to leave the remote desktop.`
+              : gt`Press Shift+Escape to leave the browser page.`
+          }
+          // Capture-phase app shortcuts such as Mod+S stand down, so the desktop gets the key.
+          data-keybinding-capture={desktop ? "" : undefined}
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
@@ -1062,6 +1114,8 @@ export function ServerBrowserSurface(props: {
           onCut={(event) => handleClipboard(CUT, event)}
           onPaste={(event) => {
             event.preventDefault();
+            // Reached from the Edit menu too, which no key handler stops.
+            if (desktop) return;
             const text = event.clipboardData.getData("text/plain");
             if (text) send({ type: "text", text });
           }}
@@ -1101,10 +1155,14 @@ export function ServerBrowserSurface(props: {
         {visible && framesStalled && !pdfUrl && control?.dialog?.type !== "auth" ? (
           <div className="absolute inset-0 flex items-center justify-center bg-background p-4 text-center">
             <p role="alert" className="max-w-sm text-sm text-muted-foreground">
-              <T>
-                The server's browser loaded this page but is not drawing it. Try reloading, or open
-                the page in a browser on this computer.
-              </T>
+              {desktop ? (
+                <T>This machine's desktop is not sending a picture. Disconnect and try again.</T>
+              ) : (
+                <T>
+                  The server's browser loaded this page but is not drawing it. Try reloading, or
+                  open the page in a browser on this computer.
+                </T>
+              )}
             </p>
           </div>
         ) : null}
@@ -1259,7 +1317,11 @@ export function ServerBrowserSurface(props: {
         // The page can be invisible beneath an empty or unreachable state; reconnect must remain reachable.
         <div className="visible absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-background p-3 text-center">
           <p role="alert" className="text-xs text-muted-foreground">
-            <T>Browser connection was refused.</T>
+            {desktop ? (
+              <T>Desktop connection was refused.</T>
+            ) : (
+              <T>Browser connection was refused.</T>
+            )}
           </p>
           <Button
             variant="outline"
@@ -1267,7 +1329,7 @@ export function ServerBrowserSurface(props: {
             onClick={() => {
               unauthorizedRef.current = 0;
               setAccessDenied(false);
-              refreshPreviewStreamAccess(environmentId);
+              refreshPreviewStreamAccess(environmentId, desktop);
             }}
           >
             <T>Reconnect</T>
