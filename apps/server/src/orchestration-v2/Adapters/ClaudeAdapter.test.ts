@@ -11120,6 +11120,19 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* startScheduleWakeupTurn(h);
 
       changed = true;
+      // Claude cannot change thinking live, and a new process would lose the wakeup.
+      const refused = yield* h
+        .startTurn("Think less.", {
+          providerTurnOrdinal: 2,
+          modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(
+        refused.cause,
+        ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+      );
+      assert.equal(h.claude.closeCount(), 0);
+
       yield* h.startTurn("A message while the wakeup is pending.", {
         providerTurnOrdinal: 2,
       });

@@ -17427,13 +17427,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             { ...mcpOverrides, environmentKey },
             turnInput.runtimePolicy.workspace,
           );
-          const mcpServersKey = claudeMcpServersKey(mcpSession);
           const { sdkSettings: _sdkSettings, ...workMcpOverrides } = mcpOverrides;
-          const toolSwitchPolicyKey = claudeEffectiveQueryPolicyKey(
-            queryPolicy,
-            { ...workMcpOverrides, environmentKey },
-            turnInput.runtimePolicy.workspace,
-          );
+          const toolSwitchPolicyKey = () =>
+            claudeEffectiveQueryPolicyKey(
+              queryPolicy,
+              { ...workMcpOverrides, environmentKey },
+              turnInput.runtimePolicy.workspace,
+            );
           const backgroundWorkPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, {
             ...workMcpOverrides,
             environmentKey: ProviderAdapter.runtimePolicyEnvironmentAccountKey(
@@ -17475,7 +17475,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // A renewed token still does: a recurring cron would keep the expired one in use.
           const keptThroughToolSwitch =
             policyChanged &&
-            existing.toolSwitchPolicyKey === toolSwitchPolicyKey &&
+            existing.toolSwitchPolicyKey === toolSwitchPolicyKey() &&
             (openAppToolCalls.size > 0 ||
               (yield* holdsScheduledWork(nativeThreadId)) ||
               (yield* liveProcessRunsBackgroundWork(existing)));
@@ -17639,7 +17639,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               existing.lastTurn?.input.threadId === turnInput.threadId) &&
             !hasClaudeQueryEnded(existing) &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              ((existing.query.lostStdioRoute?.() || existing.mcpServersKey !== mcpServersKey) &&
+              ((keptThroughToolSwitch ||
+                existing.query.lostStdioRoute?.() ||
+                existing.mcpServersKey !== claudeMcpServersKey(mcpSession)) &&
                 (yield* holdsScheduledWork(existing.nativeThreadId))))
           ) {
             return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
@@ -17899,8 +17901,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
-            toolSwitchPolicyKey,
-            mcpServersKey,
+            toolSwitchPolicyKey: toolSwitchPolicyKey(),
+            mcpServersKey: claudeMcpServersKey(mcpSession),
             selection: compiledSelection,
             pendingSelection: undefined,
             program,
