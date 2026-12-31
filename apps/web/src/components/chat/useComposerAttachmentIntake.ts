@@ -448,46 +448,52 @@ export function useComposerAttachmentIntake(input: {
     const repeatedFiles = acceptedFiles.filter(
       (file) => !heldFileIds.has(file.id) && heldDedupKeys.has(composerFileDedupKey(file)),
     );
+    const holdQuestion = () =>
+      questionAttachmentTarget ? holdQuestionAttachmentPreparation(questionAttachmentTarget) : null;
+    /** Stores `file` unless a held lookalike has its bytes. False when there was no room for it. */
+    const keepIfDistinct = async (
+      file: ComposerFileAttachment,
+      hold: ReturnType<typeof holdQuestion>,
+      insertChips: boolean,
+    ) => {
+      // Another paste can add a match during a read, so read until none is left unread.
+      const compared = new Set([file.id]);
+      const nextHeld = () =>
+        getComposerDraft(attachmentDraftTarget)?.files.find(
+          (held) =>
+            !compared.has(held.id) && composerFileDedupKey(held) === composerFileDedupKey(file),
+        );
+      for (let held = nextHeld(); held; held = nextHeld()) {
+        compared.add(held.id);
+        // A file restored after a reload has no bytes to compare, so it never counts as a repeat.
+        if (
+          held.file !== null &&
+          file.file !== null &&
+          (await composerFilesHaveSameBytes(held.file, file.file))
+        ) {
+          return true;
+        }
+      }
+      if (hold && !hold.owns()) {
+        // An option or a closed question moved the attachments during the read: follow them.
+        const movedTo = hold.movedTo();
+        if (movedTo) await addFileUnlessRepeated(movedTo, file);
+        return true;
+      }
+      // Another paste may have taken the last slot during the read.
+      if (addLateFiles([file], { allowDuplicates: true, insertChips }).length > 0) return true;
+      setThreadError(threadId, attachmentLimitError);
+      return false;
+    };
     // Claimed while the fallbacks still run, so a waiting send cannot slip in between them.
     const keepDistinctFiles = async (fallbacks: Promise<void>) => {
       if (repeatedFiles.length === 0) return fallbacks;
-      const hold = questionAttachmentTarget
-        ? holdQuestionAttachmentPreparation(questionAttachmentTarget)
-        : null;
+      const hold = holdQuestion();
       const staged = pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
         await fallbacks;
         let storedAll = true;
         for (const file of repeatedFiles) {
-          // Another paste can add a match during a read, so read until none is left unread.
-          const compared = new Set<string>();
-          const nextHeld = () =>
-            getComposerDraft(attachmentDraftTarget)?.files.find(
-              (held) =>
-                !compared.has(held.id) && composerFileDedupKey(held) === composerFileDedupKey(file),
-            );
-          let held = nextHeld();
-          let drop = false;
-          while (held && !drop) {
-            compared.add(held.id);
-            // A file restored after a reload has no bytes to compare, so it never counts as a repeat.
-            drop =
-              held.file !== null &&
-              file.file !== null &&
-              (await composerFilesHaveSameBytes(held.file, file.file));
-            held = nextHeld();
-          }
-          if (drop) continue;
-          if (hold && !hold.owns()) {
-            // An option or a closed question moved the attachments during the read: follow them.
-            const movedTo = hold.movedTo();
-            if (movedTo) await addFileUnlessRepeated(movedTo, file);
-            continue;
-          }
-          // Another paste may have taken the last slot during the read.
-          if (addLateFiles([file], { allowDuplicates: true, insertChips: true }).length === 0) {
-            setThreadError(threadId, attachmentLimitError);
-            storedAll = false;
-          }
+          storedAll = (await keepIfDistinct(file, hold, true)) && storedAll;
         }
         return storedAll;
       });
@@ -527,17 +533,31 @@ export function useComposerAttachmentIntake(input: {
             uploads.push(fileAttachment(entry.file));
           }
         }
-        if (uploads.length > 0 && fallbackResult.draftLeft) {
-          // The draft store appends the chips to this draft's own prompt. The editor shows
-          // another draft, so nothing is inserted there.
-          addLateFiles(uploads, { insertChips: false });
-        } else if (uploads.length > 0) {
-          // The paste-time range is stale once the prompt changed during path conversion.
-          addLateFiles(uploads, {
-            selection:
-              insertedAny || promptRef.current !== promptBeforeInsert ? undefined : selection,
-            insertChips: true,
-          });
+        // The draft store appends the chips to this draft's own prompt. When the editor shows
+        // another draft, nothing is inserted there.
+        const insertChips = !fallbackResult.draftLeft;
+        const stored =
+          uploads.length === 0
+            ? []
+            : addLateFiles(uploads, {
+                // The paste-time range is stale once the prompt changed during path conversion.
+                selection:
+                  !insertChips || insertedAny || promptRef.current !== promptBeforeInsert
+                    ? undefined
+                    : selection,
+                insertChips,
+              });
+        // The draft dropped the uploads that look like a file it holds: their bytes decide.
+        const lookalikes = uploads.filter((file) => !stored.includes(file));
+        if (lookalikes.length > 0) {
+          const hold = holdQuestion();
+          try {
+            for (const file of lookalikes) {
+              if (!(await keepIfDistinct(file, hold, insertChips))) failure = attachmentLimitError;
+            }
+          } finally {
+            hold?.release();
+          }
         }
         if (failure !== undefined) {
           setThreadError(threadId, failure);

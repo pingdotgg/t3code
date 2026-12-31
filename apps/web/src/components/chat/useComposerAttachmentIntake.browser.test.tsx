@@ -807,6 +807,64 @@ it.each([
   expect(chips.slice(-2)).toEqual([name, "later.txt"]);
 });
 
+it("keeps an edited copy of a file that uploads because its local path cannot be used", async () => {
+  const target = DraftId.make("intake-distinct-fallback-uploads");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  const archive = (content: string) => {
+    const file = new File([content], "archive.7z", { type: "application/x-7z-compressed" });
+    Object.defineProperty(file, "size", { value: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1 });
+    return file;
+  };
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={{
+        isPasteAsTextShortcutTaken: () => false,
+        activeThreadId: ThreadId.make("thread"),
+        activePendingProgress: null,
+        activePendingIsResponding: false,
+        pendingUserInputs: [],
+        supportsQuestionAttachments: false,
+        isLiteralPendingAnswer: false,
+        projectSelectionRequired: false,
+        questionAttachmentTarget: null,
+        attachmentTargetKey: target,
+        attachmentDraftTarget: target,
+        fileStagingLimit: PROVIDER_SEND_TURN_MAX_FILE_BYTES * 2,
+        indirectUploadRoute: null,
+        promptRef: { current: "" },
+        composerImagesRef: { current: [] },
+        composerFilesRef: { current: [] },
+        composerEditorRef: { current: null },
+        isRevertingCheckpointRef: { current: false },
+        setThreadError: () => {},
+        countReservedAttachments: () => 0,
+        addComposerImage: (image) => [image.id],
+        addComposerImagesToDraft: () => [],
+        addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+        removeComposerImageFromDraft: () => {},
+        insertAttachmentReferences: () => false,
+        createLocalFileFallbackPathResolver: () => () => "/other-distro/archive.7z",
+        // The path is in another WSL distro, so every file is left to upload.
+        insertLocalFileFallbackPaths: async (entries) => ({
+          insertedCount: 0,
+          failedEntries: entries,
+        }),
+      }}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+  await act(() => intake.addComposerAttachments([archive("old")]));
+  await act(() => intake.addComposerAttachments([archive("old")]));
+  await act(() => intake.addComposerAttachments([archive("new")]));
+
+  const files = store.getComposerDraft(target)?.files ?? [];
+  expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual(["old", "new"]);
+});
+
 it("adds a pasted file whose held match was removed while a path fallback ran", async () => {
   const target = DraftId.make("intake-distinct-files-removed");
   const store = useComposerDraftStore.getState();
