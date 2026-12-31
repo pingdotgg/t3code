@@ -22,6 +22,9 @@ const CREATION_LOCK_REASON =
 // Kept in the worktree's Git admin folder while its files move out, naming where they go. It
 // outlasts a killed server and leaves with the worktree.
 export const REMOVAL_MARK = "t3-removing";
+// Starts the lock reason of a restored worktree until its files are complete. Git writes the lock
+// before anything else of the worktree, so no crash leaves one without it.
+export const UNFINISHED_RESTORE = "t3-restore ";
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 

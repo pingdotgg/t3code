@@ -112,7 +112,6 @@ export class GitWorkflowService extends Context.Service<
       readonly cwd: string;
       readonly worktreePath: string;
     }) => Effect.Effect<void, GitCommandError>;
-    readonly writeMissingWorktreeFiles: GitVcsDriver.GitVcsDriver["Service"]["writeMissingWorktreeFiles"];
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
     readonly fetchRemote: (input: {
       readonly cwd: string;
@@ -159,6 +158,7 @@ export class GitWorkflowService extends Context.Service<
     readonly removeKeepingHead: GitVcsDriver.GitVcsDriver["Service"]["removeKeepingHead"];
     readonly findSavedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["findSavedWorktreeHead"];
     readonly holdsDeletedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["holdsDeletedWorktreeHead"];
+    readonly restoreDeletedWorktree: GitVcsDriver.GitVcsDriver["Service"]["restoreDeletedWorktree"];
     readonly forgetWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["forgetWorktreeHead"];
     readonly deleteLocalBranch: (
       input: GitVcsDriver.GitDeleteLocalBranchInput,
@@ -556,7 +556,6 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         );
       },
     ),
-    writeMissingWorktreeFiles: git.writeMissingWorktreeFiles,
     listLocalBranchNames: Effect.fn("GitWorkflowService.listLocalBranchNames")(function (cwd) {
       return ensureGitCommand("GitWorkflowService.listLocalBranchNames", cwd).pipe(
         Effect.andThen(git.listLocalBranchNames(cwd)),
@@ -636,13 +635,8 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         Effect.andThen(git.findSavedWorktreeHead(input)),
       );
     }),
-    holdsDeletedWorktreeHead: Effect.fn("GitWorkflowService.holdsDeletedWorktreeHead")(
-      function (input) {
-        return ensureGitCommand("GitWorkflowService.holdsDeletedWorktreeHead", input.cwd).pipe(
-          Effect.andThen(git.holdsDeletedWorktreeHead(input)),
-        );
-      },
-    ),
+    holdsDeletedWorktreeHead: git.holdsDeletedWorktreeHead,
+    restoreDeletedWorktree: git.restoreDeletedWorktree,
     forgetWorktreeHead: Effect.fn("GitWorkflowService.forgetWorktreeHead")(function (input) {
       return ensureGitCommand("GitWorkflowService.forgetWorktreeHead", input.cwd).pipe(
         Effect.andThen(git.forgetWorktreeHead(input)),

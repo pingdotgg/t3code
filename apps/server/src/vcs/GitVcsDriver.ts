@@ -220,8 +220,6 @@ export interface CreateWorktreeOptions {
    * of swapping it in later under index.lock.
    */
   readonly refreshIndexBeforeReturning?: boolean;
-  /** Only registers the worktree. `writeMissingWorktreeFiles` then checks its files out. */
-  readonly filesLater?: boolean;
 }
 
 export interface GitCommitProgress {
@@ -588,13 +586,6 @@ export class GitVcsDriver extends Context.Service<
       worktreePath: string,
       options?: Pick<CreateWorktreeOptions, "progress" | "submodules">,
     ) => Effect.Effect<void>;
-    /**
-     * Checks out each file that is not in the worktree yet. Unlike `git worktree add`, it never
-     * overwrites one that is, and it fails until every file is there.
-     */
-    readonly writeMissingWorktreeFiles: (
-      worktreePath: string,
-    ) => Effect.Effect<void, GitCommandError>;
     /** Deletes the macOS worktree checkout cache in the background. */
     readonly clearWorktreeCheckoutCache: Effect.Effect<void>;
     /** Force-updates local `branch` to the primary remote's `ref`. */
@@ -676,14 +667,19 @@ export class GitVcsDriver extends Context.Service<
       readonly cwd: string;
       readonly path: string;
     }) => Effect.Effect<SavedWorktreeHead | null, GitCommandError>;
-    /**
-     * Whether Git still holds what a worktree whose folder is gone had checked out. One deleted by
-     * hand has only Git's registration, which `save` records before a restore drops it.
-     */
+    /** Whether `restoreDeletedWorktree` can. Not with submodules: their checkout overwrites files. */
     readonly holdsDeletedWorktreeHead: (input: {
       readonly cwd: string;
       readonly path: string;
-      readonly save: boolean;
+    }) => Effect.Effect<boolean, GitCommandError>;
+    /**
+     * Checks a worktree whose folder is gone out on the commit or branch Git still holds for it, or
+     * finishes one that was stopped. Never overwrites or deletes a file, and fails until each
+     * tracked file is there and matches. False when Git holds nothing to restore.
+     */
+    readonly restoreDeletedWorktree: (input: {
+      readonly cwd: string;
+      readonly path: string;
     }) => Effect.Effect<boolean, GitCommandError>;
     readonly forgetWorktreeHead: (input: {
       readonly cwd: string;

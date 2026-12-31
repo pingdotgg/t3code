@@ -85,6 +85,7 @@ import {
   linkedAdminDir,
   PAUSED_OPERATION_STATES,
   removeLinkedWorktree,
+  UNFINISHED_RESTORE,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
@@ -11447,37 +11448,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
-  const writeMissingWorktreeFiles = Effect.fn("GitVcsDriver.writeMissingWorktreeFiles")(function* (
-    worktreePath: string,
-  ) {
-    const operation = "GitVcsDriver.writeMissingWorktreeFiles";
-    // Truncated, as only whether any file is missing matters.
-    const missing = executeGit(operation, worktreePath, ["ls-files", "--deleted"], {
-      appendTruncationMarker: true,
-    }).pipe(Effect.map(({ stdout }) => stdout));
-    if ((yield* missing) === "") return;
-    const args = ["checkout-index", "--all", "--index"];
-    // It also fails for each file it kept, so only what is still missing counts.
-    const { exitCode } = yield* executeGit(operation, worktreePath, args, {
-      allowNonZeroExit: true,
-      appendTruncationMarker: true,
-      timeoutMs: null,
-    });
-    if ((yield* missing) !== "") {
-      return yield* new GitCommandError({
-        ...gitCommandContext({ operation, cwd: worktreePath, args }),
-        detail: "git could not write every file of the worktree",
-        ...(exitCode === null ? {} : { exitCode }),
-      });
-    }
-    // With the files in place this only runs the post-checkout hook.
-    yield* executeGitWithStableDiagnostics(operation, worktreePath, ["checkout"], {
-      fallbackErrorDetail: "git checkout failed",
-      appendTruncationMarker: true,
-      timeoutMs: null,
-    });
-  });
-
   // The worktree a branch is checked out in, "" for none, null before Git 2.23. Unlike
   // `worktree list`, this reads no worktree's drive, so one that hangs cannot block it.
   const readBranchWorktree = Effect.fnUntraced(function* (cwd: string, branch: string) {
@@ -11701,7 +11671,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (commitSha === early.commitSha && (yield* taken))
             return { worktreePath, cloned: null };
         }
-        const filesLater = options?.filesLater === true;
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
           input.cwd,
@@ -11710,7 +11679,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             `checkout.workers=${checkoutWorkers}`,
             "worktree",
             "add",
-            ...(sparsePatterns === null && !filesLater ? [] : ["--no-checkout"]),
+            ...(sparsePatterns === null ? [] : ["--no-checkout"]),
             ...(lockReason ? ["--lock", "--reason", lockReason] : []),
             "--",
             worktreePath,
@@ -11728,26 +11697,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...(sparsePatterns === null ? checkoutProgressOptions : {}),
           },
         );
-        const setSparsePatterns =
+        const sparseCheckout =
           sparsePatterns === null
             ? Effect.void
-            : // The first sparse-checkout in a repository enables extensions.worktreeConfig.
-              runGit(
-                "GitVcsDriver.createWorktree.sparseCheckout",
-                worktreePath,
-                ["sparse-checkout", "set", "--no-cone", "--stdin"],
-                { stdin: sparsePatterns, writesSharedConfig: true },
-              );
-        const readTree = runGit("GitVcsDriver.createWorktree.readTree", worktreePath, [
-          "read-tree",
-          "HEAD",
-        ]);
-        const sparseCheckout = filesLater
-          ? Effect.andThen(readTree, setSparsePatterns)
-          : sparsePatterns === null
-            ? Effect.void
             : Effect.gen(function* () {
-                yield* setSparsePatterns;
+                // The first sparse-checkout in a repository enables extensions.worktreeConfig.
+                yield* runGit(
+                  "GitVcsDriver.createWorktree.sparseCheckout",
+                  worktreePath,
+                  ["sparse-checkout", "set", "--no-cone", "--stdin"],
+                  { stdin: sparsePatterns, writesSharedConfig: true },
+                );
                 yield* executeGitWithStableDiagnostics(
                   "GitVcsDriver.createWorktree.checkout",
                   worktreePath,
@@ -11843,9 +11803,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
-    const created = { worktree: { path: worktreePath, refName: targetBranch } };
-    if (options?.filesLater === true) return created;
-
     yield* updateWorktreeSubmodules(worktreePath, options);
 
     // Git re-reads only the files a cloned checkout had to write, so its refresh can come later.
@@ -11888,7 +11845,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }
 
-    return created;
+    return {
+      worktree: {
+        path: worktreePath,
+        refName: targetBranch,
+      },
+    };
   });
 
   // Removal without force would still drop ignored files and commits that no ref holds.
@@ -12413,35 +12375,86 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ]);
   });
 
-  const holdsDeletedWorktreeHead: GitVcsDriver.GitVcsDriver["Service"]["holdsDeletedWorktreeHead"] =
-    Effect.fn("GitVcsDriver.holdsDeletedWorktreeHead")(function* (input) {
-      const operation = "GitVcsDriver.holdsDeletedWorktreeHead";
+  // One deleted by hand has only Git's registration, one removed by T3 only the saved ref.
+  const findDeletedWorktreeHead = Effect.fn("GitVcsDriver.findDeletedWorktreeHead")(
+    function* (input: { readonly cwd: string; readonly path: string }) {
+      const operation = "GitVcsDriver.findDeletedWorktreeHead";
       const { stdout } = yield* executeWorktreeList(operation, input.cwd, []);
       const key = yield* workspaceKey(input.path);
+      const saved = yield* findSavedWorktreeHead(input);
+      let found = saved && { savedRef: saved.savedRef, commit: saved.savedRef };
       for (const record of stdout.split("\0\0")) {
         const fields = record.split("\0");
         const value = (name: string) =>
           fields.find((field) => field.startsWith(`${name} `))?.slice(name.length + 1);
         const worktree = value("worktree");
-        const head = value("HEAD");
+        const commit = value("HEAD");
         // An unborn branch lists an all-zero commit.
-        if (worktree === undefined || head === undefined || /^0+$/.test(head)) continue;
+        if (worktree === undefined || commit === undefined || /^0+$/.test(commit)) continue;
         if ((yield* workspaceKey(worktree)) !== key) continue;
-        if (!input.save) return true;
-        const savedRef = `${yield* savedHeadPrefix(input.path)}${value("branch")?.slice("refs/".length) ?? "detached"}`;
-        const stale = yield* findSavedWorktreeHead(input);
-        if (stale !== null && stale.savedRef !== savedRef)
-          yield* forgetWorktreeHead({ cwd: input.cwd, saved: stale });
-        yield* runGit(operation, input.cwd, [
-          "-c",
-          "core.hooksPath=/dev/null",
-          "update-ref",
-          savedRef,
-          head,
-        ]);
-        return true;
+        const name = value("branch")?.slice("refs/".length) ?? "detached";
+        found = { savedRef: `${yield* savedHeadPrefix(input.path)}${name}`, commit };
       }
-      return (yield* findSavedWorktreeHead(input)) !== null;
+      if (found === null) return null;
+      const args = ["ls-tree", "--full-tree", found.commit, "--", ".gitmodules"];
+      return (yield* runGitStdout(operation, input.cwd, args)) === "" ? { ...found, saved } : null;
+    },
+  );
+
+  const restoreDeletedWorktree: GitVcsDriver.GitVcsDriver["Service"]["restoreDeletedWorktree"] =
+    Effect.fn("GitVcsDriver.restoreDeletedWorktree")(function* (input) {
+      const operation = "GitVcsDriver.restoreDeletedWorktree";
+      const { cwd, path: worktreePath } = input;
+      const reason = `${UNFINISHED_RESTORE}${worktreePath}`;
+      const registered = fileSystem.exists(path.join(worktreePath, ".git"));
+      if (!(yield* registered.pipe(Effect.orElseSucceed(() => true)))) {
+        const head = yield* findDeletedWorktreeHead(input);
+        if (head === null) return false;
+        // Saved before the registration goes, so a crash in between does not lose the commit.
+        if (head.commit !== head.savedRef) {
+          if (head.saved !== null && head.saved.savedRef !== head.savedRef)
+            yield* forgetWorktreeHead({ cwd, saved: head.saved });
+          const args = ["-c", "core.hooksPath=/dev/null", "update-ref", head.savedRef, head.commit];
+          yield* runGit(operation, cwd, args);
+        }
+        yield* pruneWorktrees(input);
+        const refName = (yield* findSavedWorktreeHead(input))?.refName ?? head.savedRef;
+        const sparsePatterns = yield* readWorktreeSparsePatterns(cwd, refName);
+        // `worktree add` overwrites a file that appears during its checkout.
+        const flags = ["--no-checkout", "--lock", "--reason", reason];
+        yield* runGit(operation, cwd, ["worktree", "add", ...flags, "--", worktreePath, refName], {
+          runsAgainAfter: STOPPED_AT_UNFINISHED_WORKTREE,
+        });
+        yield* runGit(operation, worktreePath, ["read-tree", "HEAD"]);
+        if (sparsePatterns !== null) {
+          const args = ["sparse-checkout", "set", "--no-cone", "--stdin"];
+          const options = { stdin: sparsePatterns, writesSharedConfig: true };
+          yield* runGit(operation, worktreePath, args, options);
+        }
+      }
+      const unbounded = { appendTruncationMarker: true, timeoutMs: null };
+      // Creates only files that are not there. Whatever it could not write shows in the status.
+      yield* executeGit(operation, worktreePath, ["checkout-index", "--all", "--index"], {
+        ...unbounded,
+        allowNonZeroExit: true,
+      });
+      const args = ["status", "--porcelain", "--untracked-files=no"];
+      if ((yield* executeGit(operation, worktreePath, args, unbounded)).stdout !== "") {
+        return yield* new GitCommandError({
+          ...gitCommandContext({ operation, cwd: worktreePath, args }),
+          detail: "Files of the restored worktree are missing or changed.",
+        });
+      }
+      const saved = yield* findSavedWorktreeHead(input);
+      if (saved !== null)
+        yield* forgetWorktreeHead({ cwd, saved }).pipe(Effect.ignore({ log: true }));
+      yield* runGit(operation, cwd, ["worktree", "unlock", "--", worktreePath]);
+      // With the files in place this only runs the post-checkout hook.
+      yield* executeGitWithStableDiagnostics(operation, worktreePath, ["checkout"], {
+        ...unbounded,
+        fallbackErrorDetail: "git checkout failed",
+      });
+      return true;
     });
 
   // Runs in the worktree itself: Git can refuse the bare repository behind it, and another
@@ -12814,6 +12827,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { timeoutMs: 15_000, allowNonZeroExit: true },
       );
     const target = path.resolve(input.cwd, input.path);
+    yield* releaseWorktreeRegistration(
+      input.cwd,
+      readGitCommonDir(input.cwd),
+      `${UNFINISHED_RESTORE}${target}`,
+      false,
+    ).pipe(Effect.ignore({ log: true }));
     const reason = `t3-forget ${target}`;
     const { stderr } = yield* forget(target);
     if (stderr.includes("/.git' does not exist") || stderr.includes(reason)) {
@@ -13340,7 +13359,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     prepareWorktreeCheckout: checkoutCache?.prepare ?? (() => Effect.succeed(Effect.succeed(null))),
     updateWorktreeSubmodules,
-    writeMissingWorktreeFiles,
     clearWorktreeCheckoutCache: checkoutCache?.clear ?? Effect.void,
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, fetchRefIntoBranch(input));
@@ -13396,7 +13414,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     removeKeepingHead,
     findSavedWorktreeHead,
-    holdsDeletedWorktreeHead,
+    holdsDeletedWorktreeHead: Effect.fnUntraced(function* (input) {
+      return (yield* findDeletedWorktreeHead(input)) !== null;
+    }),
+    restoreDeletedWorktree: Effect.fnUntraced(function* (input) {
+      return yield* withListRefsInvalidation(input.cwd, restoreDeletedWorktree(input));
+    }),
     forgetWorktreeHead,
     deleteLocalBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, deleteLocalBranch(input));

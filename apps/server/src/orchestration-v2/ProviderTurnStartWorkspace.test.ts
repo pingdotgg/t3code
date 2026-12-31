@@ -601,11 +601,17 @@ it.effect(
       yield* deleteFolder;
       const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
       assert.deepStrictEqual(yield* findRemovedWorktree(moved), Option.some(worktreePath));
+      // Refused until every tracked file matches, and the user's file stays.
+      yield* Effect.flip(restore.restore(moved));
+      assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
+      assert.equal((yield* fs.readFileString(notes)).trim(), "mine");
+      yield* git(worktreePath, ["restore", "notes.md"]);
       yield* restore.restore(moved);
       assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
       assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "");
       assert.equal(yield* git(workspaceRoot, ["for-each-ref", "refs/t3/"]), "");
-      assert.equal((yield* fs.readFileString(notes)).trim(), "mine");
+      assert.notInclude(yield* git(workspaceRoot, ["worktree", "list", "--porcelain"]), "locked");
+      yield* git(workspaceRoot, ["config", "filter.late.smudge", "cat"]);
 
       // Files put there since are the user's.
       yield* deleteFolder;
