@@ -1,5 +1,4 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import * as Atom from "effect/reactivity/Atom";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { Button } from "../../../components/ui/Button";
@@ -23,6 +22,11 @@ import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-
 import { useSelectedThreadGitState } from "../../../state/use-selected-thread-git-state";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
 import { vcsEnvironment } from "../../../state/vcs";
+import {
+  retainedCommitDraftAtom,
+  retainedCommitDraftKey,
+  type RetainedCommitDraft,
+} from "../../../state/retained-commit-draft";
 
 type GitCommitSheetProps = StaticScreenProps<
   {
@@ -30,19 +34,6 @@ type GitCommitSheetProps = StaticScreenProps<
     readonly threadId: string;
   } & GitRepositoryRouteParams
 >;
-
-// The sheet unmounts on submit, but a reopened sheet needs to observe the action settling.
-const retainedCommitDraftAtom = Atom.make<
-  ReadonlyMap<
-    string,
-    {
-      readonly refName: string | null;
-      readonly excluded: ReadonlySet<string>;
-      readonly commitMessage: string;
-      readonly createdBranch: string | null | undefined;
-    }
-  >
->(new Map()).pipe(Atom.keepAlive);
 
 export function GitCommitSheet(props: GitCommitSheetProps) {
   const repository = gitRepositoryTargetFromRoute(props.route.params);
@@ -94,7 +85,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
 
   const selectionKey =
     selectedThread !== null && selectedThreadCwd !== null
-      ? `${selectedThread.environmentId}\u0000${selectedThreadCwd}`
+      ? retainedCommitDraftKey(selectedThread.environmentId, selectedThreadCwd)
       : null;
   const retained = useAtomValue(retainedCommitDraftAtom, (entries) =>
     selectionKey === null ? undefined : entries.get(selectionKey),
@@ -154,7 +145,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
     )
       return;
     const commitMessage = dialogCommitMessage.trim();
-    const submitted = {
+    const submitted: RetainedCommitDraft = {
       refName: selectionBranch,
       excluded: excludedFiles,
       commitMessage: dialogCommitMessage,

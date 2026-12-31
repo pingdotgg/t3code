@@ -24,6 +24,11 @@ import { vcsActionManager, vcsEnvironment } from "../../state/vcs.ts";
 import type { HeaderMenu } from "../../ui/NavigationBar.tsx";
 import { alert, showToast } from "../../ui/uikit.ts";
 import { openExistingPullRequest } from "../thread/git/threadGit.ts";
+import {
+  clearRetainedCommitDraft,
+  retainedCommitDraftKey,
+  retainedDraftsAtom,
+} from "../thread/git/commitDraft.ts";
 import { compactStatus, quickActionIcon } from "../thread/git/useThreadGitMenu.ts";
 
 const NO_STATUS = Atom.make(AsyncResult.initial<VcsStatusResult | null>()).pipe(
@@ -112,6 +117,13 @@ export function useDraftGitMenu(
       );
       return;
     }
+    const retainedDraftKeyForAction = retainedCommitDraftKey(environmentId, cwd);
+    const retainedDraft = appAtomRegistry.get(retainedDraftsAtom).get(retainedDraftKeyForAction);
+    const includesCommit =
+      quickAction.action === "commit" ||
+      quickAction.action === "commit_push" ||
+      quickAction.action === "commit_push_pr";
+    let commitPhaseCompleted = false;
     const result = await runAtomCommand(
       appAtomRegistry,
       vcsActionManager.runStackedAction({ environmentId, cwd }),
@@ -121,12 +133,31 @@ export function useDraftGitMenu(
         projectId: project.id,
         // The server refuses if the checkout moved off the branch this menu showed.
         ...(status?.refName ? { expectedBranch: status.refName } : {}),
+        onProgress: (event) => {
+          if (
+            includesCommit &&
+            ((event.kind === "phase_started" && (event.phase === "push" || event.phase === "pr")) ||
+              (event.kind === "action_failed" && (event.phase === "push" || event.phase === "pr")))
+          ) {
+            commitPhaseCompleted = true;
+          }
+        },
       },
       { reportFailure: false },
     );
     if (AsyncResult.isFailure(result)) {
+      if (commitPhaseCompleted) {
+        appAtomRegistry.update(retainedDraftsAtom, (entries) =>
+          clearRetainedCommitDraft(entries, retainedDraftKeyForAction, retainedDraft),
+        );
+      }
       fail(result);
       return;
+    }
+    if (includesCommit) {
+      appAtomRegistry.update(retainedDraftsAtom, (entries) =>
+        clearRetainedCommitDraft(entries, retainedDraftKeyForAction, retainedDraft),
+      );
     }
     const { title, description } = result.value.toast;
     const dismiss = showToast({

@@ -29,7 +29,11 @@ const state = vi.hoisted(() => ({
   trackedFolders: [] as string[],
   statusAtom: null as unknown,
   refsAtom: null as unknown,
-  commitHook: Promise.withResolvers<{ createdBranch?: string; succeed?: boolean }>(),
+  commitHook: Promise.withResolvers<{
+    createdBranch?: string;
+    phase?: "push" | "pr";
+    succeed?: boolean;
+  }>(),
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -224,7 +228,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
                   cwd: state.folder,
                   action: input.action,
                   kind: "action_failed",
-                  phase: "commit",
+                  phase: created.phase ?? "commit",
                   message: "Rejected by hook",
                   ...created,
                 }),
@@ -636,6 +640,48 @@ it("clears a failed dialog message after a quick commit succeeds", async () => {
   await page.getByRole("button", { name: "Commit, push & PR", exact: true }).click();
   state.commitHook.resolve({ succeed: true });
   await vi.waitFor(() => expect.element(message).not.toBeInTheDocument());
+
+  await page.getByRole("button", { name: "Git action options" }).click();
+  await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  await expect.element(message).toHaveValue("");
+  await screen.unmount();
+});
+
+it("clears a failed dialog message when a quick commit fails after creating it", async () => {
+  const folder = "/work/quick-commit-after-push-failure";
+  using _fixture = setup({
+    workspaceRoot: folder,
+    folder,
+    repo: { currentBranch: "feature", refs: [] },
+    workingTree: { insertions: 1, deletions: 0, files: ["now.txt"] },
+  });
+  const gitActions = (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <GitActionsControl
+        target={{ key: folder, cwd: folder, name: "repo" }}
+        threadRef={threadRef}
+      />
+    </RegistryContext.Provider>
+  );
+  const message = page.getByPlaceholder("Leave empty to auto-generate");
+
+  await using screen = await render(gitActions);
+  await page.getByRole("button", { name: "Git action options" }).click();
+  await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  await message.fill("feat: old task");
+  await page.getByRole("button", { name: "Commit", exact: true }).click();
+  using toast = vi.spyOn(toastManager, "add");
+  state.commitHook.resolve({});
+  await vi.waitFor(() => expect(toast).toHaveBeenCalled());
+
+  appAtomRegistry.set(
+    vcsActionManager.stateAtom({ environmentId: threadRef.environmentId, cwd: folder }),
+    EMPTY_VCS_ACTION_STATE,
+  );
+  state.commitHook = Promise.withResolvers();
+  await page.getByRole("button", { name: "Commit, push & PR", exact: true }).click();
+  state.commitHook.resolve({ phase: "push" });
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledTimes(2));
 
   await page.getByRole("button", { name: "Git action options" }).click();
   await page.getByRole("menuitem", { name: "Commit", exact: true }).click();

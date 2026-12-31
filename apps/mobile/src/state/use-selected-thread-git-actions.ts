@@ -40,6 +40,11 @@ import {
 } from "./use-vcs-action-state";
 import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
+import {
+  clearRetainedCommitDraft,
+  retainedCommitDraftAtom,
+  retainedCommitDraftKey,
+} from "./retained-commit-draft";
 
 function refreshFailureMessage(cause: Cause.Cause<unknown>, m: M): string {
   const error = Cause.squash(cause);
@@ -420,6 +425,16 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
       "run_change_request",
       m(msg("Running source control action")),
       async ({ thread, cwd }) => {
+        const retainedDraftKeyForAction = retainedCommitDraftKey(thread.environmentId, cwd);
+        const retainedDraft =
+          typeof appAtomRegistry.get === "function"
+            ? appAtomRegistry.get(retainedCommitDraftAtom).get(retainedDraftKeyForAction)
+            : undefined;
+        const includesCommit =
+          input.action === "commit" ||
+          input.action === "commit_push" ||
+          input.action === "commit_push_pr";
+        let commitPhaseCompleted = false;
         const result = await runStackedAction({
           actionId,
           action: input.action,
@@ -428,10 +443,32 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
           threadId: thread.id,
-          ...(input.onProgress ? { onProgress: input.onProgress } : {}),
+          onProgress: (event) => {
+            if (
+              includesCommit &&
+              ((event.kind === "phase_started" &&
+                (event.phase === "push" || event.phase === "pr")) ||
+                (event.kind === "action_failed" &&
+                  (event.phase === "push" || event.phase === "pr")))
+            ) {
+              commitPhaseCompleted = true;
+            }
+            input.onProgress?.(event);
+          },
         });
         if (AsyncResult.isFailure(result)) {
+          if (commitPhaseCompleted && retainedDraft !== undefined) {
+            appAtomRegistry.update(retainedCommitDraftAtom, (entries) =>
+              clearRetainedCommitDraft(entries, retainedDraftKeyForAction, retainedDraft),
+            );
+          }
           return result;
+        }
+
+        if (includesCommit && retainedDraft !== undefined) {
+          appAtomRegistry.update(retainedCommitDraftAtom, (entries) =>
+            clearRetainedCommitDraft(entries, retainedDraftKeyForAction, retainedDraft),
+          );
         }
 
         if (result.value.branch.status === "created" && result.value.branch.name) {

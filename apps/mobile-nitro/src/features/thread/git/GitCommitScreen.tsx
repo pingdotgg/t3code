@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -26,15 +25,11 @@ import { SelectionRow } from "../../pull-requests/PullRequestLabelsScreen.tsx";
 import {
   pendingCreatedBranchForDraft,
   reconcileCommitSelectionBranch,
+  retainedDraftsAtom,
   type RetainedCommitDraft,
   settleRetainedCommitDraft,
 } from "./commitDraft.ts";
 import { returnToThread, runThreadGitAction, useThreadGit } from "./threadGit.ts";
-
-// The screen closes on submit, but a reopened screen needs to observe the action settling.
-const retainedDraftsAtom = Atom.make<ReadonlyMap<string, RetainedCommitDraft>>(new Map()).pipe(
-  Atom.keepAlive,
-);
 
 /** apps/mobile's GitCommitSheet: a message, the files to include, and commit or a new branch. */
 export function GitCommitScreen() {

@@ -1325,6 +1325,8 @@ function CheckoutGitActionsControl({
 
     const scopedToastData = threadToastData ? { ...threadToastData } : undefined;
     const actionId = randomUUID();
+    const retainedFailedCommit = failedCommits.get(failedCommitKey);
+    let commitPhaseCompleted = false;
     const submittedSelection =
       action === "commit" && featureBranch && filePaths ? { createdBranch: null } : null;
     let createdBranch: string | undefined;
@@ -1340,6 +1342,13 @@ function CheckoutGitActionsControl({
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
       onProgress: (event) => {
+        if (
+          actionCanCommit &&
+          ((event.kind === "phase_started" && (event.phase === "push" || event.phase === "pr")) ||
+            (event.kind === "action_failed" && (event.phase === "push" || event.phase === "pr")))
+        ) {
+          commitPhaseCompleted = true;
+        }
         if (action !== "commit_push" && event.kind !== "action_failed") return;
         if ("createdBranch" in event) createdBranch = event.createdBranch;
       },
@@ -1357,6 +1366,15 @@ function CheckoutGitActionsControl({
 
     if (result._tag === "Failure") {
       onFailed?.(submittedSelection ? createdBranch : undefined);
+      if (
+        commitPhaseCompleted &&
+        retainedFailedCommit !== undefined &&
+        failedCommits.get(failedCommitKey) === retainedFailedCommit
+      ) {
+        failedCommits.delete(failedCommitKey);
+        setExcludedFiles((current) => (current === excludedFiles ? new Set() : current));
+        setDialogCommitMessage((current) => (current === dialogCommitMessage ? "" : current));
+      }
       if (isAtomCommandInterrupted(result)) {
         if (featureBranch && createdBranch && gitCwd !== null && branchFollower?.canFollow()) {
           const status = await refreshVcsStatus({
@@ -1390,8 +1408,13 @@ function CheckoutGitActionsControl({
     }
 
     const actionResult = result.value;
-    if (actionResult.commit.status === "created") {
-      failedCommits.delete(failedCommitKey);
+    if (actionCanCommit) {
+      if (
+        retainedFailedCommit !== undefined &&
+        failedCommits.get(failedCommitKey) === retainedFailedCommit
+      ) {
+        failedCommits.delete(failedCommitKey);
+      }
       setExcludedFiles((current) => (current === excludedFiles ? new Set() : current));
       setDialogCommitMessage((current) => (current === dialogCommitMessage ? "" : current));
     }

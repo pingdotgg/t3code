@@ -50,6 +50,11 @@ import {
 } from "../../../state/threads.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
 import { showAlert, showToast } from "../../../ui/uikit.ts";
+import {
+  clearRetainedCommitDraft,
+  retainedCommitDraftKey,
+  retainedDraftsAtom,
+} from "./commitDraft.ts";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
 
@@ -357,6 +362,13 @@ export function runThreadGitAction(
     "run_change_request",
     m(msg("Running source control action")),
     async () => {
+      const retainedDraftKeyForAction = retainedCommitDraftKey(target.environmentId, target.cwd);
+      const retainedDraft = appAtomRegistry.get(retainedDraftsAtom).get(retainedDraftKeyForAction);
+      const includesCommit =
+        input.action === "commit" ||
+        input.action === "commit_push" ||
+        input.action === "commit_push_pr";
+      let commitPhaseCompleted = false;
       const result = await runAtomCommand(
         appAtomRegistry,
         vcsActionManager.runStackedAction({
@@ -371,11 +383,34 @@ export function runThreadGitAction(
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
           threadId: target.threadId,
-          ...(input.onProgress ? { onProgress: input.onProgress } : {}),
+          onProgress: (event) => {
+            if (
+              includesCommit &&
+              ((event.kind === "phase_started" &&
+                (event.phase === "push" || event.phase === "pr")) ||
+                (event.kind === "action_failed" &&
+                  (event.phase === "push" || event.phase === "pr")))
+            ) {
+              commitPhaseCompleted = true;
+            }
+            input.onProgress?.(event);
+          },
         },
         { reportFailure: false },
       );
-      if (AsyncResult.isFailure(result)) return result;
+      if (AsyncResult.isFailure(result)) {
+        if (commitPhaseCompleted) {
+          appAtomRegistry.update(retainedDraftsAtom, (entries) =>
+            clearRetainedCommitDraft(entries, retainedDraftKeyForAction, retainedDraft),
+          );
+        }
+        return result;
+      }
+      if (includesCommit) {
+        appAtomRegistry.update(retainedDraftsAtom, (entries) =>
+          clearRetainedCommitDraft(entries, retainedDraftKeyForAction, retainedDraft),
+        );
+      }
       if (result.value.branch.status === "created" && result.value.branch.name) {
         // The commit stands even when the server refuses this because the thread already moved on.
         await syncThreadBranch(target, target.cwd, {

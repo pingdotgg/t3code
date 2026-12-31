@@ -3,6 +3,8 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   pendingCreatedBranchForDraft,
   reconcileCommitSelectionBranch,
+  clearRetainedCommitDraft,
+  shouldClearRetainedCommitDraft,
   type RetainedCommitDraft,
   settleRetainedCommitDraft,
 } from "./commitDraft.ts";
@@ -131,5 +133,38 @@ describe("commitDraft", () => {
       priorCreatedBranch: undefined,
     });
     expect(cleared.has(key)).toBe(false);
+  });
+
+  it.each([
+    { action: "commit_push", phase: "push" },
+    { action: "commit_push_pr", phase: "pr" },
+  ])("clears a draft when $action fails after $phase", (input) => {
+    expect(shouldClearRetainedCommitDraft({ ...input, commitCreated: false })).toBe(true);
+  });
+
+  it("keeps a draft when the commit phase fails", () => {
+    expect(
+      shouldClearRetainedCommitDraft({ action: "commit", phase: "commit", commitCreated: false }),
+    ).toBe(false);
+  });
+
+  it("removes only the consumed checkout draft", () => {
+    const draft: RetainedCommitDraft = {
+      refName: "main",
+      excluded: new Set(),
+      commitMessage: "old",
+      createdBranch: undefined,
+    };
+    const entries = new Map([
+      [key, draft],
+      ["env-1\u0000/other", draft],
+    ]);
+    const newer = { ...draft, commitMessage: "new" };
+    expect(clearRetainedCommitDraft(new Map([[key, newer]]), key, draft)).toEqual(
+      new Map([[key, newer]]),
+    );
+    const cleared = clearRetainedCommitDraft(entries, key, draft);
+    expect(cleared.has(key)).toBe(false);
+    expect(cleared.has("env-1\u0000/other")).toBe(true);
   });
 });

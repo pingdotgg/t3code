@@ -12,9 +12,15 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useVcsActionState } from "../../state/use-vcs-action-state";
+import {
+  clearRetainedCommitDraft,
+  retainedCommitDraftAtom,
+  retainedCommitDraftKey,
+} from "../../state/retained-commit-draft";
 import { ThreadHeader } from "./ThreadHeader";
 
 export function DraftThreadHeader(props: {
@@ -83,15 +89,47 @@ export function DraftThreadHeader(props: {
             Dialog.alert(gt`Could not pull`, atomCommandFailureMessage(result, messages));
         },
         onRunAction: async (input) => {
-          if (!canWriteGit || !props.cwd) return null;
+          const actionCwd = props.cwd;
+          if (!canWriteGit || !actionCwd) return null;
+          const retainedDraftKeyForAction = retainedCommitDraftKey(environmentId, actionCwd);
+          const retainedDraft =
+            typeof appAtomRegistry.get === "function"
+              ? appAtomRegistry.get(retainedCommitDraftAtom).get(retainedDraftKeyForAction)
+              : undefined;
+          const includesCommit =
+            input.action === "commit" ||
+            input.action === "commit_push" ||
+            input.action === "commit_push_pr";
+          let commitPhaseCompleted = false;
           const result = await runAction({
             ...input,
             projectId: props.project.id,
             actionId: uuidv4(),
+            onProgress: (event) => {
+              if (
+                includesCommit &&
+                ((event.kind === "phase_started" &&
+                  (event.phase === "push" || event.phase === "pr")) ||
+                  (event.kind === "action_failed" &&
+                    (event.phase === "push" || event.phase === "pr")))
+              ) {
+                commitPhaseCompleted = true;
+              }
+            },
           });
           if (AsyncResult.isFailure(result)) {
+            if (commitPhaseCompleted) {
+              appAtomRegistry.update(retainedCommitDraftAtom, (entries) =>
+                clearRetainedCommitDraft(entries, retainedDraftKeyForAction, retainedDraft),
+              );
+            }
             Dialog.alert(gt`Git action failed`, atomCommandFailureMessage(result, messages));
             return null;
+          }
+          if (includesCommit) {
+            appAtomRegistry.update(retainedCommitDraftAtom, (entries) =>
+              clearRetainedCommitDraft(entries, retainedDraftKeyForAction, retainedDraft),
+            );
           }
           return result.value;
         },
