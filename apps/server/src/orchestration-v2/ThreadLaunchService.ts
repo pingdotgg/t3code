@@ -13,7 +13,7 @@ import {
   type ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import type { GitCommandError } from "@t3tools/contracts/git";
+import { GitCommandError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Actor,
@@ -346,6 +346,17 @@ export class ThreadLaunchService extends Context.Service<
 >()("t3/orchestration-v2/ThreadLaunchService") {}
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
+const isGitCommandError = Schema.is(GitCommandError);
+
+/** Whether the Git driver marked the failure behind a preparation as temporary. */
+function isRetryableGitFailure(error: unknown): boolean {
+  for (let cause = error, depth = 0; depth < 4; depth++) {
+    if (isGitCommandError(cause)) return cause.retryable === true;
+    if (typeof cause !== "object" || cause === null || !("cause" in cause)) return false;
+    cause = cause.cause;
+  }
+  return false;
+}
 
 function failureDetail(error: unknown): string {
   if (isThreadLaunchError(error)) {
@@ -383,7 +394,11 @@ const make = Effect.gen(function* () {
       : Effect.succeed(strategy.branch ?? null);
   const preparationScope = yield* Scope.make("sequential");
   const scheduledLaunches = yield* Ref.make<ReadonlySet<CommandId>>(new Set());
-  yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
+  let shuttingDown = false;
+  yield* Effect.addFinalizer(() => {
+    shuttingDown = true;
+    return Scope.close(preparationScope, Exit.void);
+  });
 
   const mapError =
     (input: PreparationInput, operation: ThreadLaunchError["operation"], threadId?: ThreadId) =>
@@ -1474,7 +1489,7 @@ const make = Effect.gen(function* () {
         cause,
         message: failureDetail(cause),
         class: "validation_error",
-        retryable: false,
+        retryable: isRetryableGitFailure(cause),
       }),
     });
     const runIsPreparing = threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] }).pipe(
@@ -1596,12 +1611,15 @@ const make = Effect.gen(function* () {
           runId === null && holdsWorkspace && !Cause.hasInterruptsOnly(cause)
             ? setupTracker.failWorkspace(threadId, failureDetail(Cause.squash(cause)))
             : Effect.void,
-          failPreparedRun(
-            input,
-            threadId,
-            runId,
-            Cause.hasInterruptsOnly(cause) ? "Worktree setup cancelled." : Cause.squash(cause),
-          ),
+          // Recovery decides what a shutdown leaves: a workflow step's setup runs again.
+          shuttingDown && Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : failPreparedRun(
+                input,
+                threadId,
+                runId,
+                Cause.hasInterruptsOnly(cause) ? "Worktree setup cancelled." : Cause.squash(cause),
+              ),
         ),
       ),
       Effect.ignoreCause,
@@ -1974,9 +1992,15 @@ const make = Effect.gen(function* () {
       const workspacePreparation = run?.workspacePreparation;
       if (run?.status !== "preparing" || workspacePreparation === undefined) return;
       if (!(yield* reservePreparation(input.commandId))) return;
-      yield* scheduleRunPreparation(input, thread, run, workspacePreparation).pipe(
-        Effect.onError(() => releasePreparation(input.commandId)),
-      );
+      // Commands of an attempt a restart cut are already recorded, so each attempt needs its own ids.
+      const commandId = CommandId.make(`${input.commandId}:prepare:${yield* randomUuidV4}`);
+      yield* scheduleRunPreparation(
+        { ...input, commandId },
+        thread,
+        run,
+        workspacePreparation,
+        input.commandId,
+      ).pipe(Effect.onError(() => releasePreparation(input.commandId)));
     }).pipe(Effect.exit);
     if (Exit.isFailure(scheduled)) {
       yield* failPreparedRun(
@@ -2023,6 +2047,7 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2ThreadProjection["thread"],
     run: OrchestrationV2ThreadProjection["runs"][number],
     workspacePreparation: ThreadLaunchWorkspaceStrategy,
+    reservation: CommandId,
   ) {
     const { messages } = yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [run.userMessageId],
@@ -2065,6 +2090,7 @@ const make = Effect.gen(function* () {
       },
       input.threadId,
       run.id,
+      reservation,
     );
   });
 

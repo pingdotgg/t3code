@@ -1,4 +1,3 @@
-import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type {
   ProviderAuthInteraction,
   ProviderAuthState,
@@ -7,10 +6,7 @@ import type {
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 
-import {
-  readCodexSetupMode,
-  withProviderEnabled,
-} from "@t3tools/client-runtime/provider-instance-settings";
+import { readCodexSetupMode } from "@t3tools/client-runtime/provider-instance-settings";
 import { isBrokenVersion, welcomeAgentState } from "./welcomePage.logic";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
@@ -51,8 +47,8 @@ export function welcomeSetupStep(
   const state = welcomeAgentState(provider, settings);
   if (state === "disabled") return "turnOn";
   if (state === "checking") return "wait";
-  // A ChatGPT account instance that is not ready and not signed in moves to the CLI unless policy
-  // holds its mode. A signed-in one whose check failed, or one that could not load, keeps its
+  // A ChatGPT account instance that is not ready and not signed in moves to the CLI unless something
+  // holds its mode, such as a policy. A signed-in one whose check failed, or one that could not load, keeps its
   // mode for Settings to fix.
   const managed =
     state !== "ready" &&
@@ -80,17 +76,6 @@ export function welcomeSetupStep(
   if (needsSignIn && managed) return "done";
   if (needsSignIn) return provider.setup?.canAuthenticate ? "signIn" : "terminalSignIn";
   return "done";
-}
-
-/** The instance Set up saves: turned on, and out of ChatGPT account mode unless policy holds it. */
-export function setUpInstance(
-  instance: ProviderInstanceConfig,
-  setupModeLocked: boolean,
-): ProviderInstanceConfig {
-  const on = withProviderEnabled(instance, true);
-  if (setupModeLocked || readCodexSetupMode(on.config) !== "managed") return on;
-  const config = typeof on.config === "object" && on.config !== null ? on.config : {};
-  return { ...on, config: { ...config, setupMode: "existing" } };
 }
 
 /**

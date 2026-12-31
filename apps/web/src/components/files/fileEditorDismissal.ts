@@ -1,3 +1,5 @@
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
+
 interface FileEditorDismissalOptions {
   root: HTMLElement;
   editor: {
@@ -6,6 +8,19 @@ interface FileEditorDismissalOptions {
   isBlocked: () => boolean;
   isIgnoredTarget?: (event: PointerEvent) => boolean;
   onDismiss: () => void;
+}
+
+/**
+ * An Escape that closed the code's search box must not also close the dialog or sheet around it.
+ * The code text marks every Escape as used, even with nothing to close, so that alone is not enough.
+ */
+export function isCodeSearchEscape(event: Event): boolean {
+  const [source = null] = event.composedPath();
+  return (
+    event.defaultPrevented &&
+    isElementOfAnyWindow(source) &&
+    source.closest("[data-search-panel]") !== null
+  );
 }
 
 export function clearFileEditorNativeSelection(root: HTMLElement | null): void {

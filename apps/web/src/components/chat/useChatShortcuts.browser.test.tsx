@@ -19,6 +19,7 @@ import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import { FindBar } from "../FindBar";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { ThreadFindBar } from "./ThreadFindBar";
@@ -684,6 +685,61 @@ it("steps an open find before the branch picker even after focus leaves the inpu
   expect(branchOpens).toEqual(["open"]);
 });
 
+it("leaves Mod+G and Mod+Shift+G to a focused find bar or code search panel", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const branchOpens: string[] = [];
+  const threadSteps: number[] = [];
+  const barSteps: boolean[] = [];
+  const panelKeys: string[] = [];
+  // Like the code editor, whose panel is inside its shadow root.
+  const mountSearchPanel = (host: HTMLDivElement | null) => {
+    if (!host || host.shadowRoot) return;
+    const panel = document.createElement("div");
+    panel.dataset.searchPanel = "";
+    panel.innerHTML = '<input aria-label="Find in code" /><button>Match case</button>';
+    panel.addEventListener("keydown", (event) => panelKeys.push(event.key));
+    host.attachShadow({ mode: "open" }).append(panel);
+  };
+  const view = (closed: boolean) => (
+    <>
+      <ChatWithFindBar closed={closed} branchOpens={branchOpens} steps={threadSteps} />
+      <FindBar
+        label="Find in page"
+        query="needle"
+        countLabel="1/3"
+        noResults={false}
+        navigationDisabled={false}
+        focusRequestId={0}
+        onQueryChange={() => {}}
+        onStep={(forward) => barSteps.push(forward)}
+        onClose={() => {}}
+      />
+      <div ref={mountSearchPanel} />
+    </>
+  );
+  await using screen = await render(view(true), options);
+  for (const closed of [true, false]) {
+    await screen.rerender(view(closed));
+    barSteps.length = 0;
+    await userEvent.click(screen.getByRole("searchbox", { name: "Find in page" }));
+    await userEvent.keyboard("{Control>}g{/Control}");
+    await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+    expect(barSteps).toEqual([true, false]);
+
+    for (const control of [
+      screen.getByRole("textbox", { name: "Find in code" }),
+      screen.getByRole("button", { name: "Match case" }),
+    ]) {
+      panelKeys.length = 0;
+      await userEvent.click(control);
+      await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+      expect(panelKeys).toContain("G");
+    }
+  }
+  expect(threadSteps).toEqual([]);
+  expect(branchOpens).toEqual([]);
+});
+
 // The real composer is a ProseMirror editor that leaves an Escape it does not handle unclaimed.
 function ProseMirrorComposer() {
   const mount = (element: HTMLDivElement | null) => {
@@ -737,5 +793,23 @@ it("does not type an IME processing key into the composer before composition sta
   });
   document.body.dispatchEvent(key);
   expect(key.defaultPrevented).toBe(false);
+  expect(composerKeys).toEqual([]);
+});
+
+it("keeps Space out of the composer while a video is fullscreen", async () => {
+  const composerKeys: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={composerKeys} />
+      <video controls aria-label="clip" />
+    </>,
+    options,
+  );
+  const video = screen.getByLabelText("clip").element();
+  using _fullscreen = vi.spyOn(document, "fullscreenElement", "get").mockReturnValue(video);
+
+  await userEvent.keyboard(" ");
+
+  expect(document.activeElement).toBe(document.body);
   expect(composerKeys).toEqual([]);
 });

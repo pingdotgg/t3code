@@ -26,7 +26,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { RelativeTime } from "../../components/RelativeTime";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { compareTimestamps } from "../../lib/time";
 import { composerPullRequests } from "../../state/pull-requests";
@@ -59,8 +59,9 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   const gt = useGT();
   const messages = useMessages();
   const insets = useSafeAreaInsets();
-  const keyboardVisible = useKeyboardState((state) => state.isVisible);
-  const bottomInset = keyboardVisible ? 8 : Math.max(insets.bottom, 12);
+  // Android reports a floating or hardware keyboard as visible at height 0, covering nothing.
+  const keyboardCoversBottom = useKeyboardState((state) => state.height > 0);
+  const bottomInset = keyboardCoversBottom ? 8 : Math.max(insets.bottom, 12);
   const activity = useEnvironmentQuery(composerPullRequests.activity(target));
   const detail = useEnvironmentQuery(composerPullRequests.detail(target));
   const permissions = usePullRequestPermissions(params, detail.data);
@@ -281,7 +282,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>
                   <Text className="text-2xs text-foreground-muted">
-                    {formatCompactRelativeTime(comment.createdAt, messages)}
+                    <RelativeTime timestamp={comment.createdAt} />
                   </Text>
                 </View>
                 <PullRequestMarkdown markdown={comment.body} />
