@@ -202,6 +202,7 @@ export const make = (
           ...parents.map((parent) => path.join(input.topLevel, parent, ".gitattributes")),
         ],
         (file) => (file === "" ? Effect.succeed("-") : statSignature(fileSystem, file)),
+        { concurrency: 16 },
       );
       return `${input.config}\0${signatures.join("\0")}`;
     },
@@ -484,27 +485,32 @@ export const make = (
           }
         }
 
-        if (candidates.length > 0) {
-          const candidatePaths = candidates.map((entry) => entry.path);
-          const dropped = yield* noLongerStaged(input.topLevel, candidatePaths);
-          if (dropped === undefined) return undefined;
-          const renamed = yield* respelled(
-            input.topLevel,
-            candidatePaths,
-            input.fingerprint,
-            input.head,
-          );
-          for (const entry of candidates) {
-            if (dropped.has(entry.path) || renamed.has(entry.path)) {
-              updates.push(`0 ${entry.oid}\t${entry.path}`);
-            } else {
-              kept.add(entry.oid);
-            }
+        const candidatePaths = candidates.map((entry) => entry.path);
+        const none: ReadonlySet<string> = new Set();
+        const { dropped, renamed } = yield* Effect.all(
+          {
+            dropped:
+              candidates.length === 0
+                ? Effect.succeed(none)
+                : noLongerStaged(input.topLevel, candidatePaths),
+            renamed:
+              candidates.length === 0
+                ? Effect.succeed(none)
+                : respelled(input.topLevel, candidatePaths, input.fingerprint, input.head),
+          },
+          { concurrency: "unbounded" },
+        );
+        if (dropped === undefined) return undefined;
+        for (const entry of candidates) {
+          if (dropped.has(entry.path) || renamed.has(entry.path)) {
+            updates.push(`0 ${entry.oid}\t${entry.path}`);
+          } else {
+            kept.add(entry.oid);
           }
         }
-
         if (kept.size > 0) {
-          // Only refs keep objects from gc; a blob whose checkpoint was deleted may be gone.
+          // Only refs keep objects from gc; a blob whose checkpoint was deleted may be gone. Checked
+          // last, so a prune during the reads above cannot leave a checkpoint without it.
           const objects = yield* execute({
             operation,
             cwd: input.topLevel,
@@ -782,9 +788,15 @@ export const make = (
     }) {
       const { directory } = input.location;
       const root = path.dirname(directory);
-      yield* fileSystem.makeDirectory(directory, { recursive: true });
-      const indexChecksum = yield* checksum(input.indexFile);
       const metaFile = path.join(directory, "meta.json");
+      yield* fileSystem.makeDirectory(directory, { recursive: true });
+      const readPreviousMeta = fileSystem
+        .readFileString(metaFile)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
+      const [indexChecksum, previousMeta] = yield* Effect.all(
+        [checksum(input.indexFile), readPreviousMeta],
+        { concurrency: "unbounded" },
+      );
       yield* fileSystem.writeFileString(
         `${metaFile}.tmp`,
         yield* encodeMeta({
@@ -797,9 +809,6 @@ export const make = (
       );
       // The same tree reuses the index's name. Its old meta must not vouch for entries hashed
       // under other conversion rules if the server stops between the two renames.
-      const previousMeta = yield* fileSystem
-        .readFileString(metaFile)
-        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
       const rulesChanged = yield* decodeMeta(previousMeta).pipe(
         Effect.map((meta) => meta.fingerprint !== input.fingerprint),
         Effect.orElseSucceed(() => false),
@@ -835,6 +844,7 @@ export const make = (
             })),
             Effect.orElseSucceed(() => ({ entry, at: 0 })),
           ),
+        { concurrency: 16 },
       );
       const stale = others
         .toSorted((left, right) => right.at - left.at)
