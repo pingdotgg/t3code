@@ -10,6 +10,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -180,12 +181,26 @@ it.effect("reports a guest request sent after restart without announcing it agai
     yield* TestClock.adjust("1 second");
 
     // A fresh subscriber sees only the stored thread and events from now on.
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const restored = yield* Deferred.make<void>();
     const services = yield* Layer.build(
-      OrchestrationMilestones.layer.pipe(Layer.provideMerge(MilestoneHub.layer)),
+      OrchestrationMilestones.layer.pipe(
+        Layer.provideMerge(MilestoneHub.layer),
+        Layer.provide(
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            ...projections,
+            getPendingGuestSnapshot: () =>
+              projections
+                .getPendingGuestSnapshot()
+                .pipe(Effect.tap(() => Deferred.succeed(restored, undefined))),
+          }),
+        ),
+      ),
     );
     const hub = Context.get(services, MilestoneHub.MilestoneHub);
     const requests = yield* hub.subscribe({ types: ["thread.guest_request"] });
     yield* Context.get(services, OrchestrationMilestones.OrchestrationMilestones).start();
+    yield* Deferred.await(restored);
     yield* sendGuestMessage(orchestrator, "send-after-restart");
     const next = GuestMessageId.make("guest-message:next");
     yield* submit(next);

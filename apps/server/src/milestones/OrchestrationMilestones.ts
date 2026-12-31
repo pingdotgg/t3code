@@ -239,19 +239,21 @@ const make = Effect.gen(function* () {
   const start: OrchestrationMilestones["Service"]["start"] = Effect.fn(
     "OrchestrationMilestones.start",
   )(function* () {
-    // Resume at the snapshot's sequence so a resolution during startup cannot fall between reads.
-    const snapshot = yield* projections.getPendingGuestSnapshot().pipe(
-      Effect.tapError((cause) =>
-        Effect.logWarning("Reading pending guest requests failed", { cause }),
-      ),
-      Effect.orElseSucceed(() => undefined),
-    );
-    if (snapshot) guestPending = snapshot.pending;
-    const events = snapshot
-      ? engine.streamDomainEventsFrom(snapshot.snapshotSequence)
-      : engine.streamDomainEvents;
     yield* forkParked(
-      Stream.runForEach(events, handle).pipe(
+      Effect.gen(function* () {
+        // Read once activated: an earlier sequence would replay startup recovery as fresh news.
+        const snapshot = yield* projections.getPendingGuestSnapshot().pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Reading pending guest requests failed", { cause }),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (snapshot) guestPending = snapshot.pending;
+        const events = snapshot
+          ? engine.streamDomainEventsFrom(snapshot.snapshotSequence)
+          : engine.streamDomainEvents;
+        yield* Stream.runForEach(events, handle);
+      }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestration milestone stream failed", { cause }),
         ),

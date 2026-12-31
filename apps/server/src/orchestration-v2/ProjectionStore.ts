@@ -15119,7 +15119,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getPendingGuestSnapshot = Effect.fn("ProjectionStore.getPendingGuestSnapshot")(
       function* () {
         // An expired link stops new submissions, but its owner can still answer pending ones.
-        const rows = yield* sql`
+        const rows = yield* sql<{
+          readonly thread_id: string;
+          readonly share_id: string;
+          readonly message_id: string;
+        }>`
           SELECT t.thread_id, ${indexedField("$.guestShare.id")} AS share_id,
             json_extract(message.value, '$.id') AS message_id
           FROM orchestration_v2_projection_threads t
@@ -15129,19 +15133,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND t.deleted_at IS NULL AND t.archived_at IS NULL
             AND json_extract(message.value, '$.status') = 'pending'
         `;
-        const isPendingGuest = Schema.is(
-          Schema.Struct({
-            thread_id: ThreadId,
-            share_id: GuestShareId,
-            message_id: GuestMessageId,
-          }),
-        );
         const pending = new Map<ThreadId, Map<GuestMessageId, GuestShareId>>();
         for (const row of rows) {
-          if (!isPendingGuest(row)) continue;
-          const messages = pending.get(row.thread_id) ?? new Map<GuestMessageId, GuestShareId>();
-          messages.set(row.message_id, row.share_id);
-          pending.set(row.thread_id, messages);
+          const threadId = ThreadId.make(row.thread_id);
+          const messages = pending.get(threadId) ?? new Map<GuestMessageId, GuestShareId>();
+          messages.set(GuestMessageId.make(row.message_id), GuestShareId.make(row.share_id));
+          pending.set(threadId, messages);
         }
         return { pending, snapshotSequence: yield* latestThreadSequence };
       },
