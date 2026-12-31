@@ -384,9 +384,13 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     return Atom.make((get) => {
       const state = shellStateValue(get(shellStateAtom(environmentId)));
       const cut = state === null ? undefined : Option.getOrNull(state.snapshot)?.olderSettled;
-      // A cached shell (an environment not connected yet, or offline) must not hold the shelf
-      // back for other environments, so it lists what it holds until its first snapshot.
-      if (state === null || cut === undefined || state.generation === 0) return keep(NO_PAGES);
+      if (state === null || cut === undefined) return keep(NO_PAGES);
+      const held = Option.getOrNull(get.self<OlderSettledPages>());
+      // Growing another environment remounts all rows. Keep this shelf's pages while it is
+      // paused, without a frontier that would hold the other environments back.
+      if (state.generation === 0) {
+        return keep(held === null ? NO_PAGES : { ...NO_PAGES, reads: held.reads });
+      }
       let frontier: OrchestrationV2OlderSettledCursor = { settledAt: cut.before };
       if (pages === 0) return keep({ reads: [], frontier, status: "ready" });
       const reads: OrchestrationV2ThreadFamily[] = [];
@@ -399,11 +403,17 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         );
         const page = selectEnvironmentQueryData(result);
         if (page === null) {
-          return keep({
-            reads,
-            frontier,
-            status: threadFamilyRead(result) === "failed" ? "failed" : "pending",
-          });
+          const status = threadFamilyRead(result) === "failed" ? "failed" : "pending";
+          // A cache resume keeps the pages it holds until all are read again. A pending frontier
+          // would hide their rows; a failed one does not, and Retry reads from it.
+          if (state.resumedFromCache && held !== null && held.reads.length > reads.length) {
+            return keep({
+              reads: held.reads,
+              frontier: status === "failed" ? frontier : null,
+              status,
+            });
+          }
+          return keep({ reads, frontier, status });
         }
         reads.push(page);
         const last = page.threads.at(-1);
