@@ -3624,6 +3624,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 (shell) => shell.providerThreadId === providerThread.id,
               ),
             ),
+          // Cursor takes a steer at its next step, which a long tool or subagent holds back for minutes.
+          reportsSteerAcceptance: true,
           ensureThread: Effect.fn("CursorAdapter.ensureThread")(
             function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput) {
               const opened = yield* openAgent({
@@ -3772,24 +3774,19 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               }
               // The agent answers a steer with new steps in the same run.
               context.answerPasses = 0;
-              // Cursor takes a steer at its next step, which a long tool or subagent holds back.
-              // Unread until then, so a Stop or a restart does not leave it shown as delivered.
-              const reportSteer = (status: "pending" | "completed") =>
-                emitProviderEvent({
-                  type: "steer.updated",
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
-                  threadId: turnInput.threadId,
-                  runId: turnInput.runId,
-                  messageId: turnInput.message.messageId,
-                  status,
-                });
-              if (context.run.steer !== undefined) yield* reportSteer("pending");
               const outcome =
                 context.run.steer === undefined
                   ? "revert_to_followup"
                   : yield* context.run.steer(text);
               if (outcome === "complete_delivered") {
-                yield* reportSteer("completed");
+                yield* emitProviderEvent({
+                  type: "steer.updated",
+                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  threadId: turnInput.threadId,
+                  runId: turnInput.runId,
+                  messageId: turnInput.message.messageId,
+                  status: "completed",
+                });
                 return;
               }
               if (context.interrupted) {

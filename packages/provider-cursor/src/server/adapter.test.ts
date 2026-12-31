@@ -33,7 +33,6 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -2204,7 +2203,7 @@ describe("CursorAdapter", () => {
   );
 
   it.effect(
-    "rewrites skills on live steers and returns a decline without waiting for completion",
+    "rewrites skills on live steers, confirms only those Cursor took and returns a decline at once",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -2263,11 +2262,15 @@ describe("CursorAdapter", () => {
         }
 
         const turn = yield* thread.startTurn("Review the code.");
-        yield* turn.steer("$review $acme-deploy $private Look at the tests instead.");
+        const messageId = MessageId.make("cursor-taken-steer");
+        yield* turn.steer("$review $acme-deploy $private Look at the tests instead.", {
+          messageId,
+        });
         assert.deepEqual(steered, ["/review /acme-deploy $private Look at the tests instead."]);
         assert.equal(cancelled, 0);
 
-        yield* turn.steer("$grill-me My plan.");
+        const skillMessageId = MessageId.make("cursor-taken-skill-steer");
+        yield* turn.steer("$grill-me My plan.", { messageId: skillMessageId });
         // Cursor hides `disable-model-invocation` skills from the model, so the SDK prompt carries them.
         assert.include(steered.at(-1), "Ask one question at a time.");
 
@@ -2283,57 +2286,17 @@ describe("CursorAdapter", () => {
 
         yield* turn.interrupt();
         assert.equal(cancelled, 1);
+        yield* turn.awaitTerminal();
+        // A declined steer stays unread, so the server still owes it to the agent.
+        assert.isTrue(harness.session.reportsSteerAcceptance);
+        assert.deepEqual(
+          harness.eventsOf("steer.updated").map((event) => [event.messageId, event.status]),
+          [
+            [messageId, "completed"],
+            [skillMessageId, "completed"],
+          ],
+        );
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
-  );
-
-  it.effect("reports a steer as pending until Cursor takes it", () =>
-    Effect.gen(function* () {
-      const held = yield* Deferred.make<void>();
-      const taken = yield* Deferred.make<void>();
-      const finished = yield* Deferred.make<ReturnType<typeof cursorRunResult>>();
-      const { harness, thread } = yield* openCursorHarness({
-        agentId: "native-cursor-held-steer",
-        onSend: ({ agentId, runId }) =>
-          Effect.succeed({
-            agentId,
-            runId,
-            wait: Deferred.await(finished),
-            cancel: Effect.void,
-            steer: (text) =>
-              text === "Decline this."
-                ? Effect.succeed("revert_to_followup" as const)
-                : Deferred.succeed(held, undefined).pipe(
-                    Effect.andThen(Deferred.await(taken)),
-                    Effect.as("complete_delivered" as const),
-                  ),
-          }),
-      });
-      const reports = () =>
-        harness.eventsOf("steer.updated").map(({ messageId, status }) => [messageId, status]);
-      const messageId = MessageId.make("cursor-held-steer");
-      const declinedId = MessageId.make("cursor-declined-steer");
-
-      const turn = yield* thread.startTurn("Review the code.");
-      const steer = yield* turn.steer("Look at the tests.", { messageId }).pipe(Effect.forkScoped);
-      yield* Deferred.await(held);
-      yield* harness.awaitEventOf("steer.updated");
-      assert.deepEqual(reports(), [[messageId, "pending"]]);
-
-      yield* Deferred.succeed(taken, undefined);
-      yield* Fiber.join(steer);
-      yield* harness.awaitEventOf("steer.updated", ({ status }) => status === "completed");
-      yield* Effect.exit(turn.steer("Decline this.", { messageId: declinedId }));
-      yield* Deferred.succeed(
-        finished,
-        cursorRunResult("finished", { id: "cursor-held-steer-run" }),
-      );
-      yield* turn.awaitTerminal();
-      assert.deepEqual(reports(), [
-        [messageId, "pending"],
-        [messageId, "completed"],
-        [declinedId, "pending"],
-      ]);
-    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("does not load a skill named only in handed-off history", () =>
