@@ -3761,6 +3761,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (event.defaultPrevented || event.repeat || isCommandPaletteOpen() || isModelPickerOpen()) {
         return;
       }
+      // An input method commits its open word after this keydown, so switching now would move the word.
+      if (event.isComposing || event.keyCode === 229) return;
       if (isInsideKeybindingCapture(event.target)) return;
       const command = resolveShortcutCommand(event, keybindings, {
         platform: navigator.platform,
