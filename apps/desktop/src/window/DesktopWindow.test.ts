@@ -124,6 +124,7 @@ function makeFakeBrowserWindow() {
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     hide: vi.fn(),
     isDestroyed: vi.fn(() => false),
+    isFocused: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
     isMinimized: vi.fn(() => false),
@@ -1191,6 +1192,44 @@ describe("DesktopWindow", () => {
     }),
   );
 
+  it.effect("brings the window last worked in forward for a capture", () =>
+    Effect.gen(function* () {
+      const main = makeFakeBrowserWindow();
+      const popout = makeFakeBrowserWindow();
+      const revealed: Array<string> = [];
+      const layer = layerTest({
+        window: main.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        onReveal: (window) => revealed.push(window === popout.window ? "popout" : "main"),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        main.windowListeners.get("ready-to-show")?.();
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        main.webContentsListeners.get("did-create-window")?.(popout.window, {
+          frameName: "t3-thread-popout:1",
+        });
+        const capture = Effect.gen(function* () {
+          revealed.length = 0;
+          yield* desktopWindow.dispatchSnapShotEvent({ type: "started", id: captureOne });
+          yield* desktopWindow.activateForCapture;
+          return [...revealed];
+        });
+
+        popout.windowListeners.get("focus")?.();
+        assert.deepEqual(yield* capture, ["popout", "popout"]);
+        main.windowListeners.get("focus")?.();
+        assert.deepEqual(yield* capture, ["main", "main"]);
+        popout.windowListeners.get("focus")?.();
+        popout.windowListeners.get("closed")?.();
+        assert.deepEqual(yield* capture, ["main", "main"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect.each([
     { platform: "linux" as const, expectedHeight: 52 },
     { platform: "win32" as const, expectedHeight: 40 },
@@ -1272,6 +1311,64 @@ describe("DesktopWindow", () => {
         assert.deepEqual(fakeWindow.setOpacity.mock.calls, [[0]]);
         assert.deepEqual(popout.setOpacity.mock.calls, [[0]]);
       }).pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => vi.useRealTimers())));
+    }),
+  );
+
+  it.effect("opens a thread pop-out beside the ones already open, inside the work area", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window");
+        if (!didCreateWindow) {
+          return yield* Effect.die("did-create-window listener was not registered");
+        }
+        const getDisplayMatching = vi.mocked(Electron.screen.getDisplayMatching);
+        const display = getDisplayMatching.getMockImplementation()!;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => getDisplayMatching.mockImplementation(display)),
+        );
+        getDisplayMatching.mockReturnValue({
+          workArea: { x: 0, y: 25, width: 1920, height: 870 },
+        } as Electron.Display);
+
+        const open = (index: number) => {
+          const popout = makeFakeBrowserWindow();
+          let bounds = { x: 420, y: 60, width: 1080, height: 800 };
+          popout.getBounds.mockImplementation(() => bounds);
+          popout.setBounds.mockImplementation((next: typeof bounds) => {
+            bounds = next;
+          });
+          didCreateWindow(popout.window, { frameName: `t3-thread-popout:${index}` });
+          return popout;
+        };
+        const position = (popout: ReturnType<typeof open>) => {
+          const { x, y } = popout.getBounds();
+          return { x, y };
+        };
+
+        const first = open(1);
+        const second = open(2);
+        // The third has no room left below, so it starts again from the top.
+        assert.deepEqual([first, second, open(3)].map(position), [
+          { x: 420, y: 60 },
+          { x: 448, y: 88 },
+          { x: 476, y: 25 },
+        ]);
+
+        // Every step to the right of the first would fully cover the smaller second one.
+        first.setBounds({ x: 400, y: 60, width: 1080, height: 800 });
+        second.setBounds({ x: 900, y: 150, width: 620, height: 500 });
+        assert.deepEqual(position(open(4)), { x: 0, y: 81 });
+      }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
 

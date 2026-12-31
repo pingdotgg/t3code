@@ -839,6 +839,13 @@ describe("PreviewManager", () => {
         expect(
           (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
         ).toHaveBeenLastCalledWith(false);
+        beforeInput(
+          { preventDefault: vi.fn() } as never,
+          { ...key, key: "V", code: "KeyV", shift: true } as never,
+        );
+        expect(
+          (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
+        ).toHaveBeenLastCalledWith(false);
         // Dvorak types "," on KeyW: Settings stays live and the tab is not closed as mod+w.
         yield* manager.setForwardedShortcuts([
           { command: "view.reopenClosed", shortcut },
