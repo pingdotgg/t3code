@@ -683,7 +683,7 @@ export interface ProjectionRecordFilter {
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
   /** Only provider threads visible to this thread with pending background tasks. */
   readonly providerThreadsWithPendingBackgroundTasksOnly?: true;
-  /** Only provider threads of this session, found without reading the thread's subagents. */
+  /** Only provider threads visible to this thread that belong to this session. */
   readonly providerThreadSessionId?: ProviderSessionId;
   readonly providerTurnIds?: ReadonlyArray<ProviderTurnId>;
   /** A null attempt selects runless provider turns. */

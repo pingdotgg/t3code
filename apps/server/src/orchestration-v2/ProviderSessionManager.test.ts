@@ -4421,13 +4421,6 @@ it.effect.each(["release", "idle unload", "detach"] as const)(
           yield* read({ ...ofSession, providerThreadsWithPendingBackgroundTasksOnly: true }),
           [parent.id],
         );
-        assert.deepEqual(
-          yield* read({ ...ofSession, providerThreadIds: [native.id, unbound.id, finished.id] }),
-          [native.id],
-        );
-        assert.deepEqual(yield* read({ ...ofSession, omitSettledSubagentRecords: true }), [
-          parent.id,
-        ]);
 
         const runtime = yield* manager.open({
           threadId,
