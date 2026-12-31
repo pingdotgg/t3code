@@ -1834,6 +1834,7 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
         yield* acceptDuringTurn(threadId, box.environmentId);
         yield* Effect.promise(() => uploadStarted.promise);
         const probesBefore = yield* Ref.get(b.probes);
+        yield* Ref.set(c.descriptor, { ...healthy, label: "Renamed box" });
         const second = ThreadId.make("thread:laptop-other");
         yield* acceptDuringTurn(second, healthy.environmentId);
         expect(yield* Ref.get(b.probes)).toBe(probesBefore);
@@ -1842,7 +1843,7 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
           Effect.timeoutOption("10 seconds"),
         );
         const { thread } = yield* a.orchestrator.getThreadProjection(second);
-        expect(thread.handoff?.state).toBe("departed");
+        expect(thread.handoff).toMatchObject({ state: "departed", label: "Renamed box" });
       }),
     ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
   }).pipe(Effect.provide(layerTestHost)),
