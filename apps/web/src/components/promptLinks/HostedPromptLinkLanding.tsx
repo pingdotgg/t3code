@@ -1,3 +1,4 @@
+import { parseProjectDraftLink } from "@t3tools/client-runtime/project-draft-link";
 import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
 import {
   type LinkedPrompt,
@@ -67,6 +68,20 @@ function summarize(
     description: resolve(msg("It opens as a draft. Nothing runs until you press Send.")),
   };
   const url = new URL(appPath, window.location.origin);
+  if (url.pathname === "/new/draft") {
+    const parsed = parseProjectDraftLink(url.search, resolve, { locale });
+    if (!parsed.ok) return parsed;
+    const { target, prompt } = parsed.value;
+    return {
+      ok: true,
+      value: {
+        ...PROMPT_HEADER,
+        title: prompt ? PROMPT_HEADER.title : resolve(msg("New thread")),
+        prompt,
+        details: [target.environmentId, target.projectId],
+      },
+    };
+  }
   if (url.pathname !== "/new") {
     const prompt = parseThreadLinkPrompt(url.search, resolve, { locale });
     if (!prompt.ok) return prompt;

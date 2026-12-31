@@ -27,16 +27,19 @@ export async function applyLinkedPromptToThreadDraft(
   ref: ScopedThreadRef,
   prompt: LinkedPrompt,
   notice: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   try {
     await waitForComposerDraftsLoaded();
   } catch {
+    if (signal?.aborted) return;
     alert(
       m(msg("Could not open link")),
       m(msg("Drafts could not be loaded, so the prompt was not added.")),
     );
     return;
   }
+  if (signal?.aborted) return;
   const draftKey = `${ref.environmentId}:${ref.threadId}`;
   const action = linkedThreadDraftAction(
     readComposerDraft(draftKey).text,
@@ -52,7 +55,7 @@ export async function applyLinkedPromptToThreadDraft(
     { title: m(msg("Keep mine")), style: "cancel" },
     { title: m(msg({ context: "verb, replaces the draft" })`Replace`), style: "default" },
   ]);
-  if (index === 1) replaceDraftWithPrompt(ref, draftKey, prompt.text);
+  if (!signal?.aborted && index === 1) replaceDraftWithPrompt(ref, draftKey, prompt.text);
 }
 
 export function copyPromptLink(prompt: string): void {

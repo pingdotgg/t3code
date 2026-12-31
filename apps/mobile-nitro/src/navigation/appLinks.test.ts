@@ -3,6 +3,17 @@ import { describe, expect, it } from "@effect/vitest";
 import { parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 
+it("keeps an exact draft link separate from recent-repository and thread links", () => {
+  const search = "environmentId=env-1&projectId=project-1&prompt=Fix%20this%0ARead%20only.";
+  for (const prefix of ["t3code://", "t3nitro://", "https://app.t3.codes/"]) {
+    expect(parseAppLink(prefix + "new/draft?" + search)).toEqual({ kind: "project-draft", search });
+  }
+  expect(parseAppLink("t3code://new/draft?prompt=abc")).toEqual({
+    kind: "project-draft",
+    search: "prompt=abc",
+  });
+});
+
 describe("parseAppLink", () => {
   it("maps apps/mobile paths across t3nitro, t3code, and https://app.t3.codes", () => {
     expect(parseAppLink("t3nitro://threads/env%201/thread-1")).toEqual({

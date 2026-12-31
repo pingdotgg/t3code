@@ -2,7 +2,26 @@ import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { buildNewThreadLink } from "@t3tools/shared/promptLinks";
-import { describe, expect, it } from "vite-plus/test";
+import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Option from "effect/Option";
+import { mSource } from "gt-i18n";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type SupervisorConnectionState,
+} from "./connection/model.ts";
+import {
+  EMPTY_SHELL_STATE,
+  ShellSyncError,
+  type EnvironmentShellState,
+} from "./state/environmentShells.ts";
+import { v2Project, v2ShellSnapshot } from "./state/orchestrationV2TestFixtures.ts";
+import { openProjectDraftLink, parseProjectDraftLink } from "./projectDraftLink.ts";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
   findPromptLinkProjects,
@@ -215,6 +234,223 @@ const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => 
   canonicalKey,
   locator: { source: "git-remote", remoteName: "origin", remoteUrl: `https://${canonicalKey}` },
   ...(origin ? { origin: { canonicalKey: origin } } : {}),
+});
+
+describe("targeted draft links", () => {
+  const target = "environmentId=env-1&projectId=project-1";
+  const search = target + "&prompt=Review%20the%20failed%20job%0ARead%20only.";
+
+  it("decodes once and accepts only a project and a sanitized prompt", () => {
+    const parsed = parseProjectDraftLink(
+      target +
+        "&prompt=One%0D%0ATwo%20%2B%20%26%20%250A%E2%80%8B&repo=a/b&pr=a/b/1&draftId=old&branch=other&worktreePath=/elsewhere&provider=other&model=other&runtimeMode=full-access&send=1",
+    );
+    expect(parsed).toEqual({
+      ok: true,
+      value: {
+        target: { environmentId: "env-1", projectId: "project-1" },
+        prompt: { text: "One\nTwo + & %0A", hiddenCharacters: 1 },
+      },
+    });
+    expect(parseProjectDraftLink(target)).toMatchObject({ ok: true, value: { prompt: null } });
+    expect(parseProjectDraftLink(target + "&prompt=" + "x".repeat(8000)).ok).toBe(true);
+    for (const invalid of [
+      "prompt=hi",
+      "environmentId=env-1&prompt=hi",
+      "projectId=project-1&prompt=hi",
+      "environmentId=+&projectId=p&prompt=hi",
+      "environmentId=e&projectId=&prompt=hi",
+      search + "&environmentId=env-2",
+      search + "&projectId=p",
+      search + "&prompt=again",
+      target + "&prompt=+",
+      target + "&prompt=%E2%80%8B",
+      target + "&prompt=" + "x".repeat(8001),
+    ])
+      expect(parseProjectDraftLink(invalid).ok).toBe(false);
+  });
+
+  function machines() {
+    const registry = AtomRegistry.make();
+    onTestFinished(() => registry.dispose());
+    const requested = EnvironmentId.make("env-1");
+    const other = EnvironmentId.make("env-2");
+    const entries = new Map(
+      [other, requested].map((environmentId) => [
+        environmentId,
+        {
+          target: new PrimaryConnectionTarget({
+            environmentId,
+            label: environmentId,
+            httpBaseUrl: `https://${environmentId}.example.test`,
+            wsBaseUrl: `wss://${environmentId}.example.test`,
+          }),
+          profile: Option.none(),
+          enabled: true,
+        },
+      ]),
+    );
+    const catalogValueAtom = Atom.make({ isReady: true, entries });
+    const stateAtom = Atom.family((_id: EnvironmentId) =>
+      Atom.make(
+        AsyncResult.success<SupervisorConnectionState>({
+          ...AVAILABLE_CONNECTION_STATE,
+          phase: "connected",
+        }),
+      ),
+    );
+    const snapshot = (id: EnvironmentId) => ({
+      ...v2ShellSnapshot,
+      projects: [
+        {
+          ...v2Project,
+          id: ProjectId.make("project-1"),
+          title: `Checkout on ${id}`,
+          repositoryIdentity: identity("github.com/example/repo"),
+        },
+      ],
+    });
+    const stateValueAtom = Atom.family((id: EnvironmentId) =>
+      Atom.make<EnvironmentShellState>({
+        ...EMPTY_SHELL_STATE,
+        status: "live",
+        snapshot: Option.some(snapshot(id)),
+      }),
+    );
+    const session = Atom.make<AuthSessionState | null>({
+      authenticated: true,
+      scopes: [AuthOrchestrationOperateScope],
+      auth: {
+        policy: "remote-reachable",
+        bootstrapMethods: [],
+        sessionMethods: [],
+        sessionCookieName: "t3_session",
+      },
+    });
+    const readingShell = Promise.withResolvers<void>();
+    const done = Promise.withResolvers<void>();
+    const open = vi.fn(() => done.resolve());
+    const fail = vi.fn(() => done.resolve());
+    const start = (query = search, waitForDrafts?: () => Promise<void>) =>
+      openProjectDraftLink({
+        registry,
+        search: query,
+        resolve: mSource,
+        environmentCatalog: { catalogValueAtom, stateAtom },
+        environmentShell: {
+          stateValueAtom: (id) => {
+            readingShell.resolve();
+            return stateValueAtom(id);
+          },
+        },
+        environmentSession: { sessionStateValueAtom: () => session },
+        ...(waitForDrafts ? { waitForDrafts } : {}),
+        open,
+        fail,
+      });
+    const shell = stateValueAtom(requested);
+    const live = registry.get(shell);
+    return {
+      start,
+      registry,
+      entries,
+      catalogValueAtom,
+      connection: stateAtom(requested),
+      session,
+      shell,
+      live,
+      open,
+      fail,
+      done: done.promise,
+      readingShell: readingShell.promise,
+    };
+  }
+
+  it.each(["warm", "cold"])(
+    "opens once on a %s launch with the same repo and project ID on two machines",
+    async (launch) => {
+      const fixture = machines();
+      const { registry, connection, shell, live, open } = fixture;
+      if (launch === "cold") {
+        registry.set(fixture.catalogValueAtom, { isReady: false, entries: new Map() });
+        registry.set(
+          connection,
+          AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connecting" }),
+        );
+        registry.set(shell, {
+          ...live,
+          status: "cached",
+          error: Option.some(new ShellSyncError({ cause: new Error("Stream disconnected") })),
+        });
+      }
+      fixture.start();
+      if (launch === "cold") {
+        registry.set(fixture.catalogValueAtom, { isReady: true, entries: fixture.entries });
+        registry.set(
+          connection,
+          AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" }),
+        );
+        await fixture.readingShell;
+        expect(open).not.toHaveBeenCalled();
+        registry.set(shell, live);
+      }
+      await fixture.done;
+      registry.set(shell, { ...live, status: "synchronizing" });
+      registry.set(shell, live);
+      expect(fixture.fail).not.toHaveBeenCalled();
+      expect(open).toHaveBeenCalledExactlyOnceWith(
+        {
+          target: { environmentId: "env-1", projectId: "project-1" },
+          prompt: { text: "Review the failed job\nRead only.", hiddenCharacters: 0 },
+        },
+        "Checkout on env-1",
+      );
+    },
+  );
+
+  it.each(["unknown machine", "missing project", "offline", "denied"])(
+    "never falls back for %s",
+    async (reason) => {
+      const { start, registry, connection, session, shell, live, open, fail, done } = machines();
+      if (reason === "offline")
+        registry.set(
+          connection,
+          AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "offline" }),
+        );
+      if (reason === "denied") registry.set(session, { ...registry.get(session)!, scopes: [] });
+      if (reason === "missing project")
+        registry.set(shell, {
+          ...live,
+          snapshot: Option.some({ ...v2ShellSnapshot, projects: [] }),
+        });
+      start(reason === "unknown machine" ? search.replace("env-1", "gone") : search);
+      await done;
+      expect(fail).toHaveBeenCalledWith(expect.stringContaining("reconnect"));
+      expect(open).not.toHaveBeenCalled();
+    },
+  );
+
+  it("leaves drafts alone when disk hydration fails", async () => {
+    const { start, open, fail, done } = machines();
+    start(search, () => Promise.reject(new Error("Unreadable drafts")));
+    await done;
+    expect(open).not.toHaveBeenCalled();
+    expect(fail).toHaveBeenCalledWith(expect.stringContaining("Drafts could not be loaded"));
+  });
+
+  it("drops a superseded link while drafts hydrate", async () => {
+    const { start, open, done } = machines();
+    const load = Promise.withResolvers<void>();
+    const cancel = start(search, () => load.promise);
+    cancel();
+    load.resolve();
+    start(target + "&prompt=Second");
+    await done;
+    expect(open).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ prompt: { text: "Second", hiddenCharacters: 0 } }),
+      "Checkout on env-1",
+    );
+  });
 });
 
 describe("findPromptLinkProjects", () => {

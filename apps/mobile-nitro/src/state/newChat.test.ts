@@ -108,6 +108,7 @@ vi.mock("./threads.ts", () => ({
 import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
+  beginNewChatInProject,
   moveUnsentNewChats,
   newChatDraftAtom,
   newChatSent,
@@ -327,4 +328,25 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
+});
+
+it("opens an explicitly targeted draft without carrying the current PR checkout or sending", async () => {
+  await drafts.waitForComposerDraftsLoaded();
+  const target = {
+    environmentId: EnvironmentId.make("other-machine"),
+    projectId: ProjectId.make("project"),
+  };
+  const previous = drafts.readComposerDraft("env:unsent");
+  const draft = beginNewChatInProject(target);
+  const key = `${target.environmentId}:${draft.threadId}`;
+  expect(drafts.readComposerDraft(key).newChat).toEqual({
+    ...target,
+    threadId: draft.threadId,
+    baseBranch: null,
+    workspaceMode: null,
+    startFromOrigin: null,
+    repositories: null,
+  });
+  expect(drafts.readComposerDraft("env:unsent")).toBe(previous);
+  expect(enqueueNewChat).not.toHaveBeenCalled();
 });

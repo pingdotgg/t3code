@@ -100,6 +100,7 @@
     "./project-content-search": "./src/projectContentSearch.ts",
     "./user-message": "./src/userMessage.ts",
     "./new-provider": "./src/newProvider.ts",
+    "./project-draft-link": "./src/projectDraftLink.ts",
     "./prompt-links": "./src/promptLinks.ts",
     "./provider-environment-variables": "./src/providerEnvironmentVariables.ts",
     "./provider-install": "./src/providerInstall.ts",

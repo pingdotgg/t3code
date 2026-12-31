@@ -19,6 +19,7 @@ import { m } from "../i18n/messages.ts";
 import {
   resolvePendingNewTaskPromptLink,
   takeNewTaskPromptLink,
+  takeProjectDraftLink,
 } from "../features/prompt-links/newTaskPromptLink.ts";
 import {
   resolvePendingThreadPromptLink,
@@ -105,6 +106,7 @@ export function useSelectedSplitDetail(tab: keyof TabRoutes): SelectedSplitDetai
 
 let container: Container | null = null;
 let queued: AppLink | null = null;
+let pendingProjectLink: { routeKey: string | undefined; cancel: () => void } | null = null;
 
 /** The `ref` for App's NavigationContainer. */
 export function attachRootNavigation(ref: Container | null): void {
@@ -411,7 +413,15 @@ export function openAppLink(link: AppLink): void {
     queued = link;
     return;
   }
+  pendingProjectLink?.cancel();
+  pendingProjectLink = null;
   switch (link.kind) {
+    case "project-draft":
+      pendingProjectLink = {
+        routeKey: container.getCurrentRoute()?.key,
+        cancel: takeProjectDraftLink(link.search, openNewChatWithDraft),
+      };
+      return;
     case "chats":
       if (hasTab("Chats")) {
         container.navigate("Tabs", { screen: "Chats" });
@@ -684,6 +694,10 @@ export function openAppLink(link: AppLink): void {
 /** App's NavigationContainer `onStateChange`: suppresses foreground banners, tracks split selection & resolves prompt links. */
 export function recordRootNavigationState(): void {
   const route = container?.getCurrentRoute();
+  if (pendingProjectLink && pendingProjectLink.routeKey !== route?.key) {
+    pendingProjectLink.cancel();
+    pendingProjectLink = null;
+  }
   const params = route ? routeParams(route) : {};
   const threadRef: ScopedThreadRef | null =
     typeof params.environmentId === "string" && typeof params.threadId === "string"

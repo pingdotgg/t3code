@@ -346,6 +346,35 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it("opens a targeted link in a separate draft even when the grouped project has a reusable draft", async () => {
+    testState.reset({
+      draftId: "draft-other",
+      environmentId: "environment-primary",
+      promotedTo: null,
+      threadId: "thread-other",
+    });
+    const project = {
+      environmentId: "environment-ssh" as EnvironmentId,
+      projectId: "project-remote" as ProjectId,
+    };
+    const opened = await useNewThreadHandler()(project, {
+      freshDraft: true,
+      environmentSelection: "manual",
+      prompt: "Investigate",
+    });
+    expect(opened?.draftId).not.toBe("draft-other");
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      project,
+      opened?.draftId,
+      expect.objectContaining({ environmentSelection: "manual" }),
+    );
+    expect(testState.draftStore.setPrompt).toHaveBeenCalledExactlyOnceWith(
+      opened?.draftId,
+      "Investigate",
+    );
+  });
+
   it("leaves a draft with a preparing screenshot on its original machine", async () => {
     const draftId = "draft-image";
     testState.reset({

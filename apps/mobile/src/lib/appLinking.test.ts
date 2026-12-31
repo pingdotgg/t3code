@@ -180,12 +180,14 @@ describe("takeCachedAndroidNotificationPath", () => {
   });
 });
 
+const { getStateFromPath, getActionFromState } = NodeModule.createRequire(
+  NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+)("@react-navigation/core") as {
+  readonly getActionFromState: typeof import("@react-navigation/native").getActionFromState;
+  readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+};
+
 describe("file deep links", () => {
-  const { getStateFromPath } = NodeModule.createRequire(
-    NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
-  )("@react-navigation/core") as {
-    readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
-  };
   const screens = {
     ThreadFiles: "threads/:environmentId/:threadId/files",
     ThreadFile: `threads/:environmentId/:threadId/files/${FILE_PATH_LINK_PARAM}`,
@@ -218,6 +220,29 @@ describe("cloud-only deep links", () => {
 });
 
 describe("draft deep links", () => {
+  it("consumes the raw prompt link before a draft or checkout can mount", () => {
+    const search =
+      "environmentId=env-1&projectId=p&prompt=One%0ATwo%2B%26&draftId=old&branch=other&worktreePath=/tmp";
+    const take = vi.fn();
+    const options = {
+      initialRouteName: "Home",
+      screens: {
+        Home: "",
+        Thread: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },
+        NewTaskProject: "new",
+      },
+    };
+    const path = "new/draft?" + search;
+    const state = restoreDraftLinkState(getStateFromPath(path, options), path, take);
+    if (!state) throw new Error("No navigation state");
+    expect(getActionFromState(state, options)).toEqual({
+      type: "NAVIGATE",
+      payload: { name: "NewTaskProject", params: {} },
+    });
+    expect(take).toHaveBeenCalledExactlyOnceWith(search);
+    expect(state).toEqual({ index: 1, routes: [{ name: "Home" }, { name: "NewTaskProject" }] });
+  });
+
   it("opens the old draft URL on the thread screen with its draft identity", () => {
     const draft = { projectId: "project-1", environmentId: "env-1", draftId: "draft-1" };
     expect(

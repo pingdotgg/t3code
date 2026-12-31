@@ -28,7 +28,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
-import { t3Platform } from "../platform/native.ts";
+import { randomUUID, t3Platform } from "../platform/native.ts";
 import {
   discardAttachmentFiles,
   keepAttachmentFiles,
@@ -130,6 +130,8 @@ const unsentMessages = new Set<{
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
+const pendingRemovals = new Set<EnvironmentId>();
+let savePending = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function mergeNewChatPicks(
@@ -153,11 +155,19 @@ function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
   return Option.isSome(files) ? files.value.newChatPicks.attachments : [];
 }
 
-function load() {
+/** Links and writes require a successful read. A failed attempt can be retried. */
+export function waitForComposerDraftsLoaded(): Promise<void> {
   loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
-    .catch(() => undefined)
-    .then((raw) => {
+    .then(async (raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
+      if (raw !== undefined && document?._tag === "None") {
+        // Only replace malformed content once the original is safe outside the load path.
+        await t3Platform().writeDocumentFile(
+          `composer-drafts-unreadable-${randomUUID()}.json`,
+          raw,
+        );
+        savePending = true;
+      }
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
@@ -174,6 +184,8 @@ function load() {
           };
         }
       }
+      for (const environmentId of pendingRemovals) removeEnvironmentDrafts(saved, environmentId);
+      pendingRemovals.clear();
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
       const drafts = { ...saved, ...current };
@@ -198,6 +210,14 @@ function load() {
       // Earlier builds left these files in the cache.
       keepDraftFiles(Object.values(drafts));
       void keepAttachmentFiles(unreadableDrafts.flatMap(({ draft }) => unreadableFiles(draft)));
+      if (savePending && timer === undefined) scheduleSave();
+    })
+    .catch((error) => {
+      loading = undefined;
+      // Keep the composer usable in memory. Links and saves must retry the read first.
+      const current = appAtomRegistry.get(state);
+      if (!current.ready) appAtomRegistry.set(state, { ...current, ready: true });
+      throw error;
     });
   return loading;
 }
@@ -205,8 +225,12 @@ function load() {
 function save() {
   // After the read, so a save never drops drafts the file holds.
   writes = writes
-    .then(load)
-    .then(() => {
+    .then(async () => {
+      if (!savePending) return;
+      await waitForComposerDraftsLoaded();
+      clearTimeout(timer);
+      timer = undefined;
+      savePending = false;
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
       for (const { key, text, records } of [...unsentMessages].reverse()) {
@@ -248,11 +272,14 @@ function save() {
         )
         .then(() => keepDraftFiles(Object.values(drafts)));
     })
-    // A failed write leaves the draft in memory; the next edit writes again.
-    .catch(() => undefined);
+    .catch(() => {
+      // A later successful load, edit or background flush retries without a timer loop.
+      savePending = true;
+    });
 }
 
 function scheduleSave() {
+  savePending = true;
   clearTimeout(timer);
   timer = setTimeout(() => {
     timer = undefined;
@@ -262,7 +289,7 @@ function scheduleSave() {
 
 /** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
 export function flushComposerDrafts(): Promise<void> {
-  if (timer !== undefined) {
+  if (savePending) {
     clearTimeout(timer);
     timer = undefined;
     save();
@@ -271,8 +298,8 @@ export function flushComposerDrafts(): Promise<void> {
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
-  void load();
   const current = appAtomRegistry.get(state);
+  if (!current.ready) void prepareComposerDrafts();
   appAtomRegistry.set(state, {
     ...current,
     drafts: { ...current.drafts, [key]: transform(current.drafts[key] ?? EMPTY_DRAFT) },
@@ -284,14 +311,17 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
-/** Resolves once the saved drafts file has been read into memory. */
-export function waitForComposerDraftsLoaded(): Promise<void> {
-  return load();
+/** Background callers can keep editing in memory when storage is unavailable. */
+export function prepareComposerDrafts(): Promise<boolean> {
+  return waitForComposerDraftsLoaded().then(
+    () => true,
+    () => false,
+  );
 }
 
-/** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
+/** Whether the composer can take its initial text, including after a failed read. */
 export function useComposerDraftsReady(): boolean {
-  void load();
+  if (!appAtomRegistry.get(state).ready) void prepareComposerDrafts();
   return useAtomValue(state, (value) => value.ready);
 }
 
@@ -369,14 +399,10 @@ export function moveComposerDraft(from: string, to: string): void {
   clearComposerDraft(from);
 }
 
-// A removed environment's drafts go with it, its threads' and their queued edits'.
-clearWhenEnvironmentRemoved(async (environmentId) => {
-  await load();
-  for (const message of unsentMessages) {
-    if (message.key.startsWith(`${environmentId}:`)) unsentMessages.delete(message);
-  }
-  const current = appAtomRegistry.get(state);
-  const drafts = { ...current.drafts };
+function removeEnvironmentDrafts(
+  drafts: Record<string, ComposerDraft>,
+  environmentId: EnvironmentId,
+) {
   for (const [key, draft] of Object.entries(drafts)) {
     if (!key.startsWith(`${environmentId}:`)) continue;
     // A failed outbox read can leave cached files outside the live attachment map.
@@ -388,8 +414,21 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
     discardAttachmentFiles(unreadableFiles(draft));
     return false;
   });
+}
+
+// Clear live drafts now and filter the saved ones before publishing a retried read.
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  pendingRemovals.add(environmentId);
+  savePending = true;
+  for (const message of unsentMessages) {
+    if (message.key.startsWith(`${environmentId}:`)) unsentMessages.delete(message);
+  }
+  const current = appAtomRegistry.get(state);
+  const drafts = { ...current.drafts };
+  removeEnvironmentDrafts(drafts, environmentId);
   appAtomRegistry.set(state, { ...current, drafts });
-  scheduleSave();
+  await waitForComposerDraftsLoaded();
+  if (pendingRemovals.delete(environmentId)) scheduleSave();
 });
 
 function putAhead(

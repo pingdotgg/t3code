@@ -458,7 +458,7 @@ function PullRequestLinkCheckout({
   );
 }
 
-function LinkPage({
+export function LinkPage({
   title,
   description,
   children,

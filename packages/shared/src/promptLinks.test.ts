@@ -157,6 +157,18 @@ describe("link round trips", () => {
     expect(promptLinkAppPath(deepLink)).toBe(path);
   });
 
+  it("round-trips a targeted draft without turning it into a thread called draft", () => {
+    const path =
+      "/new/draft?environmentId=env-1&projectId=project-1&prompt=Review%20the%20failed%20job%0ARead%20only.";
+    expect(promptLinkAppPath("https://app.t3.codes" + path)).toBe(path);
+    expect(promptLinkDeepLink(path)).toBe("t3code://" + path.slice(1));
+    expect(promptLinkAppPath(promptLinkDeepLink(path))).toBe(path);
+    expect(promptLinkAppPath("t3code://new/draft?environmentId=e&projectId=p")).toBe(
+      "/new/draft?environmentId=e&projectId=p",
+    );
+    expect(promptLinkAppPath("t3code://new/draft/branch?prompt=x")).toBeNull();
+  });
+
   it("maps app scheme and hosted links to in-app paths, and nothing else", () => {
     expect(promptLinkAppPath("t3code://new?prompt=hi")).toBe("/new?prompt=hi");
     expect(promptLinkAppPath("t3code-dev://threads/env-1/thread-1")).toBe("/env-1/thread-1");

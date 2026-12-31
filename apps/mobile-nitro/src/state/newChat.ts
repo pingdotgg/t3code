@@ -48,7 +48,7 @@ import {
   forgetNewChatTarget,
   moveComposerDraft,
   setNewChatTarget,
-  waitForComposerDraftsLoaded,
+  prepareComposerDrafts,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readNewChatSeed } from "./newThreadProject.ts";
@@ -192,12 +192,12 @@ export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number]
 
 /** Gives each unsent new chat back the model, permissions and files it was saved with. */
 export async function restoreUnsentNewChats(): Promise<void> {
-  const [outboxReady] = await Promise.all([
+  const [outboxReady, draftsReady] = await Promise.all([
     startThreadOutbox(),
-    waitForComposerDraftsLoaded(),
+    prepareComposerDrafts(),
     waitForReviewCommentsLoaded(),
   ]);
-  if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
+  if (!outboxReady || !draftsReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
   const drafts = appAtomRegistry.get(composerDraftsAtom);
   for (const [key, { text, newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {
     if (!newChatFromCache || !newChat) continue;
@@ -318,6 +318,14 @@ export function beginNewChat(): void {
       projectId: seed?.projectId ?? null,
     }),
   });
+}
+
+export function beginNewChatInProject(target: ScopedProjectRef): NewChatDraft {
+  const draft = { ...freshDraft(), ...target };
+  // Stamp it before the composer mounts so a disappearing project cannot select a fallback.
+  setNewChatTarget(draft, { attachments: [] });
+  appAtomRegistry.set(newChatDraftAtom, draft);
+  return draft;
 }
 
 /** Opens a draft on the pull request's project, to run in the PR's worktree. */

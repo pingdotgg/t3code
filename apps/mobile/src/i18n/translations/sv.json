@@ -3115,6 +3115,8 @@
   "6b5c7ae770d1cd1c": ["Det gick inte att lägga till ", ["provider"]],
   "d9fa5c9ce5143da4": ["T3 Code använder namnet ", ["name"], " för själva leverantören. Välj ett annat för det här kontot."],
   "964bf1f1730cb384": [["provider"], " är inte installerat"],
+  "c0489a7851318328": "Kontrollera länken. Den måste ange en dator, ett projekt och högst en prompt.",
+  "599892e75fd9115e": "Det valda projektet är inte tillgängligt. Kontrollera datorn och projektet, anslut igen och öppna länken på nytt.",
   "a4656c0da1840e7b": [["names"], " kräver ", ["providerName"], " ", ["version"], " eller senare, men Homebrew-casken claude-code har bara ", ["latestVersion"], ". Byt till casken claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
