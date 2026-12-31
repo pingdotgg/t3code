@@ -37,6 +37,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -233,10 +234,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     selected: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
     spawnErrorCode: string | undefined;
+    failBrowserHelper: boolean;
   } = {
     selected: first,
     failResolution: false,
     spawnErrorCode: undefined,
+    failBrowserHelper: false,
   };
   if (options.usageVersion !== undefined) {
     controls.selected = { ...controls.selected, version: options.usageVersion };
@@ -319,7 +322,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           }),
         });
       }
-      const handle = yield* spawner.spawn(command);
+      const handle = yield* spawner.spawn(
+        controls.failBrowserHelper && command.args[0] === "-e"
+          ? ChildProcess.make("/bin/sh", ["-c", "exit 1"], command.options)
+          : command,
+      );
       const environment = command.options.env ?? {};
       const env = (name: string) => {
         const value = environment[name];
@@ -776,6 +783,25 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           "Antigravity's helper process could not start because system resources are temporarily unavailable. Try again shortly.",
         );
         expect(Cause.pretty(Cause.fail(error))).toContain("spawn node EAGAIN");
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "stops reporting ready when a refresh finds that no session can start",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.refresh();
+        const before = yield* h.instance.snapshot.getSnapshot;
+        expect(before.status).toBe("ready");
+
+        h.controls.failBrowserHelper = true;
+        yield* h.refresh().pipe(Effect.flip);
+        // Callers read the status after another health check.
+        const after = yield* h.instance.snapshot.refresh;
+        expect(after.models).toEqual(before.models);
+        expect(after.auth.status).toBe("authenticated");
+        expect(after.status).toBe("error");
       }),
   );
 
