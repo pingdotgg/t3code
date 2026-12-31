@@ -76,7 +76,11 @@ type NativeStreamBridge = {
   readonly pdfUri?: string | null;
 };
 
-async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
+async function sendFilesToPage(
+  environmentId: EnvironmentId,
+  chooser: PreviewStreamFileChooser,
+  pick: boolean,
+) {
   const body = new FormData();
   const stagedUris: string[] = [];
   if (pick) {
@@ -97,6 +101,8 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
       } as unknown as Blob);
     }
   }
+  // The picker can stay open for longer than a ticket lives.
+  chooser = renewFileChooser(chooser, await readPreviewTunnelUrl(environmentId, true));
   try {
     const response = await fetch(chooser.uploadUrl, {
       method: "POST",
@@ -289,8 +295,7 @@ function PreviewStreamDocumentView({
     if (!chooser || fileChooserBusy) return;
     setUploadingChooser(chooser);
     // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
-    void readPreviewTunnelUrl(environmentId, true)
-      .then((url) => sendFilesToPage(renewFileChooser(chooser, url), pick))
+    void sendFilesToPage(environmentId, chooser, pick)
       .then(
         () => setFileChooser((current) => (current === chooser ? null : current)),
         (cause: unknown) =>
