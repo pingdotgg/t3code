@@ -123,6 +123,29 @@ it("opens an available commit in the closed Diff pane without the pane resetting
   );
 });
 
+it("keeps the last scope pick when a pending commit lookup finishes", async () => {
+  setup();
+  const result = AsyncResult.success({ sources: [{ kind: "commit", headRef: "a".repeat(40) }] });
+  const lookup = Promise.withResolvers<typeof result>();
+  state.preview.mockReturnValueOnce(lookup.promise);
+  const store = useDiffPanelStore.getState();
+  store.selectGitScope(threadRef, "unstaged");
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CommitLink />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("link", { name: "Commit" }).click();
+  expect(state.preview).toHaveBeenCalledOnce();
+  store.selectGitScope(threadRef, "branch");
+  store.selectGitScope(threadRef, "unstaged");
+  lookup.resolve(result);
+  await lookup.promise;
+  expect(useDiffPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toEqual({
+    kind: "unstaged",
+  });
+});
+
 it("opens a thread's pull request beside it when its project is a folder with no remote", async () => {
   setup();
   state.projects = [{ ...project, repositoryIdentity: null }];
