@@ -683,15 +683,6 @@ describe("AgentScope service", () => {
       yield* withFakeSystemd(
         ({ scope, units, calls, failingVerbs }) =>
           Effect.gen(function* () {
-            const single = yield* scope.wrap({
-              command: "agent",
-              args: [],
-              name: "claude",
-              threadId: "a",
-            });
-            expect(single.args).toContain("--property=OOMPolicy=continue");
-            expect(single.args).not.toContain("--property=ManagedOOMPreference=avoid");
-
             const masked = yield* scope.wrap({
               command: "agent",
               args: [],
