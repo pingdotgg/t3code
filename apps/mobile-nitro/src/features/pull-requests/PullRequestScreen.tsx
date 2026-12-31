@@ -1223,7 +1223,12 @@ export function PullRequestScreen() {
             id: "add-comment",
             title: m(msg("Add comment")),
             icon: "plus.bubble",
-            onPress: () => navigation.push("PullRequestReview", { ...params, mode: "comment" }),
+            onPress: () =>
+              navigation.push("PullRequestReview", {
+                ...params,
+                mode: "comment",
+                conversationVisible: section === "activity",
+              }),
           },
         ]
       : []),

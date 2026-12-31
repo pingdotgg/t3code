@@ -107,6 +107,7 @@ export function PullRequestReviewScreen() {
     const submitted = store.draft;
     if (
       !reviewing &&
+      params.conversationVisible === true &&
       pullRequests.commentShowsFromClick(appAtomRegistry, {
         ...target,
         input: { ...target.input, body: submitted.comment },

@@ -867,7 +867,11 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
               title: gt`Add comment`,
               icon: "plus.bubble",
               onPress: () =>
-                navigation.navigate("PullRequestReview", { ...params, mode: "comment" }),
+                navigation.navigate("PullRequestReview", {
+                  ...params,
+                  mode: "comment",
+                  conversationVisible: section === "activity",
+                }),
             },
           ]
         : []),

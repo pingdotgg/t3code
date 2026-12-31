@@ -78,6 +78,8 @@ export function PullRequestReviewSheet({
     readonly mode: "review" | "comment";
     /** The head the opening screen showed; this sheet's own read can run ahead of it. */
     readonly reviewedHeadSha?: string | undefined;
+    /** The screen underneath shows the conversation, so a comment sent from here is seen there. */
+    readonly conversationVisible?: boolean | undefined;
   }
 >) {
   const params = route.params;
@@ -187,6 +189,7 @@ export function PullRequestReviewSheet({
     }, reviewing);
   const perform = () =>
     !reviewing &&
+    params.conversationVisible === true &&
     canSubmit &&
     !sending &&
     composerPullRequests.commentShowsFromClick(appAtomRegistry, {

@@ -118,6 +118,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly mode: "review" | "comment";
     /** The head the opening screen showed; this screen's own read can run ahead of it. */
     readonly reviewedHeadSha?: string;
+    /** The screen underneath shows the conversation, so a comment sent from here is seen there. */
+    readonly conversationVisible?: boolean;
   };
   /** One review thread: its comments, a reply box, and resolve. */
   PullRequestDiscussion: DetailRoutes["PullRequest"] & { readonly discussionId: string };

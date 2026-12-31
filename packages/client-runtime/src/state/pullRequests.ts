@@ -1679,7 +1679,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       ).pipe(Atom.setIdleTTL(5 * 60_000));
       activityWithPending.set(held, shown);
     }
-    return activityReaders(shown);
+    const reader = activityReaders(shown);
+    // A patch reads what the host said and writes there, never a pending comment back into it.
+    uneditedReaders.set(reader, held);
+    return reader;
   };
   const detailAnswerAtoms = Atom.family((_key: string) =>
     Atom.make<{ readonly value: PullRequestDetail; readonly version: number } | null>(null).pipe(
