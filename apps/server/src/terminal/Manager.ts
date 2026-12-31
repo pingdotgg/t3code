@@ -3594,7 +3594,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 Option.isSome(table) &&
                 Result.isSuccess(table.value.snapshot) &&
                 !table.value.snapshot.success.childrenByParent.has(expectedPid) &&
-                session.outputDeltas.at(-1)?.sequence === action.sequence
+                session.outputDeltas.at(-1)?.sequence === action.sequence &&
+                session.pendingProcessEvents.length === 0
               ) {
                 const report = cursorPositionReport(session);
                 if (report !== null) session.process?.write(report);
