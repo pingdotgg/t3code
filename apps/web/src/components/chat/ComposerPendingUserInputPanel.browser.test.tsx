@@ -1,5 +1,5 @@
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { CSSProperties, ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -7,6 +7,7 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
+import { ChatCanvasContext } from "./ChatCanvasContext";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { useChatShortcuts } from "./useChatShortcuts";
@@ -270,11 +271,23 @@ it("shows the next question from the top after the previous one was scrolled", a
 });
 
 it.each([
-  { pane: "a tall chat pane", canvasHeight: "1000px", fits: true },
-  { pane: "no known pane height", canvasHeight: undefined, fits: false },
+  { stack: "alone in a tall chat pane", canvasHeight: 1000, sibling: null, fits: true },
+  { stack: "with no known pane height", canvasHeight: null, sibling: null, fits: false },
+  {
+    stack: "under child approvals",
+    canvasHeight: 1000,
+    sibling: <div data-child-thread-approvals />,
+    fits: false,
+  },
+  {
+    stack: "under another notice",
+    canvasHeight: 1000,
+    sibling: <div data-composer-banner-stack="true" />,
+    fits: false,
+  },
 ])(
-  "a long question in $pane is readable without scrolling: $fits",
-  async ({ canvasHeight, fits }) => {
+  "a long question $stack is readable without scrolling: $fits",
+  async ({ canvasHeight, sibling, fits }) => {
     const longPrompt: PendingUserInput = {
       ...prompt,
       questions: [
@@ -290,20 +303,29 @@ it.each([
         },
       ],
     };
+    const canvas =
+      canvasHeight === null
+        ? null
+        : ({ container: { width: 800, height: canvasHeight } } as ComponentProps<
+            typeof ChatCanvasContext
+          >["value"]);
     await using screen = await render(
-      <div style={{ "--chat-canvas-height": canvasHeight } as CSSProperties}>
-        <ComposerPendingUserInputPanel
-          pendingUserInputs={[longPrompt]}
-          cwd={undefined}
-          threadRef={threadRef}
-          respondingRequestIds={[]}
-          answers={{}}
-          questionIndex={0}
-          onToggleOption={vi.fn(() => true)}
-          onAdvance={vi.fn()}
-          onDismiss={vi.fn()}
-        />
-      </div>,
+      <ChatCanvasContext value={canvas}>
+        <div className="group/composer-stack">
+          {sibling}
+          <ComposerPendingUserInputPanel
+            pendingUserInputs={[longPrompt]}
+            cwd={undefined}
+            threadRef={threadRef}
+            respondingRequestIds={[]}
+            answers={{}}
+            questionIndex={0}
+            onToggleOption={vi.fn(() => true)}
+            onAdvance={vi.fn()}
+            onDismiss={vi.fn()}
+          />
+        </div>
+      </ChatCanvasContext>,
     );
     await expect.element(screen.getByText("Option 6")).toBeVisible();
     // The question's scroll area comes before the options' one.

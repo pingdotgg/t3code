@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { markdownFieldsDirection, markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
 import {
+  type CSSProperties,
   memo,
   use,
   useEffect,
@@ -26,6 +27,7 @@ import { isEditableFocused } from "~/lib/editableFocus";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
 import { ComposerBanner } from "./ComposerBanner";
+import { useChatCanvas } from "./ChatCanvasContext";
 import { ESCAPE_LAYER_SELECTOR } from "./composerFocusRedirect";
 import ChatMarkdown from "../ChatMarkdown";
 
@@ -111,6 +113,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
   const questionTextId = useId();
+  const canvasHeight = useChatCanvas()?.container.height ?? 0;
   const advance = useStableCallback(onAdvance);
   const [optimisticSingleSelect, setOptimisticSingleSelect] = useState<{
     questionId: string;
@@ -326,10 +329,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
       </CollapsibleTrigger>
       <CollapsiblePanel>
         {/* A new question starts at the top, not at the previous question's scroll offset. */}
-        {/* A question may use the chat pane's height, less a full-height composer; other notices keep the shared limit. */}
+        {/* Alone above the composer, a question may use the chat pane's height less a full-height
+            composer. Under approvals or another notice it keeps the shared limit, or the stack
+            would pass the top of the pane. */}
         <ComposerBanner.ScrollGroup
           key={activeQuestion.id}
-          className="max-h-[max(min(24rem,40dvh),calc(var(--chat-canvas-height,0px)-22rem))]"
+          className="max-h-[max(min(24rem,40dvh),calc(var(--chat-canvas-height)-22rem))] group-has-[[data-child-thread-approvals],[data-composer-banner-stack]]/composer-stack:max-h-[min(24rem,40dvh)]"
+          style={{ "--chat-canvas-height": `${canvasHeight}px` } as CSSProperties}
         >
           {/* The options get their room first. A longer question shrinks to this height, at most half of the group, and scrolls; `basis-[content]` keeps a shorter one at its own. */}
           <div className="flex h-[min(5rem,20dvh)] shrink-999 basis-[content] flex-col">
