@@ -48,7 +48,7 @@ export function AgentActivityWidget(
     isWaiting(row) ? (text?.waiting ?? "Waiting") : row.status;
   const rowTint = (row: AgentActivityRowProps): Foreground => {
     if (monochrome) return primaryForeground;
-    if (isWaiting(row)) return secondaryForeground;
+    if (isWaiting(row)) return isLightScheme ? "#6b7280" : secondaryForeground;
     switch (row.phase) {
       case "waiting_for_approval":
         return isLightScheme ? "#d97706" : "#fcd34d";

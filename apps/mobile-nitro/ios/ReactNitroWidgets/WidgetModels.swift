@@ -142,7 +142,8 @@ enum AgentPhaseStyle {
     case "waiting_for_input": return Color(hex: light ? "#4f46e5" : "#a5b4fc")
     case "failed": return Color(hex: light ? "#dc2626" : "#fca5a5")
     case "completed": return Color(hex: light ? "#059669" : "#6ee7b7")
-    case "waiting", "stale": return .secondary
+    case "waiting": return light ? Color(hex: "#6b7280") : .secondary
+    case "stale": return .secondary
     default: return Color(hex: light ? "#0284c7" : "#7dd3fc")
     }
   }

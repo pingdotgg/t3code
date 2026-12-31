@@ -103,7 +103,7 @@ function AgentActivity(
     if (monochrome) {
       return primaryForeground;
     }
-    if (row && isWaiting(row)) return secondaryForeground;
+    if (row && isWaiting(row)) return isLightScheme ? "#6b7280" : secondaryForeground;
     switch (row?.phase) {
       case "waiting_for_approval":
         return isLightScheme ? "#d97706" : "#fcd34d";
