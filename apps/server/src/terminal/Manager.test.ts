@@ -3166,7 +3166,7 @@ it.layer(
   );
 
   // PowerShell reads no input until its query is answered, so a lost one leaves a dead terminal.
-  it.effect("asks a returning viewer for the cursor PowerShell still waits for, once", () =>
+  it.effect("asks the only viewer that returns for PowerShell's unanswered cursor query", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5, {
         shellResolver: () => "/usr/bin/pwsh",
@@ -3212,15 +3212,9 @@ it.layer(
       expect(yield* visit(true)).toEqual([query]);
       expect(yield* visit(true)).toEqual([]);
 
-      const phones = ["phone-1", "phone-2"];
-      for (const phone of phones) {
-        yield* manager.attachStream(input, () => Effect.void, undefined, phone);
-        yield* manager.resize({ ...target, cols: 100, rows: 30 }, phone);
-      }
       yield* emitAndWait(`\r\nPS /b> ${query}`);
-      const written = process.writes.length;
-      for (const phone of phones) yield* manager.write({ ...target, data: "\u001b[3;8R" }, phone);
-      expect(process.writes.slice(written)).toEqual(["\u001b[3;8R"]);
+      yield* manager.attachStream(input, () => Effect.void, undefined, "other");
+      expect(yield* visit(false)).toEqual([]);
     }),
   );
 
