@@ -120,6 +120,7 @@ export function BranchPicker({
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
               return;
+            if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
             const highlightedValue = highlightedValueRef.current;
             if (highlightedValue === null || !filteredItems.includes(highlightedValue)) return;
             (

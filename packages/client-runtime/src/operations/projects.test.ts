@@ -69,6 +69,11 @@ describe("add project shared logic", () => {
     }
   });
 
+  it("clones the repository when given a clone command with a git:// address", () => {
+    const url = "git://git.kernel.org/pub/scm/git/git.git";
+    expect(normalizePastedCloneUrl(`git clone ${url}`)).toBe(url);
+  });
+
   it("clones the repository when given a page URL copied from the browser", () => {
     for (const [pageUrl, pageRoute, repository] of [
       ["https://github.com/pingdotgg/t3code/tree/main", "/tree/", "t3code"],
@@ -133,6 +138,7 @@ describe("add project shared logic", () => {
         "https://source.tanstack.com/TanStack/router/settings",
       ],
       ["https://codeberg.org/owner/repo/releases", "https://codeberg.org/owner/repo"],
+      ["https://codeberg.org/owner/repo/forks", "https://codeberg.org/owner/repo"],
       [
         "https://codeberg.org/owner/repo/issues/?state=closed#top",
         "https://codeberg.org/owner/repo",
