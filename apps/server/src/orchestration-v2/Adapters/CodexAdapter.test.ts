@@ -1238,6 +1238,15 @@ describe("CodexAdapter session lifecycle & initialize", () => {
       yield* answer("/workspace-a");
       yield* TestClock.adjust("121 seconds");
       assert.isTrue(failedOnDeadline(yield* Fiber.join(waiting)));
+      // Of two retries waiting then, the first to miss is not what the second one retried.
+      const overlapping = [yield* start("/workspace-a")];
+      yield* TestClock.adjust("10 seconds");
+      overlapping.push(yield* start("/workspace-a"));
+      yield* answer("/workspace-a");
+      yield* TestClock.adjust("121 seconds");
+      for (const retry of overlapping) {
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(retry)));
+      }
       yield* answer("/workspace-a");
       // An overload error is no answer.
       overloaded = true;

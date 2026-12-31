@@ -2920,19 +2920,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
-        const unansweredLoads = new Set<string>();
+        // The latest unanswered load of each kind, until one is answered.
+        const unansweredLoads = new Map<string, unknown>();
         // Fails only this load while the app-server is alive. Codex can also be stuck on this kind of
         // load and only that, so a retry with no answer either retires the app-server.
         const withLoadDeadline =
           (method: string, key: string) =>
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.suspend(() => {
-              const retried = unansweredLoads.has(key);
+              const earlier = unansweredLoads.get(key);
               return effect.pipe(
                 withAppServerDeadline(method, (cause) => {
-                  // Another one can have been answered since this one started.
-                  if (retried && unansweredLoads.has(key)) return retireAppServer(cause);
-                  unansweredLoads.add(key);
+                  // Another one can have been answered, or missed, since this one started.
+                  if (earlier !== undefined && unansweredLoads.get(key) === earlier) {
+                    return retireAppServer(cause);
+                  }
+                  unansweredLoads.set(key, cause);
                   return retireIfUnresponsive(cause);
                 }),
               );
