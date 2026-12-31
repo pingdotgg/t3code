@@ -225,10 +225,14 @@ describe("thread focus restoration", () => {
 
     focusTerminal(poppedOut.ref, "late");
     leaveFirst();
+    // Both windows wait for a terminal that cannot take focus yet; neither drops the other's.
+    second.drawerState.visible = false;
     const leaveSecond = second.enter();
-    expect(document.activeElement).toBe(drawer.input);
     using late = poppedOut.mountTerminal("late");
     expect(popout.document.activeElement).toBe(late.input);
+    second.drawerState.visible = true;
+    consumePendingTerminalFocus(second.ref, "drawer");
+    expect(document.activeElement).toBe(drawer.input);
 
     // A reveal in the pop-out navigates nowhere, so the thread's return restores its composer.
     focusTerminalOnNavigation(poppedOut.ref, "late");
