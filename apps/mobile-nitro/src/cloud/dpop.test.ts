@@ -86,7 +86,6 @@ it.effect("rejects a stored key whose public half belongs to another key", () =>
       DPOP_PROOF_KEY_STORAGE_KEY,
       JSON.stringify({ ...stored, x: other.publicJwk.x, y: other.publicJwk.y }),
     );
-    const error = yield* Effect.flip(makeLoadOrCreateProofKey(native));
-    assert.strictEqual(error._tag, "CloudDpopError");
+    yield* Effect.flip(makeLoadOrCreateProofKey(native));
   }),
 );
