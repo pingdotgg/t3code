@@ -1,7 +1,8 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import {
   expandedAssistantCitationRanges,
-  userTextOfExpandedCitations,
+  userTextPartsOfExpandedCitations,
+  userTextSegmentsOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
 import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
 
@@ -11,8 +12,70 @@ import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
  * https://github.com/anthropics/claude-code/issues/87113
  */
 
+function extractUserPromptAndSkillMentions(text: string): {
+  readonly userPrompt: string;
+  readonly mentions: ReadonlyArray<{
+    readonly name: string;
+    readonly start: number;
+    readonly end: number;
+  }>;
+} {
+  const parts = userTextPartsOfExpandedCitations(text);
+  let userPrompt = "";
+  let prose = "";
+  const proseChunks: Array<{
+    readonly proseStart: number;
+    readonly proseEnd: number;
+    readonly userStart: number;
+  }> = [];
+  const mentions: Array<{
+    readonly name: string;
+    readonly start: number;
+    readonly end: number;
+  }> = [];
+
+  for (const part of parts) {
+    if (part.citationComment) {
+      if (userPrompt !== "") userPrompt += "\n\n";
+      const commentStart = userPrompt.length;
+      userPrompt += part.text;
+      for (const mention of matchSkillMentions(part.text)) {
+        mentions.push({
+          name: mention.name,
+          start: commentStart + mention.start,
+          end: commentStart + mention.end,
+        });
+      }
+    } else {
+      const proseStart = prose.length;
+      const userStart = userPrompt.length;
+      prose += part.text;
+      userPrompt += part.text;
+      proseChunks.push({ proseStart, proseEnd: prose.length, userStart });
+    }
+  }
+
+  for (const mention of matchSkillMentions(prose)) {
+    const chunk = proseChunks.find(
+      (candidate) => candidate.proseStart <= mention.start && mention.end <= candidate.proseEnd,
+    );
+    if (!chunk) continue;
+    const shift = chunk.userStart - chunk.proseStart;
+    mentions.push({
+      name: mention.name,
+      start: mention.start + shift,
+      end: mention.end + shift,
+    });
+  }
+
+  mentions.sort((left, right) => left.start - right.start);
+  return { userPrompt, mentions };
+}
+
 export function hasClaudeSkillMention(text: string): boolean {
-  return matchSkillMentions(userTextOfExpandedCitations(text)).length > 0;
+  return userTextSegmentsOfExpandedCitations(text).some(
+    (segment) => matchSkillMentions(segment).length > 0,
+  );
 }
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
@@ -39,8 +102,10 @@ export function planClaudeSkillDispatch(
   mentionsFrom = 0,
 ): ClaudeSkillDispatch | undefined {
   const history = prompt.slice(0, mentionsFrom);
-  const userPrompt = userTextOfExpandedCitations(prompt.slice(mentionsFrom));
-  const mentions = matchSkillMentions(userPrompt).flatMap(({ name, start, end }) => {
+  const { userPrompt, mentions: rawMentions } = extractUserPromptAndSkillMentions(
+    prompt.slice(mentionsFrom),
+  );
+  const mentions = rawMentions.flatMap(({ name, start, end }) => {
     const skill = skills.get(name);
     return skill ? [{ name, skill, start, end }] : [];
   });

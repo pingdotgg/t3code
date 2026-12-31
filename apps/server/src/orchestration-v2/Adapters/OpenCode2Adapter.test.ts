@@ -3927,6 +3927,75 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect(
+    "keeps each citation comment's Markdown fence state independent without space-padding prose",
+    () =>
+      Effect.gen(function* () {
+        const prompts: Array<unknown> = [];
+        const skill = (id: string) => ({
+          id,
+          name: id,
+          path: `${WORK}/.opencode/skills/${id}/SKILL.md`,
+          content: "Say hello.",
+        });
+        const { thread } = yield* openResumed(
+          [
+            ...req(
+              "skill.list",
+              { "location[directory]": WORK },
+              dirResp([skill("greet"), skill("review")]),
+            ),
+            ...promptSeq(),
+            execOk(),
+            ...promptSeq(),
+            execOk(),
+          ],
+          { onPrompt: (input) => prompts.push(input) },
+        );
+        const base = {
+          version: 1 as const,
+          environmentId: EnvironmentId.make("environment:cited"),
+          threadId,
+          text: "Quoted line.",
+          start: 0,
+          end: 12,
+          prefix: "",
+          suffix: "",
+        };
+        const unclosedFence = serializeAssistantCitation({
+          ...base,
+          messageId: MessageId.make("message:1"),
+          comment: "```sh\nexample",
+        });
+        const validComment = serializeAssistantCitation({
+          ...base,
+          messageId: MessageId.make("message:2"),
+          comment: "$review this",
+        });
+        const fencedComment = serializeAssistantCitation({
+          ...base,
+          messageId: MessageId.make("message:3"),
+          comment: "```\n$greet\n```",
+        });
+        const text = expandAssistantCitationsForProvider(
+          `${unclosedFence}\n\n${validComment}\n\n${fencedComment}`,
+        );
+        const first = yield* thread.turn(text);
+        assert.equal(first.terminal.status, "completed");
+        assert.deepInclude(prompts[0], { text, skills: [{ id: "review" }] });
+
+        const adjacent = serializeAssistantCitation({
+          ...base,
+          messageId: MessageId.make("message:4"),
+          comment: "note",
+        });
+        const adjacentText = expandAssistantCitationsForProvider(`${adjacent}$greet`);
+        const second = yield* thread.turn(adjacentText);
+        assert.equal(second.terminal.status, "completed");
+        assert.notProperty(prompts[1], "skills");
+      }),
+  );
+
   it.effect("[#69157] loads the $skill a review comment names, not one in the quoted lines", () =>
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];

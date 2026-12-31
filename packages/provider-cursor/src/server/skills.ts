@@ -11,18 +11,19 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  excludeOverlappingRanges,
   matchSkillMentions,
   replaceSkillMentions,
   SKILL_TRAILING_BOUNDARY,
 } from "@t3tools/shared/composerInlineTokens";
-import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
+import { markdownCodeRanges, SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import { CURSOR_PUBLIC_MARKETPLACE, type CursorEnabledPlugin } from "./enabledPlugins.ts";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const SLASH_SKILL_PATTERN = new RegExp(
-  `(?:^|\\s|${SCRIPT_PUNCTUATION.source})\\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
+  `((?:^|\\s|${SCRIPT_PUNCTUATION.source}))\\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
 const MAX_SKILL_DEPTH = 10;
@@ -509,7 +510,18 @@ export function rewriteCursorSkillMentions(
 
 /** Names invoked as `/name`, the form Cursor uses and `rewriteCursorSkillMentions` produces. */
 export function cursorSlashSkillNames(prompt: string): ReadonlySet<string> {
-  return new Set(Array.from(prompt.matchAll(SLASH_SKILL_PATTERN), (match) => match[1] ?? ""));
+  const matches = Array.from(prompt.matchAll(SLASH_SKILL_PATTERN), (match) => ({
+    name: match[2] ?? "",
+    start: match.index + (match[1]?.length ?? 0),
+    end: match.index + match[0].length,
+  }));
+  const last = matches.at(-1);
+  if (!last) return new Set();
+  const lineEnd = prompt.indexOf("\n", last.end);
+  const source = lineEnd === -1 ? prompt : prompt.slice(0, lineEnd);
+  return new Set(
+    excludeOverlappingRanges(matches, markdownCodeRanges(source)).map(({ name }) => name),
+  );
 }
 
 /** Carry the body only for skills the SDK omits from the model's catalog. */

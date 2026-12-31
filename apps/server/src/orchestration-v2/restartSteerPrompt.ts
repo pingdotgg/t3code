@@ -86,15 +86,15 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         !modelSelectionsEqual(
           (message.followsThreadSelection === true ? thread : queued).modelSelection,
           run.modelSelection,
-        ) ||
-        // Claude expands one skill per message, so a steer naming one keeps its own turn.
-        (session.driver === "claudeAgent" && hasClaudeSkillMention(message.text))
+        )
       )
         break;
       const text = promptPartText(
         withMessageReferences(message, session, false),
         previous.createdBy,
       );
+      // Claude expands one skill per message, so a steer naming one keeps its own turn.
+      if (session.driver === "claudeAgent" && hasClaudeSkillMention(text)) break;
       const joined = reindexExpandedAssistantCitationIds(
         [promptText, text].filter((part) => part !== "").join("\n\n"),
       );

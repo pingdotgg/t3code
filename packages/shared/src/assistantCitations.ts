@@ -210,7 +210,17 @@ const decodeExpandedCitations = Schema.decodeUnknownOption(
 export type ExpandedAssistantCitationRange = {
   readonly start: number;
   readonly end: number;
+  readonly citations: ReadonlyArray<{
+    readonly id: string;
+    readonly comment: string;
+  }>;
   readonly comments: ReadonlyArray<string>;
+};
+
+export type ExpandedAssistantCitationTextPart = {
+  readonly text: string;
+  /** Citation comments are parsed independently from the surrounding prompt text. */
+  readonly citationComment: boolean;
 };
 
 /** The source range and user-authored comments for each provider citation block. */
@@ -225,10 +235,71 @@ export function expandedAssistantCitationRanges(
           {
             start: match.index,
             end: match.index + match[0].length,
+            citations: citations.map(({ id, citation }) => ({
+              id,
+              comment: citation.comment ?? "",
+            })),
             comments: citations.map(({ citation }) => citation.comment ?? ""),
           },
         ];
   });
+}
+
+/** Splits user-authored prompt text so each non-empty citation comment sits at its marker. */
+export function userTextPartsOfExpandedCitations(
+  prompt: string,
+): ReadonlyArray<ExpandedAssistantCitationTextPart> {
+  const parts: ExpandedAssistantCitationTextPart[] = [];
+  const append = (text: string, citationComment: boolean) => {
+    if (text === "") return;
+    const previous = parts.at(-1);
+    if (!citationComment && previous && !previous.citationComment) {
+      parts[parts.length - 1] = { text: previous.text + text, citationComment: false };
+      return;
+    }
+    parts.push({ text, citationComment });
+  };
+  let cursor = 0;
+  for (const range of expandedAssistantCitationRanges(prompt)) {
+    const before = prompt.slice(cursor, range.start);
+    const comments = new Map(range.citations.map(({ id, comment }) => [id, comment]));
+    const inserted = new Set<string>();
+    const markers = /\[assistant-quote-[^\]]+\]/g;
+    let markerCursor = 0;
+    for (const marker of before.matchAll(markers)) {
+      append(before.slice(markerCursor, marker.index), false);
+      append(marker[0], false);
+      const id = marker[0].slice(1, -1);
+      const comment = comments.get(id);
+      if (comment !== undefined && comment !== "" && !inserted.has(id)) {
+        append(comment, true);
+        inserted.add(id);
+      }
+      markerCursor = marker.index + marker[0].length;
+    }
+    append(before.slice(markerCursor), false);
+    for (const { id, comment } of range.citations) {
+      if (comment !== "" && !inserted.has(id)) append(comment, true);
+    }
+    cursor = range.end;
+  }
+  append(prompt.slice(cursor), false);
+  return parts;
+}
+
+/**
+ * Independent user-authored Markdown segments: non-comment prompt prose as one string (with
+ * citation blocks and comments omitted, never space-padded) plus each non-empty citation comment.
+ */
+export function userTextSegmentsOfExpandedCitations(prompt: string): ReadonlyArray<string> {
+  const parts = userTextPartsOfExpandedCitations(prompt);
+  let prose = "";
+  const comments: string[] = [];
+  for (const part of parts) {
+    if (part.citationComment) comments.push(part.text);
+    else prose += part.text;
+  }
+  return prose === "" ? comments : [prose, ...comments];
 }
 
 /** What the user wrote in an expanded prompt: its citations keep their comments, not their quotes. */
@@ -237,7 +308,10 @@ export function userTextOfExpandedCitations(prompt: string): string {
   let text = "";
   for (const range of expandedAssistantCitationRanges(prompt)) {
     text += prompt.slice(cursor, range.start);
-    text += range.comments.map((comment) => `\n\n${comment}`).join("");
+    text += range.comments
+      .filter((comment) => comment !== "")
+      .map((comment) => `\n\n${comment}`)
+      .join("");
     cursor = range.end;
   }
   return text + prompt.slice(cursor);

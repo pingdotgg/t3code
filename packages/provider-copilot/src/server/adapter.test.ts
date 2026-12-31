@@ -1224,6 +1224,67 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect(
+      "keeps each citation comment's Markdown fence state independent without space-padding prose",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const sent: Array<CopilotMessageOptions> = [];
+            const { copilot, thread } = yield* open({
+              onSend: (session, message) => {
+                sent.push(message);
+                session.reply(message, "ok");
+              },
+            });
+            yield* thread.turn("hello");
+            copilot.session.skills = {
+              deploy: "DEPLOY INSTRUCTIONS",
+              review: "REVIEW INSTRUCTIONS",
+            };
+            const base = {
+              version: 1 as const,
+              environmentId: "environment" as never,
+              threadId: "thread" as never,
+              text: "Quoted line.",
+              start: 0,
+              end: 12,
+              prefix: "",
+              suffix: "",
+            };
+            const unclosedFence = serializeAssistantCitation({
+              ...base,
+              messageId: "message-1" as never,
+              comment: "```sh\nexample",
+            });
+            const validComment = serializeAssistantCitation({
+              ...base,
+              messageId: "message-2" as never,
+              comment: "$review this",
+            });
+            const fencedComment = serializeAssistantCitation({
+              ...base,
+              messageId: "message-3" as never,
+              comment: "```\n$deploy\n```",
+            });
+            yield* thread.turn(
+              expandAssistantCitationsForProvider(
+                `${unclosedFence}\n\n${validComment}\n\n${fencedComment}`,
+              ),
+            );
+            assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
+            assert.notInclude(sent[1]?.prompt, "DEPLOY INSTRUCTIONS");
+
+            const adjacent = serializeAssistantCitation({
+              ...base,
+              messageId: "message-4" as never,
+              comment: "note",
+            });
+            yield* thread.turn(expandAssistantCitationsForProvider(`${adjacent}$review`));
+            assert.notInclude(sent[2]?.prompt, "REVIEW INSTRUCTIONS");
+          }),
+        ),
+    );
+
     it.effect("registers saved models before a session runs on them", () =>
       Effect.scoped(
         Effect.gen(function* () {

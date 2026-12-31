@@ -85,7 +85,7 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
   splitsSurrogatePair,
-  userTextOfExpandedCitations,
+  userTextSegmentsOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
 import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
@@ -6513,7 +6513,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       location: { readonly directory: string },
       text: string,
     ) {
-      const mentions = skillMentions(userTextOfExpandedCitations(text));
+      const mentions = [
+        ...new Set(
+          userTextSegmentsOfExpandedCitations(text).flatMap((segment) => skillMentions(segment)),
+        ),
+      ];
       if (mentions.length === 0) return [];
       const known = yield* listSkills(location);
       if (mentions.some((name) => !known.has(name))) {

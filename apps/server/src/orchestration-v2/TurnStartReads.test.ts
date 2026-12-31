@@ -25,12 +25,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   makeProviderThread,
   providerThreadUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { joinWaitingSteers } from "./restartSteerPrompt.ts";
 
 const layerDatabase = Layer.mergeAll(
   SqlitePersistence.layerMemory,
@@ -849,5 +851,245 @@ it.effect(
       const again = yield* store.getTurnStartContext(a.threadId, a.runId);
 
       assert.strictEqual(again.runs[0], first.runs[0]);
+    }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect(
+  "joinWaitingSteers checks expanded assistant citation comments before joining a Claude steer",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:join-steer-citation");
+      const activeRunId = RunId.make("run:active");
+      const activeMessageId = MessageId.make("message:active");
+      const steerRunId = RunId.make("run:steer");
+      const steerMessageId = MessageId.make("message:steer");
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const modelSelection = { instanceId, model: "claude-sonnet-4-6" };
+
+      yield* store.apply({
+        id: EventId.make("event:thread:join-steer-citation"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: threadId,
+          projectId: ProjectId.make("project:join-steer-citation"),
+          title: "Join steer citation",
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+
+      const activeMessage = {
+        id: activeMessageId,
+        threadId,
+        runId: activeRunId,
+        nodeId: null,
+        role: "user" as const,
+        text: "Start working",
+        attachments: [],
+        streaming: false,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const activeRun: OrchestrationV2Run = {
+        id: activeRunId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId: instanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: activeMessageId,
+        rootNodeId: NodeId.make("root:active"),
+        activeAttemptId: null,
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      const citedSkillComment = serializeAssistantCitation({
+        version: 1,
+        environmentId: "environment:test" as never,
+        threadId,
+        messageId: MessageId.make("message:assistant"),
+        text: "Quoted line.",
+        start: 0,
+        end: 12,
+        prefix: "",
+        suffix: "",
+        comment: "$review this",
+      });
+      yield* store.apply({
+        id: EventId.make("event:msg:steer"),
+        type: "message.updated",
+        threadId,
+        runId: steerRunId,
+        occurredAt: now,
+        payload: {
+          id: steerMessageId,
+          threadId,
+          runId: steerRunId,
+          nodeId: null,
+          role: "user",
+          text: citedSkillComment,
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event:run:steer"),
+        type: "run.updated",
+        threadId,
+        runId: steerRunId,
+        occurredAt: now,
+        payload: {
+          id: steerRunId,
+          threadId,
+          ordinal: 2,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: steerMessageId,
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "queued",
+          requestedAt: now,
+          startedAt: null,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+          steerWhenReadyRunId: activeRunId,
+        },
+      });
+
+      const joined = yield* joinWaitingSteers({
+        run: activeRun,
+        providerMessage: activeMessage,
+        promptText: activeMessage.text,
+        attachments: [],
+        session: { driver: "claudeAgent" } as never,
+      });
+      assert.strictEqual(joined.steers.length, 0);
+      assert.strictEqual(joined.promptText, "Start working");
+
+      const quotedOnlyRunId = RunId.make("run:steer-quoted");
+      const quotedOnlyMessageId = MessageId.make("message:steer-quoted");
+      const citedQuotedOnly = serializeAssistantCitation({
+        version: 1,
+        environmentId: "environment:test" as never,
+        threadId,
+        messageId: MessageId.make("message:assistant-2"),
+        text: "You can run $review to check this.",
+        start: 0,
+        end: 34,
+        prefix: "",
+        suffix: "",
+      });
+      yield* store.apply({
+        id: EventId.make("event:run:steer:cancelled"),
+        type: "run.updated",
+        threadId,
+        runId: steerRunId,
+        occurredAt: now,
+        payload: {
+          id: steerRunId,
+          threadId,
+          ordinal: 2,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: steerMessageId,
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "cancelled",
+          requestedAt: now,
+          startedAt: null,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event:msg:steer-quoted"),
+        type: "message.updated",
+        threadId,
+        runId: quotedOnlyRunId,
+        occurredAt: now,
+        payload: {
+          id: quotedOnlyMessageId,
+          threadId,
+          runId: quotedOnlyRunId,
+          nodeId: null,
+          role: "user",
+          text: citedQuotedOnly,
+          attachments: [],
+          streaming: false,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event:run:steer-quoted"),
+        type: "run.updated",
+        threadId,
+        runId: quotedOnlyRunId,
+        occurredAt: now,
+        payload: {
+          id: quotedOnlyRunId,
+          threadId,
+          ordinal: 3,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: quotedOnlyMessageId,
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "queued",
+          requestedAt: now,
+          startedAt: null,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+          steerWhenReadyRunId: activeRunId,
+        },
+      });
+
+      const joinedQuotedOnly = yield* joinWaitingSteers({
+        run: activeRun,
+        providerMessage: activeMessage,
+        promptText: activeMessage.text,
+        attachments: [],
+        session: { driver: "claudeAgent" } as never,
+      });
+      assert.strictEqual(joinedQuotedOnly.steers.length, 1);
+      assert.include(joinedQuotedOnly.promptText, "<assistant_citations>");
     }).pipe(Effect.provide(layerDatabase)),
 );

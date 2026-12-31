@@ -1068,7 +1068,7 @@ describe("Pi skill references", () => {
       for (const { name, sourceInfo } of skills)
         await NodeFSP.writeFile(sourceInfo.path, `Instructions for ${name}`);
       const hook = await loadInputHook(skills);
-      const comment = "Why did you mention `$review`? Please use $deploy.";
+      const comment = "Why did you mention `echo $review now`? Please use $deploy.";
       const codeStart = comment.indexOf("`");
       const codeEnd = comment.indexOf("`", codeStart + 1) + 1;
       const text = `Earlier answer\n\n<assistant_citations>\n${JSON.stringify([

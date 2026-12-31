@@ -11,6 +11,8 @@ import {
   reindexExpandedAssistantCitationIds,
   rewriteOutsideExpandedAssistantCitations,
   serializeAssistantCitation,
+  userTextPartsOfExpandedCitations,
+  userTextSegmentsOfExpandedCitations,
   withAssistantCitationComment,
 } from "./assistantCitations.ts";
 
@@ -148,6 +150,38 @@ describe("assistant citation references", () => {
     expect(range).toBeDefined();
     expect(expanded.slice(range!.start, range!.end)).toContain("<assistant_citations>");
     expect(range?.comments).toStrictEqual(["$review this"]);
+  });
+
+  it("places non-empty citation comments at their markers without injecting blanks for comment-less quotes", () => {
+    const commented = serializeAssistantCitation({ ...citation, comment: "$review this" });
+    const expandedCommented = expandAssistantCitationsForProvider(
+      `${commented} then $implement now`,
+    );
+    expect(
+      userTextPartsOfExpandedCitations(expandedCommented).map(({ text, citationComment }) => [
+        text,
+        citationComment,
+      ]),
+    ).toEqual([
+      ["[assistant-quote-1]", false],
+      ["$review this", true],
+      [" then $implement now", false],
+    ]);
+
+    const commentless = serializeAssistantCitation(citation);
+    const expandedCommentless = expandAssistantCitationsForProvider(
+      `$review ${commentless} carefully`,
+    );
+    expect(userTextPartsOfExpandedCitations(expandedCommentless)).toEqual([
+      { text: "$review [assistant-quote-1] carefully", citationComment: false },
+    ]);
+
+    const adjacent = serializeAssistantCitation({ ...citation, comment: "note" });
+    const expandedAdjacent = expandAssistantCitationsForProvider(`${adjacent}$review`);
+    expect(userTextSegmentsOfExpandedCitations(expandedAdjacent)).toEqual([
+      "[assistant-quote-1]$review",
+      "note",
+    ]);
   });
 
   it("rewrites citation comments without touching quoted fields", () => {
