@@ -9,10 +9,12 @@ import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
 import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "./providerInstances";
+import { matchComposerModelItems } from "./components/chat/composerModelMentions";
 import { resolveModelPickerSelectedModel } from "./components/chat/ModelPickerContent";
 import { deriveProviderInstanceEntries } from "./providerInstances";
 import {
   getAppModelOptionsForInstance,
+  getCustomModelOptionsByInstance,
   resolveAppModelSelectionForInstance,
   resolveAppModelSelectionState,
   resolveEffectiveDefaultModelSelection,
@@ -294,6 +296,33 @@ describe("instance-scoped model selection", () => {
         keepHiddenSelection: true,
       }).map((option) => option.slug),
     ).toEqual(["gpt-6-astra"]);
+  });
+
+  it("does not suggest a started thread's hidden model as an @ mention", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const providers = [
+      provider({ instanceId, models: ["gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"] }),
+    ];
+    const settings: UnifiedSettings = {
+      ...settingsWithProviderInstances(),
+      providerModelPreferences: {
+        [instanceId]: { hiddenModels: ["gpt-6.1-sol", "gpt-6-luna"], modelOrder: [] },
+      },
+    };
+
+    const items = matchComposerModelItems({
+      instanceEntries: deriveProviderInstanceEntries(providers),
+      modelOptionsByInstance: getCustomModelOptionsByInstance(
+        settings,
+        providers,
+        instanceId,
+        "gpt-6.1-sol",
+        { keepHiddenSelection: true },
+      ),
+      query: "gpt",
+    });
+
+    expect(items.map((item) => item.model)).toEqual(["gpt-6-astra"]);
   });
 
   it("preserves an explicit draft OpenCode selection while the catalog is empty", () => {
