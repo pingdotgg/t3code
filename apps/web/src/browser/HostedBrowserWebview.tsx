@@ -13,7 +13,7 @@ import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useThreadPreviewState } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 
 import { leaveBrowserSurface } from "./browserSurfaceFocus";
 import {
@@ -57,6 +57,22 @@ declare global {
   interface HTMLElementTagNameMap {
     webview: ElectronWebview;
   }
+}
+
+/**
+ * On macOS a focused password field blocks other apps' shortcuts (Secure Event Input). Electron
+ * keeps that on when the field's page goes away, until a text field takes focus. Focus one and go
+ * back in the same task, so no key can land in it.
+ */
+function releaseSecureInput(webview: HTMLElement): void {
+  const holder = webview.isConnected ? webview : document.body;
+  if (!isMacPlatform(navigator.platform) || document.activeElement !== holder) return;
+  const field = document.createElement("input");
+  field.className = "fixed top-0 left-0 size-px opacity-0";
+  document.body.append(field);
+  field.focus({ preventScroll: true });
+  if (holder === webview) webview.focus({ preventScroll: true });
+  field.remove();
 }
 
 export function HostedBrowserWebview(props: {
@@ -248,6 +264,8 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("destroyed", guestDestroyed);
     webview.addEventListener("focus", dismissHostPopups);
     webview.addEventListener("ipc-message", guestPointerDown);
+    const guestNavigated = () => releaseSecureInput(webview);
+    webview.addEventListener("did-navigate", guestNavigated);
     register();
     return () => {
       disposed = true;
@@ -259,6 +277,8 @@ export function HostedBrowserWebview(props: {
       webview.removeEventListener("destroyed", guestDestroyed);
       webview.removeEventListener("focus", dismissHostPopups);
       webview.removeEventListener("ipc-message", guestPointerDown);
+      webview.removeEventListener("did-navigate", guestNavigated);
+      if (!webview.isConnected) releaseSecureInput(webview);
     };
   }, [
     clientSettingsHydrated,
