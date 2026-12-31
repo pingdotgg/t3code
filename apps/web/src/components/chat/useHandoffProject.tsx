@@ -1,7 +1,7 @@
+import { handoffProjectOptions } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
-import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -26,22 +26,13 @@ export function useHandoffProject(
   const projects = useProjects();
   const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const synced = needsProject
-    ? projects.filter((project) => project.environmentId === targetId)
-    : [];
-  const candidates =
-    needsProject && projectChoices
-      ? [
-          ...projectChoices,
-          ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
-        ]
-      : synced;
-  const identity = source?.repositoryIdentity;
-  const matches = identity && !projectChoices ? projectsWithRepository(synced, identity) : [];
-  const project =
-    candidates.find(
-      (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
-    ) ?? (matches.length === 1 ? matches[0] : undefined);
+  const { candidates, project } = handoffProjectOptions({
+    projects,
+    targetId: needsProject ? targetId : undefined,
+    choices: projectChoices,
+    identity: source?.repositoryIdentity,
+    picked,
+  });
 
   const clone =
     needsProject &&

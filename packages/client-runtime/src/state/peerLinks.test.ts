@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
@@ -26,8 +26,17 @@ import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  v2MessageRow,
+  v2Project,
+  v2Projection,
+  v2ThreadId,
+} from "./orchestrationV2TestFixtures.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  handoffProjectOptions,
+  linkThroughRoutes,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -201,4 +210,21 @@ describe("linkThroughRoutes", () => {
       },
     ]);
   });
+});
+
+it("keeps the scratch root out of Git moves without hiding a checkout named No project", () => {
+  const targetId = id("target");
+  const repo = { ...v2Project, environmentId: targetId, title: "No project" };
+  const scratch = { ...repo, id: ProjectId.make("scratch"), isScratch: true as const };
+  const input = {
+    projects: [scratch, repo],
+    targetId,
+    identity: null,
+    picked: { environmentId: targetId, projectId: scratch.id },
+  };
+  for (const choices of [undefined, [scratch, repo]]) {
+    const result = handoffProjectOptions({ ...input, choices });
+    expect(result.candidates).toEqual([repo]);
+    expect(result.project).toBeUndefined();
+  }
 });

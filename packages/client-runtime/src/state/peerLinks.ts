@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isMovedThreadId,
@@ -6,8 +6,9 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { PeerLinkSummary, PeerLinkThreadInput } from "@t3tools/contracts/peerLink";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { type ThreadHandoffProjectChoice, WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -29,7 +30,11 @@ import {
 } from "../linkedThread.ts";
 import { request, subscribe } from "../rpc/client.ts";
 import { type EnvironmentCatalogState, environmentTurnedOff } from "./connections.ts";
-import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
+import {
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+  threadRuntimeIsActive,
+} from "./models.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -418,4 +423,31 @@ export function linkThroughRoutes(input: {
     }
   }
   return routes;
+}
+
+/** Git moves need a checkout. Scratch moves choose their own folder without a picker. */
+export function handoffProjectOptions(input: {
+  projects: ReadonlyArray<EnvironmentProject>;
+  targetId: EnvironmentId | undefined;
+  choices: ReadonlyArray<ThreadHandoffProjectChoice> | undefined;
+  identity: EnvironmentProject["repositoryIdentity"] | undefined;
+  picked: { environmentId: EnvironmentId; projectId: ProjectId } | undefined;
+}) {
+  const { projects, targetId, choices, identity, picked } = input;
+  if (targetId === undefined) return { candidates: [], project: undefined };
+  const target = projects.filter((project) => project.environmentId === targetId);
+  const synced = target.filter((project) => !project.isScratch);
+  const scratchId = target.find((project) => project.isScratch)?.id;
+  const candidates = choices
+    ? [
+        ...choices.filter(({ id }) => id !== scratchId),
+        ...synced.filter((project) => !choices.some(({ id }) => id === project.id)),
+      ]
+    : synced;
+  const matches = identity && !choices ? projectsWithRepository(synced, identity) : [];
+  const project =
+    candidates.find(
+      (candidate) => picked?.environmentId === targetId && picked.projectId === candidate.id,
+    ) ?? (matches.length === 1 ? matches[0] : undefined);
+  return { candidates, project };
 }
