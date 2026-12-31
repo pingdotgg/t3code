@@ -504,7 +504,6 @@ export function useThreadListActions(): {
       return false;
     }
     const pending = { action: "snooze" } as const;
-    latestPendingSnoozes.current.set(key, pending);
     return (async () => {
       if (!environmentConfigLoaded(thread.environmentId)) {
         Dialog.alert(
@@ -531,6 +530,7 @@ export function useThreadListActions(): {
         return false;
       }
 
+      latestPendingSnoozes.current.set(key, pending);
       selectionHaptic();
       const sequence = ThreadUndo.nextSequence();
       const plan = ThreadUndo.planThreadUndo("snooze", thread);
@@ -578,7 +578,6 @@ export function useThreadListActions(): {
       return false;
     }
     const pending = { action: "wake" } as const;
-    latestPendingSnoozes.current.set(key, pending);
     return (async () => {
       if (!environmentConfigLoaded(thread.environmentId)) {
         Dialog.alert(
@@ -592,6 +591,7 @@ export function useThreadListActions(): {
         return false;
       }
 
+      latestPendingSnoozes.current.set(key, pending);
       selectionHaptic();
       ThreadUndo.invalidate("snooze", key);
       const result = await withThreadDismissal(

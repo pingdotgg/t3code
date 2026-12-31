@@ -441,7 +441,6 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
   // Drop only a repeat of the latest pending press; Snooze → Wake → Snooze must all send.
   if (pendingSnoozes.get(key)?.action === "snooze") return false;
   const pending = { action: "snooze" } as const;
-  pendingSnoozes.set(key, pending);
   try {
     if (!configLoaded(thread)) {
       alert(
@@ -467,6 +466,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       );
       return false;
     }
+    pendingSnoozes.set(key, pending);
     impactHaptic();
     const sequence = ThreadUndo.nextSequence();
     const plan = ThreadUndo.planThreadUndo("snooze", thread);
@@ -499,7 +499,6 @@ export async function unsnoozeThread(input: Thread) {
   const key = threadKey(thread);
   if (pendingSnoozes.get(key)?.action === "wake") return false;
   const pending = { action: "wake" } as const;
-  pendingSnoozes.set(key, pending);
   try {
     if (!configLoaded(thread)) {
       alert(
@@ -512,6 +511,7 @@ export async function unsnoozeThread(input: Thread) {
       );
       return false;
     }
+    pendingSnoozes.set(key, pending);
     impactHaptic();
     ThreadUndo.invalidate("snooze", key);
     const result = await runAtomCommand(
