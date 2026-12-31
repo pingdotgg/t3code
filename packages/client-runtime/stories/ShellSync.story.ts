@@ -485,11 +485,11 @@ describe("Spec: Environment Shell Synchronization", () => {
   });
 
   it.effect(
-    "resumes immediately over WS while early HTTP is pending and ignores the late response",
+    "skips early HTTP on resumable relay warm starts and reconnects and resumes directly over WS",
     () => {
       const relay = Shell.familyBox("env-pending-http");
       return Story.make({
-        name: "shell-resumable-ws-beats-pending-http",
+        name: "shell-resumable-ws-skips-early-http",
         initialCloudAccount: { accountId: "account-1" },
         hosts: [relay],
         seedStorage: (storage) => Shell.seedCache(storage, relay, CACHED_SEQUENCE, FAMILY_ORIGIN),
@@ -501,16 +501,149 @@ describe("Spec: Environment Shell Synchronization", () => {
         }),
         Shell.push(relay, Shell.threadRemoved(HTTP_SEQUENCE + 1, "no-such-thread"), Shell.synced()),
         Shell.expectLive(relay, { sequence: HTTP_SEQUENCE + 1 }),
-        Shell.releaseHttp(relay),
-        Story.advance("1 millis"),
-        Shell.expectCounts(relay, { httpCompleted: 0 }),
+        Shell.expectCounts(relay, { http: 0, httpCompleted: 0 }),
+
+        Shell.reconnect(relay, { minGeneration: 2 }),
+        Shell.acceptSub(relay, {
+          match: { afterSequence: HTTP_SEQUENCE + 1, httpSnapshotFallback: true },
+        }),
+        Shell.push(relay, Shell.synced()),
+        Shell.expectLive(relay, { sequence: HTTP_SEQUENCE + 1 }),
+        Story.do(
+          "zero HTTP shell requests or DPoP proofs were sent on warm start or reconnect",
+          (state) => {
+            expect(
+              state
+                .host(relay)
+                .httpRequests.filter((r) => r.pathname === "/api/orchestration/shell"),
+            ).toHaveLength(0);
+            expect(
+              state.dpopSigner.proofs.filter((p) => p.url.includes("/api/orchestration/shell")),
+            ).toHaveLength(0);
+          },
+        ),
         Shell.expectSnapshot(relay, { sequence: HTTP_SEQUENCE + 1 }),
       );
     },
   );
 
   it.effect(
-    "aborts stalled early HTTP after 30ms grace on empty cache and falls back to WS snapshot",
+    "overlaps cold-start early HTTP with the relay WebSocket handshake and finishes an in-progress 200 body without redownloading over WS",
+    () => {
+      const relay = Shell.familyBox("env-overlap-handshake");
+      const streamingRelay = Shell.familyBox("env-overlap-streaming-body");
+      let finishBody: (() => void) | undefined;
+      let headersSent: Promise<void> | undefined;
+
+      return Story.make({
+        name: "shell-cold-relay-overlaps-ws-open",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [relay, streamingRelay],
+      })(
+        Shell.setClock(NOW),
+        Story.do("delay relay WebSocket handshake past the 30ms post-open grace", (state) => {
+          state.host(relay).endpointBehavior().socketOpenDelay = "120 millis";
+          state.host(streamingRelay).endpointBehavior().socketOpenDelay = "120 millis";
+        }),
+        Shell.open(relay, {
+          transport: "relay",
+          holdConfig: true,
+          http: { kind: "custom", gate: true },
+        }),
+        Shell.awaitHttpStarted(relay),
+        // Past the old 30ms pre-open timeout, the socket is still opening so HTTP stays alive.
+        Story.advance("60 millis"),
+        Story.do("HTTP was not aborted while WebSocket handshake is still in flight", (state) => {
+          expect(state.host(relay).endpointBehavior().abortedHttpCount).toBe(0);
+        }),
+        Shell.releaseHttp(relay),
+        Shell.expectSnapshot(relay, {
+          sequence: HTTP_SEQUENCE,
+          notStatus: "live",
+          generationPositive: true,
+          await: true,
+        }),
+        // Finish the WebSocket handshake; WS subscribes from the HTTP cursor without a second snapshot.
+        Story.advance("60 millis"),
+        Shell.acceptSub(relay, {
+          match: {
+            afterSequence: HTTP_SEQUENCE,
+            knownProjectIdentities: "identities-1",
+            ...FAMILY_FLAGS,
+          },
+          without: ["httpSnapshotFallback"],
+        }),
+        Shell.releaseConfig(relay, { awaitPhase: "connected" }),
+        Shell.push(relay, Shell.synced()),
+        Shell.expectLive(relay, { sequence: HTTP_SEQUENCE }),
+        Shell.expectCounts(relay, { http: 1, httpCompleted: 1, subs: 1 }),
+        Story.do("zero HTTP requests were aborted", (state) => {
+          expect(state.host(relay).endpointBehavior().abortedHttpCount).toBe(0);
+        }),
+
+        // When HTTP 200 headers arrive before socketOpened + 30ms, finish reading the body instead
+        // of aborting and downloading a duplicate full snapshot over the socket.
+        Story.do("install streaming 200 shell response before opening", (state) => {
+          const sent = Promise.withResolvers<void>();
+          headersSent = sent.promise;
+          const payload = JSON.stringify({
+            ...v2ShellSnapshot,
+            snapshotSequence: HTTP_SEQUENCE,
+            projectIdentities: "identities-stream",
+          });
+          state.host(streamingRelay).setHttpHandler("/api/orchestration/shell", () =>
+            Effect.sync(() => {
+              sent.resolve();
+              const stream = new ReadableStream<Uint8Array>({
+                start(controller) {
+                  finishBody = () => {
+                    controller.enqueue(new TextEncoder().encode(payload));
+                    controller.close();
+                  };
+                },
+              });
+              return new Response(stream, {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              });
+            }),
+          );
+        }),
+        Shell.open(streamingRelay, { transport: "relay", holdConfig: true }),
+        Story.do("wait for streaming HTTP 200 headers to arrive", () =>
+          Effect.promise(() => headersSent!),
+        ),
+        // Advance past socket open (120ms) + 30ms grace + extra download time (100ms).
+        Story.advance("250 millis"),
+        Story.do("streaming 200 body was not aborted after socket open + 30ms", (state) => {
+          expect(state.host(streamingRelay).endpointBehavior().abortedHttpCount).toBe(0);
+          finishBody!();
+        }),
+        Shell.acceptSub(streamingRelay, {
+          match: {
+            afterSequence: HTTP_SEQUENCE,
+            knownProjectIdentities: "identities-stream",
+            ...FAMILY_FLAGS,
+          },
+          without: ["httpSnapshotFallback"],
+        }),
+        Shell.releaseConfig(streamingRelay, { awaitPhase: "connected" }),
+        Shell.push(streamingRelay, Shell.synced()),
+        Shell.expectLive(streamingRelay, { sequence: HTTP_SEQUENCE }),
+        Story.do("streaming HTTP completed with zero aborts", (state) => {
+          expect(state.host(streamingRelay).endpointBehavior().abortedHttpCount).toBe(0);
+          expect(
+            state
+              .host(streamingRelay)
+              .httpRequests.filter((r) => r.pathname === "/api/orchestration/shell"),
+          ).toHaveLength(1);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "aborts stalled early HTTP 30ms after relay WebSocket open on empty cache and falls back to WS snapshot",
     () => {
       const relay = Shell.familyBox("env-stalled-empty");
       return Story.make({
@@ -519,17 +652,32 @@ describe("Spec: Environment Shell Synchronization", () => {
         hosts: [relay],
       })(
         Shell.setClock(NOW),
-        Shell.open(relay, { transport: "relay", http: { kind: "custom", gate: true } }),
+        Story.do(
+          "delay relay WebSocket handshake so post-open grace timing is observable",
+          (state) => {
+            state.host(relay).endpointBehavior().socketOpenDelay = "120 millis";
+          },
+        ),
+        Shell.open(relay, {
+          transport: "relay",
+          holdConfig: true,
+          http: { kind: "custom", gate: true },
+        }),
         Shell.awaitHttpStarted(relay),
+        Story.advance("120 millis"),
+        Story.do("HTTP is still alive at socket open before the 30ms grace elapses", (state) => {
+          expect(state.host(relay).endpointBehavior().abortedHttpCount).toBe(0);
+        }),
         Story.advance("30 millis"),
         Shell.acceptSub(relay, {
           exact: { ...FAMILY_FLAGS, ...SHELL_WIRE_FLAGS, requestCompletionMarker: true },
         }),
+        Shell.releaseConfig(relay, { awaitPhase: "connected" }),
         Shell.push(relay, Shell.snapshot(HTTP_SEQUENCE + 1), Shell.synced()),
         Shell.expectLive(relay, { sequence: HTTP_SEQUENCE + 1 }),
         Shell.releaseHttp(relay),
         Story.advance("1 millis"),
-        Shell.expectCounts(relay, { minAbortedHttp: 1 }),
+        Shell.expectCounts(relay, { http: 1, httpCompleted: 0, minAbortedHttp: 1 }),
       );
     },
   );
