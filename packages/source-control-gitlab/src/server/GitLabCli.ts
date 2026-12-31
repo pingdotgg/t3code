@@ -340,9 +340,6 @@ export class GitLabCli extends Context.Service<
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
-    /** The name `glab` saved the login for `host:port` under, which may leave out the port. */
-    readonly loginHost: (host: string) => Effect.Effect<string>;
-
     readonly listMergeRequests: (input: {
       readonly cwd: string;
       readonly headSelector: string;
@@ -680,7 +677,10 @@ export const make = Effect.gen(function* () {
     mapError: (error: VcsError) => GitLabCliError,
   ) {
     const { args, host } = moveHostToEnvironment(input);
-    const namedHosts = [host, input.callerNamedHost].filter((named) => named !== undefined);
+    const savedHost = host === undefined ? undefined : yield* loginHost(host);
+    const namedHosts = [host, savedHost, input.callerNamedHost].filter(
+      (named) => named !== undefined,
+    );
     const withholdToken =
       namedHosts.length > 0
         ? namedHosts.some((named) => hostOf(named) !== defaultGitLabHost)
@@ -695,7 +695,7 @@ export const make = Effect.gen(function* () {
         cwd: input.cwd,
         env: {
           // glab may otherwise prefer a different checkout remote.
-          ...(host === undefined ? {} : { GITLAB_HOST: host }),
+          ...(savedHost === undefined ? {} : { GITLAB_HOST: savedHost }),
           ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
         },
         classifyFailure: (stderr) => {
@@ -784,7 +784,6 @@ export const make = Effect.gen(function* () {
 
   return GitLabCli.of({
     execute,
-    loginHost,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
       let pageSize = limit;
