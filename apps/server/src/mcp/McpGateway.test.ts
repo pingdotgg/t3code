@@ -53,7 +53,9 @@ interface UpstreamHit {
   readonly body: string;
 }
 
-/** `""` as "not set", at the top and nested, next to a property that is itself named `enum`. */
+/** Literal data that only looks like a schema; arguments have to match it exactly. */
+const literal = { const: { type: "string", enum: [] }, default: { enum: ["", "a"] } };
+/** `""` as "not set", at the top and nested, next to properties that are named like keywords. */
 const listedTools = [
   {
     name: "echo",
@@ -63,8 +65,11 @@ const listedTools = [
         lang: { type: "string", enum: ["", "en"], default: "" },
         unset: { type: "string", enum: [""] },
         enum: { type: "string" },
+        const: { type: "string", enum: ["", "b"] },
+        schema: literal,
         patch: { anyOf: [{ properties: { status: { enum: ["", "active"] } } }] },
       },
+      required: ["schema"],
     },
   },
 ];
@@ -701,8 +706,11 @@ it.live("drops empty enum values, which Gemini refuses, from the tools Antigravi
             lang: { type: "string", enum: ["en"], default: "" },
             unset: { type: "string" },
             enum: { type: "string" },
+            const: { type: "string", enum: ["b"] },
+            schema: literal,
             patch: { anyOf: [{ properties: { status: { enum: ["active"] } } }] },
           },
+          required: ["schema"],
         },
       },
     ];

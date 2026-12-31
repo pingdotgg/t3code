@@ -7,15 +7,36 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { isJsonObject, parseKeepingNumbers } from "./antigravityToolCall.ts";
 
-/** Only a schema's own `enum` is an array; a property that is named `enum` holds a schema. */
-const dropEmptyEnumValues = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(dropEmptyEnumValues);
-  if (!isJsonObject(value)) return value;
+/** Keywords that hold values an argument is compared with or filled from, not schemas. */
+const LITERAL_KEYWORDS = new Set(["const", "default", "examples"]);
+/** Keywords that hold schemas under names the server chose, which may match a keyword. */
+const NAMED_SCHEMA_KEYWORDS = new Set([
+  "properties",
+  "patternProperties",
+  "dependentSchemas",
+  "dependencies",
+  "$defs",
+  "definitions",
+]);
+
+const dropEmptyEnumValues = (schema: unknown): unknown => {
+  if (Array.isArray(schema)) return schema.map(dropEmptyEnumValues);
+  if (!isJsonObject(schema)) return schema;
   return Object.fromEntries(
-    Object.entries(value).flatMap(([key, entry]) => {
-      if (key !== "enum" || !Array.isArray(entry)) return [[key, dropEmptyEnumValues(entry)]];
-      const kept = entry.filter((item) => item !== "");
-      return kept.length === 0 ? [] : [[key, kept]];
+    Object.entries(schema).flatMap(([key, entry]) => {
+      if (LITERAL_KEYWORDS.has(key)) return [[key, entry]];
+      if (key === "enum" && Array.isArray(entry)) {
+        const kept = entry.filter((item) => item !== "");
+        return kept.length === 0 && entry.length > 0 ? [] : [[key, kept]];
+      }
+      if (NAMED_SCHEMA_KEYWORDS.has(key) && isJsonObject(entry)) {
+        const named = Object.entries(entry).map(([name, value]) => [
+          name,
+          dropEmptyEnumValues(value),
+        ]);
+        return [[key, Object.fromEntries(named)]];
+      }
+      return [[key, dropEmptyEnumValues(entry)]];
     }),
   );
 };
@@ -37,7 +58,9 @@ const rewrite = Option.liftThrowable((text: string) => {
     },
   });
 });
-const rewriteMessage = (text: string) => Option.getOrElse(rewrite(text), () => text);
+// Most lists hold no empty string at all and pass through unparsed.
+const rewriteMessage = (text: string) =>
+  text.includes('""') ? Option.getOrElse(rewrite(text), () => text) : text;
 
 const rewriteJson = <E>(stream: Stream.Stream<Uint8Array, E>) =>
   stream.pipe(Stream.decodeText, Stream.mkString, Effect.map(rewriteMessage), Stream.fromEffect);
@@ -54,8 +77,12 @@ const rewriteEvents = <E>(stream: Stream.Stream<Uint8Array, E>) =>
     ),
   );
 
+/** A request for a list carries a cursor at most; larger bodies are calls and are not searched. */
+const MAX_LIST_REQUEST_BYTES = 64 * 1024;
+
 /** Whether a body may ask for a server's tools. */
 export const mayListTools = (body: Uint8Array) =>
+  body.byteLength <= MAX_LIST_REQUEST_BYTES &&
   Buffer.from(body.buffer, body.byteOffset, body.byteLength).includes('"tools/list"');
 
 /**
