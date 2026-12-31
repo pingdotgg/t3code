@@ -5781,6 +5781,8 @@
   "7b05d792ad825483": "This folder is empty.",
   "0a698dff05246810": "This table is empty.",
   "a52678523d189f7b": "This database has no readable tables.",
+  "2e2607de2bbd5fbd": "May be stale",
+  "3256720680c04b32": "Reload · Discard changes",
   "848822d3afa775b2": "Decrease reading size",
   "5d389cb6fccc8743": "Increase reading size",
   "2344a4d2b1304376": "Reset reading size",

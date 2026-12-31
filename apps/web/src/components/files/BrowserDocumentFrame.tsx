@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { T } from "gt-react";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import { AssistantSelectionMenu } from "../chat/AssistantSelectionMenu";
 import {
@@ -289,7 +289,6 @@ function FileDocument(props: {
   readonly src: string;
   readonly title: string;
 }) {
-  const gt = useGT();
   const [reload, setReload] = useState(0);
   const key = `${props.documentKey}:reload:${reload}`;
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
@@ -387,12 +386,12 @@ function FileDocument(props: {
           role="status"
           className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
         >
-          {gt`May be stale`}
+          <T>May be stale</T>
           <InlineButton
             disabled={props.standaloneReload !== "ready"}
             onClick={() => setReload((value) => value + 1)}
           >
-            {gt`Reload`} · {gt`Discard changes`}
+            <T>Reload · Discard changes</T>
           </InlineButton>
         </div>
       ) : null}
