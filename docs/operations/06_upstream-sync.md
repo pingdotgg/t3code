@@ -37,7 +37,7 @@ Where AgentVela has its own implementation, AgentVela wins.
 
 ## Migrations
 
-AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`162` after `161_RemoteResultIndex`), add the migration test, and get each migration-bearing fix approved before porting it.
+AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`163` after `162_DeletedThreadIndex`), add the migration test, and get each migration-bearing fix approved before porting it.
 
 ## Current state
 
@@ -53,7 +53,8 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 2     | Effect 4.2.2, the process-launcher fixes that waited for it, and Claude agents started through the launcher | Ported, 10 commits  |
 | 3a    | The first sixth of the other server and provider fixes, through `2f81838734` (`#60841`)                     | Ported, 147 commits |
 | 3b    | The next sixth, through `8d34f6c7cf` (`#61688`)                                                             | Ported, 153 commits |
-| 3c–3f | The rest of the server and provider fixes, in upstream order                                                | Open                |
+| 3c    | The next sixth, through `05b5721bc2` (`#62775`)                                                             | Ported, 120 commits |
+| 3d–3f | The rest of the server and provider fixes, in upstream order                                                | Open                |
 | 4–5   | Other fixes and performance: web and desktop, then mobile                                                   | Open                |
 | 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
 
@@ -87,6 +88,17 @@ Things to know about 3b:
 - When a live Claude session refuses a new model or flag, the thread now resumes in a new process on the picked model (`#61609`). A wakeup scheduled inside the old process is lost, as with other changes that restart the session.
 - Eleven commits from before this window came along because fixes build on them: `#57957`, `#49138`, `#45591`, `#45771`, `#48630`, `#47496`, `#48951`, `#46169`, `#59374`, `#45753` and `#46105`. `#62882` and `#60074` were taken early for the same reason.
 - These do not apply because the feature they fix is not here: `9950cb66e9` (automatic Claude in Chrome), `2fb6728537` (.dmg preview), `18769836d0` (T3 Connect tunnel) and `a8beef1771` (launcher trial refusal).
+
+Things to know about 3c:
+
+- Outbound requests from the server now also trust the operating system's certificate store (`e930a81828`, `#45957`), so a company proxy or private host whose root is installed there works without `NODE_EXTRA_CA_CERTS`. Expired system roots are skipped (`#62458`).
+- Images and videos in private GitLab projects load through the server (`#23501`). It uses the token saved in AgentVela, or the one from the environment, only when that token's origin is the upload's own. Otherwise it asks `glab` for the login stored for that host. Upstream has only the `glab` path.
+- Only two parts of `5c265eea17` (`#62720`) are in: a Mac on Tailscale is no longer taken for a cloud VM, and desktop network access starts before a network exists. Listening on the LAN and tailnet by default while T3 Connect is on is left out, because it exposes the server further than the user asked. The client half, which prefers the faster route, belongs to batch 4.
+- `#62607` protects a dev server started by Claude from idle replacement and from a CLI update. Its background-compaction half has nothing to act on here.
+- Migration `162` is upstream's `174`. It adds one index and takes 0.1 seconds on the 3 GB copy.
+- Git config values keep inner whitespace as written (`#62260`); upstream turns each character into a space, which Git 2.56 does not.
+- These do not apply because the feature they fix is not here: `17ec18462c` (machine load warnings), `3126b72d0e` (moving threads between computers), `9a1e2891ac` (T3 Connect), `692dc41d36`, `ad501c7f86`, `adc4877315`, `b0d4a7d3e2` and `b379b69443` (MCP servers and gateway), `2de08ea3d5` and `bf2aad8acf` (history reads this server never does).
+- `3f171066c9` (`#62470`) and the web half of `8c3abb859b` (`#62569`) wait for batch 4, where the code they change arrives.
 
 The port turned up gaps that later batches close:
 
