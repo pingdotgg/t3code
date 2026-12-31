@@ -721,6 +721,8 @@ it.effect("reads pending guest requests before commands are accepted", () =>
       );
       yield* startup.markHttpListening;
       yield* Fiber.join(welcomed);
+      // Lets a startup that does not wait for the read run on to activation.
+      yield* Effect.yieldNow.pipe(Effect.repeat({ times: 100 }));
       yield* Deferred.succeed(readAllowed, undefined);
       yield* startup.awaitCommandReady;
     }).pipe(
