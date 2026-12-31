@@ -982,6 +982,19 @@ describe("mobile composer drafts", () => {
     appendComposerDraftAttachments(draftKey, [makeVideo("restored")], { restore: true });
     expect(appAtomRegistry.get(composerDraftsAtom)[draftKey]?.attachments).toHaveLength(2);
 
+    // An edited file can keep its name and size, so only the content digest catches a repeat.
+    const makePicked = (id: string, contentDigest: string) => ({ ...makeVideo(id), contentDigest });
+    const pickedKey = "new-task:environment-1:project-picked";
+    appendComposerDraftAttachments(pickedKey, [
+      makeVideo("shared-without-digest"),
+      makePicked("first", "digest-first"),
+      makePicked("edited", "digest-edited"),
+      makePicked("first-again", "digest-first"),
+    ]);
+    expect(
+      appAtomRegistry.get(composerDraftsAtom)[pickedKey]?.attachments.map(({ id }) => id),
+    ).toEqual(["shared-without-digest", "first", "edited"]);
+
     // Every native paste is named pasted-image.png, so only the bytes tell two pastes apart.
     const makePaste = (id: string, base64: string) => ({
       id,

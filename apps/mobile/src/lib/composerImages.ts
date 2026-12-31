@@ -63,6 +63,8 @@ export interface DraftComposerFileAttachment {
   readonly mimeType: string;
   readonly sizeBytes: number;
   readonly fileUri: string;
+  /** An edited file can keep its name and size, so only this tells it from a repeat. */
+  readonly contentDigest?: string;
   readonly source?: PastedTextAttachmentSource;
   readonly uploadedAttachmentId?: string;
   readonly uploadEnvironmentId?: EnvironmentId;
@@ -309,7 +311,8 @@ export async function createComposerFileAttachment(input: {
   const { File } = await import("expo-file-system");
   const fileUri = await persistComposerAttachmentFile(input.uri, input.name, input.maxBytes);
   try {
-    const sizeBytes = new File(fileUri).size ?? input.sizeBytes ?? 0;
+    const file = new File(fileUri);
+    const sizeBytes = file.size ?? input.sizeBytes ?? 0;
     if (sizeBytes <= 0) {
       throw new ComposerFileValidationError({
         message: m(msg`'${{ name: input.name }}' is empty or could not be read.`),
@@ -327,6 +330,7 @@ export async function createComposerFileAttachment(input: {
       mimeType: input.mimeType,
       sizeBytes,
       fileUri,
+      contentDigest: await file.digest("SHA-256"),
     };
   } catch (error) {
     await removePersistedComposerAttachmentFile(fileUri);

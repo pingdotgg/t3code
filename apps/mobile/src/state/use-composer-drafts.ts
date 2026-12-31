@@ -1675,6 +1675,8 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
 // Pasted images all share one name, so an image's bytes decide whether it is a repeat.
 function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment): boolean {
   if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
+  // When only one has a digest both stay: a repeat can be removed, a dropped edit goes unseen.
+  if (a.type === "file" && b.type === "file") return a.contentDigest === b.contentDigest;
   if (a.type !== "image" || b.type !== "image") return true;
   if (a.contentDigest !== undefined && b.contentDigest !== undefined) {
     return a.contentDigest === b.contentDigest;
