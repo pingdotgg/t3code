@@ -82,6 +82,7 @@ import {
   codexRpcError,
   codexTransportError,
   makeFakeCodexClient,
+  type CodexTurnStartContext,
   type FakeCodexClientOptions,
 } from "./CodexFakeClient.ts";
 
@@ -987,6 +988,386 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         yield* TestClock.adjust("5 minutes");
         const settled = yield* Fiber.join(outcome);
         assert.isTrue(Option.isSome(settled) && failedOnDeadline(settled.value));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #54722 one thread's unanswered load ended every other thread's turn
+  it.effect.each([
+    { load: "resume", hung: "config/read", probe: "is answered" },
+    { load: "resume", hung: "thread/resume", probe: "is answered" },
+    { load: "resume", hung: "thread/resume", probe: "is refused" },
+    { load: "resume", hung: "thread/resume", probe: "is not answered" },
+    { load: "resume", hung: "thread/resume", probe: "is refused as overloaded" },
+    { load: "resume", hung: "thread/resume", probe: "is refused as overloaded once" },
+    { load: "resume", hung: "thread/resume", probe: "sees Codex exit" },
+    { load: "new thread", hung: "config/read", probe: "is answered" },
+    { load: "turn", hung: "config/read", probe: "is answered" },
+    { load: "turn that reloads", hung: "thread/resume", probe: "is answered" },
+    { load: "tool list", hung: "thread/read", probe: "is answered" },
+  ] as const)(
+    "a $load whose $hung is never answered ends other turns only when Codex is gone: probe $probe",
+    ({ load, hung, probe }) =>
+      Effect.gen(function* () {
+        const sent = yield* Deferred.make<void>();
+        const started = yield* Deferred.make<CodexTurnStartContext>();
+        let hanging = false;
+        let probes = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `unanswered-${load}-${hung}-${probe}`.replaceAll(/[ /]/g, "-"),
+          // Changing it between turns makes the next turn start reload the thread.
+          backgroundCompaction: Effect.sync(() => hanging && load === "turn that reloads"),
+          client: {
+            onTurnStart: (ctx) => Deferred.succeed(started, ctx).pipe(Effect.asVoid),
+            onRequest: (method, _params, ctrl, fallback) => {
+              if (hanging && method === hung) {
+                return Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never));
+              }
+              if (hanging && method === "mcpServerStatus/list") {
+                return Effect.fail(codexRpcError(method, -32600, "thread not found: idle"));
+              }
+              if (method !== "thread/loaded/list") return fallback();
+              if (probe === "is not answered") return Effect.never;
+              if (probe === "sees Codex exit") {
+                return ctrl
+                  .crash(new CodexError.CodexAppServerProcessExitedError({ code: 1, pid: 52 }))
+                  .pipe(Effect.andThen(Effect.never));
+              }
+              probes += 1;
+              if (
+                probe === "is refused as overloaded" ||
+                (probe === "is refused as overloaded once" && probes === 1)
+              ) {
+                return Effect.fail(
+                  codexRpcError(method, -32001, "Server overloaded; retry later."),
+                );
+              }
+              return Effect.sleep("1 second").pipe(
+                Effect.andThen(
+                  probe === "is refused"
+                    ? Effect.fail(codexRpcError(method, -32601, "Method not found"))
+                    : Effect.succeed({ data: [] }),
+                ),
+              );
+            },
+          },
+        });
+        const idle = yield* harness.ensureThread({ threadId: ThreadId.make("thread-idle") });
+        const turn = yield* thread.startTurn("Keep working");
+        const running = yield* Deferred.await(started);
+
+        hanging = true;
+        const loads: Record<
+          typeof load,
+          Effect.Effect<unknown, ProviderAdapter.ProviderAdapterError>
+        > = {
+          resume: idle.resume(),
+          "new thread": harness.ensureThread({ threadId: ThreadId.make("thread-new") }),
+          turn: idle.startTurn("Hello"),
+          "turn that reloads": idle.startTurn("Hello"),
+          "tool list": harness.session.mcpApps!.listTools({
+            providerThread: idle.currentProviderThread(),
+            server: "docs",
+          }),
+        };
+        const loading = yield* loads[load].pipe(
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.await(sent);
+        yield* TestClock.adjust("5 minutes");
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(loading)));
+
+        if (["is not answered", "sees Codex exit", "is refused as overloaded"].includes(probe)) {
+          assert.isTrue(Exit.isFailure(yield* harness.awaitStreamExit()));
+          return;
+        }
+        yield* controller.emitTextTurn({ ...running, text: "Done" });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        hanging = false;
+        assert.equal((yield* idle.resume()).status, "idle");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    "the retry is answered",
+    "the retry is refused",
+    "the retry is refused as overloaded",
+    "the retry is stopped",
+    "the retry is not answered",
+    "the first is answered late",
+    "the first is refused late",
+    "a Stop ends the wait for the probe",
+  ] as const)("a resume Codex leaves unanswered: %s", (how) =>
+    Effect.gen(function* () {
+      const late = yield* Deferred.make<void>();
+      const hang = Deferred.await(late);
+      let resumes = 0;
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: `stuck-resume-${how.replaceAll(" ", "-")}`,
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/loaded/list") {
+              return how === "a Stop ends the wait for the probe"
+                ? Effect.never
+                : Effect.succeed({ data: [] });
+            }
+            if (method !== "thread/resume") return fallback();
+            resumes += 1;
+            const refused = Effect.fail(
+              codexRpcError(method, -32603, "required MCP server failed"),
+            );
+            if (resumes === 1) {
+              return hang.pipe(
+                Effect.andThen(how === "the first is refused late" ? refused : fallback()),
+              );
+            }
+            if (resumes > 2 || how === "the retry is answered") return fallback();
+            if (how === "the retry is refused") return refused;
+            return how === "the retry is refused as overloaded"
+              ? Effect.fail(codexRpcError(method, -32001, "Server overloaded; retry later."))
+              : Effect.never;
+          },
+        },
+      });
+      const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
+      const renames = () =>
+        controller.requests().filter(({ method }) => method === "thread/name/set").length;
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      const resume = thread
+        .resume()
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      const first = yield* resume;
+      yield* other.applyTitle("New title");
+      yield* TestClock.adjust("121 seconds");
+      if (how === "a Stop ends the wait for the probe") {
+        yield* Fiber.interrupt(first);
+        yield* TestClock.adjust("10 seconds");
+        assert.isTrue(Exit.isFailure(yield* harness.awaitStreamExit()));
+        return;
+      }
+      assert.isTrue(failedOnDeadline(yield* Fiber.join(first)));
+      const phases = harness.eventsOf("provider_session.updated");
+      assert.isUndefined(phases.at(-1)?.providerSession.startupPhase);
+      // Codex would queue a rename, and that thread's next turn, behind the resume.
+      assert.equal(renames(), 0);
+      if (how === "the first is answered late" || how === "the first is refused late") {
+        yield* Deferred.succeed(late, undefined);
+        yield* TestClock.adjust("1 second");
+        assert.equal(renames(), 1);
+      }
+      const retry = yield* resume;
+      if (how === "the retry is stopped") yield* Fiber.interrupt(retry);
+      yield* TestClock.adjust("121 seconds");
+      if (how === "the retry is not answered") {
+        assert.isTrue(Exit.isFailure(yield* harness.awaitStreamExit()));
+        return;
+      }
+      if (how !== "the retry is stopped") {
+        const answered = how === "the retry is answered";
+        const retried = yield* Fiber.join(retry);
+        assert.equal(Exit.isSuccess(retried), answered);
+        // T3 must not replace a thread that the first one may still load.
+        assert.equal(failedOnDeadline(retried), !answered && how !== "the retry is refused");
+      }
+      // Only an answer from the thread's own queue shows that Codex is past the first one.
+      const held = how === "the retry is refused as overloaded" || how === "the retry is stopped";
+      assert.equal(renames(), held ? 0 : 1);
+      const loaded = yield* thread.resume();
+      yield* TestClock.adjust("1 second");
+      assert.equal(renames(), 1);
+      // The lost one may have loaded the thread, so its listeners carry the first load's owner.
+      const owners = controller
+        .requests()
+        .filter(({ method }) => method === "thread/resume")
+        .map(
+          ({ params }) =>
+            (params as { config: Record<string, unknown> }).config[
+              "shell_environment_policy.set.T3CODE_LISTENER_OWNER"
+            ],
+        );
+      const load = harness.session.listenerLoadId?.(loaded);
+      assert.isString(load);
+      assert.deepEqual(
+        new Set(owners),
+        new Set([`${encodeURIComponent(harness.session.providerSessionId)}/${load}`]),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("a config/read miss counts as a retry only after one in the same workspace", () =>
+    Effect.gen(function* () {
+      let hanging = true;
+      let overloaded = false;
+      const { harness } = yield* openCodexHarness({
+        scenario: "config-read-workspaces",
+        ensureThread: false,
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+            if (overloaded && method === "config/read") {
+              return Effect.fail(codexRpcError(method, -32001, "Server overloaded; retry later."));
+            }
+            return hanging && method === "config/read" ? Effect.never : fallback();
+          },
+        },
+      });
+      let threads = 0;
+      const load = (cwd: string) =>
+        harness.ensureThread({
+          threadId: ThreadId.make(`thread-${++threads}`),
+          runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, cwd },
+        });
+      const answer = Effect.fnUntraced(function* (cwd: string) {
+        hanging = false;
+        yield* load(cwd);
+        hanging = true;
+      });
+      const start = (cwd: string) =>
+        load(cwd).pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      const miss = Effect.fnUntraced(function* (cwd: string) {
+        const missed = yield* start(cwd);
+        yield* TestClock.adjust("121 seconds");
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(missed)));
+      });
+      yield* miss("/workspace-a");
+      yield* miss("/workspace-b");
+      yield* answer("/workspace-a");
+      yield* miss("/workspace-a");
+      // An answer while the retry waits shows that such reads work.
+      const waiting = yield* start("/workspace-a");
+      yield* answer("/workspace-a");
+      yield* TestClock.adjust("121 seconds");
+      assert.isTrue(failedOnDeadline(yield* Fiber.join(waiting)));
+      yield* answer("/workspace-a");
+      // An overload error is no answer.
+      overloaded = true;
+      yield* load("/workspace-b");
+      overloaded = false;
+      yield* miss("/workspace-b");
+      assert.isTrue(Exit.isFailure(yield* harness.awaitStreamExit()));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { since: "nothing", reloads: 1 },
+    { since: "an unload", reloads: 0 },
+    // Codex can refuse a resume after loading the thread.
+    { since: "a late refusal and another lost resume", reloads: 1 },
+  ])(
+    "keeps the settings of the resume that may have loaded the thread: after $since",
+    ({ since, reloads }) =>
+      Effect.gen(function* () {
+        const refused = since === "a late refusal and another lost resume";
+        const late = yield* Deferred.make<void>();
+        let compaction = false;
+        let resumes = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `lost-resume-settings-${since.replaceAll(" ", "-")}`,
+          backgroundCompaction: Effect.sync(() => compaction),
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+              if (method !== "thread/resume") return fallback();
+              resumes += 1;
+              if (resumes === 1) {
+                return Deferred.await(late).pipe(
+                  Effect.andThen(
+                    Effect.fail(codexRpcError(method, -32603, "rollout path missing")),
+                  ),
+                );
+              }
+              return refused && resumes === 2 ? Effect.never : fallback();
+            },
+          },
+        });
+        const unload = Effect.suspend(() =>
+          harness.session.unloadThread!({ providerThread: thread.currentProviderThread() }),
+        );
+        const unloads = () =>
+          controller.requests().filter(({ method }) => method === "thread/unsubscribe").length;
+        yield* unload;
+        const lose = Effect.gen(function* () {
+          const lost = yield* thread
+            .resume()
+            .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+          yield* TestClock.adjust("121 seconds");
+          assert.isTrue(Exit.isFailure(yield* Fiber.join(lost)));
+        });
+        yield* lose;
+        if (since === "an unload") yield* unload;
+        compaction = true;
+        if (refused) {
+          yield* Deferred.succeed(late, undefined);
+          yield* TestClock.adjust("1 second");
+          yield* lose;
+        }
+        yield* thread.resume();
+        const before = unloads();
+        assert.equal((yield* thread.turn("Hello")).terminal.status, "completed");
+        assert.equal(unloads() - before, reloads);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([40, 100])(
+    "ends a lost resume when one sent 60 seconds later is answered after %i more",
+    (seconds) =>
+      Effect.gen(function* () {
+        let resumes = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `overlapping-resumes-${seconds}`,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+              if (method !== "thread/resume") return fallback();
+              return (resumes += 1) === 1
+                ? Effect.never
+                : Effect.sleep(`${seconds} seconds`).pipe(Effect.andThen(fallback()));
+            },
+          },
+        });
+        const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
+        const resume = thread
+          .resume()
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        const first = yield* resume;
+        yield* other.applyTitle("New title");
+        yield* TestClock.adjust("60 seconds");
+        const second = yield* resume;
+        yield* TestClock.adjust("101 seconds");
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(first)));
+        assert.isTrue(Exit.isSuccess(yield* Fiber.join(second)));
+        assert.isTrue(controller.requests().some(({ method }) => method === "thread/name/set"));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["the resume", "the probe"] as const)(
+    "fails a resume when its session closes during %s",
+    (during) =>
+      Effect.gen(function* () {
+        const sent = yield* Deferred.make<void>();
+        const waiting = during === "the resume" ? "thread/resume" : "thread/loaded/list";
+        const sessionScope = yield* Scope.make();
+        const { thread } = yield* openCodexHarness({
+          scenario: `close-during-${during.replace(" ", "-")}`,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "thread/resume" || method === "thread/loaded/list"
+                ? Effect.when(
+                    Deferred.succeed(sent, undefined),
+                    Effect.succeed(method === waiting),
+                  ).pipe(Effect.andThen(Effect.never))
+                : fallback(),
+          },
+        }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+        const resume = yield* thread
+          .resume()
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        if (during === "the probe") yield* TestClock.adjust("121 seconds");
+        yield* Deferred.await(sent);
+        yield* Scope.close(sessionScope, Exit.void);
+        if (during === "the resume") yield* TestClock.adjust("121 seconds");
+        // Codex may have loaded the thread, and only this error keeps T3 from replacing it.
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(resume)));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
@@ -2740,6 +3121,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
       const sessionScope = yield* Scope.make();
       let rejectResume = false;
+      let hangResume = false;
       const startupStatus = (threadId: string, status: "failed" | "ready") => ({
         threadId,
         name: "docs",
@@ -2753,6 +3135,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           onRequest: (method, params, ctrl, fallback) => {
             if (method === "thread/unsubscribe") return Effect.succeed({ status: "unsubscribed" });
             if (method === "thread/archive") return Effect.succeed({});
+            if (method === "thread/resume" && hangResume) return Effect.never;
             if (method === "thread/resume" && rejectResume) {
               return ctrl
                 .emitNotification(
@@ -2817,6 +3200,22 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       yield* unload(true);
       assert.deepEqual(yield* failuresAfterSiblingReady, []);
 
+      rejectResume = true;
+      yield* Effect.flip(thread.resume());
+      assert.lengthOf(yield* sessions.startupFailures, 1);
+      assert.deepEqual(yield* failuresAfterSiblingReady, []);
+      rejectResume = false;
+
+      // A lost resume leaves its load running, and the refused retry shares it.
+      yield* thread.resume();
+      yield* unload(true);
+      hangResume = true;
+      const lost = yield* thread
+        .resume()
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("121 seconds");
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(lost)));
+      hangResume = false;
       rejectResume = true;
       yield* Effect.flip(thread.resume());
       assert.lengthOf(yield* sessions.startupFailures, 1);
