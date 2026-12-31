@@ -14,11 +14,14 @@ import { NonNegativeInt, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -587,25 +590,72 @@ function listenForBackgroundShells(
   backgroundShellListeners.set(agentId, listener);
 }
 
+const textEncoder = new TextEncoder();
+
+/** Cursor's project slug, matching `@cursor/sdk`'s default store layout. */
+function cursorProjectSlug(workspaceRef: string): string {
+  return workspaceRef
+    .replace(/[^a-zA-Z0-9]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Mirrors `@cursor/sdk`'s `getDefaultSdkStateRoot` under `CURSOR_DATA_DIR`, because
+ * `SqliteLocalAgentStore.open({ workspaceRef })` hardcodes `homedir()/.cursor`.
+ */
+const cursorDataDirStateRoot = Effect.fnUntraced(function* (
+  path: Path.Path,
+  digest: Digest.Digest["Service"],
+  cursorDataDir: string | undefined,
+  workspaceRef: string,
+) {
+  const trimmed = cursorDataDir?.trim();
+  if (!trimmed) return undefined;
+  const hash = yield* digest.digestHex(Digest.sha256, textEncoder.encode(workspaceRef));
+  return path.join(trimmed, "projects", cursorProjectSlug(workspaceRef), "sdk-agent-store", hash);
+});
+
 export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(function* (
   protocolLoggerFor: (input: CursorAgentSdkOpenInput) => CursorAgentSdkProtocolLogger | undefined,
 ) {
   const sdk = yield* CursorSdk.CursorSdk;
+  const path = yield* Path.Path;
+  const providedDigest = yield* Effect.serviceOption(Digest.Digest);
+  const digest = Option.isSome(providedDigest)
+    ? providedDigest.value
+    : yield* Digest.Digest.use(Effect.succeed).pipe(Effect.provide(Digest.layerWebCrypto));
+  const hostEnvironment = yield* HostProcess.Environment;
+  const workingDirectory = yield* HostProcess.WorkingDirectory;
 
   // Prime with cursorsandbox before any Full access run; the SDK caches sandbox support per process.
   const sandboxSupportPrimeStarted = yield* Ref.make(false);
   const sandboxSupportPrimed = yield* Deferred.make<void>();
   const primeCursorSandboxSupport = Effect.fn("CursorAgentSdkRunner.primeSandboxSupport")(
-    function* (options: AgentOptions) {
+    function* (
+      options: AgentOptions,
+      platformStore: {
+        readonly workspaceRef: string | undefined;
+        readonly store: CursorLocalStore | undefined;
+        readonly stateRoot: string | undefined;
+      },
+    ) {
       if (yield* Ref.getAndSet(sandboxSupportPrimeStarted, true)) {
         return yield* Deferred.await(sandboxSupportPrimed);
       }
       yield* Effect.tryPromise({
         try: async () => {
-          const cwd = typeof options.local?.cwd === "string" ? options.local.cwd : undefined;
-          const platform = await sdk
-            .load()
-            .createAgentPlatform(cwd === undefined ? {} : { workspaceRef: cwd });
+          const cwd =
+            typeof options.local?.cwd === "string" ? options.local.cwd : options.local?.cwd?.[0];
+          const platformWorkspace = platformStore.workspaceRef ?? cwd;
+          const platform = await sdk.load().createAgentPlatform({
+            ...(platformWorkspace === undefined ? {} : { workspaceRef: platformWorkspace }),
+            ...(platformStore.store === undefined
+              ? platformStore.stateRoot === undefined
+                ? {}
+                : { stateRoot: platformStore.stateRoot }
+              : { localStore: platformStore.store }),
+          });
           const release = await platform.prewarmLocalWorkspace({
             ...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
             local: {
@@ -624,22 +674,31 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
   // Ref-count one SqliteLocalAgentStore per workspace so concurrent sessions share a single
   // index.db handle while still disposing handles, page caches, and FDs once the last one closes.
   interface WorkspaceStoreLease {
+    readonly key: string;
     readonly store: DisposableCursorLocalStore;
     users: number;
   }
   const workspaceStores = new Map<string, WorkspaceStoreLease>();
   const workspaceStoreLock = yield* Semaphore.make(1);
-  const acquireWorkspaceStore = (workspaceRef: string, method: string) =>
-    workspaceStoreLock.withPermits(1)(
+  const acquireWorkspaceStore = (
+    workspaceRef: string,
+    stateRoot: string | undefined,
+    method: string,
+  ) => {
+    const key = `${workspaceRef}\0${stateRoot ?? ""}`;
+    return workspaceStoreLock.withPermits(1)(
       Effect.suspend(() => {
-        const existing = workspaceStores.get(workspaceRef);
+        const existing = workspaceStores.get(key);
         if (existing !== undefined) {
           existing.users += 1;
           return Effect.succeed(existing);
         }
         return Effect.tryPromise({
           try: async () => {
-            const candidate = await sdk.loadSqlite().SqliteLocalAgentStore.open({ workspaceRef });
+            const candidate = await sdk.loadSqlite().SqliteLocalAgentStore.open({
+              workspaceRef,
+              ...(stateRoot === undefined ? {} : { stateRoot }),
+            });
             return isDisposableCursorLocalStore(candidate) ? candidate : undefined;
           },
           catch: (cause) => runnerError(cause, method),
@@ -647,23 +706,25 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           Effect.map((opened) => {
             if (opened === undefined) return undefined;
             const lease: WorkspaceStoreLease = {
+              key,
               // T3 persists its own event log and does not tail SDK run events.
               store: Object.assign(opened, { persistRunEvents: false }),
               users: 1,
             };
-            workspaceStores.set(workspaceRef, lease);
+            workspaceStores.set(key, lease);
             return lease;
           }),
         );
       }),
     );
-  const releaseWorkspaceStore = (workspaceRef: string, lease: WorkspaceStoreLease) =>
+  };
+  const releaseWorkspaceStore = (lease: WorkspaceStoreLease) =>
     workspaceStoreLock.withPermits(1)(
       Effect.suspend(() => {
         lease.users -= 1;
         if (lease.users > 0) return Effect.void;
-        if (workspaceStores.get(workspaceRef) === lease) {
-          workspaceStores.delete(workspaceRef);
+        if (workspaceStores.get(lease.key) === lease) {
+          workspaceStores.delete(lease.key);
         }
         return Effect.tryPromise({
           try: () => lease.store.dispose(),
@@ -678,9 +739,6 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         try: sdk.load,
         catch: (cause) => runnerError(cause, `agent.${input.operation}`),
       });
-      if (input.options.local?.sandboxOptions?.enabled === false) {
-        yield* primeCursorSandboxSupport(input.options);
-      }
       const protocolLogger = protocolLoggerFor(input);
       const log = (event: CursorAgentSdkProtocolLogEvent) =>
         protocolLogger === undefined ? Effect.void : protocolLogger(event);
@@ -704,21 +762,41 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
       const storeCwd = input.storeCwd;
       const storeWorkspace =
         input.operation === "resume" && storeCwd !== undefined ? storeCwd : cwd;
+      const storeStateRoot =
+        storeWorkspace === undefined
+          ? undefined
+          : yield* cursorDataDirStateRoot(
+              path,
+              digest,
+              hostEnvironment.CURSOR_DATA_DIR,
+              storeWorkspace,
+            );
       const ownedStoreLease =
         input.options.local?.store === undefined && storeWorkspace !== undefined
-          ? yield* acquireWorkspaceStore(storeWorkspace, `agent.${input.operation}`)
+          ? yield* acquireWorkspaceStore(storeWorkspace, storeStateRoot, `agent.${input.operation}`)
           : undefined;
       let storeReleased = false;
       const disposeOwnedStore =
-        ownedStoreLease === undefined || storeWorkspace === undefined
+        ownedStoreLease === undefined
           ? Effect.void
           : Effect.suspend(() => {
               if (storeReleased) return Effect.void;
               storeReleased = true;
-              return releaseWorkspaceStore(storeWorkspace, ownedStoreLease);
+              return releaseWorkspaceStore(ownedStoreLease);
             });
       const effectiveStore =
         ownedStoreLease === undefined ? input.options.local?.store : ownedStoreLease.store;
+      const fallbackStateRoot =
+        effectiveStore !== undefined
+          ? undefined
+          : storeWorkspace !== undefined
+            ? storeStateRoot
+            : yield* cursorDataDirStateRoot(
+                path,
+                digest,
+                hostEnvironment.CURSOR_DATA_DIR,
+                workingDirectory,
+              );
       const effectiveOptions: AgentOptions =
         effectiveStore === undefined || effectiveStore === input.options.local?.store
           ? input.options
@@ -731,6 +809,13 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             };
 
       const { storePlatform, agent } = yield* Effect.gen(function* () {
+        if (input.options.local?.sandboxOptions?.enabled === false) {
+          yield* primeCursorSandboxSupport(effectiveOptions, {
+            workspaceRef: storeWorkspace,
+            store: effectiveStore,
+            stateRoot: fallbackStateRoot,
+          });
+        }
         const resolvedStorePlatform =
           input.operation === "resume" &&
           storeCwd !== undefined &&
@@ -739,7 +824,11 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                 try: () =>
                   createAgentPlatform({
                     workspaceRef: storeCwd,
-                    ...(effectiveStore === undefined ? {} : { localStore: effectiveStore }),
+                    ...(effectiveStore === undefined
+                      ? storeStateRoot === undefined
+                        ? {}
+                        : { stateRoot: storeStateRoot }
+                      : { localStore: effectiveStore }),
                   }),
                 catch: (cause) => runnerError(cause, "agent.resume"),
               })
@@ -775,7 +864,11 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         storePlatform ??
         (await createAgentPlatform({
           ...(cwd === undefined ? {} : { workspaceRef: cwd }),
-          ...(effectiveStore === undefined ? {} : { localStore: effectiveStore }),
+          ...(effectiveStore === undefined
+            ? fallbackStateRoot === undefined
+              ? {}
+              : { stateRoot: fallbackStateRoot }
+            : { localStore: effectiveStore }),
         }));
 
       return {

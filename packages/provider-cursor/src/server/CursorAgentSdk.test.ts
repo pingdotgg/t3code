@@ -2,11 +2,14 @@ import type { ListRunsOptions, SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
+import * as Path from "effect/Path";
 import { vi } from "vite-plus/test";
 
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -88,13 +91,17 @@ const cursorSdkMock = vi.hoisted(() => {
     );
   });
 
-  const sqliteOpen = vi.fn<() => Promise<unknown>>(async () => undefined);
+  const createAgentPlatform = vi.fn(async (_options?: unknown) => ({
+    prewarmLocalWorkspace: vi.fn(async () => async () => {}),
+  }));
+  const sqliteOpen = vi.fn<(options?: unknown) => Promise<unknown>>(async () => undefined);
 
   return {
     agentClose,
     cancelRun,
     closeExecutionOrder,
     create,
+    createAgentPlatform,
     listRuns,
     resume,
     resumeTurn,
@@ -124,7 +131,7 @@ vi.mock("./sdk.ts", () => ({
         list: vi.fn(async () => []),
       },
     },
-    createAgentPlatform: vi.fn(),
+    createAgentPlatform: cursorSdkMock.createAgentPlatform,
   }),
   loadCursorSqlite: () => ({ SqliteLocalAgentStore: { open: cursorSdkMock.sqliteOpen } }),
 }));
@@ -150,6 +157,7 @@ const layerTest = CursorAgentSdk.layer.pipe(
     }),
   ),
   Layer.provide(CursorSdk.layer),
+  Layer.provide(Layer.succeed(HostProcess.Environment, {})),
   Layer.provide(NodeServices.layer),
 );
 
@@ -508,5 +516,74 @@ describe("CursorAgentSdkRunner", () => {
         assert(Exit.isFailure(failed));
         assert.equal(failingDispose.mock.calls.length, 1);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "[#70243] routes the SQLite store through CURSOR_DATA_DIR and reuses it during sandbox prewarm",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const makeFakeStore = () => ({
+          persistRunEvents: true,
+          agents: { get: vi.fn() },
+          runs: { list: vi.fn() },
+          checkpoints: { save: vi.fn() },
+          runEvents: { append: vi.fn(), list: vi.fn(), delete: vi.fn() },
+          retainAgent: vi.fn(),
+          dispose: vi.fn(async () => {}),
+        });
+        const workspace = "/workspace/my repo";
+        const dataDir = "/var/tmp/cursor-data";
+        const fakeStore = makeFakeStore();
+
+        cursorSdkMock.sqliteOpen.mockClear();
+        cursorSdkMock.sqliteOpen.mockResolvedValueOnce(fakeStore);
+        cursorSdkMock.createAgentPlatform.mockClear();
+
+        const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+          Effect.provide(CursorSdk.layer),
+          Effect.provideService(HostProcess.Environment, { CURSOR_DATA_DIR: dataDir }),
+        );
+        const session = yield* runner.open({
+          operation: "create",
+          options: { local: { cwd: workspace, sandboxOptions: { enabled: false } } },
+          threadId: ThreadId.make("thread-cursor-data-dir"),
+          providerSessionId: ProviderSessionId.make("provider-session-cursor-data-dir"),
+        });
+
+        const digest = yield* Digest.Digest;
+        const expectedStateRoot = path.join(
+          dataDir,
+          "projects",
+          "workspace-my-repo",
+          "sdk-agent-store",
+          yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(workspace)),
+        );
+        assert.deepStrictEqual(cursorSdkMock.sqliteOpen.mock.calls, [
+          [{ workspaceRef: workspace, stateRoot: expectedStateRoot }],
+        ]);
+        assert.deepStrictEqual(cursorSdkMock.createAgentPlatform.mock.calls, [
+          [{ workspaceRef: workspace, localStore: fakeStore }],
+        ]);
+        yield* session.close;
+
+        // Whitespace-only CURSOR_DATA_DIR falls back to the SDK default stateRoot.
+        cursorSdkMock.sqliteOpen.mockClear();
+        cursorSdkMock.sqliteOpen.mockResolvedValueOnce(makeFakeStore());
+        const defaultRunner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+          Effect.provide(CursorSdk.layer),
+          Effect.provideService(HostProcess.Environment, { CURSOR_DATA_DIR: "   " }),
+        );
+        const defaultSession = yield* defaultRunner.open({
+          operation: "create",
+          options: { local: { cwd: workspace } },
+          threadId: ThreadId.make("thread-cursor-default-dir"),
+          providerSessionId: ProviderSessionId.make("provider-session-cursor-default-dir"),
+        });
+        assert.deepStrictEqual(cursorSdkMock.sqliteOpen.mock.calls, [
+          [{ workspaceRef: workspace }],
+        ]);
+        yield* defaultSession.close;
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, Digest.layerWebCrypto))),
   );
 });
