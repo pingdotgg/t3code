@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -111,6 +113,90 @@ function layerDesktopWindow(
   });
 }
 
+function sendSignal(signal: "SIGINT" | "SIGTERM") {
+  const listener = process.listeners(signal).at(-1);
+  assert.isDefined(listener);
+  listener(signal);
+}
+
+/** Runs a main program shaped like DesktopApp's, whose backend stop blocks until `finish`. */
+const runDesktopMain = Effect.fn("runDesktopMain")(function* (
+  input: { readonly startup?: Effect.Effect<void> } = {},
+) {
+  const events: string[] = [];
+  const testClock = yield* Clock.Clock;
+  const started = yield* Deferred.make<void>();
+  const backendStopStarted = yield* Deferred.make<void>();
+  const releaseBackendStop = yield* Deferred.make<void>();
+  const quit = yield* Deferred.make<void>();
+  const processExit = yield* Deferred.make<number>();
+  const stopped = yield* Deferred.make<void>();
+  const testEnded = yield* Deferred.make<void>();
+  const main = DesktopLifecycle.makeRunMain({
+    exit: (code) => {
+      Deferred.doneUnsafe(processExit, Exit.succeed(code));
+    },
+  });
+  const record = (event: string) => Effect.sync(() => void events.push(event));
+  const layer = DesktopLifecycle.layer(main.takeOverSignals).pipe(
+    Layer.provideMerge(
+      layerElectronApp(
+        new Map(),
+        record("quit").pipe(Effect.andThen(Deferred.succeed(quit, undefined)), Effect.asVoid),
+        (code) => record(`exit ${code}`),
+      ),
+    ),
+    Layer.provideMerge(layerElectronTheme),
+    Layer.provideMerge(layerElectronWindow(record("destroy"))),
+    Layer.provideMerge(layerDesktopWindow()),
+    Layer.provideMerge(
+      Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+        platform: "linux",
+        isDevelopment: false,
+        appImagePath: Option.none(),
+      } as DesktopEnvironment.DesktopEnvironment["Service"]),
+    ),
+    Layer.provideMerge(DesktopShutdown.layer),
+    Layer.provideMerge(DesktopState.layer),
+  );
+  const finish = Deferred.succeed(releaseBackendStop, undefined).pipe(
+    Effect.andThen(Deferred.await(stopped)),
+  );
+  // Ends the runner after a failed assertion too, so its process listeners never leak.
+  yield* Effect.addFinalizer(() =>
+    Deferred.succeed(testEnded, undefined).pipe(Effect.andThen(finish)),
+  );
+
+  main.runMain(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const shutdown = yield* DesktopShutdown.DesktopShutdown;
+        const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+        yield* Effect.addFinalizer(() =>
+          Deferred.succeed(backendStopStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseBackendStop)),
+            Effect.andThen(shutdown.markComplete),
+          ),
+        );
+        yield* lifecycle.register(Effect.succeed(false));
+        if (input.startup) {
+          yield* Deferred.succeed(started, undefined);
+          yield* Effect.raceFirst(input.startup, Deferred.await(testEnded));
+        }
+        yield* lifecycle.takeOverSignals;
+        yield* Deferred.succeed(started, undefined);
+        yield* Effect.raceFirst(shutdown.awaitRequest, Deferred.await(testEnded));
+      }),
+    ).pipe(
+      Effect.provide(layer),
+      Effect.provideService(Clock.Clock, testClock),
+      Effect.ensuring(Deferred.succeed(stopped, undefined)),
+    ),
+  );
+  yield* Deferred.await(started);
+  return { events, backendStopStarted, quit, processExit, finish };
+});
+
 describe("DesktopLifecycle", () => {
   it.effect.each(["darwin", "linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
     "lets the updater's quit event proceed on %s",
@@ -123,7 +209,7 @@ describe("DesktopLifecycle", () => {
         appImagePath: Option.none(),
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
 
-      const layer = DesktopLifecycle.layer.pipe(
+      const layer = DesktopLifecycle.layer(() => {}).pipe(
         Layer.provideMerge(layerElectronApp(appListeners)),
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(
@@ -203,7 +289,7 @@ describe("DesktopLifecycle", () => {
         appImagePath: Option.none(),
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
 
-      const layer = DesktopLifecycle.layer.pipe(
+      const layer = DesktopLifecycle.layer(() => {}).pipe(
         Layer.provideMerge(layerElectronApp(appListeners, quit)),
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(layerElectronWindow(destroyAll)),
@@ -246,7 +332,7 @@ describe("DesktopLifecycle", () => {
         platform: "linux",
         isDevelopment: false,
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
-      const layer = DesktopLifecycle.layer.pipe(
+      const layer = DesktopLifecycle.layer(() => {}).pipe(
         Layer.provideMerge(
           layerElectronApp(
             new Map(),
@@ -295,7 +381,7 @@ describe("DesktopLifecycle", () => {
         platform: "darwin",
         isDevelopment: false,
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
-      const layer = DesktopLifecycle.layer.pipe(
+      const layer = DesktopLifecycle.layer(() => {}).pipe(
         Layer.provideMerge(layerElectronApp(appListeners, Effect.void, exit)),
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(layerElectronWindow()),
@@ -334,6 +420,36 @@ describe("DesktopLifecycle", () => {
           assert.equal(prevented, 4);
         }),
       ).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("a signal during startup interrupts it", () =>
+    Effect.gen(function* () {
+      const main = yield* runDesktopMain({ startup: Effect.never });
+      sendSignal("SIGTERM");
+      yield* Deferred.await(main.backendStopStarted);
+      yield* main.finish;
+      assert.equal(yield* Deferred.await(main.processExit), 130);
+    }),
+  );
+
+  it.effect("signals stay handled until the backends have stopped", () =>
+    Effect.gen(function* () {
+      const main = yield* runDesktopMain();
+      sendSignal("SIGTERM");
+      yield* Deferred.await(main.backendStopStarted);
+
+      yield* TestClock.adjust("9999 millis");
+      sendSignal("SIGTERM");
+      assert.deepEqual(main.events, ["destroy"]);
+
+      yield* TestClock.adjust("1 millis");
+      sendSignal("SIGINT");
+      assert.deepEqual(main.events, ["destroy", "exit 0"]);
+
+      yield* main.finish;
+      yield* Deferred.await(main.quit);
+      assert.deepEqual(main.events, ["destroy", "exit 0", "quit"]);
     }),
   );
 });
