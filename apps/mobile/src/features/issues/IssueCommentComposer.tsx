@@ -90,7 +90,7 @@ export function IssueCommentComposer(props: {
     label: props.label,
     readDraftMessage: () => registry.get(draftAtom).body,
     selection,
-    disabled: props.blocked !== null,
+    disabled: props.blocked !== null || posting,
     hidden: props.blocked !== null,
     onChangeDraftMessage: changeDraft,
     onChangeSelection: setSelection,
