@@ -21,6 +21,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { IconButton } from "../../components/ui/IconButton";
 import { useQuietThreadShell } from "../../state/entities";
 import { environmentThreadDetails } from "../../state/threads";
+import { noteInputBesideApps } from "../threads/McpAppWebView";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { setWidgetLive, threadWidgets, useWidgetLive } from "./threadWidgets";
 
@@ -49,6 +50,7 @@ export function WidgetMessageBox(props: {
 
   return (
     <View
+      onTouchStart={noteInputBesideApps}
       className="border-t border-border bg-screen px-3 pt-2"
       style={{ paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 12) }}
     >
@@ -76,7 +78,10 @@ export function WidgetMessageBox(props: {
           multiline
           className="max-h-32 min-h-11 border-0 bg-transparent"
           value={draft}
-          onChangeText={(value) => setWidgetLive(key, "draft", value)}
+          onChangeText={(value) => {
+            noteInputBesideApps();
+            setWidgetLive(key, "draft", value);
+          }}
           accessibilityLabel={gt`Message for ${{ widget: pin.name }}`}
           placeholder={
             context === undefined

@@ -104,6 +104,12 @@ const confirm = (title: string, message: string, action: string, m: M) =>
 const TAP_MS = 5_000;
 const TAP_SLOP = 10;
 
+let inputBesideAppsAt = Number.NEGATIVE_INFINITY;
+/** The user moved on to T3's own controls, so an earlier tap in an app no longer counts. */
+export const noteInputBesideApps = () => {
+  inputBesideAppsAt = Date.now();
+};
+
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
 // The feed omits tool input and output; the app needs both.
@@ -364,7 +370,8 @@ export function ThreadMcpApp(props: {
       }
       return { environmentId, input: { threadId, itemId } };
     };
-    const tapped = () => Date.now() - touch.current.at < TAP_MS;
+    const tapped = () =>
+      touch.current.at > inputBesideAppsAt && Date.now() - touch.current.at < TAP_MS;
     const requireOpen = () => {
       if (latest.current.props.widget?.view === "hidden") {
         throw new McpAppHostRefusal({ message: m(WIDGET_COPY.closedRefusal) });

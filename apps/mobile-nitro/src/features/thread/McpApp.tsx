@@ -445,7 +445,7 @@ export function McpAppFrame(props: {
           input: { ...input, name, arguments: args },
         });
       },
-      readResource: ({ uri: resourceUri }) => {
+      readResource: async ({ uri: resourceUri }) => {
         const { environmentId, input } = scope();
         return run(mcpAppEnvironment.readResource, {
           environmentId,
