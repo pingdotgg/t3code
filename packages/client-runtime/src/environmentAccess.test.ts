@@ -162,6 +162,22 @@ describe("connectedPairingEndpoints", () => {
     ]);
   });
 
+  it("leaves out a WSL address only this machine can open", () => {
+    const wsl = bearer("http://172.28.112.5:3774/");
+    expect(
+      share({
+        entry: { ...wsl, enabled: true },
+        directEndpoints: [
+          { kind: "lan", httpBaseUrl: "http://172.28.112.5:3774" },
+          { kind: "tailnet", httpBaseUrl: "http://100.64.0.10:3774/" },
+        ],
+        prepared: { target: wsl.target, httpBaseUrl: "http://172.28.112.5:3774/" },
+        connectHttpBaseUrl: undefined,
+        hostOnlyHttpBaseUrl: "http://172.28.112.5:3774/",
+      }),
+    ).toEqual(["http://100.64.0.10:3774/pair#token=CODE"]);
+  });
+
   it("offers nothing when the environment is only known by a loopback address", () => {
     const saved = bearer("http://127.0.0.1:3773/");
     expect(
