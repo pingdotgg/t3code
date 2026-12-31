@@ -6241,6 +6241,46 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }).pipe(Effect.scoped),
   );
 
+  it.effect("does not leave a side chat in the old project when its parent moves", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-side-move-" });
+      const projectId = ProjectId.make("side-chat-move-destination");
+      yield* projects.create({
+        commandId: CommandId.make("side-chat-move-project"),
+        projectId,
+        title: "Side chat destination",
+        workspaceRoot: destination,
+      });
+      const { folder, createThread } = yield* setup("side-chat-move");
+      const parentId = yield* createThread("main", folder);
+      const sideId = ThreadId.make("side-chat-move-side");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("side-chat-move-fork"),
+        sourceThreadId: parentId,
+        targetThreadId: sideId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      // Refusing the move is also valid, as long as it happens before the parent moves.
+      yield* workspace
+        .moveWorkspace({ threadId: parentId, target: { type: "project", projectId } })
+        .pipe(Effect.result);
+
+      const parent = yield* shellOf(parentId);
+      const side = yield* shellOf(sideId);
+      assert.equal(side?.lineage.parentThreadId, parentId);
+      assert.equal(side?.projectId, parent?.projectId);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each(["completed", "interrupted"] as const)("repairs after %s capture", (status) =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
