@@ -631,7 +631,10 @@ export interface ThreadManagementServiceShape {
   /** Receipt replays start no work; skip enablement checks with the same command id so settings cannot reject accepted retries. */
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
   /** Only accepted commands made a message and a run; dispatch replays a rejected one. */
-  readonly hasAcceptedReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
+  readonly hasAcceptedReceipt: (
+    commandId: CommandId,
+    threadId?: ThreadId,
+  ) => Effect.Effect<boolean>;
   readonly waitForThread: (
     input: ThreadManagementWaitInput,
   ) => Effect.Effect<ThreadManagementWaitResult, ThreadManagementError>;
@@ -836,9 +839,17 @@ const make = Effect.gen(function* () {
       Effect.map(Option.isSome),
     );
 
-  const hasAcceptedReceipt: ThreadManagementServiceShape["hasAcceptedReceipt"] = (commandId) =>
+  const hasAcceptedReceipt: ThreadManagementServiceShape["hasAcceptedReceipt"] = (
+    commandId,
+    threadId,
+  ) =>
     receipts.getByCommandId(commandId).pipe(
-      Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
+      Effect.map(
+        (receipt) =>
+          Option.isSome(receipt) &&
+          receipt.value.status === "accepted" &&
+          (threadId === undefined || receipt.value.threadId === threadId),
+      ),
       Effect.orElseSucceed(() => false),
     );
 

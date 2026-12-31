@@ -4789,23 +4789,32 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
       const followUpRefusal = linkedDelegationFollowUpRefusal(scope, target.thread.delegatedFrom);
-      if (followUpRefusal !== undefined) return yield* followUpRefusal;
+      const key = yield* requestKey(input.clientRequestId);
+      const commandId = stableCommandId({
+        scope,
+        requestKey: key,
+        operation: "thread-send",
+      });
+      // The sender may still need to record an accepted follow-up after settings change.
+      if (
+        followUpRefusal !== undefined &&
+        (input.clientRequestId === undefined ||
+          !(yield* threadManagement.hasAcceptedReceipt(commandId, input.threadId)))
+      ) {
+        return yield* followUpRefusal;
+      }
 
       const mode = input.mode ?? "auto";
-      const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
         scope,
         requestKey: key,
         operation: "thread-send",
       });
+
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
+          commandId,
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           // A linked environment's agent has no thread here; the link names it.

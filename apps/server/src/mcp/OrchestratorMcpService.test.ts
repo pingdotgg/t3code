@@ -6256,22 +6256,44 @@ describe("OrchestratorMcpService thread stop", () => {
   );
 });
 
-it.layer(layerMcpSupportBase)("OrchestratorMcpService linked delegation follow-up", (it) => {
-  it.effect("requires Thread management for a linked follow-up on its own delegated thread", () =>
+const linkedFollowUpInstanceId = ProviderInstanceId.make("codex");
+const layerLinkedFollowUp = McpToolkitSupport.makeMcpTestBaseLayer({
+  name: "mcp-linked-follow-up",
+  adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
+    makeStubAdapter(linkedFollowUpInstanceId),
+  ]),
+});
+
+it.layer(layerLinkedFollowUp)("OrchestratorMcpService linked delegation follow-up", (it) => {
+  it.effect("replays accepted linked follow-ups after Thread management is disabled", () =>
     Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
       const targetThreadId = ThreadId.make("thread:delegated-target");
+      const otherTargetThreadId = ThreadId.make("thread:other-delegated-target");
       const sender = {
         environmentId: EnvironmentId.make("environment:origin"),
         threadId: ThreadId.make("thread:origin"),
         title: "Origin",
       };
-      const target = makeThreadProjection(targetThreadId, {
-        thread: { delegatedFrom: sender },
-      });
-      const sent = yield* Ref.make(0);
-      type SendResult = Effect.Success<
-        ReturnType<ThreadManagementService.ThreadManagementService["Service"]["sendToThread"]>
-      >;
+      for (const threadId of [targetThreadId, otherTargetThreadId]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${threadId}`),
+          threadId,
+          projectId: ProjectId.make("project:linked-follow-up"),
+          title: "Delegated thread",
+          modelSelection: { instanceId: linkedFollowUpInstanceId, model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "agent",
+          creationSource: "mcp",
+          linkOrigin: { sessionId: "origin", label: "Origin" },
+          delegatedFrom: sender,
+        });
+      }
       const scope = (
         overrides: Partial<McpInvocationScope> = {},
         senderThread = sender,
@@ -6291,66 +6313,51 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService linked delegation follow-u
         issuedAt: 1,
         ...overrides,
       });
-      const send = (invocation: McpInvocationScope) =>
-        Effect.gen(function* () {
-          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          return yield* service
-            .sendToThread(invocation, {
-              threadId: targetThreadId,
-              message: "follow up",
-              mode: "queue",
-              clientRequestId: "follow-up",
-            })
-            .pipe(Effect.result);
-        }).pipe(
-          Effect.provide(
-            layerOrchestratorMcp({
-              wrapThreads: (real) =>
-                ThreadManagementService.ThreadManagementService.of({
-                  ...real,
-                  getThreadShell: () => Effect.succeed(liveThreadShell(targetThreadId)),
-                  getProjectThreadRecords: () => Effect.succeed(target),
-                  sendToThread: () =>
-                    Ref.update(sent, (count) => count + 1).pipe(
-                      Effect.as({
-                        dispatch: { sequence: 1, storedEvents: [] },
-                        run: { id: RunId.make("run:follow-up"), status: "queued" },
-                        delivery: "queued",
-                      } as unknown as SendResult),
-                    ),
-                }),
-            }),
-          ),
-        );
+      const disabledGroups = { disabledBuiltInToolGroups: ["threads"] } as const;
+      const disabled = scope(disabledGroups);
+      const input = {
+        threadId: targetThreadId,
+        message: "follow up",
+        mode: "queue",
+        clientRequestId: "follow-up",
+      } as const;
+      const first = yield* service.sendToThread(scope(), input);
+      assert.deepEqual(yield* service.sendToThread(disabled, input), first);
 
-      const denied = yield* send(scope({ disabledBuiltInToolGroups: ["threads"] }));
-      assert.isTrue(Result.isFailure(denied));
-      if (Result.isFailure(denied)) {
-        assert.equal(denied.failure._tag, "OrchestratorMcpFailure");
-        assert.equal((denied.failure as { code?: string }).code, "capability_denied");
-        assert.include((denied.failure as { message?: string }).message ?? "", "Thread management");
+      const changedMessage = yield* service
+        .sendToThread(disabled, { ...input, message: "different follow up" })
+        .pipe(Effect.flip);
+      assert.equal(changedMessage.code, "invalid_request");
+      assert.include(changedMessage.message, "already used for a different message");
+
+      for (const refused of [
+        { ...input, clientRequestId: "new-follow-up" },
+        { ...input, threadId: otherTargetThreadId },
+        { threadId: targetThreadId, message: input.message, mode: input.mode },
+      ]) {
+        const denied = yield* service.sendToThread(disabled, refused).pipe(Effect.flip);
+        assert.equal(denied.code, "capability_denied");
+        assert.include(denied.message, "Thread management");
       }
-      assert.equal(yield* Ref.get(sent), 0);
-
-      const enabled = yield* send(scope());
-      assert.isTrue(Result.isSuccess(enabled));
-      assert.equal(yield* Ref.get(sent), 1);
-
-      const ordinary = yield* send(
-        scope({ disabledBuiltInToolGroups: ["threads"] }, sender, false),
+      const target = yield* orchestrator.getThreadProjection(targetThreadId);
+      assert.deepEqual(
+        target.runs.map((run) => run.id),
+        [first.runId],
       );
-      assert.isTrue(Result.isSuccess(ordinary));
-      const unrelated = yield* send(
-        scope(
-          { disabledBuiltInToolGroups: ["threads"] },
-          {
-            ...sender,
-            threadId: ThreadId.make("thread:other"),
-          },
-        ),
+      assert.deepEqual(
+        target.messages.map((message) => message.text),
+        [input.message],
       );
-      assert.isTrue(Result.isSuccess(unrelated));
-      assert.equal(yield* Ref.get(sent), 3);
-    }),
+      assert.isEmpty((yield* orchestrator.getThreadProjection(otherTargetThreadId)).runs);
+
+      yield* service.sendToThread(scope(disabledGroups, sender, false), {
+        ...input,
+        clientRequestId: "ordinary-follow-up",
+      });
+      yield* service.sendToThread(
+        scope(disabledGroups, { ...sender, threadId: ThreadId.make("thread:other") }),
+        { ...input, clientRequestId: "unrelated-follow-up" },
+      );
+    }).pipe(Effect.provide(layerOrchestratorMcp())),
   );
 });
