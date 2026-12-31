@@ -519,23 +519,41 @@ describe("IssueService", () => {
       let answer: Effect.Effect<void, IssueTrackerError> = Effect.void;
       let changed = "2026-07-02T00:00:00Z";
       let hidden = false;
+      const hosts: string[] = [];
       const service = yield* makeService({
-        projects: [project({ id: "web", repository: "acme/web" })],
+        projects: ["8080", "9090"].map((port) =>
+          project({
+            id: port,
+            repository: "acme/web",
+            provider: "gitlab",
+            host: `gitlab.example.com:${port}`,
+          }),
+        ),
         trackers: [
           fakeTracker({
+            kind: IssueTrackerKind.make("gitlab"),
             credentialScope: () => Effect.succeed(account),
             listIssues: () =>
               Effect.sync(() => ({ items: [issue("1", changed)], nextCursor: null })),
             getIssueSummaries: ({ keys }) =>
               Effect.sync(() => (hidden ? [] : keys.map((key) => issue(key, changed)))),
-            getIssue: ({ key }) =>
-              Effect.suspend(() =>
-                Effect.as(answer, { ...issue(key, changed), title: `${account} ${++reads}` }),
-              ),
+            getIssue: ({ key, host }) =>
+              Effect.suspend(() => {
+                hosts.push(host);
+                return Effect.as(answer, {
+                  ...issue(key, changed),
+                  title: `${account} ${++reads}`,
+                });
+              }),
           }),
         ],
       });
-      const ref = { projectId: "web" as ProjectId, tracker: GITHUB, scope: "acme/web", key: "1" };
+      const ref = {
+        projectId: "8080" as ProjectId,
+        tracker: IssueTrackerKind.make("gitlab"),
+        scope: "acme/web",
+        key: "1",
+      };
       const opened = Effect.map(
         service.detail({ ...ref, allowHeld: true }),
         ({ title, held = false }) => [title, held],
@@ -545,6 +563,11 @@ describe("IssueService", () => {
       expect(yield* opened).toEqual(["ada 1", false]);
       yield* later;
       expect(yield* opened).toEqual(["ada 1", true]);
+      const elsewhere = { ...ref, projectId: "9090" as ProjectId };
+      expect((yield* service.detail({ ...elsewhere, allowHeld: true })).held).toBeUndefined();
+      yield* service.linkMetadata(elsewhere);
+      expect(hosts.map((host) => host.split(":")[1])).toEqual(["8080", "9090", "9090"]);
+      reads = 1;
       expect(yield* service.detail(ref)).toMatchObject({ title: "ada 2" });
       account = "bob";
       expect(yield* opened).toEqual(["bob 3", false]);
