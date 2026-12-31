@@ -2365,7 +2365,7 @@ it.effect("isolates routed caches for two credentials belonging to the same acco
 it.effect("rejects mismatched routing credentials before use and preserves action errors", () =>
   Effect.gen(function* () {
     let operations = 0;
-    const service = yield* makeService({
+    const { service, projectService } = yield* makePullRequestServiceHarness({
       projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -2405,12 +2405,24 @@ it.effect("rejects mismatched routing credentials before use and preserves actio
       actionError,
     );
     assert.strictEqual(operations, 1);
-    assert.deepStrictEqual(yield* service.routingIdentity({ host: "github.com" }), {
+    const route = service.routingIdentity({ host: "github.com" });
+    const identity = yield* route;
+    assert.deepStrictEqual(identity, {
       accountId: "101",
       viewer: "octocat",
       host: "github.com",
       provider: "github",
     });
+    yield* projectService.update({
+      commandId: CommandId.make("archive-route"),
+      projectId: reference.projectId,
+      archived: true,
+    });
+    const [inbox, archivedRoute] = yield* service.withSharedProjectReads(
+      Effect.all([service.list({ state: "open", host: "github.com" }), route]),
+    );
+    assert.isEmpty(inbox.entries);
+    assert.deepStrictEqual(archivedRoute, identity);
   }),
 );
 

@@ -445,6 +445,10 @@ interface IndexedProjectRepo {
   readonly canonicalKey: string | null;
 }
 
+type WorkspaceProjectFilter = Pick<PullRequestListInput, "projectId" | "projectIds" | "host"> & {
+  readonly inbox?: true;
+};
+
 interface WorkspaceProjects {
   /** Every project read, with its repository identity resolved. */
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
@@ -1126,11 +1130,11 @@ const make = Effect.gen(function* () {
   });
 
   const listWorkspaceProjects = (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: WorkspaceProjectFilter,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
     Effect.flatMap(sharedProjectReads, (shared) => {
       if (shared === null || !shared.open) return readWorkspaceProjects(filter);
-      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
+      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host, filter.inbox]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
       return Effect.cached(
@@ -1234,7 +1238,7 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.map((credentialScope) => ({ ...project, credentialScope })));
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: WorkspaceProjectFilter,
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
@@ -1255,7 +1259,9 @@ const make = Effect.gen(function* () {
       ),
     );
     const allProjects = filter.projectId === undefined && filter.projectIds === undefined;
-    const rawShells = allProjects ? shells.filter((project) => project.archivedAt == null) : shells;
+    // A host's only routing identity can still come from an archived checkout.
+    const rawShells =
+      allProjects && filter.inbox ? shells.filter((project) => project.archivedAt == null) : shells;
     const withIdentities = yield* Effect.forEach(
       rawShells,
       (project) =>
@@ -1852,7 +1858,7 @@ const make = Effect.gen(function* () {
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+    } = yield* listWorkspaceProjects({ ...input, inbox: true });
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -3356,7 +3362,7 @@ const make = Effect.gen(function* () {
   const filterOptions: PullRequestService["Service"]["filterOptions"] = Effect.fn(
     "PullRequestService.filterOptions",
   )(function* (input) {
-    const { supported } = yield* listWorkspaceProjects(input);
+    const { supported } = yield* listWorkspaceProjects({ ...input, inbox: true });
     // Worktrees of one checkout are separate projects over the same repository.
     const repositories = [
       ...new Map(supported.map((project) => [project.cursorKey, project])).values(),
