@@ -530,7 +530,7 @@ const dottedPattern = (values: ReadonlyArray<string>) => {
 const TREE_LINE =
   /^(\s*- '?[^\s"':]+)( "(?:[^"\\]|\\.)*"| \/(?:.*?\/)?)?((?: \[(?:active|aria-hidden|checked(?:=mixed)?|disabled|expanded|invalid(?:=grammar|=spelling)?|level=\d+|pressed(?:=mixed)?|selected|ref=(?:f\d+)?e\d+|cursor=pointer|box=-?\d+,-?\d+,\d+,\d+)\])*'?)(:.*)?$/;
 const iframeRef = (node: RegExpExecArray | null) =>
-  node && /^\s*- '?iframe$/.test(node[1]!) && node[4] === ":"
+  node && !node[2] && /^\s*- iframe$/.test(node[1]!) && node[4] === ":"
     ? /\[ref=(\w+)\]/.exec(node[3]!)?.[1]
     : undefined;
 

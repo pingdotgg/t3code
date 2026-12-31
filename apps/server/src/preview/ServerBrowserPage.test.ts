@@ -342,19 +342,35 @@ describe("server browser element refs", () => {
     expect(await page.evaluate("window.hit")).toBe(1);
   });
 
-  it("shifts boxes for named iframe accessibility keys", async () => {
-    await page.setContent(
-      `<body style="margin:0"><header style="height:48px"></header>
-      <iframe style="border:0" srcdoc="<body style='margin:0'><button>Save</button></body>"></iframe>`,
-    );
+  it("rejects a snapshot when an unread iframe is present in the accessibility tree", async () => {
+    await page.setContent(`<iframe aria-hidden="true" srcdoc="<button>Save</button>"></iframe>`);
     await page.frameLocator("iframe").getByRole("button").waitFor();
-    const ariaSnapshot = page.ariaSnapshot.bind(page);
-    vi.spyOn(page, "ariaSnapshot").mockImplementation(async () => {
-      const raw = await ariaSnapshot({ mode: "ai", boxes: true });
-      return raw.replace(/- iframe (\[ref=.*):/, `- 'iframe "Step 1: Pay" $1':`);
+    const frame = page.frames().find((candidate) => candidate !== page.mainFrame())!;
+    const session = {
+      send: vi.fn(async (method: string) => {
+        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "child" } } };
+        if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+        if (method === "Runtime.evaluate") throw new Error("frame did not answer");
+        throw new Error(`Unexpected command: ${method}`);
+      }),
+      detach: vi.fn(async () => {}),
+    } as unknown as CDPSession;
+    const send = cdp.send.bind(cdp);
+    const mainTree = await cdp.send("Page.getFrameTree");
+    vi.spyOn(cdp, "send").mockImplementation(async (method, params) =>
+      method === "Page.getFrameTree"
+        ? { frameTree: { frame: mainTree.frameTree.frame } }
+        : send(method, params),
+    );
+    const newCDPSession = context.newCDPSession.bind(context);
+    vi.spyOn(context, "newCDPSession").mockImplementation(async (target) =>
+      target === frame ? session : newCDPSession(target),
+    );
+
+    await expect(takeSnapshot()).rejects.toMatchObject({
+      tag: "PreviewAutomationTimeoutError",
+      detail: { pendingStages: ["frames"] },
     });
-    const { accessibilityTree } = await takeSnapshot();
-    expect(accessibilityTree).toContain("[box=0,48,46,21]");
   });
 
   it("types into a cross-site iframe editor after a click and through its paragraph, not after it loses focus", async () => {
