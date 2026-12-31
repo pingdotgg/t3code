@@ -6324,6 +6324,171 @@ describe("orchestration v2 provider switching", () => {
     );
   });
 
+  // regression: #62929 the first message after a fresh scheduled run on a new provider lost the conversation
+  it.live.each([
+    "sent after the run",
+    "queued behind the run",
+    "queued behind it unstarted",
+  ] as const)(
+    "gives the conversation to a reply %s when a fresh schedule first used the new provider",
+    (reply) =>
+      Effect.gen(function* () {
+        const key = `scheduled-switch-${reply.replaceAll(" ", "-")}`;
+        const cwd = yield* checkpointWorkspace(key);
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const heldRun = {
+          "sent after the run": 0,
+          "queued behind the run": 2,
+          "queued behind it unstarted": 1,
+        }[reply];
+        const adapter = {
+          responseByRunOrdinal: { 1: "CODEX_PLAN" },
+          capturedTurns,
+          holdRunOrdinal: heldRun,
+          holdFirstTurn: started,
+          releaseFirstTurn: release,
+        };
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            ...adapter,
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+          }),
+          makeTestAdapter({
+            ...adapter,
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            nativeThreadGeneration: yield* Ref.make(0),
+          }),
+        ]);
+        const scenarioThreadId = ThreadId.make(`thread:${key}`);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const send = (
+            text: string,
+            extra?: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>>,
+          ) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make(`command:${key}:${text}`),
+              threadId: scenarioThreadId,
+              messageId: MessageId.make(`message:${key}:${text}`),
+              text,
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              ...extra,
+            });
+          const settle = worker.drain().pipe(Effect.andThen(waitForIdle(scenarioThreadId)));
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:${key}:create`),
+            threadId: scenarioThreadId,
+            projectId: ProjectId.make(`project:${key}`),
+            title: "Conversation with a daily check",
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          yield* send("plan the release");
+          if (heldRun === 1) {
+            const running = yield* Effect.forkChild(settle);
+            yield* Deferred.await(started);
+            yield* send("daily check", { ...DAILY_CHECK, modelSelection: CLAUDE_MODEL_SELECTION });
+            yield* send("the reply", { modelSelection: CLAUDE_MODEL_SELECTION });
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(running);
+          } else {
+            yield* settle;
+            yield* orchestrator.dispatch({
+              type: "thread.model-selection.set",
+              commandId: CommandId.make(`command:${key}:switch`),
+              threadId: scenarioThreadId,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+            });
+            yield* send("daily check", DAILY_CHECK);
+            const running = yield* Effect.forkChild(settle);
+            if (heldRun === 2) yield* Deferred.await(started);
+            else yield* Fiber.join(running);
+            yield* send("the reply");
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(running);
+          }
+          yield* settle;
+          yield* send("second reply");
+          yield* settle;
+
+          const turns = yield* Ref.get(capturedTurns);
+          assert.deepEqual(
+            turns.map((turn) => turn.driver),
+            [CODEX_DRIVER, CLAUDE_DRIVER, CLAUDE_DRIVER, CLAUDE_DRIVER],
+          );
+          const [, daily, first, second] = turns;
+          assert.notInclude(daily!.text, "CODEX_PLAN");
+          assert.match(first!.text, /CODEX_PLAN[\s\S]*the reply$/);
+          assert.notEqual(first!.providerThreadId, daily!.providerThreadId);
+          assert.equal(second!.providerThreadId, first!.providerThreadId);
+
+          // Delivery events leave the handoff's body out; the stored record keeps it.
+          const last = yield* eventSink.latestSequence({ threadId: scenarioThreadId });
+          const written = yield* eventSink
+            .stream({ threadId: scenarioThreadId, afterSequence: 0 })
+            .pipe(
+              Stream.takeUntil(({ sequence }) => sequence >= last),
+              Stream.runCollect,
+            );
+          const { contextHandoffs } = yield* orchestrator.getThreadProjection(scenarioThreadId);
+          const handoff = contextHandoffs.at(-1)!;
+          assert.deepEqual(
+            written.flatMap(({ event }) =>
+              event.type === "context-handoff.updated" && event.payload.id === handoff.id
+                ? [[event.payload.delivery?.status, event.payload.history !== undefined]]
+                : [],
+            ),
+            [
+              [undefined, true],
+              ["pending", false],
+              ["inline", false],
+            ],
+          );
+          assert.equal(handoff.delivery?.status, "inline");
+          assert.isNotEmpty(handoff.history?.messages ?? []);
+          assert.isUndefined(handoff.bodyOmitted);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: key,
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: {
+                    type: "readOnly",
+                    access: { type: "fullAccess" },
+                    networkAccess: false,
+                  },
+                },
+              },
+              layerRegistry,
+            ),
+          ),
+        );
+      }),
+  );
+
   // regression: #50736 a follow-up in a thread a fresh-session schedule launched went to its first run's session;
   // a user who chatted in the launch session before the schedule went fresh keeps that session.
   it.live.each([
