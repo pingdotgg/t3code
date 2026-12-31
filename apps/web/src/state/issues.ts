@@ -80,6 +80,16 @@ export function useIssueList(targets: ReadonlyArray<IssueListTarget>): Omit<
   };
 }
 
+const savedIssueLists = createMergedIssueListAtoms({
+  list: issueEnvironment.offlineList.saved,
+  refreshList: () => {},
+});
+
+/** The lists last saved for environments the page does not ask, read from storage only. */
+export function useSavedIssueLists(targets: ReadonlyArray<IssueListTarget>) {
+  return useAtomValue(savedIssueLists.atom(targets)).answers;
+}
+
 /** After a write made beside the list, such as a state change in the detail panel. */
 export function refreshIssueLists(environmentId: EnvironmentId) {
   mergedIssueLists.refreshEnvironment(appAtomRegistry, environmentId);

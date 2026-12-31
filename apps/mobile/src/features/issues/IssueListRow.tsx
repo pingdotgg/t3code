@@ -83,6 +83,11 @@ export const IssueListRow = memo(function IssueListRow(props: {
             <Text className={cn("min-w-0 flex-1 text-xs", muted)} numberOfLines={1}>
               {issueDisplayKey(item)}
             </Text>
+            {item.saved ? (
+              <Text className={cn("text-2xs", muted)}>
+                {gt({ context: "connection status" })`Offline`}
+              </Text>
+            ) : null}
             <Text className={cn("text-2xs tabular-nums", muted)}>
               <RelativeTime timestamp={item.updatedAt} />
             </Text>

@@ -119,7 +119,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
-import { issueEnvironment, useIssueList } from "~/state/issues";
+import { issueEnvironment, useIssueList, useSavedIssueLists } from "~/state/issues";
 import { readPagePanelRef } from "~/state/pagePanel";
 import { environmentSummaries } from "~/state/presentation";
 import { useDebouncedValue } from "~/state/queries";
@@ -266,10 +266,15 @@ export function IssuesPage() {
   );
   const targets = eligibleTargets.filter((target) => !leftOut.has(target.environmentId));
   const read = useIssueList(targets);
+  // A machine left out is neither asked nor waited for; what it last saved still shows.
+  const savedAnswers = useSavedIssueLists(
+    eligibleTargets.filter((target) => leftOut.has(target.environmentId)),
+  );
   // A saved list settles while its machine connects. It counts as loading then, as without one, but
   // not once connecting has failed before the first answer: a machine that is down holds up no other.
   const list = {
     ...read,
+    answers: savedAnswers.length === 0 ? read.answers : [...read.answers, ...savedAnswers],
     isPending:
       read.isPending ||
       read.answers.some(([environmentId, answer]) =>

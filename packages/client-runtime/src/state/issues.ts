@@ -525,14 +525,15 @@ export function createIssueEnvironmentAtoms<R, E>(
       ),
     );
   });
+  // Until the connection is known the query is asked, as it is without `offlineList`.
   const connected = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make(
-      (get) =>
-        AsyncResult.getOrElse(
-          get(environmentConnectionAtom(runtime, environmentId)),
-          () => null,
-        )?.[0].phase === "connected",
-    ),
+    Atom.make((get) => {
+      const connection = AsyncResult.getOrElse(
+        get(environmentConnectionAtom(runtime, environmentId)),
+        () => null,
+      );
+      return connection === null || connection[0].phase === "connected";
+    }),
   );
   return {
     /** The threads an issue is linked to, reread when the server signals a link changed. */
@@ -692,7 +693,7 @@ export function createMergedIssueListAtoms<E>({
 }: {
   readonly list: (
     target: IssueListTarget,
-  ) => Atom.Atom<AsyncResult.AsyncResult<IssueListResult, E>>;
+  ) => Atom.Atom<AsyncResult.AsyncResult<IssueListResult | null, E>>;
   readonly refreshList: (
     registry: AtomRegistry.AtomRegistry,
     target: IssueListTarget,

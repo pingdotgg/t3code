@@ -1,6 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   continueIssuePage,
+  createIssuePageRereader,
   type EnvironmentIssueEntry,
   groupIssues,
   type HeldIssuePage,
@@ -18,6 +19,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   IssueInvolvement,
+  IssueListCursors,
   IssueListInput,
   IssueListSort,
   IssueListState,
@@ -107,6 +109,7 @@ const rowKey = (entry: EnvironmentIssueEntry) =>
 /** apps/mobile's IssueListRow: state, author and key, title, two labels and the comment count. */
 function IssueRow(props: Rows["issue"]) {
   const theme = useTheme();
+  const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const { entry } = props;
@@ -119,6 +122,15 @@ function IssueRow(props: Rows["issue"]) {
       author={entry.author}
       scope={keyNamesScope ? entry.displayKey : entry.scope}
       {...(keyNamesScope ? {} : { number: entry.displayKey })}
+      {...(entry.saved
+        ? {
+            meta: (
+              <Text fontSize={11} color={theme.tertiary}>
+                {m(msg({ context: "connection status" })`Offline`)}
+              </Text>
+            ),
+          }
+        : {})}
       updatedAt={entry.updatedAt}
       title={entry.title}
       labels={entry.labels}
@@ -272,7 +284,9 @@ function issueListModel(input: {
       (list.awaitingFirstAnswer && list.answers.length === 0) ||
       (input.returning && scopedCapable.length > 0 && scopedReachable.length === 0),
     moreFailure,
-    continuable: [...held.values()].some((page) => Object.keys(page.nextCursors).length > 0),
+    continuable: [...held.values()].some(
+      (page) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
+    ),
   };
 }
 
@@ -352,7 +366,33 @@ export function IssuesScreen() {
     () => holdIssuePages(list.answers, pagesState.map, listKey),
     [list.answers, pagesState.map, listKey],
   );
-  const continuable = [...held].filter(([, page]) => Object.keys(page.nextCursors).length > 0);
+  const continuable = [...held].filter(
+    ([, page]) => page.rereading === null && Object.keys(page.nextCursors).length > 0,
+  );
+  const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      issues.listPage,
+      { environmentId, input: { ...input, cursors } },
+      { reportFailure: false },
+    );
+    return result._tag === "Success"
+      ? result.value
+      : { failure: commandError(result) ?? mNow(msg("The next page failed.")) };
+  };
+  const [rereadPages] = useState(createIssuePageRereader);
+  // A machine that reconnects, or a refresh, brings a newer first page: the pages "Load more" had
+  // reached are read again under it, so they show what changed.
+  useEffect(() => {
+    const generation = pagesState.generation;
+    rereadPages(held, readPage, (environmentId, next) =>
+      setPagesState((current) =>
+        current.generation === generation
+          ? { ...current, map: new Map(current.map).set(environmentId, next) }
+          : current,
+      ),
+    );
+  });
 
   const loadMore = (retry: boolean) => {
     if (pagesState.loadingMore || continuable.length === 0) return;
@@ -364,31 +404,21 @@ export function IssuesScreen() {
       current.generation === requestGeneration ? { ...current, loadingMore: true } : current,
     );
     void Promise.all(
-      continuable.map(async ([environmentId, page]) => {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          issues.listPage,
-          { environmentId, input: { ...input, cursors: page.nextCursors } },
-          { reportFailure: false },
-        );
-        const failure = commandError(result);
-        return [
-          environmentId,
-          continueIssuePage(
-            page,
-            result._tag === "Success"
-              ? result.value
-              : { failure: failure ?? mNow(msg("The next page failed.")) },
-          ),
-        ] as const;
-      }),
+      continuable.map(
+        async ([environmentId, page]) =>
+          [
+            environmentId,
+            continueIssuePage(page, await readPage(environmentId, page.nextCursors)),
+          ] as const,
+      ),
     ).then((loaded) => {
       if (activeListKey.current !== requestListKey) return;
       setPagesState((current) =>
         current.generation === requestGeneration
           ? {
               generation: current.generation,
-              map: new Map([...held, ...loaded]),
+              // Onto the pages as they are now: a reread may have committed since the request.
+              map: new Map([...current.map, ...loaded]),
               loadingMore: false,
             }
           : current,
@@ -590,6 +620,7 @@ export function IssuesScreen() {
         isContentEqualByType: {
           issue: (left, right) =>
             left.data.selected === right.data.selected &&
+            left.data.entry.saved === right.data.entry.saved &&
             left.data.entry.url === right.data.entry.url &&
             left.data.entry.updatedAt === right.data.entry.updatedAt &&
             left.data.entry.state.name === right.data.entry.state.name &&
