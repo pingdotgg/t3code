@@ -202,11 +202,27 @@ export function resolveUserMessagePresentation(message: {
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
-  readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
+  readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
+  readonly projectedItem?:
+    | { readonly item: { readonly status: OrchestrationV2TurnItem["status"] } }
+    | undefined;
 };
 
 function isSteerIntent(intent: OrchestrationV2UserMessageInputIntent | undefined) {
   return intent === "steer" || intent === "promoted_queued_to_steer";
+}
+
+/** Whether the label on the steer above also holds for this one: a read steer's does not cover an unread one. */
+export function continuesSteerLabel(
+  message: Pick<GroupableUserMessage, "inputIntent" | "projectedItem">,
+  previous: Pick<GroupableUserMessage, "inputIntent" | "projectedItem">,
+) {
+  return (
+    isSteerIntent(message.inputIntent) &&
+    isSteerIntent(previous.inputIntent) &&
+    (message.projectedItem?.item.status !== "pending" ||
+      previous.projectedItem?.item.status === "pending")
+  );
 }
 
 /** What the label on a user message says about its delivery, or null for no label. */
@@ -223,7 +239,7 @@ export function resolveUserMessageDelivery(input: {
   if (input.status === "failed") return { isSteer, state: "failed" };
   if (!isSteer) return null;
   if (input.status === "cancelled") return { isSteer, state: "cancelled" };
-  if (input.continuesSteer && input.status !== "pending") return null;
+  if (input.continuesSteer) return null;
   return { isSteer, state: input.status === "pending" ? "unread" : "delivered" };
 }
 
@@ -234,11 +250,14 @@ export function resolveUserMessageGrouping(
 ) {
   const isOwnMessage = (value: GroupableUserMessage | undefined) =>
     value?.role === "user" && resolveUserMessagePresentation(value).attribution === null;
-  const isSteer = (value: GroupableUserMessage | undefined) => isSteerIntent(value?.inputIntent);
   const groupedWithPrevious = isOwnMessage(message) && isOwnMessage(previous);
   return {
     groupedWithPrevious,
     groupedWithNext: isOwnMessage(message) && isOwnMessage(next),
-    continuesSteer: groupedWithPrevious && isSteer(message) && isSteer(previous),
+    continuesSteer:
+      groupedWithPrevious &&
+      message !== undefined &&
+      previous !== undefined &&
+      continuesSteerLabel(message, previous),
   };
 }

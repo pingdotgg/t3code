@@ -98,26 +98,26 @@ describe("resolveUserMessagePresentation", () => {
   });
 });
 
-const steerMessage = (status: "pending" | "completed") => ({
-  role: "user",
-  text: "steer",
-  inputIntent: "steer" as const,
-  status,
-});
-
 describe("resolveUserMessageDelivery", () => {
-  it.each(["pending", "completed"] as const)(
-    "keeps a grouped pending steer unread when its predecessor is %s",
-    (previousStatus) => {
-      const current = steerMessage("pending");
-      const grouping = resolveUserMessageGrouping(current, steerMessage(previousStatus), undefined);
-      expect(
-        resolveUserMessageDelivery({
-          intent: current.inputIntent,
-          status: current.status,
-          continuesSteer: grouping.continuesSteer,
-        }),
-      ).toEqual({ isSteer: true, state: "unread" });
-    },
-  );
+  const steer = (status: "pending" | "completed") => ({
+    role: "user",
+    text: "steer",
+    inputIntent: "steer" as const,
+    projectedItem: { item: { status } },
+  });
+
+  it.each([
+    { previous: "completed", label: { isSteer: true, state: "unread" } },
+    { previous: "pending", label: null },
+  ] as const)("labels an unread steer below a $previous one: $label", ({ previous, label }) => {
+    const current = steer("pending");
+    expect(
+      resolveUserMessageDelivery({
+        intent: current.inputIntent,
+        status: current.projectedItem.item.status,
+        continuesSteer: resolveUserMessageGrouping(current, steer(previous), undefined)
+          .continuesSteer,
+      }),
+    ).toEqual(label);
+  });
 });
