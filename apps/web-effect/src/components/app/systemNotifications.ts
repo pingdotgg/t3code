@@ -332,16 +332,19 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
   }
 
   let audioContext: AudioContext | undefined;
+  let preloaded = false;
   const buffers = new Map<string, Promise<AudioBuffer>>();
   /** When each sound's current playback ends, on the audio context's clock. */
   const playingUntil = new Map<string, number>();
 
-  function loadNotificationBuffer(context: AudioContext, url: string): Promise<AudioBuffer> {
+  function loadNotificationBuffer(url: string): Promise<AudioBuffer> {
     let buffer = buffers.get(url);
     if (!buffer) {
       buffer = fetch(url)
         .then((response) => response.arrayBuffer())
-        .then((data) => context.decodeAudioData(data))
+        .then((data) =>
+          (audioContext ?? new OfflineAudioContext(1, 1, 48_000)).decodeAudioData(data),
+        )
         .catch((error: unknown) => {
           buffers.delete(url);
           throw error;
@@ -356,22 +359,28 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
     // Firefox's dom.webaudio.enabled=false removes AudioContext; the setting change that called
     // this must still save (apps/web).
     if (typeof AudioContext === "undefined") return;
-    const firstUnlock = audioContext === undefined;
-    audioContext ??= new AudioContext();
-    void audioContext.resume().catch(() => undefined);
-    if (!firstUnlock) return;
+    // Chromium's audio process starts with the first AudioContext and stays until the app quits, so
+    // desktop, which needs no gesture, waits for the first alert.
+    if (bridge === undefined) {
+      audioContext ??= new AudioContext();
+      void audioContext.resume().catch(() => undefined);
+    }
+    if (preloaded) return;
+    preloaded = true;
     // Fetch and decode during interaction so the first alert is ready when the thread finishes.
     for (const url of [completionUrl, inputUrl]) {
-      void loadNotificationBuffer(audioContext, url).catch(() => undefined);
+      void loadNotificationBuffer(url).catch(() => undefined);
     }
   }
 
   async function playNotificationSound(kind: "completion" | "input") {
-    if (!audioContext || audioContext.state !== "running") return;
-    const context = audioContext;
+    if (typeof AudioContext === "undefined") return;
+    if (bridge === undefined && audioContext?.state !== "running") return;
     const url = kind === "completion" ? completionUrl : inputUrl;
     try {
-      const decoded = await loadNotificationBuffer(context, url);
+      const decoded = await loadNotificationBuffer(url);
+      const context = (audioContext ??= new AudioContext());
+      if (bridge !== undefined) await context.resume();
       if (context.state !== "running") return;
       // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
       if (context.currentTime < (playingUntil.get(url) ?? 0)) return;
