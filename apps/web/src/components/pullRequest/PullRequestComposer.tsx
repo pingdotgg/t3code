@@ -11,7 +11,6 @@ import { Button } from "../ui/button";
 import { OpenPopupRegistration } from "../ui/open-popups";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { dropSecondEnter } from "./dropSecondClick";
 import { PullRequestCommentForm } from "./PullRequestCommentForm";
 import { PullRequestReviewForm } from "./PullRequestReviewForm";
 import {
@@ -105,7 +104,6 @@ export function PullRequestComposer({
       <PopoverTrigger
         ref={triggerRef}
         render={<Button size="icon" variant="glass" />}
-        {...dropSecondEnter}
         aria-label={
           pendingComments.length > 0
             ? gt`${plural(

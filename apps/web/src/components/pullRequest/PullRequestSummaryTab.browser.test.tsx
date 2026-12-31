@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { pullRequestPendingEditsAtom } from "@t3tools/client-runtime/state/pull-requests";
+import { pullRequestPendingCommentsAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDetailView } from "@t3tools/contracts/pullRequest";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
@@ -309,7 +309,7 @@ it("sends a double-clicked comment once and keeps its box locked until the host 
   setup();
   const registry = AtomRegistry.make();
   const environmentId = EnvironmentId.make("environment");
-  const edits = pullRequestPendingEditsAtom(environmentId);
+  const edits = pullRequestPendingCommentsAtom(environmentId);
   const pend = (sending: boolean) => {
     const comment = { threadId: undefined, entry: { sending } as never, known: new Set<string>() };
     registry.set(edits, [{ reference: detail, comment }]);

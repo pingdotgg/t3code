@@ -48,7 +48,7 @@ import {
   PullRequestActorLabel,
   PullRequestCommentTime,
 } from "./pullRequestPresentation";
-import { dropSecondClick, dropSecondEnter } from "./dropSecondClick";
+import { dropSecondSend } from "./dropSecondSend";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
@@ -100,7 +100,9 @@ function submitKeys(input: { readonly onSubmit: () => void; readonly onCancel: (
     if (isCommentSubmitShortcut(event)) {
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat) input.onSubmit();
+      if (event.repeat) return;
+      dropSecondSend(event);
+      input.onSubmit();
     }
   };
 }
@@ -583,7 +585,7 @@ export function ReviewThreadCard({
                           (!speech.blocksSubmission && reply.trim().length === 0)
                         }
                         onClick={(event) => {
-                          dropSecondClick(event.currentTarget.ownerDocument);
+                          dropSecondSend(event);
                           speech.submitAfterDictation((text) => void send(text));
                         }}
                       >
@@ -602,7 +604,6 @@ export function ReviewThreadCard({
               variant="ghost"
               className="mt-2"
               aria-disabled={shownAsSending || undefined}
-              {...dropSecondEnter}
               onClick={() => setReplying(true)}
             >
               <T context="verb, button">Reply</T>

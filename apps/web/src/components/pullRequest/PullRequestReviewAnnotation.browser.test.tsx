@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { pullRequestPendingEditsAtom } from "@t3tools/client-runtime/state/pull-requests";
+import { pullRequestPendingCommentsAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -157,7 +157,7 @@ it("keeps a reply typed while the previous one was sending", async () => {
   const registry = AtomRegistry.make();
   const environmentId = EnvironmentId.make("environment");
   const reference = { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 };
-  const edits = pullRequestPendingEditsAtom(environmentId);
+  const edits = pullRequestPendingCommentsAtom(environmentId);
   let entry: never | null = null;
   const sends: Array<(sent: boolean) => void> = [];
   const onReply = vi.fn(() => {

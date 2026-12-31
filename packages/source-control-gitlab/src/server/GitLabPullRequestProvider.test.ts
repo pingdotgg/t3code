@@ -895,6 +895,7 @@ describe("optional activity reads", () => {
         comments: [{ ...comment, reactions: [] }],
         commentCount: 1,
         commentsTruncated: true,
+        topLevelCommentsTruncated: false,
         reviewThreads: [],
         overviewThreads: [],
         reactions: [],

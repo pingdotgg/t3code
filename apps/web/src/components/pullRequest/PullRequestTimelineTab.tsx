@@ -1067,15 +1067,11 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
     void openLink(url, { event }).catch(console.error);
   };
 
-  const disclosureKey = `${environmentId}:${detail.url}`;
   const rowKey = (row: PullRequestTimelineRow) => {
     if (row.kind === "comments") {
       // A new comment joins a group at its newest end; the oldest keeps an open group mounted.
-      const oldestFirst = order === "newest" ? row.events.toReversed() : row.events;
-      const link = row.events.some(matches) ? (linked?.count ?? "") : "";
-      const keys = oldestFirst.map(({ id }) => `comments:${pullRequestCommentKey(id)}:${link}`);
-      const used = timelineDisclosureByScopeKey.get(disclosureKey);
-      return keys.find((key) => used?.has(key)) ?? keys[0] ?? "";
+      const oldest = order === "newest" ? row.events.at(-1) : row.events[0];
+      return `comments:${pullRequestCommentKey(oldest?.id ?? "empty")}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
     }
     const event = row.event;
     // A thread's resolution or dismissal remounts it, so its disclosure starts in the new state.
@@ -1083,6 +1079,7 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
       ? `${event.id}:${matches(event) ? (linked?.count ?? "") : ""}`
       : `thread:${event.id}:${matches(event) ? (linked?.count ?? "") : ""}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
   };
+  const disclosureKey = `${environmentId}:${detail.url}`;
   const disclosureFor = (row: PullRequestTimelineRow): Disclosure => {
     const key = rowKey(row);
     return {

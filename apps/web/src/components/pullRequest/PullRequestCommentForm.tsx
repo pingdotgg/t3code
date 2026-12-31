@@ -24,7 +24,7 @@ import {
   PullRequestMarkdownTextarea,
   pullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
-import { dropSecondClick } from "./dropSecondClick";
+import { dropSecondSend } from "./dropSecondSend";
 import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
@@ -166,7 +166,9 @@ export function PullRequestCommentForm({
             ) {
               event.preventDefault();
               event.stopPropagation();
-              if (!event.repeat) submitAfterDictation("comment");
+              if (event.repeat) return;
+              dropSecondSend(event);
+              submitAfterDictation("comment");
             }
           }}
         />
@@ -213,7 +215,7 @@ export function PullRequestCommentForm({
           variant="outline"
           disabled={submitDisabled}
           onClick={(event) => {
-            dropSecondClick(event.currentTarget.ownerDocument);
+            dropSecondSend(event);
             submitAfterDictation("comment");
           }}
         >

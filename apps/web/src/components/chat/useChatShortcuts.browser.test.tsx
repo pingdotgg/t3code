@@ -20,7 +20,7 @@ import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import { FindBar } from "../FindBar";
-import { dropSecondEnter } from "../pullRequest/dropSecondClick";
+import { dropSecondSend } from "../pullRequest/dropSecondSend";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { ThreadFindBar } from "./ThreadFindBar";
@@ -184,23 +184,41 @@ it("does not hijack typing into the composer while the preview panel has focus",
   expect(composerKeys).toEqual([]);
 });
 
-it("keeps a second Ctrl+Enter after a sent comment away from the queued message", async () => {
+it("keeps only the second Ctrl+Enter of a sent comment away from the queued message", async () => {
   const queued: string[] = [];
   await using screen = await render(
     <>
       <Chat composerKeys={[]} queued={queued} />
-      <button type="button" {...dropSecondEnter}>
-        Reply
-      </button>
+      <textarea
+        aria-label="Comment"
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return;
+          dropSecondSend(event);
+          screen.getByRole("button", { name: "Reply" }).element().focus();
+        }}
+      />
+      <button type="button">Reply</button>
     </>,
     options,
   );
+  const reply = screen.getByRole("button", { name: "Reply" }).element();
+  // A set time, so the test does not wait or depend on how fast it types.
+  const press = (target: Element, at: number) => {
+    const init = { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true };
+    const event = new KeyboardEvent("keydown", init);
+    Object.defineProperty(event, "timeStamp", { value: at });
+    target.dispatchEvent(event);
+  };
 
-  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  reply.focus();
+  press(reply, 1_000);
   expect(queued).toEqual(["main steer"]);
-  screen.getByRole("button", { name: "Reply" }).element().focus();
-  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+
+  press(screen.getByRole("textbox", { name: "Comment" }).element(), 2_000);
+  press(reply, 2_200);
   expect(queued).toEqual(["main steer"]);
+  press(reply, 3_500);
+  expect(queued).toEqual(["main steer", "main steer"]);
 });
 
 it("reads no context for a key bound only to commands it does not run", async () => {

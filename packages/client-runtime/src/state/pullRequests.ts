@@ -216,6 +216,7 @@ type EditedField = "state" | "isDraft" | "autoMergeEnabled" | "title" | "body";
 interface EditableReader {
   readonly environmentId: EnvironmentId;
   readonly concerns: (reference: PullRequestRef) => boolean;
+  readonly showsComments?: boolean;
   readonly refreshedByServer?: boolean;
   readonly rereads?: (value: never, edit: PullRequestPendingEdit) => boolean;
   readonly edit: (
@@ -227,6 +228,10 @@ interface EditableReader {
 
 // Module-wide like the reply patches, so separately built readers see the same writes.
 export const pullRequestPendingEditsAtom = Atom.family((_environmentId: EnvironmentId | null) =>
+  Atom.make<ReadonlyArray<PullRequestPendingEdit>>([]).pipe(Atom.keepAlive),
+);
+/** Apart from the other edits: only the activity shows comments, so lists and details skip them. */
+export const pullRequestPendingCommentsAtom = Atom.family((_environmentId: EnvironmentId) =>
   Atom.make<ReadonlyArray<PullRequestPendingEdit>>([]).pipe(Atom.keepAlive),
 );
 const editableReaders = new WeakMap<object, EditableReader>();
@@ -260,12 +265,12 @@ export function pullRequestPendingEditsFor(
 const commentsInFlight = Atom.family((key: string) => {
   const [environmentId, reference, threadId]: [EnvironmentId, PullRequestRef, string | null] =
     JSON.parse(key);
-  const edits = pullRequestPendingEditsFor(environmentId, reference);
   return Atom.make(
     (get) =>
-      get(edits).find(
-        ({ comment }) =>
+      get(pullRequestPendingCommentsAtom(environmentId)).find(
+        ({ reference: commented, comment }) =>
           comment &&
+          samePullRequest(reference, commented) &&
           (comment.threadId ?? null) === threadId &&
           (comment.entry === null || isSendingPullRequestComment(comment.entry)),
       )?.comment,
@@ -389,6 +394,15 @@ const commentText = (body: string) => body.trim().replace(/\s+/g, " ");
 
 /** Host comment id to the id its pending copy was shown under, so the row does not remount. */
 const sentPullRequestCommentIds = new Map<string, string>();
+const SENT_COMMENT_IDS_KEPT = 100;
+
+function keepSentCommentId(hostId: string, localId: string) {
+  sentPullRequestCommentIds.set(hostId, localId);
+  for (const oldest of sentPullRequestCommentIds.keys()) {
+    if (sentPullRequestCommentIds.size <= SENT_COMMENT_IDS_KEPT) return;
+    sentPullRequestCommentIds.delete(oldest);
+  }
+}
 
 export const pullRequestCommentKey = (id: string) => sentPullRequestCommentIds.get(id) ?? id;
 
@@ -424,17 +438,23 @@ function commentsBeside(
 function hostCopies(value: PullRequestActivity, edits: ReadonlyArray<PullRequestPendingEdit>) {
   const copies = new Map<PullRequestPendingEdit, string>();
   const taken = new Set<string>();
+  const unknown = new Map(
+    edits.flatMap((edit) => {
+      const { entry, known, threadId } = edit.comment ?? {};
+      if (!entry) return [];
+      return [[edit, commentsBeside(value, threadId).filter(({ id }) => !known?.has(id))] as const];
+    }),
+  );
   for (const { anyText = false, anyAuthor = false } of [
     {},
     { anyText: true },
     { anyAuthor: true },
   ]) {
-    for (const edit of edits) {
-      const { entry, known, threadId } = edit.comment ?? {};
+    for (const [edit, comments] of unknown) {
+      const entry = edit.comment?.entry;
       if (!entry || copies.has(edit) || ((anyText || anyAuthor) && entry.sending)) continue;
-      const copy = commentsBeside(value, threadId).find(
+      const copy = comments.find(
         ({ id, author, body }) =>
-          !known?.has(id) &&
           !taken.has(id) &&
           (anyAuthor || (author !== null && sameLogin(author, entry.author))) &&
           (anyText || commentText(body) === commentText(entry.body)),
@@ -537,9 +557,10 @@ function editedQuery<A, E>(
   const shown = Atom.writable(
     (get) => {
       const result = get(inner);
-      const edits = get(pullRequestPendingEditsAtom(reader.environmentId)).filter((edit) =>
-        reader.concerns(edit.reference),
-      );
+      const edits = [
+        ...get(pullRequestPendingEditsAtom(reader.environmentId)),
+        ...(reader.showsComments ? get(pullRequestPendingCommentsAtom(reader.environmentId)) : []),
+      ].filter((edit) => reader.concerns(edit.reference));
       const value = AsyncResult.value(result);
       if (Option.isNone(value)) return result;
       const next = reader.edit(value.value, edits);
@@ -565,14 +586,18 @@ function showWhileInFlight<Target extends { readonly environmentId: EnvironmentI
       Effect.suspend(() => {
         const edit = editOf(registry, target);
         if (edit === null) return command.run(registry, target);
-        const edits = pullRequestPendingEditsAtom(target.environmentId);
+        const edits = (edit.comment ? pullRequestPendingCommentsAtom : pullRequestPendingEditsAtom)(
+          target.environmentId,
+        );
         const replace = (
           held: PullRequestPendingEdit,
           next: ReadonlyArray<PullRequestPendingEdit> = [],
         ) =>
           Effect.sync(() =>
             registry.update(edits, (current) =>
-              current.flatMap((entry) => (entry === held ? next : [entry])),
+              current.includes(held)
+                ? current.flatMap((entry) => (entry === held ? next : [entry]))
+                : current,
             ),
           );
         return Effect.acquireUseRelease(
@@ -635,18 +660,19 @@ function settleComments(
   shown: Option.Option<PullRequestActivity>,
   answer: PullRequestActivity,
 ) {
-  const pending = pullRequestPendingEditsFor(target.environmentId, target.input);
+  const pending = pullRequestPendingCommentsAtom(target.environmentId);
+  const sent = registry
+    .get(pending)
+    .filter((edit) => samePullRequest(target.input, edit.reference));
+  if (sent.length === 0) return;
   const answered = new Set<PullRequestPendingEdit>();
-  const sent = registry.get(pending);
   for (const [edit] of Option.isSome(shown) ? hostCopies(shown.value, sent) : [])
     if (edit.comment?.entry?.sending === false) answered.add(edit);
   if (answered.size > 0)
-    registry.update(pullRequestPendingEditsAtom(target.environmentId), (edits) =>
-      edits.filter((edit) => !answered.has(edit)),
-    );
-  const unanswered = registry.get(pending);
+    registry.update(pending, (edits) => edits.filter((edit) => !answered.has(edit)));
+  const unanswered = sent.filter((edit) => !answered.has(edit));
   for (const [edit, copy] of hostCopies(answer, unanswered)) {
-    if (edit.comment?.entry) sentPullRequestCommentIds.set(copy, edit.comment.entry.id);
+    if (edit.comment?.entry) keepSentCommentId(copy, edit.comment.entry.id);
     for (const other of unanswered) if (other !== edit) other.comment?.known.add(copy);
   }
 }
@@ -1879,6 +1905,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       editedQuery(heldActivity(target), {
         environmentId: target.environmentId,
         concerns: (reference) => samePullRequest(target.input, reference),
+        showsComments: true,
         refreshedByServer: true,
         edit: (value, edits) => {
           const copies = hostCopies(value, edits);
@@ -2031,7 +2058,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     const comments = [...(shown?.comments ?? []), ...threads.flatMap((thread) => thread.comments)];
     const endIsLoaded =
       threadId === undefined
-        ? shown?.commentsTruncated === false
+        ? shown !== undefined && !(shown.topLevelCommentsTruncated ?? shown.commentsTruncated)
         : threads.some(({ id, nextCommentsCursor }) => id === threadId && !nextCommentsCursor);
     const viewer = login === undefined ? null : { login, name: null, avatarUrl: null };
     const at = Math.max(

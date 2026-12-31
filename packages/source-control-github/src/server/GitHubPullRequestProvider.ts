@@ -729,6 +729,7 @@ export const make = Effect.gen(function* () {
               .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
             commentCount: pullRequest.comments.length + reviewThreads.commentCount,
             commentsTruncated: pullRequest.truncated || reviewThreads.truncated,
+            topLevelCommentsTruncated: pullRequest.truncated,
             reviewThreadsTruncated: reviewThreads.reviewThreadsTruncated,
             reviewThreads: reviewThreads.reviewThreads.map((thread) => ({
               ...thread,
