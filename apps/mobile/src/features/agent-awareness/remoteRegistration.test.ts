@@ -927,7 +927,17 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           yield* runBackgroundOperations();
           expect(end).toHaveBeenCalledWith("immediate");
           expect(registrationRecordStore.current?.signature).toBe(original);
+
+          // A remount cancels the retry timer while the relay still has the old filter.
+          releaseAgentAwarenessRelayTokenProvider();
+          vi.mocked(loadOrCreateAgentAwarenessDeviceId).mockRejectedValueOnce(
+            new Error("still offline"),
+          );
+          setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
           publishWidgetMock.mockClear();
+          yield* runBackgroundOperations();
+          expect(registrationRecordStore.current?.signature).toBe(original);
+          expect(publishWidgetMock).not.toHaveBeenCalled();
           vi.advanceTimersByTime(15_000);
           yield* runBackgroundOperations();
           expect(registrationRecordStore.current?.signature).toContain("env-2");

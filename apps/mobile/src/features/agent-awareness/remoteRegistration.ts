@@ -238,7 +238,6 @@ export function setAgentAwarenessRelayTokenProvider(
     pendingDeviceRegistration = null;
     registeredActivityPushTokens.clear();
     observedActivityIds.clear();
-    pendingFilterChange = null;
   }
   relayTokenProvider = provider;
   relayTokenProviderIdentity = provider ? (identity ?? null) : null;
@@ -247,6 +246,7 @@ export function setAgentAwarenessRelayTokenProvider(
     stopEnvironmentListener = null;
     activityEnvironment = undefined;
     provisionalFilter = false;
+    pendingFilterChange = null;
     clearAndroidAgentNotifications();
     pushTokenSubscription?.remove();
     pushTokenSubscription = null;
@@ -292,6 +292,8 @@ export function setAgentAwarenessRelayTokenProvider(
     refreshActiveLiveActivityRemoteRegistration(),
     "active live activity registration after cloud sign-in failed",
   );
+  // A pending filter refresh registers the device itself before reading the replacement card.
+  if (pendingFilterChange && pendingFilterChange !== "snapshot") return;
   if (isExistingIdentity) {
     if (registrationStatus !== "registered") {
       enqueueDeviceRegistration({}, "device registration retry after cloud session refresh failed");
