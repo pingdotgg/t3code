@@ -75,10 +75,6 @@ const NO_MODELS: IsKnownModel = () => false;
 // Straight under a line of text, Markdown reads these dashes as that line's heading underline.
 const DASH_RULE_LINE = /^-+[ \t]*\r?$/;
 
-// One blank line between text and a dash rule is the separator, so the single empty paragraph a
-// user leaves there is written as this instead. Two or more are blank lines, as they always were.
-const EMPTY_LINE_ABOVE_DASH_RULE = " ";
-
 const MARK_NESTING_ORDER: RichTextMark[] = ["strike", "bold", "italic", "code"];
 
 const MARK_TO_TIPTAP: Record<RichTextMark, string> = {
@@ -1266,27 +1262,17 @@ export function buildTiptapContent(
       "line" in next &&
       next.line.list?.kind === "ordered" &&
       Number.parseInt(next.line.list.marker, 10) !== 1;
+    // The one blank line between prose and a dash rule is the serializer's too. Two or more are
+    // empty paragraphs the user left, which need no separator.
     const following = entries[entryIndex + 1];
-    const aboveDashRule =
-      isProseLine(entries[entryIndex - 1], false) &&
+    const dashRuleSeparator =
+      afterProse &&
       following !== undefined &&
       "rule" in following &&
       DASH_RULE_LINE.test(following.rule);
     flushQuote();
-    if (blockSeparator || laterListSeparator || (aboveDashRule && isProseLine(entry, true))) {
+    if (blockSeparator || laterListSeparator || dashRuleSeparator) {
       flushLists();
-      continue;
-    }
-    if (
-      aboveDashRule &&
-      "line" in entry &&
-      !entry.line.list &&
-      entry.line.inline.length === 1 &&
-      entry.line.inline[0]!.text === EMPTY_LINE_ABOVE_DASH_RULE &&
-      !entry.line.inline[0]!.marks
-    ) {
-      flushLists();
-      blocks.push({ type: "paragraph", content: [] });
       continue;
     }
     if ("code" in entry) {
@@ -1474,18 +1460,6 @@ function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number
     previous.type.name === "paragraph" &&
     previous.content.size > 0 &&
     DASH_RULE_LINE.test(horizontalRuleSource(block))
-  );
-}
-
-function isOnlyEmptyLineAboveDashRule(blocks: readonly ProseMirrorNode[], index: number): boolean {
-  const previous = blocks[index - 1];
-  const next = blocks[index + 1];
-  return (
-    blocks[index]!.content.size === 0 &&
-    previous?.type.name === "paragraph" &&
-    previous.content.size > 0 &&
-    next?.type.name === "horizontalRule" &&
-    DASH_RULE_LINE.test(horizontalRuleSource(next))
   );
 }
 
@@ -2144,20 +2118,6 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
       acc.value += source;
       acc.md += source.length;
     } else if (block.type.name === "paragraph") {
-      if (isOnlyEmptyLineAboveDashRule(blocks, blockIndex)) {
-        acc.runs.push({
-          kind: "prefix",
-          flatStart: acc.flat,
-          docLen: 0,
-          mdLen: EMPTY_LINE_ABOVE_DASH_RULE.length,
-          openLen: 0,
-          closeLen: 0,
-          pmPos: pmBlockStart + 1,
-          mdStart: acc.md,
-        });
-        acc.value += EMPTY_LINE_ABOVE_DASH_RULE;
-        acc.md += EMPTY_LINE_ABOVE_DASH_RULE.length;
-      }
       appendInlineRuns(block, pmBlockStart + 1, acc);
     }
     pmBlockStart += block.nodeSize;

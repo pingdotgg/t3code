@@ -451,55 +451,73 @@ describe("composer rich text document model", () => {
     },
   );
 
-  it.each([
-    [0, "hello\n\n---"],
-    [1, "hello\n \n---"],
-    [2, "hello\n\n\n---"],
-  ])("reopens a dash rule with %i empty lines between it and the text", (empty, saved) => {
-    const skillLabelFor = (name: string) => ({ label: name, description: null });
-    const doc = ProseMirrorNode.fromJSON(schema, {
-      type: "doc",
-      content: [
-        { type: "paragraph", content: [{ type: "text", text: "hello" }] },
-        ...Array.from({ length: empty }, () => ({ type: "paragraph" })),
-        { type: "horizontalRule", attrs: { source: "---" } },
-        { type: "paragraph" },
-      ],
+  describe("a dash rule under a line of text", () => {
+    const paragraph = (text?: string) => ({
+      type: "paragraph",
+      ...(text ? { content: [{ type: "text", text }] } : {}),
     });
-    const map = serializeEditorDoc(doc);
-    const { value } = map;
-    expect(value).toBe(saved);
-    for (let flat = 0; flat <= map.docLength; flat += 1) {
-      expect(markdownToFlat(map, flatToMarkdown(map, flat))).toBe(flat);
-    }
-    const reopened = ProseMirrorNode.fromJSON(schema, buildDocJson(value, skillLabelFor));
-    expect(reopened.toJSON()).toEqual(doc.toJSON());
-  });
+    const rule = { type: "horizontalRule", attrs: { source: "---" } };
+    const reopen = (value: string) =>
+      ProseMirrorNode.fromJSON(
+        schema,
+        buildDocJson(value, () => null),
+      );
+    const lines = (doc: ProseMirrorNode) => {
+      const found: string[] = [];
+      doc.forEach((node) => found.push(node.type.name === "paragraph" ? node.textContent : "---"));
+      return found;
+    };
+    // Splices at the caret's Markdown offset and rebuilds, as dictation and citations do.
+    const insertAt = (doc: ProseMirrorNode, pmPos: number, text: string) => {
+      const map = serializeEditorDoc(doc);
+      const offset = flatToMarkdown(map, pmToFlat(map, pmPos));
+      return lines(reopen(map.value.slice(0, offset) + text + map.value.slice(offset)));
+    };
 
-  // Saved before one empty line above a dash rule was written as a space: blank lines only.
-  it.each([2, 3])("reopens an older draft with %i empty lines above a dash rule", (empty) => {
-    const value = `hello\n${"\n".repeat(empty)}---\nworld`;
-    const json = buildDocJson(value, () => null);
-    expect(json.content.map((node) => node.type)).toEqual([
-      "paragraph",
-      ...Array.from({ length: empty }, () => "paragraph"),
-      "horizontalRule",
-      "paragraph",
-    ]);
-    expect(serializeEditorDoc(ProseMirrorNode.fromJSON(schema, json)).value).toBe(value);
-  });
+    it("reopens without an empty line between them", () => {
+      const doc = ProseMirrorNode.fromJSON(schema, {
+        type: "doc",
+        content: [paragraph("hello"), rule, paragraph("world")],
+      });
+      const { value } = serializeEditorDoc(doc);
+      expect(value).toBe("hello\n\n---\nworld");
+      expect(reopen(value).toJSON()).toEqual(doc.toJSON());
+    });
 
-  // Typed with rich text off, the same text must not lose its line when rich text is turned on.
-  it("keeps a line of one space above a dash rule", () => {
-    const value = "hello\n \n---\nworld";
-    const json = buildDocJson(value, () => null);
-    expect(json.content.map((node) => node.type)).toEqual([
-      "paragraph",
-      "paragraph",
-      "horizontalRule",
-      "paragraph",
-    ]);
-    expect(serializeEditorDoc(ProseMirrorNode.fromJSON(schema, json)).value).toBe(value);
+    // Two or more blank lines never held a separator, so drafts saved with them keep every line.
+    it.each([2, 3])("reopens %i empty lines between them unchanged", (empty) => {
+      const value = `hello\n${"\n".repeat(empty)}---\nworld`;
+      const doc = reopen(value);
+      expect(lines(doc)).toEqual([
+        "hello",
+        ...Array.from({ length: empty }, () => ""),
+        "---",
+        "world",
+      ]);
+      expect(serializeEditorDoc(doc).value).toBe(value);
+    });
+
+    it("keeps a line of one space between them as text to type after", () => {
+      const doc = reopen("hello\n \n---\nworld");
+      const map = serializeEditorDoc(doc);
+      const caret = flatToPm(map, markdownToFlat(map, "hello\n ".length));
+      const typed = EditorState.create({ doc }).tr.insertText("X", caret).doc;
+      expect(lines(typed)).toEqual(["hello", " X", "---", "world"]);
+    });
+
+    it("inserts at the start of an empty line between them", () => {
+      const doc = ProseMirrorNode.fromJSON(schema, {
+        type: "doc",
+        content: [paragraph("hello"), paragraph(), rule, paragraph("world")],
+      });
+      const caret = doc.child(0).nodeSize + 1;
+      expect(insertAt(doc, caret, "dictated words")).toEqual([
+        "hello",
+        "dictated words",
+        "---",
+        "world",
+      ]);
+    });
   });
 
   it("keeps a rule when a chip is inserted on the empty line below it", () => {
