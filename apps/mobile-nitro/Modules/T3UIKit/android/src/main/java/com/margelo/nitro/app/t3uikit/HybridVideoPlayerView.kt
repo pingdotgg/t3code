@@ -9,7 +9,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.SurfaceView
-import android.view.View
 import androidx.annotation.OptIn
 import androidx.core.content.FileProvider
 import androidx.media3.common.AudioAttributes
@@ -144,6 +143,7 @@ private class VideoPlayer(context: Context) : PlayerView(context), Player.Listen
   private var positionMs = 0L
   private var playOnOpen = false
   private var attached = false
+  private var shown = false
   private var reportedReady = false
 
   var onReady: Callback<(width: Double, height: Double, durationSec: Double) -> Unit>? = null
@@ -177,7 +177,7 @@ private class VideoPlayer(context: Context) : PlayerView(context), Player.Listen
   }
 
   fun setPlaying(playing: Boolean) {
-    playOnOpen = playing && windowVisibility == View.VISIBLE
+    playOnOpen = playing && shown
     if (playOnOpen) Util.handlePlayButtonAction(player) else player?.pause()
   }
 
@@ -194,9 +194,11 @@ private class VideoPlayer(context: Context) : PlayerView(context), Player.Listen
     super.onDetachedFromWindow()
   }
 
-  override fun onWindowVisibilityChanged(visibility: Int) {
-    super.onWindowVisibilityChanged(visibility)
-    if (visibility != View.VISIBLE) {
+  // Navigation hides a covered screen inside a window that stays visible.
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    super.onVisibilityAggregated(isVisible)
+    shown = isVisible
+    if (!isVisible) {
       player?.pause()
     } else if (attached && player == null) {
       ListScrollActivity.whenIdle(::syncPlayer)
@@ -206,7 +208,7 @@ private class VideoPlayer(context: Context) : PlayerView(context), Player.Listen
   // A list may reattach the same row during a fling. Keep decoder setup and teardown out of it.
   private fun syncPlayer() {
     if (!attached) return release()
-    if (player != null || url.isBlank() || windowVisibility != View.VISIBLE) return
+    if (player != null || url.isBlank() || !shown) return
     // Media3 refuses HTTP-to-HTTPS redirects by default, which links in messages rely on.
     val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
     val next = ExoPlayer.Builder(context)
