@@ -3009,7 +3009,7 @@ const make = Effect.gen(function* () {
 
   const resolveScheduledTaskBaseRef = Effect.fn(
     "OrchestratorMcpService.resolveScheduledTaskBaseRef",
-  )(function* (cwd: string) {
+  )(function* (cwd: string, startFromOrigin: boolean) {
     const remoteName = yield* gitDriver
       .resolvePrimaryRemoteName(cwd)
       .pipe(Effect.orElseSucceed(() => null));
@@ -3024,6 +3024,8 @@ const make = Effect.gen(function* () {
         : [remoteDefault, ...conventional]) {
         // Launch resolves a bare name through a local branch's upstream, or else assumes `origin`.
         if (yield* refExists(cwd, `refs/remotes/${remoteName}/${branch}`)) {
+          // Without a fetch, the remote-tracking branch can be older than the local one.
+          if (!startFromOrigin && (yield* refExists(cwd, `refs/heads/${branch}`))) return branch;
           return `${remoteName}/${branch}`;
         }
       }
@@ -3040,10 +3042,15 @@ const make = Effect.gen(function* () {
   )(function* (boundToThread: boolean, projectId: ProjectId) {
     if (boundToThread) return { type: "root" as const };
     const { workspaceRoot } = yield* requireProject(projectId);
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
+    const startFromOrigin = resolveProjectSettings(settings, projectId).settings
+      .newWorktreesStartFromOrigin;
     return {
       type: "worktree" as const,
-      baseRef: yield* resolveScheduledTaskBaseRef(workspaceRoot),
-      startFromOrigin: true,
+      baseRef: yield* resolveScheduledTaskBaseRef(workspaceRoot, startFromOrigin),
+      startFromOrigin,
     };
   });
 
