@@ -239,6 +239,53 @@ it("streams the opening audio in order when the destination becomes ready during
   await expect(transcription.streaming?.finish({ signal: abort.signal })).resolves.toBe("hello");
 });
 
+it("recovers a streamed take that failed while finishing without recording again", async () => {
+  using microphone = capture();
+  const feed = vi.fn();
+  const recovered: number[][] = [];
+  const platform = createBrowserPcmCapture(
+    { getMicrophoneId: () => "", onLevel() {}, onError() {} },
+    async () => ({
+      locale: "en",
+      streaming: {
+        feed,
+        finish: async () => {
+          throw new Error("Live transcription failed. Please try recording again.");
+        },
+      },
+      transcribe: async (uri) => {
+        const pcm = await (await fetch(uri)).arrayBuffer();
+        recovered.push([...new Float32Array(pcm)]);
+        return "hello";
+      },
+    }),
+  );
+  const commitDraft = vi.fn();
+  const controller = new VoiceInputController({
+    recorder: platform.recorder,
+    retryFailedRecording: true,
+    getTranscriber: () => platform.transcriber,
+    requestPermission: async () => ({ granted: true, canAskAgain: true }),
+    configureRecording: async () => {},
+    releaseRecording: async () => platform.cancelRecording(),
+    deleteRecording: platform.deleteRecording,
+    readDraft: () => ({ ownerKey: "draft", text: "", selection: { start: 0, end: 0 } }),
+    commitDraft,
+    onStateChange() {},
+  });
+  using _controller = { [Symbol.dispose]: () => controller.dispose() };
+  await controller.start();
+  microphone.feed(new Float32Array([0.5]));
+  await vi.waitFor(() => expect(feed).toHaveBeenCalled());
+  microphone.feed(new Float32Array([0.25]));
+  await controller.stop();
+  // Retry, unless the kept audio was already transcribed without asking.
+  if (controller.currentState.phase === "error") await controller.start();
+  expect(microphone.getUserMedia).toHaveBeenCalledOnce();
+  expect(recovered).toEqual([[0.5, 0.25]]);
+  expect(commitDraft).toHaveBeenCalledOnce();
+});
+
 it.each([
   { native: true, enabled: true, buffered: true, live: true },
   { native: true, enabled: false, buffered: true, live: false },
