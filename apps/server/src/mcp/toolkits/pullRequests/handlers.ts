@@ -62,7 +62,6 @@ import {
 import { endedNote } from "../../../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
-  legacyThreadPullRequestKey,
   normalizeThreadPullRequestKey,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
@@ -1835,34 +1834,17 @@ const make = Effect.gen(function* () {
         // Save the choice even when the host queued the merge or its read-back fails.
         // A local error after acceptance must never invite another merge.
         const { settleThread } = input;
-        // After a repository moves, settlement keys the branch's PR by its URL, but a link saved
-        // before the move by the old name. Save the choice under each.
-        const names: Array<{ readonly host: string; readonly repository: string }> = [target];
-        const branch = thread.branchPullRequest;
-        if (branch?.number === target.number) {
-          const oldName = branch.repository.toLowerCase();
-          const current = legacyThreadPullRequestKey(branch);
-          if (target.repository === oldName || target.repository === current.repository) {
-            const oldLinks = threadPullRequestsOf(thread).filter(
-              (link) =>
-                link.repository.toLowerCase() === oldName &&
-                layers.some(({ number }) => number === link.number),
-            );
-            names.push(current, ...oldLinks);
-          }
-        }
-        const keys = new Map(
-          names.map(({ host, repository }) => [`${host}/${repository}`, { host, repository }]),
-        );
         const saved = yield* commandId("merge-settlement", thread.id).pipe(
           Effect.flatMap((id) =>
             engine.dispatch({
               type: "thread.pull-request.merge-settlement",
               commandId: id,
               threadId: thread.id,
-              pullRequests: layers.flatMap(({ number }) =>
-                [...keys.values()].map((key) => ({ ...key, number })),
-              ),
+              pullRequests: layers.map(({ number }) => ({
+                host: target.host,
+                repository: target.repository,
+                number,
+              })),
               settleThread: settleThread ?? null,
             }),
           ),

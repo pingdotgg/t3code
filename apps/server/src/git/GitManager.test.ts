@@ -1221,42 +1221,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("branch PR lookup finds a PR after its repository moved to another owner", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const branch = "feature/moved";
-      yield* runGit(repoDir, ["remote", "add", "origin", "https://github.com/old-owner/repo.git"]);
-      yield* runGit(repoDir, ["checkout", "-b", branch]);
-      yield* runGit(repoDir, ["update-ref", `refs/remotes/origin/${branch}`, "HEAD"]);
-      yield* runGit(repoDir, ["branch", `--set-upstream-to=origin/${branch}`]);
-      const pullRequest = (number: number, owner: string, isCrossRepository: boolean) => ({
-        number,
-        title: "Moved",
-        url: `https://github.com/new-owner/repo/pull/${number}`,
-        baseRefName: "main",
-        headRefName: branch,
-        state: "open" as const,
-        isCrossRepository,
-        headRepositoryNameWithOwner: `${owner}/repo`,
-        headRepositoryOwnerLogin: owner,
-      });
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          prListSequence: [
-            [pullRequest(8, "someone-else", true), pullRequest(7, "new-owner", false)],
-          ],
-        },
-      });
-
-      // The key keeps the remote's name, which the project is matched by.
-      expect(yield* manager.branchPullRequest({ cwd: repoDir, branch })).toMatchObject({
-        number: 7,
-        repositoryKey: "github.com/old-owner/repo",
-      });
-    }),
-  );
-
   it.effect("branch PR lookup uses the saved name after the local branch is deleted", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

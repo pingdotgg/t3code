@@ -1499,31 +1499,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           ...(headSha === undefined ? {} : { headSha }),
           headBranch: `layer-${number}`,
         });
-        const choices = (...repositories: ReadonlyArray<string>) =>
-          [41, 42].flatMap((number) =>
-            repositories.map((repository) => ({ host: "github.com", repository, number })),
-          );
         const harness = yield* makeHarness({
-          // The repository moved after #42 was linked, so only the branch PR's URL is current.
-          thread: {
-            ...branchThread,
-            pullRequests: [
-              {
-                host: "github.com",
-                repository: "t3tools/t3code",
-                number: 42,
-                url: branchThread.branchPullRequest.url,
-                source: "created",
-                linkedAt: "2026-08-20T00:00:00.000Z",
-                snapshot: null,
-                stack: null,
-              },
-            ],
-            branchPullRequest: {
-              ...branchThread.branchPullRequest,
-              url: "https://github.com/new-owner/t3code/pull/42",
-            },
-          },
+          thread: branchThread,
           pullRequests: {
             mergeLandsStack: () => Effect.succeed(landsStack),
             stack: (_input, options) =>
@@ -1560,7 +1537,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           {
             type: "thread.pull-request.merge-settlement",
             settleThread: false,
-            pullRequests: choices("new-owner/t3code", "t3tools/t3code"),
+            pullRequests: [{ number: 41 }, { number: 42 }],
           },
         ]);
         expect(actions).toMatchObject([
@@ -1595,14 +1572,13 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         expect(actions[2]?.expectedStackHeads).toBeUndefined();
         expect((yield* Ref.get(harness.commands)).at(-1)).toMatchObject({
-          pullRequests: choices("new-owner/t3code", "t3tools/t3code"),
+          pullRequests: [{ number: 41 }, { number: 42 }],
         });
 
-        yield* harness.call("pull_request_merge", { number: 42, expectedHeadSha: fullHead });
-        expect(actions[3]).toMatchObject({ repository: "t3tools/t3code", number: 42 });
+        yield* harness.call("pull_request_merge", { expectedHeadSha: fullHead });
         expect((yield* Ref.get(harness.commands)).at(-1)).toMatchObject({
           settleThread: null,
-          pullRequests: choices("t3tools/t3code", "new-owner/t3code"),
+          pullRequests: [{ number: 41 }, { number: 42 }],
         });
       }),
     );
