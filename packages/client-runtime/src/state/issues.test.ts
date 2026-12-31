@@ -94,7 +94,7 @@ const comment = (id: string): IssueComment => ({
 });
 
 describe("createIssueCommentPager", () => {
-  it("drops older pages once a refresh lands, including one still loading, and pauses paging until it ends", async () => {
+  it("drops older pages once a refresh lands or a comment is posted, including one still loading, and pauses paging until it ends", async () => {
     // The refreshed detail hands back the same cursor, so only the refresh itself can tell pages apart.
     const detail = Atom.make(
       AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
@@ -137,6 +137,13 @@ describe("createIssueCommentPager", () => {
       await pager.loadOlder(registry, read);
       expect(cursors).toEqual(["first-page", "first-page"]);
       expect(ids()).toEqual(["older", "newest"]);
+
+      registry.set(
+        detail,
+        AsyncResult.success({ comments: [comment("posted")], commentsCursor: "first-page" }),
+      );
+      expect(ids()).toEqual(["posted"]);
+      expect(registry.get(pager.view).canLoadOlder).toBe(true);
     } finally {
       unmount();
       registry.dispose();

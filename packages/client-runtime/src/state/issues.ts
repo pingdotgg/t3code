@@ -380,9 +380,10 @@ export function createIssueCommentPager<E>(
     const detailResult = get(detailAtom);
     const detail = AsyncResult.getOrElse(detailResult, () => null);
     const current = get(state);
-    const seed = detail?.commentsCursor ?? null;
+    const cursor = detail?.commentsCursor ?? null;
+    const seed = JSON.stringify([cursor, detail?.comments[0]?.id]);
     const older = current.older?.seed === seed ? current.older : null;
-    const nextCursor = older ? older.nextCursor : seed;
+    const nextCursor = older ? older.nextCursor : cursor;
     return {
       comments: detail?.comments ?? [],
       seed,
@@ -430,7 +431,7 @@ export function createIssueCommentPager<E>(
       read: (cursor: string) => Promise<AtomCommandResult<IssueCommentsPage, unknown>>,
     ) {
       const { seed, older, nextCursor, unavailable } = registry.get(page);
-      if (seed === null || nextCursor === null || unavailable) return;
+      if (nextCursor === null || unavailable) return;
       const current = registry.get(state);
       registry.set(state, { ...current, loadingOlder: true });
       try {
