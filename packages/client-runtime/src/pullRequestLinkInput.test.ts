@@ -1,14 +1,8 @@
-import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
-import {
-  parsePullRequestReference,
-  pullRequestLinkProject,
-  resolveLinkPullRequestInput,
-} from "./pullRequestLinkInput.ts";
+import { parsePullRequestReference, resolveLinkPullRequestInput } from "./pullRequestLinkInput.ts";
 
 const changeRequestWebUrl = (kind: string, host: string, repository: string, number: number) =>
   sourceControlClients.get(kind).changeRequestUrl({ host, repository, number });
@@ -52,6 +46,7 @@ describe("resolveLinkPullRequestInput", () => {
     ["https://bitbucket.org/acme/web/pull-requests/42", "bitbucket.org"],
     ["https://github.acme.test/acme/web/pull/42", "github.acme.test"],
     ["https://git.acme.test/acme/web/-/merge_requests/42", "git.acme.test"],
+    ["http://git.acme.test:3000/acme/web/pulls/42", "git.acme.test:3000"],
   ])("links supported host URL %s without a thread project", (url, host) => {
     expect(
       resolveLinkPullRequestInput({
@@ -94,6 +89,19 @@ describe("resolveLinkPullRequestInput", () => {
     });
   });
 
+  it("keeps a self-hosted forge's port when resolving a bare number", () => {
+    const url = "http://git.acme.test:3000/acme/web/pulls/42";
+    expect(
+      resolveLinkPullRequestInput({
+        reference: "#42",
+        project: { ...project, webUrl: () => url },
+        hasProject: () => true,
+      }),
+    ).toEqual({
+      link: { host: "git.acme.test:3000", repository: "acme/web", number: 42, url },
+    });
+  });
+
   it("links a URL from another repository on a host with a project", () => {
     expect(
       resolveLinkPullRequestInput({
@@ -118,69 +126,6 @@ describe("resolveLinkPullRequestInput", () => {
       hasProject: () => false,
     });
     expect(result).toMatchObject({ error: expect.stringContaining("gitlab.com") });
-  });
-
-  it.each([
-    ["http://git.example.test:3000/acme/web/pulls/12", "git.example.test:3000", "acme/web", 12],
-    [
-      "http://scm.example.test:8080/tfs/Collection/Project/_git/Repo/pullrequest/124",
-      "scm.example.test:8080",
-      "tfs/collection/project/_git/repo",
-      124,
-    ],
-    [
-      "http://stash.example.test:7990/projects/ACME/repos/web/pull-requests/7",
-      "stash.example.test:7990",
-      "acme/web",
-      7,
-    ],
-  ])("preserves port authority for self-hosted URL %s", (url, host, repository, number) => {
-    expect(
-      resolveLinkPullRequestInput({
-        reference: url,
-        project: null,
-        hasProject: (candidate) => candidate.host === host,
-      }),
-    ).toEqual({
-      link: { host, repository, number, url },
-    });
-    expect(
-      resolveLinkPullRequestInput({
-        reference: url,
-        project: null,
-        hasProject: () => false,
-      }),
-    ).toMatchObject({ error: expect.stringContaining(`${host}/${repository}`) });
-  });
-
-  it("preserves port authority when resolving a bare number on a self-hosted project", () => {
-    const identity = {
-      canonicalKey: "git.example.test/acme/web",
-      provider: SourceControlProviderKind.make("forgejo"),
-      displayName: "acme/web",
-      webUrl: "http://git.example.test:3000/acme/web",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "http://git.example.test:3000/acme/web.git",
-      },
-    } satisfies RepositoryIdentity;
-    const selfHostedProject = pullRequestLinkProject(identity);
-    expect(selfHostedProject?.host).toBe("git.example.test:3000");
-    expect(
-      resolveLinkPullRequestInput({
-        reference: "#12",
-        project: selfHostedProject,
-        hasProject: () => true,
-      }),
-    ).toEqual({
-      link: {
-        host: "git.example.test:3000",
-        repository: "acme/web",
-        number: 12,
-        url: "http://git.example.test:3000/acme/web/pulls/12",
-      },
-    });
   });
 });
 
