@@ -51,6 +51,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
 import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
@@ -6179,8 +6180,17 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const recover = workspace.moveWorkspace({ threadId, target: { type: "scratch" } });
       assert.match((yield* Effect.flip(recover)).message, /Side chats cannot change projects/);
       yield* fs.remove(worktree, { recursive: true });
-      const moved = yield* recover;
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      const moveTasks = vi
+        .spyOn(tasks, "moveThreadTasks")
+        .mockReturnValueOnce(
+          Effect.fail(new ScheduledTaskError({ message: "Task update failed." })),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => moveTasks.mockRestore()));
+      assert.match((yield* Effect.flip(recover)).message, /Retry the move/);
       const side = yield* shellOf(threadId);
+      const moved = yield* recover;
+      assert.equal(moveTasks.mock.calls.length, 2);
       assert.equal(side?.projectId, SCRATCH_PROJECT_ID);
       assert.equal(side?.worktreePath, moved.cwd);
       assert.equal(side?.lineage.parentThreadId, parentId);

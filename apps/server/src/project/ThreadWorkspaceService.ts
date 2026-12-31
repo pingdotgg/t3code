@@ -226,7 +226,11 @@ const make = Effect.gen(function* () {
       if (thread.lineage.sideChat && target.type === "project") {
         return yield* new ThreadWorkspaceError({ reason: "Side chats cannot change projects." });
       }
-      const recoverToScratch = thread.lineage.sideChat && target.type === "scratch";
+      // A retry after a failed task update is already in No project. Reuse its folder below.
+      const recoverToScratch =
+        thread.lineage.sideChat &&
+        target.type === "scratch" &&
+        !(yield* managedFolders.isScratchProject(thread.projectId));
       if (recoverToScratch) {
         const folder =
           thread.worktreePath ??
@@ -366,7 +370,7 @@ const make = Effect.gen(function* () {
             ),
           );
       } else if (isScratch) {
-        if (!recoverToScratch && thread.projectId === projectId && thread.worktreePath !== null) {
+        if (thread.projectId === projectId && thread.worktreePath !== null) {
           const existingPath = thread.worktreePath;
           const exists = yield* folderExists(existingPath);
           if (exists) worktreePath = existingPath;
