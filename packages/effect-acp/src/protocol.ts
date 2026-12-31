@@ -291,7 +291,7 @@ const decodeCancelRequest = Schema.decodeUnknownEffect(AcpSchema.CancelRequestNo
 const parserFactory = RpcSerialization.ndJsonRpc();
 // ndJsonRpc skips lines that are not JSON. A malformed agent line has to end the
 // session, so frames are split here and each nonblank one goes through the strict codec.
-const makeStrictNdJsonRpcParser = () => {
+const makeStrictNdJsonRpcParser = (answerCancelled = false) => {
   const codec = RpcSerialization.jsonRpc().makeUnsafe();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -331,7 +331,7 @@ const makeStrictNdJsonRpcParser = () => {
       if (encoded === undefined) return undefined;
       const json = typeof encoded === "string" ? encoded : new TextDecoder().decode(encoded);
       if (!json.includes('"_tag":"Cause"')) return `${json}\n`;
-      return `${JSON.stringify(normalizeOutgoingFrame(JSON.parse(json)))}\n`;
+      return `${JSON.stringify(normalizeOutgoingFrame(JSON.parse(json), answerCancelled))}\n`;
     },
   };
 };
@@ -344,15 +344,17 @@ const isProtocolFailure = Schema.is(Schema.TaggedStruct("Fail", { error: AcpSche
 const isInterruptReason = Schema.is(Schema.TaggedStruct("Interrupt", {}));
 
 // Normalize only Effect's error envelope after the codec has completed batch tracking.
-function normalizeOutgoingFrame(frame: unknown): unknown {
-  if (Array.isArray(frame)) return frame.map(normalizeOutgoingFrame);
+function normalizeOutgoingFrame(frame: unknown, answerCancelled: boolean): unknown {
+  if (Array.isArray(frame)) {
+    return frame.map((entry) => normalizeOutgoingFrame(entry, answerCancelled));
+  }
   if (!isCauseResponse(frame)) return frame;
   const reasons = frame.error.data.filter((reason) => !isInterruptReason(reason));
   const [failure] = reasons;
   const error =
     reasons.length === 1 && isProtocolFailure(failure)
       ? failure.error
-      : (reasons.length === 0 && frame.error.data.length > 0
+      : (answerCancelled && reasons.length === 0 && frame.error.data.length > 0
           ? AcpError.AcpRequestError.requestCancelled()
           : AcpError.AcpRequestError.internalError()
         ).toProtocolError();
@@ -429,7 +431,7 @@ function normalizeAcpJsonRpcError(
 export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(function* (
   options: AcpPatchedProtocolOptions,
 ): Effect.fn.Return<AcpPatchedProtocol, never, Scope.Scope> {
-  const parser = makeStrictNdJsonRpcParser();
+  const parser = makeStrictNdJsonRpcParser(options.interruptCancelledRequests);
   const serverQueue = yield* Queue.unbounded<RpcMessage.FromClientEncoded>();
   const clientQueue = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
   const rawNotifications =
