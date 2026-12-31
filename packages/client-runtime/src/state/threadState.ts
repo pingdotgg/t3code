@@ -55,6 +55,16 @@ export interface EnvironmentThreadState {
   readonly history: ThreadHistoryMeta;
   /** The last server sequence `data` reflects, so readers can tell a write has landed without searching paged-out history. */
   readonly sequence: number;
+  /** A reopened thread keeps its `live` status before the server has said whether it is behind. */
+  readonly awaitingResume?: boolean;
+}
+
+/** Whether messages this client lacks can still arrive without asking for earlier history. */
+export function threadIsCatchingUp(
+  state: Pick<EnvironmentThreadState, "status" | "error" | "awaitingResume">,
+): boolean {
+  if (Option.isSome(state.error) || state.status === "deleted") return false;
+  return state.status !== "live" || state.awaitingResume === true;
 }
 
 export const EMPTY_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {

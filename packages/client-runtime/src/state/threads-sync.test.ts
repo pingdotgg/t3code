@@ -64,7 +64,7 @@ import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import { makeEnvironmentThreadState, saveLatestThreadPage } from "./environmentThreads.ts";
-import { resolveThreadSyncPhase } from "./threadState.ts";
+import { resolveThreadSyncPhase, threadIsCatchingUp } from "./threadState.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
@@ -140,6 +140,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly httpSnapshots?: readonly ThreadSnapshotLoadResult[];
   /** The test sends the completion marker itself instead of the fake server sending it first. */
   readonly completionMarker?: boolean;
+  readonly connected?: true;
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
@@ -169,7 +170,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const backgroundSaves = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>(
-    AVAILABLE_CONNECTION_STATE,
+    options?.connected
+      ? { ...AVAILABLE_CONNECTION_STATE, desired: true, phase: "connected" }
+      : AVAILABLE_CONNECTION_STATE,
   );
   const streamFrom = (queue: Queue.Queue<TestThreadInput>) =>
     Stream.fromQueue(queue).pipe(
@@ -2086,17 +2089,25 @@ describe("EnvironmentThreads", () => {
           latestLocalTurnOrdinal: null,
         });
 
-        const warm = yield* makeHarness(
-          cacheKind === "retained" ? { resumeCache } : { loadCached: Effect.succeedSome(saved!) },
-        );
+        const warm = yield* makeHarness({
+          ...(cacheKind === "retained"
+            ? { resumeCache }
+            : { loadCached: Effect.succeedSome(saved!) }),
+          completionMarker: true,
+          connected: true,
+        });
+        yield* awaitSubscriptionCount(warm, 1);
+        const reopened = yield* SubscriptionRef.get(warm.threadState);
+        expect(reopened.status).toBe(cacheKind === "retained" ? "live" : "synchronizing");
+        expect(threadIsCatchingUp(reopened)).toBe(true);
         yield* Queue.offer(warm.inputs, titleUpdated("Grown while closed", 200));
-        yield* awaitThreadState(
+        yield* Queue.offer(warm.inputs, synchronized());
+        const caughtUp = yield* awaitThreadState(
           warm.observed,
-          (value) =>
-            value.status === "live" &&
-            Option.isSome(value.data) &&
-            value.data.value.thread.title === "Grown while closed",
+          (value) => !threadIsCatchingUp(value),
         );
+        expect(caughtUp.status).toBe("live");
+        expect(Option.getOrThrow(caughtUp.data).thread.title).toBe("Grown while closed");
         expect(yield* Ref.get(warm.loaderCalls)).toBe(0);
         expect(yield* Ref.get(warm.lastSubscribeAfterSequence)).toBe(5);
         expect(yield* Ref.get(warm.lastAcceptBoundedSnapshot)).toBe(true);

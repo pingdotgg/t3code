@@ -471,6 +471,9 @@ const ANDROID_LONG_PRESS_MS = 400;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
+const NOT_CATCHING_UP_ATOM = Atom.make(false).pipe(
+  Atom.withLabel("mobile-thread-catching-up:empty"),
+);
 const EMPTY_TIMELINE_SEQUENCE_ATOM = Atom.make(0).pipe(
   Atom.withLabel("mobile-thread-timeline-sequence:empty"),
 );
@@ -1149,6 +1152,11 @@ function ThreadDetailBody(
     (selectedThreadFeed !== undefined
       ? selectedThreadFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpMessageId))
       : props.pendingCreationMessage?.messageId === jumpMessageId || jumpMessageInRows);
+  const catchingUpForJump = useAtomValue(
+    jumpMessageId === null || props.selectedThreadDetailRef === null
+      ? NOT_CATCHING_UP_ATOM
+      : environmentThreadDetails.catchingUpAtom(props.selectedThreadDetailRef),
+  );
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
   // there yet.
@@ -1166,11 +1174,14 @@ function ThreadDetailBody(
     if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;
     if (historyForJump?.loading) return;
     if (!jumpHistoryUnloaded || historyForJump?.error !== null) {
+      // A message newer than the saved copy arrives as the thread catches up.
+      if (catchingUpForJump) return;
       finishThreadMessageJump(selectedThreadKey);
       return;
     }
     loadEarlierForJump();
   }, [
+    catchingUpForJump,
     contentPresentationKind,
     historyForJump?.error,
     historyForJump?.loading,

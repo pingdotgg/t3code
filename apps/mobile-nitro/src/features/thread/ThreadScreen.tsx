@@ -2,6 +2,7 @@ import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-statu
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
 import {
   resolveThreadWorkingStartedAt,
   type ThreadStructure,
@@ -1558,6 +1559,10 @@ interface ThreadTimelinePaneProps {
   readonly contentSidesRight: number;
 }
 
+const NOT_CATCHING_UP_ATOM = Atom.make(false).pipe(
+  Atom.withLabel("nitro-thread-catching-up:empty"),
+);
+
 /**
  * Isolated timeline sibling so tool updates and fold/row toggles never re-render
  * ThreadScreen's NavigationBar, inspector pane closures, or Composer. Streamed assistant
@@ -1654,6 +1659,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const threadKey = scopedThreadKey(threadRef);
   const jumpId = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(threadKey),
+  );
+  const catchingUpForJump = useAtomValue(
+    jumpId === null ? NOT_CATCHING_UP_ATOM : environmentThreadDetails.catchingUpAtom(threadRef),
   );
   const [jumpAnchor, setJumpAnchor] = useState<JumpAnchor | null>(null);
   const revealedMessageId = jumpId ?? jumpAnchor?.sourceId ?? null;
@@ -1979,6 +1987,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           environmentId,
           input: { threadId, throughEntryId: jumpId },
         });
+      } else if (step._tag === "load" && catchingUpForJump) {
+        // A message newer than the saved copy arrives as the thread catches up.
       } else {
         finishThreadMessageJump(threadKey);
       }
@@ -2101,6 +2111,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
   }, [
     activeWorkStartedAt,
+    catchingUpForJump,
     embedWidth,
     environmentId,
     expandedGroups,

@@ -71,6 +71,7 @@ export async function loadCitedHistory(input: {
 }): Promise<CitedHistoryOutcome> {
   let attempts = 0;
   let folds = Number.POSITIVE_INFINITY;
+  let reread = false;
   while (true) {
     const thread = await input.readThread();
     if (thread === null || input.signal.aborted) return { _tag: "aborted" };
@@ -92,9 +93,12 @@ export async function loadCitedHistory(input: {
     const result = await input.loadThrough();
     if (input.signal.aborted) return { _tag: "aborted" };
     if (result._tag === "error") return COULD_NOT_LOAD;
-    // A noop page means the store has nothing older to load (no cursor, or the
-    // thread is gone), so re-reading would only spin on the same snapshot.
-    if (result._tag === "noop") return UNAVAILABLE;
+    // A noop page means the thread caught up under it, perhaps with the message, or the store
+    // has nothing older to load. One more read tells; further ones would only spin.
+    if (result._tag === "noop") {
+      if (reread) return UNAVAILABLE;
+      reread = true;
+    }
   }
 }
 
@@ -143,6 +147,7 @@ export function citedThreadSnapshot(input: {
   readonly history: ThreadDetail<"historyAtom">;
   readonly status: ThreadDetail<"statusAtom">;
   readonly error: ThreadDetail<"errorAtom">;
+  readonly catchingUp: ThreadDetail<"catchingUpAtom">;
   readonly messageId: string;
 }): CitedThreadSnapshot | null {
   if (input.history.loading) return null;
@@ -168,13 +173,14 @@ export function citedThreadSnapshot(input: {
   const deferredTurnFolds = input.thread.projection.visibleTurnItems.filter(
     (row) => row.item.deferredWork?.deferredTurn === true,
   ).length;
+  // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
+  const hasMoreHistory =
+    input.history.hasMoreHistory || (input.history.gaps?.length ?? 0) > 0 || deferredTurnFolds > 0;
+  // A message newer than the saved copy arrives as the thread catches up.
+  if (item === undefined && !hasMoreHistory && input.catchingUp) return null;
   return {
     message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
-    // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
-    hasMoreHistory:
-      input.history.hasMoreHistory ||
-      (input.history.gaps?.length ?? 0) > 0 ||
-      deferredTurnFolds > 0,
+    hasMoreHistory,
     deferredTurnFolds,
   };
 }
@@ -224,12 +230,14 @@ const citedHistoryAtom = Atom.family(
     const historyAtom = environmentThreadDetails.historyAtom(ref);
     const statusAtom = environmentThreadDetails.statusAtom(ref);
     const errorAtom = environmentThreadDetails.errorAtom(ref);
+    const catchingUpAtom = environmentThreadDetails.catchingUpAtom(ref);
     const settledThreadAtom = Atom.make((get) =>
       citedThreadSnapshot({
         thread: get(threadAtom),
         history: get(historyAtom),
         status: get(statusAtom),
         error: get(errorAtom),
+        catchingUp: get(catchingUpAtom),
         messageId,
       }),
     );

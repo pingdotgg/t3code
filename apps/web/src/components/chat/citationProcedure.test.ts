@@ -86,6 +86,7 @@ describe("loadCitedHistory", () => {
           history,
           status: "live",
           error: null,
+          catchingUp: false,
           messageId: "cited",
         }),
       loadThrough: async () => {
@@ -130,8 +131,20 @@ describe("citedThreadSnapshot", () => {
     history: settledHistory,
     status: "synchronizing",
     error: null,
+    catchingUp: false,
     messageId: "cited",
   } satisfies Parameters<typeof citedThreadSnapshot>[0];
+
+  it("waits for a saved copy to catch up before a newer response counts as missing", () => {
+    const saved = {
+      ...unloaded,
+      thread: { projection: { visibleTurnItems: [] } } as unknown as NonNullable<
+        Parameters<typeof citedThreadSnapshot>[0]["thread"]
+      >,
+    };
+    expect(citedThreadSnapshot({ ...saved, catchingUp: true })).toBeNull();
+    expect(citedThreadSnapshot(saved)).toMatchObject({ message: null, hasMoreHistory: false });
+  });
 
   it("treats loaded deferredTurn anchors as unloaded history for missing cited messages", () => {
     const threadWithAnchor = (deferredTurn: boolean) =>
