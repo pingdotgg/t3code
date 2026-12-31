@@ -6256,6 +6256,25 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const filtered = ignored.sources[0]!;
         assert.deepInclude(filtered.files![0]!, { additions: 1, deletions: 0 });
         assert.include(filtered.diff, "+Two words\n");
+
+        // Far more edits than the exact line search finishes in its time limit.
+        const lines = Array.from({ length: 4000 }, (_, index) => `old ${index}\n`);
+        yield* write(lines.join(""));
+        yield* git(cwd, ["commit", "-am", "many lines"]);
+        yield* write(
+          lines.map((line, index) => (index % 2 ? `new ${index}\n` : line)).join("") + "end",
+        );
+        const rewritten = (yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" }))
+          .sources[0]!;
+        assert.deepInclude(rewritten.files![0]!, { additions: 2001, deletions: 2000 });
+        assert.include(
+          rewritten.diff,
+          "@@ -1,4000 +1,4001 @@\n old 0\n-old 1\n+new 1\n old 2\n-old 3\n+new 3\n",
+        );
+        assert.include(
+          rewritten.diff,
+          " old 3998\n-old 3999\n+new 3999\n+end\n\\ No newline at end of file\n",
+        );
       }),
     );
 
