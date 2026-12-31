@@ -43,6 +43,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import { lock } from "proper-lockfile";
 
 import * as ServerConfig from "../config.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -1346,7 +1347,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       const required = MAX_DOWNLOAD_BYTES + MAX_EXECUTABLE_BYTES + FREE_SPACE_MARGIN;
       if (
         Option.isSome(available) &&
-        available.value.bavail * available.value.bsize < BigInt(required)
+        available.value.bavail * fileSystemBlockSize(available.value) < BigInt(required)
       ) {
         return yield* installationError(
           "download",
