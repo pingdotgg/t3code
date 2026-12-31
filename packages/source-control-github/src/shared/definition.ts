@@ -165,8 +165,12 @@ export const definition = defineSourceControl({
     isGitHubHost(hostname)
       ? {
           kind: KIND,
-          name: hostname === "github.com" ? "GitHub" : "GitHub Self-Hosted",
-          baseUrl: `https://${host}`,
+          // GitHub.com also serves SSH on port 443 from `ssh.github.com`.
+          name:
+            hostname === "github.com" || hostname === "ssh.github.com"
+              ? "GitHub"
+              : "GitHub Self-Hosted",
+          baseUrl: `https://${hostname === "ssh.github.com" ? "github.com" : host}`,
         }
       : null,
   isChangeRequestInRepository: (identity, link) =>
