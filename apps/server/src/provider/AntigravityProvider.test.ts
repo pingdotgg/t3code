@@ -373,12 +373,23 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* harness.provider.onSessionStarted(degraded);
       expect(yield* supportedModes).toEqual(withAuto);
       yield* Ref.set(email, undefined);
+      expect((yield* harness.provider.snapshot.refresh).supportedRuntimeModes).toEqual(withAuto);
       yield* harness.provider.onSessionStarted(started);
       expect(yield* supportedModes).toEqual(withAuto);
       yield* Ref.set(email, "second@example.com");
-      yield* harness.provider.snapshot.refresh;
-      yield* harness.provider.onSessionStarted(degraded);
+      expect(yield* harness.provider.snapshot.refresh).toMatchObject({
+        auth: { email: "second@example.com" },
+        supportedRuntimeModes: withoutAuto,
+      });
+      expect((yield* Ref.get(harness.savedRuntimeModes)).at(-1)).toEqual({
+        modes: withoutAuto,
+        accountEmail: undefined,
+      });
+      yield* Ref.set(email, undefined);
+      expect((yield* harness.provider.snapshot.refresh).auth.email).toBeUndefined();
+      yield* harness.provider.observeSessionStart(Effect.succeed(degraded));
       expect(yield* supportedModes).toEqual(withoutAuto);
+      yield* Ref.set(email, "second@example.com");
       yield* harness.provider.onSessionStarted(startedWithAuto);
       yield* harness.provider.onSignedIn;
       expect(yield* supportedModes).toEqual(withoutAuto);
@@ -394,7 +405,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         withoutAuto,
       ]);
 
-      // A restart offers the saved modes, and only a session of the account that confirmed them keeps Auto.
+      // A restart keeps Auto when the saved owner matches the account it finds.
       for (const { confirmedBy, expected } of [
         { confirmedBy: ["first@example.com"], expected: withoutAuto },
         { confirmedBy: ["first@example.com", "second@example.com"], expected: withAuto },
@@ -405,9 +416,8 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           yield* Ref.set(email, account);
           yield* previousRun.provider.onSessionStarted(startedWithAuto);
         }
-        yield* Ref.set(email, "second@example.com");
-        yield* previousRun.provider.snapshot.refresh;
         const saved = (yield* Ref.get(previousRun.savedRuntimeModes)).at(-1)!;
+        yield* Ref.set(email, "second@example.com");
         const restarted = yield* makeHarness({
           rememberedRuntimeModes: saved,
           readAccountEmail: Ref.get(email),
@@ -415,7 +425,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* restarted.initialize;
         expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
           auth: { email: "second@example.com" },
-          supportedRuntimeModes: withAuto,
+          supportedRuntimeModes: expected,
         });
         yield* Ref.set(email, undefined);
         yield* restarted.provider.onSessionStarted(degraded);

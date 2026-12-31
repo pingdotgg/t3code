@@ -277,7 +277,7 @@ type AntigravityUsageResult = ServerProviderUsageLimits & {
 
 export interface RememberedRuntimeModes {
   readonly modes: ReadonlyArray<RuntimeMode>;
-  /** The account that confirmed the modes. A health check can publish another one before its first session. */
+  /** The account that confirmed the saved modes. */
   readonly accountEmail?: string | undefined;
 }
 
@@ -426,6 +426,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const managedProvider = yield* Deferred.make<ManagedServerProvider>();
   const scope = yield* Effect.scope;
+  const saveRuntimeModes = rememberRuntimeModes.pipe(
+    Effect.forkIn(scope, { startImmediately: true }),
+  );
   const republishUsage = Deferred.await(republish).pipe(
     Effect.flatten,
     Effect.provideService(PublishingUsage, true),
@@ -587,6 +590,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, ...draft } = state.draft;
       const { email: _previousEmail, ...auth } = draft.auth;
+      // Usage access can be revoked while this check runs; a denied instance shows no address.
+      const publishedEmail =
+        auth.status !== "unauthenticated" && !draft.usageLimits?.needsUsageAccess
+          ? email
+          : undefined;
+      const changedModeOwner =
+        state.runtimeModesEmail !== undefined &&
+        publishedEmail !== undefined &&
+        state.runtimeModesEmail !== publishedEmail.toLowerCase();
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -599,15 +611,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : authUncheckedMessage);
       return {
         ...state,
+        ...(changedModeOwner ? { runtimeModesEmail: undefined } : {}),
         draft: {
           ...draft,
-          auth: {
-            ...auth,
-            // Usage access can be revoked while this check runs; a denied instance shows no address.
-            ...(email && auth.status !== "unauthenticated" && !draft.usageLimits?.needsUsageAccess
-              ? { email }
-              : {}),
-          },
+          auth: { ...auth, ...(publishedEmail ? { email: publishedEmail } : {}) },
+          ...(changedModeOwner ? { supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO } : {}),
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
           version: version === "unknown" ? previousVersion : version || previousVersion,
@@ -639,11 +647,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     };
     // This state is published as it changes, so a failure the managed provider discards stays out.
     const deferFailure = errorMessage !== undefined && (yield* DeferringFailedCheck);
-    const next = yield* SubscriptionRef.modifySome(metadata, (state) => {
+    const [next, changedModeOwner] = yield* SubscriptionRef.modifySome(metadata, (state) => {
       const checked = applyCheck(state);
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
-      return [checked, stored === state ? Option.none() : Option.some(stored)];
+      return [
+        [checked, stored.runtimeModesEmail !== state.runtimeModesEmail] as const,
+        stored === state ? Option.none() : Option.some(stored),
+      ];
     });
+    if (changedModeOwner) yield* saveRuntimeModes;
     // A republish normally ends the read. If the account switched during the health
     // check, the discarded windows belong to the old account and we need a new read.
     const discarded =
@@ -854,7 +866,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       : storeSession;
     if (!stored) return;
     // Only a restart reads the file, so the session does not wait for it.
-    yield* rememberRuntimeModes.pipe(Effect.forkIn(scope, { startImmediately: true }));
+    yield* saveRuntimeModes;
     if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
       yield* refreshUsage();
     }
