@@ -415,11 +415,22 @@ async function syncDirectory(directory: string): Promise<void> {
   }
 }
 
-function runCp(args: ReadonlyArray<string>, signal?: AbortSignal): Promise<boolean> {
+// `cp` reports a full disk only in its message.
+function cpFailure(
+  args: ReadonlyArray<string>,
+  signal?: AbortSignal,
+): Promise<{ readonly code?: "ENOSPC" } | undefined> {
+  const env = { ...process.env, LC_ALL: "C" };
   return new Promise((resolve) => {
-    NodeChildProcess.execFile("cp", args, { signal }, (error) => resolve(error === null));
+    NodeChildProcess.execFile("cp", args, { signal, env }, (error, _stdout, stderr) => {
+      if (error === null) resolve(undefined);
+      else resolve(/No space left|quota exceeded/i.test(stderr) ? { code: "ENOSPC" } : {});
+    });
   });
 }
+
+const runCp = async (args: ReadonlyArray<string>, signal?: AbortSignal) =>
+  (await cpFailure(args, signal)) === undefined;
 
 // macOS fs.copyFile clone flags fall back to full copies.
 async function copyDatabaseFile(
@@ -741,8 +752,9 @@ async function copyWithoutOpening(
 ): Promise<void> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   if (process.platform === "win32") return copyInChunks(source, destination, signal);
-  if (!(await runCp([...cpFlags, source, destination], signal))) {
-    throw new Error(`cp ${[...cpFlags, source].join(" ")} failed.`);
+  const failure = await cpFailure([...cpFlags, source, destination], signal);
+  if (failure !== undefined) {
+    throw Object.assign(new Error(`cp ${[...cpFlags, source].join(" ")} failed.`), failure);
   }
 }
 
@@ -931,6 +943,7 @@ async function backupDatabaseOnce(
   baseDir: string,
   pending: PendingServiceUpdate,
   signal: AbortSignal,
+  locked = false,
 ): Promise<void> {
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (await pathExists(backupDir)) return;
@@ -941,7 +954,8 @@ async function backupDatabaseOnce(
   try {
     // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
     const dbPath = await NodeFSP.realpath(pending.dbPath);
-    const snapshot = await openDatabaseSnapshot(dbPath);
+    // The caller's exclusive lock also refuses a snapshot, and it keeps everything in the main file.
+    const snapshot = locked ? { close: () => undefined } : await openDatabaseSnapshot(dbPath);
     try {
       for (const suffix of DB_FILE_SUFFIXES) {
         signal.throwIfAborted();
@@ -975,8 +989,9 @@ export const restoreMarkerPath = (baseDir: string, updateId: string) =>
 const databaseRestorePending = (baseDir: string, pending: PendingServiceUpdate) =>
   pathExists(restoreMarkerPath(baseDir, pending.id));
 
-// A migrated database cannot run fromVersion again. False when SQLite cannot read either file.
-async function migratedPastBackup(baseDir: string, pending: PendingServiceUpdate) {
+// Another server's writes leave the migrations alone unless it was newer than fromVersion. False
+// when SQLite cannot read either file: only the earlier backup is then known to run fromVersion.
+async function sameMigrationsAsBackup(baseDir: string, pending: PendingServiceUpdate) {
   const NodeSqlite = await import("node:sqlite").catch(() => undefined);
   if (NodeSqlite === undefined) return false;
   const head = (dbPath: string) => {
@@ -985,26 +1000,26 @@ async function migratedPastBackup(baseDir: string, pending: PendingServiceUpdate
       return Number(
         db.prepare("SELECT max(migration_id) AS id FROM effect_sql_migrations").get()?.id,
       );
-    } catch {
-      return Number.NaN;
+    } catch (error) {
+      const code = (error as { readonly errcode?: unknown }).errcode;
+      // SQLITE_ERROR and SQLITE_NOTADB: it has no migrations table.
+      return code === 1 || code === 26 ? 0 : Number.NaN;
     }
   };
   return (
-    head(pending.dbPath) > head(databaseBackupFile(databaseBackupDir(baseDir, pending.id), ""))
+    head(pending.dbPath) === head(databaseBackupFile(databaseBackupDir(baseDir, pending.id), ""))
   );
 }
 
+// Syncs again when the marker exists: an earlier attempt may have failed before its sync.
 async function markDatabaseBackup(backupDir: string, marker: string): Promise<void> {
-  const markerPath = NodePath.join(backupDir, marker);
-  if (!(await pathExists(markerPath))) {
-    const handle = await NodeFSP.open(markerPath, "wx", 0o600);
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await syncDirectory(backupDir);
+  const handle = await NodeFSP.open(NodePath.join(backupDir, marker), "a", 0o600);
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
   }
+  await syncDirectory(backupDir);
 }
 
 // Resolve symlink targets even if a crashed cp -c left the final target missing.
@@ -1124,28 +1139,41 @@ async function assertRoomToRestore(
   });
 }
 
-// Copying over files another process holds lets it write stale pages into the restore. Under
-// SQLite's lock no such process exists, so copy in place. Otherwise rename new files into place:
-// the holder keeps the old inodes, and SQLite skips its close-time checkpoint and WAL delete
-// once the file it opened has moved.
+// False when another process can still write to the database: nothing was changed, retry later.
 async function restoreDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
   log: (line: string) => void,
-): Promise<void> {
+): Promise<boolean> {
   const backupDir = databaseBackupDir(baseDir, pending.id);
-  if (!(await pathExists(backupDir))) return;
+  if (!(await pathExists(backupDir))) return true;
 
   // Mark before live writes so recovery cannot boot a partial restore.
   await markDatabaseBackup(backupDir, RESTORE_MARKER);
-  if (await pathExists(NodePath.join(backupDir, OWNER_MARKER))) {
-    // Holds the only copy of the owner's writes, so no cleanup matches this name.
-    const id = `${pending.id}.before-rollback`;
-    await backupDatabaseOnce(baseDir, { ...pending, id }, new AbortController().signal);
-    log(
-      `[service-launcher] Another server used this database during the update. Kept it in ${databaseBackupDir(baseDir, id)} before restoring the pre-update database.\n`,
-    );
+  if (await stateDirOwned(baseDir)) return false;
+  // No server can start on the database between the copy of its writes and the restore.
+  const owner = await tryAcquireSqliteLock(
+    NodePath.join(baseDir, "userdata", "server-owner.sqlite"),
+    250,
+  ).catch(() => null);
+  if (owner === undefined) return false;
+  try {
+    return await restoreUnownedDatabase(baseDir, pending, log);
+  } finally {
+    owner?.close();
   }
+}
+
+// Copying over files another process holds lets it write stale pages into the restore. Under
+// SQLite's lock no such process exists, so copy in place. Otherwise rename new files into place:
+// the holder keeps the old inodes, and SQLite skips its close-time checkpoint and WAL delete
+// once the file it opened has moved.
+async function restoreUnownedDatabase(
+  baseDir: string,
+  pending: PendingServiceUpdate,
+  log: (line: string) => void,
+): Promise<boolean> {
+  const backupDir = databaseBackupDir(baseDir, pending.id);
   // SQLite keeps -wal and -shm beside the resolved database file, not beside a symlink to it.
   const mainTarget = await restoreTarget(pending.dbPath);
   const mainBackup = databaseBackupFile(backupDir, "");
@@ -1164,11 +1192,28 @@ async function restoreDatabaseBackup(
   const walBackup = databaseBackupFile(backupDir, "-wal");
   const staged = await stagedRestorePath(pending);
   await removeStagedRestore(staged);
+  // A crashed macOS clone can leave no live database to keep.
+  const keepLive =
+    (await pathExists(NodePath.join(backupDir, OWNER_MARKER))) && (await pathExists(mainTarget));
+  const liveBytes = keepLive
+    ? (await statDatabaseFiles(mainTarget)).reduce((total, file) => total + allocatedBytes(file), 0)
+    : 0;
+  if (keepLive) await assertRoomToRestore(mainBackup, mainTarget, -liveBytes);
+  // A new name each time: an earlier copy can hold writes that the live database no longer has.
+  const keepLiveDatabase = async (locked: boolean) => {
+    const id = `${pending.id}.before-rollback-${NodeCrypto.randomUUID()}`;
+    await backupDatabaseOnce(baseDir, { ...pending, id }, new AbortController().signal, locked);
+    log(
+      `[service-launcher] Another server used this database during the update. Kept it in ${databaseBackupDir(baseDir, id)} before restoring the pre-update database.\n`,
+    );
+  };
 
   // Windows file locks are mandatory, and this lock is untested there: copy in place as before.
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const lock = process.platform === "win32" ? undefined : await lockDatabase(mainTarget);
-  if (lock !== "busy") {
+  if (keepLive && lock === "busy") return false;
+  // Replacing the file in one step keeps the live database whole until its copy is published.
+  if (lock !== "busy" && !(keepLive && lock !== undefined)) {
     const copyWal = async () => {
       if (!(await pathExists(walBackup))) return;
       await copyDatabaseFile(walBackup, `${mainTarget}-wal`);
@@ -1176,6 +1221,7 @@ async function restoreDatabaseBackup(
       await syncFile(`${mainTarget}-wal`);
     };
     try {
+      if (keepLive) await keepLiveDatabase(false);
       await removeSidecars();
       const replaced = await NodeFSP.stat(mainTarget).catch(() => undefined);
       await assertRoomToRestore(
@@ -1203,9 +1249,10 @@ async function restoreDatabaseBackup(
     }
     await syncFile(mainTarget);
     for (const directory of directories) await syncDirectory(directory);
-    return;
+    return true;
   }
 
+  using _lock = { [Symbol.dispose]: () => (lock === "busy" ? undefined : lock?.()) };
   await assertRoomToRestore(mainBackup, mainTarget);
   // Match the live file's mode and btrfs No_COW flag, which a copy in place keeps.
   const { mode } = await NodeFSP.stat(mainTarget);
@@ -1225,6 +1272,7 @@ async function restoreDatabaseBackup(
     const unlockStaged = await lockDatabase(staged);
     if (typeof unlockStaged !== "function") throw new Error(`Could not lock ${staged}.`);
     try {
+      if (keepLive) await keepLiveDatabase(true);
       // Rename into the symlink target; renaming over the link would replace it. The trial's
       // database stays in place until here, so no process finds the path empty and creates one.
       await NodeFSP.rename(staged, mainTarget);
@@ -1239,6 +1287,7 @@ async function restoreDatabaseBackup(
     throw error;
   }
   for (const directory of directories) await syncDirectory(directory);
+  return true;
 }
 
 async function discardDatabaseBackup(
@@ -1920,7 +1969,7 @@ export class Launcher {
         (await pathExists(
           NodePath.join(databaseBackupDir(this.#baseDir, pending.id), OWNER_MARKER),
         )) &&
-        !(await migratedPastBackup(this.#baseDir, pending))
+        (await sameMigrationsAsBackup(this.#baseDir, pending))
       ) {
         await this.#discardDatabaseBackup(pending.id);
       }
@@ -2274,11 +2323,20 @@ export class Launcher {
   // Stay idle until the lock frees to avoid supervisor restart loops. A pending update resumes its
   // trial, since the other owner may have migrated the database past fromVersion. Exit 78 comes
   // before the child opens the database. The next trial decides whether the backup is still needed.
-  async #idleWhileStateDirOwned(): Promise<void> {
+  async #idleWhileStateDirOwned(resume?: () => Promise<void>): Promise<void> {
     this.#clearTimer();
     const pending = this.#state.update;
     if (pending?.status === "pending") {
-      await markDatabaseBackup(databaseBackupDir(this.#baseDir, pending.id), OWNER_MARKER);
+      try {
+        await markDatabaseBackup(databaseBackupDir(this.#baseDir, pending.id), OWNER_MARKER);
+      } catch (error) {
+        if (!isOutOfSpace(error)) throw error;
+        this.#waitForDiskSpace(
+          "No room to record that another server uses this T3 home during an update.",
+          () => this.#idleWhileStateDirOwned(resume),
+        );
+        return;
+      }
     }
     this.#releaseServing();
     this.#log(
@@ -2287,12 +2345,12 @@ export class Launcher {
     this.#stateDirFreeProbes = 0;
     // The interval also keeps Node alive: signal listeners alone do not.
     this.#timer = setInterval(
-      () => this.#enqueue(() => this.#reclaimStateDir()),
+      () => this.#enqueue(() => this.#reclaimStateDir(resume)),
       this.#stateDirOwnerPollMs,
     );
   }
 
-  async #reclaimStateDir(): Promise<void> {
+  async #reclaimStateDir(resume?: () => Promise<void>): Promise<void> {
     if (this.#stopRequested) {
       this.#clearTimer();
       return;
@@ -2308,7 +2366,8 @@ export class Launcher {
     await this.#claimServing();
     this.#log("[service-launcher] The T3 home is free again. Starting the server.\n");
     const update = this.#state.update;
-    if (update?.status === "pending") await this.#startTrial(update);
+    if (resume !== undefined) await resume();
+    else if (update?.status === "pending") await this.#startTrial(update);
     else await this.#startChild(this.#state.activeVersion, "active", update);
   }
 
@@ -2346,7 +2405,10 @@ export class Launcher {
     const retry = () => this.#returnToPrevious(pending, status, reason);
     if (await this.#deferForDiskSpace(retry)) return;
     try {
-      await restoreDatabaseBackup(this.#baseDir, pending, (line) => this.#log(line));
+      if (!(await restoreDatabaseBackup(this.#baseDir, pending, (line) => this.#log(line)))) {
+        await this.#idleWhileStateDirOwned(retry);
+        return;
+      }
     } catch (error) {
       if (!isOutOfSpace(error)) throw error;
       this.#waitForDiskSpace(

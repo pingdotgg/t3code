@@ -18,6 +18,9 @@ without that deadline.
   Restore under SQLite's exclusive lock or replace via a new file when readers remain.
   Retry disk exhaustion inside the launcher to avoid exhausting service restart limits.
   Retain the snapshot across restarts until the outcome is recorded.
+- Another server can use the database while an update is pending. Delay the restore until nothing
+  else can write, then save its data and replace the database without releasing the locks between.
+  Never overwrite an earlier saved copy: after a partial restore it can be the only one.
 
 ## Interrupted work
 
