@@ -930,7 +930,8 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   );
-  // The nested hero scroll view does not receive UIKit's automatic navigation inset in split columns.
+  // UIKit reports intermediate bar insets during the push. Position the heading against
+  // the visible screen while the scroll viewport still clears the measured bar and composer.
   const heroViewport = (headerInset: number, bottomInset: number, viewportHeight: number) =>
     viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? null : (
       <NativeScrollEdgeEffectsContext
@@ -952,16 +953,22 @@ export function NewTaskDraftScreen(props: {
             className="flex-1"
             contentInsetAdjustmentBehavior="never"
             contentContainerClassName="grow items-center"
-            contentContainerStyle={{ paddingVertical: 24 }}
+            contentContainerStyle={{
+              paddingTop:
+                Platform.OS === "ios"
+                  ? Math.max(24, (viewportHeight + headerInset) / 3 - headerInset)
+                  : 24,
+              paddingBottom: 24,
+            }}
             keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             style={{ flex: 1 }}
             testID="new-task-hero-scroll"
           >
-            <View style={{ flexGrow: 1 }} />
+            {Platform.OS === "android" ? <View style={{ flexGrow: 1 }} /> : null}
             {hero}
-            <View style={{ flexGrow: 2 }} />
+            {Platform.OS === "android" ? <View style={{ flexGrow: 2 }} /> : null}
           </ScrollView>
         </View>
       </NativeScrollEdgeEffectsContext>
