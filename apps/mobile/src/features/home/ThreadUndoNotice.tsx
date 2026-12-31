@@ -72,6 +72,8 @@ export function ThreadUndoNotice(props: {
   const foldedResting =
     rootMetrics?.hasHinge &&
     rootMetrics.horizontalSizeClass === "compact" &&
+    // Without the rail the tabs run along the bottom, where level with them means behind them.
+    rootMetrics.verticalBarEdge !== "none" &&
     threadsTab?.searchMode === "resting";
   const bottom =
     Platform.OS === "ios"
