@@ -2859,6 +2859,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         turns: previous?.subagent?.turns ?? 0,
         prompt: call.prompt,
         queued: undefined,
+        // The new call must not be handed the report that answered the one before it.
+        ...(previous?.subagent?.reported === undefined
+          ? {}
+          : { reported: previous.subagent.reported }),
       };
       const child =
         previous ?? newThreadState(childId, providerThread, call.state.directory, subagent);
@@ -5257,6 +5261,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       const active = { ...(yield* client.session.active()) };
+      const owing = new Set(background);
       for (const sessionId of busy) if (!(sessionId in active)) busy.delete(sessionId);
       for (const state of threads.values()) {
         if (state.unsettled && !state.stoppedEndAhead && !(state.sessionId in active)) {
@@ -5455,18 +5460,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const turn = state.active;
         if (turn === undefined) continue;
         turn.missedEvents = true;
-        const ended = yield* backfill(sessionId, state, background.includes(state));
+        const ended = yield* backfill(sessionId, state, owing.has(state));
         if (ended?.outcome === "missing") {
           delete active[Session.ID.make(sessionId)];
           busy.delete(sessionId);
         }
-        if (ended !== undefined && "all" in ended && background.includes(state)) {
+        if (ended !== undefined && "all" in ended && owing.has(state)) {
           histories.set(state, ended);
         }
         // The turn ended in history before a later run that may still be going.
         const cut = (histories.get(state)?.later.length ?? 0) > 1;
         // A run stops reading events at an interrupted terminal, so lost work settles before it.
-        const settlesLost = !(sessionId in active) && background.includes(state);
+        const settlesLost = !(sessionId in active) && owing.has(state);
         if (settlesLost) yield* Effect.forEach(sessionsOf(state), recoverJobs, { discard: true });
         const found = settlesLost ? yield* readReports(state) : [];
         yield* lock.withPermit(

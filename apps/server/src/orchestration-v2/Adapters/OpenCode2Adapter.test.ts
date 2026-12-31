@@ -4003,6 +4003,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect(
+    "[#70076] gives a report delivered before a child's second call to neither call again",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            ...launchedAndRunning.slice(promptSeq().length),
+            execOk(CHILD),
+            subagentReport("msg_report", "CHILD_OK"),
+            delivered("msg_report"),
+            ...callAgain(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            // The second run failed without a report; the first one's is still in the turn's history.
+            ...req("message.list", "<any>", {
+              data: [3, 4, 2, 5].map((index) => historyAfterWake[index]),
+              cursor: {},
+            }),
+          ],
+          { processExit: Effect.never },
+        );
+        yield* thread.turn("hi");
+        yield* harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.title === "Again" && e.subagent.completedAt !== null,
+        );
+        assert.deepEqual(
+          Object.fromEntries(
+            harness.subagents().map((s) => [s.title, { status: s.status, result: s.result }]),
+          ),
+          {
+            Sleep: { status: "completed", result: "CHILD_OK" },
+            Again: {
+              status: "interrupted",
+              result:
+                "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.",
+            },
+          },
+        );
+      }),
+  );
+
   it.effect("reports no lost subagent when only the event stream dropped", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed(
