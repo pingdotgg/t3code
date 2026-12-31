@@ -476,6 +476,8 @@ interface PromptBaseline {
   readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
+  /** Planner steps up to `startIndex` whose usage an earlier read found missing. */
+  readonly unfinished?: readonly number[];
 }
 
 // Where each check's prompt started, so a prompt-steer or a usage read can cover the whole turn.
@@ -512,7 +514,11 @@ const toAcpUsage = (totals: UsageTokenTotals): EffectAcpSchema.Usage => {
 };
 
 /** Throws on a row it cannot read, so a truncated total never passes for the turn's usage. */
-const stepUsageAfter = (startIndex: number) => (database: NodeSqlite.DatabaseSync) => {
+function stepUsageAfter(
+  database: NodeSqlite.DatabaseSync,
+  { startIndex, unfinished = [] }: PromptBaseline,
+) {
+  const stillUnfinished: number[] = [];
   const entries: AntigravityStepUsageEntry[] = [];
   let endIndex = startIndex;
   let scannedBytes = 0;
@@ -521,12 +527,13 @@ const stepUsageAfter = (startIndex: number) => (database: NodeSqlite.DatabaseSyn
     .prepare(
       `SELECT idx, step_type AS type, metadata IS NULL AS missing,
          CASE WHEN length(metadata) <= ? THEN metadata END AS metadata
-       FROM steps WHERE idx > ? ORDER BY idx`,
+       FROM steps WHERE idx IN (
+         SELECT value FROM json_each(?) UNION ALL SELECT idx FROM steps WHERE idx > ?
+       ) ORDER BY idx`,
     )
-    .iterate(MAX_STEP_METADATA_BYTES, startIndex);
+    .iterate(MAX_STEP_METADATA_BYTES, JSON.stringify(unfinished), startIndex);
   for (const row of rows) {
     if (typeof row.idx !== "number") throw new Error("Unexpected Antigravity step index");
-    endIndex = row.idx;
     let used: readonly AntigravityStepUsageEntry[] = [];
     if (row.missing === 0) {
       if (!(row.metadata instanceof Uint8Array)) {
@@ -539,12 +546,19 @@ const stepUsageAfter = (startIndex: number) => (database: NodeSqlite.DatabaseSyn
       used = decodeAntigravityStepMetadataUsage(row.metadata);
     }
     // A model step without usage has not finished recording.
-    if (row.type === PLANNER_RESPONSE_STEP_TYPE && used.length === 0) partial = true;
+    if (row.type === PLANNER_RESPONSE_STEP_TYPE && used.length === 0) {
+      stillUnfinished.push(row.idx);
+      // An earlier turn's missing step does not make this read's own usage partial.
+      if (row.idx > startIndex) partial = true;
+    }
+    endIndex = Math.max(endIndex, row.idx);
     entries.push(...used);
   }
   const totals = sumAntigravityUsageEntries(entries);
-  return totals === undefined ? undefined : { endIndex, usage: toAcpUsage(totals), partial };
-};
+  return totals === undefined
+    ? undefined
+    : { endIndex, unfinished: stillUnfinished, usage: toAcpUsage(totals), partial };
+}
 
 /** Sums the usage agy logged since `start`: a prompt's outcome check, or the `end` of an earlier read. */
 export const readAntigravityTurnUsage = Effect.fn("AntigravityTurnOutcome.readTurnUsage")(
@@ -553,7 +567,7 @@ export const readAntigravityTurnUsage = Effect.fn("AntigravityTurnOutcome.readTu
     if (baseline === undefined) return undefined;
     const log = yield* sameSessionLog(baseline);
     if (log === undefined) return undefined;
-    const read = yield* readSteps(log.path, stepUsageAfter(baseline.startIndex)).pipe(
+    const read = yield* readSteps(log.path, (database) => stepUsageAfter(database, baseline)).pipe(
       Effect.tapError((error) =>
         Effect.logWarning("Could not read the Antigravity turn's usage.", { cause: error }),
       ),
@@ -561,7 +575,12 @@ export const readAntigravityTurnUsage = Effect.fn("AntigravityTurnOutcome.readTu
     );
     if (read === undefined) return undefined;
     const end = {};
-    promptBaselines.set(end, { ...baseline, identity: log.info, startIndex: read.endIndex });
+    promptBaselines.set(end, {
+      ...baseline,
+      identity: log.info,
+      startIndex: read.endIndex,
+      unfinished: read.unfinished,
+    });
     return { usage: read.usage, partial: read.partial, end };
   },
 );
