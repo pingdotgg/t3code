@@ -313,6 +313,11 @@ function LinkRequestSheet(props: {
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
+  // Set when a tap found another offer than the one it answered. The rest of a double tap must not
+  // answer that one unseen, so the next tap only accepts it. The ref also stops a tap that ends
+  // before the re-render.
+  const unseen = useRef(false);
+  const [changed, setChanged] = useState(false);
   const selected = choice ?? linkRequestInitialMachine(item, machines);
   const target = linkRequestTarget(
     item,
@@ -368,6 +373,11 @@ function LinkRequestSheet(props: {
     target.kind !== "none" &&
     (useExisting || ((!needsAddress || address.trim().length > 0) && (canMint || hasCode)));
 
+  const acceptChange = () => {
+    unseen.current = false;
+    setChanged(false);
+  };
+
   const prepareAnswer = async () => {
     if (target.kind === "none") return null;
     // Naming the machine lets the server move its link, which a typed address must not do. Links
@@ -385,7 +395,11 @@ function LinkRequestSheet(props: {
         return null;
       }
       const current = linkRequestTarget(item, machines, selected, links.value.links);
-      if (current.kind === "machine" && current.linked !== target.linked) return null;
+      if (current.kind === "machine" && current.linked !== target.linked) {
+        unseen.current = true;
+        setChanged(true);
+        return null;
+      }
       if (target.linked) {
         return linkRequestAnswerInput(item, {
           type: "use-existing",
@@ -422,7 +436,7 @@ function LinkRequestSheet(props: {
   };
 
   const submit = async () => {
-    if (inFlight.current || target.kind === "none") return;
+    if (inFlight.current || unseen.current || target.kind === "none") return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -616,14 +630,16 @@ function LinkRequestSheet(props: {
           label={
             busy
               ? m(msg("Linking…"))
-              : useExisting
-                ? m(msg("Use this link"))
-                : m(msg({ context: "verb, confirms linking the machine" })`Link`)
+              : changed
+                ? m(msg("Continue"))
+                : useExisting
+                  ? m(msg("Use this link"))
+                  : m(msg({ context: "verb, confirms linking the machine" })`Link`)
           }
           tone="primary"
           fullWidth
-          disabled={busy || !ready}
-          onPress={() => void submit()}
+          disabled={busy || (!changed && !ready)}
+          onPress={() => (changed ? acceptChange() : void submit())}
         />
         <Button
           label={m(msg("Cancel"))}

@@ -222,6 +222,11 @@ function LinkRequestDialog(props: {
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   // Enter then a click can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
+  // Set when a tap found another offer than the one it answered. The rest of a double tap must not
+  // answer that one unseen, so the next tap only accepts it. The ref also stops a tap that ends
+  // before the re-render.
+  const unseen = useRef(false);
+  const [changed, setChanged] = useState(false);
   const answer = useAtomCommand(peerLinkEnvironment.answerRequest, {
     label: "answer link request",
     // The failure cause holds the request, and with it the code; keep it out of the console.
@@ -289,6 +294,11 @@ function LinkRequestDialog(props: {
     target.kind !== "none" && (useExisting || !needsAddress || address.trim().length > 0);
   const ready = machineReady && (useExisting || canMint || pairingCode.trim().length > 0);
 
+  const acceptChange = () => {
+    unseen.current = false;
+    setChanged(false);
+  };
+
   const reset = () => {
     setChoice(null);
     setAddress(item.url ?? "");
@@ -296,6 +306,7 @@ function LinkRequestDialog(props: {
     setPasted({ key: "", code: "" });
     setManualFor(null);
     setMintFailed(new Set());
+    acceptChange();
     setStep("machine");
     setError(null);
   };
@@ -320,7 +331,11 @@ function LinkRequestDialog(props: {
         return null;
       }
       const current = linkRequestTarget(item, machines, selected, links.value.links);
-      if (current.kind === "machine" && current.linked !== target.linked) return null;
+      if (current.kind === "machine" && current.linked !== target.linked) {
+        unseen.current = true;
+        setChanged(true);
+        return null;
+      }
       if (target.linked) {
         return linkRequestAnswerInput(item, {
           type: "use-existing",
@@ -357,7 +372,7 @@ function LinkRequestDialog(props: {
   };
 
   const submit = async () => {
-    if (inFlight.current || target.kind === "none") return;
+    if (inFlight.current || unseen.current || target.kind === "none") return;
     inFlight.current = true;
     setBusy(true);
     setError(null);
@@ -380,7 +395,7 @@ function LinkRequestDialog(props: {
   };
 
   // The machine step ends the dialog when the machine is linked here already.
-  const finishesHere = current === "access" || useExisting;
+  const finishesHere = !changed && (current === "access" || useExisting);
 
   return (
     <Dialog
@@ -422,7 +437,10 @@ function LinkRequestDialog(props: {
             onSubmit={(event) => {
               event.preventDefault();
               if (finishesHere) void submit();
-              else if (machineReady) setStep("access");
+              else if (machineReady) {
+                setStep("access");
+                acceptChange();
+              }
             }}
           >
             {current === "machine" ? (
@@ -572,11 +590,11 @@ function LinkRequestDialog(props: {
           >
             {busy
               ? gt`Linking…`
-              : useExisting
-                ? gt`Use this link`
-                : finishesHere
-                  ? gt({ context: "verb, button that links two machines" })`Link`
-                  : gt`Continue`}
+              : !finishesHere
+                ? gt`Continue`
+                : useExisting
+                  ? gt`Use this link`
+                  : gt({ context: "verb, button that links two machines" })`Link`}
           </Button>
         </WizardFooter>
       </WizardPopup>
