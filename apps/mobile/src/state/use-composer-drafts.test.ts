@@ -1144,6 +1144,13 @@ describe("mobile composer drafts", () => {
   it("releases only the dispatched side question after sign-out", async () => {
     const load = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => load.mockRestore());
+    const unreadable = { schemaVersion: 999, text: "Queued by another build" };
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {},
+      cloudAccountId: "account-a",
+      signedOutDrafts: { "account-a": { drafts: {}, queuedMessages: [unreadable] } },
+    });
     await waitForComposerDraftsLoaded();
     const environmentId = EnvironmentId.make("cloud-environment");
     const start = (id: string) => {
@@ -1226,6 +1233,11 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(restoredKey)).toMatchObject({
       text: "",
       runtimeMode: "approval-required",
+    });
+    await flushComposerDrafts();
+    expect(JSON.parse(composerDraftFileMocks.getDocument()).signedOutDrafts["account-a"]).toEqual({
+      drafts: {},
+      queuedMessages: [unreadable],
     });
     await clearComposerDraftsEnvironment(environmentId);
   });

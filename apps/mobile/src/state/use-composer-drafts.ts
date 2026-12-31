@@ -732,6 +732,8 @@ interface SignedOutDrafts {
 
 interface ComposerCloudDraftState {
   readonly accountId: string | null;
+  // Sign-out retains accountId for cleanup. Only a completed restore makes its drafts live.
+  readonly draftsRestored?: boolean;
   readonly signedOut: Record<string, SignedOutDrafts>;
 }
 
@@ -1072,7 +1074,9 @@ export function keepUnsentSideChat(key: string, draft: ComposerDraft) {
     if (pending.archived) {
       const { owner } = pending.archived;
       const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
-      const saved = cloud.signedOut[owner];
+      // An unreadable queued message can keep the archive around after sign-in.
+      const saved =
+        cloud.accountId === owner && cloud.draftsRestored ? undefined : cloud.signedOut[owner];
       const drafts = saved?.drafts ?? appAtomRegistry.get(composerDraftsAtom);
       const current = drafts[key];
       // A replacement can have the same text. Only clear the snapshot we archived.
@@ -1715,7 +1719,7 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
       unreadableQueuedMessages: saved.unreadableQueuedMessages,
     };
   }
-  appAtomRegistry.set(composerCloudDraftsAtom, { accountId, signedOut });
+  appAtomRegistry.set(composerCloudDraftsAtom, { accountId, draftsRestored: true, signedOut });
   schedulePersistComposerState();
   await flushComposerDrafts();
 }
