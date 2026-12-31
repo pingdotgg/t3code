@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
 import {
   widgetKey,
@@ -15,7 +15,11 @@ import { type Ref, useEffect, useEffectEvent, useLayoutEffect, useRef } from "re
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadFamilies,
+} from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -40,9 +44,10 @@ export function WidgetMessageBox(props: {
   const bottomInset = useBottomInset();
   const key = widgetKey(threadRef, pin.id);
   const { draft = "", context } = useWidgetLive(key);
-  const linked = useAtomValue(
-    environmentThreadShells.quietThreadShellAtom(widgetThreadRef(threadRef, pin)),
-  );
+  const target = widgetThreadRef(threadRef, pin);
+  // The shell leaves out older settled threads, which the widget can still send to.
+  useAtomMount(threadFamilies.mountAtom(target.environmentId, target.threadId));
+  const linked = useAtomValue(environmentThreadShells.quietThreadShellAtom(target));
   const thread = linked?.title ?? m(msg("Pick a thread"));
   const empty = draft.trim() === "";
 

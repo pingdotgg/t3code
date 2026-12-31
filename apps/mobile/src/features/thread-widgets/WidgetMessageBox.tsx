@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
 import {
@@ -20,7 +20,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import * as Dialog from "../../components/ui/Dialog";
 import { IconButton } from "../../components/ui/IconButton";
 import { useQuietThreadShell } from "../../state/entities";
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, threadFamilies } from "../../state/threads";
 import { noteInputBesideApps } from "../threads/McpAppWebView";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { setWidgetLive, threadWidgets, useWidgetLive } from "./threadWidgets";
@@ -38,7 +38,10 @@ export function WidgetMessageBox(props: {
   const keyboardOpen = useKeyboardState((state) => state.height > 0);
   const key = widgetKey(threadRef, pin.id);
   const { draft = "", context } = useWidgetLive(key);
-  const linked = useQuietThreadShell(widgetThreadRef(threadRef, pin));
+  const target = widgetThreadRef(threadRef, pin);
+  // The shell leaves out older settled threads, which the widget can still send to.
+  useAtomMount(threadFamilies.mountAtom(target.environmentId, target.threadId));
+  const linked = useQuietThreadShell(target);
   const thread = linked?.title ?? gt`Pick a thread`;
 
   const submit = () =>

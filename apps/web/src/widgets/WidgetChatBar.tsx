@@ -1,3 +1,4 @@
+import { useAtomMount } from "@effect/atom-react";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
 import { WIDGET_COPY } from "@t3tools/client-runtime/thread-widgets/copy";
 import {
@@ -40,6 +41,7 @@ import {
   useQuietThreadShell,
   useThreadVisibleTurnItems,
 } from "../state/entities";
+import { threadFamilies } from "../state/threads";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { setWidgetLive, showWidgetError, useWidgetLive } from "./widgetLiveStore";
 import { threadWidgets, type WidgetPin } from "./widgetPinsStore";
@@ -59,6 +61,10 @@ export function WidgetChatBar(props: {
   const key = widgetKey(threadRef, pin.id);
   const { draft = "", context } = useWidgetLive(key);
   const messageRef = useRef<HTMLTextAreaElement>(null);
+  // The shell leaves out older settled threads, which the widget can still send to.
+  useAtomMount(
+    threadFamilies.mountAtom(threadRef.environmentId, widgetThreadRef(threadRef, pin).threadId),
+  );
 
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
