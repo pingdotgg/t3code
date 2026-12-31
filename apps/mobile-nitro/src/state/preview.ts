@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useMemo } from "react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
@@ -159,21 +160,24 @@ const sameServerBrowserTabs = (previous: ServerBrowserTabs, next: ServerBrowserT
 
 // A list or event that leaves the thread's server tabs as they were notifies no one, so the
 // thread screen does not re-render each time it reads the list again.
-const serverBrowserTabsAtom = Atom.family((threadKey: string) => {
-  const ref = parseScopedThreadKey(threadKey);
-  return Atom.make((get): ServerBrowserTabs => {
+const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
+  Atom.make((get): ServerBrowserTabs => {
     const tabs = get(threadPreviewTabsAtom(threadKey));
     return {
       tabs: tabs.sessions.filter((session) => session.runtime === "server"),
       loaded: tabs.listed,
     };
-  }).pipe(
-    Atom.withEquality(sameServerBrowserTabs),
-    Atom.setIdleTTL(1_000),
-    // Outermost: the TTLs here and on the thread's tabs would otherwise skip the list's retry.
-    retryFailedQueriesOnMount(ref === null ? [] : [previewListAtom(ref)]),
-  );
-});
+  }).pipe(Atom.withEquality(sameServerBrowserTabs), Atom.setIdleTTL(1_000)),
+);
+/**
+ * A new reader of a thread's tabs for one view. The tabs stay built for their idle TTLs and while
+ * another screen reads them, which skips the list's own check on mount, so each view that opens
+ * retries a failed list itself.
+ */
+const threadTabsView = <A>(threadKey: string, reader: Atom.Atom<A>): Atom.Atom<A> => {
+  const ref = parseScopedThreadKey(threadKey);
+  return ref === null ? reader : reader.pipe(retryFailedQueriesOnMount([previewListAtom(ref)]));
+};
 const emptyServerBrowserTabsAtom = Atom.make<ServerBrowserTabs>({ tabs: [], loaded: false });
 const serverBrowserTabCountAtom = Atom.family((threadKey: string) =>
   Atom.make((get) => get(serverBrowserTabsAtom(threadKey)).tabs.length),
@@ -185,12 +189,17 @@ export function useThreadServerBrowserTabs(input: {
   readonly threadId: ThreadId;
   readonly enabled: boolean;
 }): ServerBrowserTabs {
+  const threadKey = input.enabled
+    ? scopedThreadKey({ environmentId: input.environmentId, threadId: input.threadId })
+    : null;
   return useAtomValue(
-    input.enabled
-      ? serverBrowserTabsAtom(
-          scopedThreadKey({ environmentId: input.environmentId, threadId: input.threadId }),
-        )
-      : emptyServerBrowserTabsAtom,
+    useMemo(
+      () =>
+        threadKey === null
+          ? emptyServerBrowserTabsAtom
+          : threadTabsView(threadKey, serverBrowserTabsAtom(threadKey)),
+      [threadKey],
+    ),
   );
 }
 
@@ -200,12 +209,17 @@ export function useThreadServerBrowserTabCount(input: {
   readonly threadId: ThreadId;
   readonly enabled: boolean;
 }): number {
+  const threadKey = input.enabled
+    ? scopedThreadKey({ environmentId: input.environmentId, threadId: input.threadId })
+    : null;
   return useAtomValue(
-    input.enabled
-      ? serverBrowserTabCountAtom(
-          scopedThreadKey({ environmentId: input.environmentId, threadId: input.threadId }),
-        )
-      : noServerBrowserTabsAtom,
+    useMemo(
+      () =>
+        threadKey === null
+          ? noServerBrowserTabsAtom
+          : threadTabsView(threadKey, serverBrowserTabCountAtom(threadKey)),
+      [threadKey],
+    ),
   );
 }
 

@@ -91,7 +91,7 @@ vi.mock("@t3tools/client-runtime/state/preview", async () => {
   };
 });
 
-import { previewEnvironment, serverBrowserTabsAtom } from "./preview";
+import { previewEnvironment, serverBrowserTabsAtom, threadTabsView } from "./preview";
 
 afterEach(() => {
   mockPreview.reset();
@@ -166,12 +166,11 @@ describe("mobile thread preview tabs", () => {
     registry.dispose();
   });
 
-  it("lists again when the view returns within a second of a failed refresh", async () => {
+  it("lists again when a view returns after a failed refresh, while the thread screen reads the tabs", async () => {
     vi.useFakeTimers();
     const thread = ThreadId.make("thread-mobile-preview-failed");
-    const tabs = serverBrowserTabsAtom(
-      scopedThreadKey({ environmentId: ENV_ID, threadId: thread }),
-    );
+    const key = scopedThreadKey({ environmentId: ENV_ID, threadId: thread });
+    const tabs = threadTabsView(key, serverBrowserTabsAtom(key));
     const list = previewEnvironment.list({ environmentId: ENV_ID, input: { threadId: thread } });
     const settle = (result: AsyncResult.AsyncResult<PreviewListResult, unknown>) =>
       mockPreview.pendingLists.get(thread)?.shift()?.(
@@ -180,6 +179,8 @@ describe("mobile thread preview tabs", () => {
     const answer = { sessions: [], serverEpoch: "epoch-1", revision: 1 };
 
     const registry = AtomRegistry.make();
+    // The thread screen's count stays mounted throughout.
+    registry.mount(threadTabsView(key, serverBrowserTabsAtom(key)));
     const unmount = registry.mount(tabs);
     await vi.advanceTimersByTimeAsync(0);
     settle(AsyncResult.success(answer));
@@ -192,7 +193,7 @@ describe("mobile thread preview tabs", () => {
 
     unmount();
     await vi.advanceTimersByTimeAsync(500);
-    registry.mount(tabs);
+    registry.mount(threadTabsView(key, serverBrowserTabsAtom(key)));
     await vi.advanceTimersByTimeAsync(0);
     expect(mockPreview.listCalls.get(thread)).toBe(3);
     registry.dispose();

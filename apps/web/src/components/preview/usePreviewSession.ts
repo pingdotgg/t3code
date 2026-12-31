@@ -44,16 +44,21 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
   readonly idleTtlMs?: number;
 }) {
   const idleTtlMs = deps.idleTtlMs ?? PREVIEW_SESSION_SYNC_IDLE_TTL_MS;
-  return Atom.family((threadKey: string) => {
+  const listOf = (threadKey: string) => {
     const threadRef = parseScopedThreadKey(threadKey);
     if (threadRef === null) {
       throw new PreviewSessionThreadKeyParseError({ threadKey });
     }
-
-    const sessionsAtom = deps.list({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
-    });
+    return [
+      threadRef,
+      deps.list({
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId },
+      }),
+    ] as const;
+  };
+  const sync = Atom.family((threadKey: string) => {
+    const [threadRef, sessionsAtom] = listOf(threadKey);
     const eventsAtom = deps.events({
       environmentId: threadRef.environmentId,
       input: {},
@@ -104,18 +109,31 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
         if (!reconciled) reconcileSessions(get.once(sessionsAtom));
         if (eventsVersion === 0) applyLatestEvent(initialEvent);
       });
-    }).pipe(
-      Atom.setIdleTTL(idleTtlMs),
-      retryFailedQueriesOnMount([sessionsAtom]),
-      Atom.withLabel(`preview:session-sync:${threadKey}`),
-    );
+    }).pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(`preview:session-sync:${threadKey}`));
   });
+  // Keyed by view as well as thread: the sync stays built while anything holds it, which skips
+  // the list's own check on mount, so each view that opens retries a failed list itself.
+  const view = Atom.family((key: string) => {
+    const threadKey = key.slice(key.indexOf(":") + 1);
+    return sync(threadKey).pipe(retryFailedQueriesOnMount([listOf(threadKey)[1]]));
+  });
+  return {
+    /** Held for its idle TTL, and by the desktop host while the thread has tabs. */
+    sync,
+    view: (threadKey: string, mountScope: PreviewSessionMountScope) =>
+      view(`${mountScope}:${threadKey}`),
+  };
 }
 
-const previewSessionSyncAtom = createPreviewSessionSyncAtom(previewEnvironment);
+type PreviewSessionMountScope = "chat" | "panel";
 
-export function usePreviewSession(threadRef: ScopedThreadRef): void {
-  useAtomValue(previewSessionSyncAtom(scopedThreadKey(threadRef)));
+const previewSession = createPreviewSessionSyncAtom(previewEnvironment);
+
+export function usePreviewSession(
+  threadRef: ScopedThreadRef,
+  mountScope: PreviewSessionMountScope,
+): void {
+  useAtomValue(previewSession.view(scopedThreadKey(threadRef), mountScope));
 }
 
 const inactiveAtom = Atom.make(() => undefined);
@@ -137,7 +155,7 @@ const desktopHostedPreviewSyncAtom = Atom.family((environmentId: EnvironmentId) 
         const threadId = result.value.threadId;
         if (releaseByThreadId.has(threadId)) return;
         const threadKey = scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(threadId)));
-        const unmount = get.registry.mount(previewSessionSyncAtom(threadKey));
+        const unmount = get.registry.mount(previewSession.sync(threadKey));
         // The opening event may not be applied yet, so wait until a tab has
         // been seen. A pending local close can still be cancelled and restored.
         let hadSessions = false;

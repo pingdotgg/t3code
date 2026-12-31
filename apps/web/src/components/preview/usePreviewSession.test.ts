@@ -55,7 +55,7 @@ function makeHarness(idleTtlMs = PREVIEW_SESSION_SYNC_IDLE_TTL_MS) {
     }).pipe(Atom.setIdleTTL(0)),
   );
 
-  const syncAtom = createPreviewSessionSyncAtom({
+  const { sync: syncAtom, view: viewAtom } = createPreviewSessionSyncAtom({
     list: ({ input }) => listFamily(input.threadId),
     events: () => eventsAtom,
     idleTtlMs,
@@ -65,6 +65,7 @@ function makeHarness(idleTtlMs = PREVIEW_SESSION_SYNC_IDLE_TTL_MS) {
   return {
     registry,
     syncAtom,
+    viewAtom,
     eventsAtom,
     listCalls,
     listResults,
@@ -80,11 +81,14 @@ afterEach(() => {
 });
 
 describe("createPreviewSessionSyncAtom", () => {
-  it("lists again when a view returns after a refreshed list failed", async () => {
+  it("lists again when a view returns after a refreshed list failed, while the host holds the sync", async () => {
     vi.useFakeTimers();
     const h = makeHarness();
-    const atom = h.syncAtom(scopedThreadKey(THREAD_A));
-    const unmount = h.registry.mount(atom);
+    const key = scopedThreadKey(THREAD_A);
+    // The desktop host and a second view stay mounted throughout.
+    h.registry.mount(h.syncAtom(key));
+    h.registry.mount(h.viewAtom(key, "chat"));
+    const unmount = h.registry.mount(h.viewAtom(key, "panel"));
     await vi.advanceTimersByTimeAsync(0);
     h.failingLists.add(THREAD_A.threadId);
     h.registry.refresh(h.listFamily(THREAD_A.threadId));
@@ -94,7 +98,7 @@ describe("createPreviewSessionSyncAtom", () => {
     h.failingLists.clear();
     unmount();
     await vi.advanceTimersByTimeAsync(0);
-    h.registry.mount(atom);
+    h.registry.mount(h.viewAtom(key, "panel"));
     await vi.advanceTimersByTimeAsync(0);
     expect(h.listCount(THREAD_A.threadId)).toBe(3);
   });

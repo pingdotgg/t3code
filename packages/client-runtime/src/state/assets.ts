@@ -331,14 +331,22 @@ export function createAssetEnvironmentAtoms<R, E>(
     refreshTrigger: ({ input }) =>
       input.resource._tag === "media-file" ? localMediaEnvironment : undefined,
   });
+  const urlsWithRetry = new WeakMap<
+    object,
+    Atom.Atom<ReadonlyArray<Atom.Type<ReturnType<typeof createUrl>>>>
+  >();
   const createUrlsFamily = Atom.family((key: string) => {
     const [environmentId, resources] = parseAssetCollectionKey(key);
     const urls = resources.map((resource) => createUrl({ environmentId, input: { resource } }));
-    return Atom.make((get) => urls.map((url) => get(url))).pipe(
+    const batch = Atom.make((get) => urls.map((url) => get(url))).pipe(
       Atom.setIdleTTL(ASSET_URL_IDLE_TTL_MS),
-      retryFailedQueriesOnMount(urls),
       Atom.withLabel(`environment-data:assets:create-urls:${key}`),
     );
+    // The batch keeps each URL built for its idle TTL, which skips that URL's own check on mount,
+    // so readers get a layer without a TTL that retries the failed ones. The batch holds its
+    // layer: the family holds members weakly, and a second batch would read every URL twice.
+    urlsWithRetry.set(batch, batch.pipe(retryFailedQueriesOnMount(urls)));
+    return batch;
   });
 
   const session = createEnvironmentSessionAtoms(runtime);
@@ -380,7 +388,10 @@ export function createAssetEnvironmentAtoms<R, E>(
     createUrls: (target: {
       readonly environmentId: EnvironmentId;
       readonly resources: ReadonlyArray<AssetResource>;
-    }) => createUrlsFamily(JSON.stringify([target.environmentId, target.resources])),
+    }) => {
+      const batch = createUrlsFamily(JSON.stringify([target.environmentId, target.resources]));
+      return urlsWithRetry.get(batch) ?? batch;
+    },
   };
 }
 

@@ -245,7 +245,7 @@ export function PreviewView({
   const desktopLoadsLoopback = useDesktopLoadsLoopback(threadRef.environmentId);
   const adjust = useAtomCommand(previewEnvironment.adjust, "preview appearance or zoom");
 
-  usePreviewSession(threadRef);
+  usePreviewSession(threadRef, "panel");
 
   const tabId = requestedTabId ?? previewState.activeTabId;
   const runtimeTabId = tabId
