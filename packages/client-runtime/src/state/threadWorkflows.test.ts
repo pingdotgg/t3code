@@ -40,12 +40,12 @@ describe("thread workflows", () => {
   it("names no model on the thread's own, unless a message ahead moves the thread off it", () => {
     const old = { instanceId: ProviderInstanceId.make("codex"), model: "old" };
     const other = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "other" };
-    const queue = (followsThreadSelection?: true) =>
+    const queue = (message: object = {}) =>
       ({
         runs: [
           { id: "queued", status: "queued", userMessageId: "m", ordinal: 2, modelSelection: other },
         ],
-        messages: [{ id: "m", followsThreadSelection }],
+        messages: [{ id: "m", ...message }],
       }) as unknown as OrchestrationV2ThreadProjection;
     const named = (
       selection: typeof old,
@@ -56,7 +56,11 @@ describe("thread workflows", () => {
     expect(named(old, null)).toBeUndefined();
     expect(named(other, null)).toBe(other);
     expect(named(old, queue())).toBe(old);
-    expect(named(old, queue(true))).toBeUndefined();
+    expect(named(old, queue({ followsThreadSelection: true }))).toBeUndefined();
+    const notification = { source: { kind: "monitor" } };
+    expect(named(old, queue({ notification, creationSource: "server" }))).toBeUndefined();
+    // A provider's own wake starts on the model it was queued with.
+    expect(named(old, queue({ notification, creationSource: "provider" }))).toBe(old);
     expect(named(old, null, [{ modelSelection: other }, {}])).toBe(old);
     expect(named(old, queue(), [{ modelSelection: old }])).toBeUndefined();
   });

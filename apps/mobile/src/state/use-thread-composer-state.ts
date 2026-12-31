@@ -984,7 +984,7 @@ export function useThreadComposerState(input: {
             selection: modelSelection,
             thread: thread.modelSelection,
             projection: selectedThreadProjection?.projection,
-            unsent: selectedThreadQueuedMessages,
+            unsent: [...selectedThreadPendingAcknowledgedMessages, ...selectedThreadQueuedMessages],
           });
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
@@ -1101,7 +1101,7 @@ export function useThreadComposerState(input: {
       selection: modelSelection,
       thread: thread.modelSelection,
       projection: selectedThreadProjection?.projection,
-      unsent: selectedThreadQueuedMessages,
+      unsent: [...selectedThreadPendingAcknowledgedMessages, ...selectedThreadQueuedMessages],
     });
     await enqueueThreadOutboxMessage({
       environmentId: thread.environmentId,
