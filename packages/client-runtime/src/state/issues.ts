@@ -416,6 +416,10 @@ export function createIssueEnvironmentAtoms<R, E>(
         }
       }),
     staleTimeMs: 30_000,
+    // An issue opened again within this time shows its last read at once while it refreshes. The
+    // read stays in this client's memory only: a copy saved to disk would need to know which
+    // tracker account read it, and Azure DevOps and GitCafe answers do not say.
+    idleTtlMs: 10 * 60_000,
     execute: Effect.fnUntraced(function* (
       input: IssueRef,
     ): Effect.fn.Return<
