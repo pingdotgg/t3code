@@ -283,6 +283,7 @@ function BackgroundWorkDetailsContent(
     >
       <div className="min-h-0 overflow-hidden">
         <div
+          aria-keyshortcuts="Space Shift+Space"
           className={cn(
             "relative max-h-96 overflow-y-auto [&>section:not(:first-child)]:pt-1",
             props.inCard ? "mt-2 border-t border-border pt-2" : "mb-1.5 pe-0.5",
