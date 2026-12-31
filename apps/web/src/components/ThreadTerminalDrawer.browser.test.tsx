@@ -467,32 +467,27 @@ it("repaints a terminal only when a root style change alters its colors", async 
   );
 });
 
-it("applies theme changes made while a terminal loads and after it opens", async () => {
+it("applies a theme change made while a terminal loads, then a light/dark switch", async () => {
   const { other: threadRef } = setup();
   using _appearance = restoreRootAppearance();
   const root = document.documentElement;
   root.style.colorScheme = "light";
+  // With every color set, only the ANSI palette follows the scheme.
+  for (const color of ["background", "foreground", "cursor", "selection-background"]) {
+    root.style.setProperty(`--terminal-${color}`, "#ffffff");
+  }
   await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
   const initial = fixture.surfaceOptions.at(-1)!.theme;
 
-  root.style.setProperty("--terminal-background", "oklch(0 0 0)");
+  root.style.setProperty("--terminal-background", "#000000");
   await act(async () => {
     fixture.pendingSurfaces.shift()?.();
   });
   const loaded = { ...initial, background: { r: 0, g: 0, b: 0 } };
   await vi.waitFor(() => expect(fixture.themes.at(-1)).toEqual(loaded));
 
-  await act(() => root.style.setProperty("--terminal-selection-background", "#123456"));
-  const selected = { ...loaded, selectionBackground: "#123456" };
-  await vi.waitFor(() => expect(fixture.themes.at(-1)).toEqual(selected));
-
-  // Every color stays set, so only the ANSI palette follows the scheme.
-  root.style.setProperty("--terminal-foreground", "#fff");
-  root.style.setProperty("--terminal-cursor", "#fff");
-  await vi.waitFor(() => expect(fixture.themes.at(-1)?.cursor).toEqual({ r: 255, g: 255, b: 255 }));
-  const lightPalette = fixture.themes.at(-1)!.palette;
   await act(() => void (root.style.colorScheme = "dark"));
-  await vi.waitFor(() => expect(fixture.themes.at(-1)?.palette).not.toEqual(lightPalette));
+  await vi.waitFor(() => expect(fixture.themes.at(-1)?.palette).not.toEqual(loaded.palette));
 });
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {

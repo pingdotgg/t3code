@@ -434,6 +434,23 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   return terminalThemeFromInputs(readTerminalThemeInputs(mountElement));
 }
 
+/**
+ * The mount's current theme, and a `sync` that re-themes a surface only when a color changed.
+ * Root class and style also change for scroll locks and the like, which leave the colors alone.
+ */
+export function trackTerminalTheme(mount: HTMLElement) {
+  let inputs = readTerminalThemeInputs(mount);
+  return {
+    theme: terminalThemeFromInputs(inputs),
+    sync: (surface: GhosttyTerminalSurface) => {
+      const nextInputs = readTerminalThemeInputs(mount);
+      if (shallow(inputs, nextInputs)) return;
+      inputs = nextInputs;
+      surface.setTheme(terminalThemeFromInputs(nextInputs));
+    },
+  };
+}
+
 /** Rows of a selection that hold text, from `rowsText` (one line per row): blank rows dragged over add only newlines. */
 export function terminalSelectionLineRange(
   startRow: number,
@@ -816,17 +833,10 @@ function TerminalSessionViewport({
 
     const setup = async (): Promise<(() => void) | null> => {
       const setupFont = terminalFontRef.current;
-      let themeInputs = readTerminalThemeInputs(mount);
-      // Root class and style also change for scroll locks and the like; most leave the colors alone.
-      const syncTheme = (surface: GhosttyTerminalSurface) => {
-        const nextInputs = readTerminalThemeInputs(mount);
-        if (shallow(themeInputs, nextInputs)) return;
-        surface.setTheme(terminalThemeFromInputs(nextInputs));
-        themeInputs = nextInputs;
-      };
+      const trackedTheme = trackTerminalTheme(mount);
       const terminalOptions = withLiveVisibility(visibleRef, {
         host: webGhosttyHost,
-        theme: terminalThemeFromInputs(themeInputs),
+        theme: trackedTheme.theme,
         font: terminalFontOptions(setupFont.family, setupFont.size),
         onData: (data) => handleData(data),
         onBinary: (data) =>
@@ -853,7 +863,7 @@ function TerminalSessionViewport({
       }
       terminal.setVisible(visibleRef.current);
       // Re-read theme changes during WASM loading, before the observer was installed.
-      syncTheme(terminal);
+      trackedTheme.sync(terminal);
       setupTerminal = terminal;
       terminalRef.current = terminal;
       terminal.input.setAttribute("data-workspace-focus-default", "");
@@ -1327,7 +1337,7 @@ function TerminalSessionViewport({
       }
 
       const themeObserver = new MutationObserver(() => {
-        if (terminalRef.current) syncTheme(terminalRef.current);
+        if (terminalRef.current) trackedTheme.sync(terminalRef.current);
       });
       themeObserver.observe(document.documentElement, {
         attributes: true,
