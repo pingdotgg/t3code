@@ -1274,6 +1274,7 @@ export const make = Effect.gen(function* () {
       // The backend that asked for these sizes, and whose agent would answer a prompt, has gone.
       Stream.ensuring(
         Effect.sync(() => {
+          agentTurns.clear();
           for (const tab of tabs.values()) {
             setViewerSize(tab, null);
             answerPrompt(tab, false);
