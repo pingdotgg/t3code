@@ -711,6 +711,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
+    readonly resolveRuntime?: CodexAdapter.CodexAdapterOptions["resolveRuntime"];
     readonly runtimeAccess?: CodexAdapter.CodexAdapterOptions["runtimeAccess"];
     readonly sampleUsage?: CodexAdapter.CodexAdapterOptions["sampleUsage"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
@@ -747,6 +748,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
+    ...(options.resolveRuntime === undefined ? {} : { resolveRuntime: options.resolveRuntime }),
     ...(options.runtimeAccess === undefined ? {} : { runtimeAccess: options.runtimeAccess }),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
@@ -1491,7 +1493,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     Effect.gen(function* () {
       const { thread, controller } = yield* openCodexHarness({
         runtimePolicy: { runtimeMode: "full-access" },
-        runtimeAccess: () => ({ allowedApprovalsReviewers: ["auto_review"] }),
+        resolveRuntime: Effect.succeed({
+          config: DEFAULT_CODEX_SETTINGS,
+          environment: {},
+          revision: "managed-profile",
+        }),
+        runtimeAccess: (revision) =>
+          revision === "managed-profile"
+            ? { supportedRuntimeModes: ["full-access"], allowedApprovalsReviewers: ["auto_review"] }
+            : undefined,
       });
       yield* thread.resume({
         runtimePolicy: { runtimeMode: "full-access" },

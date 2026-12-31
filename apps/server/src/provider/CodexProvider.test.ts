@@ -21,7 +21,7 @@ import {
   checkCodexProviderStatus,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
-  codexSupportedRuntimeModes,
+  codexRuntimeAccess,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
@@ -450,7 +450,7 @@ it("reports native quota only for an OpenAI login on a native route", () => {
 
 it.effect("reports a policy that leaves no compatible Codex access mode", () =>
   Effect.gen(function* () {
-    const supportedRuntimeModes = codexSupportedRuntimeModes({
+    const runtimeAccess = codexRuntimeAccess({
       requirements: {
         allowedSandboxModes: ["read-only"],
         allowedApprovalsReviewers: ["auto_review"],
@@ -464,7 +464,7 @@ it.effect("reports a policy that leaves no compatible Codex access mode", () =>
           version: "0.180.0",
           models: [{ slug: "test", name: "Test", isCustom: false, capabilities: null }],
           skills: [],
-          runtimeAccess: { supportedRuntimeModes },
+          runtimeAccess,
         }),
       {},
     );
@@ -475,34 +475,40 @@ it.effect("reports a policy that leaves no compatible Codex access mode", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it("offers only the modes whose sandbox and reviewer Codex allows", () => {
+it("retains the last modes and reviewer only when the requirements read fails", () => {
   const decode = Schema.decodeUnknownSync(CodexSchema.V2ConfigRequirementsReadResponse);
-  assert.deepEqual(
-    codexSupportedRuntimeModes(
-      decode({
-        requirements: {
-          allowedSandboxModes: ["read-only", "danger-full-access"],
-          allowedApprovalsReviewers: ["auto_review"],
-        },
-      }),
-    ),
-    ["full-access"],
+  const managed = codexRuntimeAccess(
+    decode({
+      requirements: {
+        allowedSandboxModes: ["read-only", "danger-full-access"],
+        allowedApprovalsReviewers: ["auto_review"],
+      },
+    }),
   );
+  assert.deepEqual(codexRuntimeAccess(undefined, managed), {
+    supportedRuntimeModes: ["full-access"],
+    allowedApprovalsReviewers: ["auto_review"],
+  });
+  assert.strictEqual(codexRuntimeAccess({ requirements: null }, managed), undefined);
+  assert.strictEqual(codexRuntimeAccess({ requirements: {} }, managed), undefined);
+  assert.strictEqual(codexRuntimeAccess(undefined), undefined);
+});
+
+it("offers only the modes whose sandbox and reviewer Codex allows", () => {
   assert.deepEqual(
-    codexSupportedRuntimeModes(decode({ requirements: { allowedApprovalsReviewers: ["user"] } })),
+    codexRuntimeAccess({ requirements: { allowedApprovalsReviewers: ["user"] } })
+      ?.supportedRuntimeModes,
     ["approval-required", "auto-accept-edits", "full-access"],
   );
   assert.deepStrictEqual(
-    codexSupportedRuntimeModes({
+    codexRuntimeAccess({
       requirements: { allowedSandboxModes: ["read-only", "workspace-write"] },
-    }),
+    })?.supportedRuntimeModes,
     ["approval-required", "auto-accept-edits", "auto"],
   );
   assert.deepStrictEqual(
-    codexSupportedRuntimeModes({ requirements: { allowedSandboxModes: ["workspace-write"] } }),
+    codexRuntimeAccess({ requirements: { allowedSandboxModes: ["workspace-write"] } })
+      ?.supportedRuntimeModes,
     ["auto-accept-edits", "auto"],
   );
-  assert.strictEqual(codexSupportedRuntimeModes({ requirements: null }), undefined);
-  assert.strictEqual(codexSupportedRuntimeModes({ requirements: {} }), undefined);
-  assert.strictEqual(codexSupportedRuntimeModes(undefined), undefined);
 });

@@ -174,11 +174,11 @@ export interface CodexAppServerProviderSnapshot {
   readonly daybreakEnabled?: boolean | undefined;
   readonly cyberAccessProgramsUnavailable?: boolean | undefined;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
-  readonly runtimeAccess?: CodexRuntimeAccess;
+  readonly runtimeAccess?: CodexRuntimeAccess | undefined;
 }
 
 export interface CodexRuntimeAccess {
-  readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode> | undefined;
+  readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode>;
   readonly allowedApprovalsReviewers?: CodexSchema.V2ConfigRequirements["allowedApprovalsReviewers"];
 }
 
@@ -204,17 +204,21 @@ export function codexApprovalsReviewer(
   return "user";
 }
 
-export function codexSupportedRuntimeModes(
+export function codexRuntimeAccess(
   response: CodexSchema.V2ConfigRequirementsReadResponse | undefined,
-): ReadonlyArray<RuntimeMode> | undefined {
-  const sandboxes = response?.requirements?.allowedSandboxModes;
-  const reviewers = response?.requirements?.allowedApprovalsReviewers;
+  previous?: CodexRuntimeAccess,
+): CodexRuntimeAccess | undefined {
+  // A timeout or failed RPC says nothing about the policy. A successful null clears it.
+  if (response === undefined) return previous;
+  const sandboxes = response.requirements?.allowedSandboxModes;
+  const reviewers = response.requirements?.allowedApprovalsReviewers;
   if (!sandboxes && !reviewers) return undefined;
-  return RuntimeMode.literals.filter(
+  const supportedRuntimeModes = RuntimeMode.literals.filter(
     (mode) =>
       (!sandboxes || sandboxes.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode])) &&
       (!reviewers || reviewers.includes(codexApprovalsReviewer(mode, reviewers))),
   );
+  return { supportedRuntimeModes, allowedApprovalsReviewers: reviewers };
 }
 
 const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
@@ -838,6 +842,7 @@ const readCodexRateLimits = (
 
 export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(
   function* (input: {
+    readonly previousRuntimeAccess?: CodexRuntimeAccess | undefined;
     readonly probeTimeoutMs: number;
     readonly binaryPath: string;
     readonly homePath?: string;
@@ -952,10 +957,7 @@ export const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvide
         accountResponse.account?.type === "apiKey" &&
         (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
       skills: skillsResponse ?? [],
-      runtimeAccess: {
-        supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
-        allowedApprovalsReviewers: requirements?.requirements?.allowedApprovalsReviewers,
-      },
+      runtimeAccess: codexRuntimeAccess(requirements, input.previousRuntimeAccess),
     } satisfies CodexAppServerProviderSnapshot;
   },
 );

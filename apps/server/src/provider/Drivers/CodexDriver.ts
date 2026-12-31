@@ -245,7 +245,11 @@ export const CodexDriver: ProviderDriver<
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
-    let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
+    let login: {
+      changed: Deferred.Deferred<void>;
+      account: string;
+      runtimeAccess?: CodexAppServerProviderSnapshot["runtimeAccess"];
+    } = { changed: Deferred.makeUnsafe<void>(), account: "" };
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
       instanceId,
@@ -299,7 +303,6 @@ export const CodexDriver: ProviderDriver<
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
 
-    let runtimeAccess: CodexAppServerProviderSnapshot["runtimeAccess"];
     const skillNamesByCwd = new Map<string, ReadonlySet<string>>();
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
@@ -324,7 +327,7 @@ export const CodexDriver: ProviderDriver<
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
-            runtimeAccess: () => runtimeAccess,
+            runtimeAccess: () => login.runtimeAccess,
             models: Effect.suspend(() => snapshot.getSnapshot).pipe(
               Effect.map((value) => value.models),
             ),
@@ -342,13 +345,15 @@ export const CodexDriver: ProviderDriver<
           checkCodexProviderStatus(
             effectiveConfig,
             (input) =>
-              probeCodexAppServerProvider(input).pipe(
-                Effect.tap((probed: CodexAppServerProviderSnapshot) =>
-                  Effect.sync(() => {
-                    runtimeAccess = probed.runtimeAccess;
-                  }),
-                ),
-              ),
+              Effect.gen(function* () {
+                const checked = login;
+                const probed: CodexAppServerProviderSnapshot = yield* probeCodexAppServerProvider({
+                  ...input,
+                  previousRuntimeAccess: checked.runtimeAccess,
+                });
+                checked.runtimeAccess = probed.runtimeAccess;
+                return probed;
+              }),
             processEnv,
           ).pipe(Effect.provideService(Scope.Scope, providerScope)),
           currentCatalog,

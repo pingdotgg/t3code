@@ -162,7 +162,11 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     ),
   );
   const sharedHomeReady = yield* Deferred.make<void>();
-  let runtimeAccess: CodexAppServerProviderSnapshot["runtimeAccess"];
+  let access:
+    | { readonly revision: string; readonly value: CodexAppServerProviderSnapshot["runtimeAccess"] }
+    | undefined;
+  const runtimeAccess = (revision: string | undefined) =>
+    access?.revision === revision ? access?.value : undefined;
   const check = Effect.gen(function* () {
     const base = yield* pending;
     if (!enabled) return base;
@@ -228,7 +232,10 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           const draft = yield* checkCodexProviderStatus(
             effective.config,
             (probeInput) =>
-              probeCodexAppServerProvider(probeInput).pipe(
+              probeCodexAppServerProvider({
+                ...probeInput,
+                previousRuntimeAccess: runtimeAccess(effective.revision),
+              }).pipe(
                 Effect.tap((probed: CodexAppServerProviderSnapshot) =>
                   Effect.sync(() => {
                     probe = probed;
@@ -258,7 +265,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
                   draft.models,
                   probe?.reasoningEffort,
                 ).pipe(Effect.provideService(HttpClient.HttpClient, http));
-          runtimeAccess = probe?.runtimeAccess;
+          if (probe) access = { revision: effective.revision, value: probe.runtimeAccess };
           return { ...draft, models };
         }),
       ),
@@ -389,7 +396,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     create: ({ createCodexAdapter }) =>
       createCodexAdapter(input, {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-        runtimeAccess: () => runtimeAccess,
+        runtimeAccess,
         models,
         resolveRuntime: runtime.resolve,
         skillNamesByCwd,
