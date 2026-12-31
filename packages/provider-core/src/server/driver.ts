@@ -57,10 +57,10 @@ export interface ProviderInstance {
     cwd: string,
     skillRoots?: ReadonlyArray<string>,
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
+  /** Whether a models-only lookup needs `snapshotForCwd` in this directory. */
+  readonly needsWorkspaceModelScan?: (cwd: string) => Effect.Effect<boolean>;
   /** `snapshotForCwd` also lists the skills of the folders added to the project, `skillRoots`. */
   readonly readsSkillRoots?: boolean;
-  /** `snapshotForCwd` can return `workspaceModels`. Without it, model lookups skip the scan. */
-  readonly listsWorkspaceModels?: boolean;
   /**
    * Modes this instance offers that cannot run in `cwd`. Must stay cheap: clients ask whenever a
    * mode picker opens, so read configuration and never start the provider.
