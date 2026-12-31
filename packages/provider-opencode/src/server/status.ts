@@ -807,7 +807,6 @@ export const withOpenCode2Catalog = (
     : {
         ...snapshot,
         status: "ready",
-        auth: { ...snapshot.auth, status: "authenticated" },
         message: openCode2ReadyMessage(snapshot.version, catalog.length),
         models: openCode2ProviderModels(settings, catalog),
       };
@@ -962,7 +961,8 @@ const checkOpenCode2 = Effect.fn("checkOpenCode2")(function* (
     installed: true,
     version,
     status,
-    auth: { status: status === "ready" ? ("authenticated" as const) : ("unknown" as const) },
+    // OpenCode lists models without checking the key.
+    auth: { status: "unknown" as const },
     message,
   });
   if (result._tag === "Failure") {
@@ -1192,10 +1192,8 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
         installed: true,
         version,
         status: catalogReady ? "ready" : "warning",
-        auth: {
-          status: catalogReady ? "authenticated" : "unknown",
-          type: "opencode",
-        },
+        // "Connected" means a key is configured, not that the upstream provider accepts it.
+        auth: { status: "unknown", type: "opencode" },
         message:
           connectedCount > 0 && !catalogReady
             ? "OpenCode upstream providers are connected, but it did not list any models yet."

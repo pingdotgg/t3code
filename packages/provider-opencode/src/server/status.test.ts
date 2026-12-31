@@ -440,7 +440,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
       };
       const ready = yield* checkProvider(settings);
       NodeAssert.equal(ready.status, "ready");
-      NodeAssert.equal(ready.auth.status, "authenticated");
+      NodeAssert.equal(ready.auth.status, "unknown");
       NodeAssert.deepEqual(
         ready.models.map((model) => model.slug),
         ["openai/gpt-5.4"],
