@@ -10,7 +10,11 @@ import {
   endAttachmentAddition,
 } from "@t3tools/client-runtime/state/attachments";
 import { startComposerDraftOperation } from "./composerDraftOperations";
-import { changeQuestionAttachmentPreparation } from "./question-attachments";
+import { appAtomRegistry } from "./atom-registry";
+import {
+  changeQuestionAttachmentPreparation,
+  questionAttachmentPreparationAtom,
+} from "./question-attachments";
 import {
   appendComposerDraftAttachments,
   clearComposerDraft,
@@ -93,21 +97,26 @@ export function appendUnsentQuestionAttachments(
 }
 
 /**
- * Moves a question draft's attachments to the thread draft. When the thread draft has no room
- * for all of them it moves none and returns false: what it rejects would be deleted.
+ * Moves a question draft's attachments to the thread draft, or none and "full" without room for
+ * all: what it rejects would be deleted. With `afterRead`, a file that looks like a thread draft's
+ * is read first and `afterRead` runs if the question is still open. Call again without it there.
  */
 export function moveQuestionAttachmentsToThread(
   key: string,
   threadKey: string,
+  afterRead?: () => void,
 ): "moved" | "full" | "reading" {
   const { attachments } = getComposerDraftSnapshot(key);
   if (attachments.length === 0) return "moved";
-  // A file that looks like one in the thread draft is read first, as a preparation of the question.
-  if (hasUnreadLookalikeFiles(threadKey, attachments)) {
+  if (afterRead && hasUnreadLookalikeFiles(threadKey, attachments)) {
     changeQuestionAttachmentPreparation(key, 1);
-    void readLookalikeFiles(() => threadKey, attachments).finally(() =>
-      changeQuestionAttachmentPreparation(key, -1),
-    );
+    const finish = () => {
+      // A question that was answered or closed meanwhile has lost its preparation count.
+      const open = key in appAtomRegistry.get(questionAttachmentPreparationAtom);
+      changeQuestionAttachmentPreparation(key, -1);
+      if (open) afterRead();
+    };
+    void readLookalikeFiles(() => threadKey, attachments, key).then(finish, finish);
     return "reading";
   }
   if (appendUnsentQuestionAttachments(threadKey, attachments, { allOrNothing: true }) > 0)

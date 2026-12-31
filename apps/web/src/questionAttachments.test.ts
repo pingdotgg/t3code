@@ -431,6 +431,13 @@ it.each([
     store.addFiles(thread, [notes("held", "abc")]);
     const again = notes("again", text);
     store.addFiles(question, [again], { appendReference: false });
+    const released = Promise.withResolvers<void>();
+    release.mockImplementation((files: ReadonlyArray<unknown>) => {
+      if (files.includes(again)) released.resolve();
+    });
+    onTestFinished(() => {
+      release.mockReset();
+    });
 
     // The file left the question at once and joins the thread draft when its bytes are read.
     expect(setQuestionAttachmentsAside(question, thread, thread)).toEqual(["again"]);
@@ -438,12 +445,9 @@ it.each([
     expect(pendingDraftWork.has(scopedThreadKey(thread))).toBe(true);
     expect(release).not.toHaveBeenCalledWith([again]);
 
-    await vi.waitFor(() => expect(pendingDraftWork.has(scopedThreadKey(thread))).toBe(false));
+    await pendingDraftWork.wait(scopedThreadKey(thread), new AbortController().signal);
     expect(store.getComposerDraft(thread)?.files).toHaveLength(expected);
-    await vi.waitFor(() =>
-      expect(release.mock.calls.some(([released]) => released.includes(again))).toBe(
-        expected === 1,
-      ),
-    );
+    if (expected === 1) await released.promise;
+    else expect(release).not.toHaveBeenCalledWith([again]);
   },
 );

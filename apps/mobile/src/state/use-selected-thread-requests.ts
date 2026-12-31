@@ -332,10 +332,11 @@ export function useSelectedThreadRequests() {
     ? buildPendingUserInputAnswers(activePendingUserInput.questions, activePendingUserInputDrafts)
     : null;
 
-  const onSelectUserInputOption = (
+  const selectUserInputOption = (
     requestId: RuntimeRequestId,
     question: ThreadUserInputQuestion,
     value: string,
+    readLookalikes: boolean,
   ) => {
     if (!selectedThreadShell) {
       return;
@@ -360,14 +361,24 @@ export function useSelectedThreadRequests() {
         Dialog.alert(m(msg("Attachments are not ready")));
         return;
       }
+      // A file that looks like one in the thread draft is read first. The press is kept through
+      // the read and takes effect after it, unless the answer changed meanwhile.
+      const answer = () => appAtomRegistry.get(userInputDraftsByRequestKeyAtom)[requestKey];
+      const pressed = answer()?.[question.id];
       const moved = moveQuestionAttachmentsToThread(
         key,
         scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id),
+        readLookalikes
+          ? () => {
+              if (answer()?.[question.id] === pressed) {
+                selectUserInputOption(requestId, question, value, false);
+              }
+            }
+          : undefined,
       );
-      if (moved !== "moved") {
-        Dialog.alert(
-          moved === "full" ? m(msg("Too many attachments")) : m(msg("Attachments are not ready")),
-        );
+      if (moved === "reading") return;
+      if (moved === "full") {
+        Dialog.alert(m(msg("Too many attachments")));
         return;
       }
     }
@@ -381,6 +392,12 @@ export function useSelectedThreadRequests() {
       );
     }
   };
+
+  const onSelectUserInputOption = (
+    requestId: RuntimeRequestId,
+    question: ThreadUserInputQuestion,
+    value: string,
+  ) => selectUserInputOption(requestId, question, value, true);
 
   const onChangeUserInputCustomAnswer = (
     requestId: RuntimeRequestId,

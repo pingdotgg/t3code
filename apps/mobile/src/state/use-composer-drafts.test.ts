@@ -1095,42 +1095,51 @@ describe("mobile composer drafts", () => {
     expect(heldIds()).toEqual(["held", "other", "edited"]);
   });
 
-  it("reads a question's file that looks like one in the thread draft before it moves", async () => {
-    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
-    onTestFinished(() => outboxLoad.mockRestore());
-    const makeNotes = (id: string) => ({
-      id,
-      type: "file" as const,
-      name: "notes.txt",
-      mimeType: "text/plain",
-      sizeBytes: 3,
-      fileUri: `file:///documents/t3-composer-attachments/${id}-notes.txt`,
-    });
-    const read = Promise.withResolvers<void>();
-    composerDraftFileMocks.digest.mockImplementation(async (uri) => {
-      await read.promise;
-      return uri.includes("edited") ? "xyz" : "abc";
-    });
-    const threadKey = "environment-1:lookalike-thread";
-    const questionKey = "environment-1:lookalike-question";
-    appendComposerDraftAttachments(threadKey, [makeNotes("held")]);
-    appendComposerDraftAttachments(questionKey, [makeNotes("edited")]);
-    const preparing = () => appAtomRegistry.get(questionAttachmentPreparationAtom)[questionKey];
+  it.each([
+    ["keeps an edited copy", "edited", ["held", "edited"]],
+    ["drops an unchanged repeat", "again", ["held"]],
+  ] as const)(
+    "%s of a thread draft's file when one option press moves a question's files",
+    async (_name, id, expected) => {
+      const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+      onTestFinished(() => outboxLoad.mockRestore());
+      const makeNotes = (id: string) => ({
+        id,
+        type: "file" as const,
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 3,
+        fileUri: `file:///documents/t3-composer-attachments/${id}-notes.txt`,
+      });
+      const read = Promise.withResolvers<void>();
+      composerDraftFileMocks.digest.mockImplementation(async (uri) => {
+        await read.promise;
+        return uri.includes("edited") ? "xyz" : "abc";
+      });
+      const threadKey = `environment-1:lookalike-thread-${id}`;
+      const questionKey = `environment-1:lookalike-question-${id}`;
+      appendComposerDraftAttachments(threadKey, [makeNotes("held")]);
+      appendComposerDraftAttachments(questionKey, [makeNotes(id)]);
+      const preparing = () => appAtomRegistry.get(questionAttachmentPreparationAtom)[questionKey];
 
-    // The option is not taken while the files are read, as with any attachment still preparing.
-    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe("reading");
-    expect(preparing()).toBe(1);
-    expect(getComposerDraftSnapshot(questionKey).attachments).toHaveLength(1);
-    read.resolve();
-    await vi.waitFor(() => expect(preparing()).toBe(0));
+      // One press: the option is taken once the files are read, without a second press.
+      const selected = Promise.withResolvers<string>();
+      const press = (afterRead?: () => void) => {
+        const moved = moveQuestionAttachmentsToThread(questionKey, threadKey, afterRead);
+        if (moved !== "reading") selected.resolve(moved);
+        return moved;
+      };
+      expect(press(() => press())).toBe("reading");
+      expect(preparing()).toBe(1);
+      expect(getComposerDraftSnapshot(questionKey).attachments).toHaveLength(1);
+      read.resolve();
 
-    expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe("moved");
-    expect(getComposerDraftSnapshot(threadKey).attachments.map(({ id }) => id)).toEqual([
-      "held",
-      "edited",
-    ]);
-    expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
-  });
+      expect(await selected.promise).toBe("moved");
+      expect(preparing()).toBe(0);
+      expect(getComposerDraftSnapshot(threadKey).attachments.map(({ id }) => id)).toEqual(expected);
+      expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
+    },
+  );
 
   it("keeps shared attachment files until every draft releases them", async () => {
     const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);

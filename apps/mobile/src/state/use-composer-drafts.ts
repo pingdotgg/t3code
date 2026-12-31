@@ -1699,12 +1699,10 @@ function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment
   return a.dataUrl === b.dataUrl && a.fileUri === b.fileUri;
 }
 
-// A file that cannot be read cannot be sent either, so it keeps counting as a repeat.
-const unreadableAttachmentIds = new Set<string>();
-
 function unreadLookalikeFiles(
   held: ReadonlyArray<DraftComposerAttachment>,
   incoming: ReadonlyArray<DraftComposerAttachment>,
+  unreadable?: ReadonlySet<string>,
 ): ReadonlyArray<DraftComposerAttachment> {
   const unread = new Set<DraftComposerAttachment>();
   const known = [...held, ...incoming];
@@ -1713,7 +1711,7 @@ function unreadLookalikeFiles(
     for (const other of known) {
       if (other === file || other.type !== "file" || !isSameAttachment(other, file)) continue;
       for (const each of [file, other]) {
-        if (!each.contentDigest && !unreadableAttachmentIds.has(each.id)) unread.add(each);
+        if (!each.contentDigest && !unreadable?.has(each.id)) unread.add(each);
       }
     }
   }
@@ -1729,47 +1727,57 @@ export function hasUnreadLookalikeFiles(
 }
 
 /**
- * Reads the content of each file in `incoming` that matches another in name, type and size, and
- * of that other, so the draft drops an unchanged repeat and keeps an edited copy. Nothing is read
- * when no file matches. Append what it returns before the next await; null when the draft is gone.
+ * Reads each file in `incoming` that matches another in name, type and size, and that other, so
+ * an unchanged repeat is dropped and an edit kept; a file that cannot be read stays a repeat.
+ * Append the result before the next await; null when the draft is gone.
  */
 export async function readLookalikeFiles<T extends DraftComposerAttachment>(
   draftKey: () => string | null,
   incoming: ReadonlyArray<T>,
+  /** The draft still holding `incoming`, when one does. */
+  incomingDraftKey?: string,
 ): Promise<ReadonlyArray<T> | null> {
   let attachments = incoming;
+  const unreadable = new Set<string>();
   for (;;) {
     const key = draftKey();
     if (key === null) return null;
     // Read again after each await: another pick may have added a match meanwhile.
-    const unread = unreadLookalikeFiles(getComposerDraftSnapshot(key).attachments, attachments);
+    const unread = unreadLookalikeFiles(
+      getComposerDraftSnapshot(key).attachments,
+      attachments,
+      unreadable,
+    );
     if (unread.length === 0) return attachments;
     const { File } = await import("expo-file-system");
     const digests = new Map<string, string>();
-    for (const { id, fileUri } of unread) {
-      try {
-        if (fileUri === undefined) throw new Error("The attachment has no file.");
-        digests.set(id, await new File(fileUri).digest("SHA-256"));
-      } catch (error) {
-        console.warn("[composer-attachments] could not read a file to compare it", error);
-        unreadableAttachmentIds.add(id);
-      }
-    }
+    await Promise.all(
+      unread.map(async ({ id, fileUri }) => {
+        try {
+          if (fileUri === undefined) throw new Error("The attachment has no file.");
+          digests.set(id, await new File(fileUri).digest("SHA-256"));
+        } catch (error) {
+          console.warn("[composer-attachments] could not read a file to compare it", error);
+          unreadable.add(id);
+        }
+      }),
+    );
     const withDigest = <A extends DraftComposerAttachment>(attachment: A): A => {
       const contentDigest = digests.get(attachment.id);
       return contentDigest === undefined ? attachment : { ...attachment, contentDigest };
     };
     attachments = attachments.map(withDigest);
+    // Kept on the held files, so each is read once.
     updateComposerDrafts((current) => {
-      const read = Object.entries(current).filter(([, draft]) =>
-        draft.attachments.some(({ id }) => digests.has(id)),
-      );
-      if (read.length === 0) return current;
       const next = { ...current };
-      for (const [heldKey, draft] of read) {
-        next[heldKey] = { ...draft, attachments: draft.attachments.map(withDigest) };
+      let changed = false;
+      for (const heldKey of new Set([key, incomingDraftKey])) {
+        const draft = heldKey === undefined ? undefined : current[heldKey];
+        if (!draft?.attachments.some(({ id }) => digests.has(id))) continue;
+        next[heldKey!] = { ...draft, attachments: draft.attachments.map(withDigest) };
+        changed = true;
       }
-      return next;
+      return changed ? next : current;
     });
   }
 }
