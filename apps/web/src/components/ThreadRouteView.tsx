@@ -218,9 +218,6 @@ export function ThreadRouteView({
   );
   // Only a continuously open route can keep its cached detail through a partial shell.
   const key = serverThreadRef === null ? null : scopedThreadKey(serverThreadRef);
-  // An offline or silent server may never answer. The chat still opens if a late answer allows it.
-  const parentWaitExpired =
-    useDelayedStatus(key ?? "", awaitingParent ? true : null, PARENT_WAIT_MS) !== null;
   const [openKey, setOpenKey] = useState<string | null>(null);
   const previouslyOpen = key !== null && openKey === key;
   const blockedByTagFilter = hiddenByTagFilter && !(previouslyOpen && awaitingParent);
@@ -240,6 +237,14 @@ export function ThreadRouteView({
         ? !hiddenTags?.some((tag) => unlistedThread?.tags?.includes(tag))
         : !hiddenKeys.has(unlistedParentKey))
     );
+  const awaitingFamily =
+    awaitingParent ||
+    (offShellBlocked &&
+      unlistedThread !== null &&
+      (!bootstrapComplete || !familyMerged || checkingVisibility));
+  // An offline or silent server may never answer. The chat still opens if a late answer allows it.
+  const parentWaitExpired =
+    useDelayedStatus(key ?? "", awaitingFamily ? true : null, PARENT_WAIT_MS) !== null;
   const renderState = resolveThreadRouteRenderState({
     previouslyOpen,
     removedAt,
@@ -345,9 +350,8 @@ export function ThreadRouteView({
     view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (offShellBlocked) {
     // A fresh shell can omit a visible settled root until its family arrives.
-    if (bootstrapComplete && familyMerged && unlistedThread !== null && !checkingVisibility) {
-      redirect = <Navigate to="/" replace />;
-    }
+    if (unlistedThread !== null && !awaitingFamily) redirect = <Navigate to="/" replace />;
+    else if (parentWaitExpired) view = <ThreadLoadFailedState error={new ThreadSyncError()} />;
   } else if (poppedOut) {
     view = (
       <>
