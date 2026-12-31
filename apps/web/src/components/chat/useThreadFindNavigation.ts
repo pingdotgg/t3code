@@ -41,9 +41,11 @@ function revealThreadFindMatch(
     readonly state: RevealState;
     readonly listRef: RefObject<LegendListRef | null>;
     readonly readInputs: () => RevealInputs;
+    /** The reveal moved the list; a match already in view scrolls nothing. */
+    readonly onJump: () => void;
   },
 ): void {
-  const { state, listRef, readInputs } = context;
+  const { state, listRef, readInputs, onJump } = context;
   const {
     matchKey,
     rowIndex,
@@ -118,6 +120,7 @@ function revealThreadFindMatch(
 
         state.positionedEntries = entries;
         state.settledMatch = matchKey;
+        onJump();
         revealAgain();
       });
   };
@@ -174,6 +177,7 @@ function revealThreadFindMatch(
   if (historyLoading) state.pagingPosition = { key: matchKey, entries, top: rect.top - delta };
   if (Math.abs(delta) >= 1 && typeof scroll === "number") {
     list?.scrollToOffset({ offset: scroll + delta, animated: false });
+    onJump();
     requestAnimationFrame(() => {
       if (!stillCurrent()) return;
       if (
@@ -199,6 +203,7 @@ export function useThreadFindNavigation({
   listReady,
   historyControls,
   deferredTurnKey = null,
+  onJump,
 }: {
   container: HTMLElement | null;
   query: string;
@@ -219,6 +224,7 @@ export function useThreadFindNavigation({
       }
     | undefined;
   deferredTurnKey?: string | null;
+  onJump: () => void;
 }) {
   const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
   const historyLoading = historyControls?.loading ?? false;
@@ -295,7 +301,7 @@ export function useThreadFindNavigation({
     historyControls.onLoadEarlier(match.entryId, match.runId);
   }, [deferredTurnKey, entries, historyControls, listReady, match, matchKey, rowIndex]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
-    revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
+    revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs, onJump }),
   );
 
   useThreadFindHighlights({

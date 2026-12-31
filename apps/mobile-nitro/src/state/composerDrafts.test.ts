@@ -17,6 +17,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 const {
   writeDocumentFile,
+  showAlert,
   removeCacheFiles,
   keepCacheFiles,
   environmentClears,
@@ -46,6 +47,7 @@ const {
   },
   removeCacheFiles: vi.fn(async (_path: string) => {}),
   keepCacheFiles: vi.fn(async (_paths: ReadonlyArray<string>) => {}),
+  showAlert: vi.fn(async () => -1),
   writeDocumentFile: vi.fn(async (_name: string, _contents: string) => {}),
   environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
   savedEditInput: { current: undefined as unknown },
@@ -85,6 +87,7 @@ vi.mock("../platform/native.ts", () => ({
     keepCacheFiles,
   }),
 }));
+vi.mock("../ui/uikit.ts", () => ({ showAlert }));
 vi.mock("../platform/startupTrace.ts", () => ({ whenLaunchSettled: async () => {} }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
@@ -203,6 +206,19 @@ it("writes an edit at once when the app leaves the foreground", async () => {
   setComposerDraftText("env:backgrounded", "Pasted just now");
   await flushComposerDrafts();
   expect(writeDocumentFile.mock.lastCall?.[1]).toContain("Pasted just now");
+});
+
+// regression: #69749 text typed while storage was full was lost without a word
+it("warns once while drafts cannot be saved, and saves them when the app leaves", async () => {
+  writeDocumentFile.mockRejectedValueOnce(new Error("disk full"));
+  writeDocumentFile.mockRejectedValueOnce(new Error("disk full"));
+  setComposerDraftText("env:full", "Typed while full");
+  await flushComposerDrafts();
+  await flushComposerDrafts();
+  await vi.waitFor(() => expect(showAlert).toHaveBeenCalledOnce());
+  await flushComposerDrafts();
+  expect(writeDocumentFile.mock.lastCall?.[1]).toContain("Typed while full");
+  expect(showAlert).toHaveBeenCalledOnce();
 });
 
 it("merges a draft it can read again into the new chat typed since, files included", async () => {
@@ -429,6 +445,24 @@ const beginModelEdit = (threadId: string) => {
   });
   return target;
 };
+
+it("keeps a changed edit when another queued message asks to be edited", () => {
+  const target = beginModelEdit("edit-switch");
+  const draftKey = composerDraftKey(target);
+  setComposerDraftText(draftKey, "changed");
+
+  beginQueuedRunEdit(target, {
+    runId: RunId.make("another-run"),
+    messageId: MessageId.make("another-message"),
+    originalText: "second",
+    existingAttachments: [],
+    modelSelection: threadModel,
+    followsThreadSelection: true,
+  });
+
+  expect(composerDraftKey(target)).toBe(draftKey);
+  expect(readComposerDraft(draftKey).text).toBe("changed");
+});
 
 it("saves a model picked in a queued edit on the message, not the thread", async () => {
   const target = beginModelEdit("model-save");
