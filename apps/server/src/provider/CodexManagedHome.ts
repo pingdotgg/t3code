@@ -3,6 +3,7 @@ import type {
   ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import type { CodexSettings } from "@t3tools/contracts/settings";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import { resolveCodexHomeLayout } from "./Drivers/CodexHomeLayout.ts";
@@ -35,11 +36,15 @@ export const withCliCodexShadowHome = Effect.fn("withCliCodexShadowHome")(functi
   config: CodexSettings,
   environment: ProviderInstanceEnvironment | undefined,
 ) {
-  const choosesHome =
-    config.homePath.trim().length > 0 ||
+  const sets = (variable: string) =>
     environment?.some(
       ({ name, value }) =>
-        name.toUpperCase() === "CODEX_HOME" && (typeof value !== "string" || value.trim() !== ""),
-    );
+        name.toUpperCase() === variable && (typeof value !== "string" || value.trim() !== ""),
+    ) === true;
+  // Codex falls back to $HOME/.codex, except on Windows, where it ignores HOME and USERPROFILE.
+  const followsHome =
+    !(yield* HostProcess.isWindows) && !(yield* HostProcess.Environment).CODEX_HOME?.trim();
+  const choosesHome =
+    config.homePath.trim().length > 0 || sets("CODEX_HOME") || (followsHome && sets("HOME"));
   return choosesHome ? config : yield* withInstanceShadowHome(stateDir, instanceId, config);
 });

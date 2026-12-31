@@ -412,8 +412,13 @@ const ensureShadowAuthIsPrivate = Effect.fn("CodexHomeLayout.ensureShadowAuthIsP
   },
 );
 
+/**
+ * `keepLocalEntries` is for a home T3 Code chose: Codex may create a file there before the shared
+ * home has one, and the user should not have to find and delete it for the provider to work.
+ */
 export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome")(function* (
   layout: CodexHomeLayout,
+  options?: { readonly keepLocalEntries: boolean },
 ) {
   if (layout.mode !== "authOverlay") return;
   const effectiveHomePath = layout.effectiveHomePath;
@@ -498,12 +503,23 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
       if (isPrivateEntryName(entryName)) {
         return Effect.void;
       }
-      const linked = ensureSymlink({
+      const link = ensureSymlink({
         fileSystem,
         sharedHomePath: layout.sharedHomePath,
         effectiveHomePath,
         entryName,
       });
+      const linked = options?.keepLocalEntries
+        ? link.pipe(
+            Effect.catchTags({
+              CodexShadowHomeEntryConflictError: (error) =>
+                Effect.logDebug("Codex shadow home entry is not shared.", {
+                  entryName,
+                  detail: error.message,
+                }),
+            }),
+          )
+        : link;
       // Without Developer Mode, Windows refuses to symlink a file, and Codex then creates its own
       // copy in the shadow home. Either way the entry stays local instead of disabling the provider.
       return isWindows && !KNOWN_SHARED_DIRECTORY_NAMES.has(entryName)
@@ -534,10 +550,13 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
 // Safe to duplicate where the homes are on different volumes. Others, like .credentials.json, are not.
 const COPYABLE_CONFIG_FILES = new Set(["config.toml", "AGENTS.md", "AGENTS.override.md"]);
 
+// Holds an empty file per mirrored entry, so a mirror can go when its shared file does.
+const MIRRORED_ENTRIES_DIRECTORY = ".t3code-mirrored";
+
 /**
  * Brings a shared file into a shadow home T3 Code owns where Windows refuses to symlink it. A hard
  * link needs no privilege, but an editor that replaces the file breaks it, so a newer shared file
- * replaces the local one.
+ * replaces the local one, and a removed one takes its mirror with it.
  */
 export const shareCodexFileWithoutSymlink = Effect.fn("shareCodexFileWithoutSymlink")(function* (
   layout: CodexHomeLayout,
@@ -549,11 +568,18 @@ export const shareCodexFileWithoutSymlink = Effect.fn("shareCodexFileWithoutSyml
   const shared = path.join(layout.sharedHomePath, entryName);
   const local = path.join(layout.effectiveHomePath, entryName);
   const staged = `${local}.t3code-staged`;
+  const marker = path.join(layout.effectiveHomePath, MIRRORED_ENTRIES_DIRECTORY, entryName);
   const modifiedAt = (info: FileSystem.File.Info) =>
     Option.match(info.mtime, { onNone: () => 0, onSome: (mtime) => mtime.getTime() });
 
   yield* Effect.gen(function* () {
     if (Option.isSome(yield* Effect.option(fileSystem.readLink(local)))) return;
+    if (!(yield* fileSystem.exists(shared))) {
+      if (!(yield* fileSystem.exists(marker))) return;
+      yield* fileSystem.remove(local, { force: true });
+      yield* fileSystem.remove(marker, { force: true });
+      return;
+    }
     const sharedInfo = yield* fileSystem.stat(shared);
     if (sharedInfo.type !== "File") return;
     const localInfo = yield* Effect.option(fileSystem.stat(local));
@@ -568,6 +594,8 @@ export const shareCodexFileWithoutSymlink = Effect.fn("shareCodexFileWithoutSyml
             : Effect.fail(error),
         ),
       );
+    yield* fileSystem.makeDirectory(path.dirname(marker), { recursive: true });
+    yield* fileSystem.writeFileString(marker, "");
     yield* fileSystem.rename(staged, local);
   }).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
@@ -580,13 +608,15 @@ export const shareCodexFileWithoutSymlink = Effect.fn("shareCodexFileWithoutSyml
 /** `shareCodexFileWithoutSymlink` for every shared file. Does nothing where symlinks work. */
 export const shareCodexFilesWithoutSymlinks = Effect.fn("shareCodexFilesWithoutSymlinks")(
   function* (layout: CodexHomeLayout) {
-    if (!(yield* HostProcess.isWindows)) return;
+    if (layout.effectiveHomePath === undefined || !(yield* HostProcess.isWindows)) return;
     const fileSystem = yield* FileSystem.FileSystem;
-    const entryNames = yield* fileSystem
-      .readDirectory(layout.sharedHomePath)
-      .pipe(Effect.orElseSucceed(() => []));
+    const path = yield* Path.Path;
+    const entryNames = yield* Effect.forEach(
+      [layout.sharedHomePath, path.join(layout.effectiveHomePath, MIRRORED_ENTRIES_DIRECTORY)],
+      (directory) => fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed(() => [])),
+    );
     yield* Effect.forEach(
-      entryNames.filter(isSharedEntryName),
+      new Set(entryNames.flat().filter(isSharedEntryName)),
       (entryName) => shareCodexFileWithoutSymlink(layout, entryName),
       { concurrency: 8, discard: true },
     );

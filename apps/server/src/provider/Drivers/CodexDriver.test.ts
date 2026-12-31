@@ -566,6 +566,69 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn)),
   );
 
+  it.effect.skipIf(windowsHost)("leaves an added Codex isolated by its own HOME alone", () =>
+    Effect.gen(function* () {
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex_own_home"),
+        displayName: "Codex",
+        enabled: false,
+        environment: [{ name: "HOME", value: "/accounts/second", sensitive: false }],
+        config: { ...CodexDriver.defaultConfig(), setupMode: "existing" },
+      }).pipe(Effect.provideService(HostProcess.Environment, {}));
+      expect(instance.auth?.credentialBinding?.key).not.toContain("codex_own_home");
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
+  );
+
+  it.effect("opens sessions after Codex created a file in the account folder first", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sharedHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-shared-" });
+      const launchedHomes: Array<string> = [];
+      const startSession = Effect.gen(function* () {
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex_local_entry"),
+          displayName: "Codex",
+          enabled: false,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), setupMode: "existing" },
+        });
+        yield* instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make("local-entry-thread"),
+            providerSessionId: ProviderSessionId.make("local-entry-session"),
+            modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: sharedHome,
+            }),
+          })
+          .pipe(Effect.scoped, Effect.exit);
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, { CODEX_HOME: sharedHome }),
+        Effect.provideService(
+          CodexAdapterSupport.CodexAppServerClientFactory,
+          CodexAdapterSupport.CodexAppServerClientFactory.of({
+            open: ({ settings }) =>
+              Effect.sync(() => launchedHomes.push(settings.homePath)).pipe(
+                Effect.andThen(Effect.die("The fixture stops after recording the launch")),
+              ),
+          }),
+        ),
+      );
+
+      yield* startSession;
+      expect(launchedHomes).toHaveLength(1);
+      const local = path.join(launchedHomes[0]!, ".sandbox_migration");
+      yield* fs.writeFileString(local, "local");
+      yield* fs.writeFileString(path.join(sharedHome, ".sandbox_migration"), "shared");
+      yield* startSession;
+      expect(launchedHomes).toHaveLength(2);
+      expect(yield* fs.readFileString(local)).toBe("local");
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
+  );
+
   it.effect("gives an added Codex the shared settings when Windows refuses symlinks", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -641,6 +704,12 @@ it.layer(layerTest)("CodexDriver", (it) => {
       yield* fs.rename(replacement, sharedConfig);
       expect(yield* startSession).toBe(home);
       expect(yield* fs.readFileString(path.join(home, "config.toml"))).toContain("second");
+
+      yield* fs.remove(sharedConfig);
+      yield* fs.writeFileString(path.join(home, "installation_id"), "local");
+      expect(yield* startSession).toBe(home);
+      expect(yield* fs.exists(path.join(home, "config.toml"))).toBe(false);
+      expect(yield* fs.readFileString(path.join(home, "installation_id"))).toBe("local");
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
   );
 

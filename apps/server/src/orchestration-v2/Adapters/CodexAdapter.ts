@@ -184,6 +184,7 @@ import {
 } from "../../provider/CodexMcpElicitation.ts";
 import {
   codexHomeLaunchArgs,
+  type CodexShadowHomeError,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
   withCodexSqliteHome,
@@ -2552,7 +2553,10 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     | "compatibility"
     | "models"
     | "skillNamesByCwd"
-  > = {},
+  > & {
+    /** For a home the driver sets up itself. */
+    readonly setUpHome?: Effect.Effect<void, CodexShadowHomeError>;
+  } = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -2564,7 +2568,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
   const serverConfig = yield* ServerConfig;
   const homeLayout = yield* resolveCodexHomeLayout(config);
 
-  yield* materializeCodexShadowHome(homeLayout).pipe(
+  yield* (hooks.setUpHome ?? materializeCodexShadowHome(homeLayout)).pipe(
     Effect.mapError(
       (cause) =>
         new ProviderAdapterDriverCreateError({

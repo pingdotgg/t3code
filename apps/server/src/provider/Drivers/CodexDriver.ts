@@ -278,27 +278,41 @@ export const CodexDriver: ProviderDriver<
       (yield* fileSystem
         .exists(pathService.join(homeLayout.effectiveHomePath, "sessions"))
         .pipe(Effect.orElseSucceed(() => false)));
-    const setUpHome = materializeCodexShadowHome(homeLayout).pipe(
+    const setUpHome = materializeCodexShadowHome(homeLayout, {
+      keepLocalEntries: ownsAccountFolder,
+    }).pipe(
       Effect.andThen(ownsAccountFolder ? shareCodexFilesWithoutSymlinks(homeLayout) : Effect.void),
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail: cause.message,
-            cause,
-          }),
-      ),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, pathService),
+      // Closing the instance waits for its file operations.
+      Effect.uninterruptible,
     );
-    // Server startup waits for this driver, so a folder from an earlier run is refreshed behind it.
-    // Uninterruptible, so closing the instance waits for its file operations.
-    const homeRefresh = alreadySetUp
-      ? yield* setUpHome.pipe(
-          Effect.ignoreCause({ log: true }),
-          Effect.uninterruptible,
-          Effect.forkScoped,
-        )
-      : yield* setUpHome.pipe(Effect.as(undefined));
+    // Server startup waits for this driver, so a folder from an earlier run is refreshed behind it,
+    // or by the first session where the instance is off.
+    let setUpHomeForSessions: typeof setUpHome = Effect.void;
+    if (!alreadySetUp) {
+      yield* setUpHome.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderDriverError({
+              driver: DRIVER_KIND,
+              instanceId,
+              detail: cause.message,
+              cause,
+            }),
+        ),
+      );
+    } else if (enabled) {
+      const refresh = yield* setUpHome.pipe(
+        Effect.tapCause((cause) =>
+          Effect.logWarning("Codex account folder refresh failed.", { instanceId, cause }),
+        ),
+        Effect.forkScoped,
+      );
+      setUpHomeForSessions = Fiber.join(refresh).pipe(Effect.catch(() => setUpHome));
+    } else {
+      setUpHomeForSessions = setUpHome;
+    }
     const effectiveConfig = {
       ...config,
       enabled,
@@ -337,28 +351,25 @@ export const CodexDriver: ProviderDriver<
       hasNeedsOwnTurn: true,
       loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
       create: ({ createCodexAdapter }) =>
-        (homeRefresh === undefined ? Effect.void : Fiber.await(homeRefresh)).pipe(
-          Effect.andThen(
-            createCodexAdapter(
-              {
-                instanceId,
-                displayName,
-                accentColor,
-                environment,
-                enabled,
-                config: homeConfig,
-              },
-              {
-                onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-                usageLogin: () => login,
-                models: Effect.suspend(() => snapshot.getSnapshot).pipe(
-                  Effect.map((value) => value.models),
-                ),
-                compatibility: installation.compatibility,
-                skillNamesByCwd,
-              },
+        createCodexAdapter(
+          {
+            instanceId,
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config: homeConfig,
+          },
+          {
+            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            usageLogin: () => login,
+            models: Effect.suspend(() => snapshot.getSnapshot).pipe(
+              Effect.map((value) => value.models),
             ),
-          ),
+            compatibility: installation.compatibility,
+            skillNamesByCwd,
+            ...(ownsAccountFolder ? { setUpHome: setUpHomeForSessions } : {}),
+          },
         ),
     });
 
