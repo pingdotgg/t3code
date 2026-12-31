@@ -154,8 +154,9 @@ Steps:
    beat needs by sending their prompts from the device before you record.
 4. **Record** each beat with the `agent-device` command `device_open` returns:
    `record start --scope device <dir>/clipN.mp4`, the taps with `sleep`s between them, then
-   `record stop`. It also writes `clipN.gesture-telemetry.json` with each tap's time; cut
-   from those, not from guesses. Dry-run a flow once to learn coordinates (`snapshot -i
+   `record stop <dir>/clipN.mp4`, run from `<dir>`: without the path the video goes to the
+   current folder, and a `*.gesture-telemetry.json` with each tap's time always does, often
+   under a random name, so rename it to match its clip. Cut from those, not from guesses. Dry-run a flow once to learn coordinates (`snapshot -i
    --json` gives rects in points; iOS taps are in points, Android in pixels) before the take.
 5. **Cut** with `scripts/cut.mjs <spec.json>`: segments (source, from, to, speed),
    optional cover boxes, and `fade` for crossfaded joins. It prints where each segment

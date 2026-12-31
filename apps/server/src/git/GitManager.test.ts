@@ -966,7 +966,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       // Turn end: local status, then the PR lookup for a branch that has no PR yet.
       yield* manager.invalidateLocalStatus(repoDir);
-      yield* manager.localStatus({ cwd: repoDir });
+      const local = yield* manager.localStatus({ cwd: repoDir });
+      expect(local.hasOnlyOriginRemote).toBe(true);
       yield* manager.invalidateRemoteStatus(repoDir);
       const remote = yield* manager.remoteStatus(
         { cwd: repoDir },
@@ -998,9 +999,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           .length,
       ).toBe(0);
 
-      // A fresh identity check reads git itself, not what local status just read.
+      yield* runGit(repoDir, ["remote", "add", "upstream", remoteDir]);
       yield* manager.invalidateLocalStatus(repoDir);
-      yield* manager.localStatus({ cwd: repoDir });
+      expect((yield* manager.localStatus({ cwd: repoDir })).hasOnlyOriginRemote).not.toBe(true);
+
+      // A fresh identity check reads git itself, not what local status just read.
       gitCommands.length = 0;
       yield* manager.branchPullRequest(
         { cwd: repoDir, branch: "feature/turn-end" },
