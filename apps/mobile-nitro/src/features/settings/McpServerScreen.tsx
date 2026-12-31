@@ -34,7 +34,14 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { dismissKeyboard } from "../../ui/uikit.ts";
-import { ActionRow, ChoiceRow, FieldRow, SettingsPage, ToggleRow } from "./controls.tsx";
+import {
+  ActionRow,
+  ChoiceMenuRow,
+  ChoiceRow,
+  FieldRow,
+  SettingsPage,
+  ToggleRow,
+} from "./controls.tsx";
 import {
   closeMcpServerEditor,
   dropBlankVariable,
@@ -160,18 +167,16 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
       />
       <SettingsPage lazy scrollTo={scrollTo}>
         {mode.kind === "add" ? (
-          <GroupedSection key="kind" title={m(msg("How T3 Code reaches it"))} separated>
-            <ChoiceRow
-              title={m(msg("Command"))}
-              selected={!http}
+          <GroupedSection key="kind">
+            <ChoiceMenuRow
+              label={m(msg("How T3 Code reaches it"))}
+              options={[
+                { id: "stdio", title: msg("Command") },
+                { id: "http", title: msg("URL") },
+              ]}
+              selected={http ? "http" : "stdio"}
               disabled={fixed}
-              onPress={() => update({ kind: "stdio" })}
-            />
-            <ChoiceRow
-              title={m(msg("URL"))}
-              selected={http}
-              disabled={fixed}
-              onPress={() => update({ kind: "http" })}
+              onSelect={(kind) => update({ kind })}
             />
           </GroupedSection>
         ) : null}
@@ -250,6 +255,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
             {listed.map(({ environment: { environmentId, label }, picked, saved, blocked }) => (
               <ChoiceRow
                 key={environmentId}
+                multiple
                 title={label}
                 {...(saved
                   ? {
@@ -321,7 +327,6 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
         {http ? (
           <GroupedSection
             key="client"
-            title={m(msg("Client registration"))}
             separated
             problem={problemIn("client")}
             footer={
@@ -345,17 +350,15 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                   )
             }
           >
-            <ChoiceRow
-              title={m(msg("Automatic"))}
-              selected={!draft.oauth.manual}
+            <ChoiceMenuRow
+              label={m(msg("Client registration"))}
+              options={[
+                { id: "automatic", title: msg("Automatic") },
+                { id: "manual", title: msg("Manual") },
+              ]}
+              selected={draft.oauth.manual ? "manual" : "automatic"}
               disabled={fixed}
-              onPress={() => updateOauth({ manual: false })}
-            />
-            <ChoiceRow
-              title={m(msg("Manual"))}
-              selected={draft.oauth.manual}
-              disabled={fixed}
-              onPress={() => updateOauth({ manual: true })}
+              onSelect={(id) => updateOauth({ manual: id === "manual" })}
             />
             {draft.oauth.manual
               ? [

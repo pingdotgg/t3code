@@ -640,10 +640,19 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
                     : current,
                 );
             }}
-            onSaved={() => {
-              saved.current = true;
+            onSaved={(task) => {
+              if (navigation.isFocused()) {
+                saved.current = true;
+                markScheduledTaskEditorSaved();
+                navigation.goBack();
+                return;
+              }
+              if (readEditor() === null) return;
+              // A covered editor now edits the task it created, so saving again does not create another.
+              setEditor((current) =>
+                current ? { ...current, draft: { ...current.draft, task } } : current,
+              );
               markScheduledTaskEditorSaved();
-              if (navigation.isFocused()) navigation.goBack();
             }}
             onChangeEnvironment={(target) => {
               setEditor((current) =>
@@ -699,7 +708,7 @@ function TaskForm({
   readonly promptField: ReactNode;
   readonly setDraft: (update: (current: Draft) => Draft) => void;
   readonly setEnvironmentDraft: (update: (current: Draft) => Draft) => void;
-  readonly onSaved: () => void;
+  readonly onSaved: (task: ScheduledTask) => void;
   readonly onChangeEnvironment: (target: SettingsTarget) => void;
 }) {
   const gt = useGT();
@@ -902,12 +911,12 @@ function TaskForm({
     setSaving(true);
     const result = await upsert({ environmentId, input });
     setSaving(false);
+    submissionPending.current = false;
     if (result._tag === "Failure") {
-      submissionPending.current = false;
       failure(gt`Could not save task`, result);
       return;
     }
-    onSaved();
+    onSaved(result.value.task);
   };
 
   return (

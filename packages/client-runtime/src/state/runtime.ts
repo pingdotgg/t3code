@@ -20,6 +20,7 @@ import {
 import type { ClientGuardedRpcTag } from "@t3tools/contracts/clientRpcPermissions";
 import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
+import * as Channel from "effect/Channel";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Exit from "effect/Exit";
@@ -146,6 +147,11 @@ interface EnvironmentSubscriptionAtomOptions<Input, A, E, R> {
   readonly idleTtlMs?: number;
   /** Keeps a completed value this long after its last reader leaves, so reopening skips a resubscribe. */
   readonly completedTtlMs?: number;
+  /** Each change of the returned signal ends the subscription and starts it again. */
+  readonly restartTrigger?: (target: {
+    readonly environmentId: EnvironmentIdType;
+    readonly input: Input;
+  }) => Atom.Atom<unknown>;
 }
 
 export type SettledAsyncResult<A, E> = AsyncResult.Success<A, E> | AsyncResult.Failure<A, E>;
@@ -993,6 +999,15 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   };
 }
 
+// Atom closes its stream scope with the raw `Cause.Done`, which marks the RPC span of a completed
+// subscription as failed. `Stream.scoped` does not help: `Stream.unwrap` still gets the outer scope.
+const closeScopeOnDone = <A, E, R>(stream: Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
+  Stream.fromChannel(
+    Channel.fromTransformBracket((upstream, _scope, forkedScope) =>
+      Channel.toTransform(stream.channel)(upstream, forkedScope),
+    ),
+  );
+
 export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   options: EnvironmentSubscriptionAtomOptions<
@@ -1009,15 +1024,20 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
       : `${options.label}:${key}`;
   const live = Atom.family((key: string) => {
     const target = parseEnvironmentRpcKey<Input>(key);
+    const restartTrigger = options.restartTrigger?.(target);
     return runtime
-      .atom(
-        Stream.suspend(() =>
+      .atom((get) => {
+        if (restartTrigger !== undefined) get(restartTrigger);
+        const stream = Stream.suspend(() =>
           followStreamInEnvironment(
             target.environmentId,
             options.subscribe(target.input, target.environmentId),
           ),
-        ).pipe(options.completeWhen ? Stream.takeUntil(options.completeWhen) : (stream) => stream),
-      )
+        );
+        return options.completeWhen
+          ? closeScopeOnDone(stream.pipe(Stream.takeUntil(options.completeWhen)))
+          : stream;
+      })
       .pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(label(key)));
   });
   const { completeWhen, completedTtlMs } = options;
@@ -1157,6 +1177,10 @@ export function createEnvironmentRpcSubscriptionAtomFamily<
     readonly idleTtlMs?: number;
     readonly completeWhen?: (value: B) => boolean;
     readonly completedTtlMs?: number;
+    readonly restartTrigger?: (target: {
+      readonly environmentId: EnvironmentIdType;
+      readonly input: EnvironmentRpcInput<TTag>;
+    }) => Atom.Atom<unknown>;
     readonly transform?: (
       stream: Stream.Stream<
         EnvironmentRpcStreamValue<TTag>,
@@ -1175,6 +1199,7 @@ export function createEnvironmentRpcSubscriptionAtomFamily<
     ...(options.completeWhen === undefined ? {} : { completeWhen: options.completeWhen }),
     ...(options.completedTtlMs === undefined ? {} : { completedTtlMs: options.completedTtlMs }),
     ...(options.idleTtlMs === undefined ? {} : { idleTtlMs: options.idleTtlMs }),
+    ...(options.restartTrigger === undefined ? {} : { restartTrigger: options.restartTrigger }),
     subscribe: (input: EnvironmentRpcInput<TTag>) => {
       const stream = subscribe(options.tag, input);
       return options.transform === undefined
