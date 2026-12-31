@@ -33,6 +33,8 @@ const AGENT_INPUT_COMMAND =
 /** The same commands as above, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
 const AGENT_INPUT_WINDOW_MS = 5_000;
+// A few of the guest preload's 100 ms checks, which notice the activation an agent's script gives.
+const AGENT_ACTIVATION_MS = 300;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
 const LOCAL_PRESS = new Set<string>(["mouseDown", "keyDown", "touchStart"]);
@@ -170,6 +172,8 @@ interface AttachedTab {
   agentInputAt: number;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
+  /** When an agent's command was last sent or answered. */
+  agentRanAt: number;
   /** The agent drove the page and no person has since, so what it still does is the agent's. */
   agentOwnsPage: boolean;
   /**
@@ -257,6 +261,8 @@ export class DesktopBrowserHost extends Context.Service<
     readonly personTookPage: (source: Electron.WebContents) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
+    /** Whether an activation the guest just noticed may come from an agent's script. */
+    readonly agentJustRan: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -757,10 +763,12 @@ export const make = Effect.gen(function* () {
           }
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
           // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
+          let agentRan = false;
           if (AGENT_INPUT_METHOD.test(method)) {
             if (fromAgent(owner)) {
               tab.agentUsed = true;
               tab.agentLedAt = performance.now();
+              agentRan = true;
             } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
               tab.agentLedAt = Number.NEGATIVE_INFINITY;
               tab.agentOwnsPage = false;
@@ -774,10 +782,14 @@ export const make = Effect.gen(function* () {
               stale()
                 ? Promise.reject(new Error("The page this screenshot was for has moved on."))
                 : send(method, params, sessionId, received, owner);
-            const run = () =>
-              current === undefined || stale()
-                ? sendUnlessStale()
-                : paintUntilAnswered(tab, sendUnlessStale);
+            const run = () => {
+              if (agentRan) tab.agentRanAt = performance.now();
+              const answer =
+                current === undefined || stale()
+                  ? sendUnlessStale()
+                  : paintUntilAnswered(tab, sendUnlessStale);
+              return agentRan ? answer.finally(() => (tab.agentRanAt = performance.now())) : answer;
+            };
             return change === null ? run() : change.then(run);
           };
           return method === "Page.captureScreenshot"
@@ -951,6 +963,7 @@ export const make = Effect.gen(function* () {
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
       agentLedAt: Number.NEGATIVE_INFINITY,
+      agentRanAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
       relayedPresses: 0,
       onLocalInput: (_event, input) => {
@@ -1170,6 +1183,11 @@ export const make = Effect.gen(function* () {
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
   };
 
+  const agentJustRan = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    return tab !== undefined && performance.now() - tab.agentRanAt <= AGENT_ACTIVATION_MS;
+  };
+
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
     agentTurns.clear();
@@ -1217,6 +1235,7 @@ export const make = Effect.gen(function* () {
     humanStartedDownload,
     personTookPage,
     agentLedPage,
+    agentJustRan,
   });
 });
 
