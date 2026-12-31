@@ -3222,6 +3222,11 @@ it.effect("a daily schedule written another way after a restart keeps its next t
     assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
     yield* TestClock.setTime(Date.parse(upcoming!.next_at) + 60_000);
     assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
+    // Same crash, but the first sweep is at 09:01 here, inside the catch-up window.
+    const nextDay = yield* saved;
+    yield* db((sql) => sql`UPDATE workflow_triggers SET next_at = ${early}`);
+    assert.lengthOf(yield* boot(swept, standup("09:00")), 2);
+    assert.deepStrictEqual(yield* saved, nextDay);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
