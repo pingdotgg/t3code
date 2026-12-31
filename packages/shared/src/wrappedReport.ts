@@ -19,6 +19,7 @@ const DRIVER_FAMILY: Readonly<Record<string, WrappedFamily>> = {
   codex: "codex",
   antigravity: "gemini",
   cursor: "cursor",
+  grok: "cursor",
   opencode: "opencode",
   kiro: "kiro",
   muse: "muse",
@@ -36,6 +37,10 @@ export const WRAPPED_VENDOR_NAMES: Readonly<Record<string, string>> = {
   kiro: "Kiro",
   muse: "Muse Code",
 };
+
+/** The retired Grok driver lists no models, so everything it ran goes by its vendor's name. */
+export const retiredVendorName = (driver: string | null) =>
+  driver === "grok" ? WRAPPED_VENDOR_NAMES[driver] : undefined;
 
 export function wrappedFamilyOf(driver: string | null, model: string): WrappedFamily {
   if (/claude/i.test(model)) return "claude";
@@ -320,6 +325,8 @@ function topPercent(
   const index = cutoffs.findLastIndex((cutoff) => value >= cutoff);
   if (index < 0) return null;
   const from = cutoffs[index]!;
+  // Cutoffs tie where many people share a value, and all of them are in the first one's percent.
+  if (value === from) return cutoffPercent(cutoffs.indexOf(from), cutoffs.length);
   const to = cutoffs[index + 1];
   const percent = cutoffPercent(index, cutoffs.length);
   if (to === undefined) return percent;

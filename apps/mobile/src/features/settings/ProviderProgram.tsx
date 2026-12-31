@@ -51,6 +51,12 @@ function useCommandRunner(fallback: string) {
   return { pending, error, run };
 }
 
+const PROVIDER_VERSION_ICONS = {
+  update: "arrow.up.circle",
+  copy: "doc.on.doc",
+  explain: "info.circle",
+} as const;
+
 /** One row that updates a provider whose version is behind or unsupported. */
 export function ProviderVersionSection({
   environment,
@@ -105,7 +111,7 @@ export function ProviderVersionSection({
   return (
     <SettingsSection footer={row.footer ?? undefined}>
       <ListActionRow
-        icon={does.kind === "copy" ? "doc.on.doc" : "arrow.up.circle"}
+        icon={PROVIDER_VERSION_ICONS[does.kind]}
         label={does.kind === "copy" && copied === does.command ? gt`Copied` : row.label}
         loading={row.isUpdating}
         problem={failure === null || does.kind !== "update" ? undefined : gt`Update failed`}

@@ -55,6 +55,63 @@ export const IssueRow = Schema.Struct({
 })
 export interface IssueRow extends Schema.Struct.Type<typeof IssueRow.fields> {}
 
+/** A user is an individual's account on GitHub that owns repositories and can make new content. */
+export const AssigneesNodesUser = Schema.Struct({
+  /** The username used to login. */
+  login: Schema.String,
+  /** The user's public profile name. */
+  name: Schema.NullOr(Schema.String),
+  /** A URL pointing to the user's public avatar. */
+  avatarUrl: Shared.URI
+})
+export interface AssigneesNodesUser extends Schema.Struct.Type<typeof AssigneesNodesUser.fields> {}
+
+/** A list of users. */
+export const LinkedIssueFieldsAssigneesUserConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(AssigneesNodesUser)))
+})
+export interface LinkedIssueFieldsAssigneesUserConnection extends Schema.Struct.Type<typeof LinkedIssueFieldsAssigneesUserConnection.fields> {}
+
+/** A label for categorizing Issues, Pull Requests, Milestones, or Discussions with a given Repository. */
+export const LinkedIssueFieldsLabelsNodesLabel = Schema.Struct({
+  /** Identifies the label name. */
+  name: Schema.String,
+  /** Identifies the label color. */
+  color: Schema.String
+})
+export interface LinkedIssueFieldsLabelsNodesLabel extends Schema.Struct.Type<typeof LinkedIssueFieldsLabelsNodesLabel.fields> {}
+
+/** The connection type for Label. */
+export const LinkedIssueFieldsLabelsLabelConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(LinkedIssueFieldsLabelsNodesLabel)))
+})
+export interface LinkedIssueFieldsLabelsLabelConnection extends Schema.Struct.Type<typeof LinkedIssueFieldsLabelsLabelConnection.fields> {}
+
+/** The connection type for IssueComment. */
+export const LinkedIssueFieldsCommentsIssueCommentConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int
+})
+export interface LinkedIssueFieldsCommentsIssueCommentConnection extends Schema.Struct.Type<typeof LinkedIssueFieldsCommentsIssueCommentConnection.fields> {}
+
+/**
+ * `fragment LinkedIssueFields on Issue`
+ *
+ * An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project.
+ */
+export const LinkedIssueFields = Schema.Struct({
+  ...IssueRow.fields,
+  /** A list of Users assigned to this object. */
+  assignees: LinkedIssueFieldsAssigneesUserConnection,
+  /** A list of labels associated with the object. */
+  labels: Schema.NullOr(LinkedIssueFieldsLabelsLabelConnection),
+  /** A list of comments associated with the Issue. */
+  comments: LinkedIssueFieldsCommentsIssueCommentConnection
+})
+export interface LinkedIssueFields extends Schema.Struct.Type<typeof LinkedIssueFields.fields> {}
+
 /** Represents an object which can take actions on GitHub. Typically a User or Bot. */
 export const Actor = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.Actor>()([]),
@@ -213,26 +270,6 @@ export const SearchPageInfoPageInfo = Schema.Struct({
 })
 export interface SearchPageInfoPageInfo extends Schema.Struct.Type<typeof SearchPageInfoPageInfo.fields> {}
 
-/** A user is an individual's account on GitHub that owns repositories and can make new content. */
-export const AssigneesNodesUser = Schema.Struct({
-  /** The username used to login. */
-  login: Schema.String,
-  /** The user's public profile name. */
-  name: Schema.NullOr(Schema.String),
-  /** A URL pointing to the user's public avatar. */
-  avatarUrl: Shared.URI
-})
-export interface AssigneesNodesUser extends Schema.Struct.Type<typeof AssigneesNodesUser.fields> {}
-
-/** A label for categorizing Issues, Pull Requests, Milestones, or Discussions with a given Repository. */
-export const NodesLabelsNodesLabel = Schema.Struct({
-  /** Identifies the label name. */
-  name: Schema.String,
-  /** Identifies the label color. */
-  color: Schema.String
-})
-export interface NodesLabelsNodesLabel extends Schema.Struct.Type<typeof NodesLabelsNodesLabel.fields> {}
-
 /** A list of users. */
 export const IssueDetailFieldsAssigneesUserConnection = Schema.Struct({
   /** Information to aid in pagination. */
@@ -247,7 +284,7 @@ export const IssueDetailFieldsLabelsLabelConnection = Schema.Struct({
   /** Information to aid in pagination. */
   pageInfo: SearchPageInfoPageInfo,
   /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(NodesLabelsNodesLabel)))
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(LinkedIssueFieldsLabelsNodesLabel)))
 })
 export interface IssueDetailFieldsLabelsLabelConnection extends Schema.Struct.Type<typeof IssueDetailFieldsLabelsLabelConnection.fields> {}
 
@@ -272,6 +309,8 @@ export const IssueDetailFieldsCommentsNodesIssueComment = Schema.Struct({
   createdAt: Shared.DateTime,
   /** The HTTP URL for this issue comment */
   url: Shared.URI,
+  /** Returns whether or not a comment has been minimized. */
+  isMinimized: Schema.Boolean,
   /** A list of reactions grouped by content left on the subject. */
   reactionGroups: Schema.optionalKey(Schema.NullOr(Schema.Array(PageReactionGroup)))
 })
@@ -532,37 +571,54 @@ export const PlanningStatusFields = Schema.Struct({
 })
 export interface PlanningStatusFields extends Schema.Struct.Type<typeof PlanningStatusFields.fields> {}
 
-/** A list of users. */
-export const NodesAssigneesUserConnection = Schema.Struct({
-  /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(AssigneesNodesUser)))
+/** A repository contains the content for a project. */
+export const LinkedIssueRepositoryRepository = Schema.Struct({
+  /** Returns a single issue from the current repository by number. */
+  issue: Schema.NullOr(LinkedIssueFields)
 })
-export interface NodesAssigneesUserConnection extends Schema.Struct.Type<typeof NodesAssigneesUserConnection.fields> {}
+export interface LinkedIssueRepositoryRepository extends Schema.Struct.Type<typeof LinkedIssueRepositoryRepository.fields> {}
 
-/** The connection type for Label. */
-export const NodesLabelsLabelConnection = Schema.Struct({
-  /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(NodesLabelsNodesLabel)))
+/** `query LinkedIssue` */
+export const LinkedIssue = GraphQL.query("LinkedIssue", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issue(number:$", "number", "){...LinkedIssueFields}}"] }
+    ],
+    fragments: [
+      { name: "LinkedIssueFields", body: ["on Issue{...IssueRow assignees(first:100){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}"] },
+      { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] }
+    ]
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(LinkedIssueRepositoryRepository)
+  })
 })
-export interface NodesLabelsLabelConnection extends Schema.Struct.Type<typeof NodesLabelsLabelConnection.fields> {}
-
-/** The connection type for IssueComment. */
-export const NodesCommentsIssueCommentConnection = Schema.Struct({
-  /** Identifies the total count of items in the connection. */
-  totalCount: Shared.Int
-})
-export interface NodesCommentsIssueCommentConnection extends Schema.Struct.Type<typeof NodesCommentsIssueCommentConnection.fields> {}
+export declare namespace LinkedIssue {
+  export type Variables = typeof LinkedIssue.variables.Type
+  export type Result = typeof LinkedIssue.result.Type
+}
 
 /** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
 export const IssueSearchSearchNodesIssue = Schema.Struct({
   __typename: Schema.Literal("Issue"),
   ...IssueRow.fields,
   /** A list of Users assigned to this object. */
-  assignees: NodesAssigneesUserConnection,
+  assignees: LinkedIssueFieldsAssigneesUserConnection,
   /** A list of labels associated with the object. */
-  labels: Schema.NullOr(NodesLabelsLabelConnection),
+  labels: Schema.NullOr(LinkedIssueFieldsLabelsLabelConnection),
   /** A list of comments associated with the Issue. */
-  comments: NodesCommentsIssueCommentConnection
+  comments: LinkedIssueFieldsCommentsIssueCommentConnection
 })
 export interface IssueSearchSearchNodesIssue extends Schema.Struct.Type<typeof IssueSearchSearchNodesIssue.fields> {}
 
@@ -648,7 +704,7 @@ export const IssueDetail = GraphQL.query("IssueDetail", {
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){viewerPermission@include(if:$", "page", ")issue(number:$", "number", "){...", "IssueDetailFields", "}}"] }
     ],
     fragments: [
-      { name: "IssueDetailFields", body: ["on Issue{...IssueRow assignees(first:100){pageInfo{hasNextPage endCursor}nodes{login name avatarUrl}}labels(first:100){pageInfo{hasNextPage endCursor}nodes{name color}}body viewerCanUpdate@include(if:$", "page", ")viewerCanClose@include(if:$", "page", ")viewerCanReopen@include(if:$", "page", ")reactionGroups@include(if:$", "page", "){...PageReactionGroup}comments(last:100){totalCount pageInfo{hasPreviousPage startCursor}nodes{id author{__typename login avatarUrl}body createdAt url reactionGroups@include(if:$", "page", "){...PageReactionGroup}}}closedByPullRequestsReferences(first:20 includeClosedPrs:true){pageInfo{hasNextPage endCursor}nodes{number title url state isDraft repository{nameWithOwner}}}timelineItems(last:100 itemTypes:[CLOSED_EVENT REOPENED_EVENT LABELED_EVENT UNLABELED_EVENT ASSIGNED_EVENT UNASSIGNED_EVENT RENAMED_TITLE_EVENT CROSS_REFERENCED_EVENT])@include(if:$", "page", "){nodes{__typename...on ClosedEvent{id createdAt actor{__typename login avatarUrl}}...on ReopenedEvent{id createdAt actor{__typename login avatarUrl}}...on LabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on UnlabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on AssignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on UnassignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on RenamedTitleEvent{id createdAt actor{__typename login avatarUrl}currentTitle}...IssueCrossReference}}}"] },
+      { name: "IssueDetailFields", body: ["on Issue{...IssueRow assignees(first:100){pageInfo{hasNextPage endCursor}nodes{login name avatarUrl}}labels(first:100){pageInfo{hasNextPage endCursor}nodes{name color}}body viewerCanUpdate@include(if:$", "page", ")viewerCanClose@include(if:$", "page", ")viewerCanReopen@include(if:$", "page", ")reactionGroups@include(if:$", "page", "){...PageReactionGroup}comments(last:100){totalCount pageInfo{hasPreviousPage startCursor}nodes{id author{__typename login avatarUrl}body createdAt url isMinimized reactionGroups@include(if:$", "page", "){...PageReactionGroup}}}closedByPullRequestsReferences(first:20 includeClosedPrs:true){pageInfo{hasNextPage endCursor}nodes{number title url state isDraft repository{nameWithOwner}}}timelineItems(last:100 itemTypes:[CLOSED_EVENT REOPENED_EVENT LABELED_EVENT UNLABELED_EVENT ASSIGNED_EVENT UNASSIGNED_EVENT RENAMED_TITLE_EVENT CROSS_REFERENCED_EVENT])@include(if:$", "page", "){nodes{__typename...on ClosedEvent{id createdAt actor{__typename login avatarUrl}}...on ReopenedEvent{id createdAt actor{__typename login avatarUrl}}...on LabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on UnlabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on AssignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on UnassignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on RenamedTitleEvent{id createdAt actor{__typename login avatarUrl}currentTitle}...IssueCrossReference}}}"] },
       { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] },
       { name: "PageReactionGroup", body: ["on ReactionGroup{content viewerHasReacted reactors{totalCount}named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}"] },
       { name: "IssueCrossReference", body: ["on CrossReferencedEvent{id createdAt actor{__typename login avatarUrl}source{__typename...on PullRequest{number title url state isDraft repository{nameWithOwner}}...on Issue{number url repository{nameWithOwner}}}}"] }
@@ -757,6 +813,8 @@ export const IssueCommentsNodesIssueComment = Schema.Struct({
   createdAt: Shared.DateTime,
   /** The HTTP URL for this issue comment */
   url: Shared.URI,
+  /** Returns whether or not a comment has been minimized. */
+  isMinimized: Schema.Boolean,
   /** A list of reactions grouped by content left on the subject. */
   reactionGroups: Schema.NullOr(Schema.Array(ReactionGroup))
 })
@@ -796,7 +854,7 @@ export const IssueComments = GraphQL.query("IssueComments", {
     ],
     selections: [
       { name: "viewer", body: ["{login}"] },
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issue(number:$", "number", "){comments(last:100 before:$", "cursor", "){pageInfo{hasPreviousPage startCursor}nodes{id author{__typename login avatarUrl}body createdAt url...Reactions...Reactors}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issue(number:$", "number", "){comments(last:100 before:$", "cursor", "){pageInfo{hasPreviousPage startCursor}nodes{id author{__typename login avatarUrl}body createdAt url isMinimized...Reactions...Reactors}}}}"] }
     ],
     fragments: [
       { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] },
@@ -1239,6 +1297,57 @@ export declare namespace IssueCollections {
 }
 
 /** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
+export const LinkedIssueWithStatusRepositoryIssueIssue = Schema.Struct({
+  ...LinkedIssueFields.fields,
+  /**
+   * The status of this issue, or null when it has none or issue statuses aren't
+   * available in the repository. Issue statuses are in preview and only available
+   * to accounts enrolled in the preview.
+   */
+  status: Schema.NullOr(PlanningStatusFields)
+})
+export interface LinkedIssueWithStatusRepositoryIssueIssue extends Schema.Struct.Type<typeof LinkedIssueWithStatusRepositoryIssueIssue.fields> {}
+
+/** A repository contains the content for a project. */
+export const LinkedIssueWithStatusRepositoryRepository = Schema.Struct({
+  /** Returns a single issue from the current repository by number. */
+  issue: Schema.NullOr(LinkedIssueWithStatusRepositoryIssueIssue)
+})
+export interface LinkedIssueWithStatusRepositoryRepository extends Schema.Struct.Type<typeof LinkedIssueWithStatusRepositoryRepository.fields> {}
+
+/** `query LinkedIssueWithStatus` */
+export const LinkedIssueWithStatus = GraphQL.query("LinkedIssueWithStatus", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issue(number:$", "number", "){...LinkedIssueFields status{...PlanningStatusFields}}}"] }
+    ],
+    fragments: [
+      { name: "LinkedIssueFields", body: ["on Issue{...IssueRow assignees(first:100){nodes{login name avatarUrl}}labels(first:20){nodes{name color}}comments{totalCount}}"] },
+      { name: "PlanningStatusFields", body: ["on PlanningStatus{id name category{key state stateReason}}"] },
+      { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] }
+    ]
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(LinkedIssueWithStatusRepositoryRepository)
+  })
+})
+export declare namespace LinkedIssueWithStatus {
+  export type Variables = typeof LinkedIssueWithStatus.variables.Type
+  export type Result = typeof LinkedIssueWithStatus.result.Type
+}
+
+/** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
 export const IssueSearchWithStatusSearchNodesIssue = Schema.Struct({
   __typename: Schema.Literal("Issue"),
   ...IssueRow.fields,
@@ -1249,11 +1358,11 @@ export const IssueSearchWithStatusSearchNodesIssue = Schema.Struct({
    */
   status: Schema.NullOr(PlanningStatusFields),
   /** A list of Users assigned to this object. */
-  assignees: NodesAssigneesUserConnection,
+  assignees: LinkedIssueFieldsAssigneesUserConnection,
   /** A list of labels associated with the object. */
-  labels: Schema.NullOr(NodesLabelsLabelConnection),
+  labels: Schema.NullOr(LinkedIssueFieldsLabelsLabelConnection),
   /** A list of comments associated with the Issue. */
-  comments: NodesCommentsIssueCommentConnection
+  comments: LinkedIssueFieldsCommentsIssueCommentConnection
 })
 export interface IssueSearchWithStatusSearchNodesIssue extends Schema.Struct.Type<typeof IssueSearchWithStatusSearchNodesIssue.fields> {}
 
@@ -1359,7 +1468,7 @@ export const IssueDetailWithStatus = GraphQL.query("IssueDetailWithStatus", {
     ],
     fragments: [
       { name: "PlanningStatusFields", body: ["on PlanningStatus{id name category{key state stateReason}}"] },
-      { name: "IssueDetailFields", body: ["on Issue{...IssueRow assignees(first:100){pageInfo{hasNextPage endCursor}nodes{login name avatarUrl}}labels(first:100){pageInfo{hasNextPage endCursor}nodes{name color}}body viewerCanUpdate@include(if:$", "page", ")viewerCanClose@include(if:$", "page", ")viewerCanReopen@include(if:$", "page", ")reactionGroups@include(if:$", "page", "){...PageReactionGroup}comments(last:100){totalCount pageInfo{hasPreviousPage startCursor}nodes{id author{__typename login avatarUrl}body createdAt url reactionGroups@include(if:$", "page", "){...PageReactionGroup}}}closedByPullRequestsReferences(first:20 includeClosedPrs:true){pageInfo{hasNextPage endCursor}nodes{number title url state isDraft repository{nameWithOwner}}}timelineItems(last:100 itemTypes:[CLOSED_EVENT REOPENED_EVENT LABELED_EVENT UNLABELED_EVENT ASSIGNED_EVENT UNASSIGNED_EVENT RENAMED_TITLE_EVENT CROSS_REFERENCED_EVENT])@include(if:$", "page", "){nodes{__typename...on ClosedEvent{id createdAt actor{__typename login avatarUrl}}...on ReopenedEvent{id createdAt actor{__typename login avatarUrl}}...on LabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on UnlabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on AssignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on UnassignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on RenamedTitleEvent{id createdAt actor{__typename login avatarUrl}currentTitle}...IssueCrossReference}}}"] },
+      { name: "IssueDetailFields", body: ["on Issue{...IssueRow assignees(first:100){pageInfo{hasNextPage endCursor}nodes{login name avatarUrl}}labels(first:100){pageInfo{hasNextPage endCursor}nodes{name color}}body viewerCanUpdate@include(if:$", "page", ")viewerCanClose@include(if:$", "page", ")viewerCanReopen@include(if:$", "page", ")reactionGroups@include(if:$", "page", "){...PageReactionGroup}comments(last:100){totalCount pageInfo{hasPreviousPage startCursor}nodes{id author{__typename login avatarUrl}body createdAt url isMinimized reactionGroups@include(if:$", "page", "){...PageReactionGroup}}}closedByPullRequestsReferences(first:20 includeClosedPrs:true){pageInfo{hasNextPage endCursor}nodes{number title url state isDraft repository{nameWithOwner}}}timelineItems(last:100 itemTypes:[CLOSED_EVENT REOPENED_EVENT LABELED_EVENT UNLABELED_EVENT ASSIGNED_EVENT UNASSIGNED_EVENT RENAMED_TITLE_EVENT CROSS_REFERENCED_EVENT])@include(if:$", "page", "){nodes{__typename...on ClosedEvent{id createdAt actor{__typename login avatarUrl}}...on ReopenedEvent{id createdAt actor{__typename login avatarUrl}}...on LabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on UnlabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on AssignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on UnassignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on RenamedTitleEvent{id createdAt actor{__typename login avatarUrl}currentTitle}...IssueCrossReference}}}"] },
       { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] },
       { name: "PageReactionGroup", body: ["on ReactionGroup{content viewerHasReacted reactors{totalCount}named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}"] },
       { name: "IssueCrossReference", body: ["on CrossReferencedEvent{id createdAt actor{__typename login avatarUrl}source{__typename...on PullRequest{number title url state isDraft repository{nameWithOwner}}...on Issue{number url repository{nameWithOwner}}}}"] }
@@ -1464,4 +1573,4 @@ export declare namespace SetIssueStatus {
 }
 
 /** Every operation in issues.graphql. */
-export const IssuesGraphQLGroup = GraphQLGroup.make(IssueSearch, IssueDetail, IssueMentions, IssueComments, IssueLinkMetadata, IssueNodeId, IssueCommentScope, IssueCandidates, IssueTemplates, IssueViewer, IssueCollections, IssueSearchWithStatus, IssueDetailWithStatus, IssueStatuses, SetIssueStatus)
+export const IssuesGraphQLGroup = GraphQLGroup.make(LinkedIssue, IssueSearch, IssueDetail, IssueMentions, IssueComments, IssueLinkMetadata, IssueNodeId, IssueCommentScope, IssueCandidates, IssueTemplates, IssueViewer, IssueCollections, LinkedIssueWithStatus, IssueSearchWithStatus, IssueDetailWithStatus, IssueStatuses, SetIssueStatus)

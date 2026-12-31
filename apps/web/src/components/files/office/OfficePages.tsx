@@ -1,6 +1,7 @@
 /* oxlint-disable react/no-array-index-key -- A page keeps its ordinal throughout incremental layout. */
 import { useGT } from "gt-react";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerPixelRatio } from "~/lib/pixelRatio";
 import {
   useEffect,
   useImperativeHandle,
@@ -20,6 +21,7 @@ export type PaintPage = (
   index: number,
   canvas: HTMLCanvasElement,
   scale: number,
+  pixelRatio: number,
   signal: AbortSignal,
 ) => Promise<void>;
 
@@ -38,6 +40,7 @@ export function OfficePages(props: {
   const [width, setWidth] = useState(0);
   const [settledWidth, setSettledWidth] = useState(0);
   const [mounted, setMounted] = useState(6);
+  const pixelRatio = useOwnerPixelRatio();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the scroll container before paint and observe its width, debouncing raster resizing and releasing the observer and timer on unmount.
   useLayoutEffect(() => {
     const root = scroller.current;
@@ -150,6 +153,7 @@ export function OfficePages(props: {
             }}
             scale={Math.min(1, Math.max(0, width - 48) / page.width)}
             rasterScale={Math.min(1, Math.max(0, (settledWidth || width) - 48) / page.width)}
+            pixelRatio={pixelRatio}
             {...props}
           />
         ))}
@@ -165,19 +169,31 @@ function OfficePage(props: {
   register: (element: HTMLDivElement | null) => void;
   scale: number;
   rasterScale: number;
+  pixelRatio: number;
   paint: PaintPage;
   kind: "slide" | "page";
   overlay?: (index: number) => ReactNode;
   footer?: (index: number) => ReactNode;
   onError: (error: unknown) => void;
 }) {
-  const { root, rasterScale, index, onError, page, paint, scale, register, kind, overlay, footer } =
-    props;
+  const {
+    root,
+    rasterScale,
+    pixelRatio,
+    index,
+    onError,
+    page,
+    paint,
+    scale,
+    register,
+    kind,
+    overlay,
+    footer,
+  } = props;
   const gt = useGT();
   const row = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [near, setNear] = useState(false);
-  const [ratio, setRatio] = useState(window.devicePixelRatio || 1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe the page's viewport proximity to limit painting and text layers to nearby pages.
   useEffect(() => {
     if (!row.current) return;
@@ -188,23 +204,18 @@ function OfficePage(props: {
     observer.observe(row.current);
     return () => observer.disconnect();
   }, [root]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to display density changes so canvas rasters match the current screen.
-  useEffect(() => {
-    const query = matchMedia(`(resolution: ${ratio}dppx)`);
-    const change = () => setRatio(window.devicePixelRatio || 1);
-    query.addEventListener("change", change);
-    return () => query.removeEventListener("change", change);
-  }, [ratio]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Paint the visible page canvas at the current raster scale and cancel obsolete paint requests.
   useEffect(() => {
     const target = canvas.current;
-    if (!target || !page || !near || ratio <= 0 || rasterScale <= 0) return;
+    if (!target || !page || !near || rasterScale <= 0) return;
     const controller = new AbortController();
-    void paint(index, target, rasterScale, controller.signal).catch((cause: unknown) => {
-      if (!controller.signal.aborted) onError(cause);
-    });
+    void paint(index, target, rasterScale, pixelRatio, controller.signal).catch(
+      (cause: unknown) => {
+        if (!controller.signal.aborted) onError(cause);
+      },
+    );
     return () => controller.abort();
-  }, [near, index, page, paint, rasterScale, onError, ratio]);
+  }, [near, index, page, paint, rasterScale, pixelRatio, onError]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release the canvas backing store when its page moves away from the viewport.
   useEffect(() => {
     const target = canvas.current;

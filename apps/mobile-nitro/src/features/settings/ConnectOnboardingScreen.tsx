@@ -39,7 +39,7 @@ export function ConnectOnboardingScreen() {
   // Saved before dismissing, so a quick sign-out and sign-in cannot outrun the write.
   const dontShowAgain = async () => {
     if (account !== null) await optOutOfConnectOnboarding(account.userId).catch(() => undefined);
-    navigation.goBack();
+    if (navigation.isFocused()) navigation.goBack();
   };
 
   return (
@@ -79,7 +79,7 @@ export function ConnectOnboardingScreen() {
             </Text>
           </View>
         ) : (
-          <CloudEnvironmentRows key="environments" connected={cloud} showHeader={false} />
+          <CloudEnvironmentRows key="environments" connected={cloud} />
         )}
         {account === null ? null : (
           <View key="opt-out" layout={{ alignItems: "center" }}>
