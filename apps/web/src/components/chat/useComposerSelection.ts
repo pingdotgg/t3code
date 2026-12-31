@@ -33,6 +33,7 @@ import {
   deriveLockedProvider,
   makeModelDisabledReason,
 } from "../ChatView.logic";
+import { recordQueuedEditModelPick } from "./queuedMessageEdit";
 interface ComposerSelectionInput {
   readonly environmentId: EnvironmentId;
   readonly composerDraftTarget: ComposerThreadTarget;
@@ -198,6 +199,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         shownSelection.instanceId === instanceId &&
         shownSelection.model === resolvedModel)
     ) {
+      if (resolvedModel) recordQueuedEditModelPick(composerDraftTarget);
       // Re-picking the shown model keeps its options and saves it again if that save failed.
       if (resolvedModel && !isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
       if (options?.focusComposer !== false) scheduleComposerFocus();
@@ -243,6 +245,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
+    recordQueuedEditModelPick(composerDraftTarget);
     setComposerDraftModelSelection(composerDraftTarget, nextModelSelection, {
       explicit: true,
       replaceOptions: true,

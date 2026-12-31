@@ -166,6 +166,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const followsThreadSelectionOnUsageLimit =
         entry.message?.followsThreadSelectionOnUsageLimit === true;
+      const usageLimitObserved = entry.message?.usageLimitObserved === true;
       const originalText = restoreTrailingTokenSpace(
         withoutVoiceReferences(
           stripAttachmentOnlyBootstrapPrompt(entry.text),
@@ -187,6 +188,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         context: entry.context,
         followsThreadSelection,
         followsThreadSelectionOnUsageLimit,
+        usageLimitObserved,
         modelSelection: followsThreadSelection
           ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
           : entry.run.modelSelection,

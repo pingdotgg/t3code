@@ -84,6 +84,31 @@ export function pinnedQueuedEditModel(edit: {
   );
 }
 
+/** The selection to show while editing; following on a limit does not change it before the limit. */
+export function queuedEditModelForDisplay(edit: {
+  readonly modelSelection: ModelSelection;
+  readonly followsThreadSelection: boolean;
+  readonly followsThreadSelectionOnUsageLimit?: boolean;
+  readonly usageLimitObserved?: boolean;
+  readonly pickedModel?: ModelSelection;
+}): ModelSelection | undefined {
+  return (
+    edit.pickedModel ??
+    (edit.followsThreadSelection ||
+    (edit.followsThreadSelectionOnUsageLimit === true && edit.usageLimitObserved === true)
+      ? undefined
+      : edit.modelSelection)
+  );
+}
+
+export function shouldApplyQueuedEditModelReselection(
+  edit: {
+    readonly followsThreadSelectionOnUsageLimit?: boolean;
+  } | null,
+): boolean {
+  return edit?.followsThreadSelectionOnUsageLimit === true;
+}
+
 /**
  * Why a queued message can't be opened in the composer now, or null when it can. An open
  * question takes the composer over, so an edit could be sent before it is seen. Another

@@ -39,6 +39,7 @@ import {
   threadContextReference,
 } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
+import { recordQueuedEditModelPick } from "./queuedMessageEdit";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { useQueuedRunEdit } from "./useQueuedRunEdit";
@@ -929,3 +930,54 @@ it.each([false, true])(
       );
   },
 );
+
+it("shows a conditional queued edit's own model without pinning it on a text-only save", async () => {
+  const { hook } = setup();
+  mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+  await using _screen = await render(
+    view(THREAD_A, "queued", hook, [
+      {
+        id: MessageId.make("message-1"),
+        followsThreadSelectionOnUsageLimit: true,
+      },
+    ]),
+  );
+  await beginChangedEdit(hook);
+
+  const draft = useComposerDraftStore.getState().getComposerDraft(requireHook(hook).draftTarget);
+  expect(draft?.modelSelectionByProvider[ProviderInstanceId.make("codex")]?.model).toBe("gpt-5.4");
+  expect(draft?.modelSelectionExplicit).toBe(true);
+
+  await requireHook(hook).saveEdit(savedContent("changed"), () => {});
+
+  expect(mocks.editQueuedRun.mock.calls[0]?.[0]).toEqual(
+    expect.objectContaining({
+      input: expect.not.objectContaining({ modelSelection: expect.anything() }),
+    }),
+  );
+});
+
+it("pins an explicitly reselected queued model even when it matches the original", async () => {
+  const { hook } = setup();
+  mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+  await using _screen = await render(
+    view(THREAD_A, "queued", hook, [
+      {
+        id: MessageId.make("message-1"),
+        followsThreadSelectionOnUsageLimit: true,
+      },
+    ]),
+  );
+  await beginChangedEdit(hook);
+  await act(() => recordQueuedEditModelPick(THREAD_A));
+
+  await requireHook(hook).saveEdit(savedContent("changed"), () => {});
+
+  expect(mocks.editQueuedRun.mock.calls[0]?.[0]).toEqual(
+    expect.objectContaining({
+      input: expect.objectContaining({
+        modelSelection: savedContent("").modelSelection,
+      }),
+    }),
+  );
+});

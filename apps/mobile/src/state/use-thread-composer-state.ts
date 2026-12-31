@@ -128,6 +128,7 @@ import {
   endQueuedRunEdit,
   getQueuedRunEdit,
   isQueuedRunEditSaving,
+  shouldSendQueuedEditModelSelection,
   keptQueuedEditAttachments,
   queuedEditDraftKey,
   removeQueuedRunEditAttachment,
@@ -648,10 +649,13 @@ export function useThreadComposerState(input: {
     const modelSelectionChanged =
       draft.modelSelection !== undefined &&
       !modelSelectionsEqual(draft.modelSelection, edit.modelSelection ?? thread.modelSelection);
-    const sendModelSelection =
-      edit.followsThreadSelection === true
-        ? draft.modelSelection !== undefined
-        : edit.followsThreadSelectionOnUsageLimit !== true || modelSelectionChanged;
+    const sendModelSelection = shouldSendQueuedEditModelSelection({
+      followsThreadSelection: edit.followsThreadSelection,
+      followsThreadSelectionOnUsageLimit: edit.followsThreadSelectionOnUsageLimit,
+      hasModelSelection: draft.modelSelection !== undefined,
+      modelSelectionChanged,
+      modelSelectionPicked: edit.modelSelectionPicked,
+    });
     const result = await editQueuedRun({
       environmentId: thread.environmentId,
       input: {

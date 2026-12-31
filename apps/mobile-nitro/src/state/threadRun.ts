@@ -271,6 +271,7 @@ export interface QueuedRunEdit {
   readonly modelSelection: ModelSelection;
   readonly followsThreadSelection: boolean;
   readonly followsThreadSelectionOnUsageLimit?: boolean;
+  readonly usageLimitObserved?: boolean;
   /** Picked while editing; the thread's own model stays as it is. */
   readonly pickedModel?: ModelSelection;
 }

@@ -13,7 +13,12 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import * as Dialog from "../components/ui/Dialog";
 import { type M, msg } from "gt-react-native";
 import { appAtomRegistry } from "./atom-registry";
-import { activeComposerDraftKey, getQueuedRunEdit, isQueuedRunEditSaving } from "./queued-run-edit";
+import {
+  activeComposerDraftKey,
+  getQueuedRunEdit,
+  isQueuedRunEditSaving,
+  recordQueuedRunEditModelPick,
+} from "./queued-run-edit";
 import { readEnvironmentScope } from "./session";
 import { environmentThreadShells, threadEnvironment } from "./threads";
 import {
@@ -32,16 +37,16 @@ export function selectThreadModel(
   m: M,
 ): void {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
+  const queuedEdit = getQueuedRunEdit(threadKey);
   // Its own object, so an older reply for an equal pick cannot release this one.
   const modelSelection = { ...value };
-  const draftKey = activeComposerDraftKey(
-    threadKey,
-    ref.draftKey ?? threadKey,
-    getQueuedRunEdit(threadKey),
-  );
+  const draftKey = activeComposerDraftKey(threadKey, ref.draftKey ?? threadKey, queuedEdit);
   if (draftKey !== threadKey && isQueuedRunEditSaving(threadKey)) return;
   updateComposerDraftSettings(draftKey, { modelSelection });
-  if (draftKey !== threadKey) return;
+  if (draftKey !== threadKey) {
+    if (queuedEdit !== null) recordQueuedRunEditModelPick(threadKey);
+    return;
+  }
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
   // Another instance replaces the live session, which may hold an open question; that pick
   // still waits for a sent message. A usage-limited thread has no live turn to replace.

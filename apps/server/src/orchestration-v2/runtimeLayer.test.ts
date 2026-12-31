@@ -7042,6 +7042,42 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     }),
   );
 
+  it.effect("marks every eligible queued follow-up after its provider hits a usage limit", () =>
+    Effect.gen(function* () {
+      const { orchestrator, threadId, activeRun, queuedRun } = yield* queueFollowUp(
+        "usage-limit-multiple-follow-ups",
+        modelSelection,
+      );
+      const secondMessageId = MessageId.make(`${threadId}:queued-second`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:queued-second`),
+        threadId,
+        messageId: secondMessageId,
+        text: "Second queued follow-up",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const secondRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.userMessageId === secondMessageId,
+      )!;
+
+      yield* failRun(activeRun, null);
+
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      for (const run of [queuedRun, secondRun]) {
+        assert.equal(
+          projection.messages.find((message) => message.id === run.userMessageId)
+            ?.usageLimitObserved,
+          true,
+        );
+      }
+    }),
+  );
+
   it.effect("keeps the usage-limit model switch intent after another provider turn", () =>
     Effect.gen(function* () {
       const { orchestrator, events, threadId, activeRun, queuedRun } = yield* queueFollowUp(

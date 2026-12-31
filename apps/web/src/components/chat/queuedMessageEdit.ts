@@ -2,6 +2,7 @@ import {
   makeQueuedRunEditStore,
   resolveQueuedEditExit,
 } from "@t3tools/client-runtime/queued-run-edit";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ChatAttachment,
@@ -79,6 +80,7 @@ export interface EditingQueuedRun {
   readonly originalModelSelection?: ModelSelection;
   readonly followsThreadSelection: boolean;
   readonly followsThreadSelectionOnUsageLimit: boolean;
+  readonly modelSelectionPicked?: true;
   readonly originalAttachments: ReadonlyArray<ChatAttachment>;
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
@@ -93,6 +95,13 @@ export const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   registry: appAtomRegistry,
   label: "web-queued-run-edits",
 });
+
+export function recordQueuedEditModelPick(target: ComposerThreadTarget): void {
+  if (typeof target === "string") return;
+  queuedRunEdits.update(scopedThreadKey(target), (edit) =>
+    edit.followsThreadSelectionOnUsageLimit ? { ...edit, modelSelectionPicked: true } : edit,
+  );
+}
 
 export function isQueuedImageAttachment(
   attachment: ChatAttachment,

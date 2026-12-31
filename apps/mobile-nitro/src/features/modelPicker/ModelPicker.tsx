@@ -9,7 +9,10 @@ import {
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
-import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
+import {
+  queuedEditModelForDisplay,
+  shouldApplyQueuedEditModelReselection,
+} from "@t3tools/client-runtime/queued-run-edit";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -164,7 +167,9 @@ export function useThreadPicks(ref: ThreadRef | null) {
   );
   const selection: ModelSelection | null =
     (queuedEdit
-      ? (pinnedQueuedEditModel(queuedEdit) ?? shell?.modelSelection ?? queuedEdit.modelSelection)
+      ? (queuedEditModelForDisplay(queuedEdit) ??
+        shell?.modelSelection ??
+        queuedEdit.modelSelection)
       : settings.modelSelection) ??
     (shell
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
@@ -179,6 +184,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
     projectId,
     options,
     selection,
+    queuedEdit,
     /** The model saved on the thread, whatever the composer has picked since. */
     stored: shell?.modelSelection ?? null,
     current,
@@ -911,7 +917,7 @@ function ModelPickerContent() {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
         if (!isDraftTarget(target) && isQueuedRunEditSaving(target)) return;
-        if (key !== current?.key) {
+        if (key !== current?.key || shouldApplyQueuedEditModelReselection(threadPicks.queuedEdit)) {
           applySelection(restoreOptions(option));
         }
         uikit().dismissSheet();

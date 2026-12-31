@@ -46,6 +46,7 @@ export interface QueuedRunEdit {
   readonly modelSelection?: ModelSelection;
   readonly followsThreadSelection?: boolean;
   readonly followsThreadSelectionOnUsageLimit?: boolean;
+  readonly modelSelectionPicked?: true;
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly originalText: string;
@@ -64,6 +65,24 @@ const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({
 export { queuedEditDraftKey } from "./queued-edit-draft-key";
 
 export const getQueuedRunEdit = queuedRunEdits.get;
+
+export function recordQueuedRunEditModelPick(threadKey: string): void {
+  queuedRunEdits.update(threadKey, (edit) => ({ ...edit, modelSelectionPicked: true }));
+}
+
+export function shouldSendQueuedEditModelSelection(input: {
+  readonly followsThreadSelection?: boolean;
+  readonly followsThreadSelectionOnUsageLimit?: boolean;
+  readonly hasModelSelection: boolean;
+  readonly modelSelectionChanged: boolean;
+  readonly modelSelectionPicked?: boolean;
+}): boolean {
+  return input.followsThreadSelection === true
+    ? input.hasModelSelection
+    : input.followsThreadSelectionOnUsageLimit !== true ||
+        input.modelSelectionChanged ||
+        input.modelSelectionPicked === true;
+}
 
 /** A paste into an edit reuses these instead of copying them, so a failed copy cannot lose one. */
 export function queuedEditAttachmentIds(draftKey: string): ReadonlySet<string> {

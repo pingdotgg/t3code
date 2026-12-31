@@ -3424,31 +3424,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (storedQueuedRun === undefined) {
         return;
       }
-      let queuedMessage = projection.messages.find(
+      if (usageLimitBlockedProviderRun(projection, storedQueuedRun.providerInstanceId) !== null) {
+        const blockedQueuedMessages = projection.runs.flatMap((run) => {
+          if (
+            run.status !== "queued" ||
+            run.providerInstanceId !== storedQueuedRun.providerInstanceId
+          ) {
+            return [];
+          }
+          const message = projection.messages.find(
+            (candidate) => candidate.id === run.userMessageId,
+          );
+          return message?.followsThreadSelectionOnUsageLimit === true &&
+            message.usageLimitObserved !== true
+            ? [{ run, message }]
+            : [];
+        });
+        if (blockedQueuedMessages.length > 0) {
+          const now = yield* DateTime.now;
+          yield* writeSystemEvents(
+            blockedQueuedMessages.map(({ run, message }) => ({
+              type: "message.updated" as const,
+              threadId,
+              runId: run.id,
+              ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...message, usageLimitObserved: true as const, updatedAt: now },
+            })),
+          );
+          projection = yield* readCommandProjection(threadId, recentRuns);
+        }
+      }
+      const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      if (
-        queuedMessage?.followsThreadSelectionOnUsageLimit === true &&
-        queuedMessage.usageLimitObserved !== true &&
-        usageLimitBlockedProviderRun(projection, storedQueuedRun.providerInstanceId) !== null
-      ) {
-        const now = yield* DateTime.now;
-        yield* writeSystemEvents([
-          {
-            type: "message.updated",
-            threadId,
-            runId: storedQueuedRun.id,
-            ...(storedQueuedRun.rootNodeId === null ? {} : { nodeId: storedQueuedRun.rootNodeId }),
-            providerInstanceId: storedQueuedRun.providerInstanceId,
-            occurredAt: now,
-            payload: { ...queuedMessage, usageLimitObserved: true, updatedAt: now },
-          },
-        ]);
-        projection = yield* readCommandProjection(threadId, recentRuns);
-        queuedMessage = projection.messages.find(
-          (candidate) => candidate.id === storedQueuedRun.userMessageId,
-        );
-      }
       const queueCheckAt = yield* DateTime.now;
       const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
       const queuedRun = {

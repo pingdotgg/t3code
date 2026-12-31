@@ -476,6 +476,24 @@ it("saves a model picked in a queued edit on the message, not the thread", async
   expect(selectThreadModel).not.toHaveBeenCalled();
 });
 
+it("pins the displayed model when explicitly reselected in a usage-limit-following edit", async () => {
+  const target = { environmentId: ref.environmentId, threadId: ThreadId.make("model-repick") };
+  appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
+  beginQueuedRunEdit(target, {
+    runId,
+    messageId: MessageId.make("message"),
+    originalText: "original",
+    existingAttachments: [],
+    modelSelection: threadModel,
+    followsThreadSelection: false,
+    followsThreadSelectionOnUsageLimit: true,
+  });
+  selectComposerModel(target, threadModel);
+
+  expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
+  expect(savedEditInput.current).toMatchObject({ modelSelection: threadModel });
+});
+
 it("returns the picked model with the edit's text when the run starts", () => {
   const target = beginModelEdit("model-recovery");
   selectComposerModel(target, pickedModel);

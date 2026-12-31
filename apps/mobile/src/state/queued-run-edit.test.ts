@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import * as Atom from "effect/reactivity/Atom";
 import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   ComposerContextId,
   type ComposerContextRecord,
@@ -14,7 +16,9 @@ import {
   beginQueuedRunEdit,
   getQueuedRunEdit,
   queuedEditDraftKey,
+  recordQueuedRunEditModelPick,
   resolveQueuedEditPayload,
+  shouldSendQueuedEditModelSelection,
   type QueuedRunEdit,
 } from "./queued-run-edit";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
@@ -74,6 +78,36 @@ function record(attachment: ChatAttachment, index: number): ComposerContextRecor
   } as const;
   return attachment.type === "image" ? { ...binding, kind: "image" } : { ...binding, kind: "file" };
 }
+
+it("pins an explicitly reselected original model for a usage-limit-following edit", () => {
+  const threadKey = "thread-model-repick";
+  const original: ModelSelection = {
+    instanceId: ProviderInstanceId.make("provider"),
+    model: "model-a",
+  };
+  const queuedEdit = {
+    ...edit([]),
+    followsThreadSelectionOnUsageLimit: true,
+    modelSelection: original,
+  };
+  beginQueuedRunEdit(
+    threadKey,
+    queuedEdit,
+    Atom.make([{ id: queuedEdit.runId, status: "queued" }]),
+  );
+
+  recordQueuedRunEditModelPick(threadKey);
+
+  expect(getQueuedRunEdit(threadKey)?.modelSelectionPicked).toBe(true);
+  expect(
+    shouldSendQueuedEditModelSelection({
+      followsThreadSelectionOnUsageLimit: true,
+      hasModelSelection: true,
+      modelSelectionChanged: false,
+      modelSelectionPicked: getQueuedRunEdit(threadKey)?.modelSelectionPicked,
+    }),
+  ).toBe(true);
+});
 
 function context(attachmentIds: ReadonlyArray<string>): OrchestrationMessageContext {
   return { version: 1, records: attachmentIds.map((id, index) => record(image(id), index)) };

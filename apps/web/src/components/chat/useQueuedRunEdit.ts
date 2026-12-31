@@ -1,5 +1,5 @@
 import { getMessages, useMessages, msg } from "gt-react";
-import { trimMessageText } from "@t3tools/shared/model";
+import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -371,7 +371,7 @@ export function useQueuedRunEdit(input: {
       store.setPrompt(target, hydrated.text);
       if (run && !followsThreadSelection)
         store.setModelSelection(target, run.modelSelection, {
-          explicit: !followsThreadSelectionOnUsageLimit,
+          explicit: true,
           replaceOptions: true,
         });
       store.setThreadContexts(target, hydrated.threadContexts);
@@ -656,15 +656,19 @@ export function useQueuedRunEdit(input: {
         draftBeforeSave,
         useComposerDraftStore.getState().getComposerDraft(draftTarget),
       );
+    const selectedModelChanged =
+      editing.originalModelSelection !== undefined &&
+      !modelSelectionsEqual(content.modelSelection, editing.originalModelSelection);
+    const sendModelSelection = editing.followsThreadSelectionOnUsageLimit
+      ? editing.modelSelectionPicked === true || selectedModelChanged
+      : draftBeforeSave?.modelSelectionExplicit === true ||
+        (!editing.followsThreadSelection && !editing.followsThreadSelectionOnUsageLimit);
     const error = await submitQueuedRunEdit({
       environmentId,
       draftTarget,
       editing,
       content,
-      ...(draftBeforeSave?.modelSelectionExplicit === true ||
-      (!editing.followsThreadSelection && !editing.followsThreadSelectionOnUsageLimit)
-        ? { modelSelection: content.modelSelection }
-        : {}),
+      ...(sendModelSelection ? { modelSelection: content.modelSelection } : {}),
       editQueuedRun: editQueuedRunCommand,
       draftChanged,
     });

@@ -8,7 +8,9 @@ import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   pinnedQueuedEditModel,
+  queuedEditModelForDisplay,
   resolveQueuedEditExit,
+  shouldApplyQueuedEditModelReselection,
   type QueuedRunStatus,
 } from "./queuedRunEdit.ts";
 
@@ -57,6 +59,35 @@ describe("pinnedQueuedEditModel", () => {
         pickedModel: MODEL,
       }),
     ).toEqual(MODEL);
+  });
+});
+
+describe("queuedEditModelForDisplay", () => {
+  it("shows the queued model until a usage limit makes it follow the thread", () => {
+    expect(
+      queuedEditModelForDisplay({
+        modelSelection: MODEL,
+        followsThreadSelection: false,
+        followsThreadSelectionOnUsageLimit: true,
+      }),
+    ).toEqual(MODEL);
+    expect(
+      queuedEditModelForDisplay({
+        modelSelection: MODEL,
+        followsThreadSelection: false,
+        followsThreadSelectionOnUsageLimit: true,
+        usageLimitObserved: true,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("keeps a model tap on the displayed selection explicit for conditional followers", () => {
+    expect(
+      shouldApplyQueuedEditModelReselection({
+        followsThreadSelectionOnUsageLimit: true,
+      }),
+    ).toBe(true);
+    expect(shouldApplyQueuedEditModelReselection(null)).toBe(false);
   });
 });
 
