@@ -130,9 +130,6 @@ const layerDesktopClerk = (
           completeForwardedLaunch: Effect.sync(() => {
             events.push("completeForwardedLaunch");
           }),
-          configureAfterSingleInstanceLock: Effect.sync(() => {
-            events.push("configureAfterSingleInstanceLock");
-          }),
         }),
         fileSystemLayer,
       ),
@@ -167,7 +164,7 @@ describe("DesktopClerk", () => {
       userData: "/tmp/app-data/t3code-dev",
     },
   ])(
-    "runs pre-ready setup before creating the bridge ($name)",
+    "creates the bridge before startup can yield to the event loop ($name)",
     ({ isDevelopment, platform, userData }) => {
       const events: string[] = [];
       storageMock.mockReturnValue(storageAdapter);
@@ -187,7 +184,6 @@ describe("DesktopClerk", () => {
       assert.deepEqual(events, [
         `setPath:userData:${userData}`,
         "requestSingleInstanceLock",
-        "configureAfterSingleInstanceLock",
         "on:second-instance",
         "on:open-url",
         "on:open-file",
