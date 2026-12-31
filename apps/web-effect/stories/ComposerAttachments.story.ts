@@ -260,6 +260,38 @@ it.effect(
     ),
 );
 
+it.effect(
+  "a long paste's toast suggests no paste-as-text keys a project script has, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, {
+        _tag: "PastedLongText",
+        text: "x".repeat(40_000),
+        selection: { start: 0, end: 0 },
+      });
+      yield* play
+        .expect(Locator.text("Large paste attached as pasted-text.txt", { exact: false }))
+        .toExist();
+      yield* play
+        .expect(Locator.text("to keep a large paste inline", { exact: false }))
+        .toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          serverConfig: {
+            keybindings: [
+              ...DEFAULT_RESOLVED_KEYBINDINGS,
+              ...compileResolvedKeybindingsConfig([
+                { key: "mod+shift+v", command: "script.dev.run" },
+              ]),
+            ],
+          },
+        }),
+      ),
+    ),
+);
+
 it.effect("a rewound file uploads again and goes with the send, not as unavailable context", () =>
   Effect.gen(function* () {
     const server = (yield* PlayServers).primary;

@@ -91,3 +91,46 @@ it.live(
       Effect.provide(sourceControlBrowserApp({ primary: { issues: { hosted: [gitlab] } } })),
     ),
 );
+
+it.live("Preview then Write keeps the description's selection and undo history, as apps/web", () =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(Host, {}, container));
+    const field = () =>
+      container.querySelector<HTMLTextAreaElement>("textarea[aria-label='Description']")!;
+
+    yield* Effect.promise(() =>
+      userEvent.click(page.getByRole("button", { name: "Edit description" })),
+    );
+    yield* Effect.promise(() => expectElement.poll(field).not.toBeNull());
+    const saved = field().value;
+    field().focus();
+    field().setSelectionRange(saved.length, saved.length);
+    yield* Effect.promise(() => userEvent.keyboard(" plus typed words"));
+    const typed = `${saved} plus typed words`;
+    yield* Effect.promise(() => expectElement.poll(() => field().value).toBe(typed));
+    field().setSelectionRange(saved.length + 1, saved.length + 5, "forward");
+
+    yield* Effect.promise(() => userEvent.click(page.getByRole("button", { name: "Preview" })));
+    yield* Effect.promise(() => expectElement.poll(() => field()?.offsetParent ?? null).toBeNull());
+    yield* Effect.promise(() => userEvent.click(page.getByRole("button", { name: "Write" })));
+    yield* Effect.promise(() =>
+      expectElement.poll(() => document.activeElement === field()).toBe(true),
+    );
+    expectElement(field().value).toBe(typed);
+    expectElement([field().selectionStart, field().selectionEnd]).toEqual([
+      saved.length + 1,
+      saved.length + 5,
+    ]);
+
+    // The browser's own undo still takes the typing back.
+    document.execCommand("undo");
+    yield* Effect.promise(() => expectElement.poll(() => field().value).toBe(saved));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(sourceControlBrowserApp({ primary: { issues: { hosted: [gitlab] } } })),
+  ),
+);

@@ -197,7 +197,7 @@ it("a title save leaves the description and comment editors opened meanwhile ope
   assert.strictEqual(s.model.editingCommentId, "c-1");
 });
 
-it("a stack that turns ineligible while its merge confirm is open keeps the merge unsent, as apps/web", () => {
+it("a stack that turns ineligible or stale while its merge confirm is open keeps the merge unsent, as apps/web", () => {
   const { detail } = hostedPullRequest(142);
   const layer = (number: number, isDraft: boolean) => ({
     number,
@@ -244,6 +244,12 @@ it("a stack that turns ineligible while its merge confirm is open keeps the merg
   assert.strictEqual(s.model.stackConfirm, "merge");
   // The layer below turned back into a draft while the dialog was open.
   s.loaded("stack", stack(true)).send(PullRequestDetailPanelMessage.ConfirmedStackAction());
+  assert.strictEqual(s.model.stackConfirm, "merge");
+  assert.isNull(s.model.pending);
+  // An eligible stack whose read went back to waiting is stale, and refuses too.
+  s.loaded("stack", stack(false), { waiting: true }).send(
+    PullRequestDetailPanelMessage.ConfirmedStackAction(),
+  );
   assert.strictEqual(s.model.stackConfirm, "merge");
   assert.isNull(s.model.pending);
 });
