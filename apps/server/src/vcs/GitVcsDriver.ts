@@ -667,15 +667,15 @@ export class GitVcsDriver extends Context.Service<
       readonly cwd: string;
       readonly path: string;
     }) => Effect.Effect<SavedWorktreeHead | null, GitCommandError>;
-    /** Whether `restoreDeletedWorktree` can. Not with submodules: their checkout overwrites files. */
+    /** Whether `restoreDeletedWorktree` can. Not with submodules. */
     readonly holdsDeletedWorktreeHead: (input: {
       readonly cwd: string;
       readonly path: string;
     }) => Effect.Effect<boolean, GitCommandError>;
     /**
-     * Checks a worktree whose folder is gone out on the commit or branch Git still holds for it, or
-     * finishes one that was stopped. Never overwrites or deletes a file, and fails until each
-     * tracked file is there and matches. False when Git holds nothing to restore.
+     * Checks a worktree whose folder is gone out on the commit or branch Git still holds for it. The
+     * folder appears only once it is complete, and never replaces one that has files. False when
+     * there is nothing it can restore.
      */
     readonly restoreDeletedWorktree: (input: {
       readonly cwd: string;

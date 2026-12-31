@@ -16,12 +16,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import {
-  hasRestoreLock,
-  linkedAdminDir,
-  REMOVAL_MARK,
-  undoStoppedRemoval,
-} from "../vcs/worktreeRemoval.ts";
+import { linkedAdminDir, REMOVAL_MARK, undoStoppedRemoval } from "../vcs/worktreeRemoval.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -255,7 +250,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
   );
-  // Every turn start asks, so one listing of the small admin folder answers for all marks.
+  // Every turn start asks, so one listing of the small admin folder answers for both marks.
   const findInterrupted = Effect.fn("restoreMissingWorktree.findInterrupted")(
     function* (worktreePath: string) {
       const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
@@ -265,8 +260,6 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         adminDir,
         removal: names.includes(REMOVAL_MARK),
         submodules: names.includes(PENDING_SUBMODULES_MARK),
-        locked: names.includes("locked"),
-        restore: names.includes("locked") && (yield* hasRestoreLock(worktreePath)),
       };
     },
     Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -483,19 +476,11 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       );
     }
     const pending = branch !== null && interrupted?.submodules === true;
-    const restoring =
-      interrupted?.restore === true ||
-      // The lock can be someone else's and the restore still unfinished.
-      (branch === null && interrupted?.locked === true) ||
-      // A crash can leave `.git` created but not yet written, so it names no registration.
-      (branch === null &&
-        interrupted === null &&
-        (yield* fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
-          Effect.map((contents) => contents === ""),
-          Effect.orElseSucceed(() => false),
-        )));
+    const hasGit = fileSystem.exists(path.join(worktreePath, ".git"));
+    const noCheckout =
+      exists && !leftover && !(yield* hasGit.pipe(Effect.orElseSucceed(() => true)));
     if (
-      (exists && !leftover && !pending && !restoring) ||
+      (exists && !leftover && !pending && !noCheckout) ||
       !(yield* isManagedWorktreePath(worktreePath))
     )
       return;
@@ -504,17 +489,22 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       Effect.orElseSucceed(() => undefined),
     );
     if (project === undefined) return;
-    if (branch === null || restoring) {
-      // Only what Git still holds for this folder can come back. With nothing held, turn start
-      // reports the missing folder.
-      const restored = yield* gitWorkflow
-        .restoreDeletedWorktree({ cwd: project.workspaceRoot, path: worktreePath })
-        .pipe(
-          Effect.tapError(() => markRetainedCheckout(worktreePath)),
-          Effect.mapError(
-            (cause) => new WorktreeRecreateError({ worktreePath, branch: null, cause }),
-          ),
-        );
+    const target = { cwd: project.workspaceRoot, path: worktreePath };
+    if (noCheckout) {
+      // Files took the folder's place while it was restored: the saved commit is still there.
+      const saved = yield* gitWorkflow
+        .findSavedWorktreeHead(target)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (saved === null) return;
+      const cause = "The folder has files but no checkout.";
+      return yield* new WorktreeRecreateError({ worktreePath, branch: null, cause });
+    }
+    if (branch === null) {
+      const restored = yield* gitWorkflow.restoreDeletedWorktree(target).pipe(
+        Effect.tapError(() => markRetainedCheckout(worktreePath)),
+        Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
+      );
+      // With nothing held, turn start reports the missing folder.
       if (!restored) return;
     } else if (pending) {
       yield* finishInterrupted({ cwd: project.workspaceRoot, worktreePath }).pipe(

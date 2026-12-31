@@ -593,43 +593,39 @@ it.effect(
       yield* fs.writeFileString(notes, "committed");
       yield* git(worktreePath, ["add", "."]);
       yield* git(worktreePath, ["commit", "-m", "on no branch"]);
-      // Writes a file of the user's while Git is still checking out.
-      yield* git(workspaceRoot, ["config", "filter.late.smudge", "cat; echo mine > notes.md"]);
       const tip = yield* git(worktreePath, ["rev-parse", "HEAD"]);
       const deleteFolder = fs.remove(worktreePath, { recursive: true });
 
+      // A file of the user's that appears while Git is still checking out stays.
+      const late = `cat; mkdir -p "${worktreePath}"; echo mine > "${notes}"`;
+      yield* git(workspaceRoot, ["config", "filter.late.smudge", late]);
       yield* deleteFolder;
       const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
       assert.deepStrictEqual(yield* findRemovedWorktree(moved), Option.some(worktreePath));
-      // Refused until every tracked file matches, and the user's file stays.
-      yield* Effect.flip(restore.restore(moved));
-      assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
+      for (const sender of [moved, moved, thread])
+        assert.equal((yield* Effect.flip(restore.restore(sender)))._tag, "WorktreeRecreateError");
+      assert.deepEqual(yield* fs.readDirectory(worktreePath), ["notes.md"]);
       assert.equal((yield* fs.readFileString(notes)).trim(), "mine");
-      yield* git(worktreePath, ["restore", "notes.md"]);
-      yield* restore.restore(moved);
-      assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
-      assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "");
-      assert.equal(yield* git(workspaceRoot, ["for-each-ref", "refs/t3/"]), "");
-      assert.notInclude(yield* git(workspaceRoot, ["worktree", "list", "--porcelain"]), "locked");
-
-      // A lock someone sets during the restore is theirs.
-      yield* deleteFolder;
-      const lock = 'cat; echo "t3-restore mine" > "$(git rev-parse --git-dir)/locked"';
-      yield* git(workspaceRoot, ["config", "filter.late.smudge", lock]);
-      assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
-      yield* Effect.flip(restore.restore(moved));
-      const listed = yield* git(workspaceRoot, ["worktree", "list", "--porcelain"]);
-      assert.include(listed, "locked t3-restore mine");
-      yield* git(workspaceRoot, ["worktree", "unlock", worktreePath]);
       yield* git(workspaceRoot, ["config", "filter.late.smudge", "cat"]);
 
-      // Files put there since are the user's.
+      // A restore that was stopped leaves its own folder behind.
       yield* deleteFolder;
-      yield* fs.makeDirectory(worktreePath);
-      yield* fs.writeFileString(notes, "keep me");
+      const staged = `${worktreePath}.t3-restore`;
+      yield* git(workspaceRoot, ["worktree", "add", "--detach", staged]);
       yield* restore.restore(moved);
-      assert.deepEqual(yield* fs.readDirectory(worktreePath), ["notes.md"]);
-      yield* fs.remove(notes);
+      assert.isFalse(yield* fs.exists(staged));
+      assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), tip);
+      assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "");
+      assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+      assert.equal(yield* git(workspaceRoot, ["for-each-ref", "refs/t3/"]), "");
+
+      // Someone's lock keeps the worktree as it is.
+      yield* git(workspaceRoot, ["worktree", "lock", worktreePath]);
+      yield* deleteFolder;
+      assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
+      assert.isFalse(yield* fs.exists(worktreePath));
+      yield* git(workspaceRoot, ["worktree", "unlock", worktreePath]);
+
       const kept = path.join(worktreePath, "node_modules", "kept");
       yield* fs.makeDirectory(kept, { recursive: true });
       assert.equal((yield* Effect.flip(restore.restore(moved)))._tag, "WorktreeRecreateError");
