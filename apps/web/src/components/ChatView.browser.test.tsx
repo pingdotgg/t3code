@@ -436,7 +436,7 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
 });
 
 it.each(["image only", "text with an image"] as const)(
-  "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
+  "a failed first send (%s) keeps the new draft and lets the user copy the failed message",
   async (kind) => {
     using _environment = installFakeEnvironment([]);
     const slug = kind.replaceAll(" ", "-");
@@ -478,12 +478,8 @@ it.each(["image only", "text with an image"] as const)(
 
     await expect.element(page.getByText("Message not sent")).toBeVisible();
     await expect.element(editor).toHaveTextContent("next draft");
-    if (kind === "image only") {
-      // With no text there is nothing to copy.
-      expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
-      return;
-    }
 
+    const failedText = kind === "image only" ? "shot.png" : "Describe this";
     const copied = new DataTransfer();
     using _copyText = vi
       .spyOn(navigator.clipboard, "writeText")
@@ -500,7 +496,7 @@ it.each(["image only", "text with an image"] as const)(
       }
     });
     await page.getByRole("button", { name: "Copy message", exact: true }).click();
-    await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
+    await vi.waitFor(() => expect(copied.getData("text/plain")).toContain(failedText));
     await editor.click();
     await act(() =>
       editor
@@ -509,7 +505,7 @@ it.each(["image only", "text with an image"] as const)(
           new ClipboardEvent("paste", { clipboardData: copied, bubbles: true, cancelable: true }),
         ),
     );
-    expect(editor.element().textContent).toContain("Describe this");
+    expect(editor.element().textContent).toContain(failedText);
     await vi.waitFor(() =>
       expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
     );
