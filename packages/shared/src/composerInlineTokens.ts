@@ -115,10 +115,9 @@ const FILE_LINK_OPEN_REGEX = new RegExp(
   "gu",
 );
 const FILE_LINK_DESTINATION_REGEX = new RegExp(
-  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+  `([^()\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
   "uy",
 );
-const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
 // One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
   `^(?:[${FILE_LINK_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
@@ -153,25 +152,17 @@ function stripTrailingMentionPunctuation(path: string): string {
   return path.slice(0, end);
 }
 
-// Full-width punctuation starts a link without a space, so unclosed links in CJK text would rescan
-// to the same `)` or whitespace from every mark. A destination that failed there fails the same
-// way for each later link whose destination starts before it, so those are skipped.
+// File link destinations percent-encode parentheses, so stopping at `(` keeps an unclosed link
+// from spanning into a later `[label](path)` and keeps each destination scan disjoint.
 function* fileLinkMatches(text: string) {
   if (!text.includes("](")) return;
   const open = new RegExp(FILE_LINK_OPEN_REGEX);
-  let failedThrough = -1;
   for (let match = open.exec(text); match; match = open.exec(text)) {
     const destinationStart = match.index + match[0].length;
     FILE_LINK_DESTINATION_REGEX.lastIndex = destinationStart;
-    const destination =
-      destinationStart > failedThrough ? FILE_LINK_DESTINATION_REGEX.exec(text) : null;
+    const destination = FILE_LINK_DESTINATION_REGEX.exec(text);
     if (!destination) {
-      if (destinationStart > failedThrough) {
-        FILE_LINK_DESTINATION_RUN_REGEX.lastIndex = destinationStart;
-        FILE_LINK_DESTINATION_RUN_REGEX.exec(text);
-        failedThrough = FILE_LINK_DESTINATION_RUN_REGEX.lastIndex;
-      }
-      open.lastIndex = match.index + 1;
+      open.lastIndex = destinationStart;
       continue;
     }
     open.lastIndex = FILE_LINK_DESTINATION_REGEX.lastIndex;
