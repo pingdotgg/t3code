@@ -391,14 +391,16 @@ const make = Effect.gen(function* () {
         );
       }
       yield* recordLinkExpiry(resolved.link, response.headers);
+      // A complete but unreadable 200 may follow a committed launch.
+      const unreadable = (message: string) => {
+        if (input.membership) input.membership.joined ??= "unknown";
+        return ToolFailures.orchestrationFailure("peer_response", message);
+      };
       const body = yield* decodeToolCallResponse(
         responseJson(response.headers["content-type"], yield* response.text),
       ).pipe(
         Effect.mapError(() =>
-          ToolFailures.orchestrationFailure(
-            "peer_response",
-            "The linked environment answered in an unexpected shape.",
-          ),
+          unreadable("The linked environment answered in an unexpected shape."),
         ),
       );
       if (body.error !== undefined) {
@@ -407,12 +409,13 @@ const make = Effect.gen(function* () {
         );
       }
       if (body.result === undefined) {
-        return yield* ToolFailures.orchestrationFailure(
-          "peer_response",
-          "The linked environment returned no result.",
-        );
+        return yield* unreadable("The linked environment returned no result.");
       }
       const text = body.result.content.map((part) => part.text ?? "").join("");
+      const meta = body.result._meta;
+      const key = McpInvocationContext.LAUNCH_GROUP_HEADER;
+      const joined = meta && typeof meta === "object" && key in meta ? meta[key] : undefined;
+      if (input.membership && typeof joined === "boolean") input.membership.joined = joined;
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
@@ -431,16 +434,11 @@ const make = Effect.gen(function* () {
               ),
         );
       }
-      const meta = body.result._meta;
-      const key = McpInvocationContext.LAUNCH_GROUP_HEADER;
-      const joined = meta && typeof meta === "object" && key in meta ? meta[key] : undefined;
-      if (input.membership && typeof joined === "boolean") input.membership.joined = joined;
       const success = Schema.fromJsonString(input.success);
       return yield* Schema.decodeEffect(success)(text).pipe(
         Effect.map(Result.succeed),
         Effect.mapError(() =>
-          ToolFailures.orchestrationFailure(
-            "peer_response",
+          unreadable(
             "The linked environment's answer did not match this version. Update both environments.",
           ),
         ),

@@ -625,7 +625,13 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
+      const membership = scope.client?.linked
+        ? yield* McpInvocationContext.LaunchGroupResult
+        : undefined;
       const launch = ThreadMessageIntake.launchThread({
+        onGroupCommitted(group) {
+          if (membership) membership.joined = group.id === scope.launchGroup?.id;
+        },
         commandId,
         threadId,
         projectId,
@@ -703,16 +709,13 @@ const launchesThread = McpToolAccess.startsThreads(
         }),
       );
       const thread = result.projection.thread;
-      // A replay of a worker born without a group may have lost its first reply.
-      // Leave that join to the sender, which knows whether it already ran.
+      // On success use current membership. An ungrouped creation may still need its first late join.
       if (
-        scope.client?.linked &&
-        (result.createdGrouped || (scope.launchGroup && (!scope.threadGroups || thread.group)))
-      ) {
-        const membership = yield* McpInvocationContext.LaunchGroupResult;
-        if (membership)
-          membership.joined = !!scope.launchGroup && thread.group?.id === scope.launchGroup.id;
-      }
+        membership &&
+        scope.launchGroup &&
+        (membership.joined !== undefined || !scope.threadGroups || thread.group)
+      )
+        membership.joined = thread.group?.id === scope.launchGroup.id;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)

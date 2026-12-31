@@ -134,6 +134,8 @@ export interface ThreadLaunchInput {
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
+  /** The original creation event, including on replay, before any follow-up read can fail. */
+  readonly onGroupCommitted?: (group: ThreadGroup) => void;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -177,8 +179,6 @@ export interface ThreadLaunchPreparationInput {
 }
 
 export interface ThreadLaunchResult {
-  /** The original creation event, even when replaying after a manual removal. */
-  readonly createdGrouped?: boolean;
   readonly threadId: ThreadId;
   readonly projection: OrchestrationV2ThreadProjection;
   /** The launch's last write (the initial message, else the thread claim) was accepted before this call. */
@@ -1790,6 +1790,11 @@ const make = Effect.gen(function* () {
       const threadId =
         claimed.storedEvents.find((stored) => stored.event.type.startsWith("thread."))?.event
           .threadId ?? candidateThreadId;
+      if (input.onGroupCommitted) {
+        const created = claimed.storedEvents.find(({ event }) => event.type === "thread.created");
+        if (created?.event.type === "thread.created" && created.event.payload.group)
+          input.onGroupCommitted(created.event.payload.group);
+      }
       const claimIncludesMessage = claimed.storedEvents.some(
         (stored) => stored.event.type === "run.created",
       );
@@ -1962,9 +1967,6 @@ const make = Effect.gen(function* () {
       return {
         threadId,
         projection,
-        createdGrouped: claimed.storedEvents.some(
-          ({ event }) => event.type === "thread.created" && event.payload.group != null,
-        ),
         // An attempt that failed after claiming the thread recorded nothing, so
         // only a repeat of the final write counts as resumed.
         resumed:

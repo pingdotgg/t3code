@@ -86,7 +86,7 @@ export const SENDER_THREAD_HEADER = "t3-sender-thread";
 export const LAUNCH_GROUP_HEADER = "t3-launch-group";
 /** A replay of an originally ungrouped launch can still need its first late join. */
 export interface LaunchGroupResult {
-  joined?: boolean;
+  joined?: boolean | "unknown";
   group?: ThreadGroup | undefined;
 }
 export const LaunchGroupResult = Context.Reference<LaunchGroupResult | undefined>(
