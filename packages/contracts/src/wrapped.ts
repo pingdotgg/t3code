@@ -106,7 +106,10 @@ export const WrappedHistory = Schema.Struct({
    * from threads has it only when every thread could be read.
    */
   namesRetired: Schema.optionalKey(Schema.Literal(1)),
-  /** Set when prompt families identify the provider that ran them. */
+  /**
+   * Set since a prompt's family is the provider that ran it, not who made the model. A saved year
+   * without it is read again.
+   */
   providerFamilies: Schema.optionalKey(Schema.Literal(1)),
   /** Set since prompts that open with a file path count. A saved year without it is read again. */
   countsPaths: Schema.optionalKey(Schema.Literal(1)),

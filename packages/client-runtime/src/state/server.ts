@@ -1939,16 +1939,17 @@ export function createServerEnvironmentAtoms<R, E>(
                   );
                   if (Option.isNone(saved)) return rebuilt;
                   const old = saved.value;
-                  if (
-                    old.fromThreads !== 1 ||
-                    (old.namesRetired === 1 && old.providerFamilies === 1)
-                  )
-                    return Effect.succeed(old);
-                  // Threads that cannot be read now may have been when this year was saved.
+                  const isCurrent = old.namesRetired === 1 && old.providerFamilies === 1;
+                  if (old.fromThreads !== 1 || isCurrent) return Effect.succeed(old);
+                  // Threads that cannot be read now, or were deleted since, may only be in the
+                  // saved year.
                   return rebuilt.pipe(
-                    Effect.map((history) =>
-                      history.namesRetired === 1 && history.providerFamilies === 1 ? history : old,
-                    ),
+                    Effect.map((history) => {
+                      const read = new Set(history.threads);
+                      return history.namesRetired === 1 && old.threads.every((id) => read.has(id))
+                        ? history
+                        : old;
+                    }),
                     Effect.catchCause(() => Effect.succeed(old)),
                   );
                 },

@@ -793,7 +793,8 @@ function spendReport(
   // Only compare prompt leader vs spend leader inside the priced window.
   const windowPrompts = prompts.filter((prompt) => prompt.sentAt >= sinceAt);
   const [topPromptFamily] = Array.from(
-    Map.groupBy(windowPrompts, (prompt) => prompt.family),
+    // Spend goes by who made the model, so the prompts beside it do too.
+    Map.groupBy(windowPrompts, (prompt) => prompt.model?.family ?? prompt.family),
     ([family, list]) => ({ family, count: list.length }),
   ).sort((a, b) => b.count - a.count);
   const [topSpendFamily] = Array.from(byFamily, ([family, usd]) => ({ family, usd })).sort(

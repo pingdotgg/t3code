@@ -69,7 +69,7 @@ const readShells = Effect.fnUntraced(function* () {
 const readThread = (threadId: OrchestrationV2ThreadShell["id"]) =>
   request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
     threadId,
-    fields: ["runs", "subagents"],
+    fields: ["runs", "subagents", "providerThreads"],
   }).pipe(
     Effect.retry({ times: 1 }),
     Effect.catchTags({ OrchestrationV2GetThreadProjectionError: () => Effect.succeed(null) }),
@@ -158,11 +158,16 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     // A server that does not know `fields` sends the thread itself, which is far too much to read.
     if (projection.turnItems.length > 0 || projection.visibleTurnItems.length > 0) return false;
     const runs = new Map(projection.runs.map((run) => [run.id, run]));
+    // An instance can be removed or given another driver later. This keeps the one that ran.
+    const ranBy = new Map(projection.providerThreads.map(({ id, driver }) => [id, driver]));
+    const runDriver = (run: (typeof projection.runs)[number]) =>
+      (run.providerThreadId === null ? undefined : ranBy.get(run.providerThreadId)) ??
+      driverOf(run.providerInstanceId);
     for (const run of projection.runs) {
       addTurn(id, run.startedAt, run.completedAt);
       const at = DateTime.toEpochMillis(run.requestedAt);
       if (!CLIENT_MESSAGE_ID.test(run.userMessageId) || !within(at, FROM)) continue;
-      const driver = driverOf(run.providerInstanceId);
+      const driver = runDriver(run);
       const m = indexOf(driver, run.modelSelection.model);
       prompts.push({
         t: thread(id),

@@ -46,7 +46,8 @@ interface PromptRow {
   readonly source: string | null;
   readonly opening: string | null;
   readonly runId: string | null;
-  readonly driver: string | null;
+  /** The driver that ran it, or a provider instance for a prompt that reached none. */
+  readonly ranBy: string | null;
   readonly model: string | null;
 }
 
@@ -92,12 +93,15 @@ const make = Effect.gen(function* () {
       -- Past the 255 bytes a file name can have, so a path always shows its second slash.
       substr(ltrim(json_extract(message.payload_json, '$.text')), 1, 300) AS "opening",
       run.run_id AS "runId",
-      COALESCE(run.provider, thread.default_provider) AS "driver",
+      COALESCE(ran.driver, run.provider, thread.default_provider) AS "ranBy",
       json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
         AS "model"
     FROM orchestration_v2_projection_messages AS message
     JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = message.thread_id
     LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+    -- An instance can be removed or given another driver later. This keeps the one that ran.
+    LEFT JOIN orchestration_v2_projection_provider_threads AS ran
+      ON ran.provider_thread_id = run.provider_thread_id
     WHERE message.role = 'user'
       AND message.created_at >= ${WRAPPED_FROM}
       AND message.created_at < ${WRAPPED_UNTIL}
@@ -309,7 +313,7 @@ const make = Effect.gen(function* () {
 
     const prompts = promptRows
       .map((row): WrappedHistory["prompts"][number] => {
-        const named = model(row.driver, row.model);
+        const named = model(row.ranBy, row.model);
         const typed =
           !isSlashCommand({ text: row.opening ?? "", attachments: [] }) &&
           !row.messageId.startsWith("async-answer:") &&
@@ -317,7 +321,7 @@ const make = Effect.gen(function* () {
         return {
           t: thread(row.threadId),
           at: Date.parse(row.sentAt),
-          f: wrappedProviderFamilyOf(driverOf(row.driver)),
+          f: wrappedProviderFamilyOf(driverOf(row.ranBy)),
           // A thread without stored runs only knows the last model it used.
           ...(row.runId === null || named === undefined ? {} : { m: named }),
           ...(row.source === "mobile" ? { phone: 1 } : {}),
