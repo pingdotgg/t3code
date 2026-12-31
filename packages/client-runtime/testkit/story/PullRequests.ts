@@ -23,6 +23,7 @@ import {
   type PullRequestListStatsInput,
   type PullRequestRef,
   type PullRequestRefreshSignal as PullRequestRefreshSignalType,
+  type PullRequestCommentInput,
   type PullRequestUpdateInput,
 } from "@t3tools/contracts/pullRequest";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -429,6 +430,7 @@ type MutationInputs = {
   readonly runAction: RunActionInput;
   readonly update: PullRequestUpdateInput;
   readonly setLabels: SetLabelsInput;
+  readonly comment: PullRequestCommentInput;
 };
 
 interface MountedAtomEntry {
@@ -886,11 +888,30 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
     }),
   );
 
-  for (const method of [WS_METHODS.pullRequestsUpdate, WS_METHODS.pullRequestsSetLabels] as const) {
+  for (const method of [
+    WS_METHODS.pullRequestsUpdate,
+    WS_METHODS.pullRequestsSetLabels,
+    WS_METHODS.pullRequestsComment,
+  ] as const) {
     host.setRpcHandler(method, ({ socket, request }) =>
       Effect.gen(function* () {
         if (cfg.gate === "mutations") yield* waitGate("mutation");
         if (cfg.failMutation !== null) return failPr(socket, request.id, cfg.failMutation);
+        if (method === WS_METHODS.pullRequestsComment) {
+          cfg.comments = [
+            ...cfg.comments,
+            {
+              id: `host-${cfg.comments.length + 1}`,
+              kind: "issue-comment",
+              author: null,
+              body: (request.payload as { readonly body: string }).body,
+              createdAt: "2026-10-27T11:00:00Z",
+              url: null,
+              path: null,
+              reviewState: null,
+            },
+          ];
+        }
         if (method === WS_METHODS.pullRequestsUpdate) {
           const title = (request.payload as { readonly title?: string }).title;
           if (title !== undefined) {
@@ -1412,10 +1433,15 @@ export const PullRequests = {
                 session.registry,
                 target as { environmentId: EnvironmentId; input: PullRequestUpdateInput },
               )
-            : session.atoms.setLabels.run(
-                session.registry,
-                target as { environmentId: EnvironmentId; input: SetLabelsInput },
-              );
+            : kind === "comment"
+              ? session.atoms.comment.run(
+                  session.registry,
+                  target as { environmentId: EnvironmentId; input: PullRequestCommentInput },
+                )
+              : session.atoms.setLabels.run(
+                  session.registry,
+                  target as { environmentId: EnvironmentId; input: SetLabelsInput },
+                );
       return runOrFork(session, effect, options);
     });
   },

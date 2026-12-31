@@ -93,7 +93,7 @@ export function usePullRequestPermissions(
         pr.viewerPermissions.labels !== false,
       canSetLabels,
       canReact: connected && canSetReaction && pr !== null && canReactPullRequestDescription(pr),
-      canReactComment: (comment: Pick<PullRequestComment, "kind">) =>
+      canReactComment: (comment: Pick<PullRequestComment, "id" | "kind">) =>
         connected && canSetReaction && pr !== null && canReactPullRequestComment(pr, comment),
       canRequestReviewers:
         connected &&

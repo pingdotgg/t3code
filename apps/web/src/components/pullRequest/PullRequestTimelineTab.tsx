@@ -59,7 +59,10 @@ import {
   type PullRequestTimelineEvent,
   type PullRequestTimelineThread,
 } from "./pullRequestDetail.logic";
-import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
+import {
+  canEditPullRequestComment,
+  isPendingPullRequestComment,
+} from "@t3tools/client-runtime/pull-request-editing";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
@@ -72,6 +75,7 @@ import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import {
   PullRequestActorAvatar,
+  PullRequestCommentTime,
   PullRequestDiffStat,
   PullRequestMetaLine,
   PullRequestReviewOutcomeIcon,
@@ -211,7 +215,7 @@ function AddToChatButton({
 }) {
   const gt = useGT();
   const onAddToChat = reactions.onAddToChat;
-  return onAddToChat === undefined ? null : (
+  return onAddToChat === undefined || isPendingPullRequestComment(comment) ? null : (
     <SharedTooltipTrigger
       render={
         <Button
@@ -346,7 +350,7 @@ function ConversationCard({
             </h2>
             <PullRequestMetaLine className="mt-1 flex-wrap text-2xs text-muted-foreground">
               <span>
-                <RelativeTime timestamp={event.at} />
+                <PullRequestCommentTime id={event.id} createdAt={event.at} />
               </span>
               {showPath && event.path ? (
                 <span className="inline-flex min-w-0 items-center gap-1">

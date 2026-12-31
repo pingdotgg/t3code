@@ -22,7 +22,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import { RelativeTime } from "../../components/RelativeTime";
-import { PullRequestAvatar } from "./PullRequestPresentation";
+import { PullRequestAvatar, PullRequestCommentTime } from "./PullRequestPresentation";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
 import { collapsedTimelineCommentMarkdown } from "./PullRequestTimeline.logic";
@@ -164,7 +164,7 @@ function TimelineComment({
           </Text>
         </View>
         <Text className="text-2xs text-foreground-tertiary">
-          <RelativeTime timestamp={comment.createdAt} />
+          <PullRequestCommentTime comment={comment} />
         </Text>
       </View>
       {comment.path ? (

@@ -34,7 +34,8 @@ function useActionSubmission(params: PullRequestParams) {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const submit = async (operation: () => Promise<void>) => {
+  // A posted comment re-reads the activity itself; a second refresh would restart that read.
+  const submit = async (operation: () => Promise<void>, rereadActivity = true) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -42,7 +43,7 @@ function useActionSubmission(params: PullRequestParams) {
     const result = await settlePromise(async () => {
       await operation();
       refreshDetail();
-      refreshActivity();
+      if (rereadActivity) refreshActivity();
       if (navigation.isFocused()) navigation.goBack();
     });
     pending.current = false;
@@ -153,7 +154,7 @@ export function PullRequestReviewSheet({
           : { ...current, comment: current.comment === submitted.comment ? "" : current.comment },
       );
       await store.flush();
-    });
+    }, reviewing);
   return (
     <SheetContent
       title={reviewing ? gt`Submit review` : gt`Add comment`}

@@ -18,9 +18,9 @@ import {
 } from "lucide-react";
 import { type M, msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { isPendingPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
-import { RelativeTime } from "~/components/RelativeTime";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import {
@@ -39,7 +39,11 @@ import {
   trimCommentBody,
   visibleBody,
 } from "./pullRequestDetail.logic";
-import { PullRequestActorAvatar, PullRequestActorLabel } from "./pullRequestPresentation";
+import {
+  PullRequestActorAvatar,
+  PullRequestActorLabel,
+  PullRequestCommentTime,
+} from "./pullRequestPresentation";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 import { PullRequestReactionBar } from "./PullRequestReactions";
@@ -447,12 +451,12 @@ export function ReviewThreadCard({
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <PullRequestActorLabel actor={comment.author} />
                   <span>
-                    <RelativeTime timestamp={comment.createdAt} />
+                    <PullRequestCommentTime id={comment.id} createdAt={comment.createdAt} />
                   </span>
                   <PullRequestReactionBar
                     className="ml-auto justify-end"
                     reactions={comment.reactions ?? []}
-                    canReact={canReact}
+                    canReact={canReact && !isPendingPullRequestComment(comment)}
                     subjectId={comment.id}
                     environmentId={environmentId}
                     reference={reference}

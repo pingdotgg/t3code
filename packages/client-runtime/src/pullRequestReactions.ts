@@ -1,6 +1,7 @@
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
+import { isPendingPullRequestComment } from "./pullRequestEditing.ts";
 import type {
   PullRequestComment,
   PullRequestDetail,
@@ -10,9 +11,10 @@ import type {
 
 export function canReactPullRequestComment(
   detail: Pick<PullRequestDetail, "provider" | "capabilities">,
-  comment: Pick<PullRequestComment, "kind">,
+  comment: Pick<PullRequestComment, "kind"> & { readonly id?: string },
 ): boolean {
   if (detail.capabilities.reactions !== true) return false;
+  if (comment.id !== undefined && isPendingPullRequestComment({ id: comment.id })) return false;
   if (comment.kind !== "review") return true;
   return !["gitcafe", "gitlab", "bitbucket-data-center"].includes(detail.provider);
 }

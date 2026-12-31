@@ -26,14 +26,13 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { RelativeTime } from "../../components/RelativeTime";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { compareTimestamps } from "../../lib/time";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { PullRequestMarkdown, PullRequestMarkdownRepository } from "./PullRequestMarkdown";
-import { PullRequestAvatar } from "./PullRequestPresentation";
+import { PullRequestAvatar, PullRequestCommentTime } from "./PullRequestPresentation";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
@@ -133,7 +132,6 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       store.update((draft) => (draft.comment === submitted ? { ...draft, comment: "" } : draft));
       void store.flush();
       setNotice(gt`Reply posted.`);
-      refresh();
       return response;
     });
   const toggleResolved = () =>
@@ -282,7 +280,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>
                   <Text className="text-2xs text-foreground-muted">
-                    <RelativeTime timestamp={comment.createdAt} />
+                    <PullRequestCommentTime comment={comment} />
                   </Text>
                 </View>
                 <PullRequestMarkdown markdown={comment.body} />

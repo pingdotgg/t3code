@@ -15,7 +15,11 @@ import {
   PullRequestLinkedThreadsResult,
   PullRequestOperationError,
   PullRequestSummary,
+  pullRequestConversationThreads,
   type PullRequestActor,
+  type PullRequestOverviewThread,
+  type PullRequestReviewThread,
+  type PullRequestThreadComment,
   type PullRequestActionInput,
   type PullRequestListInput,
   type PullRequestListStatsInput,
@@ -37,6 +41,7 @@ import {
 import { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -68,6 +73,7 @@ import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
+import { PENDING_PULL_REQUEST_COMMENT_ID } from "../pullRequestEditing.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
@@ -198,6 +204,8 @@ export interface PullRequestPendingEdit {
     readonly applied: boolean;
     readonly labels: ReadonlyArray<PullRequestLabel>;
   };
+  /** A comment being sent, or a reply when it names a thread. */
+  readonly comment?: PullRequestThreadComment & { readonly threadId?: string };
 }
 
 type EditedField = "state" | "isDraft" | "autoMergeEnabled" | "title" | "body";
@@ -299,6 +307,52 @@ function withLabelEdit<T extends { readonly labels: ReadonlyArray<PullRequestLab
       ]
     : value.labels.filter((label) => !names.has(label.name));
   return labels.length === value.labels.length ? value : { ...value, labels };
+}
+
+function withPendingComments(
+  activity: PullRequestActivity,
+  edits: ReadonlyArray<PullRequestPendingEdit>,
+): PullRequestActivity {
+  const pending = edits.flatMap((edit) => edit.comment ?? []);
+  if (pending.length === 0) return activity;
+  const replies = pending.filter((comment) => comment.threadId !== undefined);
+  const withReplies = <Thread extends PullRequestReviewThread | PullRequestOverviewThread>(
+    threads: ReadonlyArray<Thread>,
+  ) =>
+    replies.length === 0
+      ? threads
+      : threads.map((thread) => {
+          const added = replies
+            .filter((reply) => reply.threadId === thread.id)
+            .map(({ threadId: _thread, ...reply }) => reply);
+          return added.length === 0
+            ? thread
+            : {
+                ...thread,
+                comments: [...thread.comments, ...added],
+                ...(thread.commentCount === undefined
+                  ? {}
+                  : { commentCount: thread.commentCount + added.length }),
+              };
+        });
+  return {
+    ...activity,
+    comments: [
+      ...activity.comments,
+      ...pending
+        .filter((comment) => comment.threadId === undefined)
+        .map((comment) => ({
+          ...comment,
+          kind: "issue-comment" as const,
+          path: null,
+          reviewState: null,
+        })),
+    ],
+    reviewThreads: withReplies(activity.reviewThreads),
+    ...(activity.overviewThreads === undefined
+      ? {}
+      : { overviewThreads: withReplies(activity.overviewThreads) }),
+  };
 }
 
 function withLabelCandidateEdit(
@@ -1588,7 +1642,13 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       held.pipe(revalidateOnMount(PULL_REQUEST_ACTIVITY_STALE_TIME_MS)) as typeof held,
   );
   const activity = (target: Parameters<typeof heldActivity>[0]) =>
-    activityReaders(heldActivity(target));
+    activityReaders(
+      editedQuery(heldActivity(target), {
+        environmentId: target.environmentId,
+        concerns: (reference) => samePullRequest(target.input, reference),
+        edit: withPendingComments,
+      }),
+    );
   const detailAnswerAtoms = Atom.family((_key: string) =>
     Atom.make<{ readonly value: PullRequestDetail; readonly version: number } | null>(null).pipe(
       Atom.setIdleTTL(5 * 60_000),
@@ -1684,6 +1744,92 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       detail({ ...target, input: { ...target.input, allowStale: undefined } }),
       detail({ ...target, input: { ...target.input, allowStale: false } }),
     ].filter((atom) => registry.getNodes().has(atom));
+  let sentComments = 0;
+  /**
+   * The row a comment shows as while it is sent, or null where it could land somewhere else than
+   * the end of what is loaded, or the host did not name the viewer.
+   */
+  const pendingComment = (
+    registry: AtomRegistry.AtomRegistry,
+    target: {
+      readonly environmentId: EnvironmentId;
+      readonly input: PullRequestRef & { readonly body: string; readonly threadId?: string };
+    },
+  ): PullRequestPendingEdit | null => {
+    const shown = Option.getOrUndefined(
+      loadedValue<PullRequestActivity>(registry, heldActivity(target)),
+    );
+    const viewer = loadedDetails(registry, target)
+      .map((atom) => Option.getOrUndefined(loadedValue<PullRequestDetail>(registry, atom)))
+      .find((loaded) => loaded?.viewer !== undefined);
+    if (shown === undefined || viewer?.viewer === undefined) return null;
+    const { threadId, body } = target.input;
+    const complete =
+      threadId === undefined
+        ? !shown.commentsTruncated
+        : pullRequestConversationThreads(shown).some(
+            (thread) => thread.id === threadId && thread.nextCommentsCursor === undefined,
+          );
+    if (!complete) return null;
+    const login = viewer.viewer.toLowerCase();
+    const author = [viewer.author, ...viewer.reviewers].find(
+      (actor) => actor?.login.toLowerCase() === login,
+    ) ?? { login: viewer.viewer, name: null, avatarUrl: null };
+    return {
+      reference: pullRequestReference(target.input),
+      comment: {
+        id: `${PENDING_PULL_REQUEST_COMMENT_ID}${(sentComments += 1)}`,
+        author,
+        body,
+        createdAt: DateTime.formatIso(DateTime.nowUnsafe()),
+        url: null,
+        canEdit: false,
+        ...(threadId === undefined ? {} : { threadId }),
+      },
+    };
+  };
+  /**
+   * Shows a comment from the click. A refusal takes it away at once; an accepted one stays until
+   * the read sent after the host took it answers, so the host's own copy replaces it.
+   */
+  const showCommentWhileSending = <Target extends Parameters<typeof pendingComment>[1], A, E, C>(
+    command: C & AtomCommand<Target, A, E>,
+  ): C =>
+    ({
+      ...command,
+      run: (registry, target) =>
+        Effect.suspend(() => {
+          const held = heldActivity(target);
+          const reread = Effect.sync(() => {
+            if (registry.getNodes().has(held)) registry.refresh(held);
+          });
+          const edit = pendingComment(registry, target);
+          if (edit === null) return Effect.tap(command.run(registry, target), () => reread);
+          const edits = pullRequestPendingEditsAtom(target.environmentId);
+          const drop = Effect.sync(() =>
+            registry.update(edits, (current) => current.filter((entry) => entry !== edit)),
+          );
+          registry.update(edits, (current) => [...current, edit]);
+          return command
+            .run(registry, target)
+            .pipe(
+              Effect.onExit((exit) =>
+                Exit.isSuccess(exit)
+                  ? AtomRegistry.mount(registry, held).pipe(
+                      Effect.andThen(reread),
+                      Effect.andThen(
+                        AtomRegistry.getResult(registry, held, { suspendOnWaiting: true }),
+                      ),
+                      Effect.scoped,
+                      Effect.ignore,
+                      Effect.ensuring(drop),
+                      Effect.forkDetach,
+                    )
+                  : drop,
+              ),
+            );
+        }),
+    }) satisfies AtomCommand<Target, A, E>;
   const detailReadVersions = Atom.family((source: ReturnType<typeof detail>) =>
     Atom.family((answer: ReturnType<typeof detailAnswers>) =>
       Atom.make((get) => {
@@ -2163,13 +2309,15 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       }),
       (_registry, { input }) => updateEdit(input),
     ),
-    comment: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:pull-requests:comment",
-      tag: WS_METHODS.pullRequestsComment,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsComment, input),
-      scheduler: commandScheduler,
-      concurrency: serialPerEnvironment,
-    }),
+    comment: showCommentWhileSending(
+      createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:pull-requests:comment",
+        tag: WS_METHODS.pullRequestsComment,
+        execute: (input) => routedRequest(WS_METHODS.pullRequestsComment, input),
+        scheduler: commandScheduler,
+        concurrency: serialPerEnvironment,
+      }),
+    ),
     updateComment: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:update-comment",
       tag: WS_METHODS.pullRequestsUpdateComment,
@@ -2193,13 +2341,15 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
     }),
-    replyToThread: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:pull-requests:reply-to-thread",
-      tag: WS_METHODS.pullRequestsReplyToThread,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsReplyToThread, input),
-      scheduler: commandScheduler,
-      concurrency: serialPerEnvironment,
-    }),
+    replyToThread: showCommentWhileSending(
+      createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:pull-requests:reply-to-thread",
+        tag: WS_METHODS.pullRequestsReplyToThread,
+        execute: (input) => routedRequest(WS_METHODS.pullRequestsReplyToThread, input),
+        scheduler: commandScheduler,
+        concurrency: serialPerEnvironment,
+      }),
+    ),
     reviewerCandidates,
     /** The host's search for reviewers past the first page, keyed by what was typed. */
     reviewerSearch,

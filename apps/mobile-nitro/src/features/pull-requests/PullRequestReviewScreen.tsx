@@ -143,7 +143,8 @@ export function PullRequestReviewScreen() {
       });
       void store.flush();
       appAtomRegistry.refresh(pullRequests.detail(target));
-      appAtomRegistry.refresh(pullRequests.activity(target));
+      // The comment command reads the activity again itself.
+      if (reviewing) appAtomRegistry.refresh(pullRequests.activity(target));
       if (navigation.isFocused()) navigation.goBack();
       else if (clearedText) completions.reset();
     });

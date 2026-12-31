@@ -101,6 +101,12 @@ export function settleDescriptionSave(
   return { ...draft, saves, body: saved || saves > 0 ? draft.body : null };
 }
 
+export const PENDING_PULL_REQUEST_COMMENT_ID = "t3-pending:";
+
+/** A comment shown from the click that the host's own copy has not replaced yet. */
+export const isPendingPullRequestComment = (comment: { readonly id: string }) =>
+  comment.id.startsWith(PENDING_PULL_REQUEST_COMMENT_ID);
+
 /** Hosts do not support rewriting review summaries through comment mutations. */
 export function canEditPullRequestComment(
   detail: EditingSubject,

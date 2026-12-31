@@ -1,4 +1,5 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { isPendingPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
 import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
@@ -7,11 +8,24 @@ import { useGT, select } from "gt-react-native";
 import { View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
+import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useDiffColorOverrides } from "../diffs/useDiffColorOverrides";
 import { EmptyState } from "../../components/ui/EmptyState";
+
+/** When a comment was posted, or that it is still on its way to the host. */
+export function PullRequestCommentTime(props: {
+  readonly comment: { readonly id: string; readonly createdAt: string };
+}) {
+  const gt = useGT();
+  return isPendingPullRequestComment(props.comment) ? (
+    gt`Sending…`
+  ) : (
+    <RelativeTime timestamp={props.comment.createdAt} />
+  );
+}
 
 export function PullRequestReadStatus(props: {
   readonly pending: boolean;

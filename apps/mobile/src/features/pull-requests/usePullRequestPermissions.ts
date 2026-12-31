@@ -58,7 +58,7 @@ export function usePullRequestPermissions(params: PullRequestParams, pr: PullReq
       connected && canUpdate && pr !== null && canEditPullRequestMaintainerEdits(pr),
     canEditComment: (comment: Pick<PullRequestComment, "author" | "canEdit" | "kind">) =>
       connected && canUpdateComment && pr !== null && canEditPullRequestComment(pr, comment),
-    canReactComment: (comment: Pick<PullRequestComment, "kind">) =>
+    canReactComment: (comment: Pick<PullRequestComment, "id" | "kind">) =>
       connected && canSetReaction && pr !== null && canReactPullRequestComment(pr, comment),
     canReact: connected && canSetReaction && pr !== null && canReactPullRequestDescription(pr),
     canComment:

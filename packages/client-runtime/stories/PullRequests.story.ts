@@ -1456,6 +1456,85 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
     );
   });
 
+  describe("a comment shows from the click", () => {
+    const reference: PullRequestRef = {
+      projectId: ProjectId.make("project-1"),
+      repository: "acme/web",
+      number: 1,
+    };
+    const commentIds = (ids: ReadonlyArray<string>) => (value: unknown) =>
+      (value as { readonly comments: ReadonlyArray<{ readonly id: string }> }).comments
+        .map((comment) => comment.id)
+        .join() === ids.join();
+
+    it.effect("until the host's copy replaces it, and leaves when the host refuses", () =>
+      Story.make({
+        name: "pr-comment-shown-from-click",
+        hosts: [ORIGIN_HOST],
+      })(
+        ...connectOrigin({
+          refreshStream: "silent",
+          gate: "mutations",
+          detail: makeDetail({ viewer: "octo" }),
+        }),
+        PullRequests.openClient({ clearCache: true }),
+        PullRequests.mount(
+          ORIGIN_HOST,
+          [
+            { kind: "detail", as: "detail", input: reference },
+            { kind: "activity", as: "activity", input: reference },
+          ],
+          { load: "getResult" },
+        ),
+        PullRequests.mutate(
+          ORIGIN_HOST,
+          "comment",
+          { ...reference, body: "Looks good" },
+          { fork: "sending" },
+        ),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.expectAtom("activity", {
+          comments: [
+            {
+              id: expect.stringMatching(/^t3-pending:/),
+              body: "Looks good",
+              author: { login: "octo" },
+              canEdit: false,
+            },
+          ],
+        }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork("sending"),
+        PullRequests.awaitAtom("activity", commentIds(["host-1"])),
+        // One read after the host took it, and none while it was sent.
+        PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
+
+        PullRequests.configureHost(ORIGIN_HOST, {
+          gate: "mutations",
+          failMutation: new PullRequestOperationError({
+            operation: "comment",
+            detail: "You cannot comment here.",
+          }),
+        }),
+        PullRequests.mutate(
+          ORIGIN_HOST,
+          "comment",
+          { ...reference, body: "Refused" },
+          { fork: "refused" },
+        ),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.expectAtom("activity", {
+          comments: [{ id: "host-1" }, { body: "Refused" }],
+        }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork("refused"),
+        PullRequests.expectLastResult("failure"),
+        PullRequests.expectAtom("activity", { comments: [{ id: "host-1" }] }),
+        PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
+      ),
+    );
+  });
+
   describe("shared refresh streams, multi-client sync, scoped filtering, and linked-thread refreshes", () => {
     const p1 = ProjectId.make("project-1");
     const p2 = ProjectId.make("project-2");

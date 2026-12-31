@@ -2598,7 +2598,11 @@ export function PullRequestDetailPanel({
             shownHeadSha={shownHeadSha}
             actionPending={actionPending}
             onCommentAction={performCommentAction}
-            onCommented={refreshDetail}
+            // The comment command reads the activity again itself.
+            onCommented={() => {
+              refreshDetailQuery();
+              refreshNativeStack();
+            }}
             onReviewSubmitted={refreshDetail}
             openReviewRequest={openReviewRequest}
           />

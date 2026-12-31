@@ -44,7 +44,6 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { LRUCache } from "~/lib/lruCache";
 import { useOpenLink } from "~/browser/useOpenLink";
-import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatFullTimestamp } from "~/timestampFormat";
 
@@ -64,6 +63,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   PullRequestActorLabel,
   PullRequestCheckStatusIcon,
+  PullRequestCommentTime,
   pullRequestCheckStatusLabel,
   PullRequestLabelChip,
   PullRequestReviewDecisionGlyph,
@@ -97,6 +97,7 @@ import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
   descriptionDraftInForce,
+  isPendingPullRequestComment,
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
@@ -175,7 +176,7 @@ function CommentIdentity({
         }
       >
         <time dateTime={comment.createdAt}>
-          <RelativeTime timestamp={comment.createdAt} />
+          <PullRequestCommentTime id={comment.id} createdAt={comment.createdAt} />
         </time>
       </SharedTooltipTrigger>
     </h2>
@@ -311,7 +312,9 @@ function chatSubject(
       ? { kind: "thread", thread }
       : null;
   }
-  return visibleBody(comment.body) === null ? null : { kind: "comment", comment };
+  return visibleBody(comment.body) === null || isPendingPullRequestComment(comment)
+    ? null
+    : { kind: "comment", comment };
 }
 
 function AddToChatButton({ onClick }: { onClick: () => void }) {

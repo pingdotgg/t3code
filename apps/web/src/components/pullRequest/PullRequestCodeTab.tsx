@@ -1367,7 +1367,11 @@ function PullRequestCodeTab({
   };
 
   const runThreadCommand = useStableCallback(
-    async (label: string, run: () => Promise<{ readonly _tag: string }>): Promise<boolean> => {
+    async (
+      label: string,
+      run: () => Promise<{ readonly _tag: string }>,
+      refresh = true,
+    ): Promise<boolean> => {
       if (threadPending) return false;
       setThreadPending(true);
       const result = await run();
@@ -1376,7 +1380,7 @@ function PullRequestCodeTab({
         toastManager.add({ type: "error", title: label });
         return false;
       }
-      onRefresh();
+      if (refresh) onRefresh();
       return true;
     },
   );
@@ -1415,11 +1419,15 @@ function PullRequestCodeTab({
         return result.value;
       }}
       onReply={(body) =>
-        runThreadCommand(messages(msg("Reply could not be posted")), () =>
-          replyToThread({
-            environmentId,
-            input: { ...reference, threadId: thread.id, body },
-          }),
+        // The reply command reads the conversation again itself.
+        runThreadCommand(
+          messages(msg("Reply could not be posted")),
+          () =>
+            replyToThread({
+              environmentId,
+              input: { ...reference, threadId: thread.id, body },
+            }),
+          false,
         )
       }
       canEditComment={(comment) =>

@@ -1,12 +1,31 @@
+import { isPendingPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
+import { msg } from "gt-i18n";
 import { Children, Fragment, isValidElement, memo, type ReactNode } from "react";
 import { type ColorValue, Text, View } from "nitro-ui-renderer";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useDiffCountColors } from "../review/useDiffColors.ts";
 import { useTheme } from "../../ui/theme.ts";
+
+/** When a comment was written, or that it is still being sent. */
+export function CommentTime(props: {
+  readonly comment: { readonly id: string; readonly createdAt: string };
+  readonly color: ColorValue;
+}) {
+  const m = useMessages();
+  return isPendingPullRequestComment(props.comment) ? (
+    <Text fontSize={11} color={props.color}>
+      {m(msg("Sending…"))}
+    </Text>
+  ) : (
+    <RelativeTimeText timestamp={props.comment.createdAt} fontSize={11} color={props.color} />
+  );
+}
 
 /** A full-width capsule button, like apps/mobile's Button; `tone` defaults to its contrast tone. */
 export function PrimaryButton(props: {

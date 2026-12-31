@@ -17,7 +17,6 @@ import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.t
 import { appAtomRegistry } from "../../state/registry.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -27,7 +26,7 @@ import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { CommentFooter } from "./PullRequestTimeline.tsx";
-import { Avatar, ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
+import { Avatar, CommentTime, ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
 
 type DiscussionRows = {
   block: { readonly node: ReactNode };
@@ -142,10 +141,8 @@ export function PullRequestDiscussionScreen() {
       { reportFailure: false },
     );
     const failure = commandError(result);
-    if (failure === null) {
-      setNotice(mNow(msg("Reply posted.")));
-      refresh();
-    }
+    // The command reads the activity again itself.
+    if (failure === null) setNotice(mNow(msg("Reply posted.")));
     return failure;
   };
 
@@ -238,7 +235,7 @@ export function PullRequestDiscussionScreen() {
             >
               {comment.author?.login ?? m(msg("Unknown author"))}
             </Text>
-            <RelativeTimeText timestamp={comment.createdAt} fontSize={11} color={theme.secondary} />
+            <CommentTime comment={comment} color={theme.secondary} />
           </View>
           <ForgeMarkdown text={comment.body} />
           <CommentFooter
