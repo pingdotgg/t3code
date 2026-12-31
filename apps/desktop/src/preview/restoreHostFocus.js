@@ -1,4 +1,4 @@
-((guestId) => {
+((guestId, hasDevTools) => {
   const state = globalThis.__t3PreviewFocus;
   const index = state ? state.presses.indexOf(guestId) : -1;
   if (index < 0) return;
@@ -11,8 +11,11 @@
       if (state.saved?.tagName === "WEBVIEW") {
         // The clicked page keeps the keys until it lets go, also when the person's tab is gone.
         current.blur();
-        if (state.saved.isConnected && state.saved.ariaHidden !== "true")
+        if (state.saved.isConnected && state.saved.ariaHidden !== "true") {
           personPage = state.saved.getWebContentsId();
+          // In this same step: the app focuses the composer once nothing holds focus.
+          if (hasDevTools) state.saved.focus({ preventScroll: true });
+        }
       } else if (state.saved?.isConnected) state.saved.focus({ preventScroll: true });
     }
   } catch {}
@@ -26,4 +29,4 @@
   // Focus did not come back, so the field really lost it.
   state.saved.dispatchEvent(new FocusEvent("blur"));
   state.saved.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-})(__guestId__);
+})(__guestId__, __hasDevTools__);

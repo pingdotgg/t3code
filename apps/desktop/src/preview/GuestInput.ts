@@ -159,14 +159,22 @@ const sendPointerPress = async (
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.
   // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
   // queue, but never replay a timed-out press after the user eventually finishes typing.
-  await host.executeJavaScript(saveHostFocusScript.replace("__guestId__", String(webContents.id)));
+  const savedPage: unknown = await host.executeJavaScript(
+    saveHostFocusScript.replace("__guestId__", String(webContents.id)),
+  );
   try {
     return await dispatch();
   } finally {
     if (!host.isDestroyed()) {
+      // Open DevTools hold the page's debugger, so the quiet press below cannot reach it.
+      const hasDevTools =
+        typeof savedPage === "number" &&
+        electronWebContents.fromId(savedPage)?.debugger.isAttached() === false;
       // Membership check: a host reload starts a new state without this press.
       const personPage: unknown = await host.executeJavaScript(
-        restoreHostFocusScript.replace("__guestId__", String(webContents.id)),
+        restoreHostFocusScript
+          .replace("__guestId__", String(webContents.id))
+          .replace("__hasDevTools__", String(hasDevTools)),
       );
       if (typeof personPage === "number") {
         // webview.focus() would blur a field inside a frame. A press without a button, outside
@@ -179,12 +187,6 @@ const sendPointerPress = async (
             y: -1,
             button: "none",
           })
-          // Open DevTools hold the page's debugger. The page sees this focus, but typing comes back.
-          .catch(() =>
-            host.executeJavaScript(`if (document.activeElement === document.body)
-              for (const page of document.querySelectorAll("webview"))
-                try { if (page.getWebContentsId() === ${personPage}) page.focus(); } catch {}`),
-          )
           .catch(() => {});
       }
     }
