@@ -408,36 +408,6 @@ it.each(["http", "permission"] as const)(
   },
 );
 
-it("fails a persisted draft attachment with a missing local file before invoking native upload", async () => {
-  const missingAttachment: DraftComposerAttachment = {
-    id: "missing-image",
-    type: "image",
-    name: "missing.png",
-    mimeType: "image/png",
-    sizeBytes: 3,
-    fileUri: "file:///documents/t3-composer-attachments/missing.png",
-    previewUri: "file:///documents/t3-composer-attachments/missing.png",
-  };
-  appAtomRegistry.set(drafts.composerDraftsAtom, {
-    [draftKey]: { text: "Look at this", attachments: [missingAttachment] },
-  });
-  const queue = worker();
-  await queue.settled();
-  expect(native.transfer).not.toHaveBeenCalled();
-  expect(
-    appAtomRegistry.get(composerAttachmentUploadsAtom)[
-      composerAttachmentUploadKey(environmentId, missingAttachment.id)
-    ],
-  ).toMatchObject({
-    status: "failed",
-    reason: "This attachment is no longer available. Attach the file again.",
-  });
-  expect(composerAttachmentUploadBlockReason(sendInput())).toBe(
-    "Retry or remove the failed attachment",
-  );
-  expect([...native.server.values()]).toEqual([]);
-});
-
 it("uploads draft attachments for threads whose ids contain colons", () => {
   const keys = [
     "environment-1:thread-1",

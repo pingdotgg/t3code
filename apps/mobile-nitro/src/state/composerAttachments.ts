@@ -280,6 +280,20 @@ const UPLOAD_STALL_CHECK_MS = 10_000;
 const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
+async function isAttachmentFileMissing(attachment: DraftAttachment): Promise<boolean> {
+  if (attachment.sizeBytes === 0) return false;
+  const storedBytes = await t3Platform()
+    .cacheFilesSize(attachment.path)
+    .catch(() => null);
+  return storedBytes === 0;
+}
+
+const missingAttachmentError = (cause?: unknown) =>
+  Object.assign(
+    translatableError(msg("This attachment is no longer available. Attach the file again.")),
+    { cause },
+  );
+
 /** Streams the cached file to the upload URL natively; aborting the signal cancels it. */
 async function transfer(
   url: string,
@@ -315,6 +329,7 @@ async function transfer(
     );
   } catch (cause) {
     if (signal.aborted) throw cause;
+    if (await isAttachmentFileMissing(attachment)) throw missingAttachmentError(cause);
     onTransportFailure();
     // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
     throw Object.assign(
@@ -328,6 +343,8 @@ async function transfer(
     signal.removeEventListener("abort", cancel);
   }
   if (status < 200 || status >= 300) {
+    // iOS posts an empty body for a missing file, which the server refuses.
+    if (await isAttachmentFileMissing(attachment)) throw missingAttachmentError();
     const detail =
       attachmentUploadAdvice(status) ??
       msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(status) }}).`;

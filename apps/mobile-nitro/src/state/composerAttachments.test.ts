@@ -52,6 +52,7 @@ const {
   configAtoms,
   runAttachmentUploadCycle,
   uploadCacheFile,
+  cacheFilesSize,
   importAttachmentFiles,
   pickDocuments,
 } = vi.hoisted(() => ({
@@ -60,6 +61,7 @@ const {
   configAtoms: new Map<string, unknown>(),
   runAttachmentUploadCycle: vi.fn(),
   uploadCacheFile: vi.fn(),
+  cacheFilesSize: vi.fn(async () => 1),
   importAttachmentFiles: vi.fn(),
   pickDocuments: vi.fn(),
 }));
@@ -81,6 +83,7 @@ vi.mock("../platform/native.ts", () => ({
     writeDocumentFile: async () => {},
     writeCacheFile: async () => {},
     uploadCacheFile,
+    cacheFilesSize,
     cancelUpload: () => {},
     removeCacheFiles: async () => {},
   }),
@@ -343,8 +346,17 @@ it("keeps a new chat queued when its upload hits a temporary server error", asyn
   expect(await send()).toMatchObject({ _tag: "Failed", temporary: false });
 
   // A missing cached file fails the same way on every attempt, whatever its name says.
+  const missing = {
+    _tag: "Failed",
+    temporary: false,
+    message: "This attachment is no longer available. Attach the file again.",
+  };
   uploadCacheFile.mockRejectedValueOnce(new Error("file not found"));
-  expect(await send()).toMatchObject({ _tag: "Failed", temporary: false });
+  cacheFilesSize.mockResolvedValueOnce(0);
+  expect(await send()).toMatchObject(missing);
+  uploadCacheFile.mockResolvedValueOnce(400);
+  cacheFilesSize.mockResolvedValueOnce(0);
+  expect(await send()).toMatchObject(missing);
 });
 
 it("keeps a refused send's finished upload when its attachments go back in the draft", async () => {

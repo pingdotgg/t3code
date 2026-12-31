@@ -269,11 +269,15 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   func cacheFilesSize(path: String) throws -> any Promise<Double> {
     return .async {
       let url = try Self.cacheURL(path)
-      let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
-      guard let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]) else {
-        let values = try? url.resourceValues(forKeys: keys)
-        return Double(values?.totalFileAllocatedSize ?? 0)
-      }
+      let keys: Set<URLResourceKey> = [
+        .totalFileAllocatedSizeKey, .isRegularFileKey, .isDirectoryKey,
+      ]
+      // An enumerator for a single file is empty, not nil.
+      let values = try? url.resourceValues(forKeys: keys)
+      guard values?.isDirectory == true,
+        let files = FileManager.default.enumerator(
+          at: url, includingPropertiesForKeys: Array(keys))
+      else { return Double(values?.totalFileAllocatedSize ?? 0) }
       var total = 0
       for case let file as URL in files {
         let values = try? file.resourceValues(forKeys: keys)

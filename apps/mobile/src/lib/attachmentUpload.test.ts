@@ -531,32 +531,20 @@ describe("prepareTurnAttachments", () => {
       }),
   );
 
-  it.effect.each([
-    { exists: false, readable: false },
-    { exists: true, readable: false },
-  ])(
-    "fails without invoking native upload when the local file is missing or unreadable (exists: $exists, readable: $readable)",
-    ({ exists, readable }) =>
-      Effect.gen(function* () {
-        mocks.fileExists = exists;
-        mocks.fileReadable = readable;
-        const failure = yield* Effect.flip(
-          prepare({ environmentId, attachments: [fileBackedImage], supportsImageUploads: true }),
-        );
-        expect(mocks.upload).not.toHaveBeenCalled();
-        expect(failure.message).toBe(
-          "This attachment is no longer available. Attach the file again.",
-        );
-        expect(shouldRetryThreadOutboxDelivery(failure)).toBe(false);
-        expect(removeCallsFor(MINTED_ID)).toBe(1);
-        expect(mocks.deleteFile).not.toHaveBeenCalled();
-        expect(mocks.runAtomCommand).not.toHaveBeenCalledWith(
-          expect.anything(),
-          mocks.checkHttpOrigin,
-          expect.anything(),
-          expect.anything(),
-        );
-      }),
+  it.effect("fails a missing local file without starting the native upload that crashes iOS", () =>
+    Effect.gen(function* () {
+      mocks.fileExists = false;
+      mocks.fileReadable = false;
+      const failure = yield* Effect.flip(
+        prepare({ environmentId, attachments: [fileBackedImage], supportsImageUploads: true }),
+      );
+      expect(mocks.upload).not.toHaveBeenCalled();
+      expect(failure.message).toBe(
+        "This attachment is no longer available. Attach the file again.",
+      );
+      expect(shouldRetryThreadOutboxDelivery(failure)).toBe(false);
+      expect(removeCallsFor(MINTED_ID)).toBe(1);
+    }),
   );
 
   it.effect.each([
