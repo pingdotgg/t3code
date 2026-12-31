@@ -55,6 +55,12 @@ describe("inlineCodeFilePathCandidate", () => {
     ["~\\@work\\notes.md", "~/@work/notes.md"],
     ["~\\$235/mo", null],
     ["\\$0.50", null],
+    ["\\.ts", null],
+    ["\\.json", null],
+    ["\\.env", null],
+    ["\\w+\\.ts", null],
+    ["\\foo:42", null],
+    ["\\src\\app.ts", null],
     // resolvers cut a name at `#` or `?`, so such a path would open a cut-off file
     ["~/src/C#/Program.cs", null],
     ["/Users/me/What?.md", null],

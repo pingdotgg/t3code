@@ -311,6 +311,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   }
 
   if (ESCAPED_CURRENCY_PATTERN.test(trimmed)) return null;
+  if (trimmed.startsWith("\\") && !trimmed.startsWith("\\\\")) return null;
   const candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replaceAll("\\", "/");
   const position = INLINE_CODE_POSITION_PATTERN.exec(candidate)?.[0];
   const hasPosition = position !== undefined;
