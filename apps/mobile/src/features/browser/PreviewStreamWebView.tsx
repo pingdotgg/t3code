@@ -61,6 +61,8 @@ type NativeStreamBridge = {
   readonly onUnauthorized: () => void;
   /** Asks for fresh access after a refusal, once `delayMs` has passed. */
   readonly onRefused: (delayMs: number) => void;
+  /** The same stream URL with a fresh ticket; the stream itself stays connected. */
+  readonly renewUrl: (url: string) => Promise<string>;
   readonly onGone?: () => void;
   readonly onViewport?: (viewport: { readonly width: number; readonly height: number }) => void;
   /** The direction a drag scrolls the page, every few dozen pixels of it. */
@@ -133,12 +135,14 @@ const MAX_REFUSALS = 3;
 
 export function PreviewStreamWebView(
   props: Omit<PreviewStreamConfiguration, "access" | "labels"> &
-    Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
+    Omit<NativeStreamBridge, "onUnauthorized" | "onRefused" | "renewUrl"> & {
       readonly environmentId: EnvironmentId;
       readonly paused?: boolean;
     },
 ) {
-  const { access, error, refresh, retryAfter } = usePreviewStreamAccess(props.environmentId);
+  const { access, error, refresh, retryAfter, renewUrl } = usePreviewStreamAccess(
+    props.environmentId,
+  );
   const gt = useGT();
   if (access && !props.paused) {
     return (
@@ -147,6 +151,7 @@ export function PreviewStreamWebView(
         access={access}
         onUnauthorized={refresh}
         onRefused={retryAfter}
+        renewUrl={renewUrl}
       />
     );
   }
@@ -240,6 +245,7 @@ function AuthorizedPreviewStream({
 
 function PreviewStreamDocumentView({
   ref,
+  renewUrl,
   configuration,
   interactive,
   background,
@@ -286,7 +292,8 @@ function PreviewStreamDocumentView({
     if (!chooser || fileChooserBusy) return;
     setUploadingChooser(chooser);
     // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
-    void sendFilesToPage(chooser, pick)
+    void renewUrl(chooser.uploadUrl)
+      .then((uploadUrl) => sendFilesToPage({ ...chooser, uploadUrl }, pick))
       .then(
         () => setFileChooser((current) => (current === chooser ? null : current)),
         (cause: unknown) =>

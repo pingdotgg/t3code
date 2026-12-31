@@ -2,7 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
-import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
+import {
+  createMediaUrlRenewer,
+  resolveDeviceHubAccess,
+} from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   PreviewEvent,
@@ -218,6 +221,12 @@ function retryPreviewStreamAccess(environmentId: EnvironmentId, delayMs: number)
   appAtomRegistry.set(previewStreamNotBeforeAtom(environmentId), Date.now() + delayMs);
 }
 
+const renewPreviewStreamUrl = createMediaUrlRenewer({
+  runtime: connectionAtomRuntime,
+  registry: appAtomRegistry,
+  preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
+});
+
 export function usePreviewStreamAccess(environmentId: EnvironmentId) {
   const prepared = usePreparedConnection(environmentId);
   const query = useEnvironmentQuery(previewStreamAccessAtom(environmentId));
@@ -227,5 +236,6 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
     error: query.error,
     refresh: query.refresh,
     retryAfter: (delayMs: number) => retryPreviewStreamAccess(environmentId, delayMs),
+    renewUrl: (url: string) => renewPreviewStreamUrl(environmentId, url),
   };
 }

@@ -22,7 +22,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m, m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, t3Platform } from "../../platform/native.ts";
-import { usePreviewStreamAccess } from "../../state/preview.ts";
+import { renewPreviewStreamUrl, usePreviewStreamAccess } from "../../state/preview.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -53,6 +53,7 @@ export interface PreviewPictureInPictureState {
 
 type StreamBridge = {
   readonly ref?: Ref<PreviewStreamRef>;
+  readonly environmentId: EnvironmentId;
   readonly onGone?: () => void;
   readonly onViewport?: (viewport: { readonly width: number; readonly height: number }) => void;
   /** The direction a drag scrolls the page, every few dozen pixels of it. */
@@ -66,7 +67,6 @@ type StreamBridge = {
 };
 
 type StreamProps = StreamBridge & {
-  readonly environmentId: EnvironmentId;
   readonly threadId: string;
   readonly tabId: string;
   readonly interactive: boolean;
@@ -77,13 +77,13 @@ type StreamProps = StreamBridge & {
 const MAX_REFUSALS = 3;
 
 // The page's file input. Picking files to upload is not ported yet, so the page hears a cancel.
-async function answerFileChooser(chooser: PreviewStreamFileChooser) {
+async function answerFileChooser(environmentId: EnvironmentId, chooser: PreviewStreamFileChooser) {
   await showAlert(
     chooser.multiple ? m(msg("The page asks for files.")) : m(msg("The page asks for a file.")),
     m(msg("Choosing files for a page is not available in this app yet.")),
     [{ title: m(msg("Cancel")), style: "cancel" }],
   );
-  const response = await fetch(chooser.uploadUrl, {
+  const response = await fetch(await renewPreviewStreamUrl(environmentId, chooser.uploadUrl), {
     method: "POST",
     body: new FormData(),
     credentials: chooser.credentials ? "include" : "omit",
@@ -401,7 +401,8 @@ function PreviewStreamDocumentView(
         void offerDownload(message);
         return;
       case "fileChooser":
-        if (message.chooser !== null && !compact) void answerFileChooser(message.chooser);
+        if (message.chooser !== null && !compact)
+          void answerFileChooser(current.environmentId, message.chooser);
         return;
       case "selectMenu": {
         const menu = message.menu;

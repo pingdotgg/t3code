@@ -4,9 +4,13 @@
  * app's own `/ws` upgrade authenticates. Callers fetch a fresh one each time they (re)connect a
  * stream.
  */
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type * as HttpClient from "effect/http/HttpClient";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { issueWebSocketTicketWithFallback } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -47,6 +51,45 @@ export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(
     }),
   );
 });
+
+/**
+ * Puts a fresh ticket into a media URL that was built earlier. It leaves the open stream's access
+ * alone, because replacing that reconnects the stream.
+ */
+export function createMediaUrlRenewer<R, E>(input: {
+  readonly runtime: Atom.AtomRuntime<HttpClient.HttpClient | R, E>;
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly preparedConnectionAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<Option.Option<PreparedConnection>>;
+}) {
+  const ticketAtom = Atom.family((environmentId: EnvironmentId) =>
+    input.runtime
+      .atom((get) => {
+        const prepared = Option.getOrNull(get(input.preparedConnectionAtom(environmentId)));
+        return prepared === null ? Effect.never : mintMediaTicket(prepared);
+      })
+      .pipe(Atom.withLabel(`media-url-ticket:${environmentId}`)),
+  );
+
+  return (environmentId: EnvironmentId, url: string): Promise<string> => {
+    const renewed = new URL(url);
+    // Cookie connections carry no ticket.
+    if (!renewed.searchParams.has("wsTicket")) return Promise.resolve(url);
+    const atom = ticketAtom(environmentId);
+    input.registry.refresh(atom);
+    return Effect.runPromise(
+      AtomRegistry.getResult(input.registry, atom, { suspendOnWaiting: true }).pipe(
+        Effect.map(({ ticket }) => {
+          renewed.searchParams.set("wsTicket", Redacted.value(ticket));
+          return renewed.toString();
+        }),
+        Effect.timeout("10 seconds"),
+        Effect.orElseSucceed(() => url),
+      ),
+    );
+  };
+}
 
 export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDeviceHubAccess")(
   function* (input: {
