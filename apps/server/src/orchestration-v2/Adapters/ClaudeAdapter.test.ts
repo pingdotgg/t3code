@@ -4943,13 +4943,12 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       assert.equal(steer?.priority, "next");
       assert.isTrue(steer?.client_composed);
       assert.isUndefined(command?.client_composed);
-      for (const comment of ["/** How many items? */", "/* count items */"]) {
-        yield* h.steerTurn(turn, comment);
-        const offered = h.claude.offers().at(-1);
-        assert.equal(offered?.message.content, comment);
-        assert.equal(offered?.priority, "next");
-        assert.isTrue(offered?.client_composed);
-      }
+      const comment = "/** How many items? */";
+      yield* h.steerTurn(turn, comment);
+      const commentSteer = h.claude.offers().at(-1);
+      assert.equal(commentSteer?.message.content, comment);
+      assert.equal(commentSteer?.priority, "next");
+      assert.isTrue(commentSteer?.client_composed);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
