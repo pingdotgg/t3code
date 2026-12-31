@@ -262,6 +262,7 @@ interface AntigravityProviderState {
   readonly authResetRevision: number;
   readonly supportsAudioInput: boolean;
   readonly runtimeModesEmail: string | undefined;
+  readonly runtimeModesResetRevision: number;
 }
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
@@ -364,6 +365,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     authResetRevision: 0,
     supportsAudioInput: false,
     runtimeModesEmail: options.rememberedRuntimeModes?.accountEmail,
+    runtimeModesResetRevision: 0,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -524,16 +526,23 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       if (state.draft.usageLimits?.needsUsageAccess) return [false, Option.none()] as const;
       // The address is read with usage access, so it goes with it.
       const { email, ...auth } = state.draft.auth;
-      const supportedRuntimeModes =
-        email === undefined || email.toLowerCase() === state.runtimeModesEmail
-          ? state.draft.supportedRuntimeModes
-          : RUNTIME_MODES_WITHOUT_AUTO;
+      const { supportedRuntimeModes } = state.draft;
+      const dropSavedModes = email !== undefined && email.toLowerCase() !== state.runtimeModesEmail;
+      const authRevision = state.authRevision + 1;
       return [
         true,
         Option.some({
           ...state,
+          ...(dropSavedModes ? { authRevision, runtimeModesResetRevision: authRevision } : {}),
           runtimeModesEmail: undefined,
-          draft: { ...state.draft, auth, supportedRuntimeModes, usageLimits: denied },
+          draft: {
+            ...state.draft,
+            auth,
+            supportedRuntimeModes: dropSavedModes
+              ? RUNTIME_MODES_WITHOUT_AUTO
+              : supportedRuntimeModes,
+            usageLimits: denied,
+          },
         }),
       ] as const;
     });
@@ -731,13 +740,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const { draft } = state;
       const publishedEmail = draft.auth.email?.toLowerCase();
       const freshRead = state.authRevision === before.authRevision;
+      const sameStartupRevision = state.authRevision === authRevision;
       // A passive health check can identify the account without advancing authRevision.
       const startupEmail =
-        startedEmail ?? (state.authRevision === authRevision ? readEmail : undefined);
+        (sameStartupRevision &&
+        fresh &&
+        observedEmail === publishedEmail &&
+        readEmail === publishedEmail
+          ? observedEmail
+          : undefined) ??
+        startedEmail ??
+        (sameStartupRevision ? readEmail : undefined);
       const staleModes =
-        publishedEmail !== undefined &&
-        (startupEmail !== publishedEmail ||
-          (!freshRead && readEmail !== undefined && readEmail !== publishedEmail));
+        state.runtimeModesResetRevision > authRevision ||
+        (publishedEmail !== undefined &&
+          (startupEmail !== publishedEmail ||
+            (!freshRead && readEmail !== undefined && readEmail !== publishedEmail)));
       // Access can be revoked while this session reads the address.
       const email = draft.usageLimits?.needsUsageAccess
         ? undefined
@@ -763,7 +781,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const { message: _previousMessage, ...draft } = state.draft;
       const { email, publishedEmail, staleModes } = sessionIdentity(state);
       const modeEmail = email?.toLowerCase();
-      const knownEmail = modeEmail ?? publishedEmail;
+      const knownEmail =
+        modeEmail ??
+        (!draft.usageLimits?.needsUsageAccess &&
+        state.authRevision === authRevision &&
+        publishedEmail === startedEmail
+          ? observedEmail
+          : undefined) ??
+        publishedEmail;
       const canRetainModes = knownEmail === undefined || knownEmail === state.runtimeModesEmail;
       // An incomplete session can omit Auto while agy cannot load the account.
       const supportedRuntimeModes =
@@ -919,6 +944,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       authResetRevision: state.authRevision + 1,
       supportsAudioInput: false,
       runtimeModesEmail: undefined,
+      runtimeModesResetRevision: state.runtimeModesResetRevision,
       draft: {
         ...state.draft,
         auth: {

@@ -469,27 +469,64 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect("drops the previous account's Auto when usage access is revoked after a switch", () =>
-    Effect.gen(function* () {
-      const email = yield* Ref.make("first@example.com");
-      const allowed = yield* Ref.make(true);
-      const harness = yield* makeHarness({
-        readAccountEmail: Ref.get(email),
-        usageAccess: Ref.get(allowed),
-        probeUsage: Effect.succeed({ checkedAt: "2026-10-09T12:00:00.000Z", windows: [] }),
-      });
-      yield* harness.initialize;
-      yield* harness.provider.onSessionStarted(startedWithModes(["default", "auto"]));
-      yield* Ref.set(email, "second@example.com");
-      expect((yield* harness.provider.snapshot.refresh).auth.email).toBe("second@example.com");
+  it.effect.each([false, true])(
+    "rejects an older Auto observation after an account switch and revocation (saved Auto: %s)",
+    (saved) =>
+      Effect.gen(function* () {
+        const email = yield* Ref.make<Effect.Effect<string>>(Effect.succeed("first@example.com"));
+        const allowed = yield* Ref.make(true);
+        const harness = yield* makeHarness({
+          readAccountEmail: Effect.flatten(Ref.get(email)),
+          usageAccess: Ref.get(allowed),
+          probeUsage: Effect.succeed({ checkedAt: "2026-10-09T12:00:00.000Z", windows: [] }),
+        });
+        yield* harness.initialize;
+        const withAuto = startedWithModes(["default", "auto"]);
+        if (saved) yield* harness.provider.onSessionStarted(withAuto);
+        const finalReadStarted = yield* Deferred.make<void>();
+        const finalRead = yield* Deferred.make<string>();
+        const session = yield* harness.provider
+          .observeSessionStart(
+            Ref.set(
+              email,
+              Deferred.succeed(finalReadStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(finalRead)),
+              ),
+            ).pipe(
+              Effect.as({
+                ...withAuto,
+                sessionSetupResult: {
+                  ...withAuto.sessionSetupResult,
+                  configOptions: [{ ...modelConfig, currentValue: "gemini-3.8-flash-high" }],
+                },
+              }),
+            ),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(finalReadStarted);
+        yield* Ref.set(email, Effect.succeed("second@example.com"));
+        expect((yield* harness.provider.snapshot.refresh).auth.email).toBe("second@example.com");
 
-      yield* Ref.set(allowed, false);
-      yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
-      expect((yield* harness.provider.snapshot.getSnapshot).supportedRuntimeModes).not.toContain(
-        "auto",
-      );
-      expect((yield* Ref.get(harness.savedRuntimeModes)).at(-1)?.modes).not.toContain("auto");
-    }),
+        yield* Ref.set(allowed, false);
+        yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+        expect((yield* harness.provider.snapshot.getSnapshot).supportedRuntimeModes).not.toContain(
+          "auto",
+        );
+        expect((yield* Ref.get(harness.savedRuntimeModes)).at(-1)?.modes ?? []).not.toContain(
+          "auto",
+        );
+
+        yield* Deferred.succeed(finalRead, "first@example.com");
+        yield* Fiber.join(session);
+        const snapshot = yield* harness.provider.snapshot.getSnapshot;
+        expect(snapshot.supportedRuntimeModes).not.toContain("auto");
+        expect(snapshot.models.find((model) => model.isDefault)?.slug).toBe(
+          "gemini-3.8-flash-high",
+        );
+        expect((yield* Ref.get(harness.savedRuntimeModes)).at(-1)?.modes ?? []).not.toContain(
+          "auto",
+        );
+      }),
   );
 
   it.effect("retries a failed permission-mode write while usage access is denied", () =>
@@ -533,6 +570,24 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
       });
       expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([]);
+    }),
+  );
+
+  it.effect("drops Auto when startup sees another account and its final read fails", () =>
+    Effect.gen(function* () {
+      const email = yield* Ref.make<string | undefined>("first@example.com");
+      const harness = yield* makeHarness({ readAccountEmail: Ref.get(email) });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(startedWithModes(["default", "auto"]));
+      yield* Ref.set(email, "second@example.com");
+
+      yield* harness.provider.observeSessionStart(
+        Ref.set(email, undefined).pipe(Effect.as(startedWithModes(["default"]))),
+      );
+      expect((yield* harness.provider.snapshot.getSnapshot).supportedRuntimeModes).not.toContain(
+        "auto",
+      );
+      expect((yield* Ref.get(harness.savedRuntimeModes)).at(-1)?.modes).not.toContain("auto");
     }),
   );
 
@@ -694,25 +749,33 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
   );
 
   it.effect.each([
-    { read: "person@example.com", expectedAuto: true },
-    { read: undefined, expectedAuto: false },
-    { read: "other@example.com", expectedAuto: false },
+    { initial: undefined, read: "person@example.com", expectedAuto: true },
+    { initial: undefined, read: undefined, expectedAuto: false },
+    { initial: undefined, read: "other@example.com", expectedAuto: false },
+    { initial: "first@example.com", read: "person@example.com", expectedAuto: true },
+    {
+      initial: "first@example.com",
+      read: "person@example.com",
+      expectedAuto: true,
+      skipRefresh: true,
+    },
   ])(
-    "checks Auto when a health check identifies a starting session and its read returns $read",
-    ({ read, expectedAuto }) =>
+    "checks Auto from $initial with a final read of $read and skipRefresh=$skipRefresh",
+    ({ initial, read, expectedAuto, skipRefresh }) =>
       Effect.gen(function* () {
-        const email = yield* Ref.make<string | undefined>(undefined);
+        const email = yield* Ref.make(initial);
         const clears = yield* Ref.make(0);
         const harness = yield* makeHarness({
           readAccountEmail: Ref.get(email),
           clearUsage: Ref.update(clears, (count) => count + 1),
         });
         yield* harness.initialize;
+        if (initial !== undefined) yield* Ref.set(email, "person@example.com");
 
         yield* harness.provider.observeSessionStart(
           Effect.gen(function* () {
             yield* Ref.set(email, "person@example.com");
-            yield* harness.provider.snapshot.refresh;
+            if (!skipRefresh) yield* harness.provider.snapshot.refresh;
             yield* Ref.set(email, read);
             return startedWithModes(["default", "auto"]);
           }),
@@ -724,7 +787,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect((yield* Ref.get(harness.savedRuntimeModes)).at(-1)?.accountEmail).toBe(
           expectedAuto ? "person@example.com" : undefined,
         );
-        expect(yield* Ref.get(clears)).toBe(0);
+        expect(yield* Ref.get(clears)).toBe(initial === undefined ? 0 : 1);
       }),
   );
 
