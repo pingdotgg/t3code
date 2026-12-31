@@ -85,6 +85,8 @@ export const issueListPersistence: QueryPersistence<IssueListResult> = {
 export interface IssueEdit {
   /** The write's own input: its object identity names the edit. */
   readonly write: object;
+  /** The edited issue's `rowKeyOf`, so a list can pass over its other rows cheaply. */
+  readonly rowKey: string;
   readonly changes: Partial<
     Pick<IssueDetail, "state" | "closedAt" | "title" | "body" | "labels" | "assignees">
   >;
@@ -115,6 +117,9 @@ function changeIssueEdit(
     for (const [issue, edits] of current) {
       if (!edits.some((edit) => edit.write === write)) continue;
       const kept = edits.flatMap((edit) => (edit.write === write ? (change(edit) ?? []) : [edit]));
+      if (kept.length === edits.length && kept.every((edit, index) => edit === edits[index])) {
+        return current;
+      }
       const next = new Map(current);
       if (kept.length === 0) next.delete(issue);
       else next.set(issue, kept);
@@ -126,6 +131,8 @@ function changeIssueEdit(
 
 const editedIssueOf = (issue: IssueSummary) =>
   `${threadIssueKeyOf(issue)}\u0000${Date.parse(issue.createdAt)}`;
+
+const rowKeyOf = ({ key }: IssueSummary) => key.toLowerCase();
 
 function withIssueEdits<T extends IssueSummary>(issue: T, edits: ReadonlyArray<IssueEdit>): T {
   if (edits.length === 0) return issue;
@@ -268,18 +275,25 @@ export function editIssuePages<Page extends { readonly entries: ReadonlyArray<Is
   state: IssueListState,
 ): ReadonlyMap<EnvironmentId, Page> {
   if (edits.size === 0) return pages;
-  return new Map(
-    [...pages].map(([environmentId, page]) => [
-      environmentId,
-      {
-        ...page,
-        entries: page.entries.flatMap((entry) => {
-          const next = withIssueEdits(entry, edits.get(editedIssueOf(entry)) ?? noIssueEdits);
-          return next === entry || state === "all" || next.state.category === state ? [next] : [];
-        }),
-      },
-    ]),
-  );
+  const rowKeys = new Set([...edits.values()].flatMap((each) => each.map(({ rowKey }) => rowKey)));
+  let edited: Map<EnvironmentId, Page> | undefined;
+  for (const [environmentId, page] of pages) {
+    const rows = new Map<IssueListEntry, IssueListEntry>();
+    for (const entry of page.entries) {
+      if (!rowKeys.has(rowKeyOf(entry))) continue;
+      const next = withIssueEdits(entry, edits.get(editedIssueOf(entry)) ?? noIssueEdits);
+      if (next !== entry) rows.set(entry, next);
+    }
+    if (rows.size === 0) continue;
+    const entries = page.entries.flatMap((entry) => {
+      const next = rows.get(entry);
+      if (next === undefined) return [entry];
+      return state === "all" || next.state.category === state ? [next] : [];
+    });
+    edited ??= new Map(pages);
+    edited.set(environmentId, { ...page, entries });
+  }
+  return edited ?? pages;
 }
 
 type IssueCommentDraft = {
@@ -708,9 +722,9 @@ export function createIssueEnvironmentAtoms<R, E>(
       if (accepted.size > 0) {
         registry.update(issueEditsAtom, (current) => {
           const edits = current.get(edited);
-          return edits === undefined
-            ? current
-            : new Map(current).set(edited, confirmIssueEdits(edits, accepted, issue));
+          if (edits === undefined) return current;
+          const next = reuseUnchanged(edits, confirmIssueEdits(edits, accepted, issue));
+          return next === edits ? current : new Map(current).set(edited, next);
         });
       }
       return issue;
@@ -795,6 +809,7 @@ export function createIssueEnvironmentAtoms<R, E>(
         const changes = changesOf(target, shown, DateTime.formatIso(now));
         const added: IssueEdit = {
           write: sent.input,
+          rowKey: rowKeyOf(read),
           changes,
           wrote: changes,
           before: Struct.pick(known, Struct.keys(changes)),
@@ -846,21 +861,26 @@ export function createIssueEnvironmentAtoms<R, E>(
       // An answer from between a close and a reopen lacks the row, so it stays while the reopen is
       // on its way. Every state change reads the list again when it ends.
       const returning = new Set<string>();
+      const rowKeys = new Set<string>();
       for (const [issue, edits] of (yield* AtomRegistry.AtomRegistry).get(issueEditsAtom)) {
-        const reopening = edits.some(
+        const reopening = edits.find(
           ({ acceptedAfter, changes }) =>
             acceptedAfter === undefined && changes.state?.category === input.state,
         );
-        if (reopening) returning.add(issue);
+        if (reopening === undefined) continue;
+        returning.add(issue);
+        rowKeys.add(reopening.rowKey);
       }
       if (returning.size === 0 || Option.isNone(previous)) return answer;
-      const listed = new Set(answer.entries.map(editedIssueOf));
+      const isReturning = (entry: IssueListEntry) =>
+        rowKeys.has(rowKeyOf(entry)) && returning.has(editedIssueOf(entry));
+      const listed = new Set(answer.entries.filter(isReturning).map(editedIssueOf));
       const entries = [...answer.entries];
       previous.value.entries.forEach((entry, index) => {
-        const issue = editedIssueOf(entry);
-        if (returning.has(issue) && !listed.has(issue)) entries.splice(index, 0, entry);
+        if (isReturning(entry) && !listed.has(editedIssueOf(entry)))
+          entries.splice(index, 0, entry);
       });
-      return { ...answer, entries };
+      return entries.length === answer.entries.length ? answer : { ...answer, entries };
     }),
   });
   // An issue must carry every label asked for, so their order is not part of the listing's key.

@@ -340,6 +340,8 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
     const renaming = yield* run(update.run(registry, rename));
     expect(yield* settled).toMatchObject({ state: closed, title: "Renamed", assignees: [ada] });
     expect(listed()).toEqual([["Issue 2"], []]);
+    const others = new Map([[environmentId, { entries: [entry({ key: "2" })] }]]);
+    expect(editIssuePages(others, registry.get(issueEditsAtom), "open")).toBe(others);
 
     yield* Deferred.fail(moved, new IssueOperationError({ operation: "setState", detail: "No" }));
     expect((yield* Fiber.join(moving))._tag).toBe("Failure");

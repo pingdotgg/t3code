@@ -21,6 +21,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { IssueOperationError, IssueTrackerKind } from "@t3tools/contracts/issue";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
@@ -55,6 +56,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { isModelPickerOpen } from "~/modelPickerVisibility";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { issueEnvironment } from "~/state/issues";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
@@ -203,6 +205,59 @@ function hostClockAhead(aheadMs: number): Disposable {
       }),
   };
 }
+
+it("names a linked issue by its new title while a rename saves, and by the old one once refused", async () => {
+  const issue = {
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    scope: "owner/repo",
+    key: "7",
+    projectId: PROJECT_ID,
+    url: "https://github.com/owner/repo/issues/7",
+    displayKey: "#7",
+    title: "Old title",
+  };
+  const thread = {
+    ...threadWithHistory("linked-issue", 1),
+    issues: [{ ...issue, source: "manual" as const, linkedAt: "2026-12-01T00:00:00.000Z" }],
+  };
+  using _environment = installFakeEnvironment([thread]);
+  using _detail = answerRpc(WS_METHODS.issuesDetail, () =>
+    Effect.succeed({
+      ...issue,
+      state: { category: "open", name: "Open" },
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      labels: [],
+      assignees: [],
+      commentCount: 0,
+    }),
+  );
+  using rename = holdRpc(
+    WS_METHODS.issuesUpdate,
+    Effect.fail(new IssueOperationError({ operation: "update", detail: "No" })),
+  );
+  await page.viewport(1400, 900);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const badge = (title: string) =>
+    app.getByRole("button", { name: `Issue #7: ${title}, Open` }).first();
+  await expect.element(badge("Old title")).toBeInTheDocument();
+
+  const { projectId, tracker, host, scope, key } = issue;
+  const saved = runAtomCommand(
+    appAtomRegistry,
+    issueEnvironment.update,
+    {
+      environmentId: ENVIRONMENT_ID,
+      input: { projectId, tracker, host, scope, key, title: "New title" },
+    },
+    { reportFailure: false },
+  );
+  await expect.element(badge("New title")).toBeInTheDocument();
+  rename.release();
+  expect((await saved)._tag).toBe("Failure");
+  await expect.element(badge("Old title")).toBeInTheDocument();
+});
 
 it("a first New worktree send reaches launch while Git status is pending", async () => {
   using _environment = installFakeEnvironment([]);

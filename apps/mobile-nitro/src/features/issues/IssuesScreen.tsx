@@ -413,10 +413,11 @@ export function IssuesScreen() {
     [project, projects],
   );
   const edits = useAtomValue(issueEditsAtom);
+  const shown = useMemo(() => editIssuePages(held, edits, state), [edits, held, state]);
   const model = useMemo(
     () =>
       issueListModel({
-        held: editIssuePages(held, edits, state),
+        held: shown,
         list,
         environments,
         projects: scopedProjects,
@@ -426,7 +427,7 @@ export function IssuesScreen() {
         returning,
         resolve: m,
       }),
-    [edits, environments, held, list, m, project, query, returning, scopedProjects, sort, state],
+    [environments, list, m, project, query, returning, scopedProjects, shown, sort],
   );
 
   const resetPages = () =>
