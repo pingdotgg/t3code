@@ -95,9 +95,13 @@ function parseBody(request: WebhookRequest): unknown {
 
 const WILDCARD = /^(.*)\[\]$/;
 
+/** Normalize whitespace around path separators while preserving spaces in key names. */
+const splitWebhookExpression = (expression: string): string[] =>
+  expression.split(".").map((segment, index) => (index === 0 ? segment : segment.trim()));
+
 /** Whether the resolver fans `expression` out over an array, so it may return a list. */
 export function hasWebhookWildcard(expression: string): boolean {
-  return expression.split(".").some((segment) => WILDCARD.test(segment));
+  return splitWebhookExpression(expression).some((segment) => WILDCARD.test(segment));
 }
 
 /**
@@ -159,7 +163,7 @@ export function webhookExpressionResolver(
   const parsedBody = () => (body ??= { parsed: parseBody(request) }).parsed;
 
   return (expression) => {
-    const [root, ...segments] = expression.split(".");
+    const [root, ...segments] = splitWebhookExpression(expression);
     switch (root) {
       case "request":
         return segments.length === 0 ? formatWebhookRequest(request) : undefined;

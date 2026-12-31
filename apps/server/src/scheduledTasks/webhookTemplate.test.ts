@@ -70,6 +70,21 @@ describe("renderWebhookPrompt", () => {
     }
   });
 
+  it("trims whitespace around separators while preserving spaces in key names", () => {
+    const rendered = renderWebhookPrompt(
+      "{{body. action}} {{body.pull request.id}} {{query.pull request}}",
+      {
+        ...githubPullRequest,
+        query: "pull+request=42",
+        bodyText: JSON.stringify({ action: "opened", "pull request": { id: 7 } }),
+      },
+      "id",
+      true,
+    );
+    assert.equal(rendered.prompt, "opened 7 42");
+    assert.deepEqual(rendered.missing, []);
+  });
+
   it("counts an empty list as missing in a dedupe key but prints it in a prompt", () => {
     // GitHub sends a push without commits for every deleted branch.
     const request = { ...githubPullRequest, bodyText: JSON.stringify({ commits: [] }) };
