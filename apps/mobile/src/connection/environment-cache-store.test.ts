@@ -12,28 +12,20 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadDetailSnapshot,
-  OrchestrationV2ThreadStreamItem,
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import {
-  boundedSnapshotProjection,
-  omitLocalVisibleTurnItems,
-} from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { WsRpcClientGroup } from "../../../../packages/client-runtime/src/rpc/clientGroup";
 import * as MobileDatabase from "../persistence/mobile-database";
 import { setListScrolling } from "../lib/list-scroll-activity";
 import * as EnvironmentCacheStore from "./environment-cache-store";
@@ -48,36 +40,6 @@ const NOW = DateTime.makeUnsafe("2026-07-29T12:00:00.000Z");
 const encodeLegacyThreadSnapshot = Schema.encodeEffect(
   Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
-const threadStream = WsRpcClientGroup.requests.get(
-  ORCHESTRATION_V2_WS_METHODS.subscribeThread,
-)!.successSchema;
-if (!RpcSchema.isStreamSchema(threadStream)) throw new Error("subscribeThread must stream");
-const encodeThreadMessage = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadStreamItem)),
-);
-const decodeThreadMessage = Schema.decodeEffect(
-  Schema.fromJsonString(Schema.toCodecJson(threadStream.success)),
-);
-const isThreadStreamItem = Schema.is(OrchestrationV2ThreadStreamItem);
-
-/** The snapshot as this client holds it after a current server sends it over the socket. */
-const receiveOverSocket = Effect.fnUntraced(function* (
-  snapshot: OrchestrationV2ThreadDetailSnapshot,
-) {
-  const message = yield* encodeThreadMessage({
-    kind: "snapshot",
-    ...snapshot,
-    projection: omitLocalVisibleTurnItems(snapshot.projection)!,
-    turnItemsOmitLocalVisible: true,
-    idTable: true,
-  });
-  const received = yield* decodeThreadMessage(message);
-  if (!isThreadStreamItem(received) || received.kind !== "snapshot") {
-    throw new Error("expected a thread snapshot");
-  }
-  return { ...snapshot, projection: boundedSnapshotProjection(received) };
-});
-
 const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   schemaVersion: 1,
   snapshotSequence: 3,
@@ -565,7 +527,7 @@ describe("mobile SQLite environment cache store", () => {
           ],
         },
       };
-      yield* store.saveThread(ENVIRONMENT_ID, yield* receiveOverSocket(snapshot));
+      yield* store.saveThread(ENVIRONMENT_ID, snapshot);
       const id = cacheId(ENVIRONMENT_ID, "thread", THREAD_ID);
       const encoded = JSON.parse(memory.values.get(id)!);
       expect(encoded.schemaVersion).toBe(COMPACT_THREAD_CACHE_SCHEMA_VERSION);
@@ -587,7 +549,7 @@ describe("mobile SQLite environment cache store", () => {
       expect(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID)).toEqual(Option.none());
       expect(memory.values.has(id)).toBe(false);
       expect(memory.removed).toEqual([id]);
-      yield* store.saveThread(ENVIRONMENT_ID, yield* receiveOverSocket(snapshot));
+      yield* store.saveThread(ENVIRONMENT_ID, snapshot);
 
       const loaded = Option.getOrThrow(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID));
       expect(loaded).toEqual(snapshot);

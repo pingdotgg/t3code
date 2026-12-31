@@ -86,6 +86,7 @@ const readVisibleTurnItem = makeJsonRowReader(OrchestrationV2ProjectedTurnItemJs
 // field to each. The codec then takes the rest of the list at once.
 const MAX_EXCESS_CODEC_ROWS = 8;
 
+// Untraced: runs inside the RPC client's decode of each snapshot.
 const decodeVisibleRows = Effect.fnUntraced(function* (
   wire: ReadonlyArray<unknown>,
   options: SchemaAST.ParseOptions,
@@ -123,7 +124,7 @@ const VisibleTurnItemsReadByRow = Schema.declareConstructor<
       ? // Decoding the whole list reports what is wrong as the contract does.
         Effect.catch(decodeVisibleRows(wire, options), () => decodeVisibleTurnItems(wire, options))
       : decodeVisibleTurnItems(wire, options),
-  // As above, the parser receives the JSON undecoded.
+  // The wire value is already JSON, so the parser above receives it undecoded.
   { toCodecJson: () => undefined },
 );
 
