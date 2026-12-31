@@ -495,7 +495,20 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           if (DateTime.isLessThan(now, dueAt)) continue;
           const missed = isMissedFixedTimeRun(trigger.schedule, dueAt, now);
           // A missed daily time does not skip a later one the server is back in time for.
-          const slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
+          let slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
+          if (missed && slot !== null) {
+            // The lookup above only finds future slots. Look from the saved time to tell
+            // whether the catch-up is the same run that started before a crash.
+            const localDue = DateTime.setZone(dueAt, now.zone);
+            const moved = rezonedFixedTimeSlot(trigger.schedule, dueAt, localDue);
+            if (
+              moved !== null &&
+              DateTime.Equivalence(moved, slot) &&
+              (yield* store.runSeen(definition.name, `trigger:${id}:${due}`))
+            ) {
+              slot = null;
+            }
+          }
           if (slot !== null) {
             const scheduledAt = missed ? DateTime.formatIso(slot) : due;
             // The key is the time it was due, so a crash before the next line starts no second run.
