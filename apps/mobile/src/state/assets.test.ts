@@ -11,9 +11,18 @@ const state = vi.hoisted(() => ({
   assetQuery: vi.fn(),
   executeQuery: vi.fn(),
   preparedConnectionAtom: null as unknown,
+  hookState: undefined as unknown,
 }));
 
-vi.mock("react", () => ({ useCallback: <A>(callback: A) => callback }));
+vi.mock("react", () => ({
+  useCallback: <A>(callback: A) => callback,
+  useState: (initial: unknown) => [
+    state.hookState ?? initial,
+    (next: unknown) => {
+      state.hookState = next;
+    },
+  ],
+}));
 vi.mock("@effect/atom-react", () => ({
   useAtomMount: () => undefined,
   useAtomSubscribe: () => undefined,
@@ -57,7 +66,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
   return { ...gt, useMessages: () => gt.mSource };
 });
 
-import { useAssetUrlState } from "./assets";
+import { useAssetUrl, useAssetUrlState } from "./assets";
 
 const environmentId = EnvironmentId.make("asset-environment");
 const threadId = ThreadId.make("asset-thread");
@@ -66,6 +75,7 @@ const resource = { _tag: "media-file", threadId, path: "/repo/image.png" } as co
 beforeEach(() => {
   state.session = null;
   state.phase = "connected";
+  state.hookState = undefined;
   state.assetQuery.mockReset().mockReturnValue(state.assetAtom);
   state.mint
     .mockReset()
@@ -96,4 +106,13 @@ it("hides host assets with a denied grant while preserving attachments", () => {
     expiresAt: 1,
     url: "https://host.test/api/assets/image.png",
   });
+});
+
+it("keeps a loaded attachment image URL through a dropped connection", () => {
+  const image = { _tag: "attachment", attachmentId: "upload" } as const;
+  const url = "https://host.test/api/assets/image.png";
+  expect(useAssetUrl(environmentId, image)).toBe(url);
+
+  state.phase = "offline";
+  expect(useAssetUrl(environmentId, image)).toBe(url);
 });
