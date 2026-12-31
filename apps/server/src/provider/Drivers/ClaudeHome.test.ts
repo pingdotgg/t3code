@@ -24,7 +24,9 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
 
         expect(yield* resolveClaudeHomePath({ homePath })).toBe(resolved);
         expect((yield* makeClaudeEnvironment({ homePath })).CLAUDE_CONFIG_DIR).toBe(resolved);
-        expect(yield* makeClaudeContinuationGroupKey({ homePath })).toBe(`claude:home:${resolved}`);
+        expect(yield* makeClaudeContinuationGroupKey({ homePath })).toBe(
+          `claude:sessions:${path.join(resolved, "projects")}`,
+        );
         expect(yield* makeClaudeCapabilitiesCacheKey({ binaryPath: "claude", homePath })).toBe(
           `claude\0${resolved}\0`,
         );
@@ -39,13 +41,33 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
 
         expect(yield* resolveClaudeHomePath({ homePath: "" }, environment)).toBe(inherited);
         expect(yield* makeClaudeContinuationGroupKey({ homePath: "" }, environment)).toBe(
-          `claude:home:${inherited}`,
+          `claude:sessions:${path.join(inherited, "projects")}`,
         );
 
         const explicit = path.resolve(NodeOS.homedir(), ".claude-work");
         expect(yield* resolveClaudeHomePath({ homePath: "~/.claude-work" }, environment)).toBe(
           explicit,
         );
+      }),
+    );
+
+    it.effect("continues sessions only between homes that link one projects folder", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-sessions-" });
+        const [personal, work, separate] = ["personal", "work", "separate"].map((name) =>
+          path.join(root, name),
+        ) as [string, string, string];
+        yield* fileSystem.makeDirectory(path.join(personal, "projects"), { recursive: true });
+        yield* fileSystem.makeDirectory(work);
+        yield* fileSystem.makeDirectory(path.join(separate, "projects"), { recursive: true });
+        yield* fileSystem.symlink(path.join(personal, "projects"), path.join(work, "projects"));
+
+        const key = yield* makeClaudeContinuationGroupKey({ homePath: personal });
+        expect(yield* makeClaudeContinuationGroupKey({ homePath: work })).toBe(key);
+        expect(yield* makeClaudeContinuationGroupKey({ homePath: separate })).not.toBe(key);
+        expect((yield* makeClaudeEnvironment({ homePath: work })).CLAUDE_CONFIG_DIR).toBe(work);
       }),
     );
   });
