@@ -594,8 +594,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   };
   const onOpenRelatedThreadStable = useStableCallback(onOpenRelatedThread);
   const childThreadInputs = useChildThreadInputs(activeThreadRef);
-  // A captain's chat shows the requests themselves, above its composer.
-  const childInputNow = activeThreadShell?.captain
+  // A lead's chat shows the requests themselves, above its composer.
+  const childInputNow = activeThreadShell?.lead
     ? null
     : childInputNowItem(
         {

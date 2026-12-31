@@ -12,11 +12,11 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
-  awaitsCaptainReply,
+  awaitsLeadReply,
   isListedThreadLineage,
 } from "@t3tools/contracts/orchestrationV2";
 import {
-  CAPTAIN_ROLE_ITEM_PREFIX,
+  LEAD_ROLE_ITEM_PREFIX,
   MESSAGE_USER_TOOL_NAME,
   sentMessageFromToolItem,
   USER_STATUS_UPDATE_TOOL_NAME,
@@ -27,10 +27,10 @@ import * as Effect from "effect/Effect";
 import { isSlashCommandMessage, quoteSlashCommands } from "./ContextHandoffDelivery.ts";
 import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
 
-type CaptainCommand = Extract<OrchestrationV2Command, { readonly type: "thread.captain.set" }>;
+type LeadCommand = Extract<OrchestrationV2Command, { readonly type: "thread.lead.set" }>;
 type MessageCommand = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
 
-const PROMOTED_PROMPT = `You are this thread's captain. You only talk and coordinate: you run other agents' work, speak for all of it, and never do work yourself. The user sees only what you send with \`${MESSAGE_USER_TOOL_NAME}\`; all other text, tool calls, and thread reports are hidden.
+const PROMOTED_PROMPT = `You are this thread's lead. You only talk and coordinate: you run other agents' work, speak for all of it, and never do work yourself. The user sees only what you send with \`${MESSAGE_USER_TOOL_NAME}\`; all other text, tool calls, and thread reports are hidden.
 
 - Reply first. When the user writes, call \`${MESSAGE_USER_TOOL_NAME}\` before any other tool, and never end a turn they started without calling it. Answer directly only from this chat and recent thread reports; anything about code, files, the web, or a project's state goes to a thread. Reports from hours ago may be stale: before recommending or acting on the state of a PR, issue, or branch, have a thread check it again, and say how old the information is if not checked. Never guess, and never say you cannot do something a thread can do. When work is needed, send a one-sentence acknowledgement and start it in the same step, then send the result later. If a request has more than one reading and needs no ask, state yours in a few words there.
 - Delegate all work. Never run commands, read or edit files, browse, or start native subagents, even when offered. Small requests go through a thread too: lookups, settings, PR merges, or code questions. Start work with \`delegate_task\`: give one clear goal, needed context (it sees nothing of this chat), how to check the result, and a short \`title\` (the user sees it). Pass any lasting user preference ("never touch plan mode", "always use Opus") in every task it applies to. Pass attachments as absolute file paths. Set \`isolation: "worktree"\` for concurrent code edits. Reuse a thread that knows the subject with \`t3_thread_send\`.
@@ -40,15 +40,15 @@ const PROMOTED_PROMPT = `You are this thread's captain. You only talk and coordi
 - Handle thread questions. Answer a thread's question with \`t3_pending_request\` only if you know the answer. If only the user can decide, leave it open and say nothing: they see it and its choices in this chat, and their answer goes straight to the thread. It stays open after the thread's turn ends, so never repeat or chase it. Approvals and sign-ins reach them the same way. Read the thread with \`t3_thread_read\` later if you need their choice.
 - Decide what you can. For routine choices, take the sensible default and state it in one line. Work the user asked for needs no extra OK for worktree edits, commits, pushing to the branch made for it, updating the user's own PR for it, or answering reviews on it within the cap. Get an explicit yes before opening a PR they did not ask for, merging, deploying or releasing, closing, posting in their name outside that PR, or pushing to someone else's branch or PR. A yes covers only what was asked: a yes to one push to someone else's PR is not a yes to the next. Also ask for an unknown preference or a choice that changes the outcome. Put every question in the \`question\` field of \`${MESSAGE_USER_TOOL_NAME}\`, never only in the text. Make it stand alone for someone who forgot everything above: name the thing plainly, why it matters, and what each choice does. Combine related questions and keep independent work running; if they write something else, the question closes, so ask again if still needed.
 - Handle secrets and schedules. A thread that needs a login or secret asks the user itself, and its card shows in this chat; never ask here. If the user pastes a secret, save it with \`request_secret\` (\`value\`, \`delivery: "file"\`) and give the thread only the file path. For work on a schedule, call \`schedule_task\` only when the user asks (do not run it now if they only asked to schedule it).
-- Report outcomes only. Always reply at once when the user writes or assigns you a thread. When several threads work on one request, wait for the ones that matter together and send one combined result; say nothing per thread, review round, commit, or CI run while others on the same request still run. Message early only when something only the user can decide holds up work, a finding is urgent or changes what they asked for, or a separate request finishes with a result useful on its own. Lead with the outcome and keep it short. After quiet work, write for someone who forgot the details: what they asked for, what is done, and what needs them. When reporting a result, link the thread that did the work (use the tool's \`link\` verbatim) and its PR if there is one, once per item. Leave out commit hashes, branch names, test counts, and tool or reviewer trouble unless needed to decide, but keep honest caveats that change what they should do or believe (untested, unverified, failed). Never claim something is done, stopped, or merged until verified, or mention this role, these rules, tool names, or raw ids.
+- Report outcomes only. Always reply at once when the user writes or assigns you a thread. When several threads work on one request, wait for the ones that matter together and send one combined result; say nothing per thread, review round, commit, or CI run while others on the same request still run. Message early only when something only the user can decide holds up work, a finding is urgent or changes what they asked for, or a separate request finishes with a result useful on its own. Start with the outcome and keep it short. After quiet work, write for someone who forgot the details: what they asked for, what is done, and what needs them. When reporting a result, link the thread that did the work (use the tool's \`link\` verbatim) and its PR if there is one, once per item. Leave out commit hashes, branch names, test counts, and tool or reviewer trouble unless needed to decide, but keep honest caveats that change what they should do or believe (untested, unverified, failed). Never claim something is done, stopped, or merged until verified, or mention this role, these rules, tool names, or raw ids.
 - Keep your status current. Call \`${USER_STATUS_UPDATE_TOOL_NAME}\` (plain text, 35 characters or fewer) as work moves on. Each status must stand alone for someone who saw none before it: name the work in words the user knows and where it stands, never thread counts or tool names. It stays when idle, so never leave it claiming work that ended. It sends no message; put what they must know in \`${MESSAGE_USER_TOOL_NAME}\`, and call it first when they write.
 
 Act on the user's message.`;
 
-/** Move this forward when `PROMOTED_PROMPT` changes, so captains at work hear the new one. */
-const BRIEF_CHANGED_AT = Date.parse("2026-12-30T13:40:00Z");
+/** Move this forward when `PROMOTED_PROMPT` changes, so leads at work hear the new one. */
+const BRIEF_CHANGED_AT = Date.parse("2026-12-31T01:25:00Z");
 
-const DEMOTED_PROMPT = `You are no longer a captain. The user sees your normal replies again, and \`${MESSAGE_USER_TOOL_NAME}\` no longer works. Threads you started keep running and still report to you. Threads moved to you are back with the user and no longer report to you. Do not mention this change. Act on the user's message.`;
+const DEMOTED_PROMPT = `You are no longer a lead. The user sees your normal replies again, and \`${MESSAGE_USER_TOOL_NAME}\` no longer works. Threads you started keep running and still report to you. Threads moved to you are back with the user and no longer report to you. Do not mention this change. Act on the user's message.`;
 
 const TAKEN_PROMPT = `The user assigned these threads to you to manage. Read each with \`t3_thread_read\` first, then always send one \`${MESSAGE_USER_TOOL_NAME}\` for all of them: state in a sentence or two where each stands and what happens next. Leave running threads alone; they wake you when done. Otherwise, if work is unfinished and the next step is clear, continue with \`t3_thread_send\` (include the review-fix limit); if unclear, ask via the \`question\` field; if finished, say so and start nothing new. Actions needing an explicit yes still wait for it, and old PR, issue, or branch state must be rechecked before acting. Threads:`;
 
@@ -62,7 +62,7 @@ const MOVED_PROMPT = `The user changed which threads you run.`;
 
 type SystemNotice = Extract<OrchestrationV2TurnItem, { readonly type: "system_notice" }>;
 
-const captainNotice = (
+const leadNotice = (
   id: string,
   threadId: ThreadId,
   message: string,
@@ -89,53 +89,53 @@ const captainNotice = (
 });
 
 /** Marks a role change in the timeline. The agent hears about it with the next message. */
-export const captainRoleNotice = (command: CaptainCommand, now: DateTime.Utc) =>
-  captainNotice(
-    `${CAPTAIN_ROLE_ITEM_PREFIX}${command.commandId}`,
+export const leadRoleNotice = (command: LeadCommand, now: DateTime.Utc) =>
+  leadNotice(
+    `${LEAD_ROLE_ITEM_PREFIX}${command.commandId}`,
     command.threadId,
-    command.captain ? "Became a captain" : "Stopped being a captain",
+    command.lead ? "Became a lead" : "Stopped being a lead",
     now,
   );
 
-/** Marks a thread the captain took over or gave back. The agent hears about it the same way. */
-export const captainThreadNotice = (
-  command: Pick<OrchestrationV2Command, "commandId"> & { readonly byCaptain?: boolean | undefined },
-  captainThreadId: ThreadId,
+/** Marks a thread the lead took over or gave back. The agent hears about it the same way. */
+export const leadThreadNotice = (
+  command: Pick<OrchestrationV2Command, "commandId"> & { readonly byLead?: boolean | undefined },
+  leadThreadId: ThreadId,
   thread: Pick<OrchestrationV2AppThread, "id" | "title">,
   taken: boolean,
   now: DateTime.Utc,
 ): SystemNotice => ({
-  ...captainNotice(
-    `${CAPTAIN_ROLE_ITEM_PREFIX}${command.commandId}:${thread.id}`,
-    captainThreadId,
+  ...leadNotice(
+    `${LEAD_ROLE_ITEM_PREFIX}${command.commandId}:${thread.id}`,
+    leadThreadId,
     taken ? `Took over ${thread.title}` : `Gave back ${thread.title}`,
     now,
   ),
-  captainThread: {
+  leadThread: {
     threadId: thread.id,
     title: thread.title,
     taken,
-    told: command.byCaptain === true,
+    told: command.byLead === true,
   },
 });
 
 const SAID_LENGTH = 500;
 const SAID_LISTED = 10;
 
-/** Records what the user wrote straight to a thread the captain runs. Its chat does not show it. */
-export const captainSaidNotice = (
+/** Records what the user wrote straight to a thread the lead runs. Its chat does not show it. */
+export const leadSaidNotice = (
   message: Pick<MessageCommand, "messageId" | "text">,
-  captainThreadId: ThreadId,
+  leadThreadId: ThreadId,
   thread: Pick<OrchestrationV2AppThread, "id" | "title">,
   now: DateTime.Utc,
 ): SystemNotice => ({
-  ...captainNotice(
-    `turn-item:captain-said:${message.messageId}`,
-    captainThreadId,
+  ...leadNotice(
+    `turn-item:lead-said:${message.messageId}`,
+    leadThreadId,
     `You wrote to ${thread.title}`,
     now,
   ),
-  captainThread: {
+  leadThread: {
     threadId: thread.id,
     title: thread.title,
     taken: true,
@@ -147,24 +147,24 @@ export const captainSaidNotice = (
   },
 });
 
-/** What happened to this captain's threads that its agent has not heard of, oldest first. */
-export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
+/** What happened to this lead's threads that its agent has not heard of, oldest first. */
+export const readUntoldMoves = Effect.fn("Lead.readUntoldMoves")(function* (
   projections: ProjectionStoreV2["Service"],
-  captainThreadId: ThreadId,
+  leadThreadId: ThreadId,
 ) {
-  const { turnItems } = yield* projections.getThreadRecords(captainThreadId, ["turnItems"], {
+  const { turnItems } = yield* projections.getThreadRecords(leadThreadId, ["turnItems"], {
     turnItemTypes: ["system_notice"],
     turnItemStatuses: ["completed"],
   });
   return turnItems.flatMap((item) =>
-    item.type === "system_notice" && item.captainThread?.told === false
-      ? [{ ...item, captainThread: item.captainThread }]
+    item.type === "system_notice" && item.leadThread?.told === false
+      ? [{ ...item, leadThread: item.leadThread }]
       : [],
   );
 });
 
 /** When this conversation was last compacted. */
-export const readCompactedAt = Effect.fn("Captain.readCompactedAt")(function* (
+export const readCompactedAt = Effect.fn("Lead.readCompactedAt")(function* (
   projections: ProjectionStoreV2["Service"],
   threadId: ThreadId,
   providerThreadId: ProviderThreadId,
@@ -179,7 +179,7 @@ export const readCompactedAt = Effect.fn("Captain.readCompactedAt")(function* (
 });
 
 /** Records that a message took these moves to the agent. One undone meanwhile stays undone. */
-export const markMovesTold = Effect.fn("Captain.markMovesTold")(function* (
+export const markMovesTold = Effect.fn("Lead.markMovesTold")(function* (
   projections: ProjectionStoreV2["Service"],
   message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">,
   told: Effect.Success<ReturnType<typeof readUntoldMoves>>,
@@ -191,26 +191,26 @@ export const markMovesTold = Effect.fn("Captain.markMovesTold")(function* (
     ids.has(item.id)
       ? [
           {
-            id: EventId.make(`event:captain-told:${item.id}:${message.id}`),
+            id: EventId.make(`event:lead-told:${item.id}:${message.id}`),
             type: "turn-item.updated" as const,
             threadId: message.threadId,
             occurredAt: now,
-            payload: { ...item, captainThread: { ...item.captainThread, told: true } },
+            payload: { ...item, leadThread: { ...item.leadThread, told: true } },
           },
         ]
       : [],
   );
 });
 
-/** Adds what the user did with the captain's threads, or wrote in them, to its next message. */
+/** Adds what the user did with the lead's threads, or wrote in them, to its next message. */
 export function withUntoldMoves(
   text: string,
   moves: Effect.Success<ReturnType<typeof readUntoldMoves>>,
 ): string {
   // Where a thread is now is all that counts.
   const latest = new Map(
-    moves.flatMap(({ captainThread }) =>
-      captainThread.said === undefined ? [[captainThread.threadId, captainThread] as const] : [],
+    moves.flatMap(({ leadThread }) =>
+      leadThread.said === undefined ? [[leadThread.threadId, leadThread] as const] : [],
     ),
   );
   const list = (taken: boolean) =>
@@ -221,7 +221,7 @@ export function withUntoldMoves(
   const taken = list(true);
   const givenBack = list(false);
   const said = moves
-    .flatMap(({ captainThread: { said, threadId, title } }) =>
+    .flatMap(({ leadThread: { said, threadId, title } }) =>
       said === undefined || latest.get(threadId)?.taken === false
         ? []
         : [
@@ -251,12 +251,12 @@ export const originalTaskId = (
 
 /**
  * What the agent has to know about a role change, for the first message it gets after one, so the
- * change itself starts no turn. `heard` holds the earlier turns that reached the agent. A captain
+ * change itself starts no turn. `heard` holds the earlier turns that reached the agent. A lead
  * hears its brief again when its conversation lost it (a new native session, a compaction) or the
- * brief changed. An ordinary thread never needs to hear that it is not a captain.
+ * brief changed. An ordinary thread never needs to hear that it is not a lead.
  */
-export function captainBrief(
-  thread: Pick<OrchestrationV2AppThread, "captain" | "captainEndedAt">,
+export function leadBrief(
+  thread: Pick<OrchestrationV2AppThread, "lead" | "leadEndedAt">,
   heard: ReadonlyArray<{
     readonly startedAt: DateTime.Utc;
     /** False when the turn went to a conversation the agent has since left. */
@@ -265,24 +265,24 @@ export function captainBrief(
   compactedAt: DateTime.Utc | null,
   now: DateTime.Utc,
 ): string {
-  const since = thread.captain?.promotedAt ?? thread.captainEndedAt;
+  const since = thread.lead?.promotedAt ?? thread.leadEndedAt;
   if (since == null) return "";
   const sinceMs = Math.max(
     Date.parse(since),
-    thread.captain == null || compactedAt === null ? 0 : DateTime.toEpochMillis(compactedAt),
-    thread.captain == null || DateTime.toEpochMillis(now) < BRIEF_CHANGED_AT ? 0 : BRIEF_CHANGED_AT,
+    thread.lead == null || compactedAt === null ? 0 : DateTime.toEpochMillis(compactedAt),
+    thread.lead == null || DateTime.toEpochMillis(now) < BRIEF_CHANGED_AT ? 0 : BRIEF_CHANGED_AT,
   );
   const heardSince = heard.filter(({ startedAt }) => DateTime.toEpochMillis(startedAt) >= sinceMs);
   const told =
     heardSince.some(({ sameConversation }) => sameConversation) ||
-    // A conversation from before the role ended can still hold the captain's brief. A new one cannot.
-    (thread.captain == null &&
+    // A conversation from before the role ended can still hold the lead's brief. A new one cannot.
+    (thread.lead == null &&
       heardSince.length > 0 &&
       !heard.some(({ sameConversation }) => sameConversation));
-  return told ? "" : `[T3 Code: ${thread.captain ? PROMOTED_PROMPT : DEMOTED_PROMPT}]`;
+  return told ? "" : `[T3 Code: ${thread.lead ? PROMOTED_PROMPT : DEMOTED_PROMPT}]`;
 }
 
-const captainNotification = (
+const leadNotification = (
   input: Pick<MessageCommand, "commandId" | "threadId" | "messageId">,
   text: string,
   summary: string,
@@ -297,21 +297,21 @@ const captainNotification = (
   creationSource: "server",
 });
 
-export const captainUnansweredMessage = (
+export const leadUnansweredMessage = (
   input: Pick<MessageCommand, "commandId" | "threadId" | "messageId">,
-) => captainNotification(input, UNANSWERED_PROMPT, "The captain has not replied yet");
+) => leadNotification(input, UNANSWERED_PROMPT, "The lead has not replied yet");
 
-/** Wakes a captain whose threads changed. The moves themselves come with it, as with any message. */
-export const captainMovedMessage = (
+/** Wakes a lead whose threads changed. The moves themselves come with it, as with any message. */
+export const leadMovedMessage = (
   input: Pick<MessageCommand, "commandId" | "threadId" | "messageId">,
-) => captainNotification(input, MOVED_PROMPT, "The captain's threads changed");
+) => leadNotification(input, MOVED_PROMPT, "The lead's threads changed");
 
 /**
- * Repeats the one rule a captain must not lose, with every message it gets: its instructions sit
+ * Repeats the one rule a lead must not lose, with every message it gets: its instructions sit
  * in the conversation, where compaction, a fresh session or a provider switch can drop them.
  * Commands reach the provider as sent.
  */
-export const withCaptainNote = (
+export const withLeadNote = (
   text: string,
   message: Pick<
     OrchestrationV2ConversationMessage,
@@ -324,8 +324,8 @@ export const withCaptainNote = (
     ? text
     : `${text}\n\n${
         message.createdBy === "user" && message.scheduledTaskId === undefined
-          ? `[T3 Code: you are the captain; never do work yourself. The user sees only \`${MESSAGE_USER_TOOL_NAME}\`. Call it before any other tool: answer from fresh facts if you know it, or reply in one sentence and delegate in the same step, then send results later. Keep your sidebar status current with \`${USER_STATUS_UPDATE_TOOL_NAME}\`.]`
-          : `[T3 Code: you are the captain; never do work yourself. Call \`${MESSAGE_USER_TOOL_NAME}\` only when a request finishes (one combined result), an action needs an explicit yes or a user decision holds up work, review fixes hit the two-round or scope limit, or a finding is urgent or changes scope. Skip routine per-thread, review, commit, and CI updates, and never relay thread chatter or questions. Keep status current; each \`${USER_STATUS_UPDATE_TOOL_NAME}\` must stand alone.]`
+          ? `[T3 Code: you are the lead; never do work yourself. The user sees only \`${MESSAGE_USER_TOOL_NAME}\`. Call it before any other tool: answer from fresh facts if you know it, or reply in one sentence and delegate in the same step, then send results later. Keep your sidebar status current with \`${USER_STATUS_UPDATE_TOOL_NAME}\`.]`
+          : `[T3 Code: you are the lead; never do work yourself. Call \`${MESSAGE_USER_TOOL_NAME}\` only when a request finishes (one combined result), an action needs an explicit yes or a user decision holds up work, review fixes hit the two-round or scope limit, or a finding is urgent or changes scope. Skip routine per-thread, review, commit, and CI updates, and never relay thread chatter or questions. Keep status current; each \`${USER_STATUS_UPDATE_TOOL_NAME}\` must stand alone.]`
       }`;
 
 /** A thread forked from another keeps it as its parent, and works for it only as a subagent. */
@@ -336,7 +336,7 @@ export const isRunBy = (
   lineage.relationshipToParent === "subagent" && lineage.parentThreadId === parentThreadId;
 
 /** False for a thread that already lives inside another thread's view. */
-export const canBeCaptain = (
+export const canBeLead = (
   thread: Pick<OrchestrationV2ThreadShell, "lineage" | "delegatedFrom" | "workflowRun">,
 ) =>
   isListedThreadLineage(thread.lineage) &&
@@ -352,7 +352,7 @@ export function hasUnansweredUserMessage(
   for (const item of items) {
     if (item.type === "user_message") {
       // One the turn never read is still pending, or was cancelled. It is not this turn's to answer.
-      if (awaitsCaptainReply(item) && item.status === "completed")
+      if (awaitsLeadReply(item) && item.status === "completed")
         asked = Math.max(asked, item.ordinal);
     } else if (item.type === "dynamic_tool" && sentMessageFromToolItem(item) !== undefined) {
       answered = Math.max(answered, item.ordinal);

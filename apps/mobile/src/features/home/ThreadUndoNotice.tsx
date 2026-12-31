@@ -145,10 +145,10 @@ export function ThreadUndoNotice(props: {
           ? gt`Settled thread`
           : notice.action === "Snoozed"
             ? gt`Snoozed thread`
-            : notice.action === "MovedToCaptain"
-              ? gt`Moved to captain`
-              : notice.action === "RemovedFromCaptain"
-                ? gt`Removed from captain`
+            : notice.action === "MovedToLead"
+              ? gt`Moved to lead`
+              : notice.action === "RemovedFromLead"
+                ? gt`Removed from lead`
                 : gt`Unpinned thread`;
   return (
     <View

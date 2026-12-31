@@ -675,8 +675,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
   const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
   const ALIAS_PREFIX = "mcp__t3_code__";
-  // A captain has few tools and must speak through one of them, so all of them load up front.
-  const canDefer = env(piMcpConfig.CAPTAIN_ENV) !== "1";
+  // A lead has few tools and must speak through one of them, so all of them load up front.
+  const canDefer = env(piMcpConfig.LEAD_ENV) !== "1";
   let deferOptionalTools = supportsExposure && canDefer;
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
   // An alias follows its public tool: gone when --exclude-tools removed it,
@@ -857,7 +857,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
-    if (env(piMcpConfig.CAPTAIN_ENV) === "1") return undefined;
+    if (env(piMcpConfig.LEAD_ENV) === "1") return undefined;
     const orchestration = pi.getActiveTools().includes("subagent")
       ? piMcpConfig.ORCHESTRATION_INSTRUCTIONS
       : piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS;

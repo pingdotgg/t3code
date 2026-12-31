@@ -2,11 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
-  type CaptainRequest,
-  captainRequestText,
-  isCaptainsOwn,
-  pickCaptainRequest,
-} from "@t3tools/client-runtime/state/captain";
+  type LeadRequest,
+  leadRequestText,
+  isLeadsOwn,
+  pickLeadRequest,
+} from "@t3tools/client-runtime/state/lead";
 import {
   buildPendingUserInputAnswers,
   setPendingUserInputCustomAnswer,
@@ -41,7 +41,7 @@ import {
 import { derivePendingUserInputs } from "~/session-logic";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironmentScope } from "~/state/session";
-import { captainRequestsAtom, shownCaptainRequestAtom, threadEnvironment } from "~/state/threads";
+import { leadRequestsAtom, shownLeadRequestAtom, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
 
@@ -60,19 +60,19 @@ import { pickedModel } from "./usePendingThreadRequests";
 const NO_DISMISS = () => {};
 const NO_ANSWERS: Record<string, PendingUserInputDraftAnswer> = {};
 
-type QuestionRequest = Extract<CaptainRequest, { readonly kind: "question" }>;
+type QuestionRequest = Extract<LeadRequest, { readonly kind: "question" }>;
 
 /** Moves the keyboard to the card once the request just picked is drawn. */
-export const focusCaptainRequest = (view: Document) =>
+export const focusLeadRequest = (view: Document) =>
   void requestAnimationFrame(() =>
     view
       .querySelector<HTMLElement>(
-        "[data-captain-requests] :is([aria-pressed], input, textarea, footer button)",
+        "[data-lead-requests] :is([aria-pressed], input, textarea, footer button)",
       )
       ?.focus(),
   );
 
-/** A thread's question, answered from the captain's chat. Its draft is the one the thread itself has. */
+/** A thread's question, answered from the lead's chat. Its draft is the one the thread itself has. */
 function QuestionBody({
   request,
   staleNote,
@@ -271,8 +271,8 @@ function QuestionActions({ request }: { readonly request: QuestionRequest }) {
 }
 
 function RequestBody(props: {
-  readonly request: CaptainRequest;
-  readonly onAskCaptain: (thread: ScopedThreadRef, title: string) => void;
+  readonly request: LeadRequest;
+  readonly onAskLead: (thread: ScopedThreadRef, title: string) => void;
 }) {
   const m = useMessages();
   const { request } = props;
@@ -281,8 +281,8 @@ function RequestBody(props: {
   const staleNote = (
     <T>
       Its session ended before you answered.{" "}
-      <InlineButton onClick={() => props.onAskCaptain(threadRef, thread.title)}>
-        Ask the captain to pick it up again
+      <InlineButton onClick={() => props.onAskLead(threadRef, thread.title)}>
+        Ask the lead to pick it up again
       </InlineButton>
     </T>
   );
@@ -321,7 +321,7 @@ function RequestBody(props: {
     case "action":
       return (
         <ChatMarkdown
-          text={captainRequestText(request, m)}
+          text={leadRequestText(request, m)}
           cwd={thread.worktreePath ?? undefined}
           threadRef={threadRef}
           className="px-4 pt-1 pb-3 text-foreground/85"
@@ -331,27 +331,27 @@ function RequestBody(props: {
 }
 
 /**
- * Everything a captain's threads need from the user, one at a time above its composer, so nobody
+ * Everything a lead's threads need from the user, one at a time above its composer, so nobody
  * has to open a thread to unblock it.
  */
-export function CaptainRequests(props: {
+export function LeadRequests(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
-  readonly onAskCaptain: (thread: ScopedThreadRef, title: string) => void;
-  /** The captain's own question has the number keys. */
+  readonly onAskLead: (thread: ScopedThreadRef, title: string) => void;
+  /** The lead's own question has the number keys. */
   readonly quietKeys: boolean;
 }) {
   const gt = useGT();
-  const requests = useAtomValue(captainRequestsAtom(props.threadRef));
-  const { index, request, folded } = useAtomValue(shownCaptainRequestAtom(props.threadRef));
+  const requests = useAtomValue(leadRequestsAtom(props.threadRef));
+  const { index, request, folded } = useAtomValue(shownLeadRequestAtom(props.threadRef));
   if (request === undefined) return null;
   const pick = (next: number, fold = false) =>
-    pickCaptainRequest(appAtomRegistry, props.threadRef, requests[next]!.key, fold);
-  const own = isCaptainsOwn(request, props.threadRef);
-  const title = own ? gt`Captain` : request.thread.title;
+    pickLeadRequest(appAtomRegistry, props.threadRef, requests[next]!.key, fold);
+  const own = isLeadsOwn(request, props.threadRef);
+  const title = own ? gt`Lead` : request.thread.title;
   return (
     <section
-      data-captain-requests
+      data-lead-requests
       aria-label={gt`${{ title }} needs you`}
       className="mb-2 flex max-h-96 flex-col overflow-y-auto rounded-xl border border-warning/40 bg-card"
     >
@@ -412,7 +412,7 @@ export function CaptainRequests(props: {
       </header>
       {folded ? null : (
         <BackgroundThreadContext value={use(BackgroundThreadContext) || props.quietKeys}>
-          <RequestBody key={request.key} request={request} onAskCaptain={props.onAskCaptain} />
+          <RequestBody key={request.key} request={request} onAskLead={props.onAskLead} />
         </BackgroundThreadContext>
       )}
     </section>

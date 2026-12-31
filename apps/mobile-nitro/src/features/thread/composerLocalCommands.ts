@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { captainMenuState, composerQuestions } from "@t3tools/client-runtime/state/captain";
+import { leadMenuState, composerQuestions } from "@t3tools/client-runtime/state/lead";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -40,7 +40,7 @@ import { msg } from "gt-i18n";
 
 import { confirm, showAlert } from "../../ui/uikit.ts";
 import { useForkFromRun } from "./ForkButton.tsx";
-import { setThreadCaptain } from "./threadCaptainActions.ts";
+import { setThreadLead } from "./threadLeadActions.ts";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
@@ -91,12 +91,12 @@ export function useComposerLocalCommands(
     : NO_SHELL;
   const pending = useAtomValue(pendingAtom);
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  // A question the captain does not wait for leaves its composer, and its commands, alone.
+  // A question the lead does not wait for leaves its composer, and its commands, alone.
   const isBlocked = (requests: typeof pending) => {
     const questions = requests?.userInputs ?? [];
     return (
       Boolean(requests?.approvals.length) ||
-      (shell?.captain ? composerQuestions(questions) : questions).length > 0
+      (shell?.lead ? composerQuestions(questions) : questions).length > 0
     );
   };
   const handlesFork = canOperate && !editingQueuedMessage && !isBlocked(pending);
@@ -138,20 +138,20 @@ export function useComposerLocalCommands(
   const newChat = useAtomValue(newChatDraftAtom, (draft) =>
     !hasThread && draft?.threadId === threadRef.threadId ? draft : null,
   );
-  const captainModeEnabled = config?.settings.captainModeEnabled === true;
-  const startsAsCaptain = captainModeEnabled && newChat?.captain === true;
-  const offersCaptain = hasThread
-    ? handlesFork && shell !== null && captainMenuState(shell, captainModeEnabled) === false
-    : captainModeEnabled && newChat !== null && !startsAsCaptain;
-  const becomeCaptain = async () => {
-    if (hasThread) return setThreadCaptain(threadRef, true);
-    updateNewChat({ captain: true });
+  const leadsEnabled = config?.settings.leadsEnabled === true;
+  const startsAsLead = leadsEnabled && newChat?.lead === true;
+  const offersLead = hasThread
+    ? handlesFork && shell !== null && leadMenuState(shell, leadsEnabled) === false
+    : leadsEnabled && newChat !== null && !startsAsLead;
+  const becomeLead = async () => {
+    if (hasThread) return setThreadLead(threadRef, true);
+    updateNewChat({ lead: true });
     return true;
   };
   return {
-    startsAsCaptain,
-    /** What `/captain` does here; undefined where it is unavailable. False if it was refused. */
-    becomeCaptain: offersCaptain ? becomeCaptain : undefined,
+    startsAsLead,
+    /** What `/lead` does here; undefined where it is unavailable. False if it was refused. */
+    becomeLead: offersLead ? becomeLead : undefined,
     provider,
     modelSelection: picks.selection,
     runtimeMode: picks.runtimeMode,

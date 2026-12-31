@@ -9,11 +9,11 @@ import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
 import {
-  captainMovedMessage,
-  captainUnansweredMessage,
+  leadMovedMessage,
+  leadUnansweredMessage,
   hasUnansweredUserMessage,
   readUntoldMoves,
-} from "./captain.ts";
+} from "./lead.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -26,30 +26,30 @@ const isUntoldMove = (
   event.type === "turn-item.updated" &&
   event.payload.type === "system_notice" &&
   event.payload.status === "completed" &&
-  event.payload.captainThread?.told === false &&
-  event.payload.captainThread.said === undefined;
+  event.payload.leadThread?.told === false &&
+  event.payload.leadThread.said === undefined;
 
 /**
- * A captain's text is hidden, so a turn that ends without `message_user` leaves the user with
- * silence. This asks once for the missing answer. The reminder is not a user message, so a captain
+ * A lead's text is hidden, so a turn that ends without `message_user` leaves the user with
+ * silence. This asks once for the missing answer. The reminder is not a user message, so a lead
  * that ignores it is not asked again, and clients then say that it did not reply.
  */
-export class CaptainReplyReactor extends Context.Service<
-  CaptainReplyReactor,
+export class LeadReplyReactor extends Context.Service<
+  LeadReplyReactor,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
-    /** Wakes a captain that was given a thread, so the user hears what becomes of it. */
+    /** Wakes a lead that was given a thread, so the user hears what becomes of it. */
     readonly handleMove: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
->()("t3/orchestration-v2/CaptainReplyReactor") {}
+>()("t3/orchestration-v2/LeadReplyReactor") {}
 
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
 
   // Runs for every lifecycle event; most return before any read.
-  const handle: CaptainReplyReactor["Service"]["handle"] = Effect.fnUntraced(
+  const handle: LeadReplyReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type !== "run.updated") return;
       const { status } = event.payload;
@@ -58,12 +58,12 @@ const make = Effect.gen(function* () {
       const { threadId } = event;
       const runId = event.payload.id;
       const thread = yield* projections.getThread(threadId);
-      if (thread.captain == null || thread.archivedAt !== null || thread.deletedAt !== null) return;
+      if (thread.lead == null || thread.archivedAt !== null || thread.deletedAt !== null) return;
       if (status !== "completed") {
-        if (thread.captain.status === undefined) return;
+        if (thread.lead.status === undefined) return;
         yield* engine.dispatch({
-          type: "captain_status.record",
-          commandId: CommandId.make(`server:captain-status-ended:${runId}`),
+          type: "lead_status.record",
+          commandId: CommandId.make(`server:lead-status-ended:${runId}`),
           threadId,
           runId,
           status: null,
@@ -86,17 +86,17 @@ const make = Effect.gen(function* () {
       });
       if (!hasUnansweredUserMessage(turnItems)) return;
       yield* engine.dispatch(
-        captainUnansweredMessage({
-          commandId: CommandId.make(`server:captain-unanswered:${runId}`),
+        leadUnansweredMessage({
+          commandId: CommandId.make(`server:lead-unanswered:${runId}`),
           threadId,
-          messageId: MessageId.make(`message:captain-unanswered:${runId}`),
+          messageId: MessageId.make(`message:lead-unanswered:${runId}`),
         }),
       );
     },
     (effect, event) =>
       effect.pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("following up on a captain's run failed", {
+          Effect.logWarning("following up on a lead's run failed", {
             threadId: event.threadId,
             cause,
           }),
@@ -105,40 +105,40 @@ const make = Effect.gen(function* () {
   );
 
   // Also untraced: it mostly sleeps, and the message it sends has its own span.
-  const handleMove: CaptainReplyReactor["Service"]["handleMove"] = Effect.fnUntraced(
+  const handleMove: LeadReplyReactor["Service"]["handleMove"] = Effect.fnUntraced(
     function* (event) {
       if (!isUntoldMove(event)) return;
       const { threadId } = event;
       yield* Effect.sleep(MOVE_SETTLE);
       const moves = (yield* readUntoldMoves(projections, threadId)).filter(
-        ({ captainThread }) => captainThread.said === undefined,
+        ({ leadThread }) => leadThread.said === undefined,
       );
       // An undone or delivered move is gone from these, and the last of several speaks for them all.
       if (moves.at(-1)?.id !== event.payload.id) return;
-      const captain = yield* projections.getThreadRecords(threadId, ["runs"], {
+      const lead = yield* projections.getThreadRecords(threadId, ["runs"], {
         runStatuses: ["preparing", "starting", "running", "waiting"],
         includeLatestExecutedRun: true,
       });
-      if (captain.thread.captain == null || captain.thread.archivedAt !== null) return;
-      if (captain.thread.deletedAt !== null) return;
-      const active = captain.runs.some((run) => run.completedAt === null);
-      // Stop pressed since the move holds; the captain's next message brings the news.
-      const stopped = captain.runs.some(
+      if (lead.thread.lead == null || lead.thread.archivedAt !== null) return;
+      if (lead.thread.deletedAt !== null) return;
+      const active = lead.runs.some((run) => run.completedAt === null);
+      // Stop pressed since the move holds; the lead's next message brings the news.
+      const stopped = lead.runs.some(
         (run) =>
           run.status === "interrupted" &&
           run.completedAt !== null &&
           DateTime.isGreaterThanOrEqualTo(run.completedAt, event.occurredAt),
       );
       if (stopped && !active) return;
-      // A thread that left matters now only to a captain that may be about to use it.
-      if (!active && !moves.some(({ captainThread }) => captainThread.taken)) {
+      // A thread that left matters now only to a lead that may be about to use it.
+      if (!active && !moves.some(({ leadThread }) => leadThread.taken)) {
         return;
       }
       yield* engine.dispatch(
-        captainMovedMessage({
-          commandId: CommandId.make(`server:captain-moved:${event.payload.id}`),
+        leadMovedMessage({
+          commandId: CommandId.make(`server:lead-moved:${event.payload.id}`),
           threadId,
-          messageId: MessageId.make(`message:captain-moved:${event.payload.id}`),
+          messageId: MessageId.make(`message:lead-moved:${event.payload.id}`),
         }),
       );
     },
@@ -146,7 +146,7 @@ const make = Effect.gen(function* () {
       effect.pipe(
         // Its next message still brings the news.
         Effect.catchCause((cause) =>
-          Effect.logWarning("waking a captain for a moved thread failed", {
+          Effect.logWarning("waking a lead for a moved thread failed", {
             threadId: event.threadId,
             cause,
           }),
@@ -154,12 +154,12 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  const start: CaptainReplyReactor["Service"]["start"] = Effect.fn("CaptainReplyReactor.start")(
+  const start: LeadReplyReactor["Service"]["start"] = Effect.fn("LeadReplyReactor.start")(
     function* () {
       yield* forkParked(
         Stream.runForEach(engine.streamReactorEvents("lifecycle"), handle).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("captain reply event stream failed", { cause }),
+            Effect.logWarning("lead reply event stream failed", { cause }),
           ),
         ),
       );
@@ -168,14 +168,14 @@ const make = Effect.gen(function* () {
           isUntoldMove(event) ? Effect.forkScoped(handleMove(event)) : Effect.void,
         ).pipe(
           Effect.catchCause((cause) =>
-            Effect.logWarning("captain move event stream failed", { cause }),
+            Effect.logWarning("lead move event stream failed", { cause }),
           ),
         ),
       );
     },
   );
 
-  return { start, handle, handleMove } satisfies CaptainReplyReactor["Service"];
+  return { start, handle, handleMove } satisfies LeadReplyReactor["Service"];
 });
 
-export const layer = Layer.effect(CaptainReplyReactor, make);
+export const layer = Layer.effect(LeadReplyReactor, make);

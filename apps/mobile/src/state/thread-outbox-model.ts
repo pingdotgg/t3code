@@ -60,7 +60,7 @@ const QueuedThreadCreationSchema = Schema.Struct({
   pullRequestReference: Schema.optional(Schema.String),
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
-  captain: Schema.optional(Schema.Boolean),
+  lead: Schema.optional(Schema.Boolean),
   group: Schema.optional(ThreadGroup),
 });
 
@@ -101,8 +101,8 @@ export interface QueuedThreadCreation {
   readonly repositories?: ReadonlyArray<string>;
   /** The project folder is no Git repository, so a new worktree needs no base branch. */
   readonly startsFromRepositoryDefaults?: boolean;
-  /** The thread starts as a captain. */
-  readonly captain?: boolean;
+  /** The thread starts as a lead. */
+  readonly lead?: boolean;
   /** The group the new thread joins, as the draft stored it. */
   readonly group?: ThreadGroup;
 }

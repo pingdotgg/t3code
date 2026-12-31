@@ -1,7 +1,4 @@
-import {
-  createCaptainRequestAtoms,
-  createRunningCaptainAtom,
-} from "@t3tools/client-runtime/state/captain";
+import { createLeadRequestAtoms, createRunningLeadAtom } from "@t3tools/client-runtime/state/lead";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -104,15 +101,15 @@ export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
 });
 
-export const { captainRequestThreadsAtom, captainRequestsAtom, shownCaptainRequestAtom } =
-  createCaptainRequestAtoms({
-    captainThreadInputsAtom: environmentThreadShells.captainThreadInputsAtom,
+export const { leadRequestThreadsAtom, leadRequestsAtom, shownLeadRequestAtom } =
+  createLeadRequestAtoms({
+    leadThreadInputsAtom: environmentThreadShells.leadThreadInputsAtom,
     threadShellAtom: environmentThreadShells.threadShellAtom,
     pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
     quietThreadAtom: environmentThreadDetails.quietThreadAtom,
     assistantMessageTextAtom: environmentThreadDetails.assistantMessageTextAtom,
   });
-export const runningCaptainAtom = createRunningCaptainAtom({
+export const runningLeadAtom = createRunningLeadAtom({
   threadShellAtom: environmentThreadShells.quietThreadShellAtom,
 });
 

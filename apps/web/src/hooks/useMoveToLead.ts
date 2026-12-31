@@ -1,4 +1,4 @@
-import { captainsFor } from "@t3tools/client-runtime/state/captain";
+import { leadsFor } from "@t3tools/client-runtime/state/lead";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -13,42 +13,42 @@ import { msg, useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readEnvironmentCaptainModeEnabled, readThreadShell } from "../state/entities";
+import { readEnvironmentLeadsEnabled, readThreadShell } from "../state/entities";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 
 type Move = { readonly to: ThreadId } | { readonly from: ThreadId };
 
-/** The captains these threads can move to now, the newest first. */
-export const readCaptainsFor = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
-  captainsFor(threads, appAtomRegistry.get(environmentThreadShells.listedCaptainsAtom)).filter(
-    ({ environmentId }) => readEnvironmentCaptainModeEnabled(environmentId),
+/** The leads these threads can move to now, the newest first. */
+export const readLeadsFor = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
+  leadsFor(threads, appAtomRegistry.get(environmentThreadShells.listedLeadsAtom)).filter(
+    ({ environmentId }) => readEnvironmentLeadsEnabled(environmentId),
   );
 
-/** Moves threads to a captain, or takes them back from the one that runs them. Both can be undone. */
-export function useMoveToCaptain() {
+/** Moves threads to a lead, or takes them back from the one that runs them. Both can be undone. */
+export function useMoveToLead() {
   const m = useMessages();
-  const assign = useAtomCommand(threadEnvironment.assignCaptain, { reportFailure: false });
+  const assign = useAtomCommand(threadEnvironment.assignLead, { reportFailure: false });
   return (threads: ReadonlyArray<ScopedThreadRef>, move: Move) => {
     const moves = "to" in move;
     for (const threadRef of threads) {
-      if (moves && readThreadShell(threadRef)?.captain) continue;
+      if (moves && readThreadShell(threadRef)?.lead) continue;
       const send = (direction: Move) =>
         assign({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId, move: direction },
         });
-      const claim = ThreadUndo.begin("captain", scopedThreadKey(threadRef));
+      const claim = ThreadUndo.begin("lead", scopedThreadKey(threadRef));
       void send(move).then((result) => {
         if (result._tag !== "Failure") {
           showThreadUndoNotice({
-            action: moves ? "MovedToCaptain" : "RemovedFromCaptain",
+            action: moves ? "MovedToLead" : "RemovedFromLead",
             claim,
             undo: () => send(moves ? { from: move.to } : { to: move.from }),
             failureTitle: moves
-              ? msg("Could not remove the thread from the captain")
-              : msg("Could not move the thread to the captain"),
+              ? msg("Could not remove the thread from the lead")
+              : msg("Could not move the thread to the lead"),
           });
           return;
         }
@@ -58,8 +58,8 @@ export function useMoveToCaptain() {
           stackedThreadToast({
             type: "error",
             title: moves
-              ? m(msg("Could not move the thread to the captain"))
-              : m(msg("Could not remove the thread from the captain")),
+              ? m(msg("Could not move the thread to the lead"))
+              : m(msg("Could not remove the thread from the lead")),
             description:
               thrownErrorMessage(squashAtomCommandFailure(result), m) ??
               m(msg("An error occurred.")),

@@ -1,4 +1,4 @@
-import { composerQuestions } from "@t3tools/client-runtime/state/captain";
+import { composerQuestions } from "@t3tools/client-runtime/state/lead";
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -354,7 +354,7 @@ export function usePendingThreadRequests(input: {
     pendingRequests.approvals.length === 0
       ? NO_PENDING_APPROVALS
       : derivePendingApprovals(pendingRequests.approvals);
-  const openQuestions = serverProjection?.thread.captain
+  const openQuestions = serverProjection?.thread.lead
     ? composerQuestions(pendingRequests.userInputs)
     : pendingRequests.userInputs;
   const pendingUserInputs =

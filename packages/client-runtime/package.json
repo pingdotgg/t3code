@@ -242,7 +242,7 @@
     "./state/workspace": "./src/state/workspace.ts",
     "./icon-search": "./src/iconSearch.ts",
     "./thread-group-editor": "./src/threadGroupEditor.ts",
-    "./state/captain": "./src/state/captain.ts",
+    "./state/lead": "./src/state/lead.ts",
     "./state/thread-groups": "./src/state/threadGroups.ts",
     "./state/thread-list": "./src/state/threadList.ts",
     "./state/thread-selection": "./src/state/threadSelection.ts",

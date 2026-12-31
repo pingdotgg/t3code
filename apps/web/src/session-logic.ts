@@ -1156,7 +1156,7 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
 }
 
 // Run ordinals keep increasing after a rewind. A predecessor is a local run that is still in the
-// thread, also one that a captain's chat leaves out.
+// thread, also one that a lead's chat leaves out.
 export function deriveRevertTurnCountByUserMessageId(input: {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
@@ -1172,7 +1172,7 @@ export function deriveRevertTurnCountByUserMessageId(input: {
         .filter(isRewindableCheckpoint)
         .map((checkpoint) => [checkpoint.runId, checkpoint.checkpointTurnCount]),
     );
-  // A captain's chat leaves out the turns its threads started, and an edit must not undo them.
+  // A lead's chat leaves out the turns its threads started, and an edit must not undo them.
   // A settled run has a checkpoint even when its turn never started.
   const turnCountBefore = new Map<RunId, number>();
   let before = 0;

@@ -89,10 +89,10 @@ export function SettingsLabsRouteScreen() {
               </Text>
             </View>
             <MachineBetaSection
-              heading={`${m(hiddenSettingsTitle)}: ${gt`Captain mode`}`}
+              heading={`${m(hiddenSettingsTitle)}: ${gt`T3 Leads`}`}
               icon="square.stack.3d.up"
-              capability="captainMode"
-              setting="captainModeEnabled"
+              capability="leads"
+              setting="leadsEnabled"
               description={gt`Let one thread run your other threads for you.`}
             />
             {hiddenSettingInUse(hiddenSettings) ? null : (
@@ -390,7 +390,7 @@ export function NewThreadSettingsSection() {
 type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
-  | "captainModeEnabled"
+  | "leadsEnabled"
   | "backgroundCompactionEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
@@ -406,7 +406,7 @@ function MachineBetaSection({
   readonly title?: string;
   readonly heading?: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability?: "deleteOldToolCalls" | "threadGroups" | "captainMode";
+  readonly capability?: "deleteOldToolCalls" | "threadGroups" | "leads";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {

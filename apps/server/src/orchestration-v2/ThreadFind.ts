@@ -363,7 +363,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         theme: OrchestrationV2SearchThreadInput.fields.theme,
         noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
         findSentMessages: Schema.Boolean,
-        skipCaptainWork: Schema.Boolean,
+        skipLeadWork: Schema.Boolean,
       }),
     ),
   );
@@ -460,7 +460,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         theme,
         noneSelectedLabel,
         findSentMessages = false,
-        skipCaptainWork = false,
+        skipLeadWork = false,
       } = input;
       // The newest event of the thread and its fork sources identifies the snapshot. Reading it with
       // the thread answers a cached search in one round trip.
@@ -470,7 +470,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         sequence: number;
       }>`
       SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd,
-        json_extract(t.payload_json, '$.captain.promotedAt') AS promotedAt, (
+        json_extract(t.payload_json, '$.lead.promotedAt') AS promotedAt, (
         WITH RECURSIVE source_threads(thread_id) AS (
           SELECT ${threadId}
           UNION
@@ -492,13 +492,13 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       if (!active[0]) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
       const { sequence } = active[0];
       const cwd = active[0].cwd ?? undefined;
-      const hiddenFrom = skipCaptainWork ? active[0].promotedAt : null;
+      const hiddenFrom = skipLeadWork ? active[0].promotedAt : null;
       const cacheKey = yield* encodeCacheKey({
         threadId,
         cwd,
         query: input.query,
         findSentMessages,
-        skipCaptainWork,
+        skipLeadWork,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
@@ -515,7 +515,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         threadId,
         cwd,
         findSentMessages,
-        skipCaptainWork,
+        skipLeadWork,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
@@ -572,7 +572,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               : [];
           })
         : [];
-      // From its promotion on, a captain's chat shows only what the user wrote and what it sent.
+      // From its promotion on, a lead's chat shows only what the user wrote and what it sent.
       const hiddenIds =
         hiddenFrom === null
           ? undefined

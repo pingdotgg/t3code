@@ -3102,7 +3102,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           mcpServers: Record<string, McpServerConfig> | undefined,
           hasDeviceTools: boolean,
           hasBrowserTools: boolean,
-          captain: boolean,
+          lead: boolean,
           delivered: {
             readonly orchestration: boolean;
             readonly device: boolean;
@@ -3127,7 +3127,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               resolveAttachmentPath: host.resolveAttachmentPath,
               resolveExtractedTextPath: host.resolveExtractedTextPath,
             }),
-            hasT3Mcp: mcpServers !== undefined && !captain,
+            hasT3Mcp: mcpServers !== undefined && !lead,
             hasDeviceTools,
             hasBrowserTools,
             orchestrationDelivered: delivered.orchestration,
@@ -3183,7 +3183,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               cursorSdkModelSelection(turnInput.modelSelection, adapterOptions.getModels?.() ?? []),
             ),
             runtimePolicy: turnInput.runtimePolicy,
-            pullRequestLinking: !captain,
+            pullRequestLinking: !lead,
           });
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
           const sendRuntimeInstructions = delivered.runtime !== runtimeInstructions;
@@ -3301,7 +3301,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                         mcpServers,
                         hasDeviceTools,
                         hasBrowserTools,
-                        McpProviderSession.isCaptainSession(mcpSession),
+                        McpProviderSession.isLeadSession(mcpSession),
                         delivered,
                         dropped?.text,
                       );
@@ -3309,7 +3309,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               // Every inline server goes only here, read again each turn: Cursor checks an agent's own
               // servers against team MCP policy on every run, even when a send replaces them.
               const turnMcpServers: Record<string, McpServerConfig> = {
-                ...(McpProviderSession.isCaptainSession(mcpSession)
+                ...(McpProviderSession.isLeadSession(mcpSession)
                   ? {}
                   : yield* resolveWorkspaceMcpServers(turnInput.runtimePolicy)),
                 ...mcpServers,

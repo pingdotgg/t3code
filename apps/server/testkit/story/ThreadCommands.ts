@@ -172,7 +172,7 @@ export const Thread = {
       readonly interactionMode?: ProviderInteractionMode;
       readonly branch?: string;
       readonly worktreePath?: string;
-      readonly captain?: boolean;
+      readonly lead?: boolean;
       readonly importedNativeThread?: Extract<
         OrchestrationV2Command,
         { type: "thread.create" }
@@ -194,7 +194,7 @@ export const Thread = {
         interactionMode: options.interactionMode ?? "default",
         branch: options.branch ?? null,
         worktreePath: options.worktreePath ?? null,
-        ...(options.captain === undefined ? {} : { captain: options.captain }),
+        ...(options.lead === undefined ? {} : { lead: options.lead }),
         ...(options.importedNativeThread === undefined
           ? {}
           : { importedNativeThread: options.importedNativeThread }),
@@ -880,22 +880,22 @@ export const Thread = {
       }),
   }),
 
-  /** What a captain's `message_user` call does with its `question`. */
+  /** What a lead's `message_user` call does with its `question`. */
   askUser: (
     threadId: ThreadId,
     question: string,
     choices: ReadonlyArray<string>,
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: `captain_question.record ${quote(question)}`,
+    label: `lead_question.record ${quote(question)}`,
     threadId,
     build: Effect.fnUntraced(function* (ctx, tid) {
       const runId = yield* orFail(
         activeRunId(yield* projectionOf(ctx.orchestrator, tid)),
-        "a captain asks from a running turn",
+        "a lead asks from a running turn",
       );
       return {
-        type: "captain_question.record" as const,
+        type: "lead_question.record" as const,
         commandId: ctx.nextCommandId("ask-user"),
         threadId: tid,
         runId,
@@ -905,18 +905,18 @@ export const Thread = {
     }),
   }),
 
-  /** What a captain's `user_status_update` call does. */
+  /** What a lead's `user_status_update` call does. */
   setStatus: (threadId: ThreadId, status: string): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: `captain_status.record ${quote(status)}`,
+    label: `lead_status.record ${quote(status)}`,
     threadId,
     build: Effect.fnUntraced(function* (ctx, tid) {
       const runId = yield* orFail(
         activeRunId(yield* projectionOf(ctx.orchestrator, tid)),
-        "a captain sets its status from a running turn",
+        "a lead sets its status from a running turn",
       );
       return {
-        type: "captain_status.record" as const,
+        type: "lead_status.record" as const,
         commandId: ctx.nextCommandId("set-status"),
         threadId: tid,
         runId,
@@ -948,43 +948,43 @@ export const Thread = {
     }),
   }),
 
-  captain: (threadId: ThreadId, captain: boolean): CommandBuilder => ({
+  lead: (threadId: ThreadId, lead: boolean): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: `thread.captain.set (${String(captain)})`,
+    label: `thread.lead.set (${String(lead)})`,
     threadId,
     build: (ctx, tid) =>
       Effect.succeed({
-        type: "thread.captain.set",
-        commandId: ctx.nextCommandId("captain"),
+        type: "thread.lead.set",
+        commandId: ctx.nextCommandId("lead"),
         threadId: tid,
-        captain,
+        lead,
       }),
   }),
 
-  moveToCaptain: (threadId: ThreadId, captainThreadId: ThreadId): CommandBuilder => ({
+  moveToLead: (threadId: ThreadId, leadThreadId: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: `thread.captain.assign (${threadId} → ${captainThreadId})`,
+    label: `thread.lead.assign (${threadId} → ${leadThreadId})`,
     threadId,
-    peerId: captainThreadId,
-    build: (ctx, tid, captain) =>
+    peerId: leadThreadId,
+    build: (ctx, tid, lead) =>
       Effect.succeed({
-        type: "thread.captain.assign",
-        commandId: ctx.nextCommandId("move-to-captain"),
+        type: "thread.lead.assign",
+        commandId: ctx.nextCommandId("move-to-lead"),
         threadId: tid,
-        captainThreadId: captain,
+        leadThreadId: lead,
       }),
   }),
 
-  removeFromCaptain: (threadId: ThreadId): CommandBuilder => ({
+  removeFromLead: (threadId: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: "thread.captain.assign (none)",
+    label: "thread.lead.assign (none)",
     threadId,
     build: (ctx, tid) =>
       Effect.succeed({
-        type: "thread.captain.assign",
-        commandId: ctx.nextCommandId("remove-from-captain"),
+        type: "thread.lead.assign",
+        commandId: ctx.nextCommandId("remove-from-lead"),
         threadId: tid,
-        captainThreadId: null,
+        leadThreadId: null,
       }),
   }),
 

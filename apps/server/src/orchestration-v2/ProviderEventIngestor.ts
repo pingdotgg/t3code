@@ -706,7 +706,7 @@ export const layer: Layer.Layer<
               )
                 return [];
               const now = yield* DateTime.now;
-              // The adapter knows its thread as the turn started. A captain can have moved it since.
+              // The adapter knows its thread as the turn started. A lead can have moved it since.
               const parent =
                 existing === null &&
                 offered.lineage.relationshipToParent === "subagent" &&

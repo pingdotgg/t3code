@@ -116,8 +116,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         rollbackRequestId: _rollbackRequestId,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
-        // The threads a captain runs stay with it, and a fork starts by talking normally.
-        captain,
+        // The threads a lead runs stay with it, and a fork starts by talking normally.
+        lead,
         takenOver: _takenOver,
         ...inherited
       } = input.sourceProjection.thread;
@@ -125,7 +125,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
         ...(input.group === undefined ? {} : { group: input.group }),
-        ...(captain ? { captainEndedAt: DateTime.formatIso(input.createdAt) } : {}),
+        ...(lead ? { leadEndedAt: DateTime.formatIso(input.createdAt) } : {}),
         // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
           ({ watch: _watch, endedWatch: _endedWatch, reviewTarget: _reviewTarget, ...link }) =>

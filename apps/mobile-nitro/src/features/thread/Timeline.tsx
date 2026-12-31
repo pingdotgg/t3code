@@ -1,4 +1,4 @@
-import type { CaptainStatus } from "@t3tools/client-runtime/state/captain";
+import type { LeadStatus } from "@t3tools/client-runtime/state/lead";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -2301,9 +2301,9 @@ function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
   );
 }
 
-/** What a captain is doing, or that it stopped without an answer: its own work stays hidden. */
-export function CaptainStatusRow(props: {
-  readonly kind: CaptainStatus["kind"];
+/** What a lead is doing, or that it stopped without an answer: its own work stays hidden. */
+export function LeadStatusRow(props: {
+  readonly kind: LeadStatus["kind"];
   readonly needsYou: boolean;
   readonly text: string;
 }) {

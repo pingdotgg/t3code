@@ -46,7 +46,7 @@ const SHORT_SUMMARY = {
         other: part`Archived ${{ count }},`,
       },
     )}`,
-  MovedToCaptain: ({ count }: { count: number }) =>
+  MovedToLead: ({ count }: { count: number }) =>
     msg`${plural(
       { count },
       {
@@ -54,7 +54,7 @@ const SHORT_SUMMARY = {
         other: part`Moved ${{ count }},`,
       },
     )}`,
-  RemovedFromCaptain: ({ count }: { count: number }) =>
+  RemovedFromLead: ({ count }: { count: number }) =>
     msg`${plural(
       { count },
       {

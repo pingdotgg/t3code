@@ -1076,7 +1076,7 @@ export const layer: Layer.Layer<
         // The run settles now; turn-end checkpoint capture follows on this thread's effect lane.
         const persistedStatus = input.terminal.status;
         // The startup snapshot must not overwrite newer acknowledgements, successors, or Stop
-        // barriers, nor the task a captain that took over the thread gave this run.
+        // barriers, nor the task a lead that took over the thread gave this run.
         const {
           delegatedCompletion: _delegatedCompletion,
           delegatedTaskId: _delegatedTaskId,

@@ -1345,9 +1345,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
 
         const mcpSession = yield* mcpSessions.read(input.threadId);
         const hasT3Mcp = mcpSession !== undefined && !connection.external;
-        const captain = McpProviderSession.isCaptainSession(mcpSession);
+        const lead = McpProviderSession.isLeadSession(mcpSession);
         const orchestrationSystemPrompt = t3OrchestrationSystemPrompt(
-          hasT3Mcp && !captain,
+          hasT3Mcp && !lead,
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("preview") === true,
         );
@@ -4095,7 +4095,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               reasoningEffort: variant,
               agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
               runtimePolicy: turn.runtimePolicy,
-              pullRequestLinking: !captain,
+              pullRequestLinking: !lead,
             }),
           ]
             .filter(Boolean)

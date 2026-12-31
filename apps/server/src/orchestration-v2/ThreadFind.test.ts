@@ -495,17 +495,17 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("finds in a captain's chat what that chat shows", () =>
+  it.effect("finds in a lead's chat what that chat shows", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
       const { thread: created } = yield* projection.getThreadRecords(threadId, []);
       yield* commit([
         {
-          id: EventId.make("event:captain"),
+          id: EventId.make("event:lead"),
           type: "thread.metadata-updated",
           threadId,
           occurredAt: at(10),
-          payload: { ...created, captain: { promotedAt: DateTime.formatIso(at(10)) } },
+          payload: { ...created, lead: { promotedAt: DateTime.formatIso(at(10)) } },
         },
       ]);
       const during = (minute: number) => ({ startedAt: at(minute), completedAt: at(minute) });
@@ -528,9 +528,9 @@ describe("V2 thread find", () => {
           output: { sentMessage: "release" },
         },
       ]);
-      const found = (skipCaptainWork: boolean) =>
+      const found = (skipLeadWork: boolean) =>
         projection
-          .searchThread({ threadId, query: "release", findSentMessages: true, skipCaptainWork })
+          .searchThread({ threadId, query: "release", findSentMessages: true, skipLeadWork })
           .pipe(Effect.map((result) => result.navigation?.map(({ entryId }) => entryId)));
 
       const shown = ["before", "asked", "sent"];

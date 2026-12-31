@@ -3,18 +3,18 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
 import {
-  captainRequestsByThread,
-  captainRequestText,
-  captainRowThreadKey,
-  canRemoveFromCaptain,
-  captainCounts,
-  captainCountsText,
-  captainThreadModel,
-  orderCaptainRows,
-  pickCaptainRequest,
-  sharedCaptainModel,
-  type CaptainRequest,
-} from "@t3tools/client-runtime/state/captain";
+  leadRequestsByThread,
+  leadRequestText,
+  leadRowThreadKey,
+  canRemoveFromLead,
+  leadCounts,
+  leadCountsText,
+  leadThreadModel,
+  orderLeadRows,
+  pickLeadRequest,
+  sharedLeadsl,
+  type LeadRequest,
+} from "@t3tools/client-runtime/state/lead";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
@@ -65,8 +65,8 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
-  captainRequestsAtom,
-  captainRequestThreadsAtom,
+  leadRequestsAtom,
+  leadRequestThreadsAtom,
   environmentThreadDetails,
   environmentThreadShells,
   threadFamilies,
@@ -80,8 +80,8 @@ import {
 } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
-import { CaptainUndoToast } from "./CaptainUndoToast";
-import { moveThreadToCaptain } from "./threadCaptainActions";
+import { LeadUndoToast } from "./LeadUndoToast";
+import { moveThreadToLead } from "./threadLeadActions";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
@@ -255,7 +255,7 @@ const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).p
   Atom.withLabel("mobile-thread-running-subagents:empty"),
 );
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
-const NO_CAPTAIN_REQUESTS_ATOM = Atom.make<ReadonlyArray<CaptainRequest>>([]);
+const NO_LEAD_REQUESTS_ATOM = Atom.make<ReadonlyArray<LeadRequest>>([]);
 const NO_FAMILY_READ_ATOM = Atom.make(AsyncResult.initial());
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null).pipe(
   Atom.withLabel("mobile-thread-family-mount:empty"),
@@ -350,7 +350,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
   const parent = useQuietThreadShell(target);
   const parentShell = parent?.source ?? null;
-  const captain = parent?.captain ? parent : null;
+  const lead = parent?.lead ? parent : null;
   const serverConfig = useEnvironmentServerConfig(target.environmentId);
   const allProjects = useProjects();
 
@@ -367,11 +367,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     shellsById.set(shell.id, shell);
   }
 
-  const requests = useAtomValue(captain ? captainRequestsAtom(target) : NO_CAPTAIN_REQUESTS_ATOM);
+  const requests = useAtomValue(lead ? leadRequestsAtom(target) : NO_LEAD_REQUESTS_ATOM);
   const requestThreads = useAtomValue(
-    captain ? captainRequestThreadsAtom(target) : NO_REQUEST_THREADS_ATOM,
+    lead ? leadRequestThreadsAtom(target) : NO_REQUEST_THREADS_ATOM,
   );
-  const requestByThread = captainRequestsByThread(requests);
+  const requestByThread = leadRequestsByThread(requests);
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: target.threadId,
     projection: subagentsSource,
@@ -444,10 +444,10 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   >({});
 
   const canMoveThreads = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  const sharedModel = captain
-    ? sharedCaptainModel(
+  const sharedModel = lead
+    ? sharedLeadsl(
         overview.rows.map((row) =>
-          captainThreadModel(
+          leadThreadModel(
             row,
             (remote) =>
               remote === undefined
@@ -481,7 +481,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     },
     onShowRequest: (request) => {
       void Haptics.selectionAsync();
-      pickCaptainRequest(appAtomRegistry, target, request.key);
+      pickLeadRequest(appAtomRegistry, target, request.key);
       if (closeInspectorSheet !== null) closeInspectorSheet(() => {});
       else if (!isInspector) navigation.goBack();
     },
@@ -489,7 +489,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   };
 
   const listItems: AgentsListItem[] = flattenOverviewToListItems(
-    captain ? orderCaptainRows(overview.rows, requestThreads, target.environmentId) : overview.rows,
+    lead ? orderLeadRows(overview.rows, requestThreads, target.environmentId) : overview.rows,
     false,
   );
 
@@ -565,8 +565,8 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   );
 
   const count = overview.liveCount;
-  const subtitle = captain
-    ? [captainCountsText(captainCounts(captain, requestThreads), messages), sharedModel?.label]
+  const subtitle = lead
+    ? [leadCountsText(leadCounts(lead, requestThreads), messages), sharedModel?.label]
         .filter((text) => text != null)
         .join(" · ") || undefined
     : hasLiveAgent
@@ -586,7 +586,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader title={gt`Agents`} subtitle={subtitle} onClose={() => navigation.goBack()} />
       <ScreenContent>{content}</ScreenContent>
-      <CaptainUndoToast bottom={insets.bottom + 12} />
+      <LeadUndoToast bottom={insets.bottom + 12} />
     </View>
   );
 }
@@ -599,10 +599,10 @@ type AgentTreeContext = {
   readonly parentShell: OrchestrationV2ThreadShell | null;
   readonly shellsById: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
-  /** What a captain's threads need from the user. */
-  readonly requestByThread: ReadonlyMap<string, CaptainRequest>;
+  /** What a lead's threads need from the user. */
+  readonly requestByThread: ReadonlyMap<string, LeadRequest>;
   readonly onOpen: (child: SubagentThreadTarget, title: string | null) => void;
-  readonly onShowRequest: (request: CaptainRequest) => void;
+  readonly onShowRequest: (request: LeadRequest) => void;
   readonly onOpenPullRequest: (url: string, projectId: ProjectId) => void;
   readonly canMoveThreads: boolean;
   readonly modelNamedOnce: boolean;
@@ -734,23 +734,23 @@ function AgentRowBody(props: {
       : row.childThreadId !== null
         ? { environmentId: tree.environmentId, threadId: row.childThreadId }
         : null;
-  const captain = tree.parentShell?.captain ? tree.parentShell : null;
-  const request = tree.requestByThread.get(captainRowThreadKey(row, tree.environmentId) ?? "");
-  const pr = tree.parentShell?.captain
+  const lead = tree.parentShell?.lead ? tree.parentShell : null;
+  const request = tree.requestByThread.get(leadRowThreadKey(row, tree.environmentId) ?? "");
+  const pr = tree.parentShell?.lead
     ? presentThreadLinkedPullRequests(row.childShell?.pullRequests ?? [], messages)
     : null;
   const own = resolveSubagentRowPresentation(displaySubagent, target !== null, messages);
   const presentation =
     request === undefined
-      ? tree.parentShell?.captain && own.tone !== "failed"
-        ? // The user follows a captain's threads by their state; the captain reads their words.
+      ? tree.parentShell?.lead && own.tone !== "failed"
+        ? // The user follows a lead's threads by their state; the lead reads their words.
           { ...own, detail: null }
         : own
       : {
           ...own,
           tone: "needsYou" as const,
           statusLabel: gt({ context: "agent status" })`Needs you`,
-          detail: captainRequestText(request, messages),
+          detail: leadRequestText(request, messages),
         };
 
   return (
@@ -838,7 +838,7 @@ function AgentRowBody(props: {
       }
       accessibilityHint={
         request !== undefined
-          ? gt`Shows its request in the captain's chat`
+          ? gt`Shows its request in the lead's chat`
           : target === null
             ? gt`Provider-managed agent. Its work appears in the transcript.`
             : target.linked === undefined
@@ -848,18 +848,18 @@ function AgentRowBody(props: {
       stop={props.stop}
       menuActions={[
         ...(tree.canMoveThreads &&
-        captain !== null &&
+        lead !== null &&
         childShell !== null &&
-        canRemoveFromCaptain(childShell, captain.id)
+        canRemoveFromLead(childShell, lead.id)
           ? [
               {
-                id: "remove-from-captain",
-                label: gt`Remove from captain`,
+                id: "remove-from-lead",
+                label: gt`Remove from lead`,
                 image: "square.stack.3d.up",
                 onPress: () =>
-                  void moveThreadToCaptain(
+                  void moveThreadToLead(
                     { environmentId: tree.environmentId, id: childShell.id },
-                    { from: captain.id },
+                    { from: lead.id },
                     messages,
                   ),
               },

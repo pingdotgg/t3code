@@ -18,7 +18,7 @@ import type {
 } from "./ProjectionStore.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
-import { originalTaskId } from "./captain.ts";
+import { originalTaskId } from "./lead.ts";
 import { isPromptCacheWarm } from "./IdleCompaction.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
@@ -98,7 +98,7 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
         turnItemRunIds: [task.runId],
       },
     );
-    // Work can start under a run that was stopped before, or a captain can take it over then.
+    // Work can start under a run that was stopped before, or a lead can take it over then.
     const sinceMs = Math.max(
       DateTime.toEpochMillis(source.requestedAt),
       thread.takenOver == null ? 0 : Date.parse(thread.takenOver.at),

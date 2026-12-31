@@ -126,11 +126,11 @@ const SearchRow = Schema.Struct({
   messageCreatedAt: Schema.NullOr(IsoDateTime),
 });
 
-const CaptainMessagesRequest = Schema.Struct({
+const LeadMessagesRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   excludedThreadIds: TokenList,
 });
-const CaptainMessageRow = Schema.Struct({
+const LeadMessageRow = Schema.Struct({
   itemId: Schema.String,
   threadId: ThreadId,
   projectId: ProjectId,
@@ -624,14 +624,14 @@ export const messageHitsQuery = (
       -- Answers to an agent's question show inside its question card, where
       -- neither find nor a jump can reach them.
       AND messages.message_id NOT LIKE 'async-answer:%'
-      -- What a captain writes is hidden from the user, so a hit there would show text they never
-      -- saw. captainMessagesQuery reads what it sent them.
+      -- What a lead writes is hidden from the user, so a hit there would show text they never
+      -- saw. leadMessagesQuery reads what it sent them.
       AND NOT (
         messages.role = 'assistant'
         AND EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_threads AS captain
-          WHERE captain.thread_id = messages.thread_id
-            AND messages.created_at >= json_extract(captain.payload_json, '$.captain.promotedAt')
+          SELECT 1 FROM orchestration_v2_projection_threads AS lead
+          WHERE lead.thread_id = messages.thread_id
+            AND messages.created_at >= json_extract(lead.payload_json, '$.lead.promotedAt')
         )
       )
       -- Nor can they reach a rolled-back turn, or a message of a stopped turn
@@ -694,14 +694,14 @@ export const messageHitsQuery = (
   `;
 };
 
-// How many of the newest messages captains sent a search reads. They sit in tool items, outside
-// the message indexes, and only captains have them.
-const CAPTAIN_MESSAGE_LIMIT = 1000;
+// How many of the newest messages leads sent a search reads. They sit in tool items, outside
+// the message indexes, and only leads have them.
+const LEAD_MESSAGE_LIMIT = 1000;
 
-/** What captains told the user. The item index passes over every other item without its payload. */
-const captainMessagesQuery = (
+/** What leads told the user. The item index passes over every other item without its payload. */
+const leadMessagesQuery = (
   sql: SqlClient.SqlClient,
-  { projectIds, excludedThreadIds }: typeof CaptainMessagesRequest.Encoded,
+  { projectIds, excludedThreadIds }: typeof LeadMessagesRequest.Encoded,
 ) => sql`
   SELECT
     item.turn_item_id AS "itemId",
@@ -718,8 +718,8 @@ const captainMessagesQuery = (
     ON runs.run_id = item.run_id
   WHERE ${searchableThreadCondition(sql, "threads")}
     AND (
-      json_type(threads.payload_json, '$.captain') = 'object'
-      OR json_type(threads.payload_json, '$.captainEndedAt') = 'text'
+      json_type(threads.payload_json, '$.lead') = 'object'
+      OR json_type(threads.payload_json, '$.leadEndedAt') = 'text'
     )
     AND projects.deleted_at IS NULL
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
@@ -737,7 +737,7 @@ const captainMessagesQuery = (
       OR json_extract(item.payload_json, '$.toolName') = 'execute'
     )
   ORDER BY item.updated_at DESC
-  LIMIT ${CAPTAIN_MESSAGE_LIMIT}
+  LIMIT ${LEAD_MESSAGE_LIMIT}
 `;
 
 const LatestUserMessageRow = Schema.Struct({
@@ -951,10 +951,10 @@ export const make = Effect.gen(function* () {
     execute: (request) => messageHitsQuery(sql, request),
   });
 
-  const captainMessages = SqlSchema.findAll({
-    Request: CaptainMessagesRequest,
-    Result: CaptainMessageRow,
-    execute: (request) => captainMessagesQuery(sql, request),
+  const leadMessages = SqlSchema.findAll({
+    Request: LeadMessagesRequest,
+    Result: LeadMessageRow,
+    execute: (request) => leadMessagesQuery(sql, request),
   });
 
   const threadOpens = SqlSchema.findAll({
@@ -1091,7 +1091,7 @@ export const make = Effect.gen(function* () {
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
         };
-        const sent = yield* captainMessages(scope);
+        const sent = yield* leadMessages(scope);
         return [
           ...(yield* searchRows({ ...messageSearch, ...scope })),
           ...sent.flatMap((row): ReadonlyArray<typeof SearchRow.Type> => {

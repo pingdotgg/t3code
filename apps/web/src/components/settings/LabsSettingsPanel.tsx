@@ -69,7 +69,7 @@ function HiddenSettingsSection() {
         ) : null
       }
     >
-      <CaptainModeRow />
+      <LeadsRow />
       <FoldBackgroundUpdatesRow />
     </SettingsSection>
   );
@@ -126,7 +126,7 @@ function ThreadGroupsRow() {
   );
 }
 
-function CaptainModeRow() {
+function LeadsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -134,15 +134,15 @@ function CaptainModeRow() {
   return (
     <SettingsRow
       serverScoped
-      {...searchableSetting("captain-mode")}
-      settingKeys={["captainModeEnabled"]}
+      {...searchableSetting("leads")}
+      settingKeys={["leadsEnabled"]}
       description={gt`Let one thread run your other threads for you.`}
       control={
         <ScopedSwitch
-          settingKeys={["captainModeEnabled"]}
-          checked={settings.captainModeEnabled}
-          onCheckedChange={(checked) => updateSettings({ captainModeEnabled: Boolean(checked) })}
-          aria-label={gt`Captain mode`}
+          settingKeys={["leadsEnabled"]}
+          checked={settings.leadsEnabled}
+          onCheckedChange={(checked) => updateSettings({ leadsEnabled: Boolean(checked) })}
+          aria-label={gt`T3 Leads`}
         />
       }
     />

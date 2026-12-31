@@ -16,7 +16,7 @@ import {
   type DraftId,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { readEnvironmentCaptainModeEnabled } from "../../state/entities";
+import { readEnvironmentLeadsEnabled } from "../../state/entities";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
@@ -161,8 +161,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       // Every thread a group draft starts joins the draft's group.
       const draft = draftId ? useComposerDraftStore.getState().getDraftSession(draftId) : null;
       const group = draftSendGroup(draft?.group, environmentId);
-      const startsAsCaptain =
-        draft?.captain === true && readEnvironmentCaptainModeEnabled(environmentId);
+      const startsAsLead = draft?.lead === true && readEnvironmentLeadsEnabled(environmentId);
       const starts = Promise.all(
         targets.map(async (target) => {
           const started = await startFanoutThread({
@@ -205,7 +204,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       worktreePath: null,
                       createdAt: createdAt,
                       ...(group ? { group } : {}),
-                      ...(startsAsCaptain ? { captain: true } : {}),
+                      ...(startsAsLead ? { lead: true } : {}),
                     },
                     prepareWorktree: {
                       projectCwd: project.workspaceRoot,

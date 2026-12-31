@@ -548,7 +548,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`beta`,
             msg({ context: "settings search keyword" })`linked environments`,
             msg({ context: "settings search keyword" })`background compaction`,
-            ...(input.hiddenSettings ? [msg("Captain mode"), msg("Fold background updates")] : []),
+            ...(input.hiddenSettings ? [msg("T3 Leads"), msg("Fold background updates")] : []),
             msg("Delete old tool calls"),
           ],
           open: openPage("Labs"),

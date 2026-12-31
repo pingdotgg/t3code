@@ -26,7 +26,7 @@ export async function recoverFailedThreadDraft(message: QueuedThreadMessage): Pr
     context: source.context,
     attachments: [],
   });
-  if (message.creation?.captain) updateComposerDraftSettings(targetKey, { captain: true });
+  if (message.creation?.lead) updateComposerDraftSettings(targetKey, { lead: true });
   // Recovery may exceed caps; preserve every file and leave trimming to the editor.
   appendComposerDraftAttachments(targetKey, attachmentsMissingFrom(targetKey, source.attachments), {
     restore: true,

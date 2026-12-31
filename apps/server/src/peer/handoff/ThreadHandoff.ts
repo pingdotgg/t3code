@@ -583,17 +583,17 @@ const make = Effect.gen(function* () {
 
   /** The conversation the thread shows: with what a fork inherits, without what was rewound. */
   const shownMessages = Effect.fn("ThreadHandoff.shownMessages")(function* (
-    { id: threadId, captain, captainEndedAt }: OrchestrationV2AppThread,
+    { id: threadId, lead, leadEndedAt }: OrchestrationV2AppThread,
     destination: MoveDestination,
   ) {
     const newestFirst: Array<OrchestratorMcpImportedMessage> = [];
     const titles = new Map<ThreadId, string>();
-    const promotedAtMs = captain == null ? Infinity : Date.parse(captain.promotedAt);
+    const promotedAtMs = lead == null ? Infinity : Date.parse(lead.promotedAt);
     let beforePosition = Number.POSITIVE_INFINITY;
     while (newestFirst.length < 2_000) {
       const page = yield* threads.getTimelinePage(threadId, {
-        // What a captain told the user sits in its tool calls.
-        view: captain == null && captainEndedAt == null ? "messages" : "activity",
+        // What a lead told the user sits in its tool calls.
+        view: lead == null && leadEndedAt == null ? "messages" : "activity",
         beforePosition,
         limit: 2_000,
       });
@@ -609,7 +609,7 @@ const make = Effect.gen(function* () {
             });
           continue;
         }
-        // The user never saw a captain's own text, nor what woke it.
+        // The user never saw a lead's own text, nor what woke it.
         if (
           DateTime.toEpochMillis(startedAt) >= promotedAtMs &&
           !(item.type === "user_message" && item.createdBy === "user")

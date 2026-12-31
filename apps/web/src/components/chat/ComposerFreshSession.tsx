@@ -21,16 +21,16 @@ export function freshSessionBannerItem(
   };
 }
 
-/** Shown while a draft will start as a captain; dismissing it starts an ordinary thread. */
-export function captainDraftBannerItem(
+/** Shown while a draft will start as a lead; dismissing it starts an ordinary thread. */
+export function leadDraftBannerItem(
   onUndo: () => void,
   resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   return {
-    id: "captain-draft",
+    id: "lead-draft",
     variant: "info",
     icon: <ShipWheelIcon />,
-    title: resolve(msg("This thread starts as a captain")),
+    title: resolve(msg("This thread starts as a lead")),
     description: resolve(msg("It runs other threads for you and messages you when it matters.")),
     dismissLabel: resolve(msg("Start an ordinary thread")),
     onDismiss: onUndo,

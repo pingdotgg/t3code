@@ -327,8 +327,8 @@ describe("V2 session presentation", () => {
       ).toEqual({ "user-1": 0, "user-3": 2 });
     });
 
-    it("keeps the turns that a captain's chat leaves out", () => {
-      // Turns 2 and 3 were started by the captain's threads.
+    it("keeps the turns that a lead's chat leaves out", () => {
+      // Turns 2 and 3 were started by the lead's threads.
       expect(targets([1, 4], [checkpoint(1), checkpoint(2), checkpoint(3), checkpoint(4)])).toEqual(
         { "user-1": 0, "user-4": 3 },
       );

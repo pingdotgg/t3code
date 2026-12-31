@@ -585,13 +585,13 @@ const SETTINGS_ROWS = [
     ],
   },
   {
-    id: "captain-mode",
-    title: msg("Captain mode"),
+    id: "leads",
+    title: msg("T3 Leads"),
     to: "/settings/labs",
     scope: "environment-defaults",
     hiddenOnly: true,
     searchTerms: [
-      msg("beta captain coordinator orchestrator manager agents delegate threads message user"),
+      msg("beta lead coordinator orchestrator manager agents delegate threads message user"),
     ],
   },
   {
@@ -2053,7 +2053,7 @@ const SETTINGS_SUBSECTIONS = {
   },
   "hidden-settings": {
     title: hiddenSettingsTitle,
-    rows: ["captain-mode", "fold-background-updates"],
+    rows: ["leads", "fold-background-updates"],
   },
   about: {
     title: msg("App"),

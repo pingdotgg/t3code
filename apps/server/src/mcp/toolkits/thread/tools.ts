@@ -110,7 +110,7 @@ const ThreadGroupTool = Tool.make("t3_thread_group", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileThreadGroupsOff);
 
-const CaptainThreadTool = Tool.make("t3_captain_thread", {
+const LeadThreadTool = Tool.make("t3_lead_thread", {
   ...commandTool,
   description:
     "Take over a user thread or give back one you run. Use only when the user asks. `take_over`: move it under you with its history; no turn starts, and any active work keeps running and wakes you when it finishes. `give_back`: return it to the user; it keeps running and stops reporting to you.",
@@ -122,7 +122,7 @@ const CaptainThreadTool = Tool.make("t3_captain_thread", {
   .annotate(Tool.Title, "Take over a thread")
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.captainsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.leadsOnly);
 
 const queueEntry = Schema.Struct({
   queuedRunId: RunId,
@@ -327,7 +327,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadConfigureTool,
   ThreadTransferTool,
   ThreadOrganizeTool,
-  CaptainThreadTool,
+  LeadThreadTool,
   ThreadGroupTool,
   PendingRequestTool,
   QueueTool,

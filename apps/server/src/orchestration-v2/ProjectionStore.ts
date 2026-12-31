@@ -311,7 +311,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "pendingBackgroundTasks"
   | "pendingGuestMessageCount"
 > &
-  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt" | "settleOnMerge" | "captain" | "takenOver"> & {
+  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt" | "settleOnMerge" | "lead" | "takenOver"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The displayed run ended on blocked tool calls, and the thread was not opened since. */
@@ -530,7 +530,7 @@ function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
     }
     case "dynamic_tool": {
       const { output: _output, ...tool } = item;
-      // A sent message is the agent's own words, all that a captain's user sees of it.
+      // A sent message is the agent's own words, all that a lead's user sees of it.
       const sentMessage = sentMessageFromToolItem(item);
       return {
         ...tool,
@@ -1601,7 +1601,7 @@ function preserveRunRecordedFields(
     ...(next.explicitQueue === undefined && current.explicitQueue !== undefined
       ? { explicitQueue: current.explicitQueue }
       : {}),
-    // A captain can take over a thread mid-run, after a lifecycle write read the run.
+    // A lead can take over a thread mid-run, after a lifecycle write read the run.
     ...(next.delegatedTaskId === undefined && current.delegatedTaskId !== undefined
       ? { delegatedTaskId: current.delegatedTaskId }
       : {}),
@@ -1908,7 +1908,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "latestRunId"
     | "hasActionableProposedPlan"
     | "runningSubagentCount"
-    | "captain"
+    | "lead"
   >;
 
 type ShellThreadRow = {
@@ -2142,7 +2142,7 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   handoff: fields.handoff,
   activeProviderThreadId: fields.activeProviderThreadId,
   delegatedFrom: fields.delegatedFrom,
-  captain: fields.captain,
+  lead: fields.lead,
   takenOver: fields.takenOver,
   guestShare: fields.guestShare,
   pinnedAt: fields.pinnedAt,
@@ -2827,7 +2827,7 @@ export function threadShellFromProjection(
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
-    ...(projection.thread.captain ? { captain: projection.thread.captain } : {}),
+    ...(projection.thread.lead ? { lead: projection.thread.lead } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
     ...(projection.thread.toolOverrides === undefined
       ? {}
@@ -2906,7 +2906,7 @@ function isBackgroundWakeRunForShell(
 
 /**
  * A scheduled task run that completed and said nothing: no text, attachment, steer, output,
- * sent message or rendered page. A captain's own text is hidden, so only a sent message counts.
+ * sent message or rendered page. A lead's own text is hidden, so only a sent message counts.
  */
 export function isQuietRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
@@ -2919,7 +2919,7 @@ export function isQuietRunForShell(
       item.status === "completed" &&
       isToolReply(item),
   );
-  if (projection.thread.captain != null) return run.status === "completed" && !showedSomething;
+  if (projection.thread.lead != null) return run.status === "completed" && !showedSomething;
   return (
     !showedSomething &&
     run.status === "completed" &&
@@ -3119,7 +3119,7 @@ function shellFromState(input: {
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
-    ...(input.state.thread.captain ? { captain: input.state.thread.captain } : {}),
+    ...(input.state.thread.lead ? { lead: input.state.thread.lead } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
     ...(input.state.thread.toolOverrides === undefined
       ? {}
@@ -8069,7 +8069,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ) IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
                   ))
                 UNION
-                -- A thread a captain took over was not started for a task, so only its runs name them.
+                -- A thread a lead took over was not started for a task, so only its runs name them.
                 SELECT requested.thread_id FROM orchestration_v2_projection_runs AS requested
                   INDEXED BY orchestration_v2_projection_runs_delegated_task_idx
                 JOIN orchestration_v2_projection_subagents AS task
@@ -10481,7 +10481,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
     /**
-     * The roots a thread's family is stored under: its own, and the one of each thread a captain
+     * The roots a thread's family is stored under: its own, and the one of each thread a lead
      * took over, which a child that started during the move can still name.
      */
     const familyRootIds = (threadId: ThreadId) => {
@@ -13487,9 +13487,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
       return sql`CASE
         WHEN EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_threads captain
-          WHERE captain.thread_id = ${run}.thread_id
-            AND json_type(captain.payload_json, '$.captain') = 'object'
+          SELECT 1 FROM orchestration_v2_projection_threads lead
+          WHERE lead.thread_id = ${run}.thread_id
+            AND json_type(lead.payload_json, '$.lead') = 'object'
         ) THEN CASE WHEN ${run}.status = 'completed' THEN ${shownByTools} END
         WHEN NOT (
           ${run}.status = 'completed'
@@ -15030,7 +15030,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               hasActionableProposedPlan: state.hasActionableProposedPlan,
               title: state.thread.title,
               lineage: state.thread.lineage,
-              ...(state.thread.captain == null ? {} : { captain: state.thread.captain }),
+              ...(state.thread.lead == null ? {} : { lead: state.thread.lead }),
               ...(state.thread.delegatedFrom == null
                 ? {}
                 : { delegatedFrom: state.thread.delegatedFrom }),

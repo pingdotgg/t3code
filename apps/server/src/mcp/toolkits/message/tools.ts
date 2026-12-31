@@ -80,16 +80,16 @@ const MessageUserTool = Tool.make(MESSAGE_USER_TOOL_NAME, {
   ],
 })
   .annotate(Tool.Title, "Message the user")
-  // Plan mode and read-only sandboxes must not silence a captain.
+  // Plan mode and read-only sandboxes must not silence a lead.
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.captainsOnly)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.leadsOnly)
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
 const UserStatusUpdateTool = Tool.make(USER_STATUS_UPDATE_TOOL_NAME, {
-  description: `Set the one-line status under this captain's title on its sidebar card as work moves on. Each call replaces the last and stays when idle, so never leave it claiming work that ended. The user may see only the latest one hours later, so each status must stand alone: name the work in words they know and where it stands, never thread counts or tool names (the card shows working state and thread count). Sends no message and does not answer the user: put anything they must know in \`${MESSAGE_USER_TOOL_NAME}\`, and call it first when they write.`,
+  description: `Set the one-line status under this lead's title on its sidebar card as work moves on. Each call replaces the last and stays when idle, so never leave it claiming work that ended. The user may see only the latest one hours later, so each status must stand alone: name the work in words they know and where it stands, never thread counts or tool names (the card shows working state and thread count). Sends no message and does not answer the user: put anything they must know in \`${MESSAGE_USER_TOOL_NAME}\`, and call it first when they write.`,
   parameters: Schema.Struct({
     status: Schema.Trimmed.check(Schema.isNonEmpty(), Schema.isMaxLength(80)).annotate({
       description:
@@ -111,7 +111,7 @@ const UserStatusUpdateTool = Tool.make(USER_STATUS_UPDATE_TOOL_NAME, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.captainsOnly)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.leadsOnly)
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
 export const MessageToolkit = Toolkit.make(SendToUserTool, MessageUserTool, UserStatusUpdateTool);

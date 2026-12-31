@@ -47,7 +47,7 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
-  readEnvironmentCaptainModeEnabled,
+  readEnvironmentLeadsEnabled,
   readProjects,
   readThreadShell,
 } from "../state/entities";
@@ -65,13 +65,9 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
-import {
-  canRemoveFromCaptain,
-  captainMenuState,
-  captainOfMenu,
-} from "@t3tools/client-runtime/state/captain";
-import { readCaptainsFor, useMoveToCaptain } from "./useMoveToCaptain";
-import { useSetThreadCaptain } from "./useSetThreadCaptain";
+import { canRemoveFromLead, leadMenuState, leadOfMenu } from "@t3tools/client-runtime/state/lead";
+import { readLeadsFor, useMoveToLead } from "./useMoveToLead";
+import { useSetThreadLead } from "./useSetThreadLead";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
@@ -134,8 +130,8 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
-  const setThreadCaptain = useSetThreadCaptain();
-  const moveToCaptain = useMoveToCaptain();
+  const setThreadLead = useSetThreadLead();
+  const moveToLead = useMoveToLead();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -177,10 +173,10 @@ export function useThreadActionMenu(input: {
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
     const groups = joinableGroups([thread]);
     const parentThreadId = thread.lineage.parentThreadId;
-    const captainThreadId =
+    const leadThreadId =
       parentThreadId != null &&
-      canRemoveFromCaptain(thread.source, parentThreadId) &&
-      readThreadShell(scopeThreadRef(threadRef.environmentId, parentThreadId))?.captain
+      canRemoveFromLead(thread.source, parentThreadId) &&
+      readThreadShell(scopeThreadRef(threadRef.environmentId, parentThreadId))?.lead
         ? parentThreadId
         : null;
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
@@ -195,9 +191,9 @@ export function useThreadActionMenu(input: {
         isPoppedOut: wasPoppedOut,
         canRename: onStartRename !== undefined,
         ...(groups ? { grouped: !!thread.group, groups } : {}),
-        captain: captainMenuState(thread, readEnvironmentCaptainModeEnabled(thread.environmentId)),
-        captains: readCaptainsFor([thread]),
-        canLeaveCaptain: captainThreadId !== null,
+        lead: leadMenuState(thread, readEnvironmentLeadsEnabled(thread.environmentId)),
+        leads: readLeadsFor([thread]),
+        canLeaveLead: leadThreadId !== null,
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
@@ -258,9 +254,9 @@ export function useThreadActionMenu(input: {
         if (group) void setThreadGroups([{ thread, group }]);
         return;
       }
-      if (action.startsWith("captain:")) {
-        const captain = captainOfMenu(action, readCaptainsFor([thread]));
-        if (captain) moveToCaptain([threadRef], { to: captain.id });
+      if (action.startsWith("lead:")) {
+        const lead = leadOfMenu(action, readLeadsFor([thread]));
+        if (lead) moveToLead([threadRef], { to: lead.id });
         return;
       }
       const reportFailure = async (
@@ -279,12 +275,12 @@ export function useThreadActionMenu(input: {
         case "ungroup":
           void setThreadGroups(ungrouped([thread]));
           return;
-        case "make-captain":
-        case "end-captain":
-          void setThreadCaptain(threadRef, action === "make-captain");
+        case "make-lead":
+        case "end-lead":
+          void setThreadLead(threadRef, action === "make-lead");
           return;
-        case "leave-captain":
-          if (captainThreadId !== null) moveToCaptain([threadRef], { from: captainThreadId });
+        case "leave-lead":
+          if (leadThreadId !== null) moveToLead([threadRef], { from: leadThreadId });
           return;
         case "find":
           onFind?.(threadRef);

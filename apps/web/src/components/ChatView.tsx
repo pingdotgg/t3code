@@ -107,7 +107,7 @@ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsage
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
-import { captainDraftBannerItem, freshSessionBannerItem } from "./chat/ComposerFreshSession";
+import { leadDraftBannerItem, freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
 import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
 import {
@@ -339,9 +339,9 @@ import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
-  captainRequestThreadsAtom,
+  leadRequestThreadsAtom,
   environmentThreadDetails,
-  runningCaptainAtom,
+  runningLeadAtom,
   threadEnvironment,
 } from "../state/threads";
 import {
@@ -401,8 +401,8 @@ import type {
 } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
-import { CaptainRequests } from "./chat/CaptainRequests";
-import { CaptainWorkerBar } from "./chat/CaptainWorkerBar";
+import { LeadRequests } from "./chat/LeadRequests";
+import { LeadWorkerBar } from "./chat/LeadWorkerBar";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
@@ -421,19 +421,19 @@ import {
   WorkspaceTitlebarControls,
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
-import { CaptainThreadsPanel } from "./chat/CaptainThreadsPanel";
+import { LeadThreadsPanel } from "./chat/LeadThreadsPanel";
 import { ThreadDetailsCard } from "./chat/ThreadDetailsCard";
-import { useCaptainActivityStore } from "../captainActivityStore";
+import { useLeadActivityStore } from "../leadActivityStore";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
-  canRemoveFromCaptain,
-  captainCounts,
-  captainMenuState,
+  canRemoveFromLead,
+  leadCounts,
+  leadMenuState,
   composerQuestions,
-  type CaptainCounts,
-} from "@t3tools/client-runtime/state/captain";
-import { useMoveToCaptain } from "../hooks/useMoveToCaptain";
-import { useSetThreadCaptain } from "../hooks/useSetThreadCaptain";
+  type LeadCounts,
+} from "@t3tools/client-runtime/state/lead";
+import { useMoveToLead } from "../hooks/useMoveToLead";
+import { useSetThreadLead } from "../hooks/useSetThreadLead";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
   offersWorkspaceModes,
@@ -525,8 +525,8 @@ import {
 } from "./ChatView.logic";
 
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
-const NO_RUNNING_CAPTAIN_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
-const NO_CAPTAIN_COUNTS: CaptainCounts = { asks: false, needsYou: 0, working: 0 };
+const NO_RUNNING_LEAD_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
+const NO_LEAD_COUNTS: LeadCounts = { asks: false, needsYou: 0, working: 0 };
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
@@ -766,7 +766,7 @@ export default function ChatView(props: ChatViewProps) {
     threadDraftTarget: baseComposerDraftTarget,
     activeThreadId: serverThread !== null || draftThread !== null ? threadId : null,
     serverProjection,
-    openQuestionCount: serverThread?.captain
+    openQuestionCount: serverThread?.lead
       ? composerQuestions(serverPendingRequests?.userInputs ?? []).length
       : (serverPendingRequests?.userInputs.length ?? 0),
     promptRef,
@@ -1157,12 +1157,12 @@ export default function ChatView(props: ChatViewProps) {
   const serverRuntime = serverRunState?.runtime ?? null;
   const runlessWorkStartedAt = serverRunState?.runlessWorkStartedAt ?? null;
   const providerSubagentStatus = serverRunState?.providerSubagentStatus ?? null;
-  const activeCaptain = serverThread?.captain ?? null;
-  const captainActivityShown = useCaptainActivityStore((state) => state.shown.has(routeThreadKey));
-  // Null for an ordinary thread, and for a captain whose hidden work the user asked to see.
-  const captainView = captainActivityShown ? null : activeCaptain;
-  const runningCaptain = useAtomValue(
-    routeKind === "server" ? runningCaptainAtom(routeThreadRef) : NO_RUNNING_CAPTAIN_ATOM,
+  const activeLead = serverThread?.lead ?? null;
+  const leadActivityShown = useLeadActivityStore((state) => state.shown.has(routeThreadKey));
+  // Null for an ordinary thread, and for a lead whose hidden work the user asked to see.
+  const leadView = leadActivityShown ? null : activeLead;
+  const runningLead = useAtomValue(
+    routeKind === "server" ? runningLeadAtom(routeThreadRef) : NO_RUNNING_LEAD_ATOM,
   );
   const sideThreadKind = serverThread === null ? null : sideThreadKindOf(serverThread.source);
   const isProviderSubagent =
@@ -1299,15 +1299,13 @@ export default function ChatView(props: ChatViewProps) {
   );
   const browserAvailable = isPreviewSupportedInRuntime() || activeEnvironmentServerBrowser;
   const activeThreadShell = serverThread;
-  const captainRequestThreads = useAtomValue(
-    activeCaptain !== null && activeThreadRef !== null
-      ? captainRequestThreadsAtom(activeThreadRef)
+  const leadRequestThreads = useAtomValue(
+    activeLead !== null && activeThreadRef !== null
+      ? leadRequestThreadsAtom(activeThreadRef)
       : NO_REQUEST_THREADS_ATOM,
   );
-  const activeCaptainCounts =
-    activeThreadShell === null
-      ? NO_CAPTAIN_COUNTS
-      : captainCounts(activeThreadShell, captainRequestThreads);
+  const activeLeadCounts =
+    activeThreadShell === null ? NO_LEAD_COUNTS : leadCounts(activeThreadShell, leadRequestThreads);
   const limitRecoveryRun =
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
       ? (activeThreadShell?.latestRun ?? null)
@@ -3088,8 +3086,8 @@ export default function ChatView(props: ChatViewProps) {
     };
   })();
   const openOriginStable = useStableCallback(() => originLink?.open?.());
-  const showCaptainActivityStable = useStableCallback(() =>
-    useCaptainActivityStore.getState().setShown(routeThreadKey, true),
+  const showLeadActivityStable = useStableCallback(() =>
+    useLeadActivityStore.getState().setShown(routeThreadKey, true),
   );
   const askAboutThreadStable = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     if (activeThreadRef === null) return;
@@ -3100,7 +3098,7 @@ export default function ChatView(props: ChatViewProps) {
       });
     focusComposerStable();
   });
-  const openCaptainThreadStable = useStableCallback((threadRef: ScopedThreadRef) => {
+  const openLeadThreadStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (activeThreadRef === null) return;
     openSideThread({
       threadRef,
@@ -3109,21 +3107,21 @@ export default function ChatView(props: ChatViewProps) {
       navigate: (ref) => onOpenRelatedThreadStable(ref.threadId, ref.environmentId),
     });
   });
-  const askCaptainStable = useStableCallback(() => {
-    if (runningCaptain === null || activeThread === undefined) return;
-    const captainRef = scopeThreadRef(runningCaptain.environmentId, runningCaptain.id);
-    const besideCaptain =
+  const askLeadStable = useStableCallback(() => {
+    if (runningLead === null || activeThread === undefined) return;
+    const leadRef = scopeThreadRef(runningLead.environmentId, runningLead.id);
+    const besideLead =
       parentPanel !== undefined &&
-      scopedThreadKey(parentPanel.hostRef) === scopedThreadKey(captainRef);
+      scopedThreadKey(parentPanel.hostRef) === scopedThreadKey(leadRef);
     useComposerDraftStore
       .getState()
       .addThreadContexts(
-        captainRef,
+        leadRef,
         [threadContextRecord(scopeThreadRef(environmentId, activeThread.id), activeThread.title)],
         { insertAtCaret: false },
       );
-    if (besideCaptain) parentPanel.focusComposer();
-    else onOpenRelatedThreadStable(runningCaptain.id, runningCaptain.environmentId);
+    if (besideLead) parentPanel.focusComposer();
+    else onOpenRelatedThreadStable(runningLead.id, runningLead.environmentId);
   });
   // A fork names its source where it branched off, and a launch in its first message.
   const timelineOriginLink =
@@ -3250,22 +3248,21 @@ export default function ChatView(props: ChatViewProps) {
   };
   const toggleKeepFullHistoryStable = useStableCallback(toggleKeepFullHistory);
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
-  const captainModeEnabled = serverConfig?.settings.captainModeEnabled === true;
-  const startsAsCaptain = isLocalDraftThread && captainModeEnabled && draftThread?.captain === true;
-  const captainCommandAvailable =
+  const leadsEnabled = serverConfig?.settings.leadsEnabled === true;
+  const startsAsLead = isLocalDraftThread && leadsEnabled && draftThread?.lead === true;
+  const leadCommandAvailable =
     canRunThreadCommand &&
     (isLocalDraftThread
-      ? captainModeEnabled && !startsAsCaptain
-      : activeThreadShell !== null &&
-        captainMenuState(activeThreadShell, captainModeEnabled) === false);
-  const setThreadCaptain = useSetThreadCaptain();
-  const moveToCaptain = useMoveToCaptain();
-  const becomeCaptainStable = useStableCallback(async () => {
+      ? leadsEnabled && !startsAsLead
+      : activeThreadShell !== null && leadMenuState(activeThreadShell, leadsEnabled) === false);
+  const setThreadLead = useSetThreadLead();
+  const moveToLead = useMoveToLead();
+  const becomeLeadStable = useStableCallback(async () => {
     if (isLocalDraftThread) {
-      setDraftThreadContext(composerDraftTarget, { captain: true });
+      setDraftThreadContext(composerDraftTarget, { lead: true });
       return true;
     }
-    return activeThreadRef !== null && (await setThreadCaptain(activeThreadRef, true));
+    return activeThreadRef !== null && (await setThreadLead(activeThreadRef, true));
   });
   const handleRestoreThreadBranch = () => {
     if (!canWriteSourceControl) return;
@@ -3392,10 +3389,10 @@ export default function ChatView(props: ChatViewProps) {
       freshSessionPending && activePendingApproval === null
         ? [freshSessionBannerItem(() => disarmFreshSession(routeThreadKey), messages)]
         : [];
-    const captainDraftItems = startsAsCaptain
+    const leadDraftItems = startsAsLead
       ? [
-          captainDraftBannerItem(
-            () => setDraftThreadContext(composerDraftTarget, { captain: false }),
+          leadDraftBannerItem(
+            () => setDraftThreadContext(composerDraftTarget, { lead: false }),
             messages,
           ),
         ]
@@ -3418,7 +3415,7 @@ export default function ChatView(props: ChatViewProps) {
         ...usageLimitsItems,
         ...projectCloneItems,
         ...freshSessionItems,
-        ...captainDraftItems,
+        ...leadDraftItems,
         ...heldSendItems,
         ...systemComposerBannerItems,
         ...handoffItems,
@@ -3433,7 +3430,7 @@ export default function ChatView(props: ChatViewProps) {
       ...usageLimitsItems,
       ...projectCloneItems,
       ...freshSessionItems,
-      ...captainDraftItems,
+      ...leadDraftItems,
       ...heldSendItems,
       ...systemComposerBannerItems,
       ...handoffItems,
@@ -3591,8 +3588,8 @@ export default function ChatView(props: ChatViewProps) {
         composerRef.current?.isCaretAtStart() === true &&
         queuedRunsControlRef.current?.editLatest(event.repeat) === true,
       "thread.stop": ({ event }) => {
-        // Stop reaches every thread a captain runs, so there it is a button, not a stray Escape.
-        if (!canInterruptRunningThread || activeCaptain !== null) return false;
+        // Stop reaches every thread a lead runs, so there it is a button, not a stray Escape.
+        if (!canInterruptRunningThread || activeLead !== null) return false;
         // Leave Escape to dictation while it runs.
         if (
           event.key === "Escape" &&
@@ -3832,7 +3829,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
-    onBecomeCaptain: captainCommandAvailable ? becomeCaptainStable : undefined,
+    onBecomeLead: leadCommandAvailable ? becomeLeadStable : undefined,
     onForkLatest,
     resumeCompactionTokens,
     usageLimitsKey,
@@ -4077,7 +4074,7 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-  const shownWorkNow = captainView === null ? workNow : null;
+  const shownWorkNow = leadView === null ? workNow : null;
   const hasThreadNow = attentionNow !== null || shownWorkNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
@@ -4229,8 +4226,8 @@ export default function ChatView(props: ChatViewProps) {
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
       onBackToSubagents={
-        activeCaptain !== null
-          ? // The captain's own list is the thread details, which closing the panel uncovers.
+        activeLead !== null
+          ? // The lead's own list is the thread details, which closing the panel uncovers.
             toggleRightPanelStable
           : subagentsSurfaceAvailable
             ? addSubagentsSurfaceStable
@@ -4415,7 +4412,7 @@ export default function ChatView(props: ChatViewProps) {
               providerInstanceId: activeProviderInstanceId,
               thread: activeThreadRef,
               enabled: threadFindEnabled,
-              skipCaptainWork: captainView !== null,
+              skipLeadWork: leadView !== null,
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}
@@ -4472,10 +4469,10 @@ export default function ChatView(props: ChatViewProps) {
                   activeThreadKey={activeThreadKey}
                   syncing={threadSyncPhase !== null}
                   detailLoading={threadDetailLoading}
-                  captain={captainView}
-                  captainWorking={isWorking}
-                  captainCounts={activeCaptainCounts}
-                  onShowCaptainActivity={showCaptainActivityStable}
+                  lead={leadView}
+                  leadWorking={isWorking}
+                  leadCounts={activeLeadCounts}
+                  onShowLeadActivity={showLeadActivityStable}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
@@ -4487,9 +4484,9 @@ export default function ChatView(props: ChatViewProps) {
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
-                  isWorking={isWorking && captainView === null}
-                  runlessWorkActive={runlessWorkStartedAt !== null && captainView === null}
-                  isCompacting={isCompacting && captainView === null}
+                  isWorking={isWorking && leadView === null}
+                  runlessWorkActive={runlessWorkStartedAt !== null && leadView === null}
+                  isCompacting={isCompacting && leadView === null}
                   awaitingUser={
                     activePendingApproval !== null
                       ? "approval"
@@ -4643,11 +4640,11 @@ export default function ChatView(props: ChatViewProps) {
                         "in-data-[mobile-composer-route-transition=true]:[view-transition-name:t3-mobile-composer]",
                     )}
                   >
-                    {activeCaptain !== null && activeThreadRef !== null ? (
-                      <CaptainRequests
+                    {activeLead !== null && activeThreadRef !== null ? (
+                      <LeadRequests
                         threadRef={activeThreadRef}
-                        onOpenThread={openCaptainThreadStable}
-                        onAskCaptain={askAboutThreadStable}
+                        onOpenThread={openLeadThreadStable}
+                        onAskLead={askAboutThreadStable}
                         quietKeys={activePendingUserInput !== null}
                       />
                     ) : (
@@ -4690,17 +4687,17 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
-                            {runningCaptain !== null && composerMounted ? (
-                              <CaptainWorkerBar
-                                captainTitle={runningCaptain.title}
-                                onAsk={askCaptainStable}
+                            {runningLead !== null && composerMounted ? (
+                              <LeadWorkerBar
+                                leadTitle={runningLead.title}
+                                onAsk={askLeadStable}
                                 onRemove={
                                   canOperateThread &&
                                   activeThread !== undefined &&
-                                  canRemoveFromCaptain(activeThread.source, runningCaptain.id)
+                                  canRemoveFromLead(activeThread.source, runningLead.id)
                                     ? () =>
-                                        moveToCaptain([scopeThreadRef(environmentId, threadId)], {
-                                          from: runningCaptain.id,
+                                        moveToLead([scopeThreadRef(environmentId, threadId)], {
+                                          from: runningLead.id,
                                         })
                                     : undefined
                                 }
@@ -4739,12 +4736,10 @@ export default function ChatView(props: ChatViewProps) {
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null
                                 }
-                                // A captain always takes the next message, whatever it is doing.
-                                phase={
-                                  activeCaptain !== null && phase === "running" ? "ready" : phase
-                                }
+                                // A lead always takes the next message, whatever it is doing.
+                                phase={activeLead !== null && phase === "running" ? "ready" : phase}
                                 canSteer={canSteer}
-                                canInterrupt={canInterruptRunningThread && activeCaptain === null}
+                                canInterrupt={canInterruptRunningThread && activeLead === null}
                                 isSendBusy={
                                   (isSendBusy && !sendQueuesBehindSetup) ||
                                   (setupQueueSendThreadKey !== null &&
@@ -4791,9 +4786,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
                                 }
-                                onBecomeCaptain={
-                                  captainCommandAvailable ? becomeCaptainStable : undefined
-                                }
+                                onBecomeLead={leadCommandAvailable ? becomeLeadStable : undefined}
                                 onUsageLimitsCommand={
                                   usageLimitsOffered && usageLimitsKey !== null
                                     ? openUsageLimits
@@ -4998,14 +4991,14 @@ export default function ChatView(props: ChatViewProps) {
 
             {embedded ? null : (
               <>
-                {activeCaptain !== null && activeThreadRef !== null ? (
+                {activeLead !== null && activeThreadRef !== null ? (
                   <ThreadDetailsCard
                     threadRef={activeThreadRef}
                     anchor={threadPanelPopoverAnchorRef}
                     handle={threadPanelPopoverHandle}
-                    contentKey="captain"
+                    contentKey="lead"
                   >
-                    {() => <CaptainThreadsPanel key={routeThreadKey} threadRef={activeThreadRef} />}
+                    {() => <LeadThreadsPanel key={routeThreadKey} threadRef={activeThreadRef} />}
                   </ThreadDetailsCard>
                 ) : null}
                 <BranchRestoreConfirmHost
@@ -5015,7 +5008,7 @@ export default function ChatView(props: ChatViewProps) {
                   onConfirm={handleSwitchCheckoutToThreadStable}
                 />
 
-                {activeCaptain !== null ? null : (
+                {activeLead !== null ? null : (
                   <ThreadDetailsPanelHost
                     anchor={threadPanelPopoverAnchorRef}
                     handle={threadPanelPopoverHandle}

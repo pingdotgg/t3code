@@ -504,8 +504,8 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
   ),
 );
 
-it.effect("holds a captain's message until it has seen what the user just wrote", () => {
-  const captainScope = { ...scope, capabilities: new Set(["orchestration", "captain"] as const) };
+it.effect("holds a lead's message until it has seen what the user just wrote", () => {
+  const leadScope = { ...scope, capabilities: new Set(["orchestration", "lead"] as const) };
   const message = "Both PRs are ready to merge.";
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -516,11 +516,11 @@ it.effect("holds a captain's message until it has seen what the user just wrote"
           Effect.provideService(McpInvocationContext.McpInvocationContext, as),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-    const held = yield* say(captainScope);
+    const held = yield* say(leadScope);
     expect(held.isError).toBe(true);
     expect(JSON.stringify(held.content)).toContain("actually, don't ship the migration");
-    // The unread message is still on its way; refusing it twice would silence the captain.
-    const sent = yield* say(captainScope);
+    // The unread message is still on its way; refusing it twice would silence the lead.
+    const sent = yield* say(leadScope);
     expect(sent.isError).not.toBe(true);
     expect(sent.structuredContent).toMatchObject({ sentMessage: message });
 

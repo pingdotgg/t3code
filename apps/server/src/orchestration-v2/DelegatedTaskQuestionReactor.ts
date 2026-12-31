@@ -20,7 +20,7 @@ import { reportLabel } from "@t3tools/provider-core/server/notification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
-import { originalTaskId } from "./captain.ts";
+import { originalTaskId } from "./lead.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
@@ -44,7 +44,7 @@ const make = Effect.gen(function* () {
   const wakeParent = Effect.fnUntraced(function* (
     task: OrchestrationV2Subagent,
     request: OrchestrationV2RuntimeRequest,
-    parent: Pick<OrchestrationV2AppThread, "captain">,
+    parent: Pick<OrchestrationV2AppThread, "lead">,
   ) {
     if (task.childThreadId === null) return;
     const key = `${task.threadId}:${request.id}`;
@@ -59,7 +59,7 @@ const make = Effect.gen(function* () {
       threadId: task.threadId,
       messageId: MessageId.make(`message:delegated-task-question:${key}`),
       text:
-        parent.captain == null
+        parent.lead == null
           ? `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.`
           : `${situation} Read it with \`t3_pending_request\` using \`action: "read"\`, \`threadId\` ${task.childThreadId}, and \`requestId\` ${request.id}. If the answer follows from the task or the user's instructions, answer it with \`action: "respond"\`. Otherwise leave it open and end your turn: the user sees it in this chat and answers it directly, so do not repeat it with \`message_user\`. If it is no longer pending, it was already answered or dismissed.`,
       notification: {

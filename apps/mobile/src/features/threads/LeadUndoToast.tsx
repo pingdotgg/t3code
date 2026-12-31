@@ -9,8 +9,8 @@ import {
   useUndoNoticeInList,
 } from "../home/thread-undo-notice";
 
-/** Undoes a thread's move to or from a captain where it was made. Lists have their own notice. */
-export function CaptainUndoToast(props: {
+/** Undoes a thread's move to or from a lead where it was made. Lists have their own notice. */
+export function LeadUndoToast(props: {
   readonly bottom: number;
   /** A thread list can be on screen too. */
   readonly besideList?: boolean;
@@ -19,7 +19,7 @@ export function CaptainUndoToast(props: {
   const notice = useThreadUndoNotice();
   const shownInList = useUndoNoticeInList();
   if (props.besideList && shownInList) return null;
-  if (notice?.action !== "MovedToCaptain" && notice?.action !== "RemovedFromCaptain") return null;
+  if (notice?.action !== "MovedToLead" && notice?.action !== "RemovedFromLead") return null;
   return (
     <View
       pointerEvents="box-none"
@@ -29,9 +29,7 @@ export function CaptainUndoToast(props: {
       <Toast
         // A swipe that is still sliding the last one out must not take this one along.
         key={notice.sequence}
-        message={
-          notice.action === "MovedToCaptain" ? gt`Moved to captain` : gt`Removed from captain`
-        }
+        message={notice.action === "MovedToLead" ? gt`Moved to lead` : gt`Removed from lead`}
         action={{ label: gt`Undo`, onPress: () => void notice.undo() }}
         dismissMode="swipe"
         onDismiss={() => {

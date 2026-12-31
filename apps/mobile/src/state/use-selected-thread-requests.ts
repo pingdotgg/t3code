@@ -44,7 +44,7 @@ import {
   unsentCustomAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { composerQuestions } from "@t3tools/client-runtime/state/captain";
+import { composerQuestions } from "@t3tools/client-runtime/state/lead";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -219,7 +219,7 @@ export function useSelectedThreadRequests() {
   const requests = useSelectedThreadPendingRequests();
   return useThreadRequests(
     selectedThread,
-    requests && selectedThread?.captain
+    requests && selectedThread?.lead
       ? { ...requests, userInputs: composerQuestions(requests.userInputs) }
       : requests,
   );

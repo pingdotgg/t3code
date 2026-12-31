@@ -1,4 +1,4 @@
-import { captainMoveMenu, type ListedCaptain } from "@t3tools/client-runtime/state/captain";
+import { leadMoveMenu, type ListedLead } from "@t3tools/client-runtime/state/lead";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -24,9 +24,9 @@ export type ThreadActionMenuId =
   | `snooze:${string}`
   | "unsnooze"
   | GroupMenuId
-  | "make-captain"
-  | "end-captain"
-  | CaptainMoveMenuId
+  | "make-lead"
+  | "end-lead"
+  | LeadMoveMenuId
   | "rename"
   | "regenerate-title"
   | "mark-unread"
@@ -46,8 +46,8 @@ export type ThreadActionMenuId =
 /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
 export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
 
-/** `captain:<id>` moves the thread there. `captains` is the submenu itself. */
-export type CaptainMoveMenuId = "captains" | `captain:${string}` | "leave-captain";
+/** `lead:<id>` moves the thread there. `leads` is the submenu itself. */
+export type LeadMoveMenuId = "leads" | `lead:${string}` | "leave-lead";
 
 export type DraftActionMenuId =
   | "copy"
@@ -121,12 +121,12 @@ export interface ThreadActionMenuState {
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
   readonly grouped?: boolean;
-  /** Whether the thread is a captain. Omitted where it can neither become nor stop being one. */
-  readonly captain?: boolean | undefined;
-  /** The captains this thread can move to. */
-  readonly captains?: ReadonlyArray<ListedCaptain>;
-  /** A captain runs this thread and can give it back. */
-  readonly canLeaveCaptain?: boolean;
+  /** Whether the thread is a lead. Omitted where it can neither become nor stop being one. */
+  readonly lead?: boolean | undefined;
+  /** The leads this thread can move to. */
+  readonly leads?: ReadonlyArray<ListedLead>;
+  /** A lead runs this thread and can give it back. */
+  readonly canLeaveLead?: boolean;
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
   readonly branch: string | null;
@@ -220,11 +220,11 @@ export function isThreadTriageAction(action: string): boolean {
   );
 }
 
-export function buildCaptainMoveItems(
-  captains: ReadonlyArray<ListedCaptain>,
+export function buildLeadMoveItems(
+  leads: ReadonlyArray<ListedLead>,
   resolve: MessageResolver,
-): ReadonlyArray<ContextMenuItem<CaptainMoveMenuId>> {
-  const menu = captainMoveMenu(captains, resolve);
+): ReadonlyArray<ContextMenuItem<LeadMoveMenuId>> {
+  const menu = leadMoveMenu(leads, resolve);
   if (menu === null) return [];
   return [
     {
@@ -238,30 +238,28 @@ export function buildCaptainMoveItems(
   ];
 }
 
-/** A captain's tools come with its session, so the role changes only between turns. */
-function captainMenuItems(
-  state: Pick<ThreadActionMenuState, "captain" | "captains" | "canLeaveCaptain" | "isRunning">,
+/** A lead's tools come with its session, so the role changes only between turns. */
+function leadMenuItems(
+  state: Pick<ThreadActionMenuState, "lead" | "leads" | "canLeaveLead" | "isRunning">,
   resolve: MessageResolver,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
   return [
-    ...buildCaptainMoveItems(state.captains ?? [], resolve),
-    ...(state.canLeaveCaptain
+    ...buildLeadMoveItems(state.leads ?? [], resolve),
+    ...(state.canLeaveLead
       ? [
           {
-            id: "leave-captain" as const,
-            label: resolve(msg("Remove from captain")),
+            id: "leave-lead" as const,
+            label: resolve(msg("Remove from lead")),
             icon: "ship-wheel",
           },
         ]
       : []),
-    ...(state.captain === undefined
+    ...(state.lead === undefined
       ? []
       : [
           {
-            id: state.captain ? ("end-captain" as const) : ("make-captain" as const),
-            label: state.captain
-              ? resolve(msg("Stop being captain"))
-              : resolve(msg("Make captain")),
+            id: state.lead ? ("end-lead" as const) : ("make-lead" as const),
+            label: state.lead ? resolve(msg("Stop being lead")) : resolve(msg("Make lead")),
             icon: "ship-wheel",
             disabled: state.isRunning,
           },
@@ -555,7 +553,7 @@ export function buildSidebarThreadMenuItems(
         },
         organize,
       ),
-      ...captainMenuItems(state, resolve).map(({ icon: _icon, ...item }) => item),
+      ...leadMenuItems(state, resolve).map(({ icon: _icon, ...item }) => item),
     ],
     [
       ...(state.branch ? [newThreadOnBranchItem(state.branch, resolve)] : []),
@@ -666,7 +664,7 @@ export function buildThreadActionMenuItems(
     ...(state.grouped !== undefined
       ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
       : []),
-    ...captainMenuItems(state, resolve),
+    ...leadMenuItems(state, resolve),
     {
       id: "rename",
       label: resolve(msg("Rename thread")),

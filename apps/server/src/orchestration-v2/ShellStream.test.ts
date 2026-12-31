@@ -148,7 +148,7 @@ describe("subagent shell events", () => {
     expect(subagents.has("new-child")).toBe(true);
   });
 
-  it("follows a thread to and from the captain that runs it", () => {
+  it("follows a thread to and from the lead that runs it", () => {
     const subagents = new Set<string>();
     const moved = (relationshipToParent: string | null) =>
       ({

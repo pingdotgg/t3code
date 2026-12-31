@@ -217,8 +217,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadHandoffBlocked: Schema.optionalKey(Schema.Boolean),
   /** Server has the Thread groups beta and its `threadGroupsEnabled` setting. */
   threadGroups: Schema.optionalKey(Schema.Boolean),
-  /** Server has the Captain mode beta and its `captainModeEnabled` setting. */
-  captainMode: Schema.optionalKey(Schema.Boolean),
+  /** Server has the T3 Leads beta and its `leadsEnabled` setting. */
+  leads: Schema.optionalKey(Schema.Boolean),
   /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so
       a linked environment's calls keep its agent's limits. Another environment
       links to this one only when it is set. */

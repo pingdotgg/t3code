@@ -632,11 +632,11 @@ export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId)
   );
 }
 
-/** Whether the environment's Labs → Captain mode setting is on. */
-export function readEnvironmentCaptainModeEnabled(environmentId: EnvironmentId): boolean {
+/** Whether the environment's Labs → T3 Leads setting is on. */
+export function readEnvironmentLeadsEnabled(environmentId: EnvironmentId): boolean {
   return (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.settings
-      .captainModeEnabled === true
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.settings.leadsEnabled ===
+    true
   );
 }
 

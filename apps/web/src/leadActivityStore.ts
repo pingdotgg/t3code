@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
-/** Captains whose hidden work the user asked to see. For this visit only, so a captain opens clean. */
-export const useCaptainActivityStore = create<{
+/** Leads whose hidden work the user asked to see. For this visit only, so a lead opens clean. */
+export const useLeadActivityStore = create<{
   readonly shown: ReadonlySet<string>;
   readonly setShown: (threadKey: string, shown: boolean) => void;
 }>((set) => ({
