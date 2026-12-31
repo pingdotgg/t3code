@@ -339,7 +339,8 @@ const launchesThread = McpToolAccess.startsThreads(
       if (attachments.some((attachment) => !Claims.attachmentIsPendingUpload(attachment)))
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message: "A new thread accepts only pending attachment uploads.",
+          message:
+            "A new thread accepts only pending attachment uploads. Upload each file with t3_attachment_prepare_upload and pass the returned id; ids from sent messages cannot be reused. No thread was created.",
         });
       if (
         input.scratch === true &&

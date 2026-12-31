@@ -902,6 +902,74 @@ it.effect("recovers only recorded follow-up results with SQLite projections", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each(["follow-up task", "held message"] as const)(
+  "a %s with damaged JSON does not hide other waiting subagent results",
+  (damaged) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const createChild = Effect.fnUntraced(function* (name: string) {
+        const parent = yield* createThread(`${name}-parent`);
+        const child = yield* createThread(`${name}-child`, {
+          lineage: {
+            parentThreadId: parent,
+            relationshipToParent: "subagent",
+            rootThreadId: parent,
+          },
+          forkedFrom: { type: "node", nodeId: NodeId.make(`node:${name}`) },
+        });
+        yield* createRun(child, "completed");
+        return { parent, child };
+      });
+      const { parent, child } = yield* createChild("damaged");
+      const healthy = yield* createChild("healthy");
+      if (damaged === "held message") {
+        const runId = yield* createRun(child, "queued", { ordinal: 2, queueHeld: true });
+        yield* sql`
+          UPDATE orchestration_v2_projection_runs
+          SET payload_json = substr(payload_json, 1, 40) WHERE run_id = ${runId}
+        `;
+      } else {
+        const taskId = NodeId.make("node:damaged-followup");
+        yield* createRun(child, "completed", { ordinal: 2, delegatedTaskId: taskId });
+        yield* projections.apply({
+          id: EventId.make("event:damaged-followup"),
+          type: "subagent.updated",
+          threadId: parent,
+          occurredAt: now,
+          payload: {
+            id: taskId,
+            threadId: parent,
+            runId: null,
+            parentNodeId: NodeId.make("node:parent"),
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: child,
+            nativeTaskRef: null,
+            prompt: "Check the follow-up.",
+            title: null,
+            model: null,
+            status: "completed",
+            result: "Follow-up result.",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
+        yield* sql`
+          UPDATE orchestration_v2_projection_subagents
+          SET payload_json = substr(payload_json, 1, 40) WHERE subagent_id = ${taskId}
+        `;
+      }
+
+      assert.include(yield* projections.getRecoveryThreadIds("subagent-results"), healthy.child);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("includes shared sessions and provider-owned background rosters in recovery", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1089,6 +1157,56 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
       new Set([...idleShared, sharedWork]),
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["startup", "shutdown"] as const)(
+  "%s settles a stale provider thread without making it active again",
+  (trigger) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const now = yield* DateTime.now;
+      const threadId = yield* createThread(`stale-provider:${trigger}`);
+      const previousId = ProviderThreadId.make(`provider-thread:${trigger}:previous`);
+      const currentId = ProviderThreadId.make(`provider-thread:${trigger}:current`);
+      for (const [id, name, status] of [
+        [previousId, "antigravity", "active"],
+        [currentId, "codex", "idle"],
+      ] as const) {
+        yield* projections.apply({
+          id: EventId.make(`event:${id}`),
+          type: "provider-thread.updated",
+          threadId,
+          driver: ProviderDriverKind.make(name),
+          providerInstanceId: ProviderInstanceId.make(name),
+          occurredAt: now,
+          payload: {
+            id,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            driver: ProviderDriverKind.make(name),
+            providerInstanceId: ProviderInstanceId.make(name),
+            providerSessionId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status,
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            pendingBackgroundTasks: [],
+          },
+        });
+      }
+
+      yield* recovery.reconcile(trigger);
+
+      const recovered = yield* projections.getThreadProjection(threadId);
+      assert.equal(recovered.providerThreads.find(({ id }) => id === previousId)?.status, "idle");
+      assert.equal(recovered.thread.activeProviderThreadId, currentId);
+    }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
 it.effect("bounds streaming recovery reads by candidate runs and preserves message ordering", () =>
