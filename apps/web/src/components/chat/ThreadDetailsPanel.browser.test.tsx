@@ -178,7 +178,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
     ...actual,
     vcsEnvironment: {
       ...actual.vcsEnvironment,
-      status: (() => state.statusAtom ?? notARepo) as never,
+      status: vi.fn(() => state.statusAtom ?? notARepo) as never,
       listRefs: (() => state.refsAtom) as never,
       refreshLocalStatusForPicker: {
         ...actual.vcsEnvironment.refreshLocalStatusForPicker,
@@ -220,6 +220,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { vcsEnvironment } from "../../state/vcs";
 import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { GitActionsControl } from "../GitActionsControl";
@@ -476,6 +477,7 @@ it("opens uncommitted changes from a pinned checkout under a plain folder", asyn
     workingTree: { insertions: 84, deletions: 2, files: ["viewer.c"] },
   });
   const repositoryPath = "/work/tracks";
+  const status = vi.mocked(vcsEnvironment.status).mockClear();
   state.trackedFolders = ["/work/main", repositoryPath];
   const pins = useThreadRepositoryPinsStore.getState();
   pins.pin(threadRef, { repositoryPath, name: "tracks" });
@@ -485,6 +487,11 @@ it("opens uncommitted changes from a pinned checkout under a plain folder", asyn
     await row.getByRole("button", { name: "tracks five-circuits", exact: true }).click();
     const changes = row.getByRole("button", { name: /^Changes/ });
     await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
+    expect(
+      status.mock.calls.some(
+        ([{ input }]) => input.cwd === repositoryPath && input.includeRemote !== false,
+      ),
+    ).toBe(false);
     await changes.click();
     expect(fixture.openChanges).toHaveBeenCalledWith(repositoryPath, "unstaged");
   } finally {

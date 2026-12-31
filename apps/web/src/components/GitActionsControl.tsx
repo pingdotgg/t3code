@@ -1085,7 +1085,7 @@ function CheckoutGitActionsControl({
     activeEnvironmentId !== null && gitCwd !== null
       ? vcsEnvironment.status({
           environmentId: activeEnvironmentId,
-          input: { cwd: gitCwd },
+          input: { cwd: gitCwd, includeRemote: showActions },
         })
       : null,
   );
@@ -2278,7 +2278,10 @@ export default function ThreadGitActionsControl({
   // The same subscription the control below holds, so this adds no read of its own.
   const { data: gitStatus } = useEnvironmentQuery(
     activeEnvironmentId !== null && gitCwd !== null
-      ? vcsEnvironment.status({ environmentId: activeEnvironmentId, input: { cwd: gitCwd } })
+      ? vcsEnvironment.status({
+          environmentId: activeEnvironmentId,
+          input: { cwd: gitCwd, includeRemote: view.showActions !== false },
+        })
       : null,
   );
   const isGitActionRunning = useSourceControlActionRunning(

@@ -367,7 +367,7 @@ export default function DiffPanel({
     visible && activeThread !== null && activeThread !== undefined && activeCwd != null
       ? vcsEnvironment.status({
           environmentId: activeThread.environmentId,
-          input: { cwd: activeCwd },
+          input: { cwd: activeCwd, includeRemote: false },
         })
       : null,
   );
@@ -638,7 +638,7 @@ export default function DiffPanel({
     branchDiffPreviewInput && selectedCommitSha === null && activeThread && gitCwd
       ? vcsEnvironment.status({
           environmentId: activeThread.environmentId,
-          input: { cwd: gitCwd },
+          input: { cwd: gitCwd, includeRemote: false },
         })
       : null,
   );

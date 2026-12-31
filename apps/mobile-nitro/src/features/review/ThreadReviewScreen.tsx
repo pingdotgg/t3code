@@ -159,7 +159,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const discovery = taskFolder ?? folders;
   const rootStatus = useOptionalAtomValue(
     access.canReadFiles && cwd !== null
-      ? vcsEnvironment.status({ environmentId, input: { cwd } })
+      ? vcsEnvironment.status({ environmentId, input: { cwd, includeRemote: false } })
       : null,
   );
   const checkout = resolveThreadGitCheckout({
@@ -181,7 +181,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const gitCwd = access.canReadFiles ? checkout.gitCwd : null;
   const repositoryStatus = useOptionalAtomValue(
     gitCwd !== null && checkout.gitRepository !== null
-      ? vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } })
+      ? vcsEnvironment.status({ environmentId, input: { cwd: gitCwd, includeRemote: false } })
       : null,
   );
   const statusResult = checkout.gitRepository === null ? rootStatus : repositoryStatus;

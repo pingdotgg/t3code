@@ -115,7 +115,8 @@ function withScope(
     byThreadKey: {
       ...state.byThreadKey,
       [threadKey]:
-        scope === "branch" ? { kind: "branch" as const, baseRef } : DEFAULT_SELECTIONS[scope],
+        // A pending commit link uses selection identity to notice even a return to the same scope.
+        scope === "branch" ? { kind: "branch" as const, baseRef } : { kind: scope },
     },
     branchBaseRefByThreadKey: { ...state.branchBaseRefByThreadKey, [threadKey]: baseRef },
     gitRepositoryPathByThreadKey: switching

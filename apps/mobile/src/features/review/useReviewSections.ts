@@ -110,7 +110,7 @@ export function useReviewSections(input: {
   );
   const rootStatus = useEnvironmentQuery(
     enabled && environmentId !== undefined && threadCwd !== null
-      ? vcsEnvironment.status({ environmentId, input: { cwd: threadCwd } })
+      ? vcsEnvironment.status({ environmentId, input: { cwd: threadCwd, includeRemote: false } })
       : null,
   );
   const checkout = resolveThreadGitCheckout({
@@ -145,7 +145,7 @@ export function useReviewSections(input: {
       : null;
   const repositoryStatus = useEnvironmentQuery(
     enabled && environmentId !== undefined && gitRepository !== null && gitCwd !== null
-      ? vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } })
+      ? vcsEnvironment.status({ environmentId, input: { cwd: gitCwd, includeRemote: false } })
       : null,
   );
   const gitStatus = gitRepository === null ? rootStatus : repositoryStatus;
