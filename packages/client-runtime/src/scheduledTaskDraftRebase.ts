@@ -7,21 +7,40 @@ import {
 type FieldGroup<T> = ReadonlyArray<keyof T>;
 
 /** `base` holds, per field, what the server last sent while the draft still matched it. */
-export type RebasedDraft<T> = { readonly base: T; readonly draft: T };
+export type RebasedDraft<T> = {
+  readonly base: T;
+  readonly draft: T;
+  /** Fields that stay the user's even when typed back to `base`: the server changed them mid-edit. */
+  readonly kept?: ReadonlySet<PropertyKey> | undefined;
+};
 
 const sortedSets = (_key: string, value: unknown) =>
   value instanceof Set ? [...value].sort() : value;
 const sameValue = (left: unknown, right: unknown) =>
   JSON.stringify(left, sortedSets) === JSON.stringify(right, sortedSets);
 
+const isUsers = <T>({ base, draft, kept }: RebasedDraft<T>, key: keyof T) =>
+  kept?.has(key) === true || !sameValue(base[key], draft[key]);
+
+/** Marks the user's fields in a group the server changed too. */
+function keepEdited<T>(session: RebasedDraft<T>, keys: FieldGroup<T>, remote: T): RebasedDraft<T> {
+  if (keys.every((key) => sameValue(session.base[key], remote[key]))) return session;
+  const edited = keys.filter((key) => isUsers(session, key));
+  return { ...session, kept: new Set<PropertyKey>([...(session.kept ?? []), ...edited]) };
+}
+
 function takeRemote<T extends object>(
-  { base, draft }: RebasedDraft<T>,
+  session: RebasedDraft<T>,
   keys: FieldGroup<T>,
   remote: T,
 ): RebasedDraft<T> {
   const values: Partial<T> = {};
   for (const key of keys) values[key] = remote[key];
-  return { base: { ...base, ...values }, draft: { ...draft, ...values } };
+  return {
+    ...session,
+    base: { ...session.base, ...values },
+    draft: { ...session.draft, ...values },
+  };
 }
 
 /**
@@ -36,11 +55,12 @@ function rebaseFields<T extends object>(
 ): RebasedDraft<T> {
   let rebased = session;
   for (const keys of groups) {
-    if (keys.some((key) => !sameValue(session.base[key], session.draft[key]))) {
+    if (keys.some((key) => isUsers(session, key))) {
+      rebased = keepEdited(rebased, keys, remote);
       const baseline = keys.find((key) => String(key).startsWith("saved"));
       if (baseline !== undefined) {
         rebased = {
-          base: rebased.base,
+          ...rebased,
           draft: { ...rebased.draft, [baseline]: remote[baseline] },
         };
       }
@@ -95,9 +115,11 @@ export function rebaseScheduledTaskSchedule<
   const keys = [mode, ...groups.flat()];
   // Opening "once" fills in a suggested run time that outlives the switch back, so it is no edit.
   const unused: ReadonlyArray<PropertyKey> = draft[mode] === "once" ? [] : ["runAt", "savedRunAt"];
-  return keys.every((key) => unused.includes(key) || sameValue(base[key], draft[key]))
-    ? takeRemote(session, keys, remote)
-    : session;
+  const used = keys.filter((key) => !unused.includes(key));
+  if (!used.some((key) => isUsers(session, key))) return takeRemote(session, keys, remote);
+  // While the server keeps its type, a look at another type claims only what both sides changed.
+  const contested = base[mode] === remote[mode] ? used.map((key) => [key]) : [used];
+  return contested.reduce((kept, group) => keepEdited(kept, group, remote), session);
 }
 
 type MobileScheduleDraft = WebhookDedupeDraft & {
@@ -137,7 +159,7 @@ export function rebaseMobileScheduledTaskDraft<T extends MobileTaskDraft>(
   session: RebasedDraft<T>,
   remote: T,
 ): RebasedDraft<T> {
-  const { base, draft } = rebaseScheduledTaskFields<T>(
+  const { base, draft, kept } = rebaseScheduledTaskFields<T>(
     {
       fields: [
         ["title"],
@@ -168,11 +190,12 @@ export function rebaseMobileScheduledTaskDraft<T extends MobileTaskDraft>(
       ["coalesceWindowSeconds", "savedCoalesceWindowSeconds"],
       ["filters", "savedFilters"],
     ],
-    { base: session.base.schedule, draft: session.draft.schedule },
+    { base: session.base.schedule, draft: session.draft.schedule, kept },
     remote.schedule,
   );
   return {
     base: { ...base, task: remote.task, schedule: schedule.base },
     draft: { ...draft, task: remote.task, schedule: schedule.draft },
+    kept: schedule.kept,
   };
 }

@@ -1,4 +1,7 @@
-import { rebaseMobileScheduledTaskDraft } from "@t3tools/client-runtime/scheduled-task-draft-rebase";
+import {
+  rebaseMobileScheduledTaskDraft,
+  type RebasedDraft,
+} from "@t3tools/client-runtime/scheduled-task-draft-rebase";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import type { NavigationState, PartialState } from "@react-navigation/native";
@@ -24,6 +27,7 @@ type ScheduledTaskEditorSession = {
   /** What the form opened with; fields the user has not changed follow live task updates. */
   readonly initial: ScheduledTaskEditor | null;
   readonly current: ScheduledTaskEditor | null;
+  readonly kept?: RebasedDraft<ScheduledTaskDraft>["kept"];
   readonly saving: boolean;
 };
 
@@ -68,6 +72,7 @@ export function updateScheduledTaskEditor(
     id: session?.id ?? 0,
     initial: session ? session.initial : previous,
     current: typeof update === "function" ? update(previous) : update,
+    kept: session?.kept,
     saving: session?.saving ?? false,
   });
 }
@@ -79,14 +84,15 @@ export function rebaseScheduledTaskEditor(environmentId: EnvironmentId, task: Sc
   const { initial, current } = session;
   const edited = current.draft.task;
   if (current.environmentId !== environmentId || edited?.id !== task.id || edited === task) return;
-  const { base, draft } = rebaseMobileScheduledTaskDraft(
-    { base: initial.draft, draft: current.draft },
+  const { base, draft, kept } = rebaseMobileScheduledTaskDraft(
+    { base: initial.draft, draft: current.draft, kept: session.kept },
     editDraft(task),
   );
   appAtomRegistry.set(scheduledTaskEditorSessionAtom, {
     ...session,
     initial: { ...initial, draft: base },
     current: { ...current, draft },
+    kept,
   });
 }
 
@@ -112,7 +118,11 @@ export function markScheduledTaskEditorSaved(): void {
   newTaskLinkAwaitsDiscard = false;
   const session = appAtomRegistry.get(scheduledTaskEditorSessionAtom);
   if (session) {
-    appAtomRegistry.set(scheduledTaskEditorSessionAtom, { ...session, initial: session.current });
+    appAtomRegistry.set(scheduledTaskEditorSessionAtom, {
+      ...session,
+      initial: session.current,
+      kept: undefined,
+    });
   }
 }
 
