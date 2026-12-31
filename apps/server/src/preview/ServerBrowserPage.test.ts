@@ -342,30 +342,21 @@ describe("server browser element refs", () => {
     expect(await page.evaluate("window.hit")).toBe(1);
   });
 
-  it("rejects a snapshot when an unread iframe is present in the accessibility tree", async () => {
+  it("rejects a snapshot showing an aria-hidden iframe it could not check for passwords", async () => {
     await page.setContent(`<iframe aria-hidden="true" srcdoc="<button>Save</button>"></iframe>`);
     await page.frameLocator("iframe").getByRole("button").waitFor();
-    const frame = page.frames().find((candidate) => candidate !== page.mainFrame())!;
-    const session = {
-      send: vi.fn(async (method: string) => {
-        if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "child" } } };
-        if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
-        if (method === "Runtime.evaluate") throw new Error("frame did not answer");
-        throw new Error(`Unexpected command: ${method}`);
-      }),
-      detach: vi.fn(async () => {}),
-    } as unknown as CDPSession;
+    // Headless Chromium keeps the frame in the page's process; make it look like one in its own.
+    const { frameTree } = await cdp.send("Page.getFrameTree");
     const send = cdp.send.bind(cdp);
-    const mainTree = await cdp.send("Page.getFrameTree");
     vi.spyOn(cdp, "send").mockImplementation(async (method, params) =>
       method === "Page.getFrameTree"
-        ? { frameTree: { frame: mainTree.frameTree.frame } }
+        ? { frameTree: { frame: frameTree.frame } }
         : send(method, params),
     );
-    const newCDPSession = context.newCDPSession.bind(context);
-    vi.spyOn(context, "newCDPSession").mockImplementation(async (target) =>
-      target === frame ? session : newCDPSession(target),
+    vi.spyOn(context, "newCDPSession").mockRejectedValue(
+      new Error("Only this preview tab's page can be attached"),
     );
+    vi.spyOn(page.frames()[1]!, "evaluate").mockRejectedValue(new Error("no answer"));
 
     await expect(takeSnapshot()).rejects.toMatchObject({
       tag: "PreviewAutomationTimeoutError",

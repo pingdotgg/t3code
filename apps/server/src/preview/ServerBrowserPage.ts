@@ -529,6 +529,8 @@ const dottedPattern = (values: ReadonlyArray<string>) => {
 // Playwright single-quotes keys containing ': ' and leaves /.../ names unquoted. Recognize only its attributes so name text cannot spoof them.
 const TREE_LINE =
   /^(\s*- '?[^\s"':]+)( "(?:[^"\\]|\\.)*"| \/(?:.*?\/)?)?((?: \[(?:active|aria-hidden|checked(?:=mixed)?|disabled|expanded|invalid(?:=grammar|=spelling)?|level=\d+|pressed(?:=mixed)?|selected|ref=(?:f\d+)?e\d+|cursor=pointer|box=-?\d+,-?\d+,\d+,\d+)\])*'?)(:.*)?$/;
+
+/** The ref of an iframe line that has content below it. */
 const iframeRef = (node: RegExpExecArray | null) =>
   node && !node[2] && /^\s*- iframe$/.test(node[1]!) && node[4] === ":"
     ? /\[ref=(\w+)\]/.exec(node[3]!)?.[1]
@@ -1005,11 +1007,10 @@ const capture = async (
   const dotted = dottedPattern(after.flatMap((values) => values ?? []));
   // Unread frames can expose values only if their content appears in the tree.
   const unread = readers.flatMap((reader, i) => (after[i] ? [] : reader.frames));
-  const filled = tree
-    .split("\n")
-    .map((line) => iframeRef(TREE_LINE.exec(line)))
-    .filter((ref): ref is string => ref !== undefined);
-  for (const ref of unread.length ? filled : []) {
+  const filled = unread.length
+    ? tree.split("\n").flatMap((line) => iframeRef(TREE_LINE.exec(line)) ?? [])
+    : [];
+  for (const ref of filled) {
     const iframe = await track("frames", () =>
       input.page.locator(`aria-ref=${ref}`).elementHandle({ timeout: 2_000 }),
     );
