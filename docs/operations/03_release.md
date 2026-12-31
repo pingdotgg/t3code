@@ -8,7 +8,11 @@ One workflow, [`release.yml`](../../.github/workflows/release.yml), builds and p
 2. Optional: run **Release** by hand on `main`. It builds every file as a workflow artifact and publishes nothing.
 3. Tag and push: `git tag v1.2.0 && git push origin v1.2.0`. The tag sets the version of every package in the build.
 
-The release stays a draft until all files are uploaded, so no updater sees a partial release. To pull a bad release, delete it and its tag, then publish a higher version.
+Linux and Windows files publish together: the release stays a draft until all of them are uploaded. Mac files join it when the Mac build finishes. Until then, Macs can't install or update to that version.
+
+GitHub often has no free Mac runner, and the Mac job then fails after about 15 minutes. The release is still published. To add the Mac files later, choose **Re-run failed jobs** on that run.
+
+To pull a bad release, delete it and its tag, then publish a higher version.
 
 ## What reads a release
 
