@@ -49,7 +49,10 @@ import {
   type PreviewAutomationScrollInput,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSetColorSchemeInput,
+  type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotInput,
+  type PreviewAutomationSnapshotMetadata,
+  type PreviewAutomationSnapshotPixels,
   type PreviewAutomationStatus,
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
@@ -80,7 +83,14 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type { CDPSession, Download, FileChooser, Frame, Page } from "playwright-core";
+import type {
+  CDPSession,
+  ConsoleMessage,
+  Download,
+  FileChooser,
+  Frame,
+  Page,
+} from "playwright-core";
 
 import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -452,6 +462,8 @@ interface ServerTab {
   onViewerActive: (() => void) | null;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
+  /** Requests the page made before the server listened, as last read from the page. */
+  earlierRequests: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
   agentOperating: boolean;
@@ -641,7 +653,9 @@ const make = Effect.gen(function* () {
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const runSyncExit = Effect.runSyncExitWith(yield* Effect.context<never>());
-  const launchServices = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>();
+  const launchServices = yield* Effect.context<
+    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+  >();
   // sudo resets the environment, so the command has to name this server's home.
   const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
     "--base-dir",
@@ -701,7 +715,7 @@ const make = Effect.gen(function* () {
           setupCommand,
           output: /sandboxing failed/i.test(String(cause))
             ? PreviewBrowserHost.NO_SANDBOX_SIGNATURE
-            : "",
+            : String(cause),
         }),
       ),
     onContextClose: (context) => {
@@ -1351,7 +1365,7 @@ const make = Effect.gen(function* () {
     const control = new SessionControl(
       snapshot.automationOwner ?? null,
       () => ServerBrowserPage.invalidateRefs(page),
-      (run, agent) => whilePainting(tab, run, agent),
+      (run, agent, leavesPage) => whilePainting(tab, run, agent, leavesPage),
     );
     let pendingFileChooserOffer = Promise.resolve();
     const tab: ServerTab = {
@@ -1368,6 +1382,7 @@ const make = Effect.gen(function* () {
       onViewerActive: null,
       consoleEntries: [],
       networkEntries: [],
+      earlierRequests: [],
       actionTimeline: [],
       control,
       agentOperating: false,
@@ -1473,6 +1488,30 @@ const make = Effect.gen(function* () {
       });
       await answered(cdp.send("Page.enable"));
     }
+    const recordConsole = (message: ConsoleMessage) =>
+      pushBounded(tab.consoleEntries, {
+        level: message.type(),
+        text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
+        timestamp: new Date(message.timestamp()).toISOString(),
+      });
+    const recordPageError = (error: Error) =>
+      pushBounded(tab.consoleEntries, {
+        level: "error",
+        text: `Uncaught ${String(error)}`.slice(0, 2_000),
+        timestamp: new Date().toISOString(),
+        source: "exception",
+      });
+    // Desktop pages and popups log before the server listens. Playwright keeps those messages;
+    // listening as soon as each list arrives neither misses nor repeats one.
+    if (desktop || adopted)
+      for (const message of await answered(page.consoleMessages({ filter: "all" })))
+        recordConsole(message);
+    page.on("console", recordConsole);
+    // Playwright reports what a page throws and never catches here, not as a console message.
+    if (desktop || adopted)
+      for (const error of await answered(page.pageErrors({ filter: "all" })))
+        recordPageError(error);
+    page.on("pageerror", recordPageError);
     // Playwright's `request.frame()` throws for a request issued before its frame exists, and a
     // throw from a page listener is uncaught, so such a request is not a main-frame navigation.
     const isMainFrameNavigation = (request: {
@@ -1598,22 +1637,6 @@ const make = Effect.gen(function* () {
         status: response.status(),
         failed: false,
         timestamp: new Date().toISOString(),
-      });
-    });
-    page.on("console", (message) => {
-      pushBounded(tab.consoleEntries, {
-        level: message.type(),
-        text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
-        timestamp: new Date().toISOString(),
-      });
-    });
-    // Playwright reports what a page throws and never catches here, not as a console message.
-    page.on("pageerror", (error) => {
-      pushBounded(tab.consoleEntries, {
-        level: "error",
-        text: `Uncaught ${String(error)}`.slice(0, 2_000),
-        timestamp: new Date().toISOString(),
-        source: "exception",
       });
     });
     page.on("dialog", (dialog) => {
@@ -2238,13 +2261,14 @@ const make = Effect.gen(function* () {
     tab: ServerTab,
     run: () => Promise<A>,
     agent: boolean,
+    leavesPage: boolean,
   ): Promise<A> => {
     tab.working += 1;
     if (agent) tab.usedAt = Date.now();
     syncPainting(tab);
     try {
       // `run` then checks that the request has time left and the tab still the same owner.
-      if (agent && !tab.dialog) await tab.caughtUp;
+      if (agent && !leavesPage && !tab.dialog) await tab.caughtUp;
       return await run();
     } finally {
       tab.working -= 1;
@@ -2957,9 +2981,9 @@ const make = Effect.gen(function* () {
   };
 
   let pointerSequence = 0;
-  const pointerFor =
-    (tab: ServerTab): ServerBrowserPage.PointerReporter =>
-    async ({ x, y }, phase) => {
+  const pointerFor = (tab: ServerTab): ServerBrowserPage.PointerReporter | undefined => {
+    if (!hasActiveViewer(tab) && !tab.recording && !tab.desktop) return undefined;
+    return async ({ x, y }, phase) => {
       const encoder = tab.recording?.encoder;
       const hasViewer = hasActiveViewer(tab);
       if (!hasViewer && !encoder && !tab.desktop) return;
@@ -2999,6 +3023,7 @@ const make = Effect.gen(function* () {
       void show("click");
       if (watched) await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
     };
+  };
 
   const recordAction = <A>(tab: ServerTab, action: string, run: () => Promise<A>): Promise<A> => {
     const event: {
@@ -3219,7 +3244,7 @@ const make = Effect.gen(function* () {
             }
             const reveal = open.open ?? open.show;
             if (reveal !== false) {
-              await runPromise(
+              const { offscreen } = await runPromise(
                 manager.requestReveal({
                   threadId: tab.threadId,
                   tabId: tab.tabId,
@@ -3237,13 +3262,16 @@ const make = Effect.gen(function* () {
                   );
                 } else {
                   await runPromise(
-                    Effect.raceFirst(
+                    Effect.raceAllFirst([
                       viewer,
+                      offscreen.pipe(
+                        Effect.andThen(() => (tab.viewers.size === 0 ? Effect.void : Effect.never)),
+                      ),
                       desktopChannel.awaitShown(
                         tab,
                         Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
                       ),
-                    ),
+                    ]),
                   );
                 }
                 tab.onViewerActive = null;
@@ -3252,6 +3280,7 @@ const make = Effect.gen(function* () {
             return statusWithTitle(tab, request.agentSessionId, reveal === true);
           },
           deadlineMs,
+          Boolean(existing && url),
         );
       }
       case "recordingStop": {
@@ -3372,6 +3401,7 @@ const make = Effect.gen(function* () {
         }
       },
       deadlineMs,
+      request.operation === "navigate",
     );
     if (request.operation !== "recordingStart") return acting;
     tab.pendingRecordingStarts += 1;
@@ -3494,13 +3524,34 @@ const make = Effect.gen(function* () {
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
-        const snapshot = await withScreencastsPaused(tab, () =>
+        const snapshot = await withScreencastsPaused<
+          | PreviewAutomationSnapshot
+          | PreviewAutomationSnapshotMetadata
+          | PreviewAutomationSnapshotPixels
+        >(tab, () =>
           snapshotInput?.pixelsRequired === false
             ? ServerBrowserPage.snapshotMetadata(rendering)
-            : ServerBrowserPage.snapshot(rendering),
+            : snapshotInput?.pageDetailsRequired === false
+              ? ServerBrowserPage.snapshotPixels(rendering)
+              : ServerBrowserPage.snapshot(rendering),
         );
+        let complete = snapshot;
+        // A screenshot-only snapshot has no page details to complete.
+        if ("networkEntries" in snapshot) {
+          // Any navigation the server heard start is recorded in full.
+          if ((tab.desktop || tab.openerTabId !== undefined) && tab.navigationGeneration === 0) {
+            const earlier = await ServerBrowserPage.earlierRequests(tab.page, tab.networkEntries);
+            if (earlier && tab.navigationGeneration === 0) tab.earlierRequests = earlier;
+          }
+          complete = {
+            ...snapshot,
+            networkEntries: [...tab.earlierRequests, ...snapshot.networkEntries].slice(
+              -ServerBrowserPage.DIAGNOSTIC_BUFFER_LIMIT,
+            ),
+          };
+        }
         const loadError = loadErrorOf(tab);
-        return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
+        return loadError ? { ...complete, url: loadError.url, loadError } : complete;
       }
       case "click":
         await recordAction(tab, "click", () =>
@@ -3805,7 +3856,10 @@ const make = Effect.gen(function* () {
         }
         const command = editingCommand(key, modifiers);
         const copying =
-          !tab.desktop && (command?.commands[0] === "copy" || command?.commands[0] === "cut");
+          !tab.desktop &&
+          (command?.commands[0] === "copy" ||
+            command?.commands[0] === "cut" ||
+            (key === "Delete" && modifiers === 8));
 
         // Copy keys get disjoint millisecond windows so each frame's copy belongs to one key.
         if (copying)

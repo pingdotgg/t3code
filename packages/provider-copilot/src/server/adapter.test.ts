@@ -94,6 +94,36 @@ const startBackgroundAgent = (session: FakeCopilotSession, message: CopilotMessa
   session.idle();
 };
 
+const startBackgroundShell = (session: FakeCopilotSession, message: CopilotMessageOptions) => {
+  session.readPrompt(message);
+  session.emit("tool.execution_start", {
+    toolCallId: "shell-1",
+    toolName: "bash",
+    arguments: { command: "make test", mode: "async" },
+  });
+  session.tasks = [
+    {
+      id: "tests",
+      type: "shell",
+      status: "running",
+      executionMode: "background",
+      command: "make test",
+      description: "Run tests",
+    } as never,
+  ];
+  session.emit("session.background_tasks_changed");
+  session.emit("tool.execution_complete", {
+    toolCallId: "shell-1",
+    success: true,
+    result: {
+      content: "<command started in background with shellId: tests>",
+      structuredContent: { shellId: "tests" },
+    },
+  });
+  session.say("Started");
+  session.idle();
+};
+
 const finishBackgroundAgent = (session: FakeCopilotSession) => {
   session.emit(
     "subagent.completed",
@@ -362,37 +392,7 @@ describe("CopilotAdapter", () => {
     it.effect("shows a background command's output and exit code after the turn has ended", () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { copilot, harness, thread } = yield* open({
-            onSend: (session, message) => {
-              session.readPrompt(message);
-              session.emit("tool.execution_start", {
-                toolCallId: "shell-1",
-                toolName: "bash",
-                arguments: { command: "make test", mode: "async" },
-              });
-              session.tasks = [
-                {
-                  id: "tests",
-                  type: "shell",
-                  status: "running",
-                  executionMode: "background",
-                  command: "make test",
-                  description: "Run tests",
-                } as never,
-              ];
-              session.emit("session.background_tasks_changed");
-              session.emit("tool.execution_complete", {
-                toolCallId: "shell-1",
-                success: true,
-                result: {
-                  content: "<command started in background with shellId: tests>",
-                  structuredContent: { shellId: "tests" },
-                },
-              });
-              session.say("Started");
-              session.idle();
-            },
-          });
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
           yield* thread.turn("Run the tests");
           const command = () =>
             harness
@@ -569,6 +569,30 @@ describe("CopilotAdapter", () => {
           assert.equal(next.terminal.status, "completed");
           assert.include(copilot.session.calls, "cancelTask:agent-1");
           assert.equal(harness.assistantText(next.turn), "Next answer");
+        }),
+      ),
+    );
+
+    it.effect("Stop clears a background command that Copilot ends without reporting it", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
+          const { turn } = yield* thread.turn("Run the tests");
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            ({ providerThread }) => providerThread.pendingBackgroundTasks?.[0]?.taskId === "tests",
+          );
+          const beforeStop = harness.events().length;
+          copilot.session.tasks = [];
+          yield* turn.interrupt({ requestRuntimeRestart: true });
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            (event) =>
+              harness.events().slice(beforeStop).includes(event) &&
+              event.providerThread.pendingBackgroundTasks?.length === 0,
+          );
+          assert.include(copilot.session.calls, "cancelTask:tests");
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
         }),
       ),
     );
@@ -752,6 +776,31 @@ describe("CopilotAdapter", () => {
           session.tasks = [];
           yield* thread.rollback();
           assert.isEmpty(session.history);
+        }),
+      ),
+    );
+
+    it.effect("rewinds only once every background command has ended, then clears them", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
+          yield* thread.turn("Run the tests");
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            ({ providerThread }) => providerThread.pendingBackgroundTasks?.[0]?.taskId === "tests",
+          );
+          const { session } = copilot;
+          session.canCancelTask = false;
+          // Copilot has not announced this one, so the thread does not show it yet.
+          session.tasks = [{ id: "unseen", type: "shell", status: "running" } as never];
+          yield* Effect.flip(thread.rollback());
+          assert.isNotEmpty(session.history);
+
+          session.tasks = [];
+          const { providerThread } = yield* thread.rollback();
+          assert.isEmpty(session.history);
+          assert.deepEqual(providerThread.pendingBackgroundTasks, []);
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
         }),
       ),
     );
@@ -945,6 +994,38 @@ describe("CopilotAdapter", () => {
             copilot.session.calls.filter((call) => call.startsWith("send")),
             1,
           );
+        }),
+      ),
+    );
+
+    it.effect("keeps the time of a context reading through a /compact that reports none", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { harness, thread } = yield* open({
+            onSend: (session, message) => {
+              session.readPrompt(message);
+              session.emit("session.usage_info", {
+                currentTokens: 195_000,
+                tokenLimit: 200_000,
+                messagesLength: 2,
+              });
+              session.say("Done");
+              session.idle();
+            },
+          });
+          const reading = () =>
+            harness
+              .events()
+              .flatMap((event) =>
+                event.type === "provider_turn.updated" ? [event.providerTurn.tokenUsage] : [],
+              )
+              .at(-1);
+          yield* thread.turn("Fill the context");
+          const measured = reading();
+          assert.equal(measured?.usedTokens, 195_000);
+          yield* TestClock.adjust("1 minute");
+          yield* thread.turn("/compact");
+          assert.deepEqual(reading(), measured);
         }),
       ),
     );

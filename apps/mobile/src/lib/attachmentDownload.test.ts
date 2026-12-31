@@ -70,6 +70,7 @@ vi.mock("expo-file-system", () => {
 });
 
 vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
+vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 vi.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,

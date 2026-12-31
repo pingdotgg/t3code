@@ -75,6 +75,8 @@ export interface SheetSplitNavigationOptions extends SplitNavigationOptions {
   readonly presentation?: Presentation;
   /** A sheet's heights as fractions of the largest, smallest first; 1 is full height. */
   readonly sheetDetents?: readonly number[];
+  /** On Android, the sheet is only as tall as its page when that is shorter. */
+  readonly sheetFitsContent?: boolean;
   readonly sharedElementId?: string;
 }
 
@@ -774,6 +776,7 @@ function SheetSplitNavigator({
                 key={root.key}
                 presentation={options.presentation ?? "formSheet"}
                 detents={options.sheetDetents ?? []}
+                fitsContent={options.sheetFitsContent === true}
                 onDismiss={() => dismissGroup(root.key)}
               >
                 {sheetStackOf(routes)}
