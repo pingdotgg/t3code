@@ -51,7 +51,6 @@ export function useCompactComposerEditor(
   hasContent: boolean,
   animate: boolean,
   expandedSuggestionHeight = 0,
-  availableEditorHeight = Infinity,
 ) {
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
@@ -62,13 +61,10 @@ export function useCompactComposerEditor(
   const inset =
     Platform.OS === "android" ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
   const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
-  // Keep whole lines visible when Dynamic Type uses more of the room above the keyboard.
-  const visibleLines = Math.min(
-    4,
-    Math.floor((availableEditorHeight - 2 * inset) / text.lineHeight),
+  const height = Math.max(
+    minimum,
+    Math.min(text.lineHeight * 4 + 2 * inset, contentHeight + 2 * inset),
   );
-  const maximum = Math.max(minimum, text.lineHeight * visibleLines + 2 * inset);
-  const height = Math.min(maximum, Math.max(minimum, contentHeight + 2 * inset));
   // A line that fits the expanded editor may still overflow its compact slot.
   // Compare its measured width too so widening cannot trigger a collapse loop.
   const isExpanded =
@@ -79,7 +75,7 @@ export function useCompactComposerEditor(
   const compactRowHeight = Math.max(44, minimum);
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
-  const expandedRowHeight = height + Math.max(EXPANDED_EDITOR_BOTTOM, text.lineHeight + 8);
+  const expandedRowHeight = height + EXPANDED_EDITOR_BOTTOM;
   const target = isExpanded ? 1 : 0;
   const expansion = useSharedValue(target);
   const expansionTarget = useSharedValue(target);
@@ -156,7 +152,7 @@ export function useCompactComposerEditor(
     },
     editorProps: {
       singleLineCentered: !isExpanded,
-      scrollEnabled: Platform.OS === "android" || contentHeight + 2 * inset >= maximum,
+      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * 4,
       contentInsetVertical: inset,
       onContentSizeChange: (size: { width: number; height: number }) => {
         setContentSize(size);

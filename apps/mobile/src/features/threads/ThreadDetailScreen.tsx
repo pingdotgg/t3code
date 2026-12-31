@@ -2343,11 +2343,6 @@ function ThreadDetailBody(
                         }
                         contentMaxWidth={contentMaxWidth}
                         draftControls={props.draftMode?.controls(draftViewportHeight)}
-                        availableDraftEditorHeight={
-                          props.draftMode && Platform.OS === "ios"
-                            ? draftViewportHeight * 0.3
-                            : undefined
-                        }
                         commandMenuStyle={commandMenuStyle}
                         connectionState={props.connectionStateLabel}
                         environmentLabel={props.environmentLabel}

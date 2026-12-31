@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Platform, useWindowDimensions, View } from "react-native";
+import { View } from "react-native";
 
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
@@ -9,14 +9,8 @@ const HEADING_BOTTOM_PADDING = 24;
 
 // Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
 // so the project and environment pickers move into the composer controls instead.
-export function useDraftHeadingLayout() {
-  const { fontScale } = useWindowDimensions();
-  const minimumHeight = Platform.OS === "ios" ? 380 * Math.max(fontScale, 1) : 380;
-
-  return {
-    hasRoomForDraftHeading: (viewportHeight: number) => viewportHeight >= minimumHeight,
-    usesLargeText: Platform.OS === "ios" && fontScale >= 1.5,
-  };
+export function hasRoomForDraftHeading(viewportHeight: number) {
+  return viewportHeight >= 380;
 }
 
 export function DraftHeadingViewport({
@@ -33,7 +27,6 @@ export function DraftHeadingViewport({
   children: ReactNode;
 }) {
   const [headingHeight, setHeadingHeight] = useState(0);
-  const { hasRoomForDraftHeading } = useDraftHeadingLayout();
   if (!hasRoomForDraftHeading(viewportHeight)) return null;
 
   const { paddingTop, keyboardDismissMode, useSpacers } = draftHeadingLayout(

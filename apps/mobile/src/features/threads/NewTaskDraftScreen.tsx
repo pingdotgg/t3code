@@ -2,7 +2,7 @@ import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
-import { DraftHeadingViewport, useDraftHeadingLayout } from "../layout/DraftHeadingViewport";
+import { DraftHeadingViewport, hasRoomForDraftHeading } from "../layout/DraftHeadingViewport";
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
@@ -197,7 +197,6 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { hasRoomForDraftHeading, usesLargeText } = useDraftHeadingLayout();
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
   const flow = useNewTaskFlow();
@@ -1017,11 +1016,7 @@ export function NewTaskDraftScreen(props: {
             size={size}
           />
         )}
-        label={
-          usesLargeText && flow.workspaceMode === "local" && !flow.selectedWorktreePath
-            ? `${gt`Current`}…`
-            : workspaceLabel
-        }
+        label={workspaceLabel}
         maxWidth="100%"
         onPress={() => flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")}
         showChevron={false}
