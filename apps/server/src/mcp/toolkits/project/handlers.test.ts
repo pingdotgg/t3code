@@ -59,6 +59,7 @@ const clientLaunchHarness = (input: {
   readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
+  readonly newWorktreesStartFromOrigin?: boolean;
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
@@ -120,6 +121,9 @@ const clientLaunchHarness = (input: {
       ...(input.defaultThreadEnvMode === undefined
         ? {}
         : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
+      ...(input.newWorktreesStartFromOrigin === undefined
+        ? {}
+        : { newWorktreesStartFromOrigin: input.newWorktreesStartFromOrigin }),
       ...(input.overrideModel === undefined && input.overrideThreadEnvMode === undefined
         ? {}
         : {
@@ -578,6 +582,39 @@ it.effect("launches a review only with PR access and a recognized URL", () =>
   ),
 );
 
+it.effect("a launch refusing a sent attachment says how to prepare a fresh upload", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+      });
+      const result = yield* call("t3_thread_launch", {
+        projectId,
+        modelSelection,
+        title: "Reuse",
+        message: "Look at this",
+        attachments: [
+          {
+            type: "image",
+            id: "thread-source-c4d0134a-3f9e-4384-bcc1-74a09c5eadc7",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 68,
+          },
+        ],
+      });
+
+      expect(launched).toHaveLength(0);
+      expect(result.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("t3_attachment_prepare_upload"),
+      });
+    }),
+  ),
+);
+
 it.effect("a worker launched by a thread starts with that thread's tool overrides", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1014,12 +1051,18 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
         runtimeModeCeiling: "auto",
         launched,
         workspaceRoot: repo,
-        ...(source === "setting" ? { defaultThreadEnvMode: "worktree" as const } : {}),
+        ...(source === "setting"
+          ? { defaultThreadEnvMode: "worktree" as const, newWorktreesStartFromOrigin: false }
+          : {}),
       });
       const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
       for (const args of [
         ["init", "-b", branch],
         ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
+        ["branch", "main"],
+        ["remote", "add", "origin", repo],
+        ["update-ref", "refs/remotes/origin/main", "main"],
+        ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"],
       ]) {
         yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
       }
@@ -1028,7 +1071,13 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
           `${repo}/t3.json`,
           JSON.stringify({ defaultThreadEnvMode: "worktree" }),
         );
-      for (const workspaceStrategy of [undefined, { type: "root" as const }]) {
+      for (const workspaceStrategy of [
+        undefined,
+        { type: "root" as const },
+        { type: "worktree" as const, startFromOrigin: true },
+        { type: "worktree" as const, startFromOrigin: false },
+        { type: "worktree" as const },
+      ]) {
         yield* call("t3_thread_launch", {
           title: "Fix",
           projectId,
@@ -1039,7 +1088,13 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
       expect(
         launched.map((launch) => launch.workspaceStrategy),
         source,
-      ).toMatchObject([{ type: "worktree", baseRef: branch }, { type: "root" }]);
+      ).toMatchObject([
+        { type: "worktree", baseRef: branch },
+        { type: "root" },
+        { type: "worktree", baseRef: "origin/main" },
+        { type: "worktree", baseRef: "main" },
+        { type: "worktree", baseRef: source === "setting" ? "main" : "origin/main" },
+      ]);
     }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

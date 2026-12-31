@@ -323,6 +323,7 @@ export function ComposerModelPicker({
             createModelSelection(instanceId, model, rememberedModelOptions(instanceId, model)),
             entry?.driverKind,
             entry?.models.find((candidate) => candidate.slug === model)?.capabilities,
+            current.findLast((selection) => selection.instanceId === instanceId),
           ),
         ];
     if (next.length > 1) {
