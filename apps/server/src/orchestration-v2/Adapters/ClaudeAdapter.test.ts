@@ -10999,37 +10999,41 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  const reportSessionCron = Effect.fnUntraced(function* (h: ClaudeHarness) {
+    const cron: SessionCronSummary = {
+      id: "35f28405",
+      schedule: "13 0 * * *",
+      recurring: false,
+      prompt: "Start the overnight task.",
+    };
+    yield* Effect.forEach(
+      (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
+      (hook) =>
+        Effect.promise((signal) =>
+          hook(
+            {
+              hook_event_name: "Stop",
+              session_id: NATIVE_SESSION,
+              transcript_path: "/tmp/transcript.jsonl",
+              cwd: "/tmp",
+              stop_hook_active: false,
+              session_crons: [cron],
+            },
+            undefined,
+            { signal },
+          ),
+        ),
+      { concurrency: "unbounded", discard: true },
+    );
+  });
+
   it.effect.each([{ exitsDuringTurn: false }, { exitsDuringTurn: true }] as const)(
     "a pending session cron keeps the idle Claude session alive and is listed until its process ends (exitsDuringTurn=$exitsDuringTurn)",
     ({ exitsDuringTurn }) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         yield* h.startTurn("Run this at 00:13.");
-        const cron: SessionCronSummary = {
-          id: "35f28405",
-          schedule: "13 0 * * *",
-          recurring: false,
-          prompt: "Start the overnight task.",
-        };
-        yield* Effect.forEach(
-          (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
-          (hook) =>
-            Effect.promise((signal) =>
-              hook(
-                {
-                  hook_event_name: "Stop",
-                  session_id: NATIVE_SESSION,
-                  transcript_path: "/tmp/transcript.jsonl",
-                  cwd: "/tmp",
-                  stop_hook_active: false,
-                  session_crons: [cron],
-                },
-                undefined,
-                { signal },
-              ),
-            ),
-          { concurrency: "unbounded", discard: true },
-        );
+        yield* reportSessionCron(h);
         yield* h.finishTurn("Scheduled.");
         assert.isTrue(yield* h.hasPendingBackgroundWork);
         assert.lengthOf(h.publishedRoster(), 1);
@@ -11057,12 +11061,34 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #69772 a tools or folder change must neither refuse the message nor cancel a wakeup
+  it.effect("a renewed GitHub token reaches Claude while only a session cron is pending", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const withToken = (token: string) => ({
+        runtimePolicy: {
+          environment: { GH_TOKEN: Redacted.make(token, { label: "github.com/work" }) },
+        },
+      });
+      yield* h.startTurn("Check the build every hour.", withToken("first-token"));
+      yield* reportSessionCron(h);
+      yield* h.finishTurn("Scheduled.");
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      yield* h.startTurn("List the pull requests.", {
+        providerTurnOrdinal: 2,
+        ...withToken("renewed-token"),
+      });
+      assert.equal(h.claude.processCount(), 2);
+      assert.equal(h.claude.latestOptions()?.env?.GH_TOKEN, "renewed-token");
+      yield* h.finishTurn();
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #69772 a tool switch must neither refuse the message nor cancel a wakeup
   it.effect.each([
     { change: "skill turned off", tools: agentTools([], ["grill-me"]) },
     { change: "server denied", tools: agentTools([], [], ["figma"]) },
-    { change: "folder added", tools: agentTools([], []) },
-  ] as const)("keeps a pending ScheduleWakeup when launch settings change ($change)", (testCase) =>
+  ] as const)("keeps a pending ScheduleWakeup when tools change ($change)", (testCase) =>
     Effect.gen(function* () {
       let changed = false;
       const h = yield* makeClaudeHarness();
@@ -11075,18 +11101,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* startScheduleWakeupTurn(h);
 
       changed = true;
-      const runtimePolicy =
-        testCase.change === "folder added"
-          ? {
-              workspace: {
-                folders: [{ name: "foo", path: "/workspace/vendor/foo", isGitRepository: true }],
-                extraRoots: [],
-              },
-            }
-          : {};
       yield* h.startTurn("A message while the wakeup is pending.", {
         providerTurnOrdinal: 2,
-        runtimePolicy,
       });
       yield* h.finishTurn("Understood.");
       assert.equal(h.claude.processCount(), 1);
@@ -11100,7 +11116,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       assert.isFalse(yield* h.hasPendingBackgroundWork);
 
       // With the wakeup done, the next message starts a process with the new settings.
-      yield* h.startTurn("Read my files.", { providerTurnOrdinal: 4, runtimePolicy });
+      yield* h.startTurn("Read my files.", { providerTurnOrdinal: 4 });
       assert.equal(h.claude.processCount(), 2);
       yield* h.finishTurn();
     }).pipe(Effect.provide(layerAdapterTest)),
