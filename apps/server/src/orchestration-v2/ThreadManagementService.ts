@@ -2816,8 +2816,8 @@ const make = Effect.gen(function* () {
           status: "interrupted",
           result:
             input.reason === undefined
-              ? "Stopped with its parent."
-              : `Stopped with its parent: ${input.reason}`,
+              ? "Stopped here with its parent."
+              : `Stopped here with its parent: ${input.reason}`,
         }).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Unable to stop a delegated task", {

@@ -9,15 +9,19 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  BUILT_IN_TOOL_GROUPS,
+  allBuiltInToolsDisabled,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
+  effectiveAgentFeedbackMode,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
   resolveReportedProviderEnabled,
   ServerSettings,
+  ServerSettingsFullWire,
   ServerSettingsPatch,
   withIdleCompaction,
 } from "./settings.ts";
@@ -34,6 +38,8 @@ const decodeStringOnlyEnvironment = Schema.decodeUnknownSync(
   ),
 );
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+const decodeServerSettingsFullWire = Schema.decodeSync(ServerSettingsFullWire);
+const encodeServerSettingsFullWire = Schema.encodeSync(ServerSettingsFullWire);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
@@ -270,6 +276,77 @@ describe("ServerSettings project overrides across versions", () => {
       defaultAutoPull: false,
       addedByNewerServer: { mode: "kept" },
     });
+  });
+});
+
+describe("ServerSettings built-in tool groups across versions", () => {
+  it("keeps unknown IDs and 'all' on the full wire while patches reject unknowns", () => {
+    const input = { disabledBuiltInToolGroups: ["ci", "futureGroup", "all"] };
+    const settings = decodeServerSettingsFullWire(input);
+    expect(settings.disabledBuiltInToolGroups).toEqual(input.disabledBuiltInToolGroups);
+    expect(encodeServerSettingsFullWire(settings)).toMatchObject(input);
+    expect(() =>
+      decodeServerSettingsPatch({ disabledBuiltInToolGroups: ["futureGroup"] }),
+    ).toThrow();
+    expect(() =>
+      decodeServerSettingsPatch({
+        setBuiltInToolGroupOff: { group: "futureGroup", off: true },
+      }),
+    ).toThrow();
+    expect(decodeServerSettingsPatch({ disabledBuiltInToolGroups: ["all"] })).toEqual({
+      disabledBuiltInToolGroups: ["all"],
+    });
+    expect(
+      decodeServerSettingsPatch({ setBuiltInToolGroupOff: { group: "all", off: true } }),
+    ).toEqual({ setBuiltInToolGroupOff: { group: "all", off: true } });
+  });
+});
+
+describe("allBuiltInToolsDisabled", () => {
+  it("requires every individual group or the 'all' override", () => {
+    expect(allBuiltInToolsDisabled([])).toBe(false);
+    expect(allBuiltInToolsDisabled(["ci", "ci", "futureGroup"])).toBe(false);
+    expect(
+      allBuiltInToolsDisabled([...BUILT_IN_TOOL_GROUPS.slice(0, -1), "ci", "futureGroup"]),
+    ).toBe(false);
+    expect(allBuiltInToolsDisabled([...BUILT_IN_TOOL_GROUPS])).toBe(true);
+    expect(allBuiltInToolsDisabled([...BUILT_IN_TOOL_GROUPS, "ci", "futureGroup"])).toBe(true);
+    expect(allBuiltInToolsDisabled(["futureGroup", "all"])).toBe(true);
+  });
+});
+
+describe("effectiveAgentFeedbackMode", () => {
+  it("turns feedback off when all or feedback groups are disabled", () => {
+    expect(
+      effectiveAgentFeedbackMode({
+        disabledBuiltInToolGroups: [],
+        agentFeedback: { mode: "auto" },
+      }),
+    ).toBe("auto");
+    expect(
+      effectiveAgentFeedbackMode({
+        disabledBuiltInToolGroups: ["ci"],
+        agentFeedback: { mode: "auto" },
+      }),
+    ).toBe("auto");
+    expect(
+      effectiveAgentFeedbackMode({
+        disabledBuiltInToolGroups: ["feedback"],
+        agentFeedback: { mode: "auto" },
+      }),
+    ).toBe("off");
+    expect(
+      effectiveAgentFeedbackMode({
+        disabledBuiltInToolGroups: ["all"],
+        agentFeedback: { mode: "auto" },
+      }),
+    ).toBe("off");
+    expect(
+      effectiveAgentFeedbackMode({
+        disabledBuiltInToolGroups: [...BUILT_IN_TOOL_GROUPS],
+        agentFeedback: { mode: "on-request" },
+      }),
+    ).toBe("off");
   });
 });
 

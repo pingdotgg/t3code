@@ -11,11 +11,15 @@ import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contra
 import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contracts/provider";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
-import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type {
+  BuiltInToolGroup,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 import * as Atom from "effect/reactivity/Atom";
-import { msg, type Msg } from "gt-i18n";
+import { msg, type M, type Msg } from "gt-i18n";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
@@ -66,6 +70,166 @@ export function projectMcpServerConfigs(
         transport === undefined ? [] : [[name, { ...entry, transport }]],
     ),
   );
+}
+
+export const BUILT_IN_TOOLS_TITLE = msg("Built-in tools");
+export const BUILT_IN_TOOLS_DESCRIPTION = msg(
+  "Only T3 tools are affected. Disabled tools are rejected immediately. Restart agent sessions to refresh cached tool lists. Agents can still use a CLI such as gh when a matching tool is off.",
+);
+
+const DISABLE_ALL_LABEL = msg("Disable all");
+const DISABLE_ALL_DESCRIPTION = msg("Turn this off to restore your choices.");
+const ALL_TOOLS_OFF = msg("Turn off “Disable all” to change individual tools.");
+const SOME_ENVIRONMENTS_OFF = msg(
+  "Group switches apply only to environments where “Disable all” is off.",
+);
+const BUILT_IN_TOOL_GROUP_NOTES: Partial<Record<Exclude<BuiltInToolGroup, "all">, string>> = {
+  threadMessages: msg("Required for remote delegation."),
+  structuredOutput: msg("Needed for workflows that require a schema."),
+};
+
+/** The note under the built-in tools list: the group override state and how changes apply. */
+export function builtInToolsFooter(groupNote: string | Msg | null, resolve: M): string {
+  return [groupNote, BUILT_IN_TOOLS_DESCRIPTION]
+    .flatMap((line) => (line === null ? [] : [resolve(line)]))
+    .join(" ");
+}
+
+const BUILT_IN_TOOL_SECTIONS = [
+  {
+    id: "code-and-projects",
+    title: msg("Code and projects"),
+    groups: [
+      ["pullRequests", msg("Pull requests")],
+      ["ci", msg("CI")],
+      ["issues", msg("Issues")],
+      ["projects", msg("Projects")],
+      ["worktrees", msg("Worktrees")],
+    ],
+  },
+  {
+    id: "agents-and-threads",
+    title: msg("Agents and threads"),
+    groups: [
+      ["delegation", msg("Delegation and background waits")],
+      ["threads", msg("Thread management")],
+      ["threadMessages", msg("Thread messages")],
+      ["workflows", msg("Workflows")],
+      ["scheduledTasks", msg("Scheduled tasks")],
+    ],
+  },
+  {
+    id: "communication",
+    title: msg("Communication"),
+    groups: [
+      ["messages", msg("Messages to you")],
+      ["secrets", msg("Secret requests")],
+      ["attachments", msg("Attachments")],
+      ["structuredOutput", msg("Structured output")],
+    ],
+  },
+  {
+    id: "previews-and-devices",
+    title: msg("Previews and devices"),
+    groups: [
+      ["previews", msg("Browser previews")],
+      ["html", msg("HTML previews")],
+      ["devices", msg("Devices")],
+      ["widgets", msg("Widgets")],
+    ],
+  },
+  {
+    id: "environment",
+    title: msg("Environment"),
+    groups: [
+      ["environments", msg("Environments")],
+      ["mcpServers", msg("MCP server management")],
+      ["themes", msg("Themes")],
+      ["feedback", msg("Feedback")],
+    ],
+  },
+] as const satisfies ReadonlyArray<{
+  readonly id: string;
+  readonly title: string;
+  readonly groups: ReadonlyArray<readonly [Exclude<BuiltInToolGroup, "all">, string]>;
+}>;
+
+interface BuiltInToolsEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly settings: Pick<ServerSettings, "disabledBuiltInToolGroups"> | null;
+  readonly builtInToolGroups: boolean | undefined;
+  readonly policy: ManagedPolicySummary | undefined;
+  readonly canWriteSettings: boolean;
+}
+
+export function builtInToolsSettings<Environment extends BuiltInToolsEnvironment>(
+  environments: ReadonlyArray<Environment>,
+  projectSelected: boolean,
+) {
+  const supported = environments.flatMap((environment) => {
+    const { settings, builtInToolGroups, policy, canWriteSettings } = environment;
+    if (builtInToolGroups !== true || settings === null) return [];
+    const managed =
+      policy !== undefined && isManagedSettingPath(policy, "disabledBuiltInToolGroups");
+    const reason = managed
+      ? msg`Managed by ${{ organization: policy.organization }}.`
+      : !canWriteSettings
+        ? msg("This connection lacks permission to change settings on the selected environment.")
+        : projectSelected
+          ? msg(
+              "Built-in tools apply to the whole environment. Select All projects to change them.",
+            )
+          : null;
+    const disabled = settings.disabledBuiltInToolGroups;
+    return [{ environment, disabled, allOff: disabled.includes("all"), managed, reason }];
+  });
+  if (supported.length === 0) return null;
+  const groupScope = supported.filter(({ allOff }) => !allOff);
+  const groupsDisabled = groupScope.length === 0;
+  const environmentIds = supported.map(({ environment }) => environment.environmentId).sort();
+  // An optimistic group switch must reset when the master switch changes its scope.
+  const groupEnvironmentIds = groupScope.map(({ environment }) => environment.environmentId).sort();
+  const row = (group: BuiltInToolGroup, label: string, description: string | null = null) => {
+    const master = group === "all";
+    return {
+      key: JSON.stringify(
+        master ? [group, environmentIds] : [group, environmentIds, groupEnvironmentIds],
+      ),
+      group,
+      label,
+      description,
+      targets: (master || groupsDisabled ? supported : groupScope).map(
+        ({ environment, disabled, allOff, managed, reason }) => {
+          const blocked = !master && allOff ? (reason ?? ALL_TOOLS_OFF) : reason;
+          return {
+            environment,
+            on: master ? allOff : !allOff && !disabled.includes(group),
+            managed,
+            blocked: { on: blocked, off: blocked },
+          };
+        },
+      ),
+      patch: (checked: boolean): ServerSettingsPatch => ({
+        setBuiltInToolGroupOff: { group, off: master ? checked : !checked },
+      }),
+    };
+  };
+  return {
+    master: row("all", DISABLE_ALL_LABEL, DISABLE_ALL_DESCRIPTION),
+    groupsDisabled,
+    groupNote: groupsDisabled
+      ? ALL_TOOLS_OFF
+      : groupScope.length < supported.length
+        ? SOME_ENVIRONMENTS_OFF
+        : null,
+    sections: BUILT_IN_TOOL_SECTIONS.map(({ id, title, groups }) => ({
+      id,
+      title,
+      rows: groups.map(([group, label]) =>
+        row(group, label, BUILT_IN_TOOL_GROUP_NOTES[group] ?? null),
+      ),
+    })),
+  };
 }
 
 /** Saves one server: a project's own, or the environment's without `projectId`. */

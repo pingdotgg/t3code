@@ -29,6 +29,7 @@ import {
   textGeneratorForSelection,
   ProjectSettingsOverrides,
   ServerSettings,
+  BuiltInToolGroup,
   withIdleCompaction,
 } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
@@ -51,6 +52,7 @@ const ServerObservabilitySettingsJson = fromLenientJson(
 const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
   ServerObservabilitySettingsJson,
 );
+const isBuiltInToolGroup = Schema.is(BuiltInToolGroup);
 
 export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
@@ -459,7 +461,9 @@ export function applyServerSettingsPatch(
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
+    setBuiltInToolGroupOff,
     setMcpServerEager,
+    disabledBuiltInToolGroups: _disabledBuiltInToolGroups,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -568,6 +572,15 @@ export function applyServerSettingsPatch(
     };
   }
   const next = deepMerge(current, patchForMerge);
+  const disabledBuiltInToolGroups =
+    patch.disabledBuiltInToolGroups === undefined
+      ? next.disabledBuiltInToolGroups
+      : [
+          ...new Set([
+            ...patch.disabledBuiltInToolGroups,
+            ...current.disabledBuiltInToolGroups.filter((id) => !isBuiltInToolGroup(id)),
+          ]),
+        ];
   const nextWithReplacementsBase = {
     ...next,
     disabledAgentMcpServers: setAgentMcpServerOff
@@ -577,6 +590,13 @@ export function applyServerSettingsPatch(
           setAgentMcpServerOff.off,
         )
       : next.disabledAgentMcpServers,
+    disabledBuiltInToolGroups: setBuiltInToolGroupOff
+      ? setMembership(
+          disabledBuiltInToolGroups,
+          setBuiltInToolGroupOff.group,
+          setBuiltInToolGroupOff.off,
+        )
+      : disabledBuiltInToolGroups,
     eagerMcpServers: setMcpServerEager
       ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
       : next.eagerMcpServers,

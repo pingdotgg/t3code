@@ -48,6 +48,8 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
@@ -1040,7 +1042,7 @@ const makeLaptop = (
 const parentThreadId = ThreadId.make("thread:laptop-parent");
 const parentRunId = RunId.make("run:laptop-parent");
 const parentRootNode = NodeId.make("node:laptop-parent:root");
-const parentScope: McpInvocationContext.McpInvocationScope = {
+const parentScope: McpInvocationContext.McpThreadInvocationScope = {
   environmentId: laptop.environmentId,
   requestNamespace: "provider-session:laptop-parent",
   thread: {
@@ -2032,7 +2034,7 @@ it.effect("stopping the parent stops its task there", () =>
       });
       expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
         status: "interrupted",
-        result: "Stopped with its parent: User stopped",
+        result: "Stopped here with its parent: User stopped",
       });
       // The follower sees it ended here and stops it there.
       yield* Deferred.await(thread.interruptedOnce);
@@ -2073,6 +2075,177 @@ const steppedRetries = Effect.gen(function* () {
   );
   return { failed, retry, schedule };
 });
+
+// Model the peer's MCP replies without opening a socket.
+const setupToolAvailability = Effect.gen(function* () {
+  const retries = yield* steppedRetries;
+  const disabled = yield* Ref.make<string | undefined>(undefined);
+  const refused = yield* Ref.make<
+    { readonly tool: string; readonly message: string; readonly code?: string } | undefined
+  >(undefined);
+  const allowFollow = yield* Deferred.make<void>();
+  const boxThreadId = ThreadId.make("thread:box");
+  const http = HttpClient.make((request) =>
+    Effect.gen(function* () {
+      if (request.body._tag !== "Uint8Array") return yield* Effect.die("Expected an MCP request");
+      const { method, params } = JSON.parse(new TextDecoder().decode(request.body.body));
+      const reply = (body: object, status = 200) =>
+        HttpClientResponse.fromWeb(request, Response.json(body, { status }));
+      if (method === "initialize") {
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response(null, { headers: { "mcp-session-id": "box" } }),
+        );
+      }
+      if (method === "notifications/initialized") return reply({}, 202);
+      const missing =
+        request.headers[McpInvocationContext.SENDER_THREAD_HEADER] === undefined
+          ? undefined
+          : yield* Ref.get(disabled);
+      if (method !== "tools/call") return yield* Effect.die(`Unexpected MCP method: ${method}`);
+      if (params.name === missing) {
+        return reply({ error: { code: -32602, message: `Tool '${missing}' not found` } });
+      }
+      const refusal = yield* Ref.get(refused);
+      if (refusal !== undefined && params.name === refusal.tool) {
+        return reply({
+          result: {
+            isError: true,
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  code: refusal.code ?? "capability_denied",
+                  message: refusal.message,
+                }),
+              },
+            ],
+          },
+        });
+      }
+      if (params.name === "t3_thread_wait") return reply({}, 503);
+      if (params.name === "t3_thread_launch") {
+        return reply({
+          result: {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  threadId: boxThreadId,
+                  projectId: boxProject,
+                  runId: boxRunId,
+                  status: "running",
+                  modelSelection,
+                }),
+              },
+            ],
+          },
+        });
+      }
+      return yield* Effect.die(`Unexpected MCP request: ${params.name}`);
+    }),
+  );
+  const link = {
+    environmentId: box.environmentId,
+    label: box.label,
+    urls: ["https://box.example"],
+    access: "full-access" as const,
+    linkedAt: DateTime.makeUnsafe(0),
+    expiresAt: DateTime.makeUnsafe(1),
+    lastReachedAt: null,
+    lastError: null,
+  };
+  const kept = yield* Layer.build(layerLinkingEnvironment(laptop));
+  const peers = yield* Layer.build(
+    PeerMcpClient.layer.pipe(
+      Layer.provideMerge(
+        Layer.effect(
+          PeerLinks.PeerLinks,
+          Effect.succeed({
+            ...Context.get(kept, PeerLinks.PeerLinks),
+            get: () => Effect.succeedSome(link),
+            resolve: () =>
+              Effect.succeed({
+                link,
+                url: link.urls[0]!,
+                token: "fixture",
+                capabilities: box.capabilities,
+              }),
+            recordOutcome: () => Effect.void,
+          }),
+        ),
+      ),
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+      Layer.provide(Layer.succeedContext(kept)),
+    ),
+  );
+  const offers = yield* SubscriptionRef.make<
+    ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+  >([]);
+  const database = yield* Layer.build(SqlitePersistence.layerMemory);
+  const a = yield* makeLaptop(
+    database,
+    offers,
+    Context.merge(kept, peers),
+    Deferred.await(allowFollow),
+  ).pipe(Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule));
+  yield* seedParent(a);
+  const delegate = a.remote.delegate(parentScope, {
+    task: "Run the suite.",
+    target: { environmentId: box.environmentId, projectId: boxProject },
+  });
+  return { a, delegate, disabled, refused, allowFollow, retries, boxThreadId };
+});
+
+it.effect("retries a gateway error but fails the task when its wait tool is disabled", () =>
+  Effect.gen(function* () {
+    const { a, delegate, disabled, allowFollow, retries, boxThreadId } =
+      yield* setupToolAvailability;
+    const { taskId } = yield* delegate;
+    yield* Deferred.succeed(allowFollow, undefined);
+    expect(
+      yield* Effect.raceFirst(taskResult(a, taskId), Queue.take(retries.failed)),
+    ).toBeUndefined();
+    yield* Ref.set(disabled, "t3_thread_wait");
+    yield* Queue.offer(retries.retry, undefined);
+    const task = yield* Effect.raceFirst(taskResult(a, taskId), Queue.take(retries.failed));
+    expect(task).toMatchObject({ status: "failed" });
+    expect(task?.result).toContain("Thread messages");
+    expect(task?.result).toContain(boxThreadId);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "current wording",
+    message:
+      "Thread messages is disabled on the destination. The task may still be running. Check the delegated thread there.",
+  },
+  {
+    name: "reworded",
+    message:
+      "Thread messages is off on the destination, so that read was refused. Reopen it there to keep following the task.",
+  },
+] as const)("fails the task when the destination refuses thread messages ($name)", ({ message }) =>
+  Effect.gen(function* () {
+    const { a, delegate, refused, allowFollow, retries, boxThreadId } =
+      yield* setupToolAvailability;
+    const { taskId } = yield* delegate;
+    yield* Ref.set(refused, { tool: "t3_thread_wait", message });
+    yield* Deferred.succeed(allowFollow, undefined);
+    const task = yield* Effect.raceFirst(taskResult(a, taskId), Queue.take(retries.failed));
+    expect(task).toMatchObject({ status: "failed" });
+    expect(task?.remoteChild?.stoppedThere).toBeUndefined();
+    expect(task?.result).toContain("Unable to follow the delegated task.");
+    expect(task?.result).toContain(message);
+    expect(task?.result).not.toContain("stopped");
+    expect(task?.result).toContain("Thread messages");
+    expect(task?.result).toContain(boxThreadId);
+    expect(task?.result?.match(/may still be running/g) ?? []).toHaveLength(
+      message.match(/may still be running/g)?.length ?? 0,
+    );
+  }),
+);
 
 it.effect("a follower that keeps hitting defects fails the task and wakes the parent", () =>
   Effect.scoped(
@@ -2143,6 +2316,116 @@ const stoppedThere = (
           : undefined,
       ),
     );
+
+it.effect.each([
+  { name: "legacy missing tool", message: undefined },
+  {
+    name: "modern structured refusal",
+    message: "Thread management is disabled on the destination.",
+  },
+] as const)(
+  "does not retry a stop when the peer hides the read needed to stop safely ($name)",
+  ({ message }) =>
+    Effect.gen(function* () {
+      const { a, delegate, disabled, refused, allowFollow, retries, boxThreadId } =
+        yield* setupToolAvailability;
+      const { taskId } = yield* delegate;
+      if (message === undefined) yield* Ref.set(disabled, "t3_thread_read");
+      else yield* Ref.set(refused, { tool: "t3_thread_read", message });
+      const {
+        subagents: [open],
+      } = yield* a.threads.getThreadRecords(parentThreadId, ["subagents"]);
+      yield* a.remote.cancel(parentScope, open!, {});
+      yield* Deferred.succeed(allowFollow, undefined);
+
+      const task = yield* Effect.raceFirst(
+        stoppedThere(a, taskId, null),
+        Queue.take(retries.failed),
+      );
+      expect(task).toMatchObject({ status: "cancelled" });
+      expect(task?.result).toContain("could not be stopped");
+      expect(task?.result).toContain("Thread management");
+      if (message !== undefined) expect(task?.result).toContain(message);
+      expect(task?.result).toContain(boxThreadId);
+      expect(yield* a.projections.getOpenRemoteDelegatedTasks).toEqual([]);
+    }),
+);
+
+it.effect(
+  "a parent Stop keeps its result when the peer refuses the read needed to stop safely",
+  () =>
+    Effect.gen(function* () {
+      const { a, delegate, refused, allowFollow, retries } = yield* setupToolAvailability;
+      const { taskId } = yield* delegate;
+      yield* Ref.set(refused, {
+        tool: "t3_thread_read",
+        message: "Thread management is disabled on the destination.",
+      });
+      yield* a.threads.stopDelegatedTasks({
+        threadId: parentThreadId,
+        commandId: CommandId.make("command:stop:laptop-parent-refused-read"),
+        reason: "User stopped",
+      });
+      yield* Deferred.succeed(allowFollow, undefined);
+
+      const task = yield* Effect.raceFirst(
+        stoppedThere(a, taskId, null),
+        Queue.take(retries.failed),
+      );
+      expect(task).toMatchObject({
+        status: "interrupted",
+        result: "Stopped here with its parent: User stopped",
+      });
+      expect(yield* Queue.size(retries.failed)).toBe(0);
+    }),
+);
+
+it.effect.each([
+  {
+    name: "disabled tool",
+    code: "capability_denied",
+    message: "Thread messages is disabled on the destination.",
+  },
+  {
+    name: "mode refusal",
+    code: "runtime_mode_escalation_denied",
+    message: "The thread there needs a higher runtime mode than this caller has.",
+  },
+] as const)(
+  "a repeat cancel fails when the peer refuses to stop a finished task there ($name)",
+  ({ code, message }) =>
+    Effect.gen(function* () {
+      const { a, delegate, refused, allowFollow, retries, boxThreadId } =
+        yield* setupToolAvailability;
+      const { taskId } = yield* delegate;
+      yield* Ref.set(refused, { tool: "t3_thread_wait", message });
+      yield* Deferred.succeed(allowFollow, undefined);
+      const failed = yield* Effect.raceFirst(taskResult(a, taskId), Queue.take(retries.failed));
+      expect(failed).toMatchObject({ status: "failed" });
+      const {
+        subagents: [task],
+      } = yield* a.threads.getThreadRecords(parentThreadId, ["subagents"]);
+      expect(task?.result).not.toBeNull();
+
+      yield* Ref.set(refused, { tool: "t3_thread_interrupt", code, message });
+      const error = yield* a.remote.cancel(parentScope, task!, {}).pipe(Effect.flip);
+      if (code === "capability_denied") {
+        expect(PeerMcpClient.isPeerToolUnavailable(error)).toBe(true);
+        if (!PeerMcpClient.isPeerToolUnavailable(error)) return;
+        expect(error.tool).toBe("t3_thread_interrupt");
+        expect(error.message).toContain(message);
+        expect(error.message).toContain("Thread messages");
+        expect(error.message).toContain(boxThreadId);
+      } else {
+        expect(error.code).toBe(code);
+        expect(error.message).toBe(message);
+      }
+      const {
+        subagents: [kept],
+      } = yield* a.threads.getThreadRecords(parentThreadId, ["subagents"]);
+      expect(kept).toMatchObject({ status: "failed", result: task?.result });
+    }),
+);
 
 it.effect("stopping the parent stops follow-up work on a task there that has its result", () =>
   Effect.scoped(

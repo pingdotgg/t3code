@@ -224,6 +224,19 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
             ...base,
             settings: { "observability.otlpTracesUrl": { value: "", locked: true } },
           }),
+          // Unknown built-in groups must not pass as defaults or locks.
+          JSON.stringify({
+            ...base,
+            settings: {
+              disabledBuiltInToolGroups: { value: ["ci", "futureGroup"], locked: false },
+            },
+          }),
+          JSON.stringify({
+            ...base,
+            settings: {
+              disabledBuiltInToolGroups: { value: ["all", "futureGroup"], locked: true },
+            },
+          }),
         ],
         (contents) =>
           loadFrom(contents).pipe(
@@ -231,7 +244,7 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
             Effect.map((error) => error.reason),
           ),
       );
-      assert.lengthOf(reasons, 14);
+      assert.lengthOf(reasons, 16);
       assert.include(reasons[3], "storageCleanup.logsAfterDayz");
       assert.include(reasons[6], "adds entries users could not remove");
       assert.include(reasons[7], "adds entries users could not remove");
@@ -241,6 +254,23 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
       assert.include(reasons[11], 'lock "providerInstances.codex" as a whole');
       assert.include(reasons[12], "holds a credential");
       assert.include(reasons[13], "a policy cannot override");
+      assert.include(reasons[14], "disabledBuiltInToolGroups");
+      assert.include(reasons[15], "disabledBuiltInToolGroups");
+    }),
+  );
+
+  it.effect("accepts the all built-in tool group in a managed policy", () =>
+    Effect.gen(function* () {
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          settings: {
+            disabledBuiltInToolGroups: { value: ["all", "ci"], locked: true },
+          },
+        }),
+      );
+      assert.deepEqual(policy.summary?.lockedSettings, ["disabledBuiltInToolGroups"]);
     }),
   );
 

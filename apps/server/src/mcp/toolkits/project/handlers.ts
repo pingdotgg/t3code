@@ -351,6 +351,21 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "scratch:true picks its own project and folder; omit projectId and workspaceStrategy.",
         });
+      // A retry of an accepted launch replays it: it keeps the model it started
+      // with and skips the checks only a new launch needs, which the project
+      // may no longer pass, such as a base branch deleted since.
+      const launched =
+        input.clientRequestId === undefined
+          ? null
+          : yield* context.threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+      const launchedModel =
+        launched === null || launched.deletedAt !== null ? undefined : launched.modelSelection;
+      const replaying = launchedModel !== undefined;
+      const linkedDelegationRefusal =
+        !replaying && input.delegatedFrom !== undefined && scope.client?.linked === true
+          ? McpInvocationContext.linkedDelegationGroupRefusal(scope)
+          : undefined;
+      if (linkedDelegationRefusal !== undefined) return yield* linkedDelegationRefusal;
       const projectId =
         input.scratch === true
           ? (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
@@ -364,16 +379,6 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             )).projectId
           : yield* resolveProjectId(context, input.projectId);
-      // A retry of an accepted launch replays it: it keeps the model it started
-      // with and skips the checks only a new launch needs, which the project
-      // may no longer pass, such as a base branch deleted since.
-      const launched =
-        input.clientRequestId === undefined
-          ? null
-          : yield* context.threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
-      const launchedModel =
-        launched === null || launched.deletedAt !== null ? undefined : launched.modelSelection;
-      const replaying = launchedModel !== undefined;
       if (launched !== null && replaying && launched.projectId !== projectId)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",

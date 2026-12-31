@@ -3,6 +3,7 @@ import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySetting } from "@t3tools/contracts/managedPolicy";
 import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
+  BuiltInToolGroup,
   DEFAULT_SERVER_SETTINGS,
   ProjectSettingsOverrides,
   ServerSettings,
@@ -17,6 +18,7 @@ import { mapSettingsSecrets } from "../settingsSecrets.ts";
 const encodeSettings = Schema.encodeSync(ServerSettings);
 const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeSettingsExit = Schema.decodeUnknownExit(ServerSettings);
+const isBuiltInToolGroup = Schema.is(BuiltInToolGroup);
 
 /** Project overrides mirror these top-level keys, so a lock on one applies inside each project. */
 const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
@@ -426,6 +428,12 @@ export function makeManagedSettings(
   if (Exit.isFailure(decoded)) {
     return { _tag: "Invalid", reason: "a managed setting has a value of the wrong type" };
   }
+  if (!decoded.value.disabledBuiltInToolGroups.every(isBuiltInToolGroup)) {
+    return {
+      _tag: "Invalid",
+      reason: "disabledBuiltInToolGroups contains a group this version does not know",
+    };
+  }
   const roundTrip = encodeSettings(decoded.value);
   const lost = all.find(
     (entry) => !survivesRoundTrip(entry.value, getPath(roundTrip, entry.segments)),
@@ -517,24 +525,38 @@ export function makeManagedSettings(
     if (locks.length === 0) return { _tag: "Allowed", settings: next };
     const before = encodeSettings(current);
     const after = encodeSettings(next);
-    const changed = lockEntries.find(
-      (entry) =>
-        // Re-sending a stored value the lock overrides changes nothing on disk, but it is still
-        // an attempt to change what the user sees.
+    const changed = lockEntries.find((entry) => {
+      // Re-sending a stored value the lock overrides changes nothing on disk, but it is still
+      // an attempt to change what the user sees.
+      if (
         lockTargets(patch, entry).some((target) => {
           const value = getPath(patch, target);
           return value !== undefined && !matchesLock(value, entry.decodedValue);
-        }) ||
-        lockTargets(after, entry).some((target) => {
-          const value = getPath(after, target);
-          // Removing a project's override of a locked key is harmless; the lock applies either way.
-          return (
-            value !== undefined &&
-            !jsonEqual(value, getPath(before, target)) &&
-            !matchesLock(value, entry.value)
-          );
-        }),
-    );
+        })
+      ) {
+        return true;
+      }
+      const setBuiltInToolGroupOff = isRecord(patch) ? patch.setBuiltInToolGroupOff : undefined;
+      if (
+        entry.path === "disabledBuiltInToolGroups" &&
+        isRecord(setBuiltInToolGroupOff) &&
+        typeof setBuiltInToolGroupOff.group === "string" &&
+        typeof setBuiltInToolGroupOff.off === "boolean"
+      ) {
+        const { group, off } = setBuiltInToolGroupOff;
+        // Compare the requested membership to the lock, not the user's stored list.
+        return !Array.isArray(entry.value) || entry.value.includes(group) !== off;
+      }
+      return lockTargets(after, entry).some((target) => {
+        const value = getPath(after, target);
+        // Removing a project's override of a locked key is harmless; the lock applies either way.
+        return (
+          value !== undefined &&
+          !jsonEqual(value, getPath(before, target)) &&
+          !matchesLock(value, entry.value)
+        );
+      });
+    });
     if (changed !== undefined) return { _tag: "Locked", path: changed.path };
     const kept = locks.reduce<unknown>(
       (tree, entry) =>

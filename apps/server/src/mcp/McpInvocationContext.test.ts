@@ -63,6 +63,47 @@ it.effect("refuses thread-owned capabilities to a caller signed in from outside 
   });
 });
 
+it("refuses only a linked follow-up on its own delegated thread when delegation groups are off", () => {
+  const sender = {
+    environmentId: EnvironmentId.make("environment:origin"),
+    threadId: ThreadId.make("thread:origin"),
+    title: "Origin",
+  };
+  const scope = (
+    disabled: ReadonlyArray<string>,
+    linked = true,
+    senderThread = sender,
+  ): McpInvocationContext.McpInvocationScope => ({
+    environmentId: EnvironmentId.make("environment:destination"),
+    requestNamespace: "client:origin",
+    thread: undefined,
+    client: { sessionId: "origin", label: "Origin", access: "full-access", linked, senderThread },
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+    disabledBuiltInToolGroups: disabled,
+  });
+  const delegatedFrom = { environmentId: sender.environmentId, threadId: sender.threadId };
+
+  expect(
+    McpInvocationContext.linkedDelegationFollowUpRefusal(scope(["threads"]), delegatedFrom),
+  ).toMatchObject({ code: "capability_denied" });
+  expect(
+    McpInvocationContext.linkedDelegationFollowUpRefusal(scope(["threadMessages"]), delegatedFrom),
+  ).toMatchObject({ code: "capability_denied" });
+  expect(
+    McpInvocationContext.linkedDelegationFollowUpRefusal(scope([]), delegatedFrom),
+  ).toBeUndefined();
+  expect(
+    McpInvocationContext.linkedDelegationFollowUpRefusal(scope(["threads"], false), delegatedFrom),
+  ).toBeUndefined();
+  expect(
+    McpInvocationContext.linkedDelegationFollowUpRefusal(scope(["threads"]), {
+      environmentId: EnvironmentId.make("environment:origin"),
+      threadId: ThreadId.make("thread:other"),
+    }),
+  ).toBeUndefined();
+});
+
 it("acts at an administrator's ceiling for a client approved above it", () => {
   const scope = (
     access: McpInvocationContext.McpClientCaller["access"],

@@ -372,6 +372,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             threadId: input.threadId,
             requestId,
           });
+          const linkedFollowUpRefusal = McpInvocationContext.linkedDelegationFollowUpRefusal(
+            scope,
+            projection.thread.delegatedFrom,
+          );
+          if (linkedFollowUpRefusal !== undefined) return yield* linkedFollowUpRefusal;
           const questionIds = new Set(item.questions.map((question) => question.id));
           const { sequence, storedEvents } = yield* threads
             .dispatch({

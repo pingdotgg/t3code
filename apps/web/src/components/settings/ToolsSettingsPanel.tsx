@@ -22,6 +22,7 @@ import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucid
 import { type ReactNode, useEffect, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { textDirection } from "../../textDirection";
 import { readThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
@@ -49,8 +50,10 @@ import { Button, InlineButton } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
+import { SETTINGS_ROW_DIVIDERS } from "./SettingsGroup";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -77,6 +80,9 @@ import {
   removeMcpServer,
   removeMcpServerCopy,
   saveMcpServerPatch,
+  BUILT_IN_TOOLS_DESCRIPTION,
+  BUILT_IN_TOOLS_TITLE,
+  builtInToolsSettings,
   type McpServerNote,
   type McpServerNoteTone,
   type McpServerSource,
@@ -109,11 +115,21 @@ export function ToolsSettingsPanel() {
     );
   }
   return (
-    <ToolsSections key={environment.environmentId} environmentId={environment.environmentId} />
+    <ToolsSections
+      key={environment.environmentId}
+      environmentId={environment.environmentId}
+      builtInToolGroups={environment.serverConfig?.builtInToolGroups}
+    />
   );
 }
 
-function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function ToolsSections({
+  environmentId,
+  builtInToolGroups,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly builtInToolGroups: boolean | undefined;
+}) {
   const gt = useGT();
   const m = useMessages();
   const { scope, groups } = useSettingsScope();
@@ -179,9 +195,18 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const agentServersLockedReason = isManagedSettingPath(policy, "disabledAgentMcpServers")
     ? managed
     : undefined;
-
   return (
     <SettingsPageContainer>
+      {settings !== null ? (
+        <BuiltInToolGroupsSection
+          environmentId={environmentId}
+          settings={settings}
+          builtInToolGroups={builtInToolGroups}
+          policy={policy}
+          canWriteSettings={canWriteSettings}
+          projectScoped={projectScoped}
+        />
+      ) : null}
       {canManage && settings && failures.length > 0 ? (
         <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
           {failures.map((failure) => {
@@ -384,6 +409,98 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   );
 }
 
+function BuiltInToolGroupsSection({
+  environmentId,
+  settings,
+  builtInToolGroups,
+  policy,
+  canWriteSettings,
+  projectScoped,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly settings: ServerSettings;
+  readonly builtInToolGroups: boolean | undefined;
+  readonly policy: ReturnType<typeof useManagedPolicy>;
+  readonly canWriteSettings: boolean;
+  readonly projectScoped: boolean;
+}) {
+  const m = useMessages();
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const builtInTools = builtInToolsSettings(
+    [{ environmentId, settings, builtInToolGroups, policy, canWriteSettings }],
+    projectScoped,
+  );
+  if (builtInTools === null) return null;
+  const { master, groupsDisabled, groupNote, sections } = builtInTools;
+  const footer = m(BUILT_IN_TOOLS_DESCRIPTION);
+  const renderRow = (row: typeof master, isMaster = false) => {
+    const target = row.targets[0];
+    if (!target) return null;
+    const reason = target.blocked.on === null ? undefined : m(target.blocked.on);
+    const label = m(row.label);
+    const description = row.description === null ? undefined : m(row.description);
+    const status = isMaster && groupNote !== null ? m(groupNote) : undefined;
+    const control = (
+      <Switch
+        checked={target.on}
+        disabled={reason !== undefined}
+        onCheckedChange={(checked) =>
+          void updateSettings({ environmentId, input: { patch: row.patch(checked) } })
+        }
+        aria-label={label}
+      />
+    );
+    return (
+      <SettingsRow
+        key={row.key}
+        title={label}
+        description={
+          description === undefined ? undefined : (
+            <span dir={textDirection(description)}>{description}</span>
+          )
+        }
+        status={
+          status === undefined ? undefined : <span dir={textDirection(status)}>{status}</span>
+        }
+        control={
+          !isMaster && groupsDisabled ? (
+            control
+          ) : (
+            <EditControl
+              lockedReason={target.managed ? reason : undefined}
+              disabledReason={target.managed ? undefined : reason}
+            >
+              {control}
+            </EditControl>
+          )
+        }
+      />
+    );
+  };
+  return (
+    <FoldedSettingsSection id="built-in-tools" title={m(BUILT_IN_TOOLS_TITLE)}>
+      {renderRow(master, true)}
+      {sections.map(({ id, title, rows }) => {
+        const heading = m(title);
+        return (
+          <div key={id}>
+            <h3
+              className="px-3 pt-2.5 pb-1 text-xs font-medium text-muted-foreground sm:px-4"
+              dir={textDirection(heading)}
+            >
+              {heading}
+            </h3>
+            <div className={SETTINGS_ROW_DIVIDERS}>{rows.map((row) => renderRow(row))}</div>
+          </div>
+        );
+      })}
+      <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4" dir={textDirection(footer)}>
+        {footer}
+      </p>
+    </FoldedSettingsSection>
+  );
+}
+
 function McpServerRows({
   environmentId,
   project,
@@ -443,7 +560,10 @@ function McpServerRows({
   );
   const notice =
     editDisabledReason === undefined ? null : (
-      <p className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl">
+      <p
+        className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl"
+        dir={textDirection(editDisabledReason)}
+      >
         {editDisabledReason}
       </p>
     );
@@ -496,15 +616,19 @@ function McpServerRows({
   }
 
   const offImpact = gatewayOffImpact(query.data.enabled, query.data.servers);
+  const offImpactMessage = offImpact === null ? null : m(GATEWAY_OFF_MESSAGES[offImpact]);
   const { groups, showGroupHeaders } = groupMcpServers(query.data.servers);
   const gridCols = canManage ? TOOLS_GRID_ACTIONS : TOOLS_GRID_READONLY;
   const hasTopBanner = offImpact !== null || editDisabledReason !== undefined;
 
   return section(
     <>
-      {offImpact !== null ? (
-        <p className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl">
-          {m(GATEWAY_OFF_MESSAGES[offImpact])}
+      {offImpactMessage !== null ? (
+        <p
+          className="px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl"
+          dir={textDirection(offImpactMessage)}
+        >
+          {offImpactMessage}
         </p>
       ) : null}
       {notice}

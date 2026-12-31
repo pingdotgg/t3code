@@ -6295,3 +6295,102 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   );
 });
+
+it.layer(layerMcpSupportBase)("OrchestratorMcpService linked delegation follow-up", (it) => {
+  it.effect("requires Thread management for a linked follow-up on its own delegated thread", () =>
+    Effect.gen(function* () {
+      const targetThreadId = ThreadId.make("thread:delegated-target");
+      const sender = {
+        environmentId: EnvironmentId.make("environment:origin"),
+        threadId: ThreadId.make("thread:origin"),
+        title: "Origin",
+      };
+      const target = makeThreadProjection(targetThreadId, {
+        thread: { delegatedFrom: sender },
+      });
+      const sent = yield* Ref.make(0);
+      type SendResult = Effect.Success<
+        ReturnType<ThreadManagementService.ThreadManagementService["Service"]["sendToThread"]>
+      >;
+      const scope = (
+        overrides: Partial<McpInvocationScope> = {},
+        senderThread = sender,
+        linked = true,
+      ): McpInvocationScope => ({
+        environmentId: EnvironmentId.make("environment:destination"),
+        requestNamespace: "client:origin",
+        thread: undefined,
+        client: {
+          sessionId: "origin",
+          label: "Origin",
+          access: "full-access",
+          linked,
+          senderThread,
+        },
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+        ...overrides,
+      });
+      const send = (invocation: McpInvocationScope) =>
+        Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service
+            .sendToThread(invocation, {
+              threadId: targetThreadId,
+              message: "follow up",
+              mode: "queue",
+              clientRequestId: "follow-up",
+            })
+            .pipe(Effect.result);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  getThreadShell: () => Effect.succeed(liveThreadShell(targetThreadId)),
+                  getProjectThreadRecords: () => Effect.succeed(target),
+                  sendToThread: () =>
+                    Ref.update(sent, (count) => count + 1).pipe(
+                      Effect.as({
+                        dispatch: { sequence: 1, storedEvents: [] },
+                        run: { id: RunId.make("run:follow-up"), status: "queued" },
+                        delivery: "queued",
+                      } as unknown as SendResult),
+                    ),
+                }),
+            }),
+          ),
+        );
+
+      const denied = yield* send(scope({ disabledBuiltInToolGroups: ["threads"] }));
+      assert.isTrue(Result.isFailure(denied));
+      if (Result.isFailure(denied)) {
+        assert.equal(denied.failure._tag, "OrchestratorMcpFailure");
+        assert.equal((denied.failure as { code?: string }).code, "capability_denied");
+        assert.include((denied.failure as { message?: string }).message ?? "", "Thread management");
+      }
+      assert.equal(yield* Ref.get(sent), 0);
+
+      const enabled = yield* send(scope());
+      assert.isTrue(Result.isSuccess(enabled));
+      assert.equal(yield* Ref.get(sent), 1);
+
+      const ordinary = yield* send(
+        scope({ disabledBuiltInToolGroups: ["threads"] }, sender, false),
+      );
+      assert.isTrue(Result.isSuccess(ordinary));
+      const unrelated = yield* send(
+        scope(
+          { disabledBuiltInToolGroups: ["threads"] },
+          {
+            ...sender,
+            threadId: ThreadId.make("thread:other"),
+          },
+        ),
+      );
+      assert.isTrue(Result.isSuccess(unrelated));
+      assert.equal(yield* Ref.get(sent), 3);
+    }),
+  );
+});

@@ -57,6 +57,8 @@ const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly pullRequests?: boolean;
   readonly linked?: boolean;
+  readonly linkedSender?: McpInvocationContext.McpClientCaller["senderThread"];
+  readonly disabledThreadMessages?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly fallbackModel?: ModelSelection;
@@ -324,11 +326,12 @@ const clientLaunchHarness = (input: {
               sessionId: "session-1",
               label: "Claude Code",
               access: input.runtimeModeCeiling,
-              ...(input.linked ? { linked: true } : {}),
+              ...(input.linked ? { linked: true, senderThread: input.linkedSender } : {}),
               hostedAppUrl: input.hostedAppUrl,
             }
           : undefined,
       issuedAt: 0,
+      ...(input.disabledThreadMessages ? { disabledBuiltInToolGroups: ["threadMessages"] } : {}),
       capabilities: new Set([
         "orchestration" as const,
         ...(input.pullRequests ? ["pull-requests" as const] : []),
@@ -354,6 +357,65 @@ const clientLaunchHarness = (input: {
     return { projectId, modelSelection, built, call };
   });
 };
+
+it.effect(
+  "rejects a linked delegation when Thread messages is off, but allows a manual launch",
+  () =>
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const sender = {
+        environmentId: EnvironmentId.make("environment-source"),
+        threadId: ThreadId.make("thread:source"),
+        title: "Source",
+      };
+      const { call, projectId } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        linked: true,
+        linkedSender: sender,
+        disabledThreadMessages: true,
+        launched,
+      });
+      const params = { projectId, title: "Fix", message: "Fix the test." };
+      const denied = yield* call("t3_thread_launch", { ...params, delegatedFrom: sender });
+      expect(denied.at(-1)?.result).toMatchObject({
+        code: "capability_denied",
+        message: expect.stringContaining("Thread messages"),
+      });
+      expect(launched).toHaveLength(0);
+
+      const manual = yield* call("t3_thread_launch", params);
+      expect(manual.at(-1)?.result).toMatchObject({ projectId, runId: expect.any(String) });
+      expect(launched[0]?.initialMessage?.linkedSender).toEqual(sender);
+    }),
+);
+
+it.effect("rejects a linked delegation without a sender when Thread messages is off", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const sender = {
+      environmentId: EnvironmentId.make("environment-source"),
+      threadId: ThreadId.make("thread:source"),
+      title: "Source",
+    };
+    const { call, projectId } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "auto",
+      linked: true,
+      disabledThreadMessages: true,
+      launched,
+    });
+    const denied = yield* call("t3_thread_launch", {
+      projectId,
+      title: "Fix",
+      message: "Fix the test.",
+      delegatedFrom: sender,
+    });
+    expect(denied.at(-1)?.result).toMatchObject({
+      code: "capability_denied",
+      message: expect.stringContaining("Thread messages"),
+    });
+    expect(launched).toHaveLength(0);
+  }),
+);
 
 it.effect(
   "a client launches with the project's default model and mode, capped at its ceiling",

@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -33,6 +34,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import { builtInToolGroupOf } from "../mcp/builtInToolGroups.ts";
 import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -309,11 +311,45 @@ const layerPeersAndHandoff = Layer.mergeAll(
   ThreadIssueService.layer,
 ).pipe(Layer.provideMerge(layerPeerForwarding));
 
-const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
-  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provide(PullRequestSyncReactor.layer),
-  Layer.provide(layerPeersAndHandoff),
-);
+const layerAdvertisedTools = (homeWidgets = false) =>
+  McpHttpServer.layerTools.pipe(
+    Layer.provide(FeatureFlags.layerTest({ homeWidgets })),
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provide(PullRequestSyncReactor.layer),
+    Layer.provide(layerPeersAndHandoff),
+  );
+
+const agentProfile = {
+  protocolVersion: "2025-06-18",
+  capabilities: {},
+  clientInfo: { name: "agent-context-budget", version: "1.0.0" },
+};
+
+const agentScope: McpInvocationContext.McpInvocationScope = {
+  environmentId: EnvironmentId.make("agent-context-budget"),
+  issuedAt: 0,
+  requestNamespace: "agent-context-budget",
+  thread: {
+    threadId: ThreadId.make("agent-context-budget"),
+    providerSessionId: "agent-context-budget",
+    providerInstanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
+  },
+  client: undefined,
+  capabilities: new Set([
+    "preview",
+    "orchestration",
+    "worktree",
+    "device",
+    "pull-requests",
+    "issues",
+    "background-wait",
+  ]),
+  agentFeedback: "auto",
+  forge: true,
+  linkedEnvironments: true,
+  threadGroups: true,
+  workflows: true,
+};
 
 const utf8Bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
@@ -341,7 +377,7 @@ const codexAdditionalContext = () =>
     .map((entry) => entry.value)
     .join("");
 
-it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
+it.layer(layerAdvertisedTools())("AgentContextBudget", (it) => {
   // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
   it.effect(
     "only t3_background_wait, request_secret, and send_to_user ask Claude Code to load them up front",
@@ -371,14 +407,11 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
         mcpToolListJsonBytes: utf8Bytes(
           JSON.stringify(
             mcp.tools
-              // No agent in a thread is offered these, so they cost no agent any context.
-              .filter(({ annotations }) => {
-                const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
-                return (
-                  enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                  enabledWhen !== McpInvocationContext.linkedCallersOnly
-                );
-              })
+              .filter(
+                ({ annotations }) =>
+                  Context.getOrUndefined(annotations, McpSchema.EnabledWhen)?.(agentProfile) !==
+                  false,
+              )
               .map(({ tool }) => ({
                 name: tool.name,
                 description: tool.description,
@@ -392,6 +425,24 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
         measured,
         "Set agentContextBudget.json to the measured values. Before you cut text to fit, run the evals that cover it (evals/README.md).",
       ).toEqual(budget);
+    }).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, agentScope)),
+  );
+});
+
+it.layer(layerAdvertisedTools(true))("T3 tool groups", (it) => {
+  it.effect("assigns every registered T3 tool in layerTools to a group", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpServer.McpServer;
+      const names = mcp.tools.map(({ tool }) => tool.name);
+      expect(names).toEqual(
+        expect.arrayContaining([
+          "t3_widget_set",
+          "preview_snapshot",
+          "device_screenshot",
+          "html_preview",
+        ]),
+      );
+      expect(names.filter((name) => builtInToolGroupOf(name) === undefined)).toEqual([]);
     }),
   );
 });

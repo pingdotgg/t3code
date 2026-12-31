@@ -525,6 +525,29 @@ describe("serverSettings helpers", () => {
     );
   });
 
+  it("preserves unknown built-in tool groups and deduplicates a full replacement", () => {
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledBuiltInToolGroups: ["futureGroup", "ci", "futureGroup", "all"],
+    };
+    const replaced = applyServerSettingsPatch(current, {
+      disabledBuiltInToolGroups: ["issues", "issues"],
+    });
+    expect(replaced.disabledBuiltInToolGroups).toEqual(["issues", "futureGroup"]);
+  });
+
+  it("applies a built-in tool group toggle after a full replacement", () => {
+    const current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledBuiltInToolGroups: ["futureGroup", "ci"],
+    };
+    const updated = applyServerSettingsPatch(current, {
+      disabledBuiltInToolGroups: ["issues", "themes", "issues"],
+      setBuiltInToolGroupOff: { group: "issues", off: false },
+    });
+    expect(updated.disabledBuiltInToolGroups).toEqual(["themes", "futureGroup"]);
+  });
+
   it("turns legacy interval patches into custom background activity overrides", () => {
     const next = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       automaticGitFetchInterval: Duration.seconds(15),

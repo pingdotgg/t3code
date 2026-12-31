@@ -7,7 +7,13 @@ import {
   toolsLoading,
   type ToolsEnvironment,
 } from "@t3tools/client-runtime/tools-matrix";
+import {
+  BUILT_IN_TOOLS_TITLE,
+  builtInToolsFooter,
+  builtInToolsSettings,
+} from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
@@ -22,10 +28,13 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { McpSignInSheet, type McpSignInTarget } from "../threads/McpSignInSheet";
 import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { ScopedSettingSwitch } from "./components/ScopedSettingSwitch";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { type McpServerForm, McpServerSheet } from "./McpServerSheet";
 import { pushSettingsPage } from "./settings-navigation";
-import { useTools, useToolsEnvironment } from "./tools";
+import { toolCommands, useTools, useToolsEnvironment } from "./tools";
 import { UnreadToolsSection } from "./UnreadToolsSection";
 
 /**
@@ -66,6 +75,7 @@ export function SettingsToolsRouteScreen() {
           </Text>
         ) : (
           <>
+            <BuiltInToolsSection environments={online} projectSelected={projectSelected} />
             <UnreadToolsSection environments={environments} />
             <EnvironmentMatrix
               rows={rows}
@@ -110,6 +120,52 @@ export function SettingsToolsRouteScreen() {
       )}
       {signIn.sheet}
     </SettingsScreen>
+  );
+}
+
+function BuiltInToolsSection(props: {
+  readonly environments: ReadonlyArray<ToolsEnvironment>;
+  readonly projectSelected: boolean;
+}) {
+  const m = useMessages();
+  const builtInTools = builtInToolsSettings(props.environments, props.projectSelected);
+  if (builtInTools === null) return null;
+  const { master, groupsDisabled, groupNote, sections } = builtInTools;
+  const renderSwitch = (row: typeof master) => (
+    <ScopedSettingSwitch
+      key={row.key}
+      label={m(row.label)}
+      {...(row.description === null ? {} : { description: m(row.description) })}
+      targets={row.targets}
+      write={(environment, checked) =>
+        toolCommands(environment.environmentId).save(row.patch(checked))
+      }
+    />
+  );
+  return (
+    <>
+      <SettingsSection title={m(BUILT_IN_TOOLS_TITLE)} footer={builtInToolsFooter(groupNote, m)}>
+        {renderSwitch(master)}
+      </SettingsSection>
+      {sections.map(({ id, title, rows }) => (
+        <SettingsSection key={id} separated title={m(title)}>
+          {rows.map((row) =>
+            groupsDisabled ? (
+              <SettingsSwitchRow
+                key={row.key}
+                label={m(row.label)}
+                {...(row.description === null ? {} : { subtitle: m(row.description) })}
+                value={false}
+                disabled
+                onValueChange={() => {}}
+              />
+            ) : (
+              renderSwitch(row)
+            ),
+          )}
+        </SettingsSection>
+      ))}
+    </>
   );
 }
 
