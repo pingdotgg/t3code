@@ -9,7 +9,11 @@ import { buildRemoteOpenUrl } from "@t3tools/contracts/editor";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import { remoteFallbackEditors, resolveRemoteOpenState } from "./remoteOpen";
+import {
+  filterRemoteCapableEditors,
+  remoteFallbackEditors,
+  resolveRemoteOpenState,
+} from "./remoteOpen";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -142,6 +146,16 @@ describe("remoteFallbackEditors", () => {
         maxTouchPoints: 0,
       }),
     ).toEqual(["vscode"]);
+  });
+});
+
+describe("filterRemoteCapableEditors", () => {
+  it("preserves an empty desktop probe result", () => {
+    expect(filterRemoteCapableEditors([])).toEqual([]);
+  });
+
+  it("removes editors that cannot open remote links", () => {
+    expect(filterRemoteCapableEditors(["file-manager", "vscode"])).toEqual(["vscode"]);
   });
 });
 

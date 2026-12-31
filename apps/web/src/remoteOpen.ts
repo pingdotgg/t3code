@@ -169,13 +169,16 @@ export function remoteFallbackEditors(identity: BrowserIdentity): ReadonlyArray<
   return os === "iOS" || os === "Android" ? [] : REMOTE_FALLBACK_EDITORS;
 }
 
+export function filterRemoteCapableEditors(ids: ReadonlyArray<EditorId>): ReadonlyArray<EditorId> {
+  return ids.filter((id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id));
+}
+
 // Probed once per page: installed editors rarely change, and the probe spawns processes.
 const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
   const probe = window.desktopBridge?.probeRemoteEditors;
   probe?.().then(
     (ids) => {
-      const remoteCapable = ids.filter((id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id));
-      if (remoteCapable.length > 0) get.setSelf(remoteCapable);
+      get.setSelf(filterRemoteCapableEditors(ids));
     },
     () => undefined,
   );

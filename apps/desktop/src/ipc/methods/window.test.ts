@@ -519,3 +519,19 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.include(editors, "webstorm");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("returns no remote editors when none are installed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-no-remote-editors-" });
+    const editors = yield* probeRemoteEditors.handler(undefined).pipe(
+      Effect.provideService(HostProcess.Environment, {
+        HOME: home,
+        PATH: path.join(home, "empty"),
+      }),
+      Effect.provideService(HostProcess.Platform, "linux"),
+    );
+    assert.deepStrictEqual(editors, []);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
