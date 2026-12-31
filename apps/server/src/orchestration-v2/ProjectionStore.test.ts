@@ -12222,6 +12222,22 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
         });
 
+        yield* store.apply({
+          id: EventId.make("event:awareness-catchup:settled"),
+          type: "thread.settled",
+          threadId: blockedId,
+          occurredAt: beforeCutoff,
+          payload: {
+            ...(yield* store.getThread(blockedId)),
+            settledOverride: "settled",
+            settledAt: beforeCutoff,
+          },
+        });
+        assert.isTrue(
+          (yield* store.listActiveShellIndex()).find((entry) => entry.id === blockedId)
+            ?.hasBlockedGoal,
+        );
+
         yield* createThread(exactCutoffId, cutoff, {
           parentThreadId: null,
           relationshipToParent: null,

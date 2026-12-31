@@ -675,6 +675,59 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("rechecks a snooze received during the first blocked publication", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const now = yield* DateTime.now;
+      const goal = shell({
+        status: "completed",
+        goal: { objective: "Ship", status: "blocked" },
+        latestRunCompletedAt: now,
+      });
+      const current = yield* Ref.make(goal);
+      const { relay, publications } = yield* makeTestRelay({
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+        readShell: () =>
+          Effect.gen(function* () {
+            const snapshot = yield* Ref.get(current);
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(release);
+            return snapshot;
+          }),
+      });
+      yield* relay.start();
+      yield* Queue.take(pulls);
+      const first = yield* relay.publishThread(THREAD_ID).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      const payload = {
+        ...goal,
+        lastVisitedAt: null,
+        snoozedAt: now,
+        snoozedUntil: DateTime.add(now, { minutes: 1 }),
+      };
+      yield* Ref.set(current, payload);
+      yield* Queue.offer(events, {
+        id: EventId.make("first-snooze"),
+        type: "thread.snoozed",
+        threadId: THREAD_ID,
+        occurredAt: now,
+        payload,
+      });
+      yield* Queue.take(pulls);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(first);
+      yield* relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.isNull(publications.at(-1)?.state);
+    }),
+  );
+
   it.effect("revisits a blocked goal at wake without another thread event", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -945,7 +998,11 @@ describe("AgentAwarenessRelay", () => {
         yield* TestClock.adjust("5 seconds");
         yield* relay.drain;
       });
-      const completed = sideChat({ status: "completed", latestRunCompletedAt });
+      const completed = sideChat({
+        status: "completed",
+        latestRunCompletedAt,
+        goal: { objective: "Ship", status: "blocked" },
+      });
       const resumed = sideChat({ activeRunId: RunId.make("next-run") });
       const resumeDuringHold = Effect.gen(function* () {
         yield* Ref.set(currentShell, completed);

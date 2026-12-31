@@ -233,9 +233,10 @@ function resolveThreadAwarenessPhaseV2(
     return subagentRequest.waitsForInput === true ? "waiting_for_input" : "waiting_for_approval";
   }
   if (
-    thread.settledOverride === "settled"
+    thread.lineage.sideChat !== true &&
+    (thread.settledOverride === "settled"
       ? blockedGoalReopensSettlement(thread)
-      : blockedGoalNeedsAttention(thread)
+      : blockedGoalNeedsAttention(thread))
   ) {
     return goalSnoozed ? null : "waiting_for_input";
   }

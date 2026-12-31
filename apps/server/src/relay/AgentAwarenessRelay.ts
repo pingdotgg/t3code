@@ -1090,6 +1090,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     return pending;
   });
 
+  // A snooze can arrive after the serial worker reads a shell but before it records the wait.
+  let inFlight: { threadId: ThreadId; snoozeChanged: boolean } | undefined;
   const processThreadPublish = Effect.fnUntraced(function* (threadId: ThreadId) {
     const generation = linkGeneration;
     const retry = publishRetries.get(threadId);
@@ -1102,6 +1104,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       pausedThreads.add(threadId);
       return yield* cancelPublishRetry(threadId);
     }
+    const attempt = { threadId, snoozeChanged: false };
+    inFlight = attempt;
     yield* publishThreadUnsafe(threadId).pipe(
       Effect.tap(() => cancelPublishRetry(threadId)),
       Effect.catchCause((cause) => {
@@ -1129,6 +1133,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       }),
       Effect.withSpan("AgentAwarenessRelay.publishThread"),
     );
+    inFlight = undefined;
+    if (
+      generation === linkGeneration &&
+      attempt.snoozeChanged &&
+      (goalWakes.has(threadId) || publishedWaitsByThread.has(threadId))
+    ) {
+      yield* enqueueTopLevelPublish(threadId);
+    }
     // The link was forgotten while this publish ran, so what it recorded belongs to no link.
     if (generation !== linkGeneration) yield* forgetLink;
   });
@@ -1349,8 +1361,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
             (event.type === "thread.snoozed" || event.type === "thread.unsnoozed") &&
             !goalWakes.has(threadId) &&
             !publishedWaitsByThread.has(threadId)
-          )
+          ) {
+            if (inFlight?.threadId === threadId) inFlight.snoozeChanged = true;
             return Effect.void;
+          }
           if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
             return Effect.void;
           }
