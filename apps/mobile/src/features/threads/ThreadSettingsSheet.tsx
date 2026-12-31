@@ -2,7 +2,6 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
-import { threadSupportsProviderHandoff } from "@t3tools/client-runtime/state/thread-workflows";
 import { Menu } from "../../components/ui/Menu";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -66,7 +65,6 @@ import { useReduceMotionEnabled } from "../../lib/appState";
 import {
   buildModelOptions,
   groupByProvider,
-  resolveDraftModelPick,
   serverConfigForCwd,
   type ModelOption,
   type ProviderGroup,
@@ -97,6 +95,7 @@ import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
+import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -1404,15 +1403,13 @@ export function ExistingThreadSettingsRouteScreen({
     selectedEnvironmentRuntime?.serverConfig ?? null,
     selectedThreadCwd,
   );
-  const ownSelection =
-    (queuedRunEdit?.followsThreadSelection ? undefined : queuedRunEdit?.modelSelection) ??
-    selectedThread.modelSelection;
-  const lockedProviderInstanceId = threadSupportsProviderHandoff(structure?.projection)
+  const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
+  const lockedProviderInstanceId = threadAllowsProviderSwitch({
+    thread: selectedThread,
+    projection: structure?.projection,
+  })
     ? undefined
-    : ownSelection.instanceId;
-  const modelSelection =
-    resolveDraftModelPick(serverConfig, draftSettings.modelSelection, lockedProviderInstanceId) ??
-    ownSelection;
+    : modelSelection.instanceId;
   const modelOptions = buildModelOptions(
     serverConfig,
     modelSelection,

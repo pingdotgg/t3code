@@ -71,7 +71,6 @@ import type {
   RunId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isProviderNativeSubagentThread,
   type OrchestrationV2PromptSuggestion,
@@ -378,7 +377,7 @@ export interface ThreadDetailScreenProps {
   /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
   readonly onSendCommand: (text: string) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
-  readonly lockedProviderInstanceId?: ModelSelection["instanceId"] | undefined;
+  readonly canSwitchThreadProvider: boolean;
   readonly onRespondToApproval: ApprovalResponder;
   readonly onSelectUserInputOption: (
     requestId: RuntimeRequestId,
@@ -2409,7 +2408,7 @@ function ThreadDetailBody(
                         onResumeQueue={props.onResumeQueue}
                         onSendMessage={handleSendMessage}
                         onShowUsageLimits={showUsageLimits}
-                        lockedProviderInstanceId={props.lockedProviderInstanceId}
+                        canSwitchProvider={props.canSwitchThreadProvider}
                         onHeightChange={handleComposerHeightChange}
                         onEditorFocusChange={handleOwnedInputFocusChange}
                       />

@@ -322,33 +322,6 @@ export function resolveThreadModelSelection(
   );
 }
 
-function sharesProviderLock(
-  config: T3ServerConfig | null | undefined,
-  lockedInstanceId: ModelSelection["instanceId"],
-  instanceId: ModelSelection["instanceId"],
-): boolean {
-  if (instanceId === lockedInstanceId) return true;
-  const locked = config?.providers.find((provider) => provider.instanceId === lockedInstanceId);
-  const provider = config?.providers.find((candidate) => candidate.instanceId === instanceId);
-  if (!locked || !provider || provider.driver !== locked.driver) return false;
-  const groupKey = locked.continuation?.groupKey;
-  if (groupKey) return provider.continuation?.groupKey === groupKey;
-  return provider.driver !== "antigravity";
-}
-
-/** A draft pick, unless the thread is locked to a provider that cannot run it. */
-export function resolveDraftModelPick(
-  config: T3ServerConfig | null | undefined,
-  pick: ModelSelection | undefined,
-  lockedInstanceId: ModelSelection["instanceId"] | undefined,
-): ModelSelection | undefined {
-  return pick === undefined ||
-    lockedInstanceId === undefined ||
-    sharesProviderLock(config, lockedInstanceId, pick.instanceId)
-    ? pick
-    : undefined;
-}
-
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
 // settings each rebuild options for every model it offers, hundreds with some providers.
 const modelOptionsCache = new WeakMap<T3ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
@@ -402,12 +375,21 @@ function computeModelOptions(
   includeHidden: boolean,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
+  const lockedProvider = config?.providers.find(
+    (provider) => provider.instanceId === providerInstanceId,
+  );
+  const matchesLockedProvider = (provider: T3ServerConfig["providers"][number]) => {
+    if (providerInstanceId === undefined || provider.instanceId === providerInstanceId) return true;
+    if (!lockedProvider || provider.driver !== lockedProvider.driver) return false;
+    const groupKey = lockedProvider.continuation?.groupKey;
+    if (groupKey) return provider.continuation?.groupKey === groupKey;
+    return provider.driver !== "antigravity";
+  };
   const providerBadgeFor = createProviderInstanceBadgeResolver(config);
 
   for (const provider of config?.providers ?? []) {
     if (
-      (providerInstanceId !== undefined &&
-        !sharesProviderLock(config, providerInstanceId, provider.instanceId)) ||
+      !matchesLockedProvider(provider) ||
       isDriverDisallowed(config, provider.driver) ||
       !isProviderEnabledForProject(config, provider, projectId) ||
       !provider.installed ||
