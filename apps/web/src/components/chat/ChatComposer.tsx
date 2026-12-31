@@ -1696,6 +1696,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       clearComposerHighlight();
     }
+    // An exact number answers late and sorts first, so hold the pull request already highlighted.
+    // `@` shows old results while it searches, so its highlight must still follow the new top row.
+    const firstItem = composerMenuItems[0];
+    if (
+      composerTrigger?.kind === "pull-request" &&
+      firstItem &&
+      composerMenuHighlight.getState().highlightedItemId === null
+    ) {
+      composerMenuHighlight.setState({
+        highlightedItemId: firstItem.id,
+        highlightedSearchKey: composerMenuSearchKey,
+      });
+    }
   });
 
   const isComposerApprovalState = activePendingApproval !== null;
