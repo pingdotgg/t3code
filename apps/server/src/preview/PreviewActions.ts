@@ -129,6 +129,7 @@ export const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   PreviewAutomationError | OrchestratorMcpFailure,
   | McpInvocationContext.McpInvocationContext
   | PreviewAutomationBroker.PreviewAutomationBroker
+  | ServerSettings.ServerSettingsService
   | ThreadManagementService.ThreadManagementService
 > {
   const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
@@ -430,6 +431,7 @@ const finishAct = Effect.fnUntraced(function* (
 const make = Effect.gen(function* () {
   const services = yield* Effect.context<
     | PreviewAutomationBroker.PreviewAutomationBroker
+    | ServerSettings.ServerSettingsService
     | ThreadManagementService.ThreadManagementService
   >();
   const settings = yield* ServerSettings.ServerSettingsService;

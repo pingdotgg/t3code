@@ -153,6 +153,16 @@ export class ExternalBrowserHostNotConnectedError extends Schema.TaggedError<Ext
   }
 }
 
+/** Refuses what needs the user's own browsers while Labs has them off in this environment. */
+export class ExternalBrowsersDisabledError extends Schema.TaggedError<ExternalBrowsersDisabledError>()(
+  "ExternalBrowsersDisabledError",
+  {},
+) {
+  override get message(): string {
+    return "Using your own browsers is turned off in this environment. Turn it on in Settings → Labs.";
+  }
+}
+
 /** The browser families the extension is built for. Brave, Edge and Arc are Chromium; Zen is Firefox. */
 export const ExternalBrowserTarget = Schema.Literals(["chromium", "firefox", "safari"]);
 export type ExternalBrowserTarget = typeof ExternalBrowserTarget.Type;

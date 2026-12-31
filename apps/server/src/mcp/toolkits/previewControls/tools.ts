@@ -8,6 +8,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PreviewManager from "../../../preview/Manager.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -19,6 +20,7 @@ const shared = {
     ThreadManagementService.ThreadManagementService,
     PreviewManager.PreviewManager,
     PreviewAutomationBroker.PreviewAutomationBroker,
+    ServerSettings.ServerSettingsService,
   ],
 };
 const PreviewListTool = Tool.make("t3_preview_list", {

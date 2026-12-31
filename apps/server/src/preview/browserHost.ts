@@ -14,6 +14,8 @@ import * as Effect from "effect/Effect";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import type * as ServerSettings from "../serverSettings.ts";
+import { externalBrowsersEnabled } from "./externalBrowsersLab.ts";
 import { hasPersonBehind } from "../mcp/runOrigin.ts";
 
 type ExternalHost = Effect.Success<
@@ -132,7 +134,7 @@ const useBuiltin = `pass browserHostId="${BUILTIN_BROWSER_HOST_ID}" to preview_o
  */
 export const externalBrowserAccess = Effect.fn("PreviewToolkit.externalBrowserAccess")(
   function* (scope: McpInvocationContext.McpThreadInvocationScope) {
-    if (scope.client !== undefined) return undefined;
+    if (scope.client !== undefined || !(yield* externalBrowsersEnabled)) return undefined;
     const { threadId } = scope.thread;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const shell = yield* threads.getThreadShell(threadId);
@@ -221,8 +223,20 @@ export const resolvePreviewHost = Effect.fn("PreviewToolkit.resolvePreviewHost")
 ): Effect.fn.Return<
   PreviewHost,
   OrchestratorMcpFailure,
-  PreviewAutomationBroker.PreviewAutomationBroker | ThreadManagementService.ThreadManagementService
+  | PreviewAutomationBroker.PreviewAutomationBroker
+  | ServerSettings.ServerSettingsService
+  | ThreadManagementService.ThreadManagementService
 > {
+  // Off in Labs, there are no such browsers. The thread keeps its binding for when they are back.
+  if (!(yield* externalBrowsersEnabled)) {
+    if (input.browserHostId === undefined || input.browserHostId === BUILTIN_BROWSER_HOST_ID) {
+      return BUILTIN;
+    }
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `The user's own browsers are turned off in this environment. The user can turn them on in Settings → Labs. Until then, ${useBuiltin}.`,
+    });
+  }
   const readAccess = input.access ?? externalBrowserAccess(scope);
   // Any turn may use the built-in preview for a call. Only one that could have used the user's
   // browser decides where the thread goes next, so an automatic turn cannot undo their choice.
