@@ -360,6 +360,8 @@ export const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
+  const realPath = (target: string) =>
+    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
   // macOS keeps the typed upper and lower case in a real path, so the inode decides if there is one.
   const folderIdentity = (target: string) =>
     fileSystem.stat(target).pipe(
@@ -381,6 +383,28 @@ export const make = Effect.gen(function* () {
     return undefined;
   });
 
+  // The new root's scan may not reach a repository the old one found, so its mark is settled first.
+  // One left outside the new root is no longer the scan's: it stays only if the caller names it.
+  const foldersBeforeMove = Effect.fnUntraced(function* (
+    current: ProjectStore.ProjectRow,
+    workspaceRoot: string,
+  ) {
+    const found = yield* withDiscovered(current.workspaceRoot, []);
+    const realRoot = yield* realPath(workspaceRoot);
+    const folders = yield* Effect.forEach(
+      current.trackedFolders,
+      Effect.fnUntraced(function* (folder) {
+        if (folder.discovered === false) return [folder];
+        if (isWithinRoot(path, yield* realPath(folder.path), realRoot))
+          return found.some((entry) => path.relative(entry.path, folder.path) === "")
+            ? [{ ...folder, discovered: true }]
+            : [folder];
+        return folder.discovered === true ? [] : [folder];
+      }),
+    );
+    return folders.flat();
+  });
+
   const normalizeTrackedFolders = Effect.fn("ProjectService.normalizeTrackedFolders")(function* (
     projectId: ProjectId,
     workspaceRoot: string,
@@ -388,8 +412,6 @@ export const make = Effect.gen(function* () {
     known: ReadonlyArray<ProjectTrackedFolder> = [],
   ) {
     const invalid = (detail: string) => Effect.fail(new ProjectInvalidError({ projectId, detail }));
-    const realPath = (target: string) =>
-      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
     // Compared by what a symlink points at, so an alias cannot pass for another folder.
     const realRoot = yield* realPath(workspaceRoot);
     const normalized: Array<ProjectTrackedFolder> = [];
@@ -850,26 +872,27 @@ export const make = Effect.gen(function* () {
             root === current.workspaceRoot
           )
             return command;
+          const saved =
+            root === current.workspaceRoot
+              ? current.trackedFolders
+              : yield* foldersBeforeMove(current, root);
           // An agent sends back the whole list it read, maybe spelled differently, so a folder the
           // project already has keeps its path and mark, and a found repository stays the scan's to
-          // list. A moved project may name one that is now outside it.
+          // list.
           const listed =
             input.trackedFolders === undefined
-              ? current.trackedFolders
-              : root !== current.workspaceRoot
-                ? input.trackedFolders
-                : yield* Effect.forEach(
-                    input.trackedFolders,
-                    Effect.fnUntraced(function* (folder) {
-                      const stored =
-                        current.trackedFolders.find((entry) =>
-                          sameFolder(entry.path, folder.path),
-                        ) ?? (yield* findSameFolder(current.trackedFolders, folder.path));
-                      return stored === undefined
-                        ? folder
-                        : { ...folder, path: stored.path, discovered: stored.discovered };
-                    }),
-                  );
+              ? saved
+              : yield* Effect.forEach(
+                  input.trackedFolders,
+                  Effect.fnUntraced(function* (folder) {
+                    const stored =
+                      saved.find((entry) => sameFolder(entry.path, folder.path)) ??
+                      (yield* findSameFolder(saved, folder.path));
+                    return stored === undefined
+                      ? folder
+                      : { ...folder, path: stored.path, discovered: stored.discovered };
+                  }),
+                );
           // Someone picked these, so they stay added when a scan finds them too.
           const chosen = [...current.trackedFolders, ...listed]
             .filter((folder) => folder.discovered === false)
