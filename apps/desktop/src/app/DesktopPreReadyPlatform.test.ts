@@ -68,6 +68,14 @@ vi.mock("node:child_process", () => ({
 import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 
+const layerPrimaryLinuxStartup = (config: Record<string, string>) =>
+  DesktopPreReadyPlatform.layerAfterSingleInstanceLock.pipe(
+    Layer.provide(DesktopPreReadyPlatform.layer),
+    Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+    Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/alice")),
+    Layer.provide(DesktopConfig.layerTest(config)),
+  );
+
 describe("DesktopPreReadyPlatform", () => {
   beforeEach(() => {
     appendSwitchMock.mockReset();
@@ -83,6 +91,42 @@ describe("DesktopPreReadyPlatform", () => {
     symlinkSyncMock.mockReset();
     readlinkSyncMock.mockReset();
   });
+
+  it.effect(
+    "does not write the Linux desktop entry, icon, URL handler, or scale factor before acquiring the single-instance lock",
+    () => {
+      vi.stubEnv("VITE_DEV_SERVER_URL", "");
+      vi.stubEnv("T3CODE_HOME", "/home/alice/.t3-desktop");
+      hasSwitchMock.mockImplementation((name: string) => name === "force-device-scale-factor");
+      getSwitchValueMock.mockImplementation((name: string) =>
+        name === "force-device-scale-factor" ? "2.5" : "",
+      );
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          yield* Layer.build(
+            DesktopPreReadyPlatform.layer.pipe(
+              Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+              Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/alice")),
+              Layer.provide(
+                DesktopConfig.layerTest({
+                  XDG_DATA_HOME: "/xdg",
+                  APPIMAGE: "/Applications/T3-Code-Nightly.AppImage",
+                  APPIMAGE_SILENT_INSTALL: "true",
+                  T3CODE_HOME: "/home/alice/.t3-desktop",
+                }),
+              ),
+            ),
+          );
+          assert.equal(mkdirSyncMock.mock.calls.length, 0);
+          assert.equal(writeFileSyncMock.mock.calls.length, 0);
+          assert.equal(symlinkSyncMock.mock.calls.length, 0);
+          assert.equal(readlinkSyncMock.mock.calls.length, 0);
+          assert.equal(setDesktopNameMock.mock.calls.length, 0);
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+    },
+  );
 
   it.effect.each([
     { previousEntry: undefined, label: "missing" },
@@ -119,17 +163,11 @@ describe("DesktopPreReadyPlatform", () => {
           handler,
         }));
         yield* Layer.build(
-          DesktopPreReadyPlatform.layer.pipe(
-            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
-            Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/alice")),
-            Layer.provide(
-              DesktopConfig.layerTest({
-                XDG_DATA_HOME: "/xdg",
-                APPIMAGE: "/Applications/current.AppImage",
-                T3CODE_HOME: " ~/.t3-desktop ",
-              }),
-            ),
-          ),
+          layerPrimaryLinuxStartup({
+            XDG_DATA_HOME: "/xdg",
+            APPIMAGE: "/Applications/current.AppImage",
+            T3CODE_HOME: " ~/.t3-desktop ",
+          }),
         );
         const identity = yield* Effect.promise(() => portalIdentity);
         assert.equal(identity.desktopName, "com.t3tools.T3Code.desktop");
@@ -153,6 +191,38 @@ describe("DesktopPreReadyPlatform", () => {
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
 
+  it.effect("persists and restores Linux device scale only after the single-instance lock", () => {
+    vi.stubEnv("VITE_DEV_SERVER_URL", "");
+    vi.stubEnv("T3CODE_HOME", "/home/alice/.t3-desktop");
+    const scalePath = "/home/alice/.t3-desktop/userdata/linux-device-scale-factor";
+    const files = new Map<string, string>();
+    hasSwitchMock.mockImplementation((name: string) => name === "force-device-scale-factor");
+    getSwitchValueMock.mockImplementation((name: string) =>
+      name === "force-device-scale-factor" ? "1.5" : "",
+    );
+    readFileSyncMock.mockImplementation((path: string) => files.get(path) ?? "{}");
+    writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
+      files.set(path, String(contents));
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(layerPrimaryLinuxStartup({ XDG_DATA_HOME: "/xdg" }));
+        assert.equal(files.get(scalePath), "1.5");
+
+        hasSwitchMock.mockReturnValue(false);
+        getSwitchValueMock.mockReturnValue("");
+        appendSwitchMock.mockClear();
+        yield* Layer.build(layerPrimaryLinuxStartup({ XDG_DATA_HOME: "/xdg" }));
+        assert.isTrue(
+          appendSwitchMock.mock.calls.some(
+            ([name, value]) => name === "force-device-scale-factor" && value === "1.5",
+          ),
+        );
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+  });
+
   it.effect.each([{ relaunchedByUpdater: "true", restored: true }])(
     "restores the versioned AppImage path an update removed (updater relaunch: $relaunchedByUpdater)",
     ({ relaunchedByUpdater, restored }) => {
@@ -168,16 +238,11 @@ describe("DesktopPreReadyPlatform", () => {
       return Effect.scoped(
         Effect.gen(function* () {
           yield* Layer.build(
-            DesktopPreReadyPlatform.layer.pipe(
-              Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
-              Layer.provide(
-                DesktopConfig.layerTest({
-                  XDG_DATA_HOME: "/xdg",
-                  APPIMAGE: "/Applications/T3-Code-x86_64.AppImage",
-                  APPIMAGE_SILENT_INSTALL: relaunchedByUpdater,
-                }),
-              ),
-            ),
+            layerPrimaryLinuxStartup({
+              XDG_DATA_HOME: "/xdg",
+              APPIMAGE: "/Applications/T3-Code-x86_64.AppImage",
+              APPIMAGE_SILENT_INSTALL: relaunchedByUpdater,
+            }),
           );
           assert.deepEqual(
             symlinkSyncMock.mock.calls,
@@ -203,12 +268,7 @@ describe("DesktopPreReadyPlatform", () => {
 
     return Effect.scoped(
       Effect.gen(function* () {
-        yield* Layer.build(
-          DesktopPreReadyPlatform.layer.pipe(
-            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
-            Layer.provide(DesktopConfig.layerTest({ XDG_DATA_HOME: "/xdg" })),
-          ),
-        );
+        yield* Layer.build(layerPrimaryLinuxStartup({ XDG_DATA_HOME: "/xdg" }));
         const entry = writeFileSyncMock.mock.calls.find(([path]) => path.endsWith(".desktop"))?.[1];
         assert.include(String(entry), "Exec=/xdg/com.t3tools.T3Code/t3code %U");
       }),
@@ -228,13 +288,7 @@ describe("DesktopPreReadyPlatform", () => {
 
     return Effect.scoped(
       Effect.gen(function* () {
-        yield* Layer.build(
-          DesktopPreReadyPlatform.layer.pipe(
-            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
-            Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/alice")),
-            Layer.provide(DesktopConfig.layerTest({ XDG_DATA_HOME: "data" })),
-          ),
-        );
+        yield* Layer.build(layerPrimaryLinuxStartup({ XDG_DATA_HOME: "data" }));
         const entryPath = writeFileSyncMock.mock.calls.find(([path]) =>
           path.endsWith(".desktop"),
         )?.[0];

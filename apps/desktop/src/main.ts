@@ -305,7 +305,7 @@ const layerDesktopRuntime = layerDesktopClerk.pipe(
   Layer.flatMap((clerkContext) =>
     layerDesktopApplicationRuntime.pipe(
       Layer.provideMerge(Layer.succeedContext(clerkContext)),
-      Layer.provide(DesktopPreReadyPlatform.layerWaylandOutputWatch),
+      Layer.provide(DesktopPreReadyPlatform.layerAfterSingleInstanceLock),
     ),
   ),
   Layer.provideMerge(DesktopPreReadyPlatform.layer),
