@@ -2915,6 +2915,7 @@
   "921d084f1108785b": "Maszyna",
   "c3190af064a382a4": "Zatrzymane przez użytkownika",
   "0d152217ba893473": "Zatrzymane przez dostawcę",
+  "8945cfd3440577d8": "Nie udało się zapisać checkpointu. Przywrócenie plików do stanu sprzed tej tury może się nie udać.",
   "85d9772349b69d25": "Łączenie",
   "24356fad345e8d70": "Zliczanie obiektów",
   "e737c118a8c08369": "Odbieranie obiektów",

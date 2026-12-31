@@ -21,6 +21,7 @@ import {
   worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
 } from "@t3tools/contracts/worktreeSetup";
 import type { IdleCompactionMode } from "@t3tools/contracts/settings";
+import { CHECKPOINT_NOT_SAVED_NOTICE } from "@t3tools/shared/orchestrationV2ThreadError";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -53,6 +54,10 @@ export function runStopReasonLabel(reason: string, resolve: M = mSource): string
 
 /** Other notices are the server's or an agent's own words and show as written. */
 export function systemNoticeLabel(message: string, resolve: M = mSource): string {
+  if (message === CHECKPOINT_NOT_SAVED_NOTICE)
+    return resolve(
+      msg("Could not save a checkpoint. Restoring files to before this turn may not work."),
+    );
   return message === CHECKPOINT_TOO_LARGE_NOTICE
     ? resolve(
         msg(

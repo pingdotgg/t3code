@@ -2912,6 +2912,7 @@
   "921d084f1108785b": "Máquina",
   "c3190af064a382a4": "Parado pelo usuário",
   "0d152217ba893473": "Parado pelo provedor",
+  "8945cfd3440577d8": "Não foi possível salvar um checkpoint. Talvez não seja possível restaurar os arquivos para o estado anterior a este turno.",
   "85d9772349b69d25": "Conectando",
   "24356fad345e8d70": "Contando objetos",
   "e737c118a8c08369": "Recebendo objetos",

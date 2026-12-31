@@ -29,6 +29,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { CHECKPOINT_NOT_SAVED_NOTICE } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -868,7 +869,7 @@ export interface RunExecutionServiceV2Shape {
   /**
    * Starts the run's baseline capture on a child fiber so it overlaps provider session startup.
    * Pass the returned effect to `startRootRun`, which awaits it before prompting the provider.
-   * It succeeds with false when the capture failed.
+   * It succeeds with false when the capture failed and the turn needs a notice.
    */
   readonly forkBaseline: (input: RunBaselineInput) => Effect.Effect<Effect.Effect<boolean>>;
 }
@@ -1388,7 +1389,14 @@ export const layer: Layer.Layer<
               : Effect.logWarning(
                   "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
                   { runId: input.run.id, cause },
-                ).pipe(Effect.as(false)),
+                ).pipe(
+                  // CheckpointCaptureService writes its own notice for a start over the size limit.
+                  Effect.as(
+                    Option.exists(Cause.findErrorOption(cause), (error) =>
+                      Predicate.isTagged(error.cause, "VcsCheckpointSizeLimitError"),
+                    ),
+                  ),
+                ),
           ),
         );
     });
@@ -1412,7 +1420,8 @@ export const layer: Layer.Layer<
               providerInstanceId,
               occurredAt: now,
               payload: {
-                id: idAllocator.derive.runSignalTurnItem({ runId, signal: "baseline-failed" }),
+                // Same id as the size notice, which replaces this one if the folder proves too large.
+                id: idAllocator.derive.runSignalTurnItem({ runId, signal: "checkpoint-too-large" }),
                 threadId,
                 runId,
                 nodeId: input.rootNode.id,
@@ -1429,8 +1438,7 @@ export const layer: Layer.Layer<
                 updatedAt: now,
                 type: "system_notice",
                 level: "warning",
-                message:
-                  "Could not save a checkpoint. Restoring files to before this turn may not work.",
+                message: CHECKPOINT_NOT_SAVED_NOTICE,
               },
             },
           ],
