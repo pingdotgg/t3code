@@ -167,7 +167,10 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
         isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
       ),
   );
-  const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
+  const fold = (text: string) =>
+    foldLatinDiacritics(text)
+      .toLowerCase()
+      .replace(/[\u2018\u2019]/g, "'");
   const needle = fold(query.trim());
   const visible =
     needle === ""

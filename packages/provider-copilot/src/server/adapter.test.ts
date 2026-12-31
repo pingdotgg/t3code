@@ -4,6 +4,7 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -93,6 +94,36 @@ const startBackgroundAgent = (session: FakeCopilotSession, message: CopilotMessa
   session.idle();
 };
 
+const startBackgroundShell = (session: FakeCopilotSession, message: CopilotMessageOptions) => {
+  session.readPrompt(message);
+  session.emit("tool.execution_start", {
+    toolCallId: "shell-1",
+    toolName: "bash",
+    arguments: { command: "make test", mode: "async" },
+  });
+  session.tasks = [
+    {
+      id: "tests",
+      type: "shell",
+      status: "running",
+      executionMode: "background",
+      command: "make test",
+      description: "Run tests",
+    } as never,
+  ];
+  session.emit("session.background_tasks_changed");
+  session.emit("tool.execution_complete", {
+    toolCallId: "shell-1",
+    success: true,
+    result: {
+      content: "<command started in background with shellId: tests>",
+      structuredContent: { shellId: "tests" },
+    },
+  });
+  session.say("Started");
+  session.idle();
+};
+
 const finishBackgroundAgent = (session: FakeCopilotSession) => {
   session.emit(
     "subagent.completed",
@@ -147,6 +178,34 @@ describe("CopilotAdapter", () => {
           assert.equal(terminal.status, "completed");
           assert.equal(terminal.providerThreadId, record.id);
           assert.isNotNull(adopted.currentProviderThread().nativeThreadRef);
+        }),
+      ),
+    );
+
+    it.effect("keeps sign-in guidance when a resumed Auto session rejects the model switch", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({});
+          yield* thread.turn("Hello");
+          const resume = copilot.client.resumeSession;
+          vi.spyOn(copilot.client, "resumeSession").mockImplementation(async (id, options) => ({
+            ...(await resume(id, options)),
+            switchModel: async () => {
+              throw new Error(
+                "Session was not created with authentication info or custom provider",
+              );
+            },
+          }));
+          const reopened = yield* AdapterHarness.open(yield* makeFakeCopilotAdapter(copilot), {
+            cwd: CWD,
+            model: "auto",
+          });
+          const resumed = yield* reopened.ensureThread({
+            existingProviderThread: thread.currentProviderThread(),
+          });
+          const cause = yield* Effect.flip(resumed.startTurn("Continue", { runOrdinal: 2 }));
+          assert.include(makeProviderFailure({ cause }).message, "Sign in from Settings");
+          assert.notInclude(copilot.session.calls, "send:immediate");
         }),
       ),
     );
@@ -333,37 +392,7 @@ describe("CopilotAdapter", () => {
     it.effect("shows a background command's output and exit code after the turn has ended", () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { copilot, harness, thread } = yield* open({
-            onSend: (session, message) => {
-              session.readPrompt(message);
-              session.emit("tool.execution_start", {
-                toolCallId: "shell-1",
-                toolName: "bash",
-                arguments: { command: "make test", mode: "async" },
-              });
-              session.tasks = [
-                {
-                  id: "tests",
-                  type: "shell",
-                  status: "running",
-                  executionMode: "background",
-                  command: "make test",
-                  description: "Run tests",
-                } as never,
-              ];
-              session.emit("session.background_tasks_changed");
-              session.emit("tool.execution_complete", {
-                toolCallId: "shell-1",
-                success: true,
-                result: {
-                  content: "<command started in background with shellId: tests>",
-                  structuredContent: { shellId: "tests" },
-                },
-              });
-              session.say("Started");
-              session.idle();
-            },
-          });
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
           yield* thread.turn("Run the tests");
           const command = () =>
             harness
@@ -404,7 +433,7 @@ describe("CopilotAdapter", () => {
       ),
     );
 
-    it.effect("keeps track of a finished agent that is given more work", () =>
+    it.effect("keeps a finished agent's thread when a later turn gives it more work", () =>
       Effect.scoped(
         Effect.gen(function* () {
           const { copilot, harness, thread } = yield* open({ onSend: startBackgroundAgent });
@@ -421,9 +450,40 @@ describe("CopilotAdapter", () => {
           asAgent("subagent.completed");
           yield* awaitAgent(() => harness.subagents().at(-1)?.status === "completed");
 
+          const childThreadId = harness.subagents().at(-1)?.childThreadId;
+          assert.isDefined(childThreadId);
+          copilot.onSend = (active, message) => active.readPrompt(message);
+          const next = yield* thread.startTurn("Ask the same agent to check another file");
           session.tasks = [{ id: "agent-1", type: "agent", status: "running" } as never];
+          const beforeReopen = harness.events().length;
           asAgent("user.message");
           yield* awaitAgent(() => harness.subagents().at(-1)?.status === "running");
+          assert.include(harness.subagents().at(-1), { childThreadId, runId: next.runId });
+          // The new run must adopt the child before it can receive its status or prompt.
+          const isPrompt = ({ message }: { readonly message: { readonly text: string } }) =>
+            message.text === "More";
+          yield* harness.awaitEventOf("message.updated", isPrompt);
+          const events = harness.events().slice(beforeReopen);
+          const adopted = events.findIndex(
+            (event) => event.type === "subagent.updated" && event.subagent.runId === next.runId,
+          );
+          assert.isAtLeast(adopted, 0);
+          assert.isAbove(
+            events.findIndex(
+              (event) =>
+                event.type === "node.updated" &&
+                event.node.threadId === childThreadId &&
+                event.node.kind === "root_turn" &&
+                event.node.status === "running",
+            ),
+            adopted,
+          );
+          assert.isAbove(
+            events.findIndex((event) => event.type === "message.updated" && isPrompt(event)),
+            adopted,
+          );
+          session.idle();
+          yield* next.awaitTerminal();
           assert.isTrue(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(false));
 
           asAgent("assistant.message");
@@ -509,6 +569,30 @@ describe("CopilotAdapter", () => {
           assert.equal(next.terminal.status, "completed");
           assert.include(copilot.session.calls, "cancelTask:agent-1");
           assert.equal(harness.assistantText(next.turn), "Next answer");
+        }),
+      ),
+    );
+
+    it.effect("Stop clears a background command that Copilot ends without reporting it", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
+          const { turn } = yield* thread.turn("Run the tests");
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            ({ providerThread }) => providerThread.pendingBackgroundTasks?.[0]?.taskId === "tests",
+          );
+          const beforeStop = harness.events().length;
+          copilot.session.tasks = [];
+          yield* turn.interrupt({ requestRuntimeRestart: true });
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            (event) =>
+              harness.events().slice(beforeStop).includes(event) &&
+              event.providerThread.pendingBackgroundTasks?.length === 0,
+          );
+          assert.include(copilot.session.calls, "cancelTask:tests");
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
         }),
       ),
     );
@@ -692,6 +776,31 @@ describe("CopilotAdapter", () => {
           session.tasks = [];
           yield* thread.rollback();
           assert.isEmpty(session.history);
+        }),
+      ),
+    );
+
+    it.effect("rewinds only once every background command has ended, then clears them", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
+          yield* thread.turn("Run the tests");
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            ({ providerThread }) => providerThread.pendingBackgroundTasks?.[0]?.taskId === "tests",
+          );
+          const { session } = copilot;
+          session.canCancelTask = false;
+          // Copilot has not announced this one, so the thread does not show it yet.
+          session.tasks = [{ id: "unseen", type: "shell", status: "running" } as never];
+          yield* Effect.flip(thread.rollback());
+          assert.isNotEmpty(session.history);
+
+          session.tasks = [];
+          const { providerThread } = yield* thread.rollback();
+          assert.isEmpty(session.history);
+          assert.deepEqual(providerThread.pendingBackgroundTasks, []);
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
         }),
       ),
     );
@@ -889,6 +998,38 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("keeps the time of a context reading through a /compact that reports none", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { harness, thread } = yield* open({
+            onSend: (session, message) => {
+              session.readPrompt(message);
+              session.emit("session.usage_info", {
+                currentTokens: 195_000,
+                tokenLimit: 200_000,
+                messagesLength: 2,
+              });
+              session.say("Done");
+              session.idle();
+            },
+          });
+          const reading = () =>
+            harness
+              .events()
+              .flatMap((event) =>
+                event.type === "provider_turn.updated" ? [event.providerTurn.tokenUsage] : [],
+              )
+              .at(-1);
+          yield* thread.turn("Fill the context");
+          const measured = reading();
+          assert.equal(measured?.usedTokens, 195_000);
+          yield* TestClock.adjust("1 minute");
+          yield* thread.turn("/compact");
+          assert.deepEqual(reading(), measured);
+        }),
+      ),
+    );
+
     it.effect("reopens a thread after /init suppress without sending a model prompt", () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -990,6 +1131,27 @@ describe("CopilotAdapter", () => {
           assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
           assert.equal(sent[1]?.displayPrompt, "Please $review this");
           assert.equal(sent[2]?.prompt, "Pay $unknown nothing");
+        }),
+      ),
+    );
+
+    it.effect("does not load a skill named only in handed-off history", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const sent: Array<CopilotMessageOptions> = [];
+          const { copilot, thread } = yield* open({
+            onSend: (session, message) => {
+              sent.push(message);
+              session.reply(message, "ok");
+            },
+          });
+          yield* thread.turn("hello");
+          copilot.session.skills = { deploy: "DEPLOY INSTRUCTIONS", review: "REVIEW INSTRUCTIONS" };
+          const userText = "$review this";
+          const text = `Earlier conversation:\nUser: $deploy the release\n\nUser message:\n${userText}`;
+          yield* thread.turn(text, { inlineContextLength: text.length - userText.length });
+          assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
+          assert.notInclude(sent[1]?.prompt, "DEPLOY INSTRUCTIONS");
         }),
       ),
     );
