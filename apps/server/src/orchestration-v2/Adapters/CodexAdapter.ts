@@ -3244,16 +3244,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // thread/name/set waits for every in-flight thread/resume on the app-server, and Codex
         // queues the thread's later requests, like turn/start, behind it. It cannot be cancelled,
         // so a rename waits here until the last resume ends; the latest name per thread wins.
-        // The thread of each resume in flight, by the order they were sent in.
-        const resumesInFlight = new Map<number, string>();
-        // Codex cannot cancel a resume either. Per thread, those past their deadline that neither
-        // their own nor a later answer has settled.
-        const unansweredResumes = new Map<
-          string,
-          ReadonlyArray<{ sent: { order: number }; fiber: Fiber.Fiber<unknown, unknown> }>
-        >();
+        interface NativeResume {
+          readonly threadId: string;
+          order: number;
+          loadId: string;
+          inFlight: boolean;
+          /** Set past its deadline: Codex cannot cancel it, so its own or a later answer settles it. */
+          lost?: Fiber.Fiber<unknown, unknown>;
+        }
+        const nativeResumes = new Set<NativeResume>();
+        const resumeInFlight = () => nativeResumes.values().some(({ inFlight }) => inFlight);
         let resumesSent = 0;
-        const lastAnsweredResume = new Map<string, number>();
         const deferredThreadNames = new Map<string, string>();
         const applyThreadName = Effect.fn("CodexAdapter.applyThreadName")(function* (
           threadId: string,
@@ -3261,7 +3262,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           deferredThreadNames.delete(threadId);
           if (appliedThreadNames.get(threadId) === name) return;
-          if (resumesInFlight.size > 0) {
+          if (resumeInFlight()) {
             appliedThreadNames.delete(threadId);
             deferredThreadNames.set(threadId, name);
             return;
@@ -3273,7 +3274,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           else appliedThreadNames.delete(threadId);
         });
         const applyDeferredThreadNames = Effect.suspend(() => {
-          if (resumesInFlight.size > 0 || deferredThreadNames.size === 0) return Effect.void;
+          if (resumeInFlight() || deferredThreadNames.size === 0) return Effect.void;
           // Read each name when it is sent: a newer rename may have replaced or sent it.
           return Effect.forEach(
             [...deferredThreadNames.keys()],
@@ -9622,7 +9623,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ReturnType<typeof codexThreadRuntimeParams>,
         ) {
           // Set by each send: Codex may unload the thread before a resend.
-          const sent = { order: 0, loadId: "" };
+          const sent: NativeResume = { threadId, order: 0, loadId: "", inFlight: false };
           const record = () =>
             recordLoad(
               threadId,
@@ -9631,27 +9632,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               mcpSession,
               sent.loadId,
             );
-          type Unanswered = NonNullable<ReturnType<typeof unansweredResumes.get>>[number];
-          /** Returns the thread's entries from before. */
-          const keepUnanswered = (keep: (resume: Unanswered) => boolean) => {
-            const before = unansweredResumes.get(threadId) ?? [];
-            const kept = before.filter(keep);
-            if (kept.length > 0) unansweredResumes.set(threadId, kept);
-            else unansweredResumes.delete(threadId);
-            return before;
-          };
+          const others = () =>
+            [...nativeResumes].filter((other) => other !== sent && other.threadId === threadId);
           // Codex runs a thread's resumes in order, so its answer to this one shows that the earlier
           // ones' were lost. The overload error skips that order.
-          const endUnanswered = Effect.suspend(() => {
-            const { order } = sent;
-            lastAnsweredResume.set(threadId, order);
-            const lost = keepUnanswered((resume) => resume.sent.order > order).filter(
-              (resume) => resume.sent.order < order,
-            );
-            for (const [earlier, id] of resumesInFlight) {
-              if (id === threadId && earlier < order) resumesInFlight.delete(earlier);
-            }
-            return Fiber.interruptAll(lost.map(({ fiber }) => fiber)).pipe(
+          const settle = Effect.suspend(() => {
+            nativeResumes.delete(sent);
+            const earlier = others().filter(({ order }) => order < sent.order);
+            for (const resume of earlier) nativeResumes.delete(resume);
+            return Fiber.interruptAll(earlier.flatMap(({ lost }) => lost ?? [])).pipe(
               Effect.andThen(applyDeferredThreadNames),
             );
           });
@@ -9659,33 +9648,38 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const resume = Effect.acquireUseRelease(
             Effect.sync(() => {
               sent.order = ++resumesSent;
-              resumesInFlight.set(sent.order, threadId);
+              sent.inFlight = true;
+              nativeResumes.add(sent);
               const recorded = loadedConfig.get(threadId)?.loadId;
               sent.loadId = recorded ?? unrecordedLoadIds.get(threadId) ?? String(++loadSequence);
-              if (recorded === undefined) unrecordedLoadIds.set(threadId, sent.loadId);
+              unrecordedLoadIds.set(threadId, sent.loadId);
               // MCP startup is reported before the resume is answered.
               startedLoad = beginMcpStartupLoad(threadId) ?? startedLoad;
-              return sent.order;
             }),
             () =>
               client.raw.request("thread/resume", {
                 threadId,
                 ...withListenerOwner(params, sent.loadId),
               }),
-            (order) =>
+            () =>
               Effect.suspend(() => {
-                resumesInFlight.delete(order);
+                sent.inFlight = false;
                 return applyDeferredThreadNames;
               }),
           );
           const loading = resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
+                // Nobody waits for a lost one any more, so it sends nothing further.
+                const resend = Effect.suspend(() =>
+                  sent.lost === undefined ? resume : Effect.fail(cause),
+                );
+                if (sent.lost !== undefined) return resend;
                 if (/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)) {
                   return client.raw.request("thread/unarchive", { threadId }).pipe(
                     // The retried resume can still fail, and the thread is unarchived either way.
                     Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
-                    Effect.andThen(resume),
+                    Effect.andThen(resend),
                   );
                 }
                 if (/\bthread \S+ is closing\b/i.test(cause.errorMessage)) {
@@ -9694,7 +9688,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     closing === undefined
                       ? Effect.void
                       : Deferred.await(closing).pipe(Effect.timeoutOption("10 seconds"))
-                  ).pipe(Effect.andThen(resume));
+                  ).pipe(Effect.andThen(resend));
                 }
                 return Effect.fail(cause);
               },
@@ -9705,17 +9699,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               Effect.suspend(() => {
                 if (cause._tag !== "CodexAppServerRequestError") return Effect.void;
                 const overloaded = isCodexOverloadedError(cause);
-                const lost = unansweredResumes.has(threadId);
-                // This refusal also ends the lost resume's load, which this one shares.
+                // Codex's own refusal also ends an earlier resume's load, which this one shares.
                 const load =
-                  startedLoad ?? (overloaded || !lost ? undefined : mcpStartupLoads.get(threadId));
+                  startedLoad ??
+                  (overloaded || others().length === 0 ? undefined : mcpStartupLoads.get(threadId));
                 if (load !== undefined) load.ended = true;
-                if (!overloaded) return endUnanswered;
-                keepUnanswered((resume) => resume.sent !== sent);
-                // Another lost resume may still load the thread, so the outcome stays unknown.
-                return unansweredResumes.has(threadId)
-                  ? Effect.fail(new CodexAppServerUnresponsiveError({ method: "thread/resume" }))
-                  : Effect.void;
+                return overloaded ? Effect.void : settle;
               }),
             ),
             Effect.tap(() =>
@@ -9724,7 +9713,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 record();
               }),
             ),
-            Effect.tap(() => endUnanswered),
+            Effect.tap(() => settle),
             // A resume applies new settings without sending thread/settings/updated.
             Effect.tap((response) =>
               decodeCodexChildModel(response).pipe(
@@ -9745,19 +9734,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 Effect.ignore,
               ),
             ),
+            Effect.ensuring(Effect.sync(() => nativeResumes.delete(sent))),
           );
           if (!deadline) return yield* loading;
           return yield* loading.pipe(
             withLoadDeadline("thread/resume", threadId, (fiber) => {
-              if ((lastAnsweredResume.get(threadId) ?? 0) >= sent.order) {
-                return Fiber.interrupt(fiber);
-              }
+              if (!nativeResumes.has(sent)) return Fiber.interrupt(fiber);
               // It may have loaded the thread. A later resume keeps the settings recorded here.
               record();
-              unansweredResumes.set(threadId, [
-                ...(unansweredResumes.get(threadId) ?? []),
-                { sent, fiber },
-              ]);
+              sent.lost = fiber;
               return Effect.void;
             }),
           );

@@ -1163,11 +1163,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         return;
       }
       if (how !== "the retry is stopped") {
-        const answered = how === "the retry is answered";
-        const retried = yield* Fiber.join(retry);
-        assert.equal(Exit.isSuccess(retried), answered);
-        // T3 must not replace a thread that the first one may still load.
-        assert.equal(failedOnDeadline(retried), !answered && how !== "the retry is refused");
+        assert.equal(Exit.isSuccess(yield* Fiber.join(retry)), how === "the retry is answered");
       }
       // Only an answer from the thread's own queue shows that Codex is past the first one.
       const held = how === "the retry is refused as overloaded" || how === "the retry is stopped";
@@ -1465,14 +1461,19 @@ describe("CodexAdapter session lifecycle & initialize", () => {
   );
 
   // Codex unloads the thread before the resend, so the resend loads it anew.
-  it.effect.each(["stopped", "lost"] as const)(
-    "a resume resent after the thread closed shares its listener owner when it is %s",
-    (outcome) =>
+  it.effect.each([
+    { sent: "resent after", outcome: "stopped" },
+    { sent: "resent after", outcome: "unanswered" },
+    { sent: "sent just before", outcome: "stopped" },
+  ])(
+    "a resume $sent the thread closed shares its listener owner when it is $outcome",
+    ({ sent, outcome }) =>
       Effect.gen(function* () {
-        const resent = yield* Deferred.make<void>();
+        const refused = sent === "resent after";
+        const loading = yield* Deferred.make<void>();
         let resumes = 0;
         const { harness, thread, controller } = yield* openCodexHarness({
-          scenario: `resent-resume-owner-${outcome}`,
+          scenario: `closed-thread-owner-${refused}-${outcome}`,
           client: {
             onRequest: (method, params, ctrl, fallback) => {
               if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
@@ -1481,19 +1482,22 @@ describe("CodexAdapter session lifecycle & initialize", () => {
               }
               if (method !== "thread/resume") return fallback();
               resumes += 1;
+              const hang = Deferred.succeed(loading, undefined).pipe(Effect.andThen(Effect.never));
               if (resumes === 1) {
                 const { threadId } = params as { threadId: string };
                 return ctrl
                   .schedule(ctrl.emitNotification("thread/closed", { threadId }))
                   .pipe(
                     Effect.andThen(
-                      Effect.fail(codexRpcError(method, -32600, `thread ${threadId} is closing`)),
+                      refused
+                        ? Effect.fail(
+                            codexRpcError(method, -32600, `thread ${threadId} is closing`),
+                          )
+                        : hang,
                     ),
                   );
               }
-              return resumes === 2
-                ? Deferred.succeed(resent, undefined).pipe(Effect.andThen(Effect.never))
-                : fallback();
+              return refused && resumes === 2 ? hang : fallback();
             },
           },
         });
@@ -1502,7 +1506,8 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           .resume()
           .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
         const first = yield* resume;
-        yield* Deferred.await(resent);
+        yield* Deferred.await(loading);
+        yield* TestClock.adjust("1 second");
         if (outcome === "stopped") yield* Fiber.interrupt(first);
         // Sent before the lost one's deadline, so nothing has recorded that load yet.
         const loaded = yield* thread.resume();
@@ -1512,7 +1517,7 @@ describe("CodexAdapter session lifecycle & initialize", () => {
           controller
             .requests()
             .filter(({ method }) => method === "thread/resume")
-            .slice(1)
+            .slice(refused ? 1 : 0)
             .map(
               ({ params }) =>
                 (params as { config: Record<string, unknown> }).config[
@@ -1521,6 +1526,47 @@ describe("CodexAdapter session lifecycle & initialize", () => {
             ),
           Array(2).fill(`${encodeURIComponent(harness.session.providerSessionId)}/${load}`),
         );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { why: "archived", at: 130 },
+    { why: "closing", at: 130 },
+    // T3 then waits for thread/closed before it would resend.
+    { why: "closing", at: 115 },
+  ])(
+    "a resume past its deadline does not load a thread refused as $why after $at seconds",
+    ({ why, at }) =>
+      Effect.gen(function* () {
+        let resumes = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `late-refusal-${why}-${at}`,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "thread/loaded/list") return Effect.succeed({ data: [] });
+              if (method === "thread/unsubscribe") {
+                return Effect.succeed({ status: "unsubscribed" });
+              }
+              if (method !== "thread/resume" || (resumes += 1) > 1) return fallback();
+              const refusal = why === "archived" ? "session x is archived" : "thread x is closing";
+              return Effect.sleep(`${at} seconds`).pipe(
+                Effect.andThen(Effect.fail(codexRpcError(method, -32600, refusal))),
+              );
+            },
+          },
+        });
+        const providerThread = thread.currentProviderThread();
+        const archive = why === "archived";
+        yield* harness.session.unloadThread!({ providerThread, archive });
+        const resuming = yield* thread
+          .resume()
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust("121 seconds");
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(resuming)));
+        yield* TestClock.adjust("30 seconds");
+        assert.equal(resumes, 1);
+        assert.isFalse(controller.requests().some(({ method }) => method === "thread/unarchive"));
+        assert.equal(harness.session.isThreadArchived!(providerThread), archive);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

@@ -556,6 +556,48 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
+  it.effect("resumes the native conversation again when Codex was too overloaded to see it", () => {
+    const thread = Thread.ref("native-overloaded");
+    const open = [
+      Story.call(Provider.openSession, { threadId: thread }),
+      Story.succeed(Provider.openSession),
+    ];
+    return scripted(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Establish conversation")),
+      open,
+      Story.turnStarts(thread, "Establish conversation"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.emit(Provider.streamEnded(thread)),
+
+      Story.when(Thread.send(thread, "Continue here")),
+      open,
+      Story.call(Provider.resumeThread, { threadId: thread }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerThreadId,
+            providerSessionId: ProviderSessionId.make("overloaded"),
+            cause: {
+              _tag: "CodexAppServerRequestError",
+              code: -32001,
+              message: "Server overloaded.",
+            },
+          }),
+      ),
+      Story.advance(retryDelays[0]!),
+      Story.call(Provider.resumeThread, {
+        threadId: thread,
+        nativeThreadId: `native:codex:${thread}`,
+      }),
+      Story.succeed(Provider.resumeThread),
+      Story.turnStarts(thread, "Continue here"),
+      Story.projection(thread, ({ contextHandoffs }) => assert.isEmpty(contextHandoffs)),
+    );
+  });
+
   it.effect("[PR #15784] drops stale startup work after stop", () => {
     const thread = Thread.ref("stale-start-stop");
     return scripted(

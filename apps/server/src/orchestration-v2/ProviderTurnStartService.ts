@@ -404,6 +404,13 @@ const outcomeUnknown = (error: unknown): boolean =>
   OUTCOME_UNKNOWN_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (Predicate.hasProperty(error, "cause") && outcomeUnknown(error.cause));
 
+// Codex's transport refused the request before Codex saw it, so the native thread is fine.
+const codexOverloaded = (error: unknown): boolean =>
+  (Predicate.isTagged(error, "CodexAppServerRequestError") &&
+    Predicate.hasProperty(error, "code") &&
+    error.code === -32001) ||
+  (Predicate.hasProperty(error, "cause") && codexOverloaded(error.cause));
+
 // An ACP agent that restarted under a loaded thread reloads its session when the turn starts, before
 // any prompt. A failed reload is a failed resume that surfaced after the run began.
 const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
@@ -3467,12 +3474,13 @@ export const layer: Layer.Layer<
         resumedRetryHandoff = undefined;
         if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
         // Another client is still writing to the native thread, the provider may have resumed it
-        // without answering, or it is an import with nothing to carry over. A fresh session would
-        // split the conversation.
+        // without answering, or never saw the request, or it is an import with nothing to carry
+        // over. A fresh session would split the conversation.
         if (
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
             requireExistingSession ||
+            codexOverloaded(resumed.failure) ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
