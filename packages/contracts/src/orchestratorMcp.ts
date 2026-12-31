@@ -839,6 +839,12 @@ export const OrchestratorMcpThreadInterruptInput = Schema.Struct({
    * watches and stop every task it delegated. `runId` is then not used.
    */
   stop: Schema.optional(Schema.Boolean),
+  /**
+   * With `runId`, also stop the tasks that run delegated and the turns their
+   * results started. A linked environment's workflow sends it; agents are not
+   * offered it. A peer from before this field drops it when decoding.
+   */
+  delegatedTasks: Schema.optional(Schema.Boolean).annotateKey({ advertise: false }),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpThreadInterruptInput = typeof OrchestratorMcpThreadInterruptInput.Type;

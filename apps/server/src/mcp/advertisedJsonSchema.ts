@@ -7,6 +7,8 @@ declare module "effect/Schema" {
     interface Annotations {
       /** On an optional tool parameter: `null` means something other than omitting it, so advertise it. */
       readonly advertiseNull?: boolean | undefined;
+      /** `false` on an optional tool parameter only T3 Code itself sends: accepted, but not advertised. */
+      readonly advertise?: boolean | undefined;
     }
   }
 }
@@ -161,14 +163,35 @@ const advertiseNullPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string
   });
 };
 
+/** Top-level parameters annotated `advertise: false`: a call may carry them, though no list shows them. */
+export const unadvertisedParameters = (tool: Tool.Any): ReadonlySet<string> => {
+  const encoded = SchemaAST.toEncoded(tool.parametersSchema.ast);
+  return new Set(
+    SchemaAST.isObjects(encoded)
+      ? encoded.propertySignatures.flatMap(({ name, type }) =>
+          type.context?.annotations?.advertise === false ? [String(name)] : [],
+        )
+      : [],
+  );
+};
+
 /**
  * The input schema T3 advertises for a tool, without JSON noise every thread pays for. Optional
  * properties lose their `null` branch unless annotated `advertiseNull`. Tagged unions become one
- * object, array-or-object maps the object map. Decoding still uses the full schema.
+ * object, array-or-object maps the object map. Top-level properties annotated `advertise: false`
+ * are left out. Decoding still uses the full schema.
  */
 export const advertisedJsonSchema = (tool: Tool.Any) => {
   const keepsNull = new Set(advertiseNullPaths(tool.parametersSchema.ast));
-  return compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
+  const schema = compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
     typeof Tool.getJsonSchema
   >;
+  const unadvertised = unadvertisedParameters(tool);
+  if (unadvertised.size === 0 || !Predicate.isObject(schema.properties)) return schema;
+  return {
+    ...schema,
+    properties: Object.fromEntries(
+      Object.entries(schema.properties).filter(([name]) => !unadvertised.has(name)),
+    ),
+  };
 };

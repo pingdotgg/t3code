@@ -5914,6 +5914,89 @@ describe("OrchestratorMcpService thread stop", () => {
     }),
   );
 
+  // A linked workflow's step can end its turn to wait for a task it delegated here.
+  it.effect("t3_thread_interrupt of an ended run stops the tasks it delegated when asked to", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("mcp-thread-interrupt-delegated");
+      const layerTest = layerIsolatedMcpEnvironment({
+        name: "mcp-thread-interrupt-delegated",
+        adapters: [liveAdapter(cwd)],
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId: ProjectId.make("project:mcp-interrupt-delegated"),
+          title: "Delegated",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:work"),
+          threadId,
+          messageId: MessageId.make("message:work"),
+          text: "work",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make("delegate"),
+          parentThreadId: threadId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "child work",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:ended"),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        const task = orchestrator
+          .getThreadProjection(threadId)
+          .pipe(Effect.map(({ subagents }) => subagents[0]!));
+        const target = { threadId, runId: run.id };
+
+        const ended = { ...target, status: "completed" } as const;
+        assert.deepEqual(yield* service.interruptThread(client, target), ended);
+        assert.notEqual((yield* task).completionDelivery?.state, "disposed");
+        assert.deepEqual(
+          yield* service.interruptThread(client, { ...target, delegatedTasks: true }),
+          ended,
+        );
+        assert.include(["interrupted", "cancelled"], (yield* task).status);
+        assert.equal((yield* task).completionDelivery?.state, "disposed");
+      }).pipe(Effect.provide(layerTest));
+    }),
+  );
+
   it.effect("t3_thread_send refuses a different message under a clientRequestId already used", () =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-thread-send-reused-key");

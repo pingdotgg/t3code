@@ -404,13 +404,14 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     // Stopping names the step's turn, so a person's turn on that thread keeps going.
     yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.interrupt("thread-1", "env-b", "turn-1"),
+        links.interrupt("thread-1", "env-b", "turn-1", { delegatedTasks: true }),
       ),
       stopped.layer,
     );
     assert.deepInclude(stopped.calls.at(-1)?.arguments, {
       threadId: "thread-1",
       runId: "turn-1",
+      delegatedTasks: true,
       reason: "Its workflow run was cancelled",
     });
 
@@ -559,6 +560,31 @@ it.effect("a thread that stays quiet gives the turn back without a result", () =
     ).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     assert.deepStrictEqual(result, { ending: "completed", detail: "", reply: "" });
   }),
+);
+
+it.effect(
+  "a cancellation still stops the turn on a peer that cannot stop its delegated tasks",
+  () =>
+    Effect.gen(function* () {
+      const older = peer({
+        t3_thread_interrupt: [
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Invalid parameters for tool 't3_thread_interrupt': Unknown argument \"delegatedTasks\". Accepted arguments: environmentId, threadId, runId, reason, stop, clientRequestId.",
+          }),
+          { threadId: "thread-1", runId: "turn-1", status: "interrupt_requested" },
+        ],
+      });
+      const stopped = yield* Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.interrupt("thread-1", "env-b", "turn-1", { once: true, delegatedTasks: true }),
+      ).pipe(Effect.provide(older.layer));
+      assert.strictEqual(stopped, "stopped");
+      assert.deepStrictEqual(
+        older.calls.map((call) => "delegatedTasks" in call.arguments),
+        [true, false],
+      );
+    }),
 );
 
 it.effect("a cancellation stop asks once and distinguishes missing turns from link failures", () =>

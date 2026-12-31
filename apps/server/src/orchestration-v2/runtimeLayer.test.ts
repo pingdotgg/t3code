@@ -51,11 +51,12 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2RuntimeRequest,
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -5513,6 +5514,184 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       const { thread } = yield* orchestrator.getThreadProjection(ThreadId.make(turn.threadId));
       assert.deepEqual(thread.modelSelection, { instanceId, model: "shown" });
     }),
+  );
+
+  it.effect(
+    "a cancelled step stops the tasks its turns delegated after they ended, and no one else's",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const agents = yield* WorkflowAgents;
+        const threadId = ThreadId.make("workflow-cancel-tasks");
+        const projectId = ProjectId.make(threadId);
+        yield* projects.create({
+          commandId: CommandId.make(`${threadId}:project`),
+          projectId,
+          title: "Workflow cancel",
+          workspaceRoot: `/tmp/${threadId}`,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:thread`),
+          threadId,
+          projectId,
+          title: "Workflow cancel",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const delegateAndEndTurn = Effect.fn(function* (key: string) {
+          const messageId = MessageId.make(`${threadId}:${key}`);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:${key}`),
+            threadId,
+            messageId,
+            text: key,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+          });
+          const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (candidate) => candidate.userMessageId === messageId,
+          )!;
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make(`${threadId}:${key}:delegate`),
+            parentThreadId: threadId,
+            parentRunId: run.id,
+            parentNodeId: run.rootNodeId!,
+            task: `Work for ${key}`,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:${key}:completed`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: run.requestedAt,
+                payload: {
+                  ...run,
+                  status: "completed",
+                  startedAt: run.requestedAt,
+                  completedAt: run.requestedAt,
+                },
+              },
+            ],
+          });
+          return run.id;
+        });
+        const step = yield* delegateAndEndTurn("step");
+        const person = yield* delegateAndEndTurn("person");
+        const woken = yield* delegateAndEndTurn("woken");
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const wake = before.messages.find((message) => message.runId === woken)!;
+        const stepTask = before.subagents.find((task) => task.runId === step)!;
+        yield* eventSink.writeWithEffects({
+          // The woken turn is owed a restart that has not started yet.
+          effects: [
+            {
+              id: `effect:restart-continuation:${woken}`,
+              commandId: CommandId.make(`${threadId}:continue`),
+              threadId,
+              request: { type: "provider-runtime.continue", sourceRunId: woken },
+            },
+          ],
+          events: [
+            // A second task of the step is done, but its result has not woken the thread yet.
+            {
+              id: EventId.make(`${threadId}:finished`),
+              type: "subagent.updated",
+              threadId,
+              runId: step,
+              nodeId: NodeId.make(`${threadId}:finished`),
+              occurredAt: stepTask.updatedAt,
+              payload: {
+                ...stepTask,
+                id: NodeId.make(`${threadId}:finished`),
+                childThreadId: null,
+                status: "completed",
+                result: "Done",
+                completedAt: stepTask.updatedAt,
+                completionDelivery: { state: "pending", observedByRunId: null },
+              },
+            },
+            {
+              id: EventId.make(`${threadId}:wake`),
+              type: "message.updated",
+              threadId,
+              runId: woken,
+              occurredAt: wake.createdAt,
+              payload: {
+                ...wake,
+                delegatedCompletion: {
+                  parentRunId: step,
+                  generation: 1,
+                  taskIds: [stepTask.id],
+                },
+              },
+            },
+            // Another result of the step was steered into the turn the person started.
+            {
+              id: EventId.make(`${threadId}:steered`),
+              type: "message.updated",
+              threadId,
+              runId: person,
+              occurredAt: wake.createdAt,
+              payload: {
+                ...wake,
+                id: MessageId.make(`${threadId}:steered`),
+                runId: person,
+                delegatedCompletion: {
+                  parentRunId: step,
+                  generation: 2,
+                  taskIds: [stepTask.id],
+                },
+              },
+            },
+          ],
+        });
+
+        yield* agents.interrupt({ threadId, turnId: step }, { once: true, delegatedTasks: true });
+
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          after.subagents.find((task) => task.id === `${threadId}:finished`)?.completionDelivery
+            ?.state,
+          "disposed",
+        );
+        const statusOf = (runId: RunId) =>
+          after.subagents.find((task) => task.runId === runId)?.status;
+        assert.include(["interrupted", "cancelled"], statusOf(step));
+        assert.include(["interrupted", "cancelled"], statusOf(woken));
+        assert.isTrue(isOrchestrationV2WorkActive(statusOf(person)!));
+        // A recorded stop is what refuses the restart once it is due.
+        assert.deepEqual(
+          after.turnItems.flatMap((item) =>
+            item.type === "run_interrupt_request" ? [item.runId] : [],
+          ),
+          [woken],
+        );
+        assert.deepEqual(
+          after.runs.map((run) => run.id),
+          [step, person, woken],
+        );
+      }).pipe(Effect.provide(layerWorkflowAgentThreads)),
   );
 
   it.effect("starts a step that names the default model with the options saved for it", () =>

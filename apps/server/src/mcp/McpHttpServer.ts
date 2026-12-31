@@ -74,7 +74,7 @@ import {
   MAX_REPORTED_DEPTH,
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
-import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { advertisedJsonSchema, unadvertisedParameters } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -850,13 +850,14 @@ const unknownArgumentsMessage = (unknown: ReadonlyArray<string>, acceptedText: s
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 /**
- * Rejects top-level arguments the advertised schema does not list, naming them, and the same inside
+ * Rejects top-level arguments the tool does not take, naming them, and the same inside
  * `delegate_task`'s `target`, where a dropped key runs the task on another model. Other nested objects stay
  * lenient: the advertised schema merges tagged unions, so strict decoding would reject keys agents were shown.
  */
 const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
   const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
+  const unadvertised = unadvertisedParameters(tool);
   const acceptedText = [...accepted].join(", ") || "none";
   const targetSchema =
     tool.name === "delegate_task" && Predicate.isObject(properties) ? properties.target : undefined;
@@ -866,7 +867,9 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
       : undefined;
   return Schema.Record(Schema.String, Schema.Unknown).check(
     Schema.makeFilter((input) => {
-      const unknown = Object.keys(input).filter((key) => !accepted.has(key));
+      const unknown = Object.keys(input).filter(
+        (key) => !accepted.has(key) && !unadvertised.has(key),
+      );
       if (unknown.length > 0) return unknownArgumentsMessage(unknown, acceptedText);
       if (acceptedTarget === undefined) return undefined;
       const target =

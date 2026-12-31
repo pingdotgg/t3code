@@ -412,19 +412,32 @@ const make = Effect.gen(function* () {
         .getThreadShell(threadId)
         .pipe(Effect.mapError(failed("Could not read the thread")));
       if (shell === null) return "ended" as const;
+      const commandId = CommandId.make(
+        `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
+      );
+      const reason = options?.reason ?? "Its workflow run was cancelled";
       const stopped = yield* threads
         .interruptThread({
           projectId: shell.projectId,
           threadId,
-          commandId: CommandId.make(
-            `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
-          ),
-          reason: options?.reason ?? "Its workflow run was cancelled",
+          commandId,
+          reason,
           ...(target.turnId === undefined
             ? {}
             : { runId: target.turnId as RunId, followRestart: true }),
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));
+      if (options?.delegatedTasks === true && target.turnId !== undefined) {
+        yield* threads
+          .stopRunDelegatedWork({
+            projectId: shell.projectId,
+            threadId,
+            runId: target.turnId as RunId,
+            commandId,
+            reason,
+          })
+          .pipe(Effect.mapError(failed("Could not stop the turn's delegated tasks")));
+      }
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
     }),
   });

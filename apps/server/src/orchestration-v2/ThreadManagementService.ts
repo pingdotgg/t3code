@@ -692,6 +692,18 @@ export interface ThreadManagementServiceShape {
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
+  /**
+   * Stops what followed from one run: the turns its delegated tasks woke, and the tasks any of
+   * these started. Someone else can work in the same thread, so everything else keeps going.
+   */
+  readonly stopRunDelegatedWork: (input: {
+    readonly projectId: ProjectId;
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly commandId: CommandId;
+    readonly reason: string;
+    readonly stoppedBy?: OrchestrationV2ThreadReference | undefined;
+  }) => Effect.Effect<void, ThreadManagementFailure>;
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
@@ -1424,6 +1436,21 @@ const make = Effect.gen(function* () {
     );
   }, Effect.scoped);
 
+  // The run whose result a rerun of `source` inherits, as the orchestrator picks it.
+  const lostWorkOwner = Effect.fnUntraced(function* (
+    thread: { readonly projectId: ProjectId; readonly threadId: ThreadId },
+    source: OrchestrationV2Run,
+  ) {
+    const ownerIds = otherLostWorkOwners(source);
+    if (ownerIds.length === 0) return source;
+    const { providerTurns } = yield* getProjectThreadRecords(thread, ["providerTurns"], {
+      providerTurnAttemptIds: source.activeAttemptId === null ? [] : [source.activeAttemptId],
+    });
+    if (!isRestartNoteSource(source, providerTurns)) return source;
+    const { runs: owners } = yield* getProjectThreadRecords(thread, ["runs"], { runIds: ownerIds });
+    return owners.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
+  });
+
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
     "ThreadManagementService.waitForThread",
   )(function* (input) {
@@ -1544,7 +1571,7 @@ const make = Effect.gen(function* () {
         while (current.restartContinuationOfRunId !== undefined) {
           const source = (yield* readRunsById([current.restartContinuationOfRunId]))[0];
           if (source === undefined) break;
-          const owner = yield* lostWorkOwner(source);
+          const owner = yield* lostWorkOwner(input, source);
           if (followed.has(owner.id)) return rerun;
           if (owner.ordinal >= current.ordinal) break;
           current = owner;
@@ -1554,17 +1581,6 @@ const make = Effect.gen(function* () {
     });
     const readRunsById = (runIds: ReadonlyArray<RunId>) =>
       getProjectThreadRecords(input, ["runs"], { runIds }).pipe(Effect.map(({ runs }) => runs));
-    // The run whose result a rerun of `source` inherits, as the orchestrator picks it.
-    const lostWorkOwner = Effect.fnUntraced(function* (source: OrchestrationV2Run) {
-      const ownerIds = otherLostWorkOwners(source);
-      if (ownerIds.length === 0) return source;
-      const { providerTurns } = yield* getProjectThreadRecords(input, ["providerTurns"], {
-        providerTurnAttemptIds: source.activeAttemptId === null ? [] : [source.activeAttemptId],
-      });
-      if (!isRestartNoteSource(source, providerTurns)) return source;
-      const owners = yield* readRunsById(ownerIds);
-      return owners.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
-    });
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
       const requestedId = input.runId ?? targetRunId;
       const found = runs.find((candidate) => candidate.id === requestedId);
@@ -2924,6 +2940,182 @@ const make = Effect.gen(function* () {
     if (walk.failures[0] !== undefined) return yield* walk.failures[0];
   });
 
+  // Stopping a child holds its queue for a later message. What the parent queued there is cancelled
+  // work, so only messages from anyone else stay.
+  const cancelQueuedFollowUps = Effect.fn("ThreadManagementService.cancelQueuedFollowUps")(
+    function* (input: {
+      readonly parentThreadId: ThreadId;
+      readonly childThreadId: ThreadId;
+      readonly taskId: NodeId;
+      readonly commandId: CommandId;
+    }) {
+      const { parentThreadId, childThreadId, taskId, commandId } = input;
+      const { runs } = yield* orchestrator.getThreadRecords(childThreadId, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      if (runs.length === 0) return;
+      const { messages, turnItems } = yield* orchestrator.getThreadRecords(
+        childThreadId,
+        ["messages", "turnItems"],
+        {
+          messageRoles: ["user"],
+          messageIds: runs.map((run) => run.userMessageId),
+          turnItemTypes: ["user_input_request"],
+          turnItemStatuses: ["completed"],
+        },
+      );
+      // An answer's message has no sender, only its question says who gave it.
+      const sent = new Set<string>([
+        ...messages.flatMap((message) =>
+          message.senderThreadId === parentThreadId ? [message.id] : [],
+        ),
+        ...turnItems.flatMap((item) =>
+          item.type === "user_input_request" &&
+          item.answeredBy?.threadId === parentThreadId &&
+          item.answeredBy.environmentId === undefined
+            ? [`async-answer:${item.requestId}`]
+            : [],
+        ),
+      ]);
+      for (const run of runs) {
+        if (run.delegatedTaskId !== taskId && !sent.has(run.userMessageId)) continue;
+        yield* dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`${commandId}:${run.id}`),
+          threadId: childThreadId,
+          runId: run.id,
+        });
+      }
+    },
+  );
+
+  const stopRunDelegatedWork: ThreadManagementServiceShape["stopRunDelegatedWork"] = Effect.fn(
+    "ThreadManagementService.stopRunDelegatedWork",
+  )(function* (input) {
+    const { projectId, threadId, reason } = input;
+    const stoppedBy = input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy };
+    const readOwnRuns = Effect.fnUntraced(function* () {
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      const turn = runs.find((run) => run.id === input.runId);
+      if (turn === undefined) return [];
+      const later = runs
+        .filter((run) => run.ordinal > turn.ordinal)
+        .toSorted((left, right) => left.ordinal - right.ordinal);
+      const { messages } =
+        later.length === 0
+          ? { messages: [] }
+          : yield* orchestrator.getThreadRecords(threadId, ["messages"], {
+              messageRoles: ["user"],
+              messageIds: later.map((run) => run.userMessageId),
+            });
+      const own = new Map([[turn.id, turn]]);
+      for (const run of later) {
+        // Only the message that started the turn: a result can also be steered into a turn that
+        // someone else started.
+        const wake = messages.find((message) => message.id === run.userMessageId);
+        // A restart can hang one run's lost work on a later run, so its link alone does not say
+        // whose work a continuation redoes.
+        const continued = runs.find((source) => source.id === run.restartContinuationOfRunId);
+        const sources = [
+          continued === undefined ? undefined : (yield* lostWorkOwner(input, continued)).id,
+          wake?.delegatedCompletion?.parentRunId,
+          wake?.notification?.sourceRunId,
+        ];
+        if (sources.some((source) => source !== undefined && own.has(source))) own.set(run.id, run);
+      }
+      return [...own.values()];
+    });
+    const interrupted = new Set([input.runId]);
+    const stoppedTasks = new Set<string>();
+    // A result can wake the thread until its delivery is disposed, and a woken turn can delegate
+    // again, so this looks again until it finds nothing new.
+    while (true) {
+      // Tasks are read first: once a wake has taken a task's result, the later read finds its run.
+      const { subagents } = yield* orchestrator.getThreadRecords(threadId, ["subagents"]);
+      const runs = yield* readOwnRuns();
+      const ownRunIds = new Set(runs.map((run) => run.id));
+      const newRuns = runs.filter((run) => !interrupted.has(run.id));
+      const newTasks = subagents.filter(
+        (task) =>
+          task.origin === "app_owned" &&
+          task.runId !== null &&
+          ownRunIds.has(task.runId) &&
+          !stoppedTasks.has(task.id) &&
+          (isOrchestrationV2WorkActive(task.status) ||
+            task.completionDelivery?.state === "pending" ||
+            task.completionDelivery?.state === "claimed"),
+      );
+      if (newRuns.length === 0 && newTasks.length === 0) return;
+      for (const task of newTasks) {
+        yield* dispatch({
+          type: "delegated_task.completion-delivery.dispose",
+          commandId: CommandId.make(`${input.commandId}:${task.id}:dispose`),
+          parentThreadId: threadId,
+          taskId: task.id,
+        });
+      }
+      for (const run of newRuns) {
+        interrupted.add(run.id);
+        const stop = { projectId, threadId, runId: run.id, reason, ...stoppedBy };
+        const stopped = yield* interruptThread({
+          ...stop,
+          commandId: CommandId.make(`${input.commandId}:${run.id}`),
+        });
+        // A turn that ended, even just now, can still be owed a restart.
+        if (stopped.type === "already_terminal") {
+          yield* interruptThread({
+            ...stop,
+            commandId: CommandId.make(`${input.commandId}:${run.id}:restart`),
+            followRestart: true,
+          });
+        }
+      }
+      for (const task of newTasks) {
+        stoppedTasks.add(task.id);
+        if (!isOrchestrationV2WorkActive(task.status)) continue;
+        const commandId = CommandId.make(`${input.commandId}:${task.id}`);
+        const childThreadId = task.childThreadId;
+        if (childThreadId !== null) {
+          yield* orchestrator.cancelDelegatedTask({
+            parentThreadId: threadId,
+            taskId: task.id,
+            command: {
+              type: "thread.stop",
+              commandId,
+              threadId: childThreadId,
+              stopDelegatedTasks: false,
+              reason,
+              ...stoppedBy,
+            },
+            stopDescendants: (remoteDispatch) =>
+              stopDelegatedTasks({
+                threadId: childThreadId,
+                commandId,
+                reason,
+                ...stoppedBy,
+                remoteDispatch,
+              }),
+          });
+          yield* cancelQueuedFollowUps({
+            parentThreadId: threadId,
+            childThreadId,
+            taskId: task.id,
+            commandId,
+          });
+        } else if (task.remoteChild !== undefined) {
+          yield* dispatch({
+            type: "delegated_task.remote.complete",
+            commandId,
+            parentThreadId: threadId,
+            taskId: task.id,
+            status: "interrupted",
+            result: `Stopped: ${reason}`,
+          });
+        }
+      }
+    }
+  });
+
   return ThreadManagementService.of({
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
@@ -3049,6 +3241,7 @@ const make = Effect.gen(function* () {
     closeThread,
     interruptThread,
     stopDelegatedTasks,
+    stopRunDelegatedWork,
     stopWorkflow,
     forceStopThread,
     awaitBackgroundTasks,

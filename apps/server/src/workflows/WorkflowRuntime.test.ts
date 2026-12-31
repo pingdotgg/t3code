@@ -823,6 +823,7 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
       const reply = yield* Deferred.make<void>();
       const recorded = yield* Deferred.make<void>();
       const stops: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[0]> = [];
+      const asked: Array<string | undefined> = [];
       const store = Layer.effect(
         WorkflowStore.WorkflowStore,
         Effect.map(WorkflowStore.make, (real) =>
@@ -851,6 +852,7 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
           result: () => Effect.succeed({ ending: "completed", detail: "", reply: "" }),
           interrupt: (turn) =>
             Effect.sync(() => {
+              asked.push(turn.turnId);
               if (!turn.turnId?.endsWith(`/${late}`)) return "ended" as const;
               stops.push(turn);
               return "stopped" as const;
@@ -876,6 +878,12 @@ it.effect("cancellation stops linked launches and corrections acknowledged late"
         assert.deepStrictEqual(stops, [
           { threadId: "thread", environment: "env-b", turnId: `${runId}/${late}` },
         ]);
+        // What the brief's turn delegated outlives the correction that replaced it.
+        const turns = late === "work/0" ? [late] : ["work/0", late];
+        assert.deepStrictEqual(
+          asked.slice(-turns.length),
+          turns.map((turn) => `${runId}/${turn}`),
+        );
       }).pipe(
         Effect.provide(runtime),
         Effect.scoped,

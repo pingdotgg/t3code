@@ -1606,7 +1606,19 @@ it.effect.each([
         ? { type: "interrupt_requested", run: { id: pending ? awaiting.id : continuation.id } }
         : { type: "already_terminal", run: { id: later.id } },
     );
-    if (!stops) return;
+    if (!stops) {
+      // Nor does stopping what the finished step delegated reach the earlier run's work.
+      yield* threads.stopRunDelegatedWork({
+        projectId,
+        threadId,
+        commandId: CommandId.make("cancel-step-tasks"),
+        runId: later.id,
+        reason: "Cancelled",
+      });
+      const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"]);
+      expect(turnItems.filter((item) => item.type === "run_interrupt_request")).toEqual([]);
+      return;
+    }
 
     if (pending) {
       // The effect was already on its way when the cancel committed.

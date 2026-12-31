@@ -52,6 +52,12 @@ const retried = {
   while: (error: OrchestratorMcpFailure) => !isFinal(error),
 };
 
+// A peer from before `delegatedTasks` refuses the whole call for it, so it is asked again without.
+const DELEGATED_TASKS_REFUSAL =
+  /^Invalid parameters for tool 't3_thread_interrupt': (?:Unknown arguments? (?:"[^"]+", )*"delegatedTasks"|Expected no excess property\s+at \["delegatedTasks"\])/;
+const refusesDelegatedTasks = (error: OrchestratorMcpFailure) =>
+  error.code === "invalid_request" && DELEGATED_TASKS_REFUSAL.test(error.message);
+
 type Service = WorkflowAgents["Service"];
 
 export const make = Effect.gen(function* () {
@@ -366,11 +372,17 @@ export const make = Effect.gen(function* () {
     options?: Parameters<Service["interrupt"]>[1],
   ) => {
     const tool = "t3_thread_interrupt";
-    const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
-      threadId,
-      ...(runId === undefined ? {} : { runId }),
-      reason: options?.reason ?? "Its workflow run was cancelled",
-    });
+    const ask = (extra: { readonly delegatedTasks?: true }) =>
+      callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
+        threadId,
+        ...(runId === undefined ? {} : { runId }),
+        ...extra,
+        reason: options?.reason ?? "Its workflow run was cancelled",
+      });
+    const request =
+      options?.delegatedTasks === true
+        ? ask({ delegatedTasks: true }).pipe(Effect.catchIf(refusesDelegatedTasks, () => ask({})))
+        : ask({});
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(
       Effect.map((stopped): "stopped" | "ended" =>
         stopped.status === "interrupt_requested" ? "stopped" : "ended",

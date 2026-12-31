@@ -7,6 +7,7 @@ import * as EntityId from "effect/cluster/EntityId";
 import * as EntityType from "effect/cluster/EntityType";
 import * as MessageStorage from "effect/cluster/MessageStorage";
 import * as Sharding from "effect/cluster/Sharding";
+import * as Snowflake from "effect/cluster/Snowflake";
 import * as SingleRunner from "effect/cluster/SingleRunner";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -61,7 +62,7 @@ import {
 } from "./workflow.ts";
 import { issueReference, noteFor, stepReferences, subjectSet } from "./runReferences.ts";
 import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
-import { WorkflowAgents } from "./WorkflowAgents.ts";
+import { AgentTurn, WorkflowAgents } from "./WorkflowAgents.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
   answersPullRequestQuery,
@@ -93,6 +94,17 @@ const SWEEP_EVERY = Duration.seconds(15);
 const STOP_RETRY_EVERY = Duration.seconds(30);
 // A remote peer may need time both to answer its probe and to start an MCP session.
 const STOP_TIMEOUT = Duration.seconds(30);
+// The activities of `workflowAgent.ts` that start a turn: `agent/<step>/<round>/start`, and
+// `agent/<step>/<round>/correct/<correction>` for one that asks again for the result.
+const AGENT_START = /^agent\/(.+)\/(\d+)\/(?:start|correct\/(\d+))$/s;
+const decodeActivity = Schema.decodeUnknownOption(Schema.Struct({ name: Schema.String }));
+const journaledSuccess = <S extends Schema.Top>(value: S) =>
+  Schema.TaggedStruct("Success", { value });
+const decodeStarted = Schema.decodeUnknownOption(
+  Schema.TaggedStruct("WithExit", {
+    exit: journaledSuccess(Schema.TaggedStruct("Complete", { exit: journaledSuccess(AgentTurn) })),
+  }),
+);
 const STOP_CONCURRENCY = 4;
 const LOOK_EVERY = Duration.minutes(1);
 const LOOK_AT_MOST = 100;
@@ -981,19 +993,27 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }).pipe(Effect.ensuring(Effect.sync(() => ending.delete(row.run_id))));
   });
 
+  const journalAddress = (
+    router: Sharding.Sharding["Service"],
+    entityType: string,
+    runId: string,
+  ) => {
+    const entityId = EntityId.make(runId);
+    return EntityAddress.make({
+      shardId: router.getShardId(entityId, "default"),
+      entityType: EntityType.make(entityType),
+      entityId,
+    });
+  };
+
   const prune = Effect.fn("WorkflowEngine.prune")(function* (at: DateTime.Utc) {
     if (Option.isNone(messages) || Option.isNone(sharding)) return;
     const before = DateTime.formatIso(DateTime.subtractDuration(at, PRUNE_AFTER));
     for (const row of yield* store.prunable(before, PRUNE_BATCH)) {
-      const entityId = EntityId.make(row.run_id);
-      const shardId = sharding.value.getShardId(entityId, "default");
       // Its sleeps are entities of their own under the same id.
       yield* Effect.forEach(
         [`Workflow/${row.engine_tag}`, "Workflow/-/DurableClock"],
-        (type) =>
-          messages.value.clearAddress(
-            EntityAddress.make({ shardId, entityType: EntityType.make(type), entityId }),
-          ),
+        (type) => messages.value.clearAddress(journalAddress(sharding.value, type, row.run_id)),
         { discard: true },
       ).pipe(
         Effect.andThen(store.enginePruned(row.run_id)),
@@ -1481,29 +1501,106 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     ).pipe(Effect.ignore);
   });
 
+  /**
+   * Every turn the run's agent steps started, oldest first, from the engine's journal. A step's
+   * row holds only its newest one, and what an earlier one delegated can still be at work.
+   */
+  const startedTurns = Effect.fn("WorkflowEngine.startedTurns")(function* (
+    row: WorkflowStore.RunRow,
+  ) {
+    if (Option.isNone(messages) || Option.isNone(sharding)) return [];
+    const requests = yield* messages.value.requestsForAddress({
+      address: journalAddress(sharding.value, `Workflow/${row.engine_tag}`, row.run_id),
+      tag: "activity",
+    });
+    const starts = requests.flatMap(({ requestId, payload }) => {
+      const activity = decodeActivity(payload);
+      const [, step, round, correction] = Option.isNone(activity)
+        ? []
+        : (AGENT_START.exec(activity.value.name) ?? []);
+      return step === undefined
+        ? []
+        : [{ requestId, step, round: Number(round), correction: Number(correction ?? -1) }];
+    });
+    if (starts.length === 0) return [];
+    const replies = yield* messages.value.repliesForUnfiltered(
+      starts.map(({ requestId }) => Snowflake.Snowflake(requestId)),
+    );
+    const turns = new Map(
+      replies.flatMap((reply) => {
+        const started = decodeStarted(reply);
+        return Option.isNone(started)
+          ? []
+          : [[String(reply.requestId), started.value.exit.value.exit.value] as const];
+      }),
+    );
+    return starts
+      .toSorted((a, b) => a.round - b.round || a.correction - b.correction)
+      .flatMap(({ requestId, step }) => {
+        const turn = turns.get(String(requestId));
+        return turn === undefined || turn.failed !== undefined ? [] : [{ step, turn }];
+      });
+  });
+
   /** A step in flight cannot be interrupted, so the agent it waits on is stopped instead. */
-  const stopSteps = Effect.fn("WorkflowEngine.stopSteps")(function* (runId: string) {
+  const stopSteps = Effect.fn("WorkflowEngine.stopSteps")(function* (row: WorkflowStore.RunRow) {
+    const runId = row.run_id;
     // A launch already in flight can still record its turn after the run is cancelled.
     const idleBeforeStops = !link.inFlight.busy(runId);
     const threads = yield* store.runningThreads(runId);
+    // Unread, the steps stay open and the next sweep tries again.
+    const started =
+      threads.length === 0
+        ? Option.some([])
+        : yield* startedTurns(row).pipe(
+            Effect.asSome,
+            Effect.catch((error) =>
+              Effect.logWarning("Could not read the turns a workflow run started", {
+                runId,
+                error,
+              }).pipe(Effect.as(Option.none())),
+            ),
+          );
+    const stopOne = Effect.fnUntraced(function* (
+      step: string,
+      turn: Parameters<typeof stopTurn>[0],
+    ) {
+      const result = yield* stopTurn(turn, { once: true, delegatedTasks: true }).pipe(
+        Effect.result,
+        Effect.timeoutOption(STOP_TIMEOUT),
+      );
+      if (Option.isNone(result)) return false;
+      if (Result.isSuccess(result.value)) return true;
+      if (!result.value.failure.final) return false;
+      yield* Effect.logWarning("Workflow agent stop refused", {
+        runId,
+        step,
+        error: result.value.failure,
+      });
+      return true;
+    });
     const stopped = yield* Effect.filter(
       threads,
-      ({ name, turn }) =>
-        Effect.gen(function* () {
-          const result = yield* stopTurn(turn, { once: true }).pipe(
-            Effect.result,
-            Effect.timeoutOption(STOP_TIMEOUT),
-          );
-          if (Option.isNone(result)) return false;
-          if (Result.isSuccess(result.value)) return true;
-          if (!result.value.failure.final) return false;
-          yield* Effect.logWarning("Workflow agent stop refused", {
-            runId,
-            step: name,
-            error: result.value.failure,
-          });
-          return true;
-        }),
+      ({ name, turn }) => {
+        const earlier = Option.getOrElse(started, () => []).flatMap((start) =>
+          start.step === name && start.turn.turnId !== turn.turnId
+            ? [
+                {
+                  threadId: start.turn.threadId,
+                  turnId: start.turn.turnId,
+                  ...(start.turn.environment === undefined
+                    ? {}
+                    : { environment: start.turn.environment }),
+                },
+              ]
+            : [],
+        );
+        // One that cannot be stopped does not keep the step's other turns going.
+        return Effect.map(
+          Effect.forEach([...earlier, turn], (each) => stopOne(name, each)),
+          (stops) => Option.isSome(started) && stops.every(Boolean),
+        );
+      },
       { concurrency: STOP_CONCURRENCY },
     );
     yield* store.stepsCancelled(
@@ -1526,7 +1623,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             if (row.ended_at === null || cancelling.has(row.run_id)) return;
             const engine = byTag.get(row.engine_tag);
             if (engine !== undefined) yield* withEngine(engine.interrupt(row.run_id));
-            yield* stopSteps(row.run_id);
+            yield* stopSteps(row);
           }),
         { discard: true, concurrency: STOP_CONCURRENCY },
       ),
@@ -1557,7 +1654,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         }),
       );
       if (!endedNow || !stopNow) return undefined;
-      yield* stopSteps(runId);
+      yield* stopSteps(row);
       // What this run invoked was part of it.
       yield* Effect.forEach(
         yield* store.children(runId, "unfinished"),
