@@ -2744,6 +2744,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       .join("\n") ?? "",
     [...workingProjectByThreadKey.values()].map((project) => project.projectKey).join(","),
     draftIds.join("\n"),
+    workingAtFolderEnd,
   ].join("\0");
   const listMotionAnimate = dragState === null && sidebarListItems.length + draftIds.length > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
