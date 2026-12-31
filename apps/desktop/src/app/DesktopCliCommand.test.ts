@@ -4,6 +4,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { WindowsPathRegistry, type WindowsPathReader } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -50,6 +51,7 @@ const commandIn = (
   },
   spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"],
   userPathStore?: DesktopCliCommand.WindowsUserPathStoreService,
+  windowsPathReader?: WindowsPathReader,
 ) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -63,6 +65,7 @@ const commandIn = (
       ),
       Effect.provideService(HostProcess.Environment, input.env ?? { PATH: "", SHELL: "/bin/zsh" }),
       Effect.provideService(DesktopCliCommand.WindowsUserPathStore, userPathStore),
+      Effect.provideService(WindowsPathRegistry, windowsPathReader),
       Effect.provide(
         Layer.mergeAll(
           DesktopAppSettings.layerTest({
@@ -246,6 +249,74 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
+  it.effect("warns about another t3 first on Windows PATH without installing behind it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const other = path.join(home, "other-cli");
+      const foreign = path.join(other, "t3.cmd");
+      yield* fs.makeDirectory(other);
+      yield* fs.writeFileString(foreign, "@echo off\r\necho other t3\r\n");
+      const env = { PATH: other, PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+      const { registry, spawner } = fakePowerShell(other);
+      const command = yield* commandIn({ home, platform: "win32", env }, spawner);
+
+      expect(yield* command.state).toMatchObject({
+        installedPath: null,
+        onPath: false,
+        shadowedBy: foreign,
+      });
+      expect((yield* Effect.flip(command.install)).message).toContain(foreign);
+      expect(registry).toMatchObject({ path: other, writes: 0 });
+      expect(yield* fs.readFileString(foreign)).toContain("other t3");
+    }),
+  );
+
+  it.effect("reports a shadowed Windows launcher but removes only its own PATH entry", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const other = path.join(home, "other-cli");
+      const foreign = path.join(other, "t3.cmd");
+      const env = { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+      const { registry, spawner } = fakePowerShell("");
+      let machinePath = "";
+      const readWindowsPath: WindowsPathReader = async () => [
+        { value: machinePath, expand: false },
+        { value: registry.path, expand: false },
+      ];
+      const command = yield* commandIn(
+        { home, platform: "win32", env },
+        spawner,
+        undefined,
+        readWindowsPath,
+      );
+      const installed = yield* command.install;
+      const launcher = installed.installedPath!;
+      expect(installed.onPath).toBe(true);
+      expect(launcher).toBe(path.join(home, ".t3", "bin", "t3.cmd"));
+      const launcherDir = path.dirname(launcher);
+      yield* fs.makeDirectory(other);
+      yield* fs.writeFileString(foreign, "@echo off\r\necho other t3\r\n");
+      // The desktop still holds its old PATH, but new terminals see the other CLI on machine PATH.
+      env.PATH = launcherDir;
+      machinePath = other;
+      expect(yield* command.state).toMatchObject({
+        installedPath: launcher,
+        onPath: false,
+        shadowedBy: foreign,
+      });
+      machinePath = "";
+      registry.path = `${launcherDir};${other}`;
+      expect(yield* command.state).toMatchObject({ installedPath: launcher, onPath: true });
+      expect((yield* command.state).shadowedBy).toBeUndefined();
+      yield* command.uninstall;
+      expect(registry.path).toBe(other);
+      expect(yield* fs.readFileString(foreign)).toContain("other t3");
+    }),
+  );
   it.effect("leaves the Windows PATH alone when it cannot be read", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
