@@ -281,6 +281,24 @@ const layerGatedToolCallSweepProjectionStore = (sweeps: ToolCallSweepGate) =>
     }),
   ).pipe(Layer.provide(layerTestStores));
 
+const layerCountingProjectionStore = (reads: Ref.Ref<number>) =>
+  Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.gen(function* () {
+      const delegate = yield* ProjectionStore.ProjectionStoreV2;
+      return ProjectionStore.ProjectionStoreV2.of({
+        ...delegate,
+        getThreadRecords: (threadId, fields, filter) =>
+          (fields.length === 1 &&
+          ((fields[0] === "runs" && filter?.includeLatestRun === true) ||
+            (fields[0] === "subagents" && filter?.subagentIds !== undefined))
+            ? Ref.update(reads, (count) => count + 1)
+            : Effect.void
+          ).pipe(Effect.andThen(delegate.getThreadRecords(threadId, fields, filter))),
+      });
+    }),
+  ).pipe(Layer.provide(layerTestStores));
+
 const CodexCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilities;
 const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
   ...CodexCapabilities,
@@ -751,6 +769,7 @@ function layerTest(input: {
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
+  readonly projectionReadCount?: Ref.Ref<number>;
   readonly fileSystemLayer?: Layer.Layer<FileSystem.FileSystem>;
 }) {
   const layerConfiguredEventSink =
@@ -893,6 +912,9 @@ function layerTest(input: {
           ...(input.toolCallSweepGate === undefined
             ? []
             : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
+          ...(input.projectionReadCount === undefined
+            ? []
+            : [layerCountingProjectionStore(input.projectionReadCount)]),
           ...(input.fileSystemLayer === undefined ? [] : [input.fileSystemLayer]),
         ),
       ),
@@ -3723,6 +3745,7 @@ it.effect(
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const unloads = yield* Queue.unbounded<string>();
+      const projectionReads = yield* Ref.make(0);
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -3800,6 +3823,7 @@ it.effect(
 
         // Each parent detach (settle, release, handoff) walks the parent's delegated children.
         const archivesOfChild = Effect.gen(function* () {
+          const readsBefore = yield* Ref.get(projectionReads);
           yield* manager.open({
             threadId: parentThreadId,
             providerSessionId,
@@ -3807,14 +3831,17 @@ it.effect(
             runtimePolicy,
           });
           yield* manager.detach({ providerSessionId, threadId: parentThreadId });
-          return (yield* Queue.clear(unloads)).filter(
-            (unload) => unload === "archive:native-archive-once-child",
-          ).length;
+          return [
+            (yield* Queue.clear(unloads)).filter(
+              (unload) => unload === "archive:native-archive-once-child",
+            ).length,
+            (yield* Ref.get(projectionReads)) - readsBefore,
+          ] as const;
         });
-        assert.equal(yield* archivesOfChild, 1);
+        assert.deepEqual(yield* archivesOfChild, [1, 2]);
         // Codex already moved the rollout to archived_sessions; a second
         // thread/archive fails with "no rollout found for thread id".
-        assert.equal(yield* archivesOfChild, 0);
+        assert.deepEqual(yield* archivesOfChild, [0, 0]);
 
         // A native fork of the archived child unarchives it; the next detach archives it again.
         const session = yield* manager.open({
@@ -3827,9 +3854,14 @@ it.effect(
           sourceProviderThread: childProviderThread,
           targetThreadId: forkThreadId,
         });
-        assert.equal(yield* archivesOfChild, 1);
-        assert.equal(yield* archivesOfChild, 0);
-      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
+        assert.deepEqual(yield* archivesOfChild, [1, 2]);
+        assert.deepEqual(yield* archivesOfChild, [0, 0]);
+      }).pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 1000, unloads, projectionReadCount: projectionReads }),
+        ),
+        Effect.scoped,
+      );
     }),
 );
 
