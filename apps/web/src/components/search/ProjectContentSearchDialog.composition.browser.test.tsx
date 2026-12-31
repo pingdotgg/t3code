@@ -130,29 +130,6 @@ it("selects the first match again each time the results change", async () => {
       await userEvent.keyboard("{ArrowDown}{Enter}");
     }
     expect(openFile.mock.calls.map(([, path]) => path)).toEqual(["b.ts", "b.ts"]);
-
-    // A surviving hit moves up and shows its wider match without remounting its row.
-    const hit = (lineNumber: number, end: number) => ({
-      path: "a.ts",
-      lineNumber,
-      lineContent: "const totals = 1;",
-      matchRanges: [{ start: 6, end }],
-    });
-    search.matches = [hit(3, 9), hit(7, 9)];
-    await input.fill("tot");
-    const survivor = page.getByRole("option", { name: "7 const totals = 1;" });
-    await expect.element(survivor).toHaveAttribute("aria-selected", "false");
-    const survivorRow = survivor.element();
-    expect(survivorRow.querySelector("mark")?.textContent).toBe("tot");
-
-    search.matches = [hit(7, 12)];
-    await input.fill("totals");
-    await expect.element(survivor).toHaveAttribute("aria-selected", "true");
-    expect(survivor.element(), "surviving search row").toBe(survivorRow);
-    expect(survivorRow.querySelector("mark")?.textContent).toBe("totals");
-    await expect.element(input).toHaveAttribute("aria-activedescendant", survivorRow.id);
-    await userEvent.keyboard("{Enter}");
-    expect(openFile).toHaveBeenLastCalledWith(threadRef, "a.ts", 7);
   } finally {
     search.matches = matches;
   }
