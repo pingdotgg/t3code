@@ -580,7 +580,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       // A paused list lets a growing reply leave the reader short of the end. Offer the way
       // back without releasing follow, so closing Find resumes at the live end.
       if (liveFollowPaused && timelineAnchorMessageId === null) {
-        scroll.showScrollDebouncer.maybeExecute();
+        // Every chunk lands here; re-arming the debounce each time would never let it fire.
+        if (!showScrollToBottom && !scroll.showScrollDebouncer.store.state.isPending) {
+          scroll.showScrollDebouncer.maybeExecute();
+        }
       } else {
         scroll.showScrollDebouncer.cancel();
         setShowScrollToBottom(false);
