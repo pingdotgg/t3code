@@ -6458,17 +6458,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 window.anchorItemId === undefined && window.requiredRunId === undefined
                   ? sql`UNION ALL
               SELECT rowid FROM orchestration_v2_projection_runs
-              WHERE run_id = ${presentedShellRunId(sql`${threadId}`)} AND +thread_id = ${threadId}
-              UNION ALL
-              -- Pages of older rows bring no runs, and rows alone cannot time a turn its agent cancelled.
-              SELECT rowid FROM (
-                SELECT rowid FROM orchestration_v2_projection_runs
-                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                WHERE thread_id = ${threadId} AND status = 'cancelled'
-                  AND json_extract(payload_json, '$.startedAt') IS NOT NULL
-                ORDER BY ordinal DESC
-                LIMIT 50
-              )`
+              WHERE run_id = ${presentedShellRunId(sql`${threadId}`)} AND +thread_id = ${threadId}`
                   : sql``
               }
               ${
