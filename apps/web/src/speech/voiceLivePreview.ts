@@ -1,5 +1,5 @@
 import { resolveVoicePreview } from "@t3tools/client-runtime/voice-input";
-import type { SpeechStreamText } from "@t3tools/contracts";
+import type { SpeechStreamText } from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../hooks/useLocalStorage";

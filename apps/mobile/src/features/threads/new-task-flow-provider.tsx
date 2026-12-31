@@ -1,5 +1,6 @@
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -10,24 +11,20 @@ import type { MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProviderOptionSelection,
-  RuntimeMode,
-  ServerProvider,
-} from "@t3tools/contracts";
+import { type EnvironmentId, CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
+  type RuntimeMode,
   DEFAULT_PROVIDER_INTERACTION_MODE,
-  MessageId,
-  repositoryGroupingKeyOf,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import * as Arr from "effect/Array";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 
 import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import type { TurnCommandMetadata } from "../../lib/commandMetadata";
@@ -59,6 +56,7 @@ import {
   removeComposerDraftAttachment,
   replaceComposerDraftAttachments,
   newWorktreeBase,
+  isDraftTiedToMachine,
   retargetNewTaskDraft,
   setComposerDraftText,
   setStickyComposerModelSelection,
@@ -111,18 +109,16 @@ import {
   readNewTaskFlowState,
   resolveRouteDraft,
   type RouteDraftResolution,
-  stampedEnvironmentProjectsLoading,
   updateNewTaskFlowState,
 } from "./new-task-flow-state";
 import { usePrepareTriage } from "../triage/usePrepareTriage";
-import { useEnvironmentShellReadiness } from "../../state/shell";
+import { useEnvironmentProjectsLoading } from "./use-environment-projects-loading";
 import { useWorktreeRepositoryChoices } from "../../state/use-worktree-repository-choices";
 import {
   resolveWorktreeRepositorySelection,
   type WorktreeRepositoryChoice,
   type WorktreeRepositorySelection,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
 
 type WorkspaceMode = "local" | "worktree";
 
@@ -197,7 +193,8 @@ type NewTaskFlowContextValue = {
   readonly selectedModelOption: ModelOption | null;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
-  readonly setProject: (project: EnvironmentProject) => void;
+  /** Only new drafts take `group`. Returns false if a secret ties the draft to its machine. */
+  readonly setProject: (project: EnvironmentProject, group?: ThreadGroup) => boolean;
   /** The flow's project, read when a continuation resumes after an await. */
   readonly getSelectedProjectKey: () => string | null;
   /**
@@ -213,6 +210,8 @@ type NewTaskFlowContextValue = {
   readonly selectEnvironment: (environmentId: EnvironmentId) => void;
   readonly switchEnvironment: (environmentId: EnvironmentId) => Promise<boolean>;
   readonly switchingToEnvironmentId: EnvironmentId | null;
+  /** The draft holds a saved secret, whose file only its current machine has. */
+  readonly machineLocked: boolean;
   readonly setSelectedModelKey: (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
@@ -284,19 +283,7 @@ export function NewTaskFlowProvider(
   // Readiness of the environment the route's draft is stamped to; another
   // environment's projects loading first says nothing about it.
   const stampedEnvironmentId = routeDraft.project?.environmentId ?? null;
-  const connectionsReady = useConnectionsReady();
-  const stampedEnvironmentConnection =
-    useWorkspaceEnvironments().find(
-      (environment) => environment.environmentId === stampedEnvironmentId,
-    )?.connectionState ?? null;
-  const stampedEnvironmentShell = useEnvironmentShellReadiness(stampedEnvironmentId);
-  const stampedEnvironmentLoading = stampedEnvironmentProjectsLoading({
-    connectionsReady,
-    connectionState: stampedEnvironmentConnection,
-    shellCacheRead: stampedEnvironmentShell.cacheRead,
-    shellStatus: stampedEnvironmentShell.status,
-    shellHasError: stampedEnvironmentShell.hasError,
-  });
+  const stampedEnvironmentLoading = useEnvironmentProjectsLoading(stampedEnvironmentId);
   const resolveRoute = (
     flow: NewTaskFlowState,
     loaded: boolean,
@@ -315,7 +302,6 @@ export function NewTaskFlowProvider(
     routeDraftResolution.kind === "open" ? routeDraftResolution.flow : storedFlowState;
   const {
     environmentId: selectedEnvironmentIdOverride,
-    projectKey: selectedProjectKey,
     draftKey: activeDraftKey,
     submitting,
     expandedProvider,
@@ -346,13 +332,16 @@ export function NewTaskFlowProvider(
             project.environmentId === draftStamp.environmentId &&
             project.id === draftStamp.projectId,
         );
+  const selectedProjectKey = stampedProject
+    ? scopedProjectKey(stampedProject.environmentId, stampedProject.id)
+    : flowState.projectKey;
   const selectedEnvironmentId =
     stampedProject?.environmentId ??
     (selectedEnvironmentIdOverride !== null &&
     projects.some((project) => project.environmentId === selectedEnvironmentIdOverride)
       ? selectedEnvironmentIdOverride
       : (projects[0]?.environmentId ?? null));
-  const projectsForEnvironment = pipe(
+  const projectsForEnvironment = Function.pipe(
     projects,
     Arr.filter((project) => project.environmentId === selectedEnvironmentId),
   );
@@ -374,6 +363,15 @@ export function NewTaskFlowProvider(
   const storedStickyModelSelection = useStickyComposerModelSelection();
   const modelSelectionNow = useNowMinuteMs();
   const projectDefaults = useNewTaskProjectDefaults(selectedProject);
+  const retryFailedProjectFile = useEffectEvent(projectDefaults.retryFailedProjectFile);
+  const openFlowProject =
+    props.active !== false && selectedProject !== null
+      ? `${flowKey}:${scopedProjectKey(selectedProject.environmentId, selectedProject.id)}`
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- this provider keeps the t3.json query mounted between drafts, so a failed read is retried when navigation opens a draft or its project changes
+  useEffect(() => {
+    if (openFlowProject !== null) retryFailedProjectFile();
+  }, [openFlowProject]);
   const isScratchDraft = projectDefaults.isScratch;
   const serverConfigs = useServerConfigs();
   const { connectedEnvironments } = useRemoteConnectionStatus();
@@ -391,6 +389,7 @@ export function NewTaskFlowProvider(
   const activeNewTask = props.active === false ? null : { pendingKey: activePendingKey };
   const selectedProjectDraft = useComposerDraft(selectedProjectDraftKey);
   const prompt = selectedProjectDraft.text;
+  const machineLocked = pastedSecretReferenceFiles(prompt).length > 0;
   const attachments = selectedProjectDraft.attachments;
   const projectGitStatus = useEnvironmentQuery(
     props.active !== false && selectedProject !== null && selectedProject.workspaceRoot !== ""
@@ -422,7 +421,7 @@ export function NewTaskFlowProvider(
   });
   const branchesLoading = branchState.isPending && branchState.data === null;
   const allBranchRefs = branchState.refs;
-  const availableBranches = pipe(
+  const availableBranches = Function.pipe(
     allBranchRefs,
     Arr.filter((branch) => !branch.isRemote),
   );
@@ -542,8 +541,9 @@ export function NewTaskFlowProvider(
       options ? { ...option.selection, options } : withRememberedModelOptions(option.selection),
       option.providerDriver,
       option.capabilities,
+      selectedModel,
     );
-    rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
+    rememberModelOptions(selection);
     updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     setStickyComposerModelSelection(selection);
   };
@@ -551,13 +551,13 @@ export function NewTaskFlowProvider(
     if (!selectedModel || !selectedProjectDraftKey) {
       return;
     }
-    rememberModelOptions(selectedModel.instanceId, selectedModel.model, options ?? []);
     const nextSelection: ModelSelection = options
       ? { ...selectedModel, options }
       : {
           instanceId: selectedModel.instanceId,
           model: selectedModel.model,
         };
+    rememberModelOptions(nextSelection);
     updateComposerDraftSettings(selectedProjectDraftKey, {
       modelSelection: nextSelection,
     });
@@ -606,22 +606,25 @@ export function NewTaskFlowProvider(
   const carryDraftContentTo = (
     project: EnvironmentProject,
     options?: Parameters<typeof retargetNewTaskDraft>[2],
-  ): string => {
+    group?: ThreadGroup,
+  ): string | null => {
     const target = { environmentId: project.environmentId, projectId: project.id };
     const current = readFlow().draftKey;
     if (current !== null && isNewTaskDraftKey(current)) {
-      retargetNewTaskDraft(current, target, options);
-      return current;
+      return retargetNewTaskDraft(current, target, options) ? current : null;
     }
-    return createNewTaskDraft(target);
+    return createNewTaskDraft(target, group);
   };
 
-  const setProject = (project: EnvironmentProject) => {
+  const setProject = (project: EnvironmentProject, group?: ThreadGroup): boolean => {
+    const draftKey = carryDraftContentTo(project, undefined, group);
+    if (draftKey === null) return false;
     updateFlow({
-      draftKey: carryDraftContentTo(project),
+      draftKey,
       environmentId: project.environmentId,
       projectKey: scopedProjectKey(project.environmentId, project.id),
     });
+    return true;
   };
 
   const selectEnvironment = (environmentId: EnvironmentId) => {
@@ -679,6 +682,8 @@ export function NewTaskFlowProvider(
       setSwitchingToEnvironmentId(null);
       return true;
     }
+    const { draftKey, projectKey } = readFlow();
+    if (draftKey !== null && isDraftTiedToMachine(draftKey)) return false;
     if (!isScratchDraft) {
       selectEnvironment(environmentId);
       return true;
@@ -688,7 +693,6 @@ export function NewTaskFlowProvider(
     setSwitchingToEnvironmentId(environmentId);
     // A triage draft takes its session along: the playbook and context files
     // exist only on the machine that prepared them.
-    const { draftKey, projectKey } = readFlow();
     const triage =
       draftKey !== null && isTriagePrompt(getComposerDraftSnapshot(draftKey).text)
         ? await prepareTriage(environmentId)
@@ -701,13 +705,14 @@ export function NewTaskFlowProvider(
     // A project picked while this waited stands.
     if (readFlow().projectKey !== projectKey) return false;
     if (result._tag === "Success") {
+      // A secret saved, or still saving, since this started keeps the draft where it is.
+      if (!setProject(result.value)) return false;
       if (triage?._tag === "Success" && draftKey !== null && readFlow().draftKey === draftKey) {
         // Read now, so text typed while the machine prepared the session is kept.
         const text = getComposerDraftSnapshot(draftKey).text;
         const nextText = replaceTriagePlaybookLink(text, triage.value.prompt);
         if (nextText !== text) setComposerDraftText(draftKey, nextText);
       }
-      setProject(result.value);
       return true;
     }
     if (!isAtomCommandInterrupted(result)) {
@@ -732,7 +737,6 @@ export function NewTaskFlowProvider(
     }
     const localSelection = resolveNewTaskLocalWorkspaceSelection({
       branches: availableBranches,
-      projectCwd: selectedProject.workspaceRoot,
     });
     updateComposerDraftSettings(selectedProjectDraftKey, {
       workspaceSelection: {
@@ -892,7 +896,9 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
+        ...(draft.group ? { group: draft.group } : {}),
       },
+      sourceDraftKey: selectedProjectDraftKey,
       createdAt: metadata.createdAt,
     };
   };
@@ -1024,7 +1030,11 @@ export function NewTaskFlowProvider(
     selectedProviderStatus,
     providerGroups,
     setProject,
-    getSelectedProjectKey: () => readFlow().projectKey,
+    getSelectedProjectKey: () => {
+      const { draftKey, projectKey } = readFlow();
+      const stamp = draftKey === null ? undefined : getComposerDraftSnapshot(draftKey).project;
+      return stamp ? scopedProjectKey(stamp.environmentId, stamp.projectId) : projectKey;
+    },
     unopenableRouteDraft:
       draftId !== undefined &&
       (routeDraftResolution.kind === "missing" || routeDraftResolution.kind === "pickProject")
@@ -1033,6 +1043,7 @@ export function NewTaskFlowProvider(
     selectEnvironment,
     switchEnvironment,
     switchingToEnvironmentId,
+    machineLocked,
     setSelectedModelKey,
     setWorkspaceMode,
     selectBranch,

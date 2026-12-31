@@ -16,28 +16,29 @@ import {
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
 import {
+  trimAsciiWhitespace,
+  type EnvironmentId,
+  type ThreadId,
+  type TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
+import type { OrchestrationV2GetTurnItemResult } from "@t3tools/contracts/orchestrationV2";
+import {
   ProjectSearchContentsError,
   PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts";
+  type ProjectContentMatch,
+  type ProjectEntry,
+  type ProjectEntryKind,
+} from "@t3tools/contracts/project";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
-import type {
-  EnvironmentId,
-  OrchestrationV2GetTurnItemResult,
-  ProjectContentMatch,
-  ProjectEntry,
-  ProjectEntryKind,
-  ThreadId,
-  TurnItemId,
-  VcsListRefsResult,
-  VcsRef,
-} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useEffect, useState } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -93,8 +94,14 @@ const threadSearch = createThreadSearchResultsAtomFamily({
   labelPrefix: "web:thread-search",
 });
 
-export function useDebouncedValue<A>(value: A, delayMs: number): A {
+/** A value `isCleared` accepts skips the delay, so typing again at once cannot revive the old one. */
+export function useDebouncedValue<A>(
+  value: A,
+  delayMs: number,
+  isCleared?: (value: A) => boolean,
+): A {
   const [debounced, setDebounced] = useState(value);
+  if (isCleared?.(value) && !isCleared(debounced)) setDebounced(value);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce timer that publishes the value after delayMs
   useEffect(() => {
@@ -124,6 +131,8 @@ export function useThreadSearch(
   readonly isPending: boolean;
   /** False until the final response (or settle window) has rendered once, so all timely environments rank fairly. */
   readonly isSettled: boolean;
+  /** Locks the order until the query changes, for when the user touches the results. Undefined with nothing to lock. */
+  readonly holdOrder: (() => void) | undefined;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
 } {
@@ -181,6 +190,9 @@ export function useThreadSearch(
   if (settledKey !== null && settledKey !== shownKey) {
     setSettledKey(null);
   }
+  // By query, not key: the key changes when another environment connects, and touched rows stay put.
+  const [heldQuery, setHeldQuery] = useState<string | null>(null);
+  if (heldQuery !== null && heldQuery !== visible.query) setHeldQuery(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the shown search results' rows into the thread family registry until newer results replace them
   useEffect(() => {
     if (shownKey === null) return;
@@ -218,12 +230,14 @@ export function useThreadSearch(
       window.clearTimeout(timer);
     };
   }, [settleDelayMs, shownKey]);
-  const isSettled = shownKey !== null && settledKey === shownKey;
+  const isHeld = heldQuery === visible.query;
+  const isSettled = isHeld || (shownKey !== null && settledKey === shownKey);
   return {
     matches: visible.matches,
     query: visible.query,
     isPending,
     isSettled,
+    holdOrder: shownKey === null || isHeld ? undefined : () => setHeldQuery(visible.query),
     failed,
   };
 }
@@ -392,7 +406,11 @@ export function useProjectPathSearch(
     kind: target.kind,
     imageOnly: target.imageOnly,
   };
-  const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
+  const debouncedTarget = useDebouncedValue(
+    normalizedTarget,
+    PROJECT_PATH_SEARCH_DEBOUNCE_MS,
+    allowEmptyQuery ? undefined : ({ query }) => !query,
+  );
   const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
   const { canReadFiles } = fileAccess;
   const searchTarget =
@@ -431,7 +449,9 @@ export function useProjectPathSearch(
     readonly data: NonNullable<typeof result.data>;
     readonly target: typeof debouncedTarget;
   } | null>(null);
-  if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
+  if (!allowEmptyQuery && !normalizedTarget.query) {
+    if (settled !== null) setSettled(null);
+  } else if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
     setSettled({ sourceKey, data: result.data, target: debouncedTarget });
   }
   const kept =
@@ -497,7 +517,11 @@ export function useProjectContentSearch(
   const query = target.query;
   const hasQuery = query.trim().length > 0;
   const queryTooLong = query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
-  const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
+  const debouncedQuery = useDebouncedValue(
+    query,
+    PROJECT_CONTENT_SEARCH_DEBOUNCE_MS,
+    (value) => !value.trim(),
+  );
   const result = useEnvironmentQuery(
     canReadFiles &&
       target.environmentId !== null &&
@@ -532,7 +556,9 @@ export function useProjectContentSearch(
     readonly sourceKey: string;
     readonly data: NonNullable<typeof result.data>;
   } | null>(null);
-  if (result.data !== null && settled?.data !== result.data) {
+  if (!hasQuery) {
+    if (settled !== null) setSettled(null);
+  } else if (result.data !== null && settled?.data !== result.data) {
     setSettled({ sourceKey, data: result.data });
   }
   const shownData =

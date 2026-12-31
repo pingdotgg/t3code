@@ -92,6 +92,21 @@ describe("delimited file previews", () => {
       ["Tea", "2"],
       ["Coffee", "1", "hot"],
     ]);
+    expect(parseDelimitedPreview("Name;Price;Note\nTea;1,5\nCoffee;2,50;hot", ",").rows).toEqual([
+      ["Name", "Price", "Note"],
+      ["Tea", "1,5"],
+      ["Coffee", "2,50", "hot"],
+    ]);
+    expect(
+      parseDelimitedPreview(
+        'Contacts; Europe; 2026\nAlice,red;blue,12 Main St\nBob,green,"45 Park Rd\nLeeds"',
+        ",",
+      ).rows,
+    ).toEqual([
+      ["Contacts; Europe; 2026"],
+      ["Alice", "red;blue", "12 Main St"],
+      ["Bob", "green", "45 Park Rd\nLeeds"],
+    ]);
   });
   it("respects a standalone sep=; first line without dropping it from the preview", () => {
     expect(parseDelimitedPreview('"sep=;"\nItem;Qty;Price\nTea;2;2,50', ",").rows).toEqual([
@@ -104,6 +119,16 @@ describe("delimited file previews", () => {
     expect(detector.push("p=;")).toBeUndefined();
     expect(detector.push("\r\nItem;Qty;Price\r\n")).toBe(";");
     expect(parseDelimitedPreview('"sep=;",price\nTea,2', ",").rows[1]).toEqual(["Tea", "2"]);
+  });
+  it("honors a sep=; directive after leading blank lines", () => {
+    expect(parseDelimitedPreview("\uFEFF\r\n\nsep=;\na,b,c\n1,2,3", ",").rows).toEqual([
+      ["sep=", ""],
+      ["a,b,c"],
+      ["1,2,3"],
+    ]);
+    const detector = createCsvPreviewDetector();
+    expect(detector.push("\n\r\n")).toBeUndefined();
+    expect(detector.push('"sep=;"\r\nItem;Qty')).toBe(";");
   });
   it("recognizes a sep=; directive in any letter case", () => {
     const unquoted = createCsvPreviewDetector();

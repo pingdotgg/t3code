@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { observePixelRatio, readPixelRatio } from "~/lib/pixelRatio";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
 
@@ -24,10 +26,9 @@ import {
   coverMerges,
   contains,
   extendSelection,
+  hiddenSpan,
   lastCell,
   selectCell,
-  settleMerges,
-  skipHidden,
   columnName,
 } from "./sheet-cells";
 import {
@@ -274,6 +275,7 @@ function SpreadsheetGrid(props: {
     selectedRef,
     scroller,
   } = props;
+  const view = useOwnerWindow();
   const canvas = useRef<HTMLCanvasElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const columnHeaderBand = useRef<HTMLDivElement>(null);
@@ -357,7 +359,7 @@ function SpreadsheetGrid(props: {
       space.style.height = `${headers.height + height}px`;
     };
     const paint = () => {
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = readPixelRatio(view);
       const width = root.clientWidth;
       const height = root.clientHeight;
       const size = { width: width - headers.width, height: height - headers.height };
@@ -795,20 +797,25 @@ function SpreadsheetGrid(props: {
         cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
         rowsPerPage: Math.max(1, Math.floor((root.clientHeight - headerHeight) / 20)),
       };
-      const action = selectionKeyReducer(selection, event, limits);
+      const { merges, hidden } = layout;
+      const action = selectionKeyReducer(
+        selection,
+        event,
+        limits,
+        undefined,
+        // Given any, the reducer keeps a range at the sheet's edge instead of collapsing it.
+        hidden.rows.length || hidden.columns.length
+          ? {
+              isRowHidden: (row) => hiddenSpan(row, hidden.rows) !== undefined,
+              isColHidden: (col) => hiddenSpan(col, hidden.columns) !== undefined,
+            }
+          : undefined,
+        { mergeAt: (row, col) => merges.find((merge) => contains(merge, { row, col })) ?? null },
+      );
       if (action.type !== "move") return;
       event.preventDefault();
-      const jump =
-        command && event.key !== "Enter" && event.key !== "PageDown" && event.key !== "PageUp";
-      select(
-        skipHidden(
-          selection.focus,
-          settleMerges(selection, action.selection, layout.merges, layout.hidden, !jump),
-          layout.hidden,
-          layout.merges,
-          jump ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined,
-        ),
-      );
+      const { anchor, focus } = action.selection;
+      select(anchor.row === focus.row && anchor.col === focus.col ? at(focus) : action.selection);
       reveal();
     };
     const cancel = (event: PointerEvent) => {
@@ -831,7 +838,7 @@ function SpreadsheetGrid(props: {
     root.addEventListener("lostpointercapture", cancel);
     root.addEventListener("pointerleave", leave);
     const unobserve = observeResize(root, schedule);
-    window.addEventListener("resize", schedule);
+    const unobserveRatio = observePixelRatio(view, schedule);
     resizeArea();
     root.scrollTo({ left, top });
     if (initialCell) reveal();
@@ -844,7 +851,7 @@ function SpreadsheetGrid(props: {
       revealController?.abort();
       cancelAnimationFrame(raf);
       unobserve();
-      window.removeEventListener("resize", schedule);
+      unobserveRatio();
       painted?.frame.bitmap.close();
       root.removeEventListener("scroll", schedule);
       root.removeEventListener("keydown", key);
@@ -855,7 +862,7 @@ function SpreadsheetGrid(props: {
       root.removeEventListener("lostpointercapture", cancel);
       root.removeEventListener("pointerleave", leave);
     };
-  }, [engine, layout, initialCell, initialSelection, initialFocus, selectedRef, scroller]);
+  }, [engine, layout, initialCell, initialSelection, initialFocus, selectedRef, scroller, view]);
   return (
     <div className="relative flex min-h-0 flex-1">
       <div

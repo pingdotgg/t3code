@@ -37,9 +37,10 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
         focus: vi.fn(),
         focusAt: vi.fn(),
         focusAtEnd: vi.fn(),
+        focusWhereLeft: vi.fn(),
         pasteAtCodeBlockEnd: () => false,
         readSelectionRange: () => ({ start: prompt.length, end: prompt.length }),
-        isLiveTranscriptSelected: () => false,
+        endLiveTranscript: () => false,
         captureAttachmentInsertion: () => undefined,
         waitForComposition: () => undefined,
         requestSelectionRange: vi.fn(),
@@ -54,13 +55,13 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
       },
     },
     composerMenuItemsRef: { current: [] },
-    activeComposerMenuItemRef: { current: null },
+    readActiveComposerMenuItemId: () => null,
     setComposerDraftPrompt: vi.fn(),
     setComposerDraftThreadContexts: vi.fn(),
     setComposerDraftEnvironmentContexts: vi.fn(),
     setComposerCursor: vi.fn(),
     setComposerTrigger: vi.fn(),
-    setComposerHighlightedItemId: vi.fn(),
+    clearComposerHighlight: vi.fn(),
     dismissComposerTrigger: vi.fn(),
     nudgeComposerMenuHighlight: vi.fn(),
     onSelectComposerItem: vi.fn(),
@@ -135,6 +136,20 @@ describe.each([false, true])("composer list keys (rich text: %s)", (richText) =>
       expect(submitComposer).not.toHaveBeenCalled();
     },
   );
+});
+
+it.each([
+  ["README.md", true],
+  ["README.md an", false],
+])("Escape for an @%s search without results is taken: %s", (query, taken) => {
+  const { input } = setup(`@${query}`, true);
+  const onKey = composerCommandKeyHandler({
+    ...input,
+    resolveActiveComposerTrigger: () => ({
+      trigger: { kind: "path", query, rangeStart: 0, rangeEnd: query.length + 1 },
+    }),
+  });
+  expect(onKey("Escape", keyEvent("Escape", false))).toBe(taken);
 });
 
 describe("composer menu arrows", () => {

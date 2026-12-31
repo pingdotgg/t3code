@@ -129,6 +129,8 @@ export const HostDiskSnapshot = Schema.Struct({
   totalBytes: NonNegativeInt,
   /** True when T3 Code keeps its data or worktrees on this volume. */
   isT3Storage: Schema.optionalKey(Schema.Boolean),
+  /** A Windows drive mounted in WSL can also hold the distro's virtual disk. */
+  isWslDrive: Schema.optionalKey(Schema.Boolean),
 });
 export type HostDiskSnapshot = typeof HostDiskSnapshot.Type;
 
@@ -477,6 +479,7 @@ export const ShellEnvironmentPatch = Schema.Struct({
   SSL_CERT_DIR: Schema.optionalKey(Schema.NullOr(Schema.String)),
   NODE_EXTRA_CA_CERTS: Schema.optionalKey(Schema.NullOr(Schema.String)),
   T3CODE_TELEMETRY_ENABLED: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  T3CODE_TELEMETRY_TIER: Schema.optionalKey(Schema.NullOr(Schema.String)),
   DO_NOT_TRACK: Schema.optionalKey(Schema.NullOr(Schema.String)),
   T3CODE_FEATURE_FLAGS: Schema.optionalKey(Schema.NullOr(Schema.String)),
   T3CODE_RELEASE_BASE_URL: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -494,17 +497,40 @@ export type ShellEnvironmentPatch = typeof ShellEnvironmentPatch.Type;
 export const DesktopShellEnvironmentSnapshot = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("shellEnvironment"),
+  /** A login shell answered with a PATH. It can be a fallback shell, not the user's own. */
   discovered: Schema.Boolean,
+  /** The user's own login shell answered, so this environment holds its telemetry opt-outs. */
+  profileKnown: Schema.optionalKey(Schema.Boolean),
   platform: Schema.String,
   environment: ShellEnvironmentPatch,
 });
 export type DesktopShellEnvironmentSnapshot = typeof DesktopShellEnvironmentSnapshot.Type;
+
+/** Why Electron reports that the main window's renderer process is gone. */
+export const DESKTOP_RENDERER_GONE_REASONS = [
+  "abnormal-exit",
+  "killed",
+  "crashed",
+  "oom",
+  "launch-failed",
+  "integrity-failure",
+  "memory-eviction",
+] as const;
+
+/** The main window's renderer process died. It carries the reason only. */
+export const DesktopRendererGoneReport = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("desktopRendererGone"),
+  reason: Schema.Literals(DESKTOP_RENDERER_GONE_REASONS),
+});
+export type DesktopRendererGoneReport = typeof DesktopRendererGoneReport.Type;
 
 export const DesktopHostTelemetryMessage = Schema.Union([
   DesktopHostTelemetryHello,
   DesktopShellEnvironmentSnapshot,
   DesktopHostTelemetrySnapshot,
   DesktopUpdateStatusReport,
+  DesktopRendererGoneReport,
 ]);
 export type DesktopHostTelemetryMessage = typeof DesktopHostTelemetryMessage.Type;
 

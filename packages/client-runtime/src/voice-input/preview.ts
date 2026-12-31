@@ -1,5 +1,9 @@
-import type { SpeechStreamText } from "@t3tools/contracts";
-import { resolveTranscriptCommit, TRANSCRIPT_WORD_PATTERN } from "./controller.ts";
+import type { SpeechStreamText } from "@t3tools/contracts/speech";
+import {
+  resolveTranscriptCommit,
+  TRANSCRIPT_WORD_PATTERN,
+  type VoiceDraftSnapshot,
+} from "./controller.ts";
 
 type WordToken = {
   readonly word: string;
@@ -12,6 +16,7 @@ type VoicePreviewBoundary = {
   readonly before: string;
   readonly after: string;
   readonly typedAfterPreview: boolean;
+  readonly appendBoundary?: VoiceDraftSnapshot["appendBoundary"];
   readonly locale?: string | undefined;
 };
 
@@ -48,12 +53,13 @@ function tokenizeVoicePreview(preview: SpeechStreamText): {
 
 function previewBoundarySpaces(
   trimmed: string,
-  { before, after, locale, typedAfterPreview }: VoicePreviewBoundary,
+  { before, after, locale, typedAfterPreview, appendBoundary }: VoicePreviewBoundary,
 ): { readonly leading: string; readonly trailing: string } {
   if (before.length === 0 && after.length === 0) return { leading: "", trailing: "" };
   const snapshot = {
     ownerKey: "voice-live-preview",
     typedAfterPreview,
+    appendBoundary,
     text: `${before}${after}`,
     selection: { start: before.length, end: before.length },
   };

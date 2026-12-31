@@ -1,15 +1,31 @@
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 
+const DURATION_FIELDS = [
+  "weeks",
+  "days",
+  "hours",
+  "minutes",
+  "seconds",
+  "milliseconds",
+  "microseconds",
+  "nanoseconds",
+];
+
 /** The duration `input` is, or an error that names `what` and shows one that reads. */
-export const durationOf = (what: string, input: Duration.Input): Duration.Duration =>
-  Option.getOrThrowWith(
+export const durationOf = (what: string, input: Duration.Input): Duration.Duration => {
+  // Effect skips a field it does not know, so `{ minute: 5 }` would read as no time at all.
+  if (typeof input === "object" && !Duration.isDuration(input) && !Array.isArray(input)) {
+    checkOptions(what, input, DURATION_FIELDS);
+  }
+  return Option.getOrThrowWith(
     Duration.fromInput(input),
     () =>
       new Error(
         `${what} cannot read ${JSON.stringify(input)} as a duration. Write one such as "5 minutes".`,
       ),
   );
+};
 
 /**
  * Refuses an option the call does not take. A workflow file is not type-checked, so a misspelt or

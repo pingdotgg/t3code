@@ -1,5 +1,5 @@
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   buildMenuItems,
   type GitActionMenuItem,
@@ -202,7 +202,7 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
             icon="text.bubble"
             title={m(msg("Review changes"))}
             subtitle={m(msg("Inspect changes, uncommitted edits, and turn diffs"))}
-            disabled={busy || !isRepo}
+            disabled={busy || (!isRepo && !git.project?.trackedFolders?.length)}
             chevron
             onPress={() => {
               if (inspector?.onReviewChanges !== undefined) {

@@ -1,5 +1,5 @@
 import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
-import { DeviceOperationError } from "@t3tools/contracts";
+import { DeviceOperationError } from "@t3tools/contracts/device";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -7,7 +7,9 @@ import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import type { AgentDaemonEndpoint } from "./DeviceHost.ts";
 
@@ -60,12 +62,16 @@ export const writeAgentDeviceConfig = Effect.fn("AgentDeviceTarget.writeConfig")
     ...(endpoint.stateDir === undefined ? {} : { stateDir: endpoint.stateDir }),
   });
   if ((yield* fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""))) === content) return;
-  const temporary = yield* fs.makeTempFile({ directory: path.dirname(file), prefix: ".endpoint-" });
-  yield* Effect.gen(function* () {
-    yield* fs.chmod(temporary, 0o600);
-    yield* fs.writeFileString(temporary, content);
-    yield* fs.rename(temporary, file);
-  }).pipe(Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
+  yield* Effect.acquireUseRelease(
+    fs.makeTempDirectory({ directory: path.dirname(file), prefix: ".endpoint-" }),
+    (tempDir) =>
+      Effect.gen(function* () {
+        const temporary = path.join(tempDir, "config.tmp");
+        yield* fs.writeFileString(temporary, content, { mode: 0o600 });
+        yield* fs.rename(temporary, file);
+      }),
+    (tempDir) => fs.remove(tempDir, { recursive: true, force: true }).pipe(Effect.ignore),
+  );
 });
 
 const AgentCloseResult = Schema.Union([

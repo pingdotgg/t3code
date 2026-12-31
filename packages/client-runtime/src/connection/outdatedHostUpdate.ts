@@ -1,13 +1,12 @@
 import { msg } from "gt-i18n";
 import { MarkedText, translatableMessage } from "../errors/translatable.ts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_PROTOCOL_VERSION,
-  type EnvironmentId,
   type ExecutionEnvironmentDescriptor,
-  type ServerSelfUpdateInput,
-  type ServerSelfUpdateResult,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerSelfUpdateInput, ServerSelfUpdateResult } from "@t3tools/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -96,7 +95,8 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
         const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
         yield* discovery.refresh;
       }
-      yield* registry.setCompatibility(environmentId, null);
+      // An attempt started during the update can still report the old version, so drop it too.
+      yield* registry.setCompatibility(environmentId, null, { restart: true });
     });
 
     // A host updated by hand is already compatible, and a bare socket would be
