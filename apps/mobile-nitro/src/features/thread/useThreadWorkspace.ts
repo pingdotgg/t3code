@@ -53,6 +53,7 @@ export function useMissingWorkspace(
         environmentId: thread.environmentId,
         input: {
           path: cwd,
+          threadId: thread.id,
           failureKey: thread.runtime?.lastErrorSource ?? thread.latestRun?.runId ?? thread.id,
         },
       })

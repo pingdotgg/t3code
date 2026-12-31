@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { NonBlankString, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 const FILESYSTEM_BROWSE_PATH_MAX_LENGTH = 4096;
 export const FILESYSTEM_METADATA_PATH_MAX_LENGTH = 4096;
@@ -11,6 +11,8 @@ export const FilesystemGetMetadataInput = Schema.Struct({
   paths: Schema.Array(
     NonBlankString.check(Schema.isMaxLength(FILESYSTEM_METADATA_PATH_MAX_LENGTH)),
   ).check(Schema.isMinLength(1), Schema.isMaxLength(FILESYSTEM_METADATA_BATCH_LIMIT)),
+  /** Asks for `restorable`: the thread whose folder the only path is. */
+  threadId: Schema.optionalKey(ThreadId),
 });
 export type FilesystemGetMetadataInput = typeof FilesystemGetMetadataInput.Type;
 
@@ -24,7 +26,7 @@ export type FilesystemEntryMetadata = typeof FilesystemEntryMetadata.Type;
 // Entries follow request order; null means missing, unreadable, or unsupported.
 export const FilesystemGetMetadataResult = Schema.Struct({
   entries: Schema.Array(Schema.NullOr(FilesystemEntryMetadata)),
-  /** The only requested path is a thread's missing worktree that its next message tries to restore. */
+  /** The next message of the requested `threadId` tries to restore its missing worktree. */
   restorable: Schema.optionalKey(Schema.Boolean),
 });
 export type FilesystemGetMetadataResult = typeof FilesystemGetMetadataResult.Type;

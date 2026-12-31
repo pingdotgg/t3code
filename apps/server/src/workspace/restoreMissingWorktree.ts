@@ -1,7 +1,9 @@
 import { ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FilesystemGetMetadataInput } from "@t3tools/contracts/filesystem";
 import type { OrchestrationV2LinkOrigin } from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
 import type { TerminalCwdNotFoundError } from "@t3tools/contracts/terminal";
+import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
@@ -21,6 +23,7 @@ import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
+import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import { TerminalCwdRecovery } from "../terminal/Manager.ts";
@@ -636,6 +639,29 @@ export const layerThreadWorktreeRestore = Layer.effect(
     };
   }),
 );
+
+/** File metadata that also tells the thread asking about its missing folder what a message would do. */
+export const makeGetWorkspaceMetadata = Effect.fn(
+  "restoreMissingWorktree.makeGetWorkspaceMetadata",
+)(function* <LookupError>(
+  getThreadShell: (threadId: ThreadId) => Effect.Effect<WorktreeThread | null, LookupError>,
+) {
+  const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+  const findRemovedWorktree = yield* makeFindRemovedWorktree();
+  return Effect.fn("restoreMissingWorktree.getWorkspaceMetadata")(function* (
+    input: FilesystemGetMetadataInput,
+  ) {
+    const result = yield* workspaceFileSystem.getMetadata(input);
+    const { threadId, paths } = input;
+    if (threadId === undefined || paths.length !== 1 || result.entries[0] !== null) return result;
+    const thread = yield* getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+    // Metadata never reads from a network host, so neither does this.
+    if (thread === null || thread.worktreePath !== paths[0] || isNetworkPath(thread.worktreePath))
+      return result;
+    const removed = yield* findRemovedWorktree(thread);
+    return Option.isSome(removed) ? { ...result, restorable: true } : result;
+  });
+});
 
 // Worktree setup uses terminals, so recovery must stay outside TerminalManager.
 export const makePrepareTerminalLaunch = Effect.fn(

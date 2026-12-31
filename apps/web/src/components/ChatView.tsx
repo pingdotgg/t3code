@@ -1395,6 +1395,7 @@ export default function ChatView(props: ChatViewProps) {
           environmentId,
           input: {
             path: workspacePath,
+            threadId,
             failureKey: serverRuntime?.lastErrorSource ?? activeLatestRun?.runId ?? routeThreadKey,
           },
         })

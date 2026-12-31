@@ -283,10 +283,9 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import {
-  makeFindRemovedWorktree,
+  makeGetWorkspaceMetadata,
   makePrepareTerminalLaunch,
 } from "./workspace/restoreMissingWorktree.ts";
-import { makeIsManagedWorktreePath } from "./worktreesDirectory.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -3570,26 +3569,9 @@ const layerWsRpc = (
         const layoutCommandApprovalWrites =
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
-        const findRemovedWorktree = yield* makeFindRemovedWorktree();
-        const getFilesystemMetadata = Effect.fnUntraced(function* (
-          input: Parameters<typeof workspaceFileSystem.getMetadata>[0],
-        ) {
-          const result = yield* workspaceFileSystem.getMetadata(input);
-          const [worktreePath, ...others] = input.paths;
-          if (worktreePath === undefined || others.length > 0 || result.entries[0] !== null)
-            return result;
-          if (!(yield* isManagedWorktreePath(worktreePath))) return result;
-          const restoring = yield* threadManagement.getShellSnapshot({ worktreePath }).pipe(
-            Effect.flatMap(({ threads }) =>
-              Effect.findFirst(threads, (thread) =>
-                Effect.map(findRemovedWorktree(thread), Option.isSome),
-              ),
-            ),
-            Effect.orElseSucceed(() => Option.none()),
-          );
-          return Option.isSome(restoring) ? { ...result, restorable: true } : result;
-        });
+        const getWorkspaceMetadata = yield* makeGetWorkspaceMetadata(
+          threadManagement.getThreadShell,
+        );
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
         const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
@@ -4835,7 +4817,7 @@ const layerWsRpc = (
               ),
             ),
           [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
-          [WS_METHODS.filesystemGetMetadata]: (input) => getFilesystemMetadata(input),
+          [WS_METHODS.filesystemGetMetadata]: (input) => getWorkspaceMetadata(input),
           [WS_METHODS.filesystemBrowse]: (input) =>
             workspaceEntries.browse(input).pipe(
               Effect.mapError(
