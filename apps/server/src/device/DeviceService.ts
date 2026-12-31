@@ -133,6 +133,7 @@ const sshProbeFailureMessage = (error: DeviceHost.DeviceHostError): string => {
 const isToolchainInstallError = Schema.is(DeviceToolchainInstallError);
 
 const actionableHostFailure = (error: DeviceHost.DeviceHostError): string | undefined => {
+  if (error.platformReason) return error.platformReason;
   if (error.step === "probe") return sshProbeFailureMessage(error);
   if (isToolchainInstallError(error.cause) && error.cause.reason === "npm_not_found")
     return error.cause.message;
@@ -523,6 +524,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const setHostStatus = (
     hostId: DeviceHostId,
     status: DeviceServiceState["hostStatuses"][string],
+    summary?: DeviceHostSummary,
   ) =>
     Effect.suspend(() =>
       !hosts.has(hostId)
@@ -537,6 +539,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 : undefined);
             return {
               ...state,
+              ...(summary
+                ? { hosts: state.hosts.map((host) => (host.id === hostId ? summary : host)) }
+                : {}),
               ...(hostId === LOCAL_DEVICE_HOST_ID
                 ? { hostStatus: status.status, hostStatusDetail: detail }
                 : {}),
@@ -557,6 +562,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }),
     );
 
+  const reportHostFailure = (
+    host: DeviceHost.DeviceHost["Service"],
+    error: Effect.Error<ReturnType<typeof host.ensureAgentReady>>,
+  ) => {
+    const detail =
+      (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message;
+    const status = { status: "failed", detail } as const;
+    return error._tag === "DeviceHostError" && error.platformReason
+      ? Effect.flatMap(host.summary, (summary) => setHostStatus(host.id, status, summary))
+      : setHostStatus(host.id, status);
+  };
+
   const readiness: DeviceService["Service"]["readiness"] = Effect.fn("DeviceService.readiness")(
     function* (hostId) {
       const host = yield* resolveHost(hostId);
@@ -573,13 +590,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           setHostStatus(host.id, { status, detail }).pipe(Effect.asVoid),
         )
         .pipe(
-          Effect.tapError((error) =>
-            setHostStatus(host.id, {
-              status: "failed",
-              detail:
-                (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
-            }),
-          ),
+          Effect.tapError((error) => reportHostFailure(host, error)),
           Effect.mapError(
             (error) =>
               new DeviceHostUnavailableError({
@@ -633,13 +644,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
         )
         .pipe(
-          Effect.tapError((error) =>
-            setHostStatus(host.id, {
-              status: "failed",
-              detail:
-                (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
-            }),
-          ),
+          Effect.tapError((error) => reportHostFailure(host, error)),
           Effect.mapError(
             (error) =>
               new DeviceHostUnavailableError({
