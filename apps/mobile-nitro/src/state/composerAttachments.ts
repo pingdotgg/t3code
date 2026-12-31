@@ -66,14 +66,7 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import {
-  clearComposerDraft,
-  type ComposerDraft,
-  readComposerDraft,
-  restoreComposerDraft,
-  setComposerDraftFiles,
-  setNewChatTarget,
-} from "./composerDrafts.ts";
+import { readComposerDraft, setComposerDraftFiles, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -481,32 +474,12 @@ function setDraft(
   // An unsent new chat saves its files with its picks, including imports that finish after it closed.
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat && newChatPicks) setNewChatTarget(newChat, { ...newChatPicks, attachments });
-  else setComposerDraftFiles(key, environmentId, attachments);
+  else
+    setComposerDraftFiles(key, environmentId, [...(sendingFiles.get(key) ?? []), ...attachments]);
 }
 
-/** Switch the editor and its attachment strip together when a recovered message takes over. */
-export function advanceComposerDraft(key: string, environmentId: EnvironmentId): void {
-  const next = readComposerDraft(key).remaining?.[0];
-  clearComposerDraft(key, { showNext: true });
-  if (next?.files) restoreDraftAttachments(key, environmentId, next.files.attachments);
-}
-
-export function restoreFailedDraft(
-  key: string,
-  environmentId: EnvironmentId,
-  text: string,
-  records: ComposerDraft["records"],
-  attachments: ReadonlyArray<DraftAttachment>,
-): void {
-  const draft = readComposerDraft(key);
-  if (draft.newChat || draft.newChatPicks) {
-    restoreComposerDraft(key, text, records);
-    if (attachments.length) restoreDraftAttachments(key, environmentId, attachments);
-    return;
-  }
-  restoreComposerDraft(key, text, records, { environmentId, attachments });
-  setLiveDraft(key, environmentId, readComposerDraft(key).files?.attachments ?? EMPTY);
-}
+/** A thread's files on their way out. Its saved draft names them until the send settles. */
+const sendingFiles = new Map<string, ReadonlyArray<DraftAttachment>>();
 
 export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
@@ -569,12 +542,23 @@ export function takeDraftAttachments(
 ): () => void {
   const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
   const ids = new Set(attachments.map((attachment) => attachment.id));
-  // The outbox takes a new chat's saved picks. Thread files travel with keepUnsentMessage.
-  const left = readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id));
-  if (readComposerDraft(key).newChat) setLiveDraft(key, environmentId, left);
-  else setDraft(key, environmentId, left);
+  const sending = [...(sendingFiles.get(key) ?? []), ...attachments];
+  if (attachments.length > 0) sendingFiles.set(key, sending);
+  // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
+  setLiveDraft(
+    key,
+    environmentId,
+    readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
+  );
   // A failed send releases before it restores, so let go only once the restored draft holds them.
   return () => {
+    // A thread's saved draft named them until the send settled, so a kill mid-send keeps them.
+    const left = (sendingFiles.get(key) ?? []).filter((attachment) => !ids.has(attachment.id));
+    if (left.length > 0) sendingFiles.set(key, left);
+    else sendingFiles.delete(key);
+    if (!readComposerDraft(key).newChat) {
+      setComposerDraftFiles(key, environmentId, [...left, ...readDraftAttachments(key)]);
+    }
     queueMicrotask(() => {
       for (const release of releases) release();
     });

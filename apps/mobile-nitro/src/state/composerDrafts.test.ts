@@ -68,7 +68,7 @@ vi.mock("../platform/native.ts", () => ({
         version: 1,
         unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
         drafts: {
-          "recovered:chat": savedNewChat("/side Typed since", "new"),
+          "recovered:chat": savedNewChat("Typed since", "new"),
           "env:idle~queued-edit~run-1": {
             text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
           },
@@ -78,10 +78,6 @@ vi.mock("../platform/native.ts", () => ({
           },
           "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
           "env:typing": { text: "Unsent draft" },
-          "env:overlap": {
-            text: "/side Why?",
-            remaining: [{ text: "Earlier question", records: [] }],
-          },
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
@@ -122,10 +118,8 @@ const {
   composerDraftContext,
   flushComposerDrafts,
   keepUnsentMessage,
-  moveComposerDraft,
   readComposerDraft,
   restoreComposerDraft,
-  setComposerDraftFiles,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -230,8 +224,7 @@ it("warns once while drafts cannot be saved, and saves them when the app leaves"
 it("merges a draft it can read again into the new chat typed since, files included", async () => {
   await waitForComposerDraftsLoaded();
   expect(readComposerDraft("recovered:chat")).toMatchObject({
-    // New chats have no side command. Both prompts must be visible before the outbox takes them.
-    text: "Recovered\n\n/side Typed since",
+    text: "Recovered\n\nTyped since",
     newChatPicks: {
       modelSelection: { model: "new" },
       attachments: [{ id: "new" }, { id: "old" }],
@@ -274,15 +267,6 @@ it("keeps sent messages in the file, ahead of the next text, until they have lef
 });
 
 it("saves the side command and context only until dispatch, separate from newer text", async () => {
-  await waitForComposerDraftsLoaded();
-  expect(readComposerDraft("env:overlap").text).toBe("/side Why?");
-  moveComposerDraft("env:overlap", "env:moved", ref.environmentId);
-  expect(readComposerDraft("env:overlap").text).toBe("");
-  clearComposerDraft("env:moved");
-  setComposerDraftText("env:moved", "Linked prompt");
-  clearComposerDraft("env:moved", { showNext: true });
-  expect(readComposerDraft("env:moved")).toEqual({ text: "Earlier question", records: [] });
-
   const key = "env:side";
   const record = threadContextRecord(ref, "Build");
   const text = `/side Check ${formatComposerContextReference(record)}`;
@@ -292,45 +276,14 @@ it("saves the side command and context only until dispatch, separate from newer 
   };
   setComposerDraftText(key, text);
   clearComposerDraft(key);
-  const olderSent = keepUnsentMessage(key, "Earlier question", []);
-  const sent = keepUnsentMessage(key, text, [record]);
+  const sent = keepUnsentMessage(key, text, [record], { onlyIfEmpty: true });
   expect(readComposerDraft(key).text).toBe("");
-  expect(await saved()).toMatchObject({
-    text,
-    context: { records: [record] },
-    remaining: [{ text: "Earlier question", records: [] }],
-  });
-  olderSent();
   expect(await saved()).toMatchObject({ text, context: { records: [record] } });
-  expect((await saved()).remaining).toBeUndefined();
-  setComposerDraftText(key, text);
-  expect(await saved()).toEqual({ text, context: { version: 1, records: [record] } });
-  setComposerDraftText(key, "/side Different question");
-  expect(await saved()).toEqual({
-    text: "/side Different question",
-    remaining: [{ text, records: [record] }],
-  });
   setComposerDraftText(key, "Next question");
-  expect(await saved()).toEqual({
-    text: "Next question",
-    remaining: [{ text, records: [record] }],
-  });
+  expect(await saved()).toEqual({ text: "Next question" });
   clearComposerDraft(key);
   sent();
   expect(await saved()).toBeUndefined();
-  setComposerDraftText(key, "New text");
-  const log = { ...savedNewChat("", "log").newChatPicks.attachments[0]!, kind: "file" as const };
-  setComposerDraftFiles(key, ref.environmentId, [log]);
-  restoreComposerDraft(key, text, [record]);
-  expect(readComposerDraft(key)).toMatchObject({ text, records: [record] });
-  const destination = EnvironmentId.make("destination");
-  moveComposerDraft(key, "destination:side", destination);
-  clearComposerDraft("destination:side", { showNext: true });
-  expect(readComposerDraft("destination:side")).toEqual({
-    text: "New text",
-    records: [],
-    files: { environmentId: destination, attachments: [log] },
-  });
 });
 
 it("drops a removed environment's unsent new chat, picks and files included", async () => {

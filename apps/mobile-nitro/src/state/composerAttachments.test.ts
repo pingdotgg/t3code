@@ -29,21 +29,17 @@ import {
   addPastedImages,
   addPastedTextAttachment,
   addSharedAttachmentFiles,
-  advanceComposerDraft,
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
   pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
-  restoreFailedDraft,
   takeDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
 import {
   composerDraftContext,
-  flushComposerDrafts,
-  keepUnsentMessage,
   readComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
@@ -52,7 +48,6 @@ import {
 
 const {
   registry,
-  draftFile,
   phaseAtoms,
   configAtoms,
   runAttachmentUploadCycle,
@@ -61,7 +56,6 @@ const {
   pickDocuments,
 } = vi.hoisted(() => ({
   registry: { current: undefined as unknown },
-  draftFile: { current: "" },
   phaseAtoms: new Map<string, unknown>(),
   configAtoms: new Map<string, unknown>(),
   runAttachmentUploadCycle: vi.fn(),
@@ -80,13 +74,11 @@ vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
 vi.mock("../platform/native.ts", () => ({
-  randomUUID: () => `attachment-${++nextId}`,
+  randomUUID: () => "id",
   t3Platform: () => ({
     readDocumentFile: async () => undefined,
     readCacheFile: async () => undefined,
-    writeDocumentFile: async (name: string, contents: string) => {
-      if (name === "composer-drafts.json") draftFile.current = contents;
-    },
+    writeDocumentFile: async () => {},
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
@@ -125,7 +117,6 @@ vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => (
 // One module instance for the file: re-importing it per test re-evaluates the workspace packages
 // it pulls in, which under a loaded CI runner outlasted the test timeout. Each test gets its own
 // environment and draft key instead, since the module keys all of its state by those.
-let nextId = 0;
 const atoms = AtomRegistry.make();
 registry.current = atoms;
 
@@ -415,52 +406,6 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
   });
 });
 
-it("keeps a later prompt's file off a failed side question and returns it on retry", async () => {
-  const { environmentId } = environment("side-files", "reconnecting", {
-    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
-  });
-  const key = `${environmentId}:thread`;
-  await waitForComposerDraftsLoaded();
-  const side = "/side Earlier question";
-  const newer = "Analyze the attached log";
-  await addPastedTextAttachment({ key, environmentId, text: "original" });
-  const original = readDraftAttachments(key);
-  setComposerDraftText(key, side);
-  const release = takeDraftAttachments(key, environmentId, original);
-  const sent = keepUnsentMessage(key, side, [], { environmentId, attachments: original });
-  advanceComposerDraft(key, environmentId);
-  setComposerDraftText(key, newer);
-  await addPastedTextAttachment({ key, environmentId, text: "a newer log" });
-  const log = readDraftAttachments(key);
-  expect(log).toHaveLength(1);
-  expect(original).toHaveLength(1);
-  const saved = async () => {
-    await flushComposerDrafts();
-    return JSON.parse(draftFile.current).drafts[key];
-  };
-  expect(await saved()).toMatchObject({
-    text: newer,
-    files: { attachments: log },
-    remaining: [{ text: side, files: { attachments: original } }],
-  });
-  sent();
-  release();
-  restoreFailedDraft(key, environmentId, side, [], original);
-  expect(readComposerDraft(key).text).toBe(side);
-  expect(readDraftAttachments(key)).toEqual(original);
-  expect(await saved()).toMatchObject({
-    text: side,
-    files: { attachments: original },
-    remaining: [{ text: newer, files: { attachments: log } }],
-  });
-  const retry = takeDraftAttachments(key, environmentId, readDraftAttachments(key));
-  advanceComposerDraft(key, environmentId);
-  retry();
-  expect(readComposerDraft(key).text).toBe(newer);
-  expect(readDraftAttachments(key)).toEqual(log);
-  expect(await saved()).toEqual({ text: newer, files: { environmentId, attachments: log } });
-});
-
 it("saves a thread's unsent file with its draft until the message has left", async () => {
   const { environmentId } = environment("thread-files", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
@@ -473,16 +418,10 @@ it("saves a thread's unsent file with its draft until the message has left", asy
 
   // A file attached while the first is on its way out is saved beside it, not over it.
   const release = takeDraftAttachments(key, environmentId, attachments);
-  const sent = keepUnsentMessage(key, "Read this", [], { environmentId, attachments });
   await addPastedTextAttachment({ key, environmentId, text: "another long paste" });
   const added = readDraftAttachments(key);
   expect(added).toHaveLength(1);
-  await flushComposerDrafts();
-  expect(JSON.parse(draftFile.current).drafts[key].files.attachments).toEqual([
-    ...attachments,
-    ...added,
-  ]);
-  sent();
+  expect(readComposerDraft(key).files?.attachments).toEqual([...attachments, ...added]);
   release();
   expect(readComposerDraft(key).files?.attachments).toEqual(added);
 });

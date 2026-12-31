@@ -830,9 +830,8 @@ export function useThreadComposerState(input: {
         clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
         const started = await starting;
         if (AsyncResult.isSuccess(started) && started.value) {
-          pending.onSent();
           scheduleUnusedComposerAttachmentCleanup(attachments);
-        } else if (!pending.restoreArchived()) {
+        } else if (!pending.isArchived()) {
           // Restore with uncapped append; a capped merge could drop attachments added meanwhile.
           // A failed disk write still leaves the merged draft in memory, and the append saves again.
           await mergeComposerDraftContent(threadKey, {
@@ -841,7 +840,6 @@ export function useThreadComposerState(input: {
             attachments: [],
           }).catch(() => undefined);
           appendComposerDraftAttachments(threadKey, attachments, { restore: true });
-          pending.onSent();
           if (AsyncResult.isFailure(started)) {
             const error = squashAtomCommandFailure(started);
             const m = await getMessages();
@@ -851,6 +849,7 @@ export function useThreadComposerState(input: {
             );
           }
         }
+        pending.onSent();
         startingSideChatRef.current = false;
         for (const release of fileHolds) release();
       }

@@ -231,7 +231,7 @@ vi.mock("./use-composer-drafts", async () => {
     isFreshSessionPending: () => state.freshPending,
     setFreshSessionPending: state.setFreshPending,
     clearComposerDraftContent: state.clearDraft,
-    keepUnsentSideChat: () => ({ onSent: () => {}, restoreArchived: () => false }),
+    keepUnsentSideChat: () => ({ onSent: () => {}, isArchived: () => false }),
     clearComposerDraft: state.clearDraft,
     flushComposerDrafts: async () => {},
     setComposerDraftText: (_key: string, text: string) => {

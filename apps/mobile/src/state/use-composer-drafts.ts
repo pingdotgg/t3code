@@ -732,8 +732,6 @@ interface SignedOutDrafts {
 
 interface ComposerCloudDraftState {
   readonly accountId: string | null;
-  // Sign-out retains accountId for cleanup. Only a completed restore makes its drafts live.
-  readonly draftsRestored?: boolean;
   readonly signedOut: Record<string, SignedOutDrafts>;
 }
 
@@ -874,12 +872,6 @@ function withComposerDraft(
     const next = { ...current };
     delete next[draftKey];
     return next;
-  }
-  // A settings edit replaces the draft object but keeps the same pending question.
-  // Once its content changes, even retyping the same text is a new draft.
-  const previous = current[draftKey];
-  if (previous && sameComposerDraftContent(previous, draft)) {
-    carryArchivedSideChat(previous, draft);
   }
   return { ...current, [draftKey]: draft };
 }
@@ -1050,68 +1042,22 @@ async function loadPersistedComposerState(): Promise<
 
 // Side chats bypass the outbox. Keep the command on disk while the fork is pending,
 // without putting it back in the editor or combining it with a new message.
-interface ArchivedSideChat {
-  readonly owner: string;
-}
-const archivedSideChats = new WeakMap<ComposerDraft, ArchivedSideChat>();
-
-function carryArchivedSideChat(previous: ComposerDraft, next: ComposerDraft): ComposerDraft {
-  const archived = archivedSideChats.get(previous);
-  if (archived) archivedSideChats.set(next, archived);
-  return next;
-}
-
-interface UnsentSideChat {
-  readonly draft: ComposerDraft;
-  archived?: ArchivedSideChat;
-}
-const unsentSideChats = new Map<string, UnsentSideChat>();
+const unsentSideChats = new Map<string, { readonly draft: ComposerDraft; archived: boolean }>();
 
 export function keepUnsentSideChat(key: string, draft: ComposerDraft) {
-  const pending: UnsentSideChat = { draft };
+  const pending = { draft, archived: false };
   unsentSideChats.set(key, pending);
-  const settle = (sent: boolean) => {
-    if (pending.archived) {
-      const { owner } = pending.archived;
-      const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
-      // An unreadable queued message can keep the archive around after sign-in.
-      const saved =
-        cloud.accountId === owner && cloud.draftsRestored ? undefined : cloud.signedOut[owner];
-      const drafts = saved?.drafts ?? appAtomRegistry.get(composerDraftsAtom);
-      const current = drafts[key];
-      // A replacement can have the same text. Only clear the snapshot we archived.
-      // Dispatch can still be rejected, in which case the owner gets the question back.
-      const matches = current !== undefined && archivedSideChats.get(current) === pending.archived;
-      if (sent && !matches) return;
-      if (!sent && matches) return;
-      const next = sent
-        ? clearComposerDraftContentState(drafts, key)
-        : { ...drafts, [key]: current ? mergeSavedComposerDraft(current, draft) : draft };
-      if (saved) {
-        appAtomRegistry.set(composerCloudDraftsAtom, {
-          ...cloud,
-          signedOut: { ...cloud.signedOut, [owner]: { ...saved, drafts: next } },
-        });
-      } else if (cloud.accountId === owner) {
-        // The owner signed back in before dispatch.
-        appAtomRegistry.set(composerDraftsAtom, next);
-      } else return;
-    } else {
+  return {
+    onSent: () => {
       if (unsentSideChats.get(key) !== pending) return;
       unsentSideChats.delete(key);
-    }
-    schedulePersistComposerState();
-    void flushComposerDrafts().catch((error) => {
-      console.warn("[composer-drafts] failed to persist a sent draft", error);
-    });
-  };
-  return {
-    onSent: () => settle(true),
-    restoreArchived: () => {
-      if (!pending.archived) return false;
-      settle(false);
-      return true;
+      schedulePersistComposerState();
+      void flushComposerDrafts().catch((error) => {
+        console.warn("[composer-drafts] failed to persist a sent draft", error);
+      });
     },
+    /** Sign-out put the question with its account's drafts, so a failed start must not restore it. */
+    isArchived: () => pending.archived,
   };
 }
 
@@ -1542,10 +1488,8 @@ export async function archiveCloudComposerDrafts(
     if (environmentId !== null && environmentIds.has(environmentId)) {
       savedDrafts[key] = draft;
       const pending = unsentSideChats.get(key);
-      if (pending) {
-        pending.archived = { owner };
-        if (draft !== current[key]) archivedSideChats.set(draft, pending.archived);
-      }
+      // A newer draft was archived in its place, so a failed start still has to restore it.
+      if (pending) pending.archived = draft !== current[key];
       unsentSideChats.delete(key);
       delete remaining[key];
     }
@@ -1680,11 +1624,12 @@ export async function removeDeliveredCloudQueuedMessage(
 
 export async function restoreCloudComposerDrafts(accountId: string): Promise<void> {
   await waitForComposerDraftsLoaded();
-  const archive = appAtomRegistry.get(composerCloudDraftsAtom).signedOut[accountId];
-  if (archive) {
+  const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
+  const saved = cloud.signedOut[accountId];
+  if (saved) {
     if (!(await threadOutboxManager.load()))
       throw new Error((await getMessages())(msg("Could not restore queued messages.")));
-    for (const message of archive.queuedMessages) {
+    for (const message of saved.queuedMessages) {
       const alreadyQueued = Object.values(
         appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
       )
@@ -1692,11 +1637,6 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
         .some((current) => current.messageId === message.messageId);
       if (!alreadyQueued) await threadOutboxManager.enqueue(message);
     }
-  }
-  // A side question may have left while the outbox was loading.
-  const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
-  const saved = cloud.signedOut[accountId];
-  if (saved) {
     updateComposerDrafts((current) => {
       const restored = { ...current };
       for (const [key, draft] of Object.entries(saved.drafts)) {
@@ -1719,7 +1659,7 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
       unreadableQueuedMessages: saved.unreadableQueuedMessages,
     };
   }
-  appAtomRegistry.set(composerCloudDraftsAtom, { accountId, draftsRestored: true, signedOut });
+  appAtomRegistry.set(composerCloudDraftsAtom, { accountId, signedOut });
   schedulePersistComposerState();
   await flushComposerDrafts();
 }
@@ -1986,7 +1926,7 @@ export function setComposerDraftAttachmentUpload(
       return current;
     return {
       ...current,
-      [draftKey]: carryArchivedSideChat(draft, {
+      [draftKey]: {
         ...draft,
         attachments: draft.attachments.map((candidate) =>
           candidate.id === attachment.id
@@ -1997,7 +1937,7 @@ export function setComposerDraftAttachmentUpload(
               }
             : candidate,
         ),
-      }),
+      },
     };
   });
   if (previous) scheduleUnusedComposerAttachmentCleanup([previous]);
@@ -2316,18 +2256,12 @@ export async function mergeComposerDraftContent(
   return { skippedAttachmentCount };
 }
 
-function sameComposerDraftContent(a: ComposerDraft, b: ComposerDraft): boolean {
+export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): boolean {
   return (
     a.text === b.text &&
     a.attachments === b.attachments &&
     a.context === b.context &&
-    a.importedShareIds === b.importedShareIds
-  );
-}
-
-export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): boolean {
-  return (
-    sameComposerDraftContent(a, b) &&
+    a.importedShareIds === b.importedShareIds &&
     a.modelSelection === b.modelSelection &&
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&

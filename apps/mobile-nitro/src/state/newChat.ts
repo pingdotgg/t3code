@@ -298,7 +298,7 @@ export async function moveUnsentNewChats(
             : {}),
         };
         const movedKey = `${to.environmentId}:${newChat.threadId}`;
-        moveComposerDraft(key, movedKey, to.environmentId);
+        moveComposerDraft(key, movedKey);
         moveDraftAttachments(key, movedKey, to.environmentId);
         moveReviewComments(newChat, moved);
         appAtomRegistry.set(composerSettingsAtom(moved), settings);

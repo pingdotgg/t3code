@@ -115,7 +115,6 @@ import {
   addPastedImages,
   addPastedTextAttachment,
   addVoiceRecording,
-  advanceComposerDraft,
   attachmentSendBlockReason,
   type DraftAttachment,
   draftImportsPending,
@@ -124,7 +123,6 @@ import {
   readDraftAttachments,
   removeDraftAttachment,
   restoreDraftAttachments,
-  restoreFailedDraft,
   takeDraftAttachments,
   trackDraftImport,
   uploadAttachmentsForSend,
@@ -141,6 +139,7 @@ import {
   keepUnsentMessage,
   queuedEditDraftKey,
   readComposerDraft,
+  restoreComposerDraft,
   sentOverSuggestionAtom,
   setComposerDraftText,
   setFreshSessionPending,
@@ -896,8 +895,8 @@ export const Composer = memo(function Composer(props: {
   };
   // The text and the mention records it named both leave with a send.
   const clearDraft = () => {
-    advanceComposerDraft(draftKey, environmentId);
-    replaceDraft(readComposerDraft(draftKey).text);
+    replaceDraft("");
+    clearComposerDraft(draftKey);
   };
   // Restore records before replacing the draft so chip sync resolves them instead of marking them unavailable.
   const restoreDraft = (
@@ -907,7 +906,10 @@ export const Composer = memo(function Composer(props: {
     restoreReviewComments?: () => void,
   ) => {
     Atom.batch(() => {
-      restoreFailedDraft(draftKey, environmentId, text, records, attachmentsToRestore);
+      restoreComposerDraft(draftKey, text, records);
+      if (attachmentsToRestore.length > 0) {
+        restoreDraftAttachments(draftKey, environmentId, attachmentsToRestore);
+      }
       restoreReviewComments?.();
     });
     replaceDraft(readComposerDraft(draftKey).text);
@@ -1429,10 +1431,9 @@ export const Composer = memo(function Composer(props: {
       references = uploaded.references;
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
-    const files = { environmentId, attachments: sending };
     // The outbox keeps a new chat. Side chats take their review comments below.
     let messageSent =
-      props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records, files);
+      props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records);
     const release = () => {
       messageSent();
       releaseAttachments();
@@ -1503,17 +1504,18 @@ export const Composer = memo(function Composer(props: {
     if (sideChat) {
       const reviewComments = takeReviewComments(
         props.threadRef,
-        text,
+        sideChat.prompt,
         sendingReviewCommentIds,
         records.length,
       );
       const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
-      messageSent = keepUnsentMessage(draftKey, reviewComments.text, sideRecords, files);
+      messageSent = keepUnsentMessage(draftKey, `/side ${reviewComments.text}`, sideRecords, {
+        onlyIfEmpty: true,
+      });
       if (reviewComments.context !== undefined) void flushComposerDrafts();
-      const prompt = parseSideChatCommand(reviewComments.text)?.prompt ?? sideChat.prompt;
       const started = await startSideChat({
         source: props.threadRef,
-        prompt: restoreAttachmentOnlyBootstrapPrompt(prompt, references.length > 0),
+        prompt: restoreAttachmentOnlyBootstrapPrompt(reviewComments.text, references.length > 0),
         onSent: () => {
           messageSent();
           void flushComposerDrafts();
@@ -1561,7 +1563,7 @@ export const Composer = memo(function Composer(props: {
     const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
     // The comments just left their own file, so the saved message carries them from here.
     messageSent();
-    messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords, files);
+    messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords);
     if (reviewComments.context !== undefined) void flushComposerDrafts();
     if (reviewComments.text.length === 0 && references.length === 0) {
       settle(null);

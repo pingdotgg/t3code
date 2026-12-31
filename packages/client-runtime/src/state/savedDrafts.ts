@@ -1,9 +1,3 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  COMPOSER_CONTEXT_MAX_RECORDS,
-  type ComposerContextRecord,
-} from "@t3tools/contracts/composerContext";
-import { parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -57,77 +51,4 @@ export function mergeSavedDraftAttachments<Attachment extends { readonly id: str
 ): ReadonlyArray<Attachment> {
   const ids = new Set(current.map((attachment) => attachment.id));
   return [...current, ...saved.filter((attachment) => !ids.has(attachment.id))];
-}
-
-interface DraftMessage<Attachment> {
-  readonly text: string;
-  readonly records: ReadonlyArray<ComposerContextRecord>;
-  readonly files?: {
-    readonly environmentId: EnvironmentId;
-    readonly attachments: ReadonlyArray<Attachment>;
-  };
-}
-
-interface RecoverableDraft<Attachment> extends DraftMessage<Attachment> {
-  readonly remaining?: ReadonlyArray<DraftMessage<Attachment>>;
-}
-
-/** A side command must not absorb another prompt. In a new chat it is ordinary text. */
-export function mergeSavedDraftMessage<Attachment extends { readonly id: string }>(
-  draft: RecoverableDraft<Attachment>,
-  incoming: DraftMessage<Attachment>,
-  mode: "new-chat" | "thread" | "pending-send" | "failed-send",
-): RecoverableDraft<Attachment> {
-  const { text, records, files } = incoming;
-  // Either order can occur when a thread reopens during dispatch. Keep the
-  // newer text in the editor and the other message with its own mention records.
-  if (
-    draft.text !== text &&
-    mode !== "new-chat" &&
-    (draft.text.trim() || draft.files?.attachments.length) &&
-    (text.trim() || files?.attachments.length) &&
-    (parseSideChatCommand(draft.text) || parseSideChatCommand(text))
-  ) {
-    // A failed send gets its attachments back in the live composer.
-    const restoring = mode === "failed-send";
-    const other = restoring ? draft : incoming;
-    const { files: _files, ...current } = draft;
-    return {
-      ...(restoring ? { ...current, ...incoming } : draft),
-      remaining: [
-        {
-          text: other.text,
-          records: other.records.slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
-          ...(other.files ? { files: other.files } : {}),
-        },
-        ...(draft.remaining ?? []),
-      ],
-    };
-  }
-  // A send's files precede later picks. Reloading keeps the current draft's files first.
-  const [first, second] =
-    mode === "pending-send" || mode === "failed-send" ? [files, draft.files] : [draft.files, files];
-  const combined =
-    first && second
-      ? {
-          ...first,
-          attachments: mergeSavedDraftAttachments(first.attachments, second.attachments),
-        }
-      : (draft.files ?? files);
-  return {
-    ...draft,
-    ...(combined ? { files: combined } : {}),
-    text:
-      text === "" || draft.text === text
-        ? draft.text
-        : draft.text === ""
-          ? text
-          : `${text}\n\n${draft.text}`,
-    records: [
-      ...records,
-      ...draft.records.filter(
-        (record) => !records.some((restored) => restored.contextId === record.contextId),
-      ),
-    ],
-  };
 }

@@ -17,7 +17,6 @@ import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   createDraftSaveReporter,
   mergeSavedDraftAttachments,
-  mergeSavedDraftMessage,
   readSavedDrafts,
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
@@ -76,15 +75,6 @@ const DraftFiles = Schema.Struct({
   attachments: Schema.Array(SavedDraftAttachment),
 });
 
-// A side command and an ordinary message must be recovered one at a time.
-const RecoveryMessages = Schema.Array(
-  Schema.Struct({
-    text: Schema.String,
-    records: OrchestrationMessageContext.fields.records,
-    files: Schema.optionalKey(DraftFiles),
-  }),
-);
-
 export interface ComposerDraft {
   readonly files?: typeof DraftFiles.Type;
   readonly newChat?: typeof NewChat.Type;
@@ -92,7 +82,6 @@ export interface ComposerDraft {
   readonly newChatPicks?: typeof NewChatPicks.Type;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
-  readonly remaining?: typeof RecoveryMessages.Type;
 }
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
@@ -104,10 +93,8 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
   return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
 }
 
-type FileOwners = Pick<ComposerDraft, "files" | "newChatPicks" | "remaining">;
-const draftFiles = (draft: FileOwners) => [
+const draftFiles = (draft: Pick<ComposerDraft, "files" | "newChatPicks">) => [
   ...(draft.files?.attachments ?? []),
-  ...(draft.remaining ?? []).flatMap((message) => message.files?.attachments ?? []),
   ...(draft.newChatPicks?.attachments ?? []),
 ];
 
@@ -118,7 +105,6 @@ export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean 
 
 const SavedDraft = Schema.Struct({
   text: Schema.String,
-  remaining: Schema.optionalKey(RecoveryMessages),
   context: Schema.optional(OrchestrationMessageContext),
   files: Schema.optionalKey(DraftFiles),
   newChat: Schema.optionalKey(NewChat),
@@ -154,7 +140,7 @@ const unsentMessages = new Set<{
   readonly key: string;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
-  readonly files?: typeof DraftFiles.Type;
+  readonly onlyIfEmpty: boolean;
 }>();
 
 // Drafts no composer can show. They are written back as they were read.
@@ -184,7 +170,7 @@ function mergeNewChatPicks(
   };
 }
 
-function keepDraftFiles(drafts: ReadonlyArray<FileOwners>) {
+function keepDraftFiles(drafts: ReadonlyArray<Pick<ComposerDraft, "files" | "newChatPicks">>) {
   void keepAttachmentFiles(drafts.flatMap(draftFiles));
 }
 
@@ -206,23 +192,20 @@ function load() {
           const records = draft.context?.records ?? [];
           const existing = saved[key];
           const newChat = existing?.newChat ?? draft.newChat;
-          const message = {
-            text: draft.text,
-            records,
-            ...(draft.files ? { files: draft.files } : {}),
-          };
+          const files =
+            existing?.files && draft.files
+              ? {
+                  ...existing.files,
+                  attachments: mergeSavedDraftAttachments(
+                    existing.files.attachments,
+                    draft.files.attachments,
+                  ),
+                }
+              : (existing?.files ?? draft.files);
           const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
-          const content: ComposerDraft = existing
-            ? mergeSavedDraftMessage(
-                existing,
-                message,
-                newChat || newChatPicks ? "new-chat" : "thread",
-              )
-            : message;
-          const remaining = [...(content.remaining ?? []), ...(draft.remaining ?? [])];
           saved[key] = {
-            ...content,
-            ...(remaining.length ? { remaining } : {}),
+            ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
+            ...(files ? { files } : {}),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
             ...(newChatPicks ? { newChatPicks } : {}),
           };
@@ -266,23 +249,20 @@ function save() {
     .then(() => {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
-      for (const { key, ...message } of [...unsentMessages].reverse()) {
-        current[key] = mergeSavedDraftMessage(current[key] ?? EMPTY_DRAFT, message, "pending-send");
+      for (const { key, text, records, onlyIfEmpty } of [...unsentMessages].reverse()) {
+        // Merged with a side command, a newer message would be sent as part of its question.
+        if (onlyIfEmpty && !isEmptyComposerDraft(current[key])) continue;
+        current[key] = putAhead(current[key] ?? EMPTY_DRAFT, text, records);
       }
       const drafts = Object.fromEntries(
-        Object.entries(current).flatMap(([key, value]) => {
-          const draft =
-            isEmptyComposerDraft(value) && !value.files && value.remaining?.length
-              ? nextDraft(value)
-              : value;
-          return isEmptyComposerDraft(draft) && draftFiles(draft).length === 0
+        Object.entries(current).flatMap(([key, draft]) =>
+          isEmptyComposerDraft(draft) && draftFiles(draft).length === 0
             ? []
             : [
                 [
                   key,
                   {
                     text: draft.text,
-                    ...(draft.remaining ? { remaining: draft.remaining } : {}),
                     ...(draft.files ? { files: draft.files } : {}),
                     ...(draft.newChat ? { newChat: draft.newChat } : {}),
                     ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
@@ -297,8 +277,8 @@ function save() {
                       : {}),
                   },
                 ] as const,
-              ];
-        }),
+              ],
+        ),
       );
       return t3Platform()
         .writeDocumentFile(
@@ -432,23 +412,10 @@ export function composerDraftContext(
   return readComposerDraft(key).records.filter((record) => named.has(record.contextId));
 }
 
-function nextDraft({
-  text: _text,
-  records: _records,
-  remaining = [],
-  ...picks
-}: ComposerDraft): ComposerDraft {
-  const [next, ...rest] = remaining;
-  return { ...picks, ...(next ?? EMPTY_DRAFT), ...(rest.length ? { remaining: rest } : {}) };
-}
-
-export function clearComposerDraft(key: string, options?: { readonly showNext: boolean }): void {
+export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
-  if (options?.showNext && draft.remaining?.length) {
-    update(key, nextDraft);
-  } else if (draft.text !== "" || draft.records.length > 0) {
-    update(key, (current) => ({ ...current, ...EMPTY_DRAFT }));
-  }
+  if (draft.text === "" && draft.records.length === 0) return;
+  update(key, ({ text: _text, records: _records, ...newChat }) => ({ ...EMPTY_DRAFT, ...newChat }));
 }
 
 /** Keeps a sent message in the file, though its composer is clear, until the returned call. */
@@ -456,9 +423,9 @@ export function keepUnsentMessage(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
-  files?: typeof DraftFiles.Type,
+  options?: { readonly onlyIfEmpty: boolean },
 ): () => void {
-  const message = { key, text, records, ...(files?.attachments.length ? { files } : {}) };
+  const message = { key, text, records, onlyIfEmpty: options?.onlyIfEmpty ?? false };
   unsentMessages.add(message);
   scheduleSave();
   return () => {
@@ -467,16 +434,10 @@ export function keepUnsentMessage(
 }
 
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
-export function moveComposerDraft(from: string, to: string, environmentId: EnvironmentId): void {
+export function moveComposerDraft(from: string, to: string): void {
   const draft = readComposerDraft(from);
-  update(to, (target) => {
-    // Only live files move with the attachment strip. A later prompt can be restored after restart.
-    const remaining = [...(draft.remaining ?? []), ...(target.remaining ?? [])].map((message) =>
-      message.files ? { ...message, files: { ...message.files, environmentId } } : message,
-    );
-    return remaining.length ? { ...draft, remaining } : draft;
-  });
-  update(from, () => EMPTY_DRAFT);
+  update(to, () => draft);
+  clearComposerDraft(from);
 }
 
 // A removed environment's drafts go with it, its threads' and their queued edits'.
@@ -502,20 +463,35 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   scheduleSave();
 });
 
+function putAhead(
+  draft: ComposerDraft,
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+): ComposerDraft {
+  return {
+    ...draft,
+    text:
+      text === "" || draft.text === text
+        ? draft.text
+        : draft.text === ""
+          ? text
+          : `${text}\n\n${draft.text}`,
+    records: [
+      ...records,
+      ...draft.records.filter(
+        (record) => !records.some((restored) => restored.contextId === record.contextId),
+      ),
+    ],
+  };
+}
+
 /** Puts a failed send's text and records back ahead of any text and records added since. */
 export function restoreComposerDraft(
   key: string,
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
-  files?: typeof DraftFiles.Type,
 ): void {
-  update(key, (draft) =>
-    mergeSavedDraftMessage(
-      draft,
-      { text, records, ...(files?.attachments.length ? { files } : {}) },
-      draft.newChat || draft.newChatPicks ? "new-chat" : "failed-send",
-    ),
-  );
+  update(key, (draft) => putAhead(draft, text, records));
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

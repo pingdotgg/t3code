@@ -1141,116 +1141,22 @@ describe("mobile composer drafts", () => {
     expect(await saved()).toBeUndefined();
   });
 
-  it("releases only the dispatched side question after sign-out", async () => {
+  it("signing out keeps a pending side question with its own account", async () => {
     const load = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => load.mockRestore());
-    const unreadable = { schemaVersion: 999, text: "Queued by another build" };
-    composerDraftFileMocks.setDocument({
-      schemaVersion: 1,
-      drafts: {},
-      cloudAccountId: "account-a",
-      signedOutDrafts: { "account-a": { drafts: {}, queuedMessages: [unreadable] } },
-    });
-    await waitForComposerDraftsLoaded();
     const environmentId = EnvironmentId.make("cloud-environment");
-    const start = (id: string) => {
-      const key = `${environmentId}:${id}`;
-      setComposerDraftText(key, "/side Why?");
-      const pending = keepUnsentSideChat(key, getComposerDraftSnapshot(key));
-      clearComposerDraftContent(key);
-      return pending;
-    };
-    const sent = start("sent");
-    const newer = start("newer");
-    const failed = start("failed");
-    const rejected = start("rejected");
-    const edited = start("edited");
-    setComposerDraftText(`${environmentId}:edited`, "Keep this too");
-    const restoring = start("restoring");
-    const restored = start("restored");
-    const uploadKey = `${environmentId}:upload`;
-    const image = {
-      id: "photo",
-      type: "image" as const,
-      name: "photo.png",
-      mimeType: "image/png",
-      sizeBytes: 3,
-      dataUrl: "data:image/png;base64,YWJj",
-      previewUri: "file:///photo.png",
-    };
-    appendComposerDraftAttachments(uploadKey, [image]);
-    const upload = start("upload");
-    const retyped = start("retyped");
-    const replacement = start("replacement");
-    setComposerDraftText(`${environmentId}:newer`, "Keep this instead");
-    await archiveCloudComposerDrafts("account-a", new Set([environmentId]), [environmentId]);
-    await clearComposerDraftsEnvironment(environmentId);
-    await restoreCloudComposerDrafts("account-b");
-    setComposerDraftText(`${environmentId}:sent`, "Other account");
-    sent.onSent();
-    newer.onSent();
-    expect(failed.restoreArchived()).toBe(true);
-    rejected.onSent();
-    expect(rejected.restoreArchived()).toBe(true);
-    expect(edited.restoreArchived()).toBe(true);
-    await flushComposerDrafts();
-    const saved = decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument()));
-    expect(saved.drafts[`${environmentId}:sent`]?.text).toBe("Other account");
-    const archive = saved.cloudDrafts.signedOut["account-a"]!.drafts;
-    expect(archive[`${environmentId}:sent`]).toBeUndefined();
-    expect(archive[`${environmentId}:newer`]?.text).toBe("Keep this instead");
-    expect(archive[`${environmentId}:failed`]?.text).toBe("/side Why?");
-    expect(archive[`${environmentId}:rejected`]?.text).toBe("/side Why?");
-    expect(archive[`${environmentId}:edited`]?.text).toBe("Keep this too\n\n/side Why?");
-    load.mockImplementationOnce(async () => {
-      restoring.onSent();
-      return true;
-    });
-    await restoreCloudComposerDrafts("account-a");
-    expect(getComposerDraftSnapshot(`${environmentId}:failed`).text).toBe("/side Why?");
-    expect(getComposerDraftSnapshot(`${environmentId}:restoring`).text).toBe("");
-    const restoredKey = `${environmentId}:restored`;
-    updateComposerDraftSettings(restoredKey, { runtimeMode: "approval-required" });
-    expect(
-      setComposerDraftAttachmentUpload(uploadKey, {
-        ...image,
-        uploadedAttachmentId: "pending-photo",
-        uploadEnvironmentId: environmentId,
-      }),
-    ).toBe(true);
-    upload.onSent();
-    expect(getComposerDraftSnapshot(uploadKey)).toMatchObject({ text: "", attachments: [] });
-    setComposerDraftText(`${environmentId}:replacement`, "/side New question");
-    setComposerDraftText(`${environmentId}:retyped`, "Different draft");
-    setComposerDraftText(`${environmentId}:retyped`, "/side Why?");
-    replacement.onSent();
-    retyped.onSent();
-    restored.onSent();
-    expect(getComposerDraftSnapshot(`${environmentId}:replacement`).text).toBe(
-      "/side New question",
-    );
-    expect(getComposerDraftSnapshot(`${environmentId}:retyped`).text).toBe("/side Why?");
-    expect(getComposerDraftSnapshot(restoredKey)).toMatchObject({
-      text: "",
-      runtimeMode: "approval-required",
-    });
-    await flushComposerDrafts();
-    expect(JSON.parse(composerDraftFileMocks.getDocument()).signedOutDrafts["account-a"]).toEqual({
-      drafts: {},
-      queuedMessages: [unreadable],
-    });
-    await clearComposerDraftsEnvironment(environmentId);
-  });
-
-  it("forgets a pending side question when its environment is removed", async () => {
-    const key = "environment-1:thread-1";
+    const key = `${environmentId}:thread-1`;
     await waitForComposerDraftsLoaded();
     setComposerDraftText(key, "/side Why?");
-    const { onSent: sent } = keepUnsentSideChat(key, getComposerDraftSnapshot(key));
-    onTestFinished(sent);
+    const pending = keepUnsentSideChat(key, getComposerDraftSnapshot(key));
     clearComposerDraftContent(key);
-    await clearComposerDraftsEnvironment(EnvironmentId.make("environment-1"));
-    expect(composerDraftFileMocks.getDocument()).not.toContain("/side");
+    await archiveCloudComposerDrafts("account-a", new Set([environmentId]), [environmentId]);
+    expect(pending.isArchived()).toBe(true);
+    await restoreCloudComposerDrafts("account-b");
+    expect(getComposerDraftSnapshot(key).text).toBe("");
+    await restoreCloudComposerDrafts("account-a");
+    expect(getComposerDraftSnapshot(key).text).toBe("/side Why?");
+    await clearComposerDraftsEnvironment(environmentId);
   });
 
   it("retains offline image bytes and newer edits when an early upload finishes", async () => {
