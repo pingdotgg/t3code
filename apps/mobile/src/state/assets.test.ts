@@ -6,20 +6,38 @@ import { beforeEach, expect, it, vi } from "vite-plus/test";
 const state = vi.hoisted(() => ({
   session: null as Pick<AuthSessionState, "authenticated" | "scopes"> | null,
   phase: "connected" as "connected" | "offline",
+  httpBaseUrl: "https://host.test" as string | null,
+  hasState: false,
+  stateValue: null as unknown,
   assetAtom: {},
+  assetResult: null as AsyncResult.AsyncResult<unknown, unknown> | null,
   mint: vi.fn(),
   assetQuery: vi.fn(),
   executeQuery: vi.fn(),
   preparedConnectionAtom: null as unknown,
 }));
 
-vi.mock("react", () => ({ useCallback: <A>(callback: A) => callback }));
+vi.mock("react", () => ({
+  useCallback: <A>(callback: A) => callback,
+  useState: <A>(initial: A | (() => A)) => {
+    if (!state.hasState) {
+      state.hasState = true;
+      state.stateValue = typeof initial === "function" ? (initial as () => A)() : initial;
+    }
+    const setState = (next: A | ((prev: A) => A)) => {
+      state.stateValue =
+        typeof next === "function" ? (next as (prev: A) => A)(state.stateValue as A) : next;
+    };
+    return [state.stateValue as A, setState] as const;
+  },
+}));
 vi.mock("@effect/atom-react", () => ({
   useAtomMount: () => undefined,
   useAtomSubscribe: () => undefined,
   useAtomValue: (atom: unknown) =>
     atom === state.assetAtom
-      ? AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 })
+      ? (state.assetResult ??
+        AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 }))
       : AsyncResult.initial(false),
 }));
 vi.mock("./session", () => ({
@@ -27,7 +45,10 @@ vi.mock("./session", () => ({
     sessionStateAtom: () => ({}),
     preparedConnectionValueAtom: () => state.preparedConnectionAtom,
   },
-  usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://host.test" } }),
+  usePreparedConnection: () =>
+    state.httpBaseUrl === null
+      ? { _tag: "None" }
+      : { _tag: "Some", value: { httpBaseUrl: state.httpBaseUrl } },
 }));
 vi.mock("./presentation", () => ({
   useEnvironmentConnection: () => ({
@@ -57,7 +78,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
   return { ...gt, useMessages: () => gt.mSource };
 });
 
-import { useAssetUrlState } from "./assets";
+import { useAssetUrl, useAssetUrlState } from "./assets";
 
 const environmentId = EnvironmentId.make("asset-environment");
 const threadId = ThreadId.make("asset-thread");
@@ -66,6 +87,10 @@ const resource = { _tag: "media-file", threadId, path: "/repo/image.png" } as co
 beforeEach(() => {
   state.session = null;
   state.phase = "connected";
+  state.httpBaseUrl = "https://host.test";
+  state.hasState = false;
+  state.stateValue = null;
+  state.assetResult = null;
   state.assetQuery.mockReset().mockReturnValue(state.assetAtom);
   state.mint
     .mockReset()
@@ -96,4 +121,19 @@ it("hides host assets with a denied grant while preserving attachments", () => {
     expiresAt: 1,
     url: "https://host.test/api/assets/image.png",
   });
+});
+
+it("keeps a loaded attachment URL when the environment disconnects until the host refuses it", () => {
+  const image = { _tag: "attachment", attachmentId: "upload" } as const;
+  const loaded = useAssetUrl(environmentId, image);
+  expect(loaded).toBe("https://host.test/api/assets/image.png");
+
+  state.phase = "offline";
+  state.httpBaseUrl = null;
+  expect(useAssetUrl(environmentId, image)).toBe(loaded);
+
+  state.phase = "connected";
+  state.httpBaseUrl = "https://host.test";
+  state.assetResult = AsyncResult.fail(new Error("gone"));
+  expect(useAssetUrl(environmentId, image)).toBeNull();
 });
