@@ -17,7 +17,7 @@ import {
 } from "@t3tools/contracts/resourceTelemetry";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { applyShellEnvironment, readEnvValue, setWindowsEnvValue } from "@t3tools/shared/shell";
+import { applyShellEnvironment } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -280,13 +280,7 @@ export function makeApplyDesktopShellEnvironmentSnapshot(
       );
     }
     // Only the user's own login shell rules out a profile opt-out. A cache or a fallback cannot.
-    if (message.profileKnown) {
-      if (platform === "win32") {
-        setWindowsEnvValue(environment, "T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING", null);
-      } else {
-        delete environment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
-      }
-    }
+    if (message.profileKnown) delete environment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING;
   });
 }
 
@@ -422,7 +416,7 @@ export const makeDesktopShellEnvironmentUpdates = Effect.fn(
     PubSub.sliding<void>({ capacity: 1, replay: 1 }),
     PubSub.shutdown,
   );
-  const readPath = () => readEnvValue(environment, "PATH", platform);
+  const readPath = () => environment.PATH ?? environment.Path;
   // Untraced: applyShellEnvironment already carries this operation's span.
   const apply = Effect.fnUntraced(function* (message: DesktopShellEnvironmentSnapshot) {
     const before = readPath();

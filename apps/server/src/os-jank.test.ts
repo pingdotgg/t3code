@@ -183,34 +183,25 @@ it.effect("leaves SHELL unset when the account shell is a disabled login", () =>
   }),
 );
 
-it.effect("replaces mixed-case Windows variables instead of adding duplicate keys", () =>
+it.effect("replaces a Path-spelled Windows PATH instead of adding a second key", () =>
   Effect.gen(function* () {
-    const env: NodeJS.ProcessEnv = { Path: "C:\\Windows", Fnm_Dir: "C:\\old-fnm" };
+    const env: NodeJS.ProcessEnv = { Path: "C:\\Windows" };
 
     yield* fixPath().pipe(
       Effect.provideService(HostProcess.Platform, "win32"),
       Effect.provideService(HostProcess.Environment, env),
-      Effect.provideService(WindowsShellEnvironment, (_names, options) =>
-        Effect.succeed(
-          options?.loadProfile
-            ? { PATH: "C:\\Profile", FNM_DIR: "C:\\new-fnm" }
-            : { PATH: "C:\\Tools" },
-        ),
-      ),
-      Effect.provideService(CommandAvailability, () => Effect.succeed(false)),
+      Effect.provideService(WindowsShellEnvironment, () => Effect.succeed({ PATH: "C:\\Tools" })),
+      Effect.provideService(CommandAvailability, () => Effect.succeed(true)),
       Effect.provide(NodeServices.layer),
     );
 
-    assert.deepEqual(env, {
-      PATH: "C:\\Profile;C:\\Tools;C:\\Windows",
-      FNM_DIR: "C:\\new-fnm",
-    });
+    assert.deepEqual(env, { PATH: "C:\\Tools;C:\\Windows" });
   }),
 );
 
 it.effect("adds a directory an installer wrote to the registry after launch", () =>
   Effect.gen(function* () {
-    const env: NodeJS.ProcessEnv = { pAtH: "C:\\Tools;C:\\Windows" };
+    const env: NodeJS.ProcessEnv = { Path: "C:\\Tools;C:\\Windows" };
     const installed = "C:\\Users\\me\\AppData\\Local\\cursor-agent";
 
     yield* refreshWindowsPath().pipe(

@@ -395,7 +395,7 @@ export function buildEnvironmentCaptureCommand(
   const isNushell = executableName.startsWith("nu");
   const syntax = PRINTENV_CAPTURE_SYNTAX.get(executableName);
   const supportsFallback = syntax !== undefined;
-  const inheritedPath = resolvePathEnvironmentVariable(process.env, "linux")
+  const inheritedPath = (process.env.PATH ?? "")
     .split(POSIX_PATH_DELIMITER)
     .filter(Boolean)
     .map((entry) => NodePath.posix.resolve(entry))
@@ -790,37 +790,30 @@ export function mergePathValues(
   return merged.length > 0 ? merged.join(delimiter) : undefined;
 }
 
-/** Read an environment variable using platform case semantics (case-insensitive on Windows). */
+/**
+ * Reads a variable by its uppercase name. A copy of Windows' process.env is a plain case-sensitive
+ * object that keeps the OS spelling. Among duplicates, Node passes a child the spelling that sorts
+ * first, which is the uppercase one when present.
+ */
 export function readEnvValue(
   env: NodeJS.ProcessEnv,
   name: string,
   platform: NodeJS.Platform,
 ): string | undefined {
-  if (platform !== "win32") return env[name];
-  const target = name.toUpperCase();
-  // Match Node's Windows child_process precedence: first case-insensitive match in UTF-16 code unit order.
-  let matchedKey: string | undefined;
-  for (const key of Object.keys(env)) {
-    if (key.toUpperCase() === target && (matchedKey === undefined || key < matchedKey)) {
-      matchedKey = key;
-    }
-  }
-  return matchedKey === undefined ? undefined : env[matchedKey];
+  if (platform !== "win32" || Object.hasOwn(env, name)) return env[name];
+  const key = Object.keys(env)
+    .filter((candidate) => candidate.toUpperCase() === name)
+    .sort()[0];
+  return key === undefined ? undefined : env[key];
 }
 
-function readEnvPath(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = "win32",
-): string | undefined {
+function readEnvPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
   return platform === "win32"
-    ? readEnvValue(env, "PATH", "win32")
+    ? readEnvValue(env, "PATH", platform)
     : (env.PATH ?? env.Path ?? env.path);
 }
 
-function resolvePathEnvironmentVariable(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = "win32",
-): string {
+function resolvePathEnvironmentVariable(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
   return readEnvPath(env, platform) ?? "";
 }
 
@@ -1405,7 +1398,7 @@ export function preferGitForWindowsBinary(
   env: NodeJS.ProcessEnv,
   isFile: (filePath: string) => boolean = isFileSync,
 ): string {
-  if (readEnvValue(env, "MSYSTEM", "win32")) return executable;
+  if (env.MSYSTEM) return executable;
   const path = NodePath.win32;
   if (path.basename(executable).toLowerCase() !== "git.exe") return executable;
   const launcherDirectory = path.dirname(executable);
@@ -1678,7 +1671,7 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
     platform,
     resolvePathEnvironmentVariable(env, platform),
     resolveWindowsPathExtensions(env).join(";"),
-    readEnvValue(env, "MSYSTEM", "win32") ? "msystem" : "",
+    env.MSYSTEM ? "msystem" : "",
     command,
   ].join(COMMAND_RESOLUTION_CACHE_KEY_SEPARATOR);
   const nowNanos = yield* Clock.currentTimeNanos;
@@ -1738,27 +1731,17 @@ function resolveKnownWindowsCliDirs(env: NodeJS.ProcessEnv): ReadonlyArray<strin
   ];
 }
 
-/** Keep one spelling of a Windows environment variable across copied and live env records. */
+/** Keep one spelling of a variable in copied Windows environment records. */
 export function setWindowsEnvValue(
   env: NodeJS.ProcessEnv,
   name: string,
   value: string | null,
 ): void {
   const target = name.toUpperCase();
-  const matches = Object.keys(env).filter((key) => key.toUpperCase() === target);
-  if (value !== null && matches.length === 1 && matches[0] === name && env[name] === value) {
-    return;
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === target) delete env[key];
   }
-  for (const key of matches) {
-    delete env[key];
-  }
-  if (value === null) {
-    if (matches.length === 0 && name in env) {
-      delete env[name];
-    }
-    return;
-  }
-  env[name] = value;
+  if (value !== null) env[name] = value;
 }
 
 /** Keep one PATH spelling in copied Windows environment records. */
@@ -1816,47 +1799,9 @@ export function applyShellEnvironment(
   patch: ShellEnvironmentPatch,
   platform: NodeJS.Platform,
 ): void {
-  if (platform === "win32") {
-    const keysByUpper = new Map<string, string[]>();
-    for (const existingKey of Object.keys(env)) {
-      const upper = existingKey.toUpperCase();
-      const group = keysByUpper.get(upper);
-      if (group === undefined) keysByUpper.set(upper, [existingKey]);
-      else group.push(existingKey);
-    }
-    for (const [key, value] of Object.entries(patch)) {
-      if (value === undefined) continue;
-      const upper = key.toUpperCase();
-      const matches = keysByUpper.get(upper);
-      if (
-        value !== null &&
-        matches !== undefined &&
-        matches.length === 1 &&
-        matches[0] === key &&
-        env[key] === value
-      ) {
-        continue;
-      }
-      if (matches !== undefined) {
-        for (const existingKey of matches) {
-          delete env[existingKey];
-        }
-      }
-      if (value === null) {
-        if (matches === undefined && key in env) {
-          delete env[key];
-        }
-        keysByUpper.delete(upper);
-      } else {
-        env[key] = value;
-        keysByUpper.set(upper, [key]);
-      }
-    }
-    return;
-  }
   for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) continue;
-    if (value === null) delete env[key];
+    if (platform === "win32") setWindowsEnvValue(env, key, value);
+    else if (value === null) delete env[key];
     else env[key] = value;
   }
 }

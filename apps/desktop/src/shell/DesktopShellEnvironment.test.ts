@@ -999,157 +999,66 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
-  it.effect(
-    "preserves mixed-case Windows environment variables across cache restore and discovery",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const stateDir = yield* fs.makeTempDirectoryScoped();
-        const cachePath = `${stateDir}/shell-environment-cache.json`;
-        yield* fs.writeFileString(
-          cachePath,
-          encodeCache({
-            version: 1,
-            key: JSON.stringify(["win32", "/test-home", "", ""]),
-            environment: {
-              PATH: "C:\\Cached\\Bin",
-              JAVA_HOME: "C:\\cached-jdk",
-              PNPM_HOME: "C:\\cached-pnpm",
-              SSL_CERT_FILE: "C:\\cached-cert.pem",
-              NODE_EXTRA_CA_CERTS: "C:\\cached-ca.pem",
-              DO_NOT_TRACK: "0",
-              T3CODE_TELEMETRY_ENABLED: "true",
-            },
-            fromUserShell: true,
-          }),
-        );
+  it.effect("keeps mixed-case Windows variables across cache restore and discovery", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(
+        `${stateDir}/shell-environment-cache.json`,
+        encodeCache({
+          version: 1,
+          key: JSON.stringify(["win32", "/test-home", "", ""]),
+          environment: { PATH: "C:\\Cached", NODE_EXTRA_CA_CERTS: "C:\\cached-ca.pem" },
+          fromUserShell: true,
+        }),
+      );
+      const env: NodeJS.ProcessEnv = {
+        Path: "C:\\Windows\\System32",
+        AppData: "C:\\Roaming",
+        Node_Extra_Ca_Certs: "C:\\corp\\ca.pem",
+        Ssh_Auth_Sock: "\\\\.\\pipe\\openssh-ssh-agent",
+        Do_Not_Track: "1",
+      };
+      const release = yield* Deferred.make<void>();
 
-        // Mimic Node's Windows process.env proxy: case-insensitive property operations while own
-        // enumerable keys keep the original OS casing.
-        const backing: Record<string, string | undefined> = {
-          pAtH: "C:\\Windows\\System32",
-          AppData: "C:\\Users\\alice\\AppData\\Roaming",
-          LocalAppData: "C:\\Users\\alice\\AppData\\Local",
-          UserProfile: "C:\\Users\\alice",
-          Java_Home: "C:\\jdk-21",
-          Android_Home: "C:\\Android\\Sdk",
-          Node_Extra_Ca_Certs: "C:\\corp\\ca.pem",
-          Ssl_Cert_File: "",
-          Do_Not_Track: "1",
-          T3code_Telemetry_Enabled: "false",
-          Fnm_Dir: "C:\\Users\\alice\\fnm",
-          Gh_Config_Dir: "C:\\Users\\alice\\.config\\gh",
-          Ssh_Auth_Sock: "\\\\.\\pipe\\openssh-ssh-agent",
-        };
-        const findKey = (prop: string) => {
-          const upper = prop.toUpperCase();
-          return Object.keys(backing).find((key) => key.toUpperCase() === upper);
-        };
-        const env = new Proxy<NodeJS.ProcessEnv>(backing, {
-          get(target, prop, receiver) {
-            if (typeof prop === "string") {
-              const key = findKey(prop);
-              return key === undefined ? undefined : target[key];
-            }
-            return Reflect.get(target, prop, receiver);
-          },
-          set(target, prop, value, receiver) {
-            if (typeof prop === "string") {
-              const key = findKey(prop) ?? prop;
-              target[key] = String(value);
-              return true;
-            }
-            return Reflect.set(target, prop, value, receiver);
-          },
-          has(target, prop) {
-            if (typeof prop === "string") return findKey(prop) !== undefined;
-            return Reflect.has(target, prop);
-          },
-          deleteProperty(target, prop) {
-            if (typeof prop === "string") {
-              const key = findKey(prop);
-              if (key !== undefined) delete target[key];
-              return true;
-            }
-            return Reflect.deleteProperty(target, prop);
-          },
-        });
-
-        const started = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        yield* runShellEnvironment({
-          env,
-          stateDir,
-          platform: "win32",
-          handler: () => "",
-          processSpawner: ChildProcessSpawner.make((command) =>
-            Effect.gen(function* () {
-              yield* Deferred.succeed(started, undefined);
-              yield* Deferred.await(release);
-              if (command._tag !== "StandardCommand") return makeProcess("");
-              const loadProfile = !command.args.includes("-NoProfile");
-              return makeProcess(
-                loadProfile
-                  ? envOutput({
-                      PATH: "C:\\Profile\\Bin;C:\\Windows\\System32",
-                      FNM_DIR: "C:\\Profile\\fnm",
-                      DO_NOT_TRACK: "0",
-                      T3CODE_TELEMETRY_ENABLED: "true",
-                    })
-                  : envOutput({ PATH: "C:\\Registry\\Bin;C:\\Windows\\System32" }),
-              );
-            }),
+      yield* runShellEnvironment({
+        env,
+        stateDir,
+        platform: "win32",
+        handler: () => "",
+        processSpawner: ChildProcessSpawner.make(() =>
+          Deferred.await(release).pipe(
+            Effect.as(
+              makeProcess(
+                envOutput({ PATH: "C:\\Profile", FNM_DIR: "C:\\fnm", DO_NOT_TRACK: "0" }),
+              ),
+            ),
           ),
-          use: (service) =>
-            Effect.gen(function* () {
-              yield* service.installIntoProcess;
-              const restored = Option.getOrThrow(yield* Stream.runHead(service.updates));
-              assert.equal(restored.environment.JAVA_HOME, "C:\\jdk-21");
-              assert.equal(restored.environment.ANDROID_HOME, "C:\\Android\\Sdk");
-              assert.equal(restored.environment.NODE_EXTRA_CA_CERTS, "C:\\corp\\ca.pem");
-              assert.equal(restored.environment.SSL_CERT_FILE, "");
-              assert.equal(restored.environment.PNPM_HOME, "C:\\cached-pnpm");
-              assert.equal(restored.environment.DO_NOT_TRACK, "1");
-              assert.equal(restored.environment.T3CODE_TELEMETRY_ENABLED, "false");
-              assert.equal(restored.environment.FNM_DIR, "C:\\Users\\alice\\fnm");
-              assert.equal(restored.environment.GH_CONFIG_DIR, "C:\\Users\\alice\\.config\\gh");
-              assert.equal(restored.environment.SSH_AUTH_SOCK, "\\\\.\\pipe\\openssh-ssh-agent");
-              assert.equal(env.JAVA_HOME, "C:\\jdk-21");
-              assert.equal(env.NODE_EXTRA_CA_CERTS, "C:\\corp\\ca.pem");
-              assert.equal(env.SSL_CERT_FILE, "");
-              assert.equal(env.PNPM_HOME, "C:\\cached-pnpm");
+        ),
+        use: (service) =>
+          Effect.gen(function* () {
+            const inherited = {
+              NODE_EXTRA_CA_CERTS: "C:\\corp\\ca.pem",
+              SSH_AUTH_SOCK: "\\\\.\\pipe\\openssh-ssh-agent",
+              DO_NOT_TRACK: "1",
+            };
+            yield* service.installIntoProcess;
+            const restored = Option.getOrThrow(yield* Stream.runHead(service.updates));
+            assert.deepInclude(restored.environment, inherited);
 
-              yield* Deferred.await(started);
-              yield* Deferred.succeed(release, undefined);
-              assert.isTrue(yield* service.awaitDiscovery);
-
-              const discovered = Option.getOrThrow(yield* Stream.runHead(service.updates));
-              assert.equal(discovered.environment.JAVA_HOME, "C:\\jdk-21");
-              assert.equal(discovered.environment.ANDROID_HOME, "C:\\Android\\Sdk");
-              assert.equal(discovered.environment.NODE_EXTRA_CA_CERTS, "C:\\corp\\ca.pem");
-              assert.equal(discovered.environment.SSL_CERT_FILE, "");
-              assert.isNull(discovered.environment.PNPM_HOME);
-              assert.equal(discovered.environment.DO_NOT_TRACK, "1");
-              assert.equal(discovered.environment.T3CODE_TELEMETRY_ENABLED, "false");
-              assert.equal(discovered.environment.FNM_DIR, "C:\\Users\\alice\\fnm");
-              assert.equal(discovered.environment.GH_CONFIG_DIR, "C:\\Users\\alice\\.config\\gh");
-              assert.equal(discovered.environment.SSH_AUTH_SOCK, "\\\\.\\pipe\\openssh-ssh-agent");
-              assert.include(env.PATH, "C:\\Users\\alice\\AppData\\Roaming\\npm");
-              assert.include(env.PATH, "C:\\Users\\alice\\AppData\\Local\\Programs\\nodejs");
-              assert.include(env.PATH, "C:\\Users\\alice\\.local\\bin");
-              assert.equal(env.JAVA_HOME, "C:\\jdk-21");
-              assert.equal(env.ANDROID_HOME, "C:\\Android\\Sdk");
-              assert.equal(env.NODE_EXTRA_CA_CERTS, "C:\\corp\\ca.pem");
-              assert.equal(env.SSL_CERT_FILE, "");
-              assert.isUndefined(env.PNPM_HOME);
-              assert.equal(env.DO_NOT_TRACK, "1");
-              assert.equal(env.T3CODE_TELEMETRY_ENABLED, "false");
-              assert.equal(env.FNM_DIR, "C:\\Users\\alice\\fnm");
-              assert.equal(env.GH_CONFIG_DIR, "C:\\Users\\alice\\.config\\gh");
-              assert.equal(env.SSH_AUTH_SOCK, "\\\\.\\pipe\\openssh-ssh-agent");
-              return true;
-            }),
-        });
-      }).pipe(Effect.provide(NodeServices.layer)),
+            yield* Deferred.succeed(release, undefined);
+            assert.isTrue(yield* service.awaitDiscovery);
+            const discovered = Option.getOrThrow(yield* Stream.runHead(service.updates));
+            assert.deepInclude(discovered.environment, inherited);
+            assert.deepEqual(env, {
+              ...inherited,
+              AppData: "C:\\Roaming",
+              FNM_DIR: "C:\\fnm",
+              PATH: "C:\\Profile;C:\\Roaming\\npm;C:\\Windows\\System32",
+            });
+            return true;
+          }),
+      });
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

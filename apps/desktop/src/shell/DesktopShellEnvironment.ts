@@ -795,8 +795,8 @@ export const make = Effect.gen(function* () {
   const key = encodeCacheKey([
     environment.platform,
     environment.homeDirectory,
-    readEnvValue(inherited, "SHELL", environment.platform) ?? "",
-    readEnvValue(inherited, "ZDOTDIR", environment.platform) ?? "",
+    inherited.SHELL ?? "",
+    inherited.ZDOTDIR ?? "",
   ]);
   const cachePath = path.join(environment.stateDir, "shell-environment-cache.json");
   const changes = yield* PubSub.unbounded<DesktopShellEnvironmentSnapshot>();

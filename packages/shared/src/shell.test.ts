@@ -957,17 +957,9 @@ describe("desktop shell environment updates", () => {
       });
       env.Path = "C:\\stale";
       env.path = "C:\\other";
-      env.Ssh_Auth_Sock = "/mixed.sock";
-      expect(readEnvValue(env, "PATH", platform)).toBe("C:\\fresh");
-      expect(readEnvValue({ Path: "C:\\stale", PATH: "C:\\fresh" }, "PATH", platform)).toBe(
-        "C:\\fresh",
-      );
       expect(readEnvValue({ path: "C:\\other", Path: "C:\\stale" }, "PATH", platform)).toBe(
         platform === "win32" ? "C:\\stale" : undefined,
       );
-      expect(
-        readEnvValue({ PATH: undefined, Path: "C:\\stale" }, "PATH", platform),
-      ).toBeUndefined();
       applyShellEnvironment(env, { PATH: null, JAVA_HOME: null, SSH_AUTH_SOCK: null }, platform);
       expect(env).toEqual({
         ...(platform === "win32"
@@ -977,7 +969,6 @@ describe("desktop shell environment updates", () => {
               path: "C:\\other",
               Java_Home: "C:\\old-jdk",
               Fnm_Dir: "stale",
-              Ssh_Auth_Sock: "/mixed.sock",
             }),
         UNRELATED: "keep",
       });

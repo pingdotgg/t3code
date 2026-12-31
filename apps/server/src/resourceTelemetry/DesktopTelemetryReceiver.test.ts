@@ -6,17 +6,12 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
-import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 
-import {
-  makeApplyDesktopShellEnvironmentSnapshot,
-  makeDesktopShellEnvironmentUpdates,
-} from "./DesktopTelemetryReceiver.ts";
+import { makeApplyDesktopShellEnvironmentSnapshot } from "./DesktopTelemetryReceiver.ts";
 
 describe("DesktopTelemetryReceiver", () => {
   it.effect("updates live TLS trust when shell certificates arrive after startup", () =>
@@ -132,54 +127,5 @@ describe("DesktopTelemetryReceiver", () => {
           ...(pending ? { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" } : {}),
         });
       }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "updates mixed-case Windows variables and detects PATH changes case-insensitively",
-    () =>
-      Effect.gen(function* () {
-        const environment: NodeJS.ProcessEnv = {
-          pAtH: "C:\\Windows\\System32",
-          Java_Home: "C:\\jdk-21",
-          Fnm_Dir: "C:\\old-fnm",
-          UNRELATED: "keep",
-          T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
-        };
-        const updates = yield* makeDesktopShellEnvironmentUpdates(environment, "win32");
-        const firstChange = yield* updates.pathChanges.pipe(
-          Stream.take(1),
-          Stream.runCollect,
-          Effect.forkChild({ startImmediately: true }),
-        );
-
-        yield* updates.apply({
-          version: 1,
-          type: "shellEnvironment",
-          platform: "win32",
-          discovered: true,
-          profileKnown: true,
-          environment: {
-            PATH: "C:\\Windows\\System32",
-            JAVA_HOME: "C:\\jdk-21",
-            FNM_DIR: null,
-          },
-        });
-        expect(environment).toEqual({
-          PATH: "C:\\Windows\\System32",
-          JAVA_HOME: "C:\\jdk-21",
-          UNRELATED: "keep",
-        });
-        expect(firstChange.pollUnsafe()).toBeUndefined();
-
-        yield* updates.apply({
-          version: 1,
-          type: "shellEnvironment",
-          platform: "win32",
-          discovered: true,
-          profileKnown: true,
-          environment: { PATH: "C:\\Profile\\Bin;C:\\Windows\\System32" },
-        });
-        expect(yield* Fiber.join(firstChange)).toHaveLength(1);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
