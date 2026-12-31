@@ -228,11 +228,13 @@ export function pullRequestSearchMatches(saved: PullRequestSearch, current: Pull
 }
 
 function typedSearchKey(query: string): string {
-  const { labels, excludedLabels } = parsePullRequestQuery(query).filters;
-  const text = query.replace(QUERY_TOKEN, (token) =>
-    /^author:@me$/i.test(token) ? "author:me" : token,
-  );
-  return JSON.stringify([text.toLowerCase(), labels, excludedLabels]);
+  return query.replace(QUERY_TOKEN, (token) => {
+    if (/^author:@me$/i.test(token)) return "author:me";
+    const { labels, excludedLabels } = parsePullRequestQuery(token).filters;
+    return labels || excludedLabels
+      ? token.replace(/^-?label:/i, (qualifier) => qualifier.toLowerCase())
+      : token.toLowerCase();
+  });
 }
 
 /** The Filters menu's radio qualifiers: it shows a typed one in place of its own value. */

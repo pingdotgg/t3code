@@ -94,6 +94,7 @@ describe("pullRequestViewMatches", () => {
     ["author:@me", "Author:me", true],
     ['"fix author:@me parsing"', '"fix author:me parsing"', false],
     ["label:Bug", "label:bug", false],
+    ["label:bug label:Bug", "label:bug label:BUG", false],
     ["espanol", "español", false],
     ["fix", "fix repo:t3code", false],
   ])("compares the saved query %j with %j", (saved, current, matches) => {
