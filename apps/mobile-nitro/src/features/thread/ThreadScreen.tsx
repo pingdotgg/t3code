@@ -1605,6 +1605,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     loading: historyLoading,
     error: historyError,
   } = useAtomValue(environmentThreadDetails.historyAtom(threadRef));
+  const catchingUp = useAtomValue(environmentThreadDetails.catchingUpAtom(threadRef));
   const threadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
   const loadError =
     projection === null && threadError !== null ? threadErrorText(threadError, m) : null;
@@ -1979,6 +1980,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           environmentId,
           input: { threadId, throughEntryId: jumpId },
         });
+      } else if (step._tag === "load" && catchingUp) {
+        // The message can be newer than the saved copy on screen, so let the thread catch up first.
       } else {
         finishThreadMessageJump(threadKey);
       }
@@ -2101,6 +2104,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
   }, [
     activeWorkStartedAt,
+    catchingUp,
     embedWidth,
     environmentId,
     expandedGroups,
