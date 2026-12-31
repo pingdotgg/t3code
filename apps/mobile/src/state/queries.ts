@@ -11,7 +11,11 @@ import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComp
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "./session";
 import { useEnvironmentConnection } from "./presentation";
-import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
+import {
+  appendBranchPageCursor,
+  summarizeBranchRefPages,
+  type VcsRefTarget,
+} from "@t3tools/client-runtime/state/vcs";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -402,29 +406,12 @@ export function usePaginatedBranches(
   );
   const pagesAtom = useMemo(
     () =>
-      Atom.make((get) => pageAtoms.map((atom) => get(atom))).pipe(
+      Atom.make((get) => summarizeBranchRefPages(pageAtoms.map((atom) => get(atom)))).pipe(
         Atom.withLabel(`mobile:vcs-ref-pages:${targetKey ?? "empty"}`),
       ),
     [pageAtoms, targetKey],
   );
-  const results = useAtomValue(pagesAtom);
-  const values = results.flatMap((result) => {
-    const value = AsyncResult.getOrElse(result, () => null);
-    return value === null ? [] : [value];
-  });
-  const first = values[0] ?? null;
-  const last = values.at(-1) ?? null;
-  const data: VcsListRefsResult | null =
-    first === null || last === null
-      ? null
-      : {
-          refs: mergeBranchRefPages(values),
-          isRepo: first.isRepo,
-          hasPrimaryRemote: first.hasPrimaryRemote,
-          nextCursor: last.nextCursor,
-          totalCount: Math.max(...values.map((value) => value.totalCount)),
-        };
-  const failed = results.find((result) => result._tag === "Failure");
+  const { results, data, failed } = useAtomValue(pagesAtom);
   const isPending = results.some((result) => result.waiting);
   // A new search keeps showing the last refs from the same checkout until its first page arrives.
   const sourceKey = targetKey === null ? null : JSON.stringify([target.environmentId, target.cwd]);
@@ -462,15 +449,19 @@ export function usePaginatedBranches(
     }
   };
   const loadNext = () => {
-    if (targetKey === null || data?.nextCursor === null || data?.nextCursor === undefined) {
+    const nextCursor = data?.nextCursor;
+    if (
+      targetKey === null ||
+      isFetchingNextPage ||
+      nextCursor === null ||
+      nextCursor === undefined
+    ) {
       return;
     }
     setPagination((current) => {
       const currentCursors =
         current.targetKey === targetKey ? current.cursors : INITIAL_BRANCH_CURSORS;
-      return currentCursors.includes(data.nextCursor!)
-        ? { targetKey, cursors: currentCursors }
-        : { targetKey, cursors: [...currentCursors, data.nextCursor!] };
+      return { targetKey, cursors: appendBranchPageCursor(currentCursors, nextCursor) };
     });
   };
 
