@@ -1,11 +1,14 @@
 package com.margelo.nitro.app.t3uikit
 
+import android.animation.ValueAnimator
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.view.View
 import android.view.ViewTreeObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.margelo.nitro.renderer.AndroidHost
 
 /**
  * Steps a loading animation on the main looper instead of per frame, and only while [view] can be
@@ -24,6 +27,14 @@ internal class VisibleStepTimer(
   private var attached = view.isAttachedToWindow
   private var running = false
   private var watched: ViewTreeObserver? = null
+  private var wakeScheduled = false
+  private val scheduledWake = Runnable {
+    wakeScheduled = false
+    update()
+  }
+  private var lifecycle: Lifecycle? = null
+  // A paused activity can stay on screen behind a system prompt.
+  private val onLifecycleEvent = LifecycleEventObserver { _, _ -> update() }
 
   var enabled = true
     set(value) {
@@ -43,7 +54,11 @@ internal class VisibleStepTimer(
   // The window only pre-draws when something else made it draw, so waiting here adds no frames.
   private val wake =
     ViewTreeObserver.OnPreDrawListener {
-      update()
+      // Runs on every draw of the window while stopped, so it only books one look 100 ms later.
+      if (!wakeScheduled) {
+        wakeScheduled = true
+        handler.postDelayed(scheduledWake, WAKE_CHECK_MS)
+      }
       true
     }
 
@@ -52,11 +67,17 @@ internal class VisibleStepTimer(
       object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
           attached = true
+          lifecycle =
+            runCatching { AndroidHost.activity }.getOrNull()?.lifecycle?.also {
+              it.addObserver(onLifecycleEvent)
+            }
           update()
         }
 
         override fun onViewDetachedFromWindow(v: View) {
           attached = false
+          lifecycle?.removeObserver(onLifecycleEvent)
+          lifecycle = null
           update()
         }
       },
@@ -81,15 +102,15 @@ internal class VisibleStepTimer(
     } else {
       watched?.takeIf { it.isAlive }?.removeOnPreDrawListener(wake)
       watched = null
+      handler.removeCallbacks(scheduledWake)
+      wakeScheduled = false
     }
   }
 
   private fun canBeSeen(): Boolean {
     if (!attached || view.windowVisibility != View.VISIBLE) return false
-    val resolver = view.context.contentResolver
-    if (Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) {
-      return false
-    }
+    if (!ValueAnimator.areAnimatorsEnabled()) return false
+    if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == false) return false
     // Hidden panes are hidden with opacity 0, which isShown does not see.
     var current: View? = view
     while (current != null) {
@@ -97,5 +118,9 @@ internal class VisibleStepTimer(
       current = current.parent as? View
     }
     return view.getGlobalVisibleRect(visibleRect)
+  }
+
+  private companion object {
+    const val WAKE_CHECK_MS = 100L
   }
 }

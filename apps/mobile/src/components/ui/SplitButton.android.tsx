@@ -2,7 +2,6 @@ import {
   Box,
   DropdownMenu,
   Icon,
-  LoadingIndicator,
   RNHostView,
   Row,
   SplitButtonLayout,
@@ -25,16 +24,15 @@ import { SymbolView } from "./AppSymbol";
 import { Button } from "./Button";
 import { MenuPopupItems } from "./MenuPopup.android";
 import { NativeThemeHost } from "./NativeThemeHost.android";
+import { PausableLoadingIndicator } from "./PausableLoadingIndicator.android";
 import type { SplitButtonProps } from "./SplitButton.types";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useControlTheme } from "./useControlTheme";
-import { useLoadingAnimationPaused } from "./useLoadingAnimationPaused";
 
 export function SplitButton(props: SplitButtonProps) {
   const { colors } = useControlTheme();
   const typography = useScaledTextRole("footnote");
   const { scale, iconSize, mediumIconSize, menuWidth } = useAndroidControlSizing();
-  const loadingPaused = useLoadingAnimationPaused();
   const [expanded, setExpanded] = useState(false);
   if (props.actions.length === 0) return <Button {...props} tone="primary" fullWidth />;
   const enabled = !props.disabled && !props.loading;
@@ -57,10 +55,9 @@ export function SplitButton(props: SplitButtonProps) {
     <Row verticalAlignment="center">
       {props.loading ? (
         <>
-          <LoadingIndicator
+          <PausableLoadingIndicator
             modifiers={[size(mediumIconSize, mediumIconSize)]}
             color={colors["--color-foreground-muted"]}
-            paused={loadingPaused}
           />
           <Box modifiers={[size(8 * scale, 1)]} />
         </>

@@ -28,6 +28,7 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useIsFocused } from "@react-navigation/native";
 import {
+  use,
   useEffect,
   useId,
   useLayoutEffect,
@@ -83,7 +84,7 @@ import { AppText as Text, type AppTextProps } from "../../components/ui/AppText"
 import { T3Wordmark } from "../../components/T3Wordmark";
 import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
-import { useLoadingAnimationPaused } from "../../components/ui/useLoadingAnimationPaused";
+import { PaneHiddenContext } from "../../components/ui/Pane";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
@@ -137,7 +138,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { startShimmerSteps } from "./work-shimmer-steps";
+import { startShimmerSteps, WorkShimmerRowVisibleContext } from "./work-shimmer-steps";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
 const SHIMMER_WIDTH = 72;
@@ -305,8 +306,9 @@ export function ShimmeringWorkContent(props: {
   const appIsActive = useAppActive();
   const reducedMotion = useReduceMotionEnabled();
   const screenIsFocused = useIsFocused();
-  const paused = useLoadingAnimationPaused();
-  const visible = appIsActive && screenIsFocused && !paused;
+  const paneHidden = use(PaneHiddenContext);
+  const rowVisible = use(WorkShimmerRowVisibleContext);
+  const visible = appIsActive && screenIsFocused && rowVisible && !paneHidden;
   // Native from creation, so each setValue updates the view without a React render.
   const progress = useAnimatedValue(0, { useNativeDriver: true });
   const gradientId = `work-shimmer-${useId().replaceAll(":", "")}`;

@@ -85,10 +85,10 @@ index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80e
    override fun stopNestedScroll() = childHelper.stopNestedScroll()
 diff --git a/android/src/main/java/expo/modules/ui/SteppedAnimation.kt b/android/src/main/java/expo/modules/ui/SteppedAnimation.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..dddd9a29f99c85949f3e6dca5aff2db5d9b4eceb
+index 0000000000000000000000000000000000000000..0d5267d15fb802af2734a99c790b442bfce0a018
 --- /dev/null
 +++ b/android/src/main/java/expo/modules/ui/SteppedAnimation.kt
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,162 @@
 +package expo.modules.ui
 +
 +import android.animation.ValueAnimator
@@ -151,6 +151,11 @@ index 0000000000000000000000000000000000000000..dddd9a29f99c85949f3e6dca5aff2db5
 +
 +  private var frameNanos = 0L
 +  private var lastFrameAt = 0L
++  private var wakeScheduled = false
++  private val scheduledWake = Runnable {
++    wakeScheduled = false
++    wake()
++  }
 +  private var stillFrameRequested = false
 +  private var waiter: CancellableContinuation<Unit>? = null
 +  private val visibleRect = Rect()
@@ -183,9 +188,13 @@ index 0000000000000000000000000000000000000000..dddd9a29f99c85949f3e6dca5aff2db5
 +      recomposer.runRecomposeAndApplyChanges()
 +    }
 +
-+  // The window draws when something comes into view, so this notices it without a timer.
++  // The window draws when something comes into view. This runs on every such draw, so it only
++  // books one look a step later.
 +  private val onPreDraw = ViewTreeObserver.OnPreDrawListener {
-+    wake()
++    if (waiter != null && !paused && !wakeScheduled) {
++      wakeScheduled = true
++      postDelayed(scheduledWake, STEP_MS)
++    }
 +    true
 +  }
 +
@@ -218,6 +227,8 @@ index 0000000000000000000000000000000000000000..dddd9a29f99c85949f3e6dca5aff2db5
 +
 +  override fun onDetachedFromWindow() {
 +    viewTreeObserver.removeOnPreDrawListener(onPreDraw)
++    removeCallbacks(scheduledWake)
++    wakeScheduled = false
 +    super.onDetachedFromWindow()
 +  }
 +

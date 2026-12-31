@@ -1,4 +1,8 @@
+import { createContext } from "react";
 import { Platform } from "react-native";
+
+/** False for a thread feed row that is scrolled out of view. Labels outside the feed keep the default. */
+export const WorkShimmerRowVisibleContext = createContext(true);
 
 export const SHIMMER_SWEEP_MS = 1_350;
 export const SHIMMER_PAUSE_MS = 1_450;

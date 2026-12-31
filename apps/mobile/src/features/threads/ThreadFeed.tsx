@@ -344,6 +344,7 @@ import {
   type ViewedImageRenderer,
   WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
+import { WorkShimmerRowVisibleContext } from "./work-shimmer-steps";
 import { SubagentStatusDot } from "./SubagentStatusDot";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import {
@@ -1363,7 +1364,11 @@ function ThreadMediaVisibility(props: {
   );
   return (
     <ThreadMediaRetainContext value={retain}>
-      <ThreadMediaVisibleContext value={visible}>{props.children}</ThreadMediaVisibleContext>
+      <ThreadMediaVisibleContext value={visible}>
+        <WorkShimmerRowVisibleContext value={visible}>
+          {props.children}
+        </WorkShimmerRowVisibleContext>
+      </ThreadMediaVisibleContext>
     </ThreadMediaRetainContext>
   );
 }
