@@ -48,6 +48,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
+  TOOL_STOPPED_AWAITING_APPROVAL,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
@@ -3559,6 +3560,36 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         assert.isUndefined(h.claude.latestOptions()?.sessionId);
         assert.equal(h.claude.latestOptions()?.cwd, NodePath.resolve("/workspace"));
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("knows whether Claude stored the prompt of a turn that a restart cut off", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const environment = yield* savedClaudeHome(NATIVE_SESSION);
+      const h = yield* makeClaudeHarness({ environment });
+      yield* h.startTurn("Look at this.");
+      const running = yield* h.harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.status === "running",
+      );
+      const kept = h.runtime.nativeTurnKept!({
+        providerThread: h.lastProviderThread(),
+        nativeTurnId: running.providerTurn.nativeTurnRef?.nativeId ?? "",
+      });
+      assert.isFalse(yield* kept);
+      yield* fileSystem.writeFileString(
+        path.join(
+          environment.CLAUDE_CONFIG_DIR,
+          "projects",
+          "-workspace",
+          `${NATIVE_SESSION}.jsonl`,
+        ),
+        `${encodeJsonString({ type: "user", uuid: h.claude.promptUuid(0) })}\n`,
+        { flag: "a" },
+      );
+      assert.isTrue(yield* kept);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("leaves no transcript copy behind when a fork is stopped after writing it", () =>
@@ -7915,13 +7946,14 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("names an expired Claude login instead of the terminal API error", () =>
+  it.effect.each([false, true])("explains Claude auth failures (OAuth token: %s)", (usesToken) =>
     Effect.gen(function* () {
       const configDir = "/synthetic/Claude config";
       const cwd = NodePath.resolve("/synthetic/project");
       const h = yield* makeClaudeHarness({
         environment: { CLAUDE_CONFIG_DIR: configDir },
         runtimePolicy: { cwd },
+        query: { usesOAuthToken: Effect.succeed(usesToken) },
       });
       yield* h.startTurn("Continue.");
       yield* h.claude.emitAll([
@@ -7931,6 +7963,11 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       const terminal = yield* h.awaitTerminal(1);
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
+      if (usesToken) {
+        assert.include(terminal.failure.message, "CLAUDE_CODE_OAUTH_TOKEN");
+        assert.notInclude(terminal.failure.message, "claude auth login");
+        return;
+      }
       assert.include(terminal.failure.message, "run `claude auth login`");
       assert.include(terminal.failure.message, configDir);
       assert.include(terminal.failure.message, encodeJsonString(cwd));
@@ -11748,6 +11785,11 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                       content: "The user doesn't want to proceed with this tool use.",
                     },
                     {
+                      toolUseId: "tool-waiting-bash",
+                      isError: true,
+                      content: "The user doesn't want to proceed with this tool use.",
+                    },
+                    {
                       toolUseId: "tool-failed-bash",
                       isError: true,
                       content: "Process exited with code 1",
@@ -11756,6 +11798,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                   {
                     toolResultMeta: [
                       { id: "tool-running-bash", non_execution_kind: "user-rejected" },
+                      { id: "tool-waiting-bash", non_execution_kind: "user-rejected" },
                     ],
                   },
                 ),
@@ -11794,6 +11837,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                       name: "Bash",
                       input: { command: "exit 1" },
                     },
+                    {
+                      type: "tool_use",
+                      id: "tool-waiting-bash",
+                      name: "Bash",
+                      input: { command: "rm -rf build" },
+                    },
                   ],
                   stop_reason: "tool_use",
                   stop_sequence: null,
@@ -11801,6 +11850,14 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                 },
               }),
             );
+            yield* h.claude
+              .requestToolPermission({
+                toolName: "Bash",
+                toolInput: { command: "rm -rf build" },
+                toolUseID: "tool-waiting-bash",
+              })
+              .pipe(Effect.forkScoped);
+            yield* h.harness.awaitRequest();
             yield* h.runtime.interruptTurn({
               providerThread: h.providerThread,
               providerTurnId: active.providerTurn.id,
@@ -11809,12 +11866,19 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
             assert.equal(h.claude.closeCount(), 1);
             assert.lengthOf(h.harness.terminals(), 1);
-            const itemStatus = (nativeId: string) =>
+            const item = (nativeId: string) =>
               h.harness
                 .eventsOf("turn_item.updated")
-                .findLast((e) => e.turnItem.nativeItemRef?.nativeId === nativeId)?.turnItem.status;
-            assert.equal(itemStatus("tool-failed-bash"), "failed");
-            assert.equal(itemStatus("tool-running-bash"), "interrupted");
+                .findLast((e) => e.turnItem.nativeItemRef?.nativeId === nativeId)?.turnItem;
+            assert.equal(item("tool-failed-bash")?.status, "failed");
+            assert.equal(item("tool-running-bash")?.status, "interrupted");
+            // Claude reports both the same way; only the one still waiting for approval never ran.
+            assert.equal(item("tool-running-bash")?.toolNonExecutionKind, "user-rejected");
+            assert.equal(item("tool-waiting-bash")?.status, "interrupted");
+            assert.equal(
+              item("tool-waiting-bash")?.toolNonExecutionKind,
+              TOOL_STOPPED_AWAITING_APPROVAL,
+            );
           }),
         );
 
@@ -12315,6 +12379,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         });
         yield* h.finishTurn();
         const afterFirstTurn = h.harness.events().length;
+        const stored = h.lastProviderThread();
 
         if (emptyLevel === "before" || emptyLevel === "sibling") {
           yield* h.claude.emitAndWait(F.bgTasksChanged([]));
@@ -12384,7 +12449,23 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           );
           yield* h.awaitTerminal(3);
           assert.deepEqual(h.publishedRoster(), []);
+          return;
         }
+
+        // The next run can resume and start before the server has stored that end.
+        const resumed = yield* h.runtime.resumeThread({ providerThread: stored });
+        assert.deepEqual(resumed.pendingBackgroundTasks, []);
+        const seen = new Set(rosterEvents(h));
+        yield* h.startTurn("Next", { providerTurnOrdinal: 3, providerThread: stored });
+        // The list is corrected while the turn runs, not only when it ends.
+        const started = yield* h.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => !seen.has(e),
+        );
+        assert.deepEqual(started.providerThread.pendingBackgroundTasks, []);
+        yield* h.finishTurn();
+        for (const e of rosterEvents(h).filter((event) => !seen.has(event)))
+          assert.deepEqual(e.providerThread.pendingBackgroundTasks, []);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
