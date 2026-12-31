@@ -2248,7 +2248,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             ],
           },
           git: { coauthorEnabled: config.user.coauthor },
-          state: { memory: { enabled: config.user.memory } },
+          state: {
+            memory: { enabled: config.user.memory },
+            enableCrossSessionStore: true,
+          },
           tools: {
             imageGeneration: { enabled: config.user.imageGeneration },
             ...(config.user.programmaticToolCalling === undefined

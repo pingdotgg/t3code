@@ -210,6 +210,16 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("opens sessions with the cross-session store enabled", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({});
+          yield* thread.turn("Hello");
+          assert.isTrue(copilot.session.options.state?.enableCrossSessionStore);
+        }),
+      ),
+    );
+
     it.effect("runs a turn as the chosen agent and refuses one the project lacks", () =>
       Effect.scoped(
         Effect.gen(function* () {
