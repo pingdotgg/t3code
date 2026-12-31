@@ -1,15 +1,15 @@
 {
   "fill": {
-    "solid": "display-p3:0.00000,0.00000,0.00000,1.00000"
+    "automatic-gradient": "display-p3:0.08000,0.42000,0.88000,1.00000"
   },
   "groups": [
     {
       "layers": [
         {
-          "image-name": "text.svg",
-          "name": "Text",
+          "image-name": "mark.svg",
+          "name": "Mark",
           "position": {
-            "scale": 8.5,
+            "scale": 2.4,
             "translation-in-points": [0, 0]
           }
         }
