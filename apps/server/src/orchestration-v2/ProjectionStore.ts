@@ -267,6 +267,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "updatedAt"
   | "limitRecovery"
   | "snoozedUntil"
+  | "lineage"
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
@@ -329,6 +330,7 @@ export function isSnoozed(
     | "latestRunCompletedAt"
     | "status"
     | "pendingRuntimeRequest"
+    | "pendingBackgroundTasks"
     | "pendingGuestMessageCount"
   >,
   nowMs: number,
@@ -343,6 +345,18 @@ export function isSnoozed(
     (thread.pendingRuntimeRequest.kind !== "user_input" ||
       snoozedAtMs === null ||
       DateTime.toEpochMillis(thread.pendingRuntimeRequest.createdAt) > snoozedAtMs)
+  ) {
+    return false;
+  }
+  // A missing or unreadable mark time wakes the thread, so the wait never stays hidden.
+  if (
+    (thread.pendingBackgroundTasks ?? []).some(
+      (task) =>
+        task.needsUserAction === true &&
+        (snoozedAtMs === null ||
+          task.needsUserActionAt === undefined ||
+          !(Date.parse(task.needsUserActionAt) <= snoozedAtMs)),
+    )
   ) {
     return false;
   }
@@ -939,7 +953,6 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     limit: number,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
-  readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getRunCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
   readonly listAppOwnedChildThreadIds: (
@@ -1363,9 +1376,9 @@ export interface ProjectionStoreV2Shape {
     runId: RunId,
   ) => Effect.Effect<OrchestrationV2Run | undefined, ProjectionStoreV2Error>;
   /**
-   * One snapshot: the `windowSize` runs that ended last, unfinished runs, the runs of `taskIds` and
-   * their wakes. `runsFloor` is set when older runs were left out; every run that ran after it is
-   * in `runs`.
+   * One snapshot: the `windowSize` runs that ended last, unfinished runs, the latest execution
+   * for providers with unheld queued work, the runs of `taskIds` and their wakes. Every run after
+   * `runsFloor` is in `runs`.
    */
   readonly getDelegatedChildControls: (
     threadId: ThreadId,
@@ -2141,6 +2154,39 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
 }));
 const decodeSweepThread = Schema.decodeUnknownEffect(Schema.fromJsonString(SweepThread));
 
+const LimitRecoveryThread = OrchestrationV2AppThreadJsonSchema.mapFields(
+  ({
+    id,
+    lineage,
+    providerInstanceId,
+    updatedAt,
+    archivedAt,
+    settledOverride,
+    limitRecovery,
+    snoozedUntil,
+  }) => ({
+    id,
+    lineage,
+    providerInstanceId,
+    updatedAt,
+    archivedAt,
+    settledOverride,
+    limitRecovery,
+    snoozedUntil,
+  }),
+);
+const decodeLimitRecoveryThread = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(LimitRecoveryThread),
+);
+
+// Sweeps hold all matching rows. Drop unused fields before the SQLite worker
+// copies them to the server, using only keys from the stored schema.
+const unusedThreadPaths = (used: object) =>
+  Object.keys(OrchestrationV2AppThreadJsonSchema.fields)
+    .filter((key) => !Object.hasOwn(used, key))
+    .map((key) => `'$.${key}'`)
+    .join(", ");
+
 const forkRunIdsJson = Schema.fromJsonString(Schema.Array(RunId));
 const decodeForkRunIds = Schema.decodeUnknownEffect(forkRunIdsJson);
 const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
@@ -2166,6 +2212,10 @@ const decodeThreadRow = (row: ThreadPayloadRow) =>
 
 const decodePullRequestThreadRow = (row: ThreadPayloadRow) =>
   decodePullRequestThread(row.payload_json).pipe(
+    Effect.map((thread) => overlayThreadUpdatedAt(thread, row.updated_at)),
+  );
+const decodeLimitRecoveryThreadRow = (row: ThreadPayloadRow) =>
+  decodeLimitRecoveryThread(row.payload_json).pipe(
     Effect.map((thread) => overlayThreadUpdatedAt(thread, row.updated_at)),
   );
 const decodeRunPayload = Schema.decodeUnknownEffect(
@@ -7668,10 +7718,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
+    // Older servers did not record who asked. Arming the thread again reads that from its runs.
+    const mayBeExplicitResume = sql`COALESCE(json_extract(t.payload_json, '$.limitRecovery.explicitResume'), 1) = 1`;
+
     // The latest run's usage-limit reset is after the run ended.
     const laterReset = sql`COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
     const refusedContinuation = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
+    )`;
+    const carriesRecovery = sql`(
+      ${refusedContinuation}
+      AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
+      AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
     )`;
     // The refused continuation `from` retried, when it was one too; mirrors usageLimitRecoveryResetAt.
     const refusedSourceOf = (alias: string, from: string) => {
@@ -7694,6 +7752,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ), 0)`;
     };
 
+    const unusedLimitRecoveryPaths = sql.literal(unusedThreadPaths(LimitRecoveryThread.fields));
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -7709,7 +7768,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly run_model: string;
           readonly last_error: string | null;
         }>`
-          SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.completed_at, r.requested_at,
+          SELECT t.thread_id,
+            -- json_remove throws on a corrupt row, which would lose every other thread's limit.
+            CASE WHEN json_valid(t.payload_json)
+              THEN json_remove(t.payload_json, ${unusedLimitRecoveryPaths})
+              ELSE t.payload_json
+            END AS payload_json,
+            t.updated_at, r.run_id, r.completed_at, r.requested_at,
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
@@ -7789,6 +7854,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
+                  -- An older server armed it; the sweep keeps it only if the user asked for it.
+                  OR (
+                    json_extract(t.payload_json, '$.lineage.workflowStep') = 1
+                    AND json_extract(t.payload_json, '$.limitRecovery.explicitResume') IS NULL
+                  )
                   OR (
                     julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
                     AND (
@@ -7807,17 +7877,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 )
                 AND (
-                  ${booleanInt(options.autoResume)}
+                  -- The workflow owns its retries unless the user already chose to resume this run.
+                  (${booleanInt(options.autoResume)} AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1)
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   -- A per-thread resume of the run a refused continuation retries carries over.
-                  OR (
-                    ${refusedContinuation}
-                    AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
-                    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                  )
+                  OR (${carriesRecovery} AND (
+                    json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1 OR ${mayBeExplicitResume}
+                  ))
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
-                AND NOT EXISTS (
+                AND ((${carriesRecovery} AND ${mayBeExplicitResume}) OR NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
                   WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                     AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
@@ -7826,7 +7895,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
                       OR parent.deleted_at IS NOT NULL
                     )
-                )
+                ))
               )
             )
             AND NOT EXISTS (
@@ -7840,7 +7909,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         for (const row of rows) {
           // One undecodable thread must not hide the others' limits, or stop the server from starting.
           const decoded = yield* Effect.all([
-            decodeThreadRow(row),
+            decodeLimitRecoveryThreadRow(row),
             decodeTurnItemPayload(row.failure_payload_json),
           ]).pipe(
             Effect.tapError((cause) =>
@@ -7888,6 +7957,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pendingRuntimeRequest: null,
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
+            lineage: thread.lineage,
           });
         }
         return candidates;
@@ -10252,6 +10322,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${floor === undefined ? sql`` : sql`AND (completed_at IS NULL OR completed_at >= ${floorCompletedAt})`}`
             ).pipe(Effect.flatMap(decodeRows(decodeRunPayload, threadId)));
             const runs = new Map([...window, ...rest].map((run) => [run.id, run]));
+            if (floor !== undefined) {
+              const missingInstances = new Set<ProviderInstanceId>();
+              for (const run of rest) {
+                if (run.status !== "queued" || run.queueHeld === true) continue;
+                missingInstances.add(run.providerInstanceId);
+              }
+              // A queued wake can follow the thread to a different provider.
+              if (missingInstances.size > 0)
+                missingInstances.add(records.thread.modelSelection.instanceId);
+              for (const run of window) missingInstances.delete(run.providerInstanceId);
+              if (missingInstances.size > 0) {
+                const latest = yield* sql<PayloadRow>`
+                  SELECT run.payload_json FROM json_each(${encodeIdList([...missingInstances])}) AS instance
+                  CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = (
+                    SELECT run_id FROM orchestration_v2_projection_runs
+                      INDEXED BY orchestration_v2_projection_runs_thread_instance_idx
+                    WHERE thread_id = ${threadId} AND provider_instance_id = instance.value
+                      AND status <> 'queued'
+                      AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+                    ORDER BY (completed_at IS NULL) DESC, completed_at DESC, ordinal DESC, run_id DESC
+                    LIMIT 1
+                  )`;
+                for (const run of yield* decodeRows(decodeRunPayload, threadId)(latest)) {
+                  runs.set(run.id, run);
+                }
+              }
+            }
             const requested = new Set<RunId>();
             for (;;) {
               const wakeRunIds = [
@@ -10399,13 +10496,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<{
         count: number;
       }>`SELECT COUNT(*) AS count FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}`.pipe(
-        Effect.map((rows) => rows[0]?.count ?? 0),
-        Effect.mapError(controlReadError(threadId)),
-      );
-    const getSubagentCount: ProjectionStoreV2Shape["getSubagentCount"] = (threadId) =>
-      sql<{
-        count: number;
-      }>`SELECT COUNT(*) AS count FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId}`.pipe(
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
@@ -13944,14 +14034,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return { providerThreadsByThreadId, pendingTurnItemsByThreadId };
     });
 
-    // Settlement and PR sweeps hold all matching rows. Drop unused fields before the
-    // SQLite worker copies them to the server, using only keys from the stored schema.
-    const unusedSweepPaths = sql.literal(
-      Object.keys(OrchestrationV2AppThreadJsonSchema.fields)
-        .filter((key) => !Object.hasOwn(SweepThread.fields, key))
-        .map((key) => `'$.${key}'`)
-        .join(", "),
-    );
+    const unusedSweepPaths = sql.literal(unusedThreadPaths(SweepThread.fields));
     // Matches the client's hasUnseenPermissionDenial.
     const unseenPermissionDenial = (alias: string) => sql`(
       ${permissionDeniedShellRun(alias)}
@@ -14412,11 +14495,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ordinal: 0,
                 status: latestRunStatus,
               };
+        const unfinishedTurnItems = pendingTurnItems.filter((item) => item.owedDelivery !== true);
+        // A queued result cannot wake a usage-limited thread, even without a reset time.
+        const limitHoldsDeliveries =
+          row.active_run_id === null &&
+          latestRunStatus === "failed" &&
+          terminalFailureItem?.type === "error" &&
+          terminalFailureItem.failure.class === "usage_limit";
         const pendingBackgroundTasks = [
           ...derivePendingBackgroundWork({
             latestRun: latestRunForBackground,
             providerThreads,
-            turnItems: pendingTurnItems,
+            turnItems: limitHoldsDeliveries ? unfinishedTurnItems : pendingTurnItems,
             activeProviderThreadId: thread.activeProviderThreadId,
             hasActiveRun: row.active_run_id !== null,
             pullRequests: thread.pullRequests,
@@ -14425,7 +14515,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const runningSubagentCount = deriveRunningSubagentCount({
           latestRun: latestRunForBackground,
           providerThreads,
-          turnItems: pendingTurnItems.filter((item) => item.owedDelivery !== true),
+          turnItems: unfinishedTurnItems,
           activeProviderThreadId: thread.activeProviderThreadId,
         });
         return {
@@ -15579,7 +15669,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       isNodeStored: readOnReader(isNodeStored),
       getMessageCount: readOnReader(getMessageCount),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
-      getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       listIdleAppOwnedChildThreadIds: readOnReader(listIdleAppOwnedChildThreadIds),
