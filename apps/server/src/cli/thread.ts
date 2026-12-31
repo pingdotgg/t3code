@@ -279,6 +279,11 @@ const isSessionWriteBusy = (error: unknown): boolean =>
     ? error.reason._tag === "LockTimeoutError"
     : error instanceof Error && isSessionWriteBusy(error.cause);
 
+export const makeSessionRetry = () => {
+  let retries = 0;
+  return (error: unknown) => isSessionWriteBusy(error) && retries++ < 2;
+};
+
 /**
  * Signs in as a short-lived MCP client of the running server, the same way an
  * outside agent does, and revokes that session when the command ends.
@@ -288,6 +293,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
+    readonly retrySession?: (error: unknown) => boolean;
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
@@ -317,7 +323,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       issueSession.pipe(
         // The server can hold the writer longer than SQLite's five-second wait.
         // Retrying the command itself could send a message twice.
-        Effect.retry({ while: isSessionWriteBusy, times: 2 }),
+        Effect.retry({ while: flags.retrySession ?? makeSessionRetry() }),
         Effect.catchIf(isSessionWriteBusy, (cause) =>
           Effect.fail(
             new ThreadUsageError({
