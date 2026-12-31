@@ -4,15 +4,11 @@ Choose **Set up** on Welcome or **Settings → Providers → Claude Code**. Choo
 
 ## Multiple accounts and presets
 
-Isolate separate Claude accounts or router presets with distinct `CLAUDE_CONFIG_DIR` directories:
+Choose **Add provider → Claude** in **Settings → Providers**, name the account, and sign in. Each added Claude instance gets its own config folder unless an administrator manages it or you enter an existing folder, keeping its sign-in, user settings, skills, sessions, and auto-memory separate from your default `~/.claude` account.
 
-```bash
-mkdir -p ~/.claude_personal
-CLAUDE_CONFIG_DIR=~/.claude_personal claude auth login
-```
-
-Add a second Claude instance with **Add provider** in **Settings → Providers**, pointing **Config folder** to `~/.claude_personal` (leave empty for the default directory). Always use `CLAUDE_CONFIG_DIR` rather than `HOME` so system keychain paths stay intact.
-
+- To reuse a folder you already signed in to, enter it in **Config folder** (for a terminal login, run `CLAUDE_CONFIG_DIR=~/.claude_personal claude auth login`). Always use `CLAUDE_CONFIG_DIR` rather than `HOME` so system keychain paths stay intact.
+- Clear **Config folder** in the instance's settings only if you want it to share your default `~/.claude` login. Signing in or out can then change the account in your terminal and in other instances using that folder.
+- Existing instances keep their folders. If two already share a login, give one a separate folder and sign in to it.
 - Existing threads can only switch between Claude instances sharing the same config directory.
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
@@ -35,7 +31,7 @@ If detection fails add `--chrome` to **Launch arguments**. To disable, replace i
 
 ## OpenRouter and local routers
 
-Create a separate Claude instance with its own config directory (e.g. `~/.claude_openrouter`, after running `/logout` if it had a cached Anthropic login) and set **Environment variables**:
+Add a separate Claude instance (its new config folder starts with no cached Anthropic login) and set **Environment variables**:
 
 | Variable               | Value                                    |
 | ---------------------- | ---------------------------------------- |

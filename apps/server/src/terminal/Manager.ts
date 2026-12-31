@@ -87,7 +87,7 @@ import {
   resolveCodexHomeLayout,
   withCodexSqliteHome,
 } from "../provider/Drivers/CodexHomeLayout.ts";
-import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
+import { hasOwnClaudeConfigDir, makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
@@ -2288,6 +2288,9 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
   }
 
   let resolved = yield* mergeProviderInstanceEnvironment(instance.environment, input.env ?? {});
+  const unset: Array<string> = (instance.environment ?? []).flatMap((variable) =>
+    typeof variable.value === "string" ? [] : [variable.name],
+  );
   let vendorCli = instance.driver === "antigravity";
   if (instance.driver === "codex") {
     const config = decodeCodexSettings(instance.config ?? {});
@@ -2320,6 +2323,9 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
       resolved = yield* makeClaudeEnvironment(config.value, resolved).pipe(
         Effect.provideService(Path.Path, input.path),
       );
+      if (hasOwnClaudeConfigDir(config.value, instance.environment, yield* HostProcess.Platform)) {
+        unset.push("CLAUDE_CODE_OAUTH_TOKEN");
+      }
     }
   }
   if (vendorCli) {
@@ -2341,9 +2347,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     env: Object.fromEntries(
       Object.entries(resolved).filter((entry): entry is [string, string] => entry[1] !== undefined),
     ),
-    unset: (instance.environment ?? []).flatMap((variable) =>
-      typeof variable.value === "string" ? [] : [variable.name],
-    ),
+    unset,
   } satisfies ProviderInstanceTerminalEnvironment;
 });
 

@@ -29,6 +29,7 @@ import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -49,6 +50,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
@@ -64,6 +66,7 @@ import {
 } from "@t3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import { hasOwnClaudeConfigDir } from "./provider/Drivers/ClaudeHome.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
@@ -1177,10 +1180,31 @@ function foldLegacyProjectSettings(
   };
 }
 
+const CLAUDE_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
+
+const instanceConfigRecord = (instance: ProviderInstanceConfig): Record<string, unknown> =>
+  instance.config !== null && typeof instance.config === "object" && !Array.isArray(instance.config)
+    ? (instance.config as Record<string, unknown>)
+    : {};
+
+function hasConfiguredClaudeHome(
+  instance: ProviderInstanceConfig,
+  platform: NodeJS.Platform,
+): boolean {
+  const { homePath } = instanceConfigRecord(instance);
+  return hasOwnClaudeConfigDir(
+    { homePath: typeof homePath === "string" ? homePath : "" },
+    instance.environment,
+    platform,
+  );
+}
+
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
+  const platform = yield* HostProcess.Platform;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const sql = yield* SqlClient.SqlClient;
   const {
@@ -1194,6 +1218,38 @@ const make = Effect.gen(function* () {
       managedProviders.applyLimits(managed.applyLocks(settings)),
       managedProviders.isDriverAllowed,
     );
+
+  // Added Claude accounts get their own folder unless explicit or managed, keeping ~/.claude separate.
+  const withDefaultClaudeHome = Effect.fn("ServerSettings.withDefaultClaudeHome")(function* (
+    current: ServerSettings,
+    mutation: ProviderInstanceMutation,
+  ): Effect.fn.Return<ProviderInstanceMutation> {
+    if (
+      mutation.operation !== "create" ||
+      mutation.instance.driver !== CLAUDE_DRIVER_KIND ||
+      mutation.instanceId === defaultInstanceIdForDriver(CLAUDE_DRIVER_KIND) ||
+      hasConfiguredClaudeHome(mutation.instance, platform) ||
+      managedProviders.lockedInstanceFields[CLAUDE_DRIVER_KIND]?.includes("config.homePath")
+    ) {
+      return mutation;
+    }
+    const probe = managedProviders.applyLimits({
+      ...current,
+      providerInstances: {
+        ...current.providerInstances,
+        [mutation.instanceId]: { driver: CLAUDE_DRIVER_KIND },
+      },
+    }).providerInstances[mutation.instanceId];
+    if (probe !== undefined && hasConfiguredClaudeHome(probe, platform)) return mutation;
+    const homePath = pathService.join(stateDir, "providers", "claude", yield* random.uuidV4());
+    return {
+      ...mutation,
+      instance: {
+        ...mutation.instance,
+        config: { ...instanceConfigRecord(mutation.instance), homePath },
+      },
+    };
+  });
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
@@ -2026,8 +2082,9 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+          const resolvedMutation = yield* withDefaultClaudeHome(current, mutation);
           const patched = applyServerSettingsPatch(current, patch);
-          return applyProviderInstanceMutation(patched, mutation);
+          return applyProviderInstanceMutation(patched, resolvedMutation);
         }),
       ),
     updateProjectMcpServer: (projectId, name, server) =>

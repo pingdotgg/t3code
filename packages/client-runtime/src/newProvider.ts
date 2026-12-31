@@ -355,6 +355,9 @@ export const sameSentProvider = (left: SentProvider, right: SentProvider) =>
 const configOf = ({ config }: ProviderInstanceConfig): Record<string, unknown> =>
   config !== null && typeof config === "object" ? (config as Record<string, unknown>) : {};
 
+const SERVER_CLAUDE_HOME_PATTERN =
+  /(?:^|[/\\])providers[/\\]claude[/\\][0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Whether an environment holds the instance as it was sent. It never sends a secret's value back. */
 function holdsSentProvider(
   held: ProviderInstanceConfig | undefined,
@@ -383,7 +386,14 @@ function holdsSentProvider(
   return (
     [...new Set([...Object.keys(heldConfig), ...Object.keys(sentConfig)])].every(
       (key) =>
-        secretKeys.has(key) || JSON.stringify(heldConfig[key]) === JSON.stringify(sentConfig[key]),
+        secretKeys.has(key) ||
+        // The server assigns a separate config folder when a new Claude account leaves it empty.
+        (sent.driver === "claudeAgent" &&
+          key === "homePath" &&
+          (sentConfig.homePath === undefined || sentConfig.homePath === "") &&
+          typeof heldConfig.homePath === "string" &&
+          SERVER_CLAUDE_HOME_PATTERN.test(heldConfig.homePath)) ||
+        JSON.stringify(heldConfig[key]) === JSON.stringify(sentConfig[key]),
     ) && comparable(held.environment) === comparable(sent.environment)
   );
 }

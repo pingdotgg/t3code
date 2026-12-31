@@ -69,6 +69,24 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDE_AGENT_SDK_VERSION",
 ];
 
+/** True when a Claude instance points at its own config directory via `homePath` or `CLAUDE_CONFIG_DIR`. */
+export function hasOwnClaudeConfigDir(
+  config: Pick<ClaudeSettings, "homePath">,
+  instanceEnvironment: ProviderInstanceEnvironment | undefined,
+  platform: NodeJS.Platform,
+): boolean {
+  if (config.homePath.trim().length > 0) return true;
+  const configDir = instanceEnvironment?.findLast(({ name }) =>
+    platform === "win32"
+      ? name.toUpperCase() === "CLAUDE_CONFIG_DIR"
+      : name === "CLAUDE_CONFIG_DIR",
+  );
+  return (
+    configDir !== undefined &&
+    (typeof configDir.value !== "string" || configDir.value.trim().length > 0)
+  );
+}
+
 /**
  * Base env for the Claude processes T3 Code runs, before `makeClaudeEnvironment`.
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so T3 Code applies that override itself.
@@ -89,6 +107,18 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (T3 Code itself, VS Code) would run as Node and exit.
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;
+  // Claude Code prefers this token over the login in CLAUDE_CONFIG_DIR, so an instance with its
+  // own home would run on the server's account. Its own environment can still set one.
+  const platform = yield* HostProcess.Platform;
+  if (hasOwnClaudeConfigDir(config, instanceEnvironment, platform)) {
+    const isOauthToken = (name: string) =>
+      platform === "win32"
+        ? name.toUpperCase() === "CLAUDE_CODE_OAUTH_TOKEN"
+        : name === "CLAUDE_CODE_OAUTH_TOKEN";
+    for (const name of Object.keys(baseEnvironment)) {
+      if (isOauthToken(name)) delete baseEnvironment[name];
+    }
+  }
   const environment = yield* withVendorCliInstallPath(
     yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment),
   );

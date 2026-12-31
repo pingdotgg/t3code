@@ -257,6 +257,15 @@ describe("new provider", () => {
     expect(view(form, environment("mac", saved), environment("mini", other)).targets.complete).toBe(
       false,
     );
+    const assigned = {
+      [sent.instanceId]: {
+        ...sent.instance,
+        config: { homePath: "/t3/providers/claude/11111111-2222-4333-8444-555555555555" },
+      },
+    };
+    expect(
+      view(form, environment("mac", saved), environment("mini", assigned)).targets,
+    ).toMatchObject({ chosen: [], complete: true, landed: true });
     expect(view(form, environment("mac", saved), environment("mini", saved)).targets).toMatchObject(
       { chosen: [], complete: true, landed: true },
     );

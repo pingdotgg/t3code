@@ -2469,6 +2469,9 @@ it.layer(
       });
 
       expect(environment.env[variable]).toBe(path.resolve(expectedHome));
+      expect(environment.unset).toEqual(
+        driver === "claudeAgent" ? ["CLAUDE_CODE_OAUTH_TOKEN"] : [],
+      );
     }).pipe(
       Effect.provide(
         ServerSettings.layerTest({
