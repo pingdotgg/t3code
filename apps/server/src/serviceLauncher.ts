@@ -37,6 +37,7 @@ import {
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_LOCK_FILE,
   SERVICE_SERVING_LOCK_FILE,
+  SERVICE_DISK_FULL_EXIT_CODE,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_STATE_FILE,
@@ -2223,12 +2224,12 @@ export class Launcher {
       await this.#startTrial(pending);
       return;
     }
-    if (
-      await this.#deferForDiskSpace(() =>
-        this.#startChild(child.version, "active", this.#state.update),
-      )
-    )
+    const retry = () => this.#startChild(child.version, "active", this.#state.update);
+    if (code === SERVICE_DISK_FULL_EXIT_CODE) {
+      this.#waitForDiskSpace("The disk is too full for the server to start.", retry);
       return;
+    }
+    if (await this.#deferForDiskSpace(retry)) return;
     throw new Error(`Active child exited unexpectedly (${String(code ?? signal ?? "unknown")}).`);
   }
 

@@ -12,6 +12,8 @@ export const isSupportedLauncherProtocol = (
 ): protocol is SupportedLauncherProtocol =>
   protocol === 3 || protocol === SERVICE_LAUNCHER_PROTOCOL;
 export const SERVICE_LAUNCHER_CONTEXT_ENV = "T3_SERVICE_LAUNCHER_CONTEXT";
+/** The server stopped because its disk is full: the launcher keeps retrying instead of exiting. */
+export const SERVICE_DISK_FULL_EXIT_CODE = 75;
 export const SERVICE_ENV_FILE = "service.env";
 export const SERVICE_STATE_FILE = "service-state.json";
 /** Set by the unit or launch agent to its own file name, so the launcher can

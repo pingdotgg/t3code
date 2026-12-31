@@ -3,9 +3,11 @@ import * as NodeWorkerThreads from "node:worker_threads";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import { databaseDiskFullMessage } from "@t3tools/shared/databaseMigrationLog";
 
+import { SERVICE_DISK_FULL_EXIT_CODE } from "../cloud/serviceProtocol.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { isDiskFullError } from "./diskFull.ts";
 import { checkDatabaseFile } from "./Migrations.ts";
@@ -20,6 +22,7 @@ export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportEr
     cause: Schema.Defect(),
   },
 ) {
+  override readonly [Runtime.errorExitCode] = this.diskFull ? SERVICE_DISK_FULL_EXIT_CODE : 1;
   override get message() {
     if (this.diskFull) return databaseDiskFullMessage(this.destinationPath);
     return `Could not copy the V1 database at ${this.sourcePath} to ${this.destinationPath}. The V1 database has not been migrated.`;

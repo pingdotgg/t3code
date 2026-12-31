@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as CliError from "effect/cli/CliError";
 import * as Migrator from "effect/sql/Migrator";
@@ -23,6 +24,7 @@ import {
   isDatabaseBusy,
   runMigrations,
 } from "./Migrations.ts";
+import { SERVICE_DISK_FULL_EXIT_CODE } from "../cloud/serviceProtocol.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { isDiskFullError } from "./diskFull.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
@@ -181,7 +183,9 @@ const makeLayerFromPath = <E, R>(
         return databaseOpenError(databaseDamagedMessage(dbPath), error);
       }
       return isDiskFullError(error, path.dirname(dbPath))
-        ? databaseOpenError(databaseDiskFullMessage(dbPath), error)
+        ? Object.assign(databaseOpenError(databaseDiskFullMessage(dbPath), error), {
+            [Runtime.errorExitCode]: SERVICE_DISK_FULL_EXIT_CODE,
+          })
         : error;
     };
     const resolved = yield* fs.realPath(dbPath).pipe(
