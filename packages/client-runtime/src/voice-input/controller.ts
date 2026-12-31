@@ -94,6 +94,8 @@ export type VoiceDraftSnapshot = {
   readonly selection: { readonly start: number; readonly end: number };
   /** The editor shows spoken words between the existing draft and newly typed text. */
   readonly typedAfterPreview?: boolean;
+  /** The speech was added at the end of the draft, before anything was typed behind it. */
+  readonly appended?: boolean;
   /** How a transcript added at the end of `text` must be separated to keep its formatting. */
   readonly appendBoundary?:
     | ((text: string, transcript: string) => "line" | "mark" | "space" | undefined)
@@ -265,14 +267,13 @@ export function resolveTranscriptCommit(
   const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
-  let insertion = replacement;
   const boundary =
-    isEmptySelection && end === text.length && captured.appendBoundary?.(text, replacement);
-  if (boundary === "line") {
-    insertion = `\n${replacement}`;
-  } else if (boundary === "space") {
-    insertion = ` ${replacement}`;
-  } else if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
+    isEmptySelection &&
+    (end === text.length || captured.appended) &&
+    captured.appendBoundary?.(text.slice(0, end), replacement);
+  let leading = boundary === "line" ? "\n" : boundary === "space" ? " " : "";
+  let trailing = "";
+  if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
     const auto = language === "auto";
     // Auto has no resolved locale: space known word-separated scripts without changing CJK.
     // Bengali and Devanagari vowel signs also match \p{M}; (?!\p{M}) keeps the base match linear,
@@ -319,8 +320,10 @@ export function resolveTranscriptCommit(
         )) &&
       (rightEdge.test(right) || opensQuote.test(right)) &&
       (captured.typedAfterPreview || !left || /\s$/.test(left));
-    insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
+    if (leftNeedsBoundary) leading ||= " ";
+    if (rightNeedsBoundary) trailing = " ";
   }
+  const insertion = leading + replacement + trailing;
 
   // A native paste still needs to replace its whole selection. Keep the selected
   // letters together immediately before the transcript until the paste succeeds.

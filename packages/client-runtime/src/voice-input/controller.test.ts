@@ -10,6 +10,7 @@ import {
   type VoiceRecorder,
 } from "./controller.ts";
 import { msg, mSource } from "gt-i18n";
+import { richTextAppendBoundary } from "../composerEditor/richTextDoc.ts";
 import { translatableMessage } from "../errors/translatable.ts";
 import { VoiceTranscriptionError, type PreparedVoiceTranscription } from "./transcription.ts";
 
@@ -346,6 +347,23 @@ describe("resolveTranscriptCommit", () => {
       kind: "commit",
       text: expected,
       selection: { start: 0, end: 0 },
+    });
+  });
+
+  it.each([
+    ["Run `vp`", true, "Run `vp` one two only"],
+    ["Very **bold**", true, "Very **bold** one two only"],
+    ["*", false, "*one two only"],
+  ])("spaces speech from %j with typing behind it (appended: %s)", (before, appended, text) => {
+    const captured = draft({
+      text: `${before} only`,
+      selection: { start: before.length, end: before.length },
+      typedAfterPreview: true,
+      appended,
+      appendBoundary: richTextAppendBoundary,
+    });
+    expect(resolveTranscriptCommit(captured, captured, "one two", "en-US")).toMatchObject({
+      text,
     });
   });
 

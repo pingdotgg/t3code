@@ -1649,6 +1649,7 @@ function attachVoiceLivePreview(
           separator: shared && start !== end ? text.slice(0, start).match(/\s+$/u)?.[0] : undefined,
           typedAfterPreview: !!anchor.typedAfterPreview,
           appendBoundary: anchor.appendBoundary,
+          appended: anchor.appended,
           locale,
         },
         animate ? (old?.words.length ?? 0) : Infinity,
@@ -1733,6 +1734,7 @@ function attachVoiceLivePreview(
       const offset = offsetAt(range.from);
       return {
         ...anchor,
+        appended: anchor.appended || anchor.selection.end === anchor.text.length,
         text: map.value,
         selection: { start: offset, end: range.replaced.size ? offsetAt(range.to) : offset },
         typedAfterPreview: range.typedAfterPreview,
