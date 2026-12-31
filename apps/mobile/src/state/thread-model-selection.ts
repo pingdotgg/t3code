@@ -4,6 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { isIdleUsageLimitedRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -43,9 +44,10 @@ export function selectThreadModel(
   if (draftKey !== threadKey) return;
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
   // Another instance replaces the live session, which may hold an open question; that pick
-  // still waits for a sent message.
+  // still waits for a sent message. A usage-limited thread has no live turn to replace.
+  const recoveringUsageLimit = isIdleUsageLimitedRuntime(thread?.runtime);
   if (
-    thread?.modelSelection.instanceId !== modelSelection.instanceId ||
+    (thread?.modelSelection.instanceId !== modelSelection.instanceId && !recoveringUsageLimit) ||
     !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
   ) {
     return;

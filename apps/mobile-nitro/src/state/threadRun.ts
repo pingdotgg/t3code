@@ -270,6 +270,7 @@ export interface QueuedRunEdit {
   readonly context?: OrchestrationMessageContext | undefined;
   readonly modelSelection: ModelSelection;
   readonly followsThreadSelection: boolean;
+  readonly followsThreadSelectionOnUsageLimit?: boolean;
   /** Picked while editing; the thread's own model stays as it is. */
   readonly pickedModel?: ModelSelection;
 }

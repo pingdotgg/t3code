@@ -1,4 +1,5 @@
 import { RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
@@ -6,11 +7,13 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  pinnedQueuedEditModel,
   resolveQueuedEditExit,
   type QueuedRunStatus,
 } from "./queuedRunEdit.ts";
 
 const RUN = RunId.make("run-1");
+const MODEL = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 const queued = (status = "queued"): ReadonlyArray<QueuedRunStatus> => [{ id: RUN, status }];
 
 function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
@@ -34,6 +37,26 @@ describe("resolveQueuedEditExit", () => {
   it("keeps a changed edit only when the thread draft is empty", () => {
     expect(resolveQueuedEditExit({ editChanged: true, threadDraftEmpty: true })).toBe("kept");
     expect(resolveQueuedEditExit({ editChanged: true, threadDraftEmpty: false })).toBe("discarded");
+  });
+});
+
+describe("pinnedQueuedEditModel", () => {
+  it("leaves a usage-limit-following selection dynamic unless the user picks a model", () => {
+    expect(
+      pinnedQueuedEditModel({
+        modelSelection: MODEL,
+        followsThreadSelection: false,
+        followsThreadSelectionOnUsageLimit: true,
+      }),
+    ).toBeUndefined();
+    expect(
+      pinnedQueuedEditModel({
+        modelSelection: MODEL,
+        followsThreadSelection: false,
+        followsThreadSelectionOnUsageLimit: true,
+        pickedModel: MODEL,
+      }),
+    ).toEqual(MODEL);
   });
 });
 

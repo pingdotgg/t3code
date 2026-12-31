@@ -57,7 +57,7 @@ import {
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { trimMessageText } from "@t3tools/shared/model";
+import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import {
   composerContextSendBlockReason,
   reidentifyComposerContext,
@@ -645,13 +645,20 @@ export function useThreadComposerState(input: {
       draftAttachments: draft.attachments,
       uploaded: prepared.value.attachments,
     });
+    const modelSelectionChanged =
+      draft.modelSelection !== undefined &&
+      !modelSelectionsEqual(draft.modelSelection, edit.modelSelection ?? thread.modelSelection);
+    const sendModelSelection =
+      edit.followsThreadSelection === true
+        ? draft.modelSelection !== undefined
+        : edit.followsThreadSelectionOnUsageLimit !== true || modelSelectionChanged;
     const result = await editQueuedRun({
       environmentId: thread.environmentId,
       input: {
         threadId: thread.id,
         runId: edit.runId,
         text: restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
-        ...(!edit.followsThreadSelection || draft.modelSelection
+        ...(sendModelSelection
           ? { modelSelection: draft.modelSelection ?? thread.modelSelection }
           : {}),
         edit: {

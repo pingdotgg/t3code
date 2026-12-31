@@ -30,6 +30,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   formatSelectedEffort,
+  isIdleUsageLimitedRuntime,
   isBackgroundWorkStopPending,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
@@ -37,6 +38,22 @@ import {
 } from "./threadExecution.ts";
 
 const now = DateTime.makeUnsafe("2026-07-28T10:00:00.000Z");
+
+describe("isIdleUsageLimitedRuntime", () => {
+  it("allows provider changes only after an idle usage-limit failure", () => {
+    expect(isIdleUsageLimitedRuntime({ activeRunId: null, lastErrorClass: "usage_limit" })).toBe(
+      true,
+    );
+    expect(
+      isIdleUsageLimitedRuntime({
+        activeRunId: RunId.make("active"),
+        lastErrorClass: "usage_limit",
+      }),
+    ).toBe(false);
+    expect(isIdleUsageLimitedRuntime({ activeRunId: null, lastErrorClass: null })).toBe(false);
+    expect(isIdleUsageLimitedRuntime(null)).toBe(false);
+  });
+});
 
 function request(
   id: string,

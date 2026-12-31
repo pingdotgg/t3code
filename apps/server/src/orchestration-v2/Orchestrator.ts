@@ -122,7 +122,7 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -1458,27 +1458,62 @@ function followsCurrentConversation(
   );
 }
 
+type QueuedRunSelectionProjection = Pick<OrchestrationV2ThreadProjection, "thread" | "messages"> &
+  Partial<Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems" | "providerSessions">>;
+
+function followsThreadSelectionOnUsageLimit(
+  projection: QueuedRunSelectionProjection,
+  run: OrchestrationV2Run,
+): boolean {
+  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+  return (
+    message?.followsThreadSelectionOnUsageLimit === true && message.usageLimitObserved === true
+  );
+}
+
+function usageLimitBlockedProviderRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems" | "providerSessions">,
+  providerInstanceId: ModelSelection["instanceId"],
+): OrchestrationV2Run | null {
+  let latestSession: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
+  for (const session of projection.providerSessions) {
+    if (
+      session.providerInstanceId === providerInstanceId &&
+      (latestSession === undefined ||
+        DateTime.isGreaterThan(session.updatedAt, latestSession.updatedAt))
+    ) {
+      latestSession = session;
+    }
+  }
+  return usageLimitBlockedRun(
+    projection.runs.filter((run) => run.providerInstanceId === providerInstanceId),
+    projection.turnItems,
+    latestSession?.lastError ?? null,
+  );
+}
+
 function queuedRunModelSelection(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
+  projection: QueuedRunSelectionProjection,
   run: OrchestrationV2Run,
 ): ModelSelection {
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-  return followsCurrentConversation(message)
+  return followsCurrentConversation(message) || followsThreadSelectionOnUsageLimit(projection, run)
     ? projection.thread.modelSelection
     : run.modelSelection;
 }
 
 /** The selection the thread will be on once every queued run has started. */
 function queueTailModelSelection(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages"> &
+    Partial<Pick<OrchestrationV2ThreadProjection, "turnItems" | "providerSessions">>,
 ): ModelSelection {
   return (
-    queuedRunsInDeliveryOrder(projection).findLast(
-      (run) =>
-        !followsCurrentConversation(
-          projection.messages.find((message) => message.id === run.userMessageId),
-        ),
-    )?.modelSelection ?? projection.thread.modelSelection
+    queuedRunsInDeliveryOrder(projection).findLast((run) => {
+      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+      return (
+        !followsCurrentConversation(message) && !followsThreadSelectionOnUsageLimit(projection, run)
+      );
+    })?.modelSelection ?? projection.thread.modelSelection
   );
 }
 
@@ -1506,21 +1541,7 @@ function usageLimitHoldsQueue(
   providerInstanceId: ModelSelection["instanceId"],
   now?: DateTime.Utc,
 ): boolean {
-  let latestSession: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
-  for (const session of projection.providerSessions) {
-    if (
-      session.providerInstanceId === providerInstanceId &&
-      (latestSession === undefined ||
-        DateTime.isGreaterThan(session.updatedAt, latestSession.updatedAt))
-    ) {
-      latestSession = session;
-    }
-  }
-  const limited = usageLimitBlockedRun(
-    projection.runs.filter((run) => run.providerInstanceId === providerInstanceId),
-    projection.turnItems,
-    latestSession?.lastError ?? null,
-  );
+  const limited = usageLimitBlockedProviderRun(projection, providerInstanceId);
   if (limited === null) return false;
   if (latestExecutedRun(projection.runs)?.id === limited.id) return true;
   if (now === undefined) return false;
@@ -3403,9 +3424,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (storedQueuedRun === undefined) {
         return;
       }
-      const queuedMessage = projection.messages.find(
+      let queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
+      if (
+        queuedMessage?.followsThreadSelectionOnUsageLimit === true &&
+        queuedMessage.usageLimitObserved !== true &&
+        usageLimitBlockedProviderRun(projection, storedQueuedRun.providerInstanceId) !== null
+      ) {
+        const now = yield* DateTime.now;
+        yield* writeSystemEvents([
+          {
+            type: "message.updated",
+            threadId,
+            runId: storedQueuedRun.id,
+            ...(storedQueuedRun.rootNodeId === null ? {} : { nodeId: storedQueuedRun.rootNodeId }),
+            providerInstanceId: storedQueuedRun.providerInstanceId,
+            occurredAt: now,
+            payload: { ...queuedMessage, usageLimitObserved: true, updatedAt: now },
+          },
+        ]);
+        projection = yield* readCommandProjection(threadId, recentRuns);
+        queuedMessage = projection.messages.find(
+          (candidate) => candidate.id === storedQueuedRun.userMessageId,
+        );
+      }
+      const queueCheckAt = yield* DateTime.now;
       const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
       const queuedRun = {
         ...storedQueuedRun,
@@ -3417,7 +3461,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         usageLimitHoldsQueue(
           projection,
           queuedRun.providerInstanceId,
-          options?.userStarted === true ? undefined : yield* DateTime.now,
+          options?.userStarted === true ? undefined : queueCheckAt,
         )
       ) {
         return;
@@ -10463,6 +10507,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (shouldQueue &&
           !followsCurrentConversation(incomingMessage) &&
           !isBufferedProviderNotification(incomingMessage)));
+    const followsThreadSelectionOnUsageLimit =
+      shouldQueue &&
+      command.createdBy === "user" &&
+      command.modelSelection !== undefined &&
+      draftModelPickMatchesThread(command.modelSelection, projection.thread.modelSelection) &&
+      command.scheduledTaskId === undefined &&
+      command.steerFollowUpOfRunId === undefined &&
+      command.restartContinuationOfRunId === undefined &&
+      command.manualContinuationOfRunId === undefined &&
+      command.usageLimitContinuationOfRunId === undefined &&
+      command.notification === undefined &&
+      delegatedCompletion === undefined &&
+      !freshContext &&
+      !followsCurrentConversation(incomingMessage) &&
+      !isBufferedProviderNotification(incomingMessage);
     if (
       shouldQueue &&
       // A steer whose run ended keeps the thread's selection, as it did before it queued.
@@ -10751,6 +10810,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         ...(followsThreadSelection ? { followsThreadSelection: true as const } : {}),
+        ...(followsThreadSelectionOnUsageLimit
+          ? { followsThreadSelectionOnUsageLimit: true as const }
+          : {}),
         id: command.messageId,
         threadId: command.threadId,
         runId,
@@ -15156,7 +15218,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ],
         {
           // User messages measure a restart's model switch. Steering reads root and live nodes only.
-          turnItemTypes: ["user_message"],
+          turnItemTypes: ["user_message", "error"],
           messageRoles: ["user"],
           omitSettledLeafNodes: true,
           omitSettledSubagents: true,
@@ -15770,6 +15832,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       messageIds: [queuedRun.userMessageId],
       messageRoles: ["user"],
       firstUserMessageItemForMessageId: queuedRun.userMessageId,
+      turnItemTypes: ["user_message"],
     });
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
@@ -15802,6 +15865,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const text = command.keepContextLinks
       ? withQueuedContextLinks(command, queuedMessage)
       : command.text;
+    const now = yield* DateTime.now;
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
     yield* ensureGoalCommandSupported(
       command,
@@ -15826,7 +15890,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) => candidate.type === "user_message" && candidate.messageId === queuedMessage.id,
     );
 
-    const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     let updatedRun =
       command.modelSelection === undefined
@@ -15856,7 +15919,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
-    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
+    const {
+      followsThreadSelection: _followsThreadSelection,
+      followsThreadSelectionOnUsageLimit: _followsThreadSelectionOnUsageLimit,
+      usageLimitObserved: _usageLimitObserved,
+      ...pinnedMessage
+    } = queuedMessage;
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -19159,7 +19227,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !awaitedRunIds.has(run.id) &&
           usageLimitHoldsQueue(
             { ...records, runs },
-            queuedRunModelSelection(records, run).instanceId,
+            queuedRunModelSelection({ ...records, runs }, run).instanceId,
             now,
           )
         ) {
@@ -20750,10 +20818,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "queued-run.start":
       case "queue.resume": {
-        const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
-          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
-          includeLatestExecutedRun: true,
-        });
+        const { thread, runs, turnItems, providerSessions } = yield* loadProjectionForCommand(
+          command,
+          ["runs", "turnItems", "providerSessions"],
+          {
+            runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+            includeLatestExecutedRun: true,
+            turnItemTypes: ["error"],
+          },
+        );
         if (thread.archivedAt !== null || thread.deletedAt !== null) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
@@ -20766,7 +20839,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageIds: queued.map((run) => run.userMessageId),
           messageRoles: ["user"],
         });
-        const projection = { thread, runs, messages };
+        const projection = { thread, runs, messages, turnItems, providerSessions };
         const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
         const selectedRun = queued.find((run) => run.id === selectedRunId);
         if (selectedRunId !== undefined) {
@@ -21347,6 +21420,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.threadId,
         parentUpdates.run(command.threadId, updateDelegatedParentTask(command.threadId)),
       );
+    }
+    if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
+      const queuedProjection = yield* loadProjectionForCommand(command, ["runs", "messages"], {
+        runStatuses: ["queued"],
+        messageRoles: ["user"],
+      });
+      const changedQueuedFollowUp = queuedRunsInDeliveryOrder(queuedProjection).some((run) => {
+        const message = queuedProjection.messages.find(
+          (candidate) => candidate.id === run.userMessageId,
+        );
+        return (
+          message?.followsThreadSelectionOnUsageLimit === true &&
+          !modelSelectionsEqual(run.modelSelection, command.modelSelection)
+        );
+      });
+      if (changedQueuedFollowUp) {
+        const projection = yield* readCommandProjection(command.threadId);
+        const usageLimitedQueue = queuedRunsInDeliveryOrder(projection).some(
+          (run) =>
+            run.status === "queued" &&
+            followsThreadSelectionOnUsageLimit(projection, run) &&
+            !modelSelectionsEqual(run.modelSelection, projection.thread.modelSelection),
+        );
+        if (usageLimitedQueue) {
+          yield* mapDispatchError(command)(
+            startNextQueuedRun(command.threadId, { userStarted: true }),
+          );
+        }
+      }
     }
     if (
       command.type === "queue.resume" ||

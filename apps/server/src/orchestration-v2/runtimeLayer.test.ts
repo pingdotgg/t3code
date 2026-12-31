@@ -6777,8 +6777,15 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     resetAt: string | null,
   ) {
     const { threadId } = run;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
     const events = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const errorOrdinal =
+      Math.max(
+        0,
+        ...projection.turnItems.filter((item) => item.runId === run.id).map((item) => item.ordinal),
+      ) + 1;
     yield* events.write({
       events: [
         {
@@ -6804,7 +6811,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             providerTurnId: null,
             nativeItemRef: null,
             parentItemId: null,
-            ordinal: 2,
+            ordinal: errorOrdinal,
             status: "failed",
             title: "Usage limit reached",
             startedAt: now,
@@ -6822,6 +6829,354 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       ],
     });
   });
+
+  const queueFollowUp = Effect.fn("runtimeLayerTest.queueFollowUp")(function* (
+    name: string,
+    queuedModelSelection: ModelSelection,
+  ) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const events = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make(`queued-model-switch:${name}`);
+    const projectId = ProjectId.make(`queued-model-switch:project:${name}`);
+    yield* seedProject({
+      projectId,
+      title: "Queued model switch",
+      workspaceRoot: process.cwd(),
+      defaultModelSelection: modelSelection,
+      createdAt: DateTime.formatIso(yield* DateTime.now),
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId,
+      title: "Queued model switch",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${threadId}:active`),
+      threadId,
+      messageId: MessageId.make(`${threadId}:active`),
+      text: "Active request",
+      attachments: [],
+      modelSelection,
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const activeRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    yield* events.write({
+      events: [
+        {
+          id: EventId.make(`${threadId}:active-running`),
+          type: "run.updated",
+          threadId,
+          runId: activeRun.id,
+          occurredAt: now,
+          payload: { ...activeRun, status: "running", startedAt: now, completedAt: null },
+        },
+      ],
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${threadId}:queued`),
+      threadId,
+      messageId: MessageId.make(`${threadId}:queued`),
+      text: "Queued follow-up",
+      attachments: [],
+      modelSelection: queuedModelSelection,
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    return {
+      orchestrator,
+      events,
+      threadId,
+      activeRun,
+      queuedRun: projection.runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:queued`),
+      )!,
+      queuedMessage: projection.messages.find(
+        (message) => message.id === MessageId.make(`${threadId}:queued`),
+      )!,
+    };
+  });
+
+  const alternateModelSelection = {
+    instanceId: alternateInstanceId,
+    model: "gpt-5.5",
+  } satisfies ModelSelection;
+  const changedPrimaryModelSelection = {
+    ...modelSelection,
+    model: "gpt-5.5",
+  } satisfies ModelSelection;
+  it.effect.each([
+    {
+      name: "usage-limit",
+      queuedModelSelection: modelSelection,
+      nextModelSelection: alternateModelSelection,
+      expectedModelSelection: alternateModelSelection,
+      usageLimited: true,
+      followsThreadOnLimit: true,
+    },
+    {
+      name: "other-failure",
+      queuedModelSelection: modelSelection,
+      nextModelSelection: changedPrimaryModelSelection,
+      expectedModelSelection: modelSelection,
+      usageLimited: false,
+      followsThreadOnLimit: true,
+    },
+    {
+      name: "explicit-queue-model",
+      queuedModelSelection: alternateModelSelection,
+      nextModelSelection: changedPrimaryModelSelection,
+      expectedModelSelection: alternateModelSelection,
+      usageLimited: true,
+      followsThreadOnLimit: false,
+    },
+    {
+      name: "implicit-fast-mode-default",
+      queuedModelSelection: {
+        ...modelSelection,
+        options: [{ id: "fastMode", value: false }],
+      },
+      nextModelSelection: alternateModelSelection,
+      expectedModelSelection: alternateModelSelection,
+      usageLimited: true,
+      followsThreadOnLimit: true,
+    },
+  ] as const)(
+    "uses the changed thread model only for a default queued follow-up after a usage limit ($name)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const { orchestrator, events, threadId, activeRun, queuedRun, queuedMessage } =
+          yield* queueFollowUp(scenario.name, scenario.queuedModelSelection);
+        assert.equal(
+          queuedMessage.followsThreadSelectionOnUsageLimit,
+          scenario.followsThreadOnLimit ? true : undefined,
+        );
+        if (!scenario.usageLimited || !scenario.followsThreadOnLimit) {
+          yield* orchestrator.dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make(`${threadId}:change-model`),
+            threadId,
+            modelSelection: scenario.nextModelSelection,
+          });
+        }
+        if (scenario.usageLimited && scenario.followsThreadOnLimit) {
+          yield* failRun(activeRun, null);
+        } else {
+          const now = yield* DateTime.now;
+          yield* events.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:active-failed`),
+                type: "run.updated",
+                threadId,
+                runId: activeRun.id,
+                occurredAt: now,
+                payload: { ...activeRun, status: "failed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+        }
+        if (scenario.usageLimited && scenario.followsThreadOnLimit) {
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(threadId)).messages.find(
+              (message) => message.id === queuedRun.userMessageId,
+            )?.usageLimitObserved,
+            true,
+          );
+        }
+        if (scenario.usageLimited) {
+          yield* orchestrator.dispatch({
+            type: "thread.model-selection.set",
+            commandId: CommandId.make(`${threadId}:change-model`),
+            threadId,
+            modelSelection: scenario.nextModelSelection,
+          });
+        }
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(`${threadId}:resume`),
+          threadId,
+        });
+        const resumed = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.id === queuedRun.id,
+        );
+        assert.deepEqual(resumed?.modelSelection, scenario.expectedModelSelection);
+        assert.equal(resumed?.providerInstanceId, scenario.expectedModelSelection.instanceId);
+      }),
+  );
+
+  it.effect("starts a held default follow-up when the main model changes after a usage limit", () =>
+    Effect.gen(function* () {
+      const { orchestrator, threadId, activeRun, queuedRun } = yield* queueFollowUp(
+        "usage-limit-model-change-resume",
+        modelSelection,
+      );
+      yield* failRun(activeRun, null);
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`${threadId}:change-model`),
+        threadId,
+        modelSelection: alternateModelSelection,
+      });
+      const resumed = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.id === queuedRun.id,
+      );
+      assert.equal(resumed?.status, "starting");
+      assert.deepEqual(resumed?.modelSelection, alternateModelSelection);
+      assert.equal(resumed?.providerInstanceId, alternateModelSelection.instanceId);
+    }),
+  );
+
+  it.effect("keeps the usage-limit model switch intent after another provider turn", () =>
+    Effect.gen(function* () {
+      const { orchestrator, events, threadId, activeRun, queuedRun } = yield* queueFollowUp(
+        "usage-limit-later-provider-run",
+        modelSelection,
+      );
+      yield* failRun(activeRun, null);
+      const now = yield* DateTime.now;
+      const { thread } = yield* orchestrator.getThreadProjection(threadId);
+      yield* events.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:change-model`),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...thread, modelSelection: alternateModelSelection },
+          },
+        ],
+      });
+      const laterProviderRunId = RunId.make(`${threadId}:later-provider-run`);
+      const laterProviderRun = makeRun(threadId, laterProviderRunId, now, {
+        ordinal: 3,
+        providerInstanceId: alternateInstanceId,
+        modelSelection: alternateModelSelection,
+        userMessageId: MessageId.make(`${threadId}:later-provider-message`),
+      });
+      yield* events.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:later-provider-run`),
+            type: "run.created",
+            threadId,
+            runId: laterProviderRunId,
+            occurredAt: now,
+            payload: laterProviderRun,
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make(`${threadId}:resume`),
+        threadId,
+      });
+      const resumed = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.id === queuedRun.id,
+      );
+      assert.equal(resumed?.status, "starting");
+      assert.deepEqual(resumed?.modelSelection, alternateModelSelection);
+    }),
+  );
+
+  it.effect("preserves usage-limit follow intent across a text-only queue edit", () =>
+    Effect.gen(function* () {
+      const { orchestrator, threadId, activeRun, queuedRun } = yield* queueFollowUp(
+        "text-queue-edit",
+        modelSelection,
+      );
+      yield* failRun(activeRun, null);
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make(`${threadId}:edit-text`),
+        threadId,
+        runId: queuedRun.id,
+        text: "Edited without changing the selected model.",
+      });
+      const afterTextEdit = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        afterTextEdit.messages.find((message) => message.id === queuedRun.userMessageId)
+          ?.followsThreadSelectionOnUsageLimit,
+        true,
+      );
+      assert.equal(
+        afterTextEdit.messages.find((message) => message.id === queuedRun.userMessageId)
+          ?.usageLimitObserved,
+        true,
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`${threadId}:change-model`),
+        threadId,
+        modelSelection: alternateModelSelection,
+      });
+      const resumed = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.id === queuedRun.id,
+      );
+      assert.equal(resumed?.status, "starting");
+      assert.deepEqual(resumed?.modelSelection, alternateModelSelection);
+    }),
+  );
+
+  it.effect("keeps a deliberate queued-message model edit pinned after a usage-limit switch", () =>
+    Effect.gen(function* () {
+      const { orchestrator, threadId, activeRun, queuedRun } = yield* queueFollowUp(
+        "explicit-queue-edit",
+        modelSelection,
+      );
+      yield* failRun(activeRun, null);
+      const explicitSelection = {
+        instanceId: alternateInstanceId,
+        model: "gpt-5.4",
+      } satisfies ModelSelection;
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make(`${threadId}:edit-model`),
+        threadId,
+        runId: queuedRun.id,
+        text: "Edited with an intentional model choice.",
+        modelSelection: explicitSelection,
+      });
+      const afterModelEdit = yield* orchestrator.getThreadProjection(threadId);
+      const editedRun = afterModelEdit.runs.find((run) => run.id === queuedRun.id);
+      assert.deepEqual(editedRun?.modelSelection, explicitSelection);
+      assert.isUndefined(
+        afterModelEdit.messages.find((message) => message.id === queuedRun.userMessageId)
+          ?.followsThreadSelectionOnUsageLimit,
+      );
+      assert.isUndefined(
+        afterModelEdit.messages.find((message) => message.id === queuedRun.userMessageId)
+          ?.usageLimitObserved,
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`${threadId}:change-model`),
+        threadId,
+        modelSelection: alternateModelSelection,
+      });
+      const afterSwitch = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(afterSwitch.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
+      assert.deepEqual(
+        afterSwitch.runs.find((run) => run.id === queuedRun.id)?.modelSelection,
+        explicitSelection,
+      );
+    }),
+  );
 
   it.effect.each([
     "resume",

@@ -1034,7 +1034,11 @@ export const layer: Layer.Layer<
         );
         if (!queued || !attempt || !node || !message) continue;
         const delivered = {
-          ...Struct.omit(message, ["followsThreadSelection"]),
+          ...Struct.omit(message, [
+            "followsThreadSelection",
+            "followsThreadSelectionOnUsageLimit",
+            "usageLimitObserved",
+          ]),
           runId: run.id,
           nodeId: run.rootNodeId,
           updatedAt: now,

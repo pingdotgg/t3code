@@ -27,6 +27,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { isIdleUsageLimitedRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -329,13 +330,14 @@ export function setComposerModelSelection(ref: ThreadRef, modelSelection: ModelS
 /**
  * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick on the thread's own
  * provider instance is saved on the thread at once; one on another instance replaces the live
- * session, so it waits in the composer for the next message.
+ * session, so it waits in the composer for the next message unless a usage limit ended the turn.
  */
 export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
   const pick = { ...modelSelection };
   updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  if (thread?.modelSelection.instanceId !== pick.instanceId) return;
+  const recoveringUsageLimit = isIdleUsageLimitedRuntime(thread?.runtime);
+  if (thread?.modelSelection.instanceId !== pick.instanceId && !recoveringUsageLimit) return;
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, modelSelection: pick },

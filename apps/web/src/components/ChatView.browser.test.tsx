@@ -1777,9 +1777,38 @@ it("the context meter drops Claude's limit when Codex is picked, before any mess
   // Using the picker dismissed the details popover.
   await userEvent.keyboard("{Escape}");
   await expect.element(toggleDetails).toHaveAttribute("aria-pressed", "false");
+  expect(
+    dispatchedCommands().some((command) => command.type === "thread.model-selection.set"),
+  ).toBe(false);
   await toggleDetails.click();
   await expect.element(page.getByText("Local checkout", { exact: true })).toBeVisible();
   await expect.element(claudeContext).not.toBeInTheDocument();
+});
+
+it("applies a cross-provider model pick immediately after a usage-limit failure", async () => {
+  const thread = {
+    ...coldClaudeThread("thread-limit-model-pick"),
+    lastErrorClass: "usage_limit" as const,
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [CLAUDE_PROVIDER, CODEX_PROVIDER],
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 2 for ${thread.id}.`)).toBeVisible();
+
+  await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
+  await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.4");
+  await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "thread.model-selection.set",
+        threadId: thread.id,
+        modelSelection: { instanceId: CODEX_PROVIDER.instanceId, model: "gpt-5.4" },
+      }),
+    ),
+  );
 });
 
 async function openBootstrapThread(codex: Record<string, unknown>) {

@@ -68,6 +68,12 @@ const INTERRUPTIBLE_RUN_STATUSES = new Set(["preparing", "starting", "running"])
 const PROVIDER_STARTING_RUN_STATUSES = new Set(["starting", "running"]);
 const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
 
+export function isIdleUsageLimitedRuntime(
+  runtime: Pick<ThreadRuntimeSummary, "activeRunId" | "lastErrorClass"> | null | undefined,
+): boolean {
+  return runtime?.activeRunId === null && runtime?.lastErrorClass === "usage_limit";
+}
+
 /** The startup a send to this instance waits on, or null when its session is live and idle. */
 export function pendingProviderStartup(
   projection: Pick<ThreadStructure, "thread" | "providerSessions"> | null,

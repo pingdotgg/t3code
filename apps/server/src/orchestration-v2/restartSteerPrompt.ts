@@ -83,7 +83,12 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
         !modelSelectionsEqual(
-          (message.followsThreadSelection === true ? thread : queued).modelSelection,
+          (message.followsThreadSelection === true ||
+          (message.followsThreadSelectionOnUsageLimit === true &&
+            message.usageLimitObserved === true)
+            ? thread
+            : queued
+          ).modelSelection,
           run.modelSelection,
         ) ||
         // Claude expands one skill per message, so a steer naming one keeps its own turn.

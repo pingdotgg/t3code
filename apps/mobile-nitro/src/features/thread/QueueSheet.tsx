@@ -164,6 +164,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       if (blocked || savingEdit || isQueuedRunEditSaving(target)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
+      const followsThreadSelectionOnUsageLimit =
+        entry.message?.followsThreadSelectionOnUsageLimit === true;
       const originalText = restoreTrailingTokenSpace(
         withoutVoiceReferences(
           stripAttachmentOnlyBootstrapPrompt(entry.text),
@@ -184,6 +186,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         existingAttachments: entry.attachments,
         context: entry.context,
         followsThreadSelection,
+        followsThreadSelectionOnUsageLimit,
         modelSelection: followsThreadSelection
           ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
           : entry.run.modelSelection,

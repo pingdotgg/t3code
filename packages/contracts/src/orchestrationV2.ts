@@ -1839,6 +1839,10 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   scheduledTaskId: Schema.optional(ScheduledTaskId),
   /** A message that named no model; it runs on the thread's selection at start. */
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
+  /** A default queued follow-up can use the thread's selection when its provider blocks on a usage limit. */
+  followsThreadSelectionOnUsageLimit: Schema.optional(Schema.Literal(true)),
+  /** The queued follow-up's provider actually returned a usage-limit failure. */
+  usageLimitObserved: Schema.optional(Schema.Literal(true)),
   senderThreadId: Schema.optional(ThreadId),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),

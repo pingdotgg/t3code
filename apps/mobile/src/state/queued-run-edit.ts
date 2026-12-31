@@ -45,6 +45,7 @@ import {
 export interface QueuedRunEdit {
   readonly modelSelection?: ModelSelection;
   readonly followsThreadSelection?: boolean;
+  readonly followsThreadSelectionOnUsageLimit?: boolean;
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly originalText: string;

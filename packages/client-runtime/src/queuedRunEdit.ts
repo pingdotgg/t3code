@@ -68,14 +68,20 @@ export function resolveQueuedEditExit(input: {
 
 /**
  * The model an edited queued message is pinned to: the pick made while editing, else its own.
- * Undefined while it follows the thread, so saving other changes leaves it following.
+ * Undefined when its model follows the thread, so saving other changes preserves that intent.
  */
 export function pinnedQueuedEditModel(edit: {
   readonly modelSelection: ModelSelection;
   readonly followsThreadSelection: boolean;
+  readonly followsThreadSelectionOnUsageLimit?: boolean;
   readonly pickedModel?: ModelSelection;
 }): ModelSelection | undefined {
-  return edit.pickedModel ?? (edit.followsThreadSelection ? undefined : edit.modelSelection);
+  return (
+    edit.pickedModel ??
+    (edit.followsThreadSelection || edit.followsThreadSelectionOnUsageLimit
+      ? undefined
+      : edit.modelSelection)
+  );
 }
 
 /**

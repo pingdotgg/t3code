@@ -360,6 +360,7 @@ export function useQueuedRunEdit(input: {
     const hydrated = hydrateQueuedEditContext({ threadId: activeThreadId, sentText, context });
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
+    const followsThreadSelectionOnUsageLimit = message?.followsThreadSelectionOnUsageLimit === true;
     const originalModelSelection = followsThreadSelection
       ? serverProjection?.thread.modelSelection
       : run?.modelSelection;
@@ -370,7 +371,7 @@ export function useQueuedRunEdit(input: {
       store.setPrompt(target, hydrated.text);
       if (run && !followsThreadSelection)
         store.setModelSelection(target, run.modelSelection, {
-          explicit: true,
+          explicit: !followsThreadSelectionOnUsageLimit,
           replaceOptions: true,
         });
       store.setThreadContexts(target, hydrated.threadContexts);
@@ -407,6 +408,7 @@ export function useQueuedRunEdit(input: {
         messageId: request.messageId,
         originalText,
         followsThreadSelection,
+        followsThreadSelectionOnUsageLimit,
         ...(originalModelSelection ? { originalModelSelection } : {}),
         originalAttachments: request.attachments,
         existingAttachments,
@@ -659,7 +661,8 @@ export function useQueuedRunEdit(input: {
       draftTarget,
       editing,
       content,
-      ...(!editing.followsThreadSelection || draftBeforeSave?.modelSelectionExplicit
+      ...(draftBeforeSave?.modelSelectionExplicit === true ||
+      (!editing.followsThreadSelection && !editing.followsThreadSelectionOnUsageLimit)
         ? { modelSelection: content.modelSelection }
         : {}),
       editQueuedRun: editQueuedRunCommand,
