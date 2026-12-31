@@ -1985,15 +1985,8 @@ export const layer: Layer.Layer<
                 }
                 return next;
               });
-              if (
-                event.turnItem.threadId === input.run.threadId &&
-                processBoundToolCallTypes.has(event.turnItem.type)
-              ) {
-                if (isSettledTurnItemStatus(event.turnItem.status)) {
-                  openRootToolCalls.delete(event.turnItem.id);
-                } else {
-                  openRootToolCalls.add(event.turnItem.id);
-                }
+              if (isSettledTurnItemStatus(event.turnItem.status)) {
+                openRootToolCalls.delete(event.turnItem.id);
               }
             }
             if (
@@ -2603,6 +2596,15 @@ export const layer: Layer.Layer<
               });
             }
           } else if (deliveredEvent) {
+            // Before the write: a failed start can end this fiber right after it.
+            if (
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === input.run.threadId &&
+              processBoundToolCallTypes.has(event.turnItem.type) &&
+              !isSettledTurnItemStatus(event.turnItem.status)
+            ) {
+              openRootToolCalls.add(event.turnItem.id);
+            }
             storedEventCount = yield* ingestDelivered(event, deliveredEvent);
           } else if (
             event.type === "turn_item.updated" &&
@@ -3165,12 +3167,7 @@ export const layer: Layer.Layer<
                     event.type === "turn_item.updated" &&
                     openRootToolCalls.delete(event.turnItem.id),
                 ),
-                Stream.mapEffect((event) =>
-                  retryStorageUnavailable(
-                    storeDelivered(event, event),
-                    "orchestration V2 tool call end write failed after its start failed",
-                  ),
-                ),
+                Stream.mapEffect((event) => ingestDelivered(event, event)),
                 Stream.takeUntil(() => openRootToolCalls.size === 0),
                 Stream.runDrain,
               ),
@@ -3204,6 +3201,8 @@ export const layer: Layer.Layer<
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
+              // From here a refused write is skipped, so it cannot end the listener below.
+              Effect.andThen(Ref.set(rootRunFinalized, true)),
               Effect.andThen(Effect.forkIn(storeToolCallEnds, scope)),
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>
