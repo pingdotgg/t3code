@@ -566,13 +566,16 @@ describe("VoiceInputController", () => {
   it("ignores a late transcript after the draft owner changes", async () => {
     const transcription = deferred<string>();
     const transcriptionEntered = deferred<void>();
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockImplementationOnce(() => {
+        transcriptionEntered.resolve(undefined);
+        return transcription.promise;
+      })
+      .mockResolvedValue("unused");
     const harness = createHarness({
       getTranscriber: () => ({
-        prepare: async () =>
-          preparedTranscription(() => {
-            transcriptionEntered.resolve(undefined);
-            return transcription.promise;
-          }),
+        prepare: async () => preparedTranscription(transcribe),
       }),
     });
     await harness.controller.start();
@@ -584,6 +587,16 @@ describe("VoiceInputController", () => {
 
     expect(harness.commits).toEqual([]);
     expect(harness.controller.currentState.error).toContain("draft changed");
+    expect(harness.deleted).toEqual([]);
+
+    harness.setDraft(draft());
+    await harness.controller.start();
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+    expect(transcribe).toHaveBeenCalledOnce();
+    expect(harness.commits).toEqual([
+      { text: "hello late text", selection: { start: 15, end: 15 } },
+    ]);
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
   it("discards recorder errors and audio interruptions without transcribing", async () => {
