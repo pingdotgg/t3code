@@ -1032,19 +1032,37 @@ const imageParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
   return parts;
 });
 
-/** Each piece renders as its own document, so it carries the reply's link definitions. */
+/** Parses only the blocks that can hold a definition: this runs on every streamed chunk. */
+function linkDefinitions(markdown: string): string[] {
+  const blocks: string[] = [];
+  const visit = (line: string, _start: number, code: boolean, boundary?: string) => {
+    if (code || boundary !== undefined) blocks.push(code ? "" : line.trimStart());
+    else blocks.push(`${blocks.pop() ?? ""}\n${line}`);
+  };
+  visitMarkdownLines(markdown, visit, true);
+  return markdownReferenceDefinitions(blocks.filter((block) => block.includes("]:")).join("\n\n"));
+}
+
+const hasHtml = cached(markdownHasHtml);
+
+/** Each piece renders as its own document, so it carries the link definitions it names. */
 function partsWithDefinitions(
   markdown: string,
   parts: ReadonlyArray<MarkdownPart>,
+  onlyHtml = false,
 ): ReadonlyArray<MarkdownPart> {
-  const definitions = markdownReferenceDefinitions(markdown);
+  const definitions = linkDefinitions(markdown);
   if (definitions.length === 0) return parts;
-  const prefix = `${definitions.join("\n")}\n\n`;
-  return parts.map((part) =>
-    part.kind === "markdown" && part.text.includes("[")
-      ? { ...part, text: prefix + part.text }
-      : part,
-  );
+  const label = (text: string) => text.replace(/\s+/g, " ").toLowerCase();
+  return parts.map((part) => {
+    if (part.kind !== "markdown" || !part.text.includes("[")) return part;
+    const text = label(part.text);
+    const used = definitions.filter((line) =>
+      text.includes(label(line.slice(0, line.indexOf("]:") + 1))),
+    );
+    if (used.length === 0 || (onlyHtml && !hasHtml(part.text))) return part;
+    return { ...part, text: `${used.join("\n")}\n\n${part.text}` };
+  });
 }
 
 /**
@@ -1053,9 +1071,8 @@ function partsWithDefinitions(
  */
 export const markdownParts = cached((markdown) => {
   const parts = imageParts(markdown);
-  // Only converting HTML needs the definitions, and finding them parses the whole reply.
-  return parts.length > 1 && markdown.includes("]:") && markdownHasHtml(markdown)
-    ? partsWithDefinitions(markdown, parts)
+  return parts.length > 1 && markdown.includes("]:")
+    ? partsWithDefinitions(markdown, parts, true)
     : parts;
 });
 
@@ -1620,7 +1637,7 @@ function markdownWithAndroidHtml(markdown: string): string {
   const [, source] = splitLeadingBom(markdown);
   const blocks = parseMarkdownSource(markdown).children;
   // A block is read with the document's definitions, or `[a<b>b</b>]` would lose its address.
-  const definitions = markdownReferenceDefinitions(markdown)
+  const definitions = linkDefinitions(markdown)
     .map((line) => `\n\n${line}`)
     .join("");
   const edits = blocks.flatMap((node): MarkdownEdit[] => {
