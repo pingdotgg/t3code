@@ -4967,7 +4967,7 @@
     ["count", "plural", { "few": ["Możesz załączyć do ", ["count"], " plików na wiadomość."], "many": ["Możesz załączyć do ", ["count"], " plików na wiadomość."], "one": ["Możesz załączyć do ", ["count"], " pliku na wiadomość."], "other": ["Możesz załączyć do ", ["count"], " plików na wiadomość."] }]
   ],
   "b764659e41b91f22": "Nie udało się odczytać upuszczonego wątku",
-  "7caa0727e1cf8198": "Ten wątek przekracza limit rozmiaru załącznika. Wypróbuj krótszy wątek.",
+  "be896483ff682fcf": ["Ten wątek jest zbyt duży, aby go załączyć. Powiąż ", ["here"], " z ", ["there"], " w Ustawieniach → Połączenia, a następnie upuść go ponownie, aby dodać go jako odwołanie."],
   "c19f375703739cc3": "Sprawdź, czy jego środowisko jest połączone i aktualne, a następnie spróbuj ponownie.",
   "880f88aeff828c3d": "Nie udało się dodać wątku",
   "e2255e49d1938b75": "Ten serwer nie obsługuje załączników plików.",

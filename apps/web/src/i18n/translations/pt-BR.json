@@ -4384,7 +4384,7 @@
   "e09777ac514010b6": "Carregando o contexto da thread…",
   "479375e8d537cea3": [["count", "plural", { "one": ["Você pode anexar até ", ["count"], " arquivo por mensagem."], "other": ["Você pode anexar até ", ["count"], " arquivos por mensagem."] }]],
   "b764659e41b91f22": "Não foi possível ler a thread solta",
-  "7caa0727e1cf8198": "Esta thread excede o limite de tamanho de anexo. Tente uma thread mais curta.",
+  "be896483ff682fcf": ["Esta thread é grande demais para anexar. Vincule ", ["here"], " a ", ["there"], " em Configurações → Conexões e solte-a novamente para adicioná-la como referência."],
   "c19f375703739cc3": "Verifique se o ambiente dela está conectado e atualizado e tente novamente.",
   "880f88aeff828c3d": "Não foi possível adicionar a thread",
   "e2255e49d1938b75": "Este servidor não aceita anexos de arquivo.",

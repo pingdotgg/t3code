@@ -3932,7 +3932,7 @@
   "e09777ac514010b6": "Loading thread context…",
   "479375e8d537cea3": [["count", "plural", { "one": ["You can attach up to ", ["count"], " files per message."], "other": ["You can attach up to ", ["count"], " files per message."] }]],
   "b764659e41b91f22": "Unable to read the dropped thread",
-  "7caa0727e1cf8198": "This thread exceeds the attachment size limit. Try a shorter thread.",
+  "be896483ff682fcf": ["This thread is too large to attach. Link ", ["here"], " to ", ["there"], " in Settings → Connections, then drop it again to add it as a reference."],
   "c19f375703739cc3": "Check that its environment is connected and up to date, then try again.",
   "880f88aeff828c3d": "Unable to add thread",
   "e2255e49d1938b75": "This server does not support file attachments.",

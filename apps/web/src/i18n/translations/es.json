@@ -4420,7 +4420,7 @@
   "e09777ac514010b6": "Cargando el contexto del hilo…",
   "479375e8d537cea3": [["count", "plural", { "one": ["Puedes adjuntar hasta ", ["count"], " archivo por mensaje."], "other": ["Puedes adjuntar hasta ", ["count"], " archivos por mensaje."] }]],
   "b764659e41b91f22": "No se puede leer el hilo soltado",
-  "7caa0727e1cf8198": "Este hilo supera el límite de tamaño de los adjuntos. Prueba con un hilo más corto.",
+  "be896483ff682fcf": ["Este hilo es demasiado grande para adjuntarlo. Vincula ", ["here"], " con ", ["there"], " en Ajustes → Conexiones y vuelve a soltarlo para añadirlo como referencia."],
   "c19f375703739cc3": "Comprueba que su entorno está conectado y actualizado, y vuelve a intentarlo.",
   "880f88aeff828c3d": "No se puede añadir el hilo",
   "e2255e49d1938b75": "Este servidor no admite archivos adjuntos.",
