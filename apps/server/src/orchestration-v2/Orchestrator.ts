@@ -198,6 +198,7 @@ import {
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
   CanRememberProjectApproval,
+  canForkLiveConversation,
   CommandPolicyV2,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
@@ -11966,7 +11967,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           sourceProjection.attempts.find((candidate) => candidate.id === sourceRun.activeAttemptId)
             ?.providerTurnId ??
           undefined);
-    // Opened during the parent's first turn: the digest is the whole context.
+    // Opened during the parent's first turn: the digest is its context, and a live fork may add to it.
     const sideChatWithoutSource =
       sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
     if (pendingForkTransfer !== undefined) {
@@ -12101,6 +12102,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
+    const startedParentRuns =
+      !sideChatWithoutSource || sourceProjection === null
+        ? []
+        : sourceProjection.runs.filter(
+            (run) => run.status !== "queued" && !cancelledBeforeStart(run),
+          );
+    const liveRun = startedParentRuns.some(
+      (run) => run.freshContext === true || run.status === "rolled_back",
+    )
+      ? undefined
+      : startedParentRuns.at(-1);
+    const liveProviderThread =
+      sourceProjection === null || !liveRun?.providerThreadId
+        ? undefined
+        : (yield* projectionStore
+            .getThreadRecords(sourceProjection.thread.id, ["providerThreads"], {
+              providerThreadIds: [liveRun.providerThreadId],
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestratorProjectionError({ threadId: sourceProjection.thread.id, cause }),
+              ),
+            )).providerThreads[0];
+    const liveForkSource =
+      sourceProjection !== null &&
+      liveRun?.activeAttemptId &&
+      liveProviderThread !== undefined &&
+      canForkLiveConversation(
+        forkCapabilities,
+        sourceProjection.thread,
+        liveRun,
+        liveProviderThread,
+        modelSelection,
+      )
+        ? { providerThreadId: liveProviderThread.id, runAttemptId: liveRun.activeAttemptId }
+        : null;
+
     const ensuredProviderThread: OrchestrationV2ProviderThread =
       targetProviderThread === undefined
         ? {
@@ -12124,7 +12163,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       ? {}
                       : { providerTurnId: sourceProviderTurnId }),
                   }
-                : null,
+                : liveForkSource,
             createdAt: now,
             updatedAt: now,
           }

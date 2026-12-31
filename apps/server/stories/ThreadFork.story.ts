@@ -102,6 +102,8 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
       // The fork has no finished run yet, so the side chat reads what the fork inherited.
       Story.when(Thread.fork(child, side, { sideChat: true })),
       Story.when(Thread.send(side, "side question")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
       Story.turnStarts(side, /- Command: step 0\n[\s\S]*step 256\n[\s\S]*side question/),
     );
   });

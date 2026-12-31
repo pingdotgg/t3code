@@ -4,6 +4,7 @@ import * as NodeVM from "node:vm";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -11,6 +12,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -110,6 +112,8 @@ describe("Spec: Provider turn startup", () => {
       Story.when(Thread.fork(parent, side, { sideChat: true })),
 
       Story.when(Thread.send(side, "First question")),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.succeed(Provider.forkThread),
       Story.call(Provider.startTurn, {
         threadId: side,
         text: /SIDE_CHAT_FINDING[\s\S]*First question/,
@@ -134,6 +138,207 @@ describe("Spec: Provider turn startup", () => {
 
       Story.when(Thread.send(side, "Follow-up without copied context")),
       Story.turnStarts(side, "Follow-up without copied context"),
+    );
+  });
+
+  const sideQuestion = "What did the parent find?";
+  const parentWorks = (parent: ThreadId) => [
+    Story.runningTurn(parent, "Old request"),
+    Story.emit(Provider.assistantMessage(parent, "SHARED_FINDING")),
+  ];
+  const askSide = (parent: ThreadId, side: ThreadId, modelSelection?: ModelSelection) => [
+    Story.when(Thread.fork(parent, side, { sideChat: true })),
+    Story.when(
+      Thread.send(side, sideQuestion, modelSelection === undefined ? {} : { modelSelection }),
+    ),
+  ];
+  // The saved summary goes out either way, so losing the native fork loses only tool output.
+  const sideStarts = (side: ThreadId, forkedLive: boolean) => [
+    Story.turnStarts(side, /SHARED_FINDING[\s\S]*What did the parent find\?$/),
+    Story.projection(side, ({ providerThreads }) => {
+      const forkedFrom = providerThreads.at(-1)?.forkedFrom;
+      assert.equal(forkedFrom != null, forkedLive);
+      assert.isUndefined(forkedFrom?.runAttemptId);
+    }),
+  ];
+  const on = (model: string, contextWindow?: string): ModelSelection => ({
+    instanceId: ProviderInstanceId.make(model.startsWith("claude") ? "claude" : "codex"),
+    model,
+    ...(contextWindow === undefined
+      ? {}
+      : { options: [{ id: "contextWindow", value: contextWindow }] }),
+  });
+
+  it.effect.each(["succeeds", "fails", "never answers"])(
+    "[#55369] forks the parent's running first turn for a side chat (fork %s)",
+    (outcome) => {
+      const parent = Thread.ref("first-turn-parent");
+      const side = Thread.ref("first-turn-side");
+      return story(
+        ...parentWorks(parent),
+        ...askSide(parent, side),
+        Story.call(Provider.forkThread, { threadId: side, sourceTurnOrdinal: undefined }),
+        outcome === "succeeds"
+          ? Story.succeed(Provider.forkThread)
+          : outcome === "fails"
+            ? Story.fail(Provider.forkThread, Provider.forkError("native session expired"))
+            : Story.advance("121 seconds"),
+        ...sideStarts(side, outcome === "succeeds"),
+        Story.runs(parent, ["running"]),
+      );
+    },
+  );
+
+  it.effect.each(["continued", "moved to a new session"])(
+    "[#55369] drops a side chat's fork when the parent was %s before it finished",
+    (change) => {
+      const parent = Thread.ref("changed-parent");
+      const side = Thread.ref("changed-side");
+      return story(
+        ...parentWorks(parent),
+        ...askSide(parent, side),
+        Story.call(Provider.forkThread, { threadId: side }),
+        ...(change === "continued"
+          ? [
+              Story.emit(Provider.turnCompleted(parent)),
+              Story.when(Thread.send(parent, "New request")),
+              Story.turnStarts(parent, "New request"),
+              Story.succeed(Provider.forkThread),
+            ]
+          : [
+              // A slow copy outlives the start that made it, and the next start picks it up.
+              Story.advance("6 seconds"),
+              Story.emit(Provider.nativeSessionReplaced(parent, "native:replaced")),
+              Story.succeed(Provider.forkThread),
+              Story.advance("1 second"),
+            ]),
+        ...sideStarts(side, false),
+      );
+    },
+  );
+
+  it.effect.each(["moved on", "cannot be read"])(
+    "[#55369] keeps a side chat's session open when its parent %s after a slow fork",
+    (change) => {
+      const parent = Thread.ref("late-change-parent");
+      const side = Thread.ref("late-change-side");
+      let parentReads = 0;
+      return Story.make({
+        name: "side-chat-late-change",
+        providers: { claude: { driver: "claudeAgent" } },
+        wrapProjectionStore: (store) => ({
+          ...store,
+          getThreadRecords: (threadId, fields, filter) =>
+            store.getThreadRecords(threadId, fields, filter).pipe(
+              Effect.flatMap((records) =>
+                // The copy was already checked, but the next start has not picked it up yet.
+                threadId !== parent || !filter?.latestStartedRunOnly || ++parentReads < 4
+                  ? Effect.succeed(records)
+                  : change === "moved on"
+                    ? Effect.succeed({ ...records, runs: [] })
+                    : Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId })),
+              ),
+            ),
+        }),
+      })(
+        ...parentWorks(parent),
+        ...askSide(parent, side),
+        Story.call(Provider.forkThread, { threadId: side }),
+        Story.advance("6 seconds"),
+        Story.succeed(Provider.forkThread),
+        Story.advance("1 second"),
+        ...sideStarts(side, false),
+        // Only the side chat is left working on the session.
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.advance("5 minutes"),
+        Story.projection(side, ({ providerSessions }) => {
+          assert.notEqual(providerSessions.at(-1)?.status, "stopped");
+          assert.equal(parentReads, 4);
+        }),
+      );
+    },
+  );
+
+  it.effect.each([
+    "uses another model",
+    "was steered onto another",
+    "failed",
+    "was cleared",
+    "was rewound",
+  ])("[#55369] starts a side chat from the summary when the parent %s", (reason) => {
+    const parent = Thread.ref("ineligible-parent");
+    const side = Thread.ref("ineligible-side");
+    return story(
+      ...(reason === "was cleared" || reason === "was rewound"
+        ? [
+            Story.runningTurn(parent, "Older request"),
+            ...(reason === "was cleared"
+              ? [Story.emit(Provider.turnInterrupted(parent))]
+              : [
+                  Story.emit(Provider.turnCompleted(parent)),
+                  Story.when(Thread.rollback(parent, 0, { restoreFiles: false })),
+                  Story.call(Provider.rollbackThread, { threadId: parent }),
+                  Story.succeed(Provider.rollbackThread),
+                ]),
+            Story.when(
+              Thread.send(parent, "Old request", { freshContext: reason === "was cleared" }),
+            ),
+            Story.turnStarts(parent, "Old request"),
+            Story.emit(Provider.assistantMessage(parent, "SHARED_FINDING")),
+          ]
+        : parentWorks(parent)),
+      ...(reason === "was steered onto another"
+        ? [
+            Story.when(Thread.steer(parent, "Go on", { modelSelection: on("test-model", "1m") })),
+            Story.call(Provider.steerTurn, { threadId: parent }),
+            Story.succeed(Provider.steerTurn),
+          ]
+        : []),
+      ...(reason === "failed"
+        ? [Story.emit(Provider.turnFailed(parent, { message: "Rejected history" }))]
+        : []),
+      ...askSide(
+        parent,
+        side,
+        reason === "uses another model" ? on("test-model", "200k") : on("test-model"),
+      ),
+      ...sideStarts(side, false),
+    );
+  });
+
+  it.effect("[#55369] starts a side chat from the summary while the parent is restarting", () => {
+    const parent = Thread.ref("restarting-parent");
+    const side = Thread.ref("restarting-side");
+    return story(
+      ...parentWorks(parent),
+      Story.when(Thread.restart(parent, "Replacement request")),
+      Story.call(Provider.interruptTurn, { threadId: parent }),
+      ...askSide(parent, side),
+      ...sideStarts(side, false),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(parent)),
+      Story.turnStarts(parent, "Replacement request"),
+    );
+  });
+
+  it.effect("[#55369] does not fork the parent once the side chat went on elsewhere", () => {
+    const parent = Thread.ref("switched-back-parent");
+    const side = Thread.ref("switched-back-side");
+    return Story.make({
+      name: "side-chat-switched-back",
+      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+    })(
+      ...parentWorks(parent),
+      ...askSide(parent, side),
+      Story.call(Provider.forkThread, { threadId: side }),
+      Story.when(Thread.stop(side)),
+      Story.when(Thread.send(side, "Second", { modelSelection: on("claude-sonnet-4-6") })),
+      Story.turnStarts(side, /SHARED_FINDING[\s\S]*Second$/),
+      Story.emit(Provider.turnCompleted(side)),
+      Story.when(Thread.send(side, "Third", { modelSelection: on("test-model") })),
+      Story.call(Provider.unloadThread, { threadId: side }),
+      Story.succeed(Provider.unloadThread),
+      Story.turnStarts(side, /Third$/),
     );
   });
 

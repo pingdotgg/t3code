@@ -44,6 +44,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -95,7 +96,11 @@ import {
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
-import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
+import {
+  canForkBusySourceNatively,
+  canForkLiveConversation,
+  isActiveRun,
+} from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
@@ -321,6 +326,10 @@ const makeNativeFork = Effect.fnUntraced(function* (
       if (Option.isSome(settled)) yield* Fiber.interrupt(fiber);
       return settled;
     }),
+    /** Lets go of a copy no start picked up, whose session hold would otherwise end mid-turn. */
+    drop: Effect.suspend(() =>
+      current === undefined ? Effect.void : Fiber.interrupt(current.fiber),
+    ),
     settled: Effect.suspend(() =>
       current === undefined ? Effect.void : Deferred.await(current.result).pipe(Effect.exit),
     ),
@@ -3294,6 +3303,114 @@ export const layer: Layer.Layer<
         session.hasPendingBackgroundWorkForThread?.(thread, { includeSubagents: true }) ??
         session.hasPendingBackgroundWork ??
         Effect.succeed(false);
+      let forkedLiveSource = false;
+      /**
+       * Copies the parent's running turn into a side chat opened during it, so the side chat sees its
+       * tool results. The summary dispatch saved is delivered either way, so any doubt means no copy.
+       */
+      const forkLiveSource = Effect.gen(function* () {
+        const source = providerThread.forkedFrom;
+        const sourceThreadId = projection.thread.lineage.parentThreadId;
+        if (
+          source?.runAttemptId === undefined ||
+          sourceThreadId === null ||
+          // The side chat already went on without the copy, perhaps on another provider.
+          projection.providerTurns.length > 0
+        ) {
+          return undefined;
+        }
+        // The parent may be restarted, cleared, rewound or continued before or during the copy.
+        const readSource = projectionStore
+          .getThreadRecords(sourceThreadId, ["runs", "providerThreads"], {
+            latestStartedRunOnly: true,
+            providerThreadIds: [source.providerThreadId],
+          })
+          .pipe(
+            Effect.map(({ thread, runs: [liveRun], providerThreads: [sourceProviderThread] }) => ({
+              sourceProviderThread,
+              unchanged:
+                sourceProviderThread !== undefined &&
+                liveRun !== undefined &&
+                liveRun.activeAttemptId === source.runAttemptId &&
+                canForkLiveConversation(
+                  session.providerSession.capabilities,
+                  thread,
+                  liveRun,
+                  sourceProviderThread,
+                  run.modelSelection,
+                ),
+            })),
+          );
+        const { sourceProviderThread, unchanged } = yield* readSource.pipe(
+          Effect.tapError((cause) =>
+            Effect.logWarning("Could not read a side chat's parent", { runId, cause }),
+          ),
+          Effect.orElseSucceed(() => ({ sourceProviderThread: undefined, unchanged: false })),
+        );
+        if (sourceProviderThread === undefined || !unchanged) return undefined;
+        const forkError = (cause: unknown) =>
+          new ProviderAdapter.ProviderAdapterForkThreadError({
+            driver: session.driver,
+            providerThreadId: sourceProviderThread.id,
+            cause,
+          });
+        // Claude can move a running turn to a new session, and a steer can use up more attachments.
+        const nativeHistory = (thread: OrchestrationV2ProviderThread | undefined) => [
+          thread?.nativeThreadRef?.nativeId,
+          thread?.nativeMetadata?.claudeAttachmentBudget,
+        ];
+        const settledFork = yield* nativeFork.run(
+          session,
+          {
+            providerSessionId,
+            providerThreadId: providerThread.id,
+            runOrdinal: run.ordinal,
+          },
+          session
+            .forkThread({
+              sourceProviderThread,
+              sourceProviderTurns: [],
+              targetThreadId: projection.thread.id,
+              modelSelection: run.modelSelection,
+              runtimePolicy: resolvedRuntimePolicy,
+            })
+            .pipe(
+              Effect.timeoutOrElse({
+                duration: "2 minutes",
+                orElse: () => Effect.fail(forkError("The provider did not answer in time.")),
+              }),
+              // Checked with the copy, which can outlast this start and be picked up by the next one.
+              Effect.tap(() =>
+                readSource.pipe(
+                  Effect.mapError(forkError),
+                  Effect.filterOrFail(
+                    (after) =>
+                      after.unchanged &&
+                      Equal.equals(
+                        nativeHistory(after.sourceProviderThread),
+                        nativeHistory(sourceProviderThread),
+                      ),
+                    () => forkError("The parent's conversation changed during the copy."),
+                  ),
+                ),
+              ),
+            ),
+        );
+        if (Option.isNone(settledFork)) return NATIVE_FORK_PENDING;
+        const forked = settledFork.value;
+        if (forked._tag === "Failure") {
+          yield* Effect.logWarning("Starting a side chat without its parent's live conversation", {
+            driver: session.driver,
+            providerThreadId: providerThread.id,
+            sourceProviderThreadId: sourceProviderThread.id,
+            runId,
+            errorTag: forked.failure._tag,
+          });
+          return undefined;
+        }
+        forkedLiveSource = true;
+        return forked.success;
+      });
       const loadProviderThread = Effect.gen(function* () {
         if (nativeForkTransfer !== undefined) {
           const sourceRunId = nativeForkTransfer.sourcePoint.runId;
@@ -3547,6 +3664,8 @@ export const layer: Layer.Layer<
           return loaded;
         }
         if (providerThread.nativeThreadRef === null) {
+          const liveFork = yield* forkLiveSource;
+          if (liveFork !== undefined) return liveFork;
           const rewoundPastLostSession =
             canRewindNatively &&
             nativeSessionMissesKeptTurns(projection, providerThread, run, {
@@ -3562,7 +3681,10 @@ export const layer: Layer.Layer<
               runtimePolicy: resolvedRuntimePolicy,
               providerSessionId,
               existingProviderThread: providerThread,
-              ...(rewoundPastLostSession ? { forceNewNativeThread: true } : {}),
+              // A failed or dropped live fork may have left the adapter's session half-switched.
+              ...(rewoundPastLostSession || nativeFork.isFor(session)
+                ? { forceNewNativeThread: true }
+                : {}),
             }),
           );
           if (loaded === undefined) return undefined;
@@ -4045,7 +4167,15 @@ export const layer: Layer.Layer<
           portableForkFallback === undefined
             ? providerThread.handoffIds
             : [...providerThread.handoffIds, portableForkFallback.id],
-        forkedFrom: portableForkFallback === undefined ? providerThread.forkedFrom : null,
+        forkedFrom:
+          portableForkFallback !== undefined
+            ? null
+            : providerThread.forkedFrom?.runAttemptId === undefined
+              ? providerThread.forkedFrom
+              : // Only the first start may fork live.
+                forkedLiveSource
+                ? { providerThreadId: providerThread.forkedFrom.providerThreadId }
+                : null,
         status: "active",
         createdAt: providerThread.createdAt,
         updatedAt: now,
@@ -4946,6 +5076,7 @@ export const layer: Layer.Layer<
             } else if (!(yield* providerTurn.worktreeSetup)) return;
             providerTurn = yield* withLease;
           }
+          yield* nativeFork.drop;
           if (providerTurn !== undefined) {
             // Run execution owns finalization after the running write. A later
             // failure must not settle a replacement attempt committed by steering.

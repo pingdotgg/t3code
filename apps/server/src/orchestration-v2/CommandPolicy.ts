@@ -2,10 +2,12 @@ import { CommandId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas"
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  type OrchestrationV2AppThread,
   type OrchestrationV2Command,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ThreadProjection,
@@ -161,6 +163,33 @@ export function isActiveRun(run: OrchestrationV2Run): boolean {
     run.status === "starting" ||
     run.status === "running" ||
     run.status === "waiting"
+  );
+}
+
+/**
+ * Whether `run`, the latest started one in `thread`, left `providerThread` holding the live
+ * conversation and nothing the user cleared or rewound. Claude keeps rewound messages in the
+ * transcript behind a pinned head, and a failed run may have left history the provider rejects.
+ */
+export function canForkLiveConversation(
+  capabilities: OrchestrationV2ProviderCapabilities,
+  thread: Pick<OrchestrationV2AppThread, "activeProviderThreadId" | "modelSelection">,
+  run: OrchestrationV2Run,
+  providerThread: OrchestrationV2ProviderThread,
+  target: ModelSelection,
+): boolean {
+  return (
+    capabilities.threads.canForkRunningTurn === true &&
+    // Another model or context window setting may be too small for the whole conversation.
+    // A steer can change it mid-turn, which only the thread records.
+    modelSelectionsEqual(run.modelSelection, target) &&
+    modelSelectionsEqual(thread.modelSelection, target) &&
+    // Until a restarted turn is running, the conversation is still the replaced attempt's.
+    (run.status === "running" || run.status === "waiting" || run.status === "completed") &&
+    run.providerThreadId === providerThread.id &&
+    providerThread.id === thread.activeProviderThreadId &&
+    providerThread.nativeThreadRef?.strength === "strong" &&
+    providerThread.nativeConversationHeadRef === null
   );
 }
 
