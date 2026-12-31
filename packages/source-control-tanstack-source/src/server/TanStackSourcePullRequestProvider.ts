@@ -454,6 +454,12 @@ export const make = Effect.gen(function* () {
                 new URLSearchParams([...filters, ["reviewRequested", "@me"]]),
                 Number.POSITIVE_INFINITY,
                 undefined,
+              ).pipe(
+                // The rows can still be read in full; a refused or limited host would refuse those too.
+                Effect.catchIf(
+                  (error) => error.reason === "failed",
+                  () => Effect.succeed(null),
+                ),
               );
         const requested = new Set(requests?.items.map((pull) => pull.number));
         const oldest = requests?.items.at(-1);
