@@ -1872,8 +1872,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
         app: { isPrivate: false, viewerPermission: "WRITE" },
         // What GitHub answers a GitHub App installation, whose access it does not say.
         installed: { isPrivate: false, viewerPermission: null },
-        // A repository GitHub answers nothing for, without an error.
+        // A repository GitHub does not find, which it also reports as an error.
         missing: null,
+        // A repository GitHub answers nothing for, without an error.
+        unanswered: null,
       };
       mockedExecute.mockImplementation((call) =>
         Effect.succeed(
@@ -1887,6 +1889,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
                     repositories[String(repository)],
                   ]),
               ),
+              errors: [
+                {
+                  type: "NOT_FOUND",
+                  path: ["_5_repository"],
+                  message: "Could not resolve to a Repository with the name 'acme/missing'.",
+                },
+              ],
             }),
           ),
         ),
@@ -1900,7 +1909,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         { concurrency: "unbounded" },
       );
 
-      assert.deepStrictEqual(access, [true, false, false, false, false, false]);
+      assert.deepStrictEqual(access, [true, false, false, false, false, false, false]);
       assert.strictEqual(mockedExecute.mock.calls.length, 1);
     }),
   );

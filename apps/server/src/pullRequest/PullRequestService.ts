@@ -207,8 +207,8 @@ export class PullRequestService extends Context.Service<
         /** Rows may lack mergeability, labels and review requests. Not for use with `filters`. */
         readonly brief?: boolean;
         /**
-         * Reads found clones of other people's repositories whole. Without it they list only what
-         * the viewer opened there.
+         * Reads found clones of other people's repositories whole. Without it or an author filter
+         * they list only what the viewer opened there.
          */
         readonly everyAuthor?: boolean;
       },
@@ -1929,7 +1929,7 @@ const make = Effect.gen(function* () {
       credentialKey(project.host, project.credentialScope);
     const requested = input.involvement ?? "all";
     const authoredOnly =
-      requested === "all" && input.everyAuthor !== true
+      requested === "all" && input.everyAuthor !== true && input.filters?.author === undefined
         ? yield* publicReadOnlyClones(selected)
         : new Set<string>();
     const involvementIn = (project: SupportedProject) =>

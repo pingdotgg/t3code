@@ -3009,6 +3009,7 @@ export const make = Effect.gen(function* () {
             ({ repository }) =>
               repository?.isPrivate === false && repository.viewerPermission === "READ",
           ),
+          Effect.catchIf(isNotFoundOnly, () => Effect.succeed(false)),
         );
       },
       (effect, input) => batchedRead({ ...input, operation: "isPublicReadOnly" }, effect),
