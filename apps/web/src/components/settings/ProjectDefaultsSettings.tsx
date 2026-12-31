@@ -72,12 +72,17 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       ? providersByEnvironment.get(representative.environmentId)
       : undefined) ?? EMPTY_SERVER_PROVIDERS;
   const entries = providerInstanceEntriesFor(providers, settings, target?.projectId ?? null);
+  const modelTargets = targets.map((candidate) => ({
+    ...candidate,
+    providers: providersByEnvironment.get(candidate.environmentId) ?? null,
+  }));
   const presentation = resolveDefaultModelSettingsPresentation(
     {
       entries,
       providers,
       settings,
       projectId: target?.projectId ?? null,
+      targets: modelTargets,
     },
     m,
   );
@@ -89,12 +94,13 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     selection?.model,
   );
   const activeEntry = entries.find((entry) => entry.instanceId === selection?.instanceId);
-  const modelTargets = targets.map((candidate) => ({
-    projectId: candidate.projectId,
-    settings: candidate.settings,
-    providers: providersByEnvironment.get(candidate.environmentId) ?? EMPTY_SERVER_PROVIDERS,
-  }));
-  const mixedModel = defaultModelSelectionsAreMixed(clientSettings, modelTargets);
+  const mixedModel = defaultModelSelectionsAreMixed(
+    clientSettings,
+    modelTargets.map((candidate) => ({
+      ...candidate,
+      providers: candidate.providers ?? EMPTY_SERVER_PROVIDERS,
+    })),
+  );
   const automaticModel =
     targets.length > 0 &&
     targets.every((candidate) => candidate.settings.defaultModelSelection === null);
@@ -102,6 +108,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const fallbackSelection = settings.fallbackModelSelection ?? selection;
   const fallbackEntry = entries.find((entry) => entry.instanceId === fallbackSelection?.instanceId);
   // Without its provider here, the picker only knows the slug.
+  const modelName = selection && !activeEntry ? savedModelName(modelTargets, selection) : undefined;
   const fallbackName =
     fallbackSelection && !fallbackEntry
       ? savedModelName(modelTargets, fallbackSelection)
@@ -174,7 +181,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           ? automaticModel
             ? gt`Automatic defaults differ. Select one environment or choose a shared model to edit effort.`
             : gt`Defaults differ. Select one environment or choose a shared model to edit effort.`
-          : (presentation.providerNote ?? effortDisabledReason)
+          : (presentation.note ?? effortDisabledReason)
       }
       resetAction={
         settings.defaultModelSelection !== null ? (
@@ -202,7 +209,9 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                       ? gt`Automatic (mixed)`
                       : gt({ context: "values differ across targets" })`Mixed`,
                   }
-                : {})}
+                : modelName === undefined
+                  ? {}
+                  : { triggerLabel: modelName })}
               getModelDisabledReason={modelDisabledReason}
               onOpenProviderSetup={(instanceId) => {
                 if (representative)

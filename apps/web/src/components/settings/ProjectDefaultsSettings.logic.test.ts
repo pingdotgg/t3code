@@ -1,9 +1,17 @@
+import type { ModelSettingTarget } from "@t3tools/client-runtime/settings-models";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
+  DEFAULT_UNIFIED_SETTINGS,
+  type UnifiedSettings,
+} from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 
+import { defaultModelSelectionsAreMixed } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
 
@@ -47,6 +55,7 @@ const claudeAndCodex = [
 function present(
   providers: ReadonlyArray<ServerProvider>,
   overrides: Partial<UnifiedSettings> = {},
+  targets: ReadonlyArray<ModelSettingTarget> = [],
 ) {
   const settings = {
     ...DEFAULT_UNIFIED_SETTINGS,
@@ -58,6 +67,7 @@ function present(
     providers,
     settings,
     projectId: null,
+    targets,
   });
 }
 
@@ -74,17 +84,37 @@ describe("resolveDefaultModelSettingsPresentation", () => {
       entry.instanceId === claudeId ? { ...entry, availability: "unavailable" as const } : entry,
     );
     // Settings turn Claude off before the server snapshot reflects it.
-    expect(present(claudeAndCodex, claudeOff)).toEqual({
+    expect(present(claudeAndCodex, claudeOff)).toMatchObject({
       selection: savedClaude,
       providerNote: "Claude is turned off.",
     });
-    expect(present(claudeUnavailable)).toEqual({
+    expect(present(claudeUnavailable)).toMatchObject({
       selection: savedClaude,
       providerNote: "Claude is unavailable.",
     });
-    expect(present(withoutClaude)).toEqual({
+    expect(present(withoutClaude)).toMatchObject({
       selection: savedClaude,
       providerNote: "This provider is not available on this environment.",
     });
+  });
+
+  it("notes every environment when they all fall back to the same model", () => {
+    const [codex, claude] = claudeAndCodex;
+    const on = (label: string, providers: ReadonlyArray<ServerProvider>) => ({
+      environmentId: EnvironmentId.make(label),
+      label,
+      projectId: null,
+      settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: savedClaude },
+      providers,
+    });
+    const targets = [
+      on("Studio", [codex!]),
+      on("Laptop", [codex!, { ...claude!, availability: "unavailable" }]),
+    ];
+
+    expect(defaultModelSelectionsAreMixed(DEFAULT_CLIENT_SETTINGS, targets)).toBe(false);
+    expect(present([codex!], {}, targets).note).toBe(
+      "Studio: This provider is not available on this environment. · Laptop: Claude is unavailable.",
+    );
   });
 });
