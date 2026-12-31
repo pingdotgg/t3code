@@ -382,7 +382,20 @@ describe("ProjectSetupScriptRunner", () => {
       const submitted = yield* Queue.take(writes);
       expect(submitted).toContain("$global:LASTEXITCODE");
       expect(submitted).not.toContain("\x1b[200~");
-    }),
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  it.effect("answers PowerShell's cursor query and types once its prompt is drawn", () =>
+    Effect.gen(function* () {
+      const { writes, emitOutput } = yield* setup({ shell: "/usr/bin/pwsh" });
+      yield* emitOutput("PowerShell 7.6.5\r\n\x1b[6");
+      yield* emitOutput("n");
+      expect(yield* Queue.take(writes)).toBe("\x1b[1;1R");
+      yield* emitOutput("\x1b[?1h");
+      expect(yield* Queue.size(writes)).toBe(0);
+      yield* emitOutput("PS /work> ");
+      expect(yield* Queue.take(writes)).toContain("$global:LASTEXITCODE");
+    }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect("replaces a surviving setup shell and types only once the line editor starts", () =>

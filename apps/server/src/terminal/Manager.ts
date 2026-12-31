@@ -245,7 +245,7 @@ export class TerminalManager extends Context.Service<
 
     /**
      * Attached viewers share one reply owner per PTY until it detaches or falls behind. Marked replies
-     * from other or detached viewer IDs are dropped; identity-free writes do not claim ownership.
+     * from other or detached viewer IDs are dropped, and identity-free ones while a viewer is attached.
      */
     readonly write: (
       input: TerminalWriteInput,
@@ -2862,14 +2862,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   // The first attached viewer to answer a query keeps answering until it detaches or falls behind.
   const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined) => {
     const viewers = terminalViewers.get(sessionKey);
-    const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
-    if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return false;
-    if (viewer?.answersQueries) return true;
+    // The server answers for a terminal only while nobody is attached to do it.
+    if (viewerId === undefined) return viewers === undefined;
+    const viewer = viewers?.get(viewerId);
+    if (!viewer || viewer.behindStreams > 0) return false;
+    if (viewer.answersQueries) return true;
     for (const other of viewers?.values() ?? []) {
       if (other.answersQueries && other.behindStreams === 0) return false;
     }
     for (const other of viewers?.values() ?? []) other.answersQueries = false;
-    if (viewer) viewer.answersQueries = true;
+    viewer.answersQueries = true;
     return true;
   };
 

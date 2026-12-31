@@ -2,6 +2,7 @@ import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { linkOriginIsFenced } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   projectScriptRuntimeEnv,
   projectScriptTerminalInput,
@@ -169,6 +170,8 @@ function stripTerminalControl(text: string): string {
 // Line editors (zsh, fish, nu, bash 5.1+) enable bracketed paste when they start reading a command.
 const BRACKETED_PASTE_ON = "\x1b[?2004h";
 const BRACKETED_PASTE_OFF = "\x1b[?2004l";
+// PowerShell on Linux and macOS asks this before it draws its prompt and waits for the answer.
+const CURSOR_POSITION_QUERY = "\x1b[6n";
 // Longer than one subprocess poll plus its ps timeout, so a startup prompt is seen as busy first.
 const SHELL_QUIET_FALLBACK = "3 seconds";
 
@@ -291,6 +294,7 @@ export const make = Effect.gen(function* () {
   const terminalManager = yield* TerminalManager.TerminalManager;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
+  const platform = yield* HostProcess.Platform;
   const serviceScope = yield* Effect.scope;
 
   const observeTerminalCompletion = Effect.fn("ProjectSetupScriptRunner.observeTerminalCompletion")(
@@ -425,6 +429,32 @@ export const make = Effect.gen(function* () {
       let carry = "";
       let busy = false;
       let activity = 0;
+      let powerShellPrompt: string | null = null;
+      let stop = () => {};
+      const settle = () => {
+        // Typed before the prompt, Enter reaches PowerShell as a newline and only extends the line.
+        if (powerShellPrompt !== null && stripTerminalControl(powerShellPrompt).trim() !== "") {
+          powerShellPrompt = null;
+          reading = true;
+        }
+        return reading ? Deferred.succeed(outcome, "ready").pipe(Effect.asVoid) : Effect.void;
+      };
+      // Only an attached viewer knows the cursor position, and the manager drops this answer if there
+      // is one. Without a viewer any position will do.
+      const answerPowerShell = (queries: number, prompt: string) =>
+        terminalManager.getShell(input).pipe(
+          Effect.flatMap((shell) => {
+            if (resolveCompletionShell(shell) !== "powershell") return Effect.void;
+            powerShellPrompt = prompt;
+            return terminalManager.write({
+              threadId: input.threadId,
+              terminalId: input.terminalId,
+              data: "\x1b[1;1R".repeat(queries),
+              reply: true,
+            });
+          }),
+          Effect.ignore,
+        );
       const unsubscribe = yield* terminalManager.subscribe((event) => {
         if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
           return Effect.void;
@@ -439,14 +469,24 @@ export const make = Effect.gen(function* () {
         if (event.type === "activity") busy = event.hasRunningSubprocess;
         if (event.type === "output") {
           const text = carry + event.data;
-          carry = text.slice(-(BRACKETED_PASTE_ON.length - 1));
+          const queries = text.split(CURSOR_POSITION_QUERY);
+          // An answered query must not be found again with the next output.
+          carry = queries.at(-1)!.slice(-(BRACKETED_PASTE_ON.length - 1));
           reading = lineEditorReading(text, reading);
+          if (platform !== "win32" && queries.length > 1) {
+            return answerPowerShell(queries.length - 1, queries.at(-1)!).pipe(
+              Effect.andThen(Effect.suspend(settle)),
+            );
+          }
+          if (powerShellPrompt !== null) powerShellPrompt += event.data;
         }
         if (event.type === "exited" || event.type === "closed") {
+          stop();
           return Deferred.succeed(outcome, "exited").pipe(Effect.asVoid);
         }
-        return reading ? Deferred.succeed(outcome, "ready").pipe(Effect.asVoid) : Effect.void;
+        return settle();
       });
+      stop = unsubscribe;
       // A startup prompt runs as a child process, so a busy shell keeps waiting for the user.
       const quiet = Effect.gen(function* () {
         while (true) {
@@ -650,13 +690,16 @@ export const make = Effect.gen(function* () {
     );
 
     // Return once the terminal exists so callers can show it while a startup prompt waits.
-    // PowerShell and cmd have no line-editor signal.
+    // PowerShell on Windows and cmd have no line-editor signal.
+    const answersPowerShell = completionShell === "powershell" && platform !== "win32";
     const commandWriter = yield* (
-      completionShell === "powershell" || completionShell === null
+      (completionShell === "powershell" && !answersPowerShell) || completionShell === null
         ? Effect.succeed("ready" as const)
         : readiness.wait.pipe(
             Effect.tap((shell) =>
-              shell === "ready" ? (observed?.expectLineEditor ?? Effect.void) : Effect.void,
+              shell === "ready" && !answersPowerShell
+                ? (observed?.expectLineEditor ?? Effect.void)
+                : Effect.void,
             ),
           )
     ).pipe(
@@ -691,11 +734,13 @@ export const make = Effect.gen(function* () {
           cause,
         }).pipe(Effect.andThen(observed?.abandon() ?? Effect.void), Effect.as(false)),
       ),
-      Effect.ensuring(Effect.sync(() => readiness.unsubscribe())),
+      // PowerShell keeps asking while it reads and runs the script.
+      Effect.ensuring(Effect.sync(() => (answersPowerShell ? undefined : readiness.unsubscribe()))),
       Effect.forkIn(serviceScope),
     );
 
     const completion = observed?.completion.pipe(
+      Effect.ensuring(Effect.sync(() => readiness.unsubscribe())),
       Effect.onInterrupt(() =>
         Fiber.interrupt(commandWriter).pipe(
           Effect.andThen(Effect.sync(() => readiness.unsubscribe())),
