@@ -342,9 +342,9 @@ describe("McpApp document link", () => {
     const popout = document.createElement("iframe");
     document.body.append(popout);
     const view = popout.contentWindow!;
-    const [frame, otherCard] = [0, 1].map(() =>
-      view.document.body.appendChild(view.document.createElement("iframe")),
-    ) as [HTMLIFrameElement, HTMLIFrameElement];
+    view.document.body.innerHTML = "<iframe sandbox></iframe><iframe sandbox></iframe>";
+    const frame = view.document.querySelector("iframe")!;
+    const otherCard = frame.nextElementSibling as HTMLIFrameElement;
     const deliver = vi.fn();
     const stop = vi.fn();
     const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop);
