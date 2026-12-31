@@ -2357,12 +2357,14 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
-    it.effect("updates labels, requests reviewers by login, and closes the PR", () =>
+    it.effect("updates body and labels, requests reviewers by login, and closes the PR", () =>
       Effect.gen(function* () {
         const calls: Array<unknown> = [];
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
+            update: (input) =>
+              Effect.sync(() => void calls.push(["update", input.body, input.baseBody])),
             setLabels: (input) =>
               Effect.sync(() => void calls.push(["labels", input.labels, input.applied])),
             reviewerCandidates: (input) =>
@@ -2393,12 +2395,15 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           },
         });
         yield* harness.call("pull_request_update", {
+          body: "Mine",
+          baseBody: "Read",
           addLabels: ["bug"],
           removeLabels: ["wip"],
           requestReviewers: ["Octo", "acme/core"],
           state: "closed",
         });
         expect(calls).toEqual([
+          ["update", "Mine", "Read"],
           ["labels", ["bug"], true],
           ["labels", ["wip"], false],
           [

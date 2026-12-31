@@ -891,12 +891,12 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
 const UpdatePullRequestTool = Tool.make("pull_request_update", {
-  description:
-    "Edit a PR's title, body, labels or reviewers, close or reopen it, or set ready (false: draft).",
+  description: "Edit, close, reopen, ready or draft a PR. baseBody: body as read.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     title: Schema.optional(TrimmedNonEmptyString),
     body: Schema.optional(Schema.String),
+    baseBody: Schema.optional(Schema.String),
     ready: Schema.optional(Schema.Boolean),
     state: Schema.optional(Schema.Literals(["open", "closed"])),
     addLabels: Schema.optional(UpdateNames),

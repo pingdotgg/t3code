@@ -1690,6 +1690,7 @@ const make = Effect.gen(function* () {
               ...ref,
               ...(input.title === undefined ? {} : { title: input.title }),
               ...(input.body === undefined ? {} : { body: input.body }),
+              ...(input.baseBody === undefined ? {} : { baseBody: input.baseBody }),
             })
             .pipe(Effect.mapError(forgeFailure));
         }
