@@ -1299,6 +1299,46 @@ The guide gains a section called Failed checks.
       );
     });
 
+    it("starts its wait over when a job ran between two reads", () => {
+      const missing = (name: string) => ({ ...mergeGate, name });
+      const before = [required("lint", "success"), missing("test"), missing("deploy")];
+      const after = [required("lint", "success"), required("test", "success"), missing("deploy")];
+      const reads = readEveryTwoMinutes(watch(), [
+        before,
+        before,
+        before,
+        after,
+        after,
+        after,
+        after,
+      ]);
+      assert.deepEqual(
+        reads.map(({ changes }) => changes.map((change) => change.kind)),
+        [[], [], [], [], [], [], ["checks-passed"]],
+      );
+    });
+
+    it("keeps its wait through a read without approvals", () => {
+      const settled = [required("ci", "success"), mergeGate];
+      const unread: PullRequestCheck = { ...check("approvals", "pending"), placeholder: true };
+      const reads = readEveryTwoMinutes(watch(), [
+        settled,
+        [...settled, unread],
+        settled,
+        settled,
+        [...settled, unread],
+        settled,
+      ]);
+      assert.deepEqual(
+        reads.map(({ changes }) => changes.map((change) => change.kind)),
+        [[], [], [], ["checks-passed"], [], []],
+      );
+      assert.deepEqual(
+        reads.map(({ pending }) => pending),
+        [true, true, true, false, false, false],
+      );
+    });
+
     it("starts its wait over on a new head", () => {
       const checks = [required("ci", "success"), mergeGate];
       const first = evaluate(watch(), detail({ checks }), noRemarks, 0).next;

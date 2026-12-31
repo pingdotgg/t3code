@@ -279,19 +279,28 @@ export function evaluatePullRequestWatch(
   // A required check can be posted only at merge time, which may be waiting for this agent. Jobs
   // still to come look the same, so it stops counting only once the others have stayed passed.
   const reported = listedChecks.filter((check) => check.unreported !== true);
+  const priorWait = headMoved ? undefined : watch.awaitingUnreported;
+  // An unavailable approval read is no reason to start the wait, or to start it over.
   const awaitsUnreported =
-    !unread &&
+    (!unread || priorWait !== undefined) &&
     reported.length > 0 &&
     reported.length < listedChecks.length &&
     reported.every((check) => check.status !== "pending" && check.status !== "action-required") &&
     !reported.some(isFailedCheck);
-  const unreportedSince = awaitsUnreported
-    ? ((headMoved ? undefined : watch.unreportedSince) ??
-      DateTime.formatIso(DateTime.makeUnsafe(now)))
+  // Checks can start and finish between sweeps, so a new name starts the wait over too.
+  const awaitingUnreported = awaitsUnreported
+    ? {
+        since:
+          priorWait !== undefined &&
+          reported.every((check) => priorWait.reported.includes(check.name))
+            ? priorWait.since
+            : DateTime.formatIso(DateTime.makeUnsafe(now)),
+        reported: reported.map((check) => check.name),
+      }
     : undefined;
   const checks =
-    unreportedSince !== undefined &&
-    now - Date.parse(unreportedSince) >= PULL_REQUEST_WATCH_UNREPORTED_MS
+    awaitingUnreported !== undefined &&
+    now - Date.parse(awaitingUnreported.since) >= PULL_REQUEST_WATCH_UNREPORTED_MS
       ? reported
       : listedChecks;
   const { failed, newlyFailed } = orderedFailures(checks, failedChecks, failedAttemptIds);
@@ -571,7 +580,7 @@ export function evaluatePullRequestWatch(
         }),
       checksAwaitedSince,
       checksPending,
-      ...(unreportedSince !== undefined && { unreportedSince }),
+      ...(awaitingUnreported !== undefined && { awaitingUnreported }),
       ...(checksExpected && { checksExpected }),
       ...(watch.until !== undefined && { until: watch.until }),
     },
