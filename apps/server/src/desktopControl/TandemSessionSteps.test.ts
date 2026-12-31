@@ -626,6 +626,53 @@ it.effect.each(["by click", "by click, for a new bubble", "by voice"] as const)(
     }).pipe(Effect.scoped),
 );
 
+it.effect("a No to a refused call's question is over once nobody can quote what came before", () =>
+  Effect.gen(function* () {
+    const { session, decide, bubbleId, say, keep, approvals } = yield* instructing;
+    const approval = Effect.map(session.board, ({ bubbles }) => bubbles[0]!.approval);
+    yield* say("write to Sam", true);
+    yield* approvals.check({
+      threadId: THREAD,
+      action: "send",
+      tool: "t3_messaging_send",
+      input: { personId: "p-sam", text: "Running late" },
+    });
+    yield* keep;
+    yield* approvals.declined((yield* approval)!.id);
+    yield* TestClock.adjust("1 minute");
+    yield* say("text Kim the notes", true, "u3");
+    const forKim = { action: "send", what: "The notes", to: "Kim" } as const;
+    const words = "send Kim those notes";
+    yield* decide({
+      actions: [
+        { kind: "approve", bubbleId, ...forKim },
+        { kind: "approved", bubbleId, via: "instruction", words },
+      ],
+    });
+    assert.isDefined((yield* approval)?.approved);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a No to a named step holds after what they said before it is forgotten", () =>
+  Effect.gen(function* () {
+    const { session, decide, bubbleId, say, approvals } = yield* instructing;
+    const approval = Effect.map(session.board, ({ bubbles }) => bubbles[0]!.approval);
+    const forSam = { action: "send", what: "Running late", to: "Sam" } as const;
+    yield* say("write to Sam", true);
+    yield* decide({ actions: [{ kind: "approve", bubbleId, ...forSam }] });
+    yield* approvals.declined((yield* approval)!.id);
+    yield* TestClock.adjust("1 minute");
+    yield* say("what is the weather", true, "u3");
+    yield* decide({
+      actions: [
+        { kind: "approve", bubbleId, ...forSam },
+        { kind: "approved", bubbleId, via: "instruction", words: "send it to Sam" },
+      ],
+    });
+    assert.isUndefined((yield* approval)?.approved);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a request is read to its end also when something was typed before that", () =>
   Effect.gen(function* () {
     const { session, decide, bubbleId, say, keep, step, reads } = yield* instructing;

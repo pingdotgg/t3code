@@ -731,6 +731,7 @@ export const make = Effect.gen(function* () {
       },
       refused: yield* refusals.open,
       saidBefore: TandemTranscript.saidBeforeLast(words, read.words),
+      heardFrom: approving.words[0]?.at,
     };
     const before = yield* SubscriptionRef.get(state);
     const { board } = before;
@@ -1251,7 +1252,8 @@ export const make = Effect.gen(function* () {
         yield* tell("The person closed the microphone: they are done talking.");
     }),
     pop: Effect.fn("TandemSession.pop")(function* (bubbleId) {
-      yield* noteWaiting(yield* Clock.currentTimeMillis);
+      const saidBefore = yield* Clock.currentTimeMillis;
+      yield* noteWaiting(saidBefore);
       yield* handover.closed((yield* SubscriptionRef.get(state)).board, bubbleId);
       const applied = TandemBoardLogic.applyDecision(
         yield* SubscriptionRef.get(state),
@@ -1260,7 +1262,7 @@ export const make = Effect.gen(function* () {
           heard: TandemTranscript.heardOf(yield* Ref.get(transcript), startedAt),
           actions: [{ kind: "pop", bubbleId, why: "The user closed it." }],
         },
-        { now: yield* nowIso, rewritten: new Set(), ground: () => undefined },
+        { now: yield* nowIso, rewritten: new Set(), ground: () => undefined, saidBefore },
       );
       yield* SubscriptionRef.set(state, applied.state);
       yield* carryOut(applied.effects, true);
