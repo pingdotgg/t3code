@@ -27,14 +27,14 @@ export type AssistantCitationSourceAnchor = {
   clickedAt?: { x: number; y: number };
 };
 
-/** Undefined for the full-screen preview, which is outside the timeline and closes on Cite. */
+/** Undefined for the full-screen preview, which covers the timeline and closes on Cite. */
 export function frameCitationSourceAnchor(
   frame: HTMLIFrameElement,
   selection: NonNullable<ReturnType<typeof readHtmlRenderSelection>>,
 ): AssistantCitationSourceAnchor | undefined {
   const source = frame.closest<HTMLElement>("[data-assistant-citation-source]");
   const viewport = source?.closest<HTMLElement>("[data-assistant-citation-viewport]");
-  if (!source || !viewport) return undefined;
+  if (!source || !viewport || source.contains(frame.closest('[role="dialog"]'))) return undefined;
   const { left, right, top, bottom } = selection;
   const getBoundingClientRect = () => {
     const box = frame.getBoundingClientRect();

@@ -436,6 +436,28 @@ export function HtmlRenderDocument(props: {
   };
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const [followHeight] = useState(htmlRenderHeightFollower);
+  const takesHeight = props.onContentHeight !== undefined;
+  const missedSize = useRef<ReturnType<typeof readHtmlRenderContentSize>>(undefined);
+  const takeSize = useEffectEvent(
+    (frame: HTMLIFrameElement, size: NonNullable<ReturnType<typeof readHtmlRenderContentSize>>) => {
+      missedSize.current = takesHeight ? undefined : size;
+      if (!takesHeight) return;
+      followHeight(size.height, frame.clientWidth, (height) => {
+        // A paused height can land after the frame is gone, and must not be saved for its next mount.
+        if (frame.isConnected) props.onContentHeight?.(height, size);
+      });
+    },
+  );
+  // The page reports a size only once. When the caller takes heights again, hand over the one it
+  // missed, unless the frame is now another width, where the page reports again.
+  // Older published pages send no width and never repeat a height, so they always need it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the iframe's committed width before handing over the missed size
+  useLayoutEffect(() => {
+    const size = missedSize.current;
+    const frame = frameRef.current;
+    if (!takesHeight || !size || !frame) return;
+    if ((size.width ?? frame.clientWidth) === frame.clientWidth) takeSize(frame, size);
+  }, [takesHeight, frameRef]);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
@@ -535,10 +557,7 @@ export function HtmlRenderDocument(props: {
     const size = readHtmlRenderContentSize(event.data);
     if (size !== undefined) {
       report("hasHeight");
-      followHeight(size.height, frame.clientWidth, (height) => {
-        // A paused height can land after the frame is gone, and must not be saved for its next mount.
-        if (frame.isConnected) props.onContentHeight?.(height, size);
-      });
+      takeSize(frame, size);
       return;
     }
     const active = frame.ownerDocument.activeElement;
@@ -646,7 +665,11 @@ export function HtmlRenderDocument(props: {
             const zoom = box.width / frame.offsetWidth || 1;
             const size = menu.getBoundingClientRect();
             const position = resolveSelectionToolbarPosition({
-              bounds: intersectSelectionRects(box, selectionClipRects(frame.parentElement)),
+              // Full screen is in the top layer, so the timeline around it does not clip.
+              bounds: intersectSelectionRects(
+                box,
+                selectionClipRects(frame.parentElement, frame.closest('[role="dialog"]')),
+              ),
               viewport: { width: view.innerWidth, height: view.innerHeight },
               selection: {
                 top: box.top + selection.top * zoom,
