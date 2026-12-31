@@ -6875,6 +6875,34 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each(["completed", "error"] as const)(
+    "names and links a background subagent whose report says %s",
+    (state) =>
+      Effect.gen(function* () {
+        const offer =
+          yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const { harness, thread } = yield* openResumed([
+          ...launchedAndRunning,
+          execOk(),
+          state === "completed"
+            ? execOk(CHILD)
+            : execFail({ type: "provider", message: "Bad request" }, CHILD),
+          subagentReport("msg_report", "Bad request", { state }),
+          execStart(),
+        ]).pipe(offerLayer((r) => Deferred.succeed(offer, r).pipe(Effect.asVoid)));
+        yield* thread.startTurn("hi");
+        const { notification } = yield* Deferred.await(offer);
+        const childThreadId = harness
+          .eventsOf("subagent.updated")
+          .findLast((e) => e.subagent.title === "Sleep")!.subagent.childThreadId!;
+        assert.deepEqual(notification, {
+          source: { kind: "subagent", childThreadId },
+          outcome: state === "completed" ? "completed" : "failed",
+          summary: `Subagent "Sleep" ${state === "completed" ? "finished" : "failed"}`,
+        });
+      }),
+  );
+
   it.effect("shows external prompts sent while a continuation was pending", () =>
     Effect.gen(function* () {
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
