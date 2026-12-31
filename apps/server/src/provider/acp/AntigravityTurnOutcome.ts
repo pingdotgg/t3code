@@ -292,14 +292,14 @@ const lastStepAfter =
                 ...(hasStatus
                   ? [
                       previousInputIdx,
-                      turnStartIndex,
+                      typeof row.idx === "number" ? row.idx : turnStartIndex,
                       PLANNER_RESPONSE_STEP_TYPE,
                       CHECKPOINT_STEP_TYPE,
                       DONE_STEP_STATUS,
                     ]
                   : [
                       previousInputIdx,
-                      turnStartIndex,
+                      typeof row.idx === "number" ? row.idx : turnStartIndex,
                       PLANNER_RESPONSE_STEP_TYPE,
                       CHECKPOINT_STEP_TYPE,
                     ]),

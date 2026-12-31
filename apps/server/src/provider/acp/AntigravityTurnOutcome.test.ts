@@ -900,14 +900,11 @@ describe("watchAntigravityPromptOutcome", () => {
           [
             [USER_INPUT, 3, input],
             [CHECKPOINT, 3, reply],
-          ],
-          [
-            [USER_INPUT, 3, input],
             [PLANNER_RESPONSE, 7, reply],
             [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR],
           ],
         ]);
-        assert.equal(checkpointReset[3]?.threadDisposition, "reusable");
+        assert.equal(checkpointReset[2]?.threadDisposition, "reusable");
 
         const reachedModel = (yield* runStatusTurns("f1b5ad2a-6ecf-4710-2b34-56789abcdef0", [
           [
