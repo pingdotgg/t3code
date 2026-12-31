@@ -305,8 +305,6 @@ export type ProjectionSettlementCandidate = Pick<
   | "latestRunStartedAt"
   | "latestRunCompletedAt"
   | "latestRunQuiet"
-  | "lastResultAt"
-  | "lastVisitedAt"
   | "latestUserMessageAt"
   | "status"
   | "activityRunStartedAt"
@@ -320,10 +318,8 @@ export type ProjectionSettlementCandidate = Pick<
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The displayed run ended on blocked tool calls, and the thread was not opened since. */
     readonly hasUnseenPermissionDenial?: boolean;
-    /** The user's latest own message to a delegated thread. Null on other threads. */
-    readonly delegateUserMessageAt?: DateTime.Utc | null;
-    /** When the run that message belongs to ended, unless it was stopped. */
-    readonly delegateUserRunCompletedAt?: DateTime.Utc | null;
+    /** The user wrote to this delegated thread and has not seen the answer. */
+    readonly hasUnreadDelegateAnswer?: boolean;
   };
 
 const epochMillis = (value: DateTime.Utc | null | undefined) =>
@@ -2011,8 +2007,7 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
 > & {
   readonly unseen_permission_denial: number | null;
-  readonly delegate_user_message_at: string | null;
-  readonly delegate_user_run_completed_at: string | null;
+  readonly unread_delegate_run_ordinal: number | null;
   readonly latest_resuming_message_at: string | null;
 };
 
@@ -2181,8 +2176,6 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   snoozedAt: fields.snoozedAt,
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
   settleOnMerge: fields.settleOnMerge,
-  lastResultAt: fields.lastResultAt,
-  lastVisitedAt: fields.lastVisitedAt,
 }));
 const decodeSweepThread = Schema.decodeUnknownEffect(Schema.fromJsonString(SweepThread));
 
@@ -13640,7 +13633,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const latestUserMessage = (
       authored: boolean,
-      column: "updated_at" | "run_id" = "updated_at",
+      column: "updated_at" | "message_id" = "updated_at",
     ) => sql`(
       SELECT ${sql.literal(`message.${column}`)}
       FROM orchestration_v2_projection_messages message
@@ -14140,11 +14133,58 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         1
       )
     )`;
-    // Mirrors isDelegatedAppThread.
-    const delegatedThread = sql`(
-      ${indexedField("$.lineage.relationshipToParent")} IS 'subagent'
-      OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL
-    )`;
+    // Unread as in the client's hasUnseenCompletion. A delegate with only its task's prompt has no
+    // answer for the user, so just those written to again pay for the lookup.
+    const unreadDelegateAnswers = Effect.fn("ProjectionStore.unreadDelegateAnswers")(function* (
+      rows: ReadonlyArray<SettlementThreadRow>,
+    ) {
+      const candidates = new Map(
+        rows
+          .filter(
+            (row) =>
+              row.unread_delegate_run_ordinal !== null &&
+              row.latest_resuming_message_at !== null &&
+              (row.unread_delegate_run_ordinal > 1 ||
+                row.latest_run_requested_at === null ||
+                row.latest_resuming_message_at > row.latest_run_requested_at),
+          )
+          .map((row) => [row.thread_id, row]),
+      );
+      if (candidates.size === 0) return new Set<string>();
+      const asked = yield* sql<{
+        readonly thread_id: string;
+        readonly asked_at: string;
+        readonly own_run_unread: number | null;
+      }>`
+        SELECT t.thread_id, asked.updated_at AS asked_at,
+          answer.status NOT IN ('interrupted', 'cancelled')
+            AND julianday(answer.completed_at)
+              > julianday(json_extract(t.payload_json, '$.lastVisitedAt')) AS own_run_unread
+        FROM orchestration_v2_projection_threads t
+        JOIN orchestration_v2_projection_messages asked
+          ON asked.message_id = ${latestUserMessage(true, "message_id")}
+        LEFT JOIN orchestration_v2_projection_runs answer ON answer.run_id = asked.run_id
+        WHERE t.thread_id IN (SELECT value FROM json_each(${encodeIdList(
+          [...candidates.keys()].map((id) => ThreadId.make(id)),
+        )}))
+      `;
+      return new Set(
+        asked
+          .filter(({ thread_id, asked_at, own_run_unread }) => {
+            if (own_run_unread === 1) return true;
+            // Until an agent writes again, later runs (a wake, a restart) continue the answer.
+            const row = candidates.get(thread_id)!;
+            return (
+              asked_at >= row.latest_resuming_message_at! &&
+              row.latest_run_completed_at !== null &&
+              row.latest_run_status !== "interrupted" &&
+              row.latest_run_status !== "cancelled" &&
+              row.latest_run_quiet_tools_json === null
+            );
+          })
+          .map(({ thread_id }) => thread_id),
+      );
+    });
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
         .withTransaction(
@@ -14170,13 +14210,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 )
               ) AS unseen_permission_denial,
-              CASE WHEN ${delegatedThread} THEN ${latestUserAuthoredMessageAt} END
-                AS delegate_user_message_at,
-              CASE WHEN ${delegatedThread} THEN (
-                SELECT answer.completed_at FROM orchestration_v2_projection_runs answer
-                WHERE answer.run_id = ${latestUserMessage(true, "run_id")}
-                  AND answer.status NOT IN ('interrupted', 'cancelled')
-              ) END AS delegate_user_run_completed_at,
+              CASE WHEN (
+                ${indexedField("$.lineage.relationshipToParent")} IS 'subagent'
+                OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL
+              ) AND json_extract(t.payload_json, '$.lastVisitedAt') IS NOT NULL
+              -- A run queued behind the answer has not ended, so it cannot rule the answer read.
+              AND COALESCE(
+                julianday(r.completed_at)
+                  > julianday(json_extract(t.payload_json, '$.lastVisitedAt')),
+                1
+              )
+              THEN r.ordinal END AS unread_delegate_run_ordinal,
               (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
@@ -14291,6 +14335,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
             if (rows.length === 0) return [];
+            const unreadAnswers = yield* unreadDelegateAnswers(rows);
             const threadIds = rows.map((row) => ThreadId.make(row.thread_id));
             const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
               yield* pendingBackgroundDataByThreadId({
@@ -14329,14 +14374,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       : DateTime.makeUnsafe(row.latest_run_completed_at),
                   latestRunQuiet: yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json),
                   hasUnseenPermissionDenial: row.unseen_permission_denial === 1,
-                  delegateUserMessageAt:
-                    row.delegate_user_message_at === null
-                      ? null
-                      : DateTime.makeUnsafe(row.delegate_user_message_at),
-                  delegateUserRunCompletedAt:
-                    row.delegate_user_run_completed_at === null
-                      ? null
-                      : DateTime.makeUnsafe(row.delegate_user_run_completed_at),
+                  hasUnreadDelegateAnswer: unreadAnswers.has(row.thread_id),
                   latestUserMessageAt:
                     row.latest_user_message_at === null
                       ? null

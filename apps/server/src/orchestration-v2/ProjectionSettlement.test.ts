@@ -25,6 +25,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -997,11 +998,15 @@ it.effect("a delegated thread keeps an unread answer to the user's own follow-up
       );
       const service = yield* ThreadSettlementService.make;
       yield* service.start();
-      // The first sweep settles the finished task nobody wrote to, so it has run by then.
-      yield* store.getThread(untouched).pipe(
-        Effect.tap(() => service.drain),
-        Effect.repeat({ until: (thread) => thread.settledAt !== null, times: 100 }),
+      // The first sweep settles the finished task nobody wrote to. Replaying from the start of the
+      // log finds that settlement whether or not it has already happened.
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* orchestrator.streamDomainEventsFrom(0).pipe(
+        Stream.filter((event) => event.type === "thread.settled" && event.threadId === untouched),
+        Stream.take(1),
+        Stream.runDrain,
       );
+      yield* service.drain;
       assert.isNotNull((yield* store.getThread(untouched)).settledAt);
       assert.isNull((yield* store.getThread(answered)).settledAt);
       assert.isNull((yield* store.getThread(overtaken!)).settledAt);

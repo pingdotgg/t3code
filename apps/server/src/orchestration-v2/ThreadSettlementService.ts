@@ -10,7 +10,6 @@ import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSch
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
-  latestResultCompletedAt,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -269,6 +268,8 @@ export function isAutoSettlementCandidate(
   // Blocked tool calls wait until the user has seen them. A delegated thread's outcome goes to
   // its parent instead.
   if (thread.hasUnseenPermissionDenial === true && !isDelegatedAppThread(thread)) return false;
+  // The answer to the user's own message in a delegated thread is for the user, not the parent.
+  if (thread.hasUnreadDelegateAnswer === true) return false;
   // A guest is waiting on the owner; settling would hide the Request.
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   if (thread.activityRunStatus != null) return false;
@@ -277,26 +278,6 @@ export function isAutoSettlementCandidate(
   // Settling ends a watch, which would silently drop a reviewer's later comments.
   if (pendingTasks.some(isPullRequestWatchTask)) return false;
   return !threadHasQueuedTurnStart(thread, nowMs);
-}
-
-/**
- * A delegated thread's results go to its parent, but the answer to the user's own message is for
- * the user. Unread as in the client's hasUnseenCompletion.
- */
-function hasUnreadAnswerForUser(thread: ProjectionStore.ProjectionSettlementCandidate): boolean {
-  const askedAtMs = toMillis(thread.delegateUserMessageAt);
-  const visitedAtMs = toMillis(thread.lastVisitedAt);
-  if (askedAtMs === null || visitedAtMs === null) return false;
-  // Until an agent writes again, later runs (a wake, a restart) still continue the user's answer.
-  const stillAnswering =
-    askedAtMs >= (toMillis(thread.latestResumingMessageAt) ?? askedAtMs) &&
-    thread.status !== "interrupted" &&
-    thread.status !== "cancelled";
-  const answeredAtMs = latestMillis([
-    toMillis(thread.delegateUserRunCompletedAt),
-    stillAnswering ? toMillis(latestResultCompletedAt(thread)) : null,
-  ]);
-  return answeredAtMs !== null && answeredAtMs > visitedAtMs;
 }
 
 export const isSnoozed = ProjectionStore.isSnoozed;
@@ -493,7 +474,7 @@ export const make = Effect.gen(function* () {
     const completedRunId = threadId === undefined ? undefined : completedRunIds.get(threadId);
     if (threadId !== undefined) completedRunIds.delete(threadId);
     const settlesWithoutTimer = (thread: ProjectionStore.ProjectionSettlementCandidate) =>
-      (isDelegatedAppThread(thread) && !hasUnreadAnswerForUser(thread)) ||
+      isDelegatedAppThread(thread) ||
       (thread.latestRunQuiet === true && thread.latestRunId === completedRunId);
     // A thread that is not a candidate now (still running) must not keep a merged PR's quiet entry.
     if (mergedPullRequest !== null) yield* pauseQuietReads();
