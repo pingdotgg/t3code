@@ -39,12 +39,19 @@ describe("hasUnrepresentableProjectPathWhitespace", () => {
   });
 
   it("rejects Windows paths whose folder name ends in whitespace Windows keeps", () => {
-    for (const path of ["C:\\Users\\me\\inbox\u3000", "C:\\Users\\me\\inbox\u3000\\"]) {
+    for (const path of [
+      "C:\\Users\\me\\inbox\u3000",
+      "C:\\Users\\me\\inbox\u3000\\",
+      "C:\\Users\\me\\inbox\u3000\\child\\..",
+      "inbox\u3000\\.",
+      "C:\\Users\\me\\inbox \\",
+    ]) {
       expect(hasUnrepresentableProjectPathWhitespace(path, "Win32"), path).toBe(true);
     }
   });
 
   it("allows a normal folder with a trailing slash and whitespace in a parent folder", () => {
     expect(hasUnrepresentableProjectPathWhitespace("/workspace/demo /child/", "Linux")).toBe(false);
+    expect(hasUnrepresentableProjectPathWhitespace("C:\\demo\u3000\\child\\", "Win32")).toBe(false);
   });
 });
