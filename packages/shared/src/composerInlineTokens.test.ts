@@ -265,6 +265,23 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it.each(["（[note](一）", "（[b.md](说明）"])(
+    "finds a file link directly after the unclosed link %s",
+    (unclosed) => {
+      const text = `${unclosed}[b.md](src/b.md)）`;
+      expect(collectComposerInlineTokens(text)).toEqual([
+        {
+          type: "mention",
+          value: "src/b.md",
+          source: "[b.md](src/b.md)",
+          start: unclosed.length,
+          end: unclosed.length + 16,
+        },
+      ]);
+      expect(composerFileLinksToPlainText(text)).toBe(`${unclosed}b.md）`);
+    },
+  );
+
   it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
     expect(collectComposerInlineTokens("Look **at [a.md](a.md)** now")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 10, end: 22 },
