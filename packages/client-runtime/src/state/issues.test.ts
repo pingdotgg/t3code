@@ -353,6 +353,8 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
     for (const [answer, title] of [
       [before, "Renamed"],
       [{ ...before, body: "Elsewhere", updatedAt: "2026-10-01T12:00:00.000Z" }, "Renamed"],
+      [{ ...before, title: "Renamed", updatedAt: "2026-10-01T18:00:00.000Z" }, "Renamed"],
+      [{ ...before, updatedAt: "2026-10-01T18:00:00.000Z" }, "Renamed"],
       [later, "Renamed later"],
       [before, "Renamed later"],
     ] as const) {
@@ -387,6 +389,27 @@ it.effect("shows issue writes until a read has seen them, or they are refused", 
       registry.refresh(atom);
       expect((yield* settled).state).toEqual(open);
     }
+
+    // A read that has only the first of two label writes, as the tracker describes and orders them.
+    const label = (name: string) => ({ name, color: null });
+    const labelPicks = new Map(
+      ["b", "a", "c"].map((name) => [
+        name,
+        { item: { ...label(name), description: name }, selected: true },
+      ]),
+    );
+    for (const labels of [
+      ["b", "a"],
+      ["b", "a", "c"],
+    ])
+      yield* update.run(registry, {
+        environmentId,
+        input: { ...input, labels },
+        picked: labelPicks,
+      });
+    host = { ...host, labels: ["a", "b"].map(label), updatedAt: "2026-10-07T00:00:00.000Z" };
+    registry.refresh(atom);
+    expect((yield* settled).labels.map(({ name }) => name)).toEqual(["b", "a", "c"]);
 
     // An accepted close outlives a stale read and the refusal of the reopen queued behind it.
     const accepted = yield* Deferred.make<void>();
