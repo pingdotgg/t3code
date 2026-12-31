@@ -882,7 +882,7 @@ const AppSignInCard = (
       : item.account
         ? h.span.class("flex min-w-0 items-center gap-1").children(
             m(msg("Signed in as")),
-            RedactedAccount(h, m, `app:${item.kind}`, item.account, revealedApp, {
+            RedactedAccount(h, m, item.kind, item.account, revealedApp, {
               aria: m(msg("Signed-in GitHub account")),
               reveal: m(msg("Show account")),
               hide: m(msg("Hide account")),
@@ -1570,34 +1570,39 @@ const HostDetails = (
     );
   }
   const appSignIn = definition.credentials.appSignIn && item.appSignIn === true;
-  return h.div
-    .class("grid gap-6")
-    .children(
-      appSignIn
-        ? AppSignInCard(
-            h,
-            m,
-            item,
-            settings,
-            model.signIns[item.kind],
-            model.revealed.includes(`summary:app:${item.kind}`),
-            model.canWrite,
-            model.copiedCode,
-            model.timestampFormat,
+  return h.div.class("grid gap-6").children(
+    appSignIn
+      ? AppSignInCard(
+          h,
+          m,
+          item,
+          settings,
+          model.signIns[item.kind],
+          // apps/web: the signed-in account shares the row's "Authenticated as" reveal.
+          model.revealed.includes(`summary:${item.kind}`),
+          model.canWrite,
+          model.copiedCode,
+          model.timestampFormat,
+        )
+      : null,
+    appSignIn
+      ? h.div
+          .class("flex items-center gap-3 text-[10px] text-muted-foreground")
+          .children(
+            h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border"),
+            m(msg("Or use your own credentials")),
+            h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border"),
           )
-        : null,
-      appSignIn
-        ? h.div
-            .class("flex items-center gap-3 text-[10px] text-muted-foreground")
-            .children(
-              h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border"),
-              m(msg("Or use your own credentials")),
-              h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border"),
-            )
-        : null,
-      TokenForm(h, m, item, settings, model, environment),
-      AccountChoices(h, m, item, settings, model.revealed.includes(item.kind)),
-    );
+      : null,
+    TokenForm(h, m, item, settings, model, environment),
+    AccountChoices(
+      h,
+      m,
+      item,
+      settings,
+      model.revealed.includes(item.kind) || model.revealed.includes(`summary:${item.kind}`),
+    ),
+  );
 };
 
 /** What a tracker needs beside its secret, such as a Jira site and email. */
@@ -2838,10 +2843,18 @@ export const SourceControlSettings = Html.component({
       },
       ToggledRevealAccounts: ($, { kind }) =>
         $.evolve({
-          revealed: (revealed) =>
-            revealed.includes(kind)
-              ? revealed.filter((entry) => entry !== kind)
-              : [...revealed, kind],
+          revealed: (revealed) => {
+            if (kind.startsWith("summary:")) {
+              return revealed.includes(kind)
+                ? revealed.filter((entry) => entry !== kind)
+                : [...revealed, kind];
+            }
+            // apps/web: a provider's accounts button covers the account named above them too.
+            const summary = `summary:${kind}`;
+            const any = revealed.includes(kind) || revealed.includes(summary);
+            const rest = revealed.filter((entry) => entry !== kind && entry !== summary);
+            return any ? rest : [...rest, kind, summary];
+          },
         }),
       ChangedHostField: ($, { kind, key, value }) => {
         const saved = settingsOf($.queries.settings)?.hostSettings[kind] ?? {};
