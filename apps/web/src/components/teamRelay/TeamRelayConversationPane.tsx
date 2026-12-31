@@ -593,6 +593,7 @@ export function TeamRelayConversationPane({
 
   const header = (
     <TeamRelayConversationHeader
+      environmentId={environmentId}
       presence={live.data?.presence}
       overview={overview}
       conversation={conversation}
@@ -668,8 +669,7 @@ export function TeamRelayConversationPane({
       closeThread();
       return;
     }
-    if (!onMessagesTab) return;
-    readToEnd();
+    if (onMessagesTab) readToEnd();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape also works immediately after selecting a channel from the sidebar.
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import type { AnyRouter } from "@tanstack/react-router";
 import { msg, mSource, select, type M } from "gt-react";
 
@@ -14,11 +15,17 @@ import {
   openStudioForThread,
 } from "../components/studio/studioPaletteActions";
 import { type AppSection } from "../components/sidebar/mainAppLocation";
+import { jumpToPing } from "../components/teamRelay/ping/pingJump";
+import { PING_JUMP_COMMANDS } from "../components/teamRelay/ping/pingShortcutCommands";
+import type { PingShortcut } from "../components/teamRelay/ping/pingViews";
+import { teamRelayChatEnvironmentIdAtom } from "../components/teamRelay/teamRelayAvailability";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { activateSidebarMode, syncSidebarModeForSection } from "../sidebarModeStore";
 import { readPagePanelRef } from "../state/pagePanel";
+import { environmentPresentations } from "../state/presentation";
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
@@ -63,6 +70,20 @@ export function installCommandPaletteCommands(
       if (event.repeat) return;
       dispatchCommandPalette({ _tag: "SetOpen", open: false });
       activateSidebarMode(section, { openSidebar: true, focusList: true });
+    };
+
+  const jump =
+    (shortcut: PingShortcut): CommandHandler =>
+    (event) => {
+      const environmentId = appAtomRegistry.get(teamRelayChatEnvironmentIdAtom);
+      const config =
+        environmentId &&
+        appAtomRegistry.get(environmentPresentations.serverConfigsAtom).get(environmentId);
+      if (!config || !isPingFeatureOn(config, "shortcuts")) return false;
+      consume(event);
+      if (event.repeat) return;
+      dispatchCommandPalette({ _tag: "SetOpen", open: false });
+      jumpToPing(shortcut, config, router);
     };
 
   // A child search (files, contents) goes back to the palette on Escape before
@@ -124,6 +145,9 @@ export function installCommandPaletteCommands(
       "code.open": openSection("code"),
       "teamRelay.open": openSection("messaging"),
       "bots.open": openSection("bots"),
+      "messaging.activity": jump(PING_JUMP_COMMANDS["messaging.activity"]),
+      "messaging.threads": jump(PING_JUMP_COMMANDS["messaging.threads"]),
+      "messaging.unreads": jump(PING_JUMP_COMMANDS["messaging.unreads"]),
       "bots.new": (event) => {
         consume(event);
         if (event.repeat) return;

@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, type RefObject } from "react";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { resolveShortcutCommand } from "~/keybindings";
-import { PING_SHORTCUT_COMMANDS } from "./pingShortcutCommands";
+import { PING_PAGE_COMMANDS } from "./pingShortcutCommands";
 
 const OVERLAYS =
   '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-slot$="popup"]';
@@ -44,10 +44,10 @@ export function usePingUnreadKeys({
       marking = null;
       if (event.defaultPrevented || event.isComposing || isCommandPaletteOpen()) return;
       const command = resolveShortcutCommand(event, keybindings, {
-        matchCommand: (candidate) => PING_SHORTCUT_COMMANDS.has(candidate),
+        matchCommand: (candidate) => PING_PAGE_COMMANDS.has(candidate),
         readContext: () => ({ terminalFocus: false, previewFocus: false, messagingFocus: true }),
       });
-      if (command === null || !PING_SHORTCUT_COMMANDS.has(command)) return;
+      if (command === null || !PING_PAGE_COMMANDS.has(command)) return;
       if (command === "messaging.markAllRead") {
         // A sidebar search clears on Escape, and an overlay may be gone by the time this bubbles.
         if (

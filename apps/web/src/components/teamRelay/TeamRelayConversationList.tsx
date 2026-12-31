@@ -9,10 +9,7 @@ import {
   reorderSection,
   toggleSection,
 } from "@t3tools/client-runtime/state/ping-sidebar";
-import {
-  mutedChange,
-  placeConversation,
-} from "@t3tools/client-runtime/state/ping-sidebar-document";
+import { placeConversation } from "@t3tools/client-runtime/state/ping-sidebar-document";
 import {
   messageAvatars,
   pingSidebarRows,
@@ -65,6 +62,7 @@ import { usePresenceClock } from "./TeamRelayPresence";
 import type { MessagingDialog } from "./messagingDialog";
 import { distinctPeople, personKey, personOf } from "./teamRelayAvatar.logic";
 import { conversationBadge } from "./teamRelayConversationList.logic";
+import { PingPauseMenu } from "./ping/PingNotifyPause";
 import { PingSectionMenu, PingSidebarBar } from "./ping/PingSidebarMenus";
 import {
   openConversationKeys,
@@ -73,6 +71,7 @@ import {
   usePingSidebarStore,
 } from "./ping/pingSidebarStore";
 import { usePingMarkAllRead } from "./ping/usePingMarkAllRead";
+import { usePingNotifications } from "./ping/usePingNotifications";
 import { usePingSidebarDrag } from "./ping/usePingSidebarDrag";
 import { usePingCards, usePingSidebar, usePingSidebarImport } from "./usePingSidebar";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -164,21 +163,25 @@ export function TeamRelayConversationList({
   }
 
   const scope = pingScope(environmentId, overview.me);
-  const { on, layout, change, synced } = usePingSidebar(environmentId, scope);
+  const { on, layout, change, synced, mutes } = usePingSidebar(environmentId, scope);
   const revealed = usePingSidebarStore((state) => revealedSections(state, scope));
   const toggleRevealed = usePingSidebarStore((state) => state.toggleRevealed);
-  const unreadsRequested = usePingSidebarStore((state) => state.unreadsRequested);
-  const requestUnreads = usePingSidebarStore((state) => state.requestUnreads);
+  const requestedView = usePingSidebarStore((state) => state.requestedView);
+  const requestView = usePingSidebarStore((state) => state.requestView);
+  const notifications = usePingNotifications(environmentId);
+  const pause = notifications ? (
+    <PingPauseMenu notifications={notifications} now={now} variant="sidebar" />
+  ) : null;
   const shortcutsOn = isPingFeatureOn(useServerConfigs().get(environmentId), "shortcuts");
   const markAllRead = usePingMarkAllRead(environmentId);
   const [menu, setMenu] = useState<PingMenuTarget | null>(null);
   const [editor, edit] = useState<SectionEditor | null>(null);
   const [info, setInfo] = useState<{ id: string; leave: boolean } | null>(null);
   const [chosenView, chooseView] = useState<PingView>(null);
-  // The command palette may ask for the Unreads before this list is on screen.
-  const view = unreadsRequested ? "unread" : chosenView;
+  // The command palette or a key may ask for one before this list is on screen.
+  const view = requestedView ?? chosenView;
   const setView = (next: PingView) => {
-    requestUnreads(false);
+    requestView(null);
     chooseView(next);
   };
   const activity = useAtomValue(pingActivity(scope));
@@ -200,14 +203,15 @@ export function TeamRelayConversationList({
     overrides,
     selectedKey,
     live.data?.pings,
-    synced?.settings.muted,
+    mutes?.muted,
+    mutes?.mentions,
   );
-  usePingSidebarImport(
-    environmentId,
-    scope,
-    synced,
-    rows.map((row) => row.key),
-  );
+  usePingSidebarImport(environmentId, scope, on, mutes, [
+    ...rows.map((row) => row.key),
+    ...overview.channels.flatMap(({ kind, groupId }) =>
+      kind === "t3_thread" ? [`g:${groupId}`] : [],
+    ),
+  ]);
   const drafts = new Set(recent.drafts.map((item) => item.key));
   const unread = rows.filter(isPingRowUnread);
   const mentions = unread.filter((row) => row.mentionCount);
@@ -338,6 +342,9 @@ export function TeamRelayConversationList({
             onSelect={select}
           />
         )}
+        {!synced && pause && !query && !view ? (
+          <div className="flex h-7 items-center">{pause}</div>
+        ) : null}
         {synced && !query && !view ? (
           <PingSidebarBar
             synced={synced}
@@ -345,7 +352,9 @@ export function TeamRelayConversationList({
             mutedCount={rows.filter((row) => row.muted).length}
             onManage={() => edit({ mode: "manage" })}
             onMarkAllRead={shortcutsOn ? markAllRead : undefined}
-          />
+          >
+            {pause}
+          </PingSidebarBar>
         ) : null}
         {showGroups &&
         !sections.length &&
@@ -445,8 +454,14 @@ export function TeamRelayConversationList({
                       };
                       const active = key === selectedKey;
                       const pane = !active ? splitPaneIndexByConvKey.get(key) : undefined;
+                      // A muted conversation says at most that it mentions this person.
+                      const quiet = muted && !isPingRowUnread(row);
                       const { bold, pill } = conversationBadge(
-                        { count: row.unreadCount, mentions: row.mentionCount, dot: row.fresh },
+                        {
+                          count: muted ? 0 : row.unreadCount,
+                          mentions: row.mentionCount,
+                          dot: !muted && row.fresh,
+                        },
                         direct,
                       );
                       const splitDrag = splitDragSourceProps({
@@ -467,7 +482,7 @@ export function TeamRelayConversationList({
                             data-sidebar-row={`conv:${key}`}
                             data-in-split-pane={pane ? "true" : undefined}
                             data-pane-target-key={paneTargetKey(splitTarget)}
-                            data-unread={(bold && !muted) || undefined}
+                            data-unread={(bold && !quiet) || undefined}
                             aria-description={
                               pane
                                 ? gt`Open in split pane ${{ number: pane }}`
@@ -544,7 +559,7 @@ export function TeamRelayConversationList({
                             <span
                               className={cn(
                                 "flex-1 truncate",
-                                bold && !muted && "font-semibold text-sidebar-foreground",
+                                bold && !quiet && "font-semibold text-sidebar-foreground",
                               )}
                             >
                               {label}
@@ -565,7 +580,7 @@ export function TeamRelayConversationList({
                                 {pane}
                               </span>
                             ) : null}
-                            {!muted && pill ? (
+                            {!quiet && pill ? (
                               <CountPill
                                 value={pill.value}
                                 label={
@@ -574,7 +589,7 @@ export function TeamRelayConversationList({
                                     : gt`${{ count: pill.value }} unread`
                                 }
                               />
-                            ) : bold && !muted ? (
+                            ) : bold && !quiet ? (
                               <span className="sr-only">{gt`Unread`}</span>
                             ) : null}
                           </SidebarMenuButton>
@@ -640,9 +655,7 @@ export function TeamRelayConversationList({
           change={change}
           edit={edit}
           close={() => setMenu(null)}
-          onMutedChange={
-            synced ? (muted) => synced.update(mutedChange(menu.row.key, muted)) : undefined
-          }
+          onMutedChange={mutes ? (muted) => mutes.set(menu.row.key, muted) : undefined}
           onMoveUp={
             canPlace && menuIndex > 0
               ? () => place(menu.row.key, canPlace.id, canPlace.rows[menuIndex - 1]!.key)

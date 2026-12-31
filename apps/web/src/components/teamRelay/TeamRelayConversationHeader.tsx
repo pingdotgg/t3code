@@ -1,4 +1,5 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   teamRelayConversationKey,
   type TeamRelayChatChannel,
@@ -27,9 +28,11 @@ import { presenceOf } from "./teamRelayAvatar.logic";
 import { TeamRelayPersonPopover } from "./TeamRelayProfile";
 import { usePresenceClock } from "./TeamRelayPresence";
 import { displayName, type TeamRelayMessageItem } from "./teamRelayChat.logic";
+import { usePingMute } from "./usePingSidebar";
 
 /** The open conversation's title bar: who or what it is, and its tools on the right. */
 export function TeamRelayConversationHeader({
+  environmentId,
   overview,
   conversation,
   channel,
@@ -46,6 +49,7 @@ export function TeamRelayConversationHeader({
 }: {
   /** Live statuses from the conversation's subscription. */
   readonly presence?: TeamRelayLiveState["presence"];
+  readonly environmentId: EnvironmentId;
   readonly overview: TeamRelayChatOverview;
   readonly conversation: TeamRelayConversation;
   readonly channel: TeamRelayChatChannel | undefined;
@@ -64,6 +68,8 @@ export function TeamRelayConversationHeader({
 }) {
   const gt = useGT();
   const now = usePresenceClock();
+  const conversationKey = teamRelayConversationKey(conversation);
+  const mute = usePingMute(environmentId, conversationKey);
   const confidential = conversation._tag === "confidential";
   const others = confidential
     ? [conversation.peer]
@@ -143,7 +149,8 @@ export function TeamRelayConversationHeader({
       ) : null}
       {confidential || channel?.member === true ? (
         <MessagingNotifyMenu
-          conversationKey={teamRelayConversationKey(conversation)}
+          {...mute}
+          conversationKey={conversationKey}
           kind={confidential ? "confidential" : (channel?.kind ?? "public")}
         />
       ) : null}

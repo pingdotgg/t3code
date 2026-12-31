@@ -1,5 +1,6 @@
 import { PingChannelRules, PingSetEmoji } from "@t3tools/contracts/pingAdmin";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { TeamRelayChatSearchInput } from "@t3tools/contracts/teamRelayChat";
 import { PingFileCategory } from "@t3tools/contracts/pingFiles";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -16,6 +17,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 export const MESSAGING_CONTACTS_TOOL = "t3_messaging_contacts";
 export const MESSAGING_SEND_TOOL = "t3_messaging_send";
 export const MESSAGING_ADMIN_TOOL = "t3_messaging_admin";
+export const MESSAGING_SEARCH_TOOL = "t3_messaging_search";
 export const MESSAGING_INBOX_TOOL = "t3_messaging_inbox";
 export const MESSAGING_READ_TOOL = "t3_messaging_read";
 export const MESSAGING_FILES_TOOL = "t3_messaging_files";
@@ -119,6 +121,34 @@ const SendTool = Tool.make(MESSAGING_SEND_TOOL, {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+
+const SearchTool = Tool.make(MESSAGING_SEARCH_TOOL, {
+  description:
+    "Search readable Ping channels and standard DMs, newest first. Use plain words (empty for filters only), groupIds and authors from t3_messaging_contacts, inclusive Unix seconds for since/until, thread for replies. Partial results may omit older matches.",
+  parameters: Schema.Struct({
+    query: Schema.String.check(Schema.isMaxLength(256)),
+    groupIds: TeamRelayChatSearchInput.fields.groupIds,
+    authors: TeamRelayChatSearchInput.fields.authors,
+    since: TeamRelayChatSearchInput.fields.since,
+    until: TeamRelayChatSearchInput.fields.until,
+    has: TeamRelayChatSearchInput.fields.has,
+    thread: TeamRelayChatSearchInput.fields.thread,
+    limit: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MESSAGING_MAX_READ })),
+    ),
+  }),
+  success: Schema.Struct({
+    hits: Schema.Array(Schema.Struct({ ...ReadMessage.fields, conversationId: ConversationId })),
+    partial: Schema.Boolean,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies,
+})
+  .annotate(Tool.Title, "Search Ping messages")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhilePingSearchOn);
 
 const ReadTool = Tool.make(MESSAGING_READ_TOOL, {
   description: `Read recent Ping messages in a DM or channel (\`conversationId\`), or the DM with a person (\`personId\`), oldest first. Pass \`afterMessageId\` (such as the id ${MESSAGING_SEND_TOOL} returned) for only newer messages, and \`waitForReplySeconds\` (up to ${MESSAGING_MAX_WAIT_SECONDS}) to wait for someone else to answer.`,
@@ -367,6 +397,7 @@ export const MessagingToolkit = Toolkit.make(
   ContactsTool,
   SendTool,
   ReadTool,
+  SearchTool,
   FilesTool,
   PinsTool,
   BookmarksTool,

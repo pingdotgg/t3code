@@ -18,6 +18,7 @@ import { isRelayAdminRole } from "../comms/comms.logic";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { unreadOf } from "../teamRelay/teamRelayChat.logic";
+import { usePingMutedCount } from "../teamRelay/usePingSidebar";
 import { useSharedThreadRows } from "../sharedThread/useSharedThreadRows";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -108,6 +109,7 @@ export function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean })
       ? teamRelayEnvironment.chatLive({ environmentId, input: { conversation: null } })
       : null,
   );
+  const mutedCount = usePingMutedCount(environmentId);
 
   if (hidden || !connected || overview.data === null) return null;
   const pings = live.data?.pings ?? {};
@@ -119,7 +121,7 @@ export function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean })
     // Shared threads count on the Threads tab, where they are listed.
     if (!channel.member || channel.archived || channel.kind === "t3_thread") continue;
     const key = `g:${channel.groupId}`;
-    const unread = unreadOf(channel, pings[key], false);
+    const unread = mutedCount(key, unreadOf(channel, pings[key], false));
     totalUnread += unread.count;
     if (unread.mentions > 0 || (channel.kind === "dm" && (unread.count > 0 || unread.dot))) {
       hasUrgent = true;
@@ -128,7 +130,10 @@ export function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean })
   }
   for (const peer of overview.data.confidentialPeers) {
     const key = `c:${peer.peer}`;
-    const unread = unreadOf({ lastActivityAt: peer.lastActivityAt }, pings[key], false);
+    const unread = mutedCount(
+      key,
+      unreadOf({ lastActivityAt: peer.lastActivityAt }, pings[key], false),
+    );
     if (unread.dot) {
       hasDot = true;
       hasUrgent = true;

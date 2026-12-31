@@ -1,3 +1,4 @@
+import { pingConversationLevel } from "@t3tools/client-runtime/state/ping-notify";
 import { messagingConversationLevel } from "@t3tools/client-runtime/state/team-relay-messaging";
 import type { TeamRelayChatChannel } from "@t3tools/contracts/teamRelayChat";
 import type { MessagingConversationNotify } from "@t3tools/contracts/settings";
@@ -31,14 +32,21 @@ export function MessagingNotifyMenu({
   readonly inline?: boolean;
   readonly conversationKey: string;
   readonly kind: TeamRelayChatChannel["kind"] | "confidential";
-  /** Whether the synced sidebar mutes it, which "Mute and hide" then goes by. */
+  /** The mute that follows the person, which "nothing" then sets; undefined where nobody said. */
   readonly muted?: boolean | undefined;
   readonly onMutedChange?: ((muted: boolean) => void) | undefined;
 }) {
   const gt = useGT();
   const global = useClientSettings((settings) => settings.messagingNotifications);
   const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
-  const here = messagingConversationLevel({ key: conversationKey, kind, global, overrides });
+  const level = pingConversationLevel({
+    key: conversationKey,
+    kind,
+    global,
+    overrides,
+    muted,
+    mutesImported: true,
+  });
   // The default needs no entry, so a later change to the global setting still applies.
   const fallback = messagingConversationLevel({
     key: conversationKey,
@@ -46,10 +54,9 @@ export function MessagingNotifyMenu({
     global,
     overrides: {},
   });
-  const level =
-    muted === undefined ? here : muted ? "nothing" : here === "nothing" ? fallback : here;
   const choose = (next: MessagingConversationNotify) => {
-    if (muted !== undefined && muted !== (next === "nothing")) onMutedChange?.(!muted);
+    const mute = next === "nothing";
+    if (mute !== (level === "nothing")) onMutedChange?.(mute);
     const rest = Object.fromEntries(
       Object.entries(overrides).filter(([key]) => key !== conversationKey),
     );

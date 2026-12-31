@@ -624,9 +624,6 @@ export function pushDeviceRegistration(input: {
   };
 }
 
-/** Why a new message notifies, the same reasons the TruSphere relay gives a phone push. */
-export type MessagingNotifyReason = "dm" | "mention" | "thread_reply" | "channel";
-
 /** A conversation's own choice, or its default: every message in DMs, mentions elsewhere. */
 export function messagingConversationLevel(input: {
   readonly key: string;
@@ -638,56 +635,6 @@ export function messagingConversationLevel(input: {
   if (chosen !== undefined) return chosen;
   if (input.kind === "dm" || input.kind === "confidential") return "all";
   return input.global === "all" ? "all" : "mentions";
-}
-
-/** Older than this when it arrives: a backlog after a reconnect, not something just sent. */
-const STALE_NOTIFICATION_SECONDS = 5 * 60;
-
-/**
- * Whether a new message from another conversation notifies, and why. Never this person's own
- * messages (any of their keys), their own shared thread's bot output echoed back, a message
- * already read on another device, a conversation they haven't joined, or a muted one.
- */
-export function messagingNotifyReason(input: {
-  readonly overview: Pick<TeamRelayChatOverview, "me" | "people" | "channels">;
-  readonly key: string;
-  readonly message: TeamRelayChatMessage;
-  readonly inThread: boolean;
-  /** The server's word that a mention of everyone reaches this person. */
-  readonly groupMentioned?: boolean;
-  readonly global: MessagingNotifications;
-  readonly overrides: Readonly<Record<string, MessagingConversationNotify>>;
-  /** Seconds since the epoch. */
-  readonly now: number;
-}): MessagingNotifyReason | null {
-  const { overview, message } = input;
-  if (input.global === "off") return null;
-  const conversation = parseConversationKey(input.key);
-  if (conversation === null) return null;
-  const author = overview.people.find((person) => person.pubkey === message.author);
-  if (message.author === overview.me || author?.sameAs === overview.me) return null;
-  if (message.createdAt < input.now - STALE_NOTIFICATION_SECONDS) return null;
-  let kind: MessagingConversationRow["kind"] = "confidential";
-  if (conversation._tag === "group") {
-    const channel = overview.channels.find((c) => c.groupId === conversation.groupId);
-    if (channel === undefined || !channel.member || channel.archived === true) return null;
-    if (channel.readCursor !== undefined && channel.readCursor.at >= message.createdAt) return null;
-    // The person's own run, shared to the relay, posts as a bot: that is their own work echoed.
-    if (channel.kind === "t3_thread" && channel.owner === true && author?.bot === true) return null;
-    kind = channel.kind;
-  }
-  const level = messagingConversationLevel({
-    key: input.key,
-    kind,
-    global: input.global,
-    overrides: input.overrides,
-  });
-  if (level === "nothing") return null;
-  if (level === "all" && (kind === "dm" || kind === "confidential")) return "dm";
-  if (message.mentions?.includes(overview.me) === true || input.groupMentioned === true)
-    return "mention";
-  if (message.rootId !== undefined && input.inThread) return "thread_reply";
-  return level === "all" ? "channel" : null;
 }
 
 /** What a notification says about attachments when a message has no text. */
@@ -725,8 +672,10 @@ export function pingSidebarRows(
   overrides: Readonly<Record<string, MessagingConversationNotify>>,
   selected: string | null,
   pings: Readonly<Record<string, number>> = {},
-  /** The synced sidebar's mutes, which go before this device's own. */
+  /** The synced mutes, which go before this device's own. */
   muted?: ReadonlyMap<string, boolean>,
+  /** Whether a mention still counts in a muted conversation. */
+  mutedMentions = false,
 ) {
   return messagingSections(overview).flatMap((section) => {
     const rows = section.rows
@@ -735,6 +684,7 @@ export function pingSidebarRows(
         ...row,
         section: section.id,
         muted: muted?.get(row.key) ?? overrides[row.key] === "nothing",
+        ...(mutedMentions ? { mutedMentions } : undefined),
         unreadCount: row.key === selected ? 0 : row.unreadCount,
         mentionCount: row.key === selected ? 0 : row.mentionCount,
         fresh: row.key !== selected && (pings[row.key] ?? 0) > row.lastActivityAt,

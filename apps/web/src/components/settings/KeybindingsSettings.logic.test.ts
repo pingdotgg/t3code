@@ -56,7 +56,7 @@ describe("KeybindingsSettings.logic", () => {
         conflicts: rows.find(({ command }) => command === "chat.new")?.conflicts.length,
       };
     };
-    expect(shown()).toEqual({ rows: 3, options: 3, conflicts: 1 });
+    expect(shown()).toEqual({ rows: 6, options: 6, conflicts: 1 });
     expect(shown(PING_SHORTCUT_COMMANDS)).toEqual({ rows: 0, options: 0, conflicts: 0 });
   });
 

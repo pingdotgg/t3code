@@ -75,6 +75,7 @@ export interface SettingsSearchItem {
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
   readonly pingShortcutsOnly?: boolean;
+  readonly pingNotificationsOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -119,6 +120,7 @@ export interface SettingsSearchAvailability {
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasPingShortcutsEnvironment?: boolean;
+  readonly hasPingNotificationsEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {
@@ -1224,6 +1226,31 @@ const SETTINGS_ROWS = [
     searchTerms: [
       msg("notification ping messaging messages chat dm direct message mention channel team relay"),
     ],
+  },
+  {
+    id: "ping-notification-pause",
+    title: msg("Pause Ping notifications"),
+    to: "/settings/general",
+    pingNotificationsOnly: true,
+    searchTerms: [
+      msg("notification ping messaging pause snooze mute quiet resume do not disturb dnd"),
+    ],
+  },
+  {
+    id: "ping-notification-schedule",
+    title: msg("Ping notification schedule"),
+    to: "/settings/general",
+    pingNotificationsOnly: true,
+    searchTerms: [
+      msg("notification ping messaging work hours quiet hours days time zone schedule"),
+    ],
+  },
+  {
+    id: "ping-notification-keywords",
+    title: msg("Ping keywords"),
+    to: "/settings/general",
+    pingNotificationsOnly: true,
+    searchTerms: [msg("notification ping messaging words keyword alert highlight mention")],
   },
   {
     id: "notifications-only-when-needed",
@@ -2709,7 +2736,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.tandemTelemetryOnly || availability.hasTandemTelemetryEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.pingShortcutsOnly || availability.hasPingShortcutsEnvironment === true),
+      (!item.pingShortcutsOnly || availability.hasPingShortcutsEnvironment === true) &&
+      (!item.pingNotificationsOnly || availability.hasPingNotificationsEnvironment === true),
   );
 }
 

@@ -290,6 +290,55 @@ describe("Ping state on a client", () => {
     }),
   );
 
+  it.effect("waits for the notification choices, but not forever", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<PingStateEvent>();
+      const { ping, registry, config } = yield* openClient({
+        events: () => Stream.fromQueue(events),
+        update: () => Effect.die("unused"),
+      });
+      const notifying = (notifications: boolean) => {
+        const base = configWith(false);
+        const pingFeatures = { ...base.settings.pingFeatures, notifications };
+        return { ...base, settings: { ...base.settings, pingFeatures } } as ServerConfig;
+      };
+      registry.set(config, notifying(false));
+      const seen = yield* Queue.unbounded<unknown>();
+      registry.subscribe(ping.pingNotifySynced(DESK), (synced) => Queue.offerUnsafe(seen, synced), {
+        immediate: true,
+      });
+      expect(yield* Queue.take(seen)).toBeNull();
+
+      registry.set(config, notifying(true));
+      expect(yield* Queue.take(seen)).toBe("loading");
+      yield* TestClock.adjust("9 seconds");
+      expect(yield* Queue.size(seen)).toBe(0);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Queue.take(seen)).toEqual({ muted: new Map(), prefs: null });
+
+      // It came after all.
+      yield* Queue.offer(events, {
+        _tag: "snapshot",
+        sync: "syncing",
+        docs: [
+          {
+            doc: "sidebar",
+            entries: [{ id: "mute:g:launch", value: { muted: true }, updatedAt: 1 }],
+          },
+          {
+            doc: "notifications",
+            entries: [{ id: "keywords", value: { words: ["deploy"] }, updatedAt: 1 }],
+          },
+        ],
+      });
+      yield* Queue.take(seen);
+      expect(registry.get(ping.pingNotifySynced(DESK))).toEqual({
+        muted: new Map([["g:launch", true]]),
+        prefs: { keywords: ["deploy"] },
+      });
+    }),
+  );
+
   it.effect("asks nothing more while every flag is off, until one turns on", () =>
     Effect.gen(function* () {
       const asked = yield* Queue.unbounded<string>();

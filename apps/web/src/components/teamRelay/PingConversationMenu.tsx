@@ -66,8 +66,9 @@ export function PingConversationMenu({
   readonly edit: (editor: SectionEditor) => void;
   readonly details: (leave: boolean) => void;
   readonly close: () => void;
-  /** The three below come with the synced sidebar. */
+  /** Only while mutes follow the person. */
   readonly onMutedChange?: ((muted: boolean) => void) | undefined;
+  /** The two below come with the synced sidebar. */
   readonly onMoveUp?: (() => void) | undefined;
   readonly onMoveDown?: (() => void) | undefined;
 }) {

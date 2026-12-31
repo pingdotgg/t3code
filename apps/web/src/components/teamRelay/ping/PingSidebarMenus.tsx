@@ -22,6 +22,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import type { ReactNode } from "react";
+
 import { Button } from "../../ui/button";
 import {
   Menu,
@@ -117,6 +119,7 @@ export function PingSidebarBar({
   mutedCount,
   onManage,
   onMarkAllRead,
+  children,
 }: {
   readonly synced: SyncedPingSidebar;
   readonly rows: Rows;
@@ -124,6 +127,7 @@ export function PingSidebarBar({
   readonly onManage: () => void;
   /** Absent while its own flag is off. */
   readonly onMarkAllRead?: (() => void) | undefined;
+  readonly children?: ReactNode;
 }) {
   const gt = useGT();
   const { entries, settings, update } = synced;
@@ -132,6 +136,7 @@ export function PingSidebarBar({
   const inactive = useInactiveChoices(prefs.hideInactiveDays);
   return (
     <div className="flex h-7 items-center gap-1 pr-1">
+      {children}
       {prefs.unreadOnly ? (
         <Button
           size="micro"

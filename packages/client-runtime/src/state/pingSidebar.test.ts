@@ -181,6 +181,21 @@ describe("sorting and filtering", () => {
     expect(keys(group(all, { settings: settings({ showMuted: false }) }), "muted")).toBeUndefined();
   });
 
+  it("lists a muted conversation as unread only for its mentions, where those count", () => {
+    const muted = { muted: true, unreadCount: 3 };
+    const all = [
+      row("quiet", { ...muted, mutedMentions: true }),
+      row("named", { ...muted, mentionCount: 1, mutedMentions: true }),
+      row("off", { ...muted, mentionCount: 1 }),
+    ];
+    const listed = (only: "unread" | "mentions") =>
+      listPingRows(all, EMPTY_LAYOUT, { query: "", only }).flatMap(({ rows: found }) =>
+        found.map((entry) => entry.key),
+      );
+    expect(listed("unread")).toEqual(["g:named"]);
+    expect(listed("mentions")).toEqual(["g:named"]);
+  });
+
   it("walks the rows as listed, and the unread ones round and round", () => {
     const sections = group(rows, { settings: settings({ sort: "name" }) });
     expect(nextPingRow(sections, "g:a", 1)?.key).toBe("g:b");

@@ -393,11 +393,10 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // `/dnd` saves its end with the setting; this is what ends it.
+  // Another of this person's computers may have turned it on, with an end of its own.
   yield* settings.streamChanges.pipe(
-    Stream.map(({ messagingDoNotDisturbFromStatus: held }) => (held?.timed ? held.until : null)),
+    Stream.map(({ messagingDoNotDisturbFromStatus: held }) => held?.until ?? null),
     Stream.changes,
-    Stream.filter((until) => until !== null),
     Stream.runForEach((until) => dndLock.withPermits(1)(armDndExpiry(until))),
     Effect.forkIn(layerScope),
   );

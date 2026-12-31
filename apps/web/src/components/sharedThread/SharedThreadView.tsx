@@ -53,6 +53,7 @@ import {
   type RelayDrafts,
   type TeamRelayComposerSubmit,
 } from "../teamRelay/TeamRelayComposer";
+import { usePingMute } from "../teamRelay/usePingSidebar";
 import { useTeamRelayChatAction } from "../teamRelay/useTeamRelayChatAction";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -424,6 +425,8 @@ function SharedThreadTools({
   const navigate = useNavigate();
   const { openMenu } = useSharedThreadMenu(environmentId);
   const { threadId } = channel;
+  const conversationKey = teamRelayConversationKey({ _tag: "group", groupId: channel.groupId });
+  const mute = usePingMute(environmentId, conversationKey);
   return (
     <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
       {channel.owner === true ? (
@@ -444,10 +447,7 @@ function SharedThreadTools({
       ) : (
         <Badge variant="outline">{m(SHARE_LEVEL_LABELS[access.level])}</Badge>
       )}
-      <MessagingNotifyMenu
-        conversationKey={teamRelayConversationKey({ _tag: "group", groupId: channel.groupId })}
-        kind="t3_thread"
-      />
+      <MessagingNotifyMenu {...mute} conversationKey={conversationKey} kind="t3_thread" />
       <Button
         size="icon-sm"
         variant="ghost"

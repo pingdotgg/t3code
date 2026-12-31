@@ -1917,8 +1917,10 @@ function highlightMentions(
     const child = children[i]!;
     if (child.type === "element" && !["a", "code", "pre"].includes(child.tagName))
       highlightMentions(child, split);
-    if (child.type !== "text" || !child.value.includes("@")) continue;
-    const parts = split(child.value).map(({ text, mention, self }): ElementContent =>
+    if (child.type !== "text") continue;
+    const found = split(child.value);
+    if (!found.some(({ mention }) => mention)) continue;
+    const parts = found.map(({ text, mention, self }): ElementContent =>
       mention
         ? {
             type: "element",

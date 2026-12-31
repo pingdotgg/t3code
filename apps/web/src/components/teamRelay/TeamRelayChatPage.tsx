@@ -42,6 +42,7 @@ import {
   type MessagingDialog,
 } from "./messagingDialog";
 import { parseConversationKey } from "./teamRelayChat.logic";
+import { PingKeywords } from "./ping/PingNotifyKeywords";
 import { usePingMarkAllRead } from "./ping/usePingMarkAllRead";
 import { usePingSidebarWalk } from "./ping/usePingSidebarWalk";
 import { usePingUnreadKeys } from "./ping/usePingUnreadKeys";
@@ -104,9 +105,9 @@ export function TeamRelayChat({
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const scope = pingScope(environmentId, overview.data?.me ?? "");
   const { drafts } = useAtomValue(pingActivity(scope));
-  const { on: sidebarOn, layout, synced } = usePingSidebar(environmentId, scope);
+  const { on: sidebarOn, layout, synced, mutes } = usePingSidebar(environmentId, scope);
   const shortcutsOn = isPingFeatureOn(useServerConfigs().get(environmentId), "shortcuts");
-  const walkSidebar = usePingSidebarWalk({ environmentId, scope, layout, synced });
+  const walkSidebar = usePingSidebarWalk({ environmentId, scope, layout, synced, mutes });
   const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
   const [jump, setJump] = useState<(TeamRelayJump & { conversationKey: string }) | null>(null);
   const [notice, setNotice] = useState<{ groupId: string; text: string } | null>(null);
@@ -168,7 +169,14 @@ export function TeamRelayChat({
       return;
     }
     const choices = groupPingRows(
-      pingSidebarRows(data, overrides, activeConversationKey ?? null),
+      pingSidebarRows(
+        data,
+        overrides,
+        activeConversationKey ?? null,
+        undefined,
+        mutes?.muted,
+        mutes?.mentions,
+      ),
       layout,
       { searching: true },
     ).flatMap((section) => section.rows.map((row) => row.conversation));
@@ -180,6 +188,8 @@ export function TeamRelayChat({
   });
   const openSearch = useEffectEvent(() => setDialog("search"));
   const paneFocused = pane ? pane.isFocused : true;
+  // Every chat pane reads the same dialog store, and stacked copies take the focus from each other.
+  const shownDialog = paneFocused ? dialog : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A window keydown listener: Mod+F opens Messaging search while this pane is focused.
   useEffect(() => {
     if (!paneFocused) return;
@@ -276,33 +286,35 @@ export function TeamRelayChat({
           <EmptyState overview={data} onDialog={setDialog} />
         </>
       ) : (
-        <TeamRelayConversationPane
-          drafts={drafts}
-          key={`${environmentId}:${data.me}:${teamRelayConversationKey(conversation)}:${activeJump?.key ?? 0}`}
-          environmentId={environmentId}
-          overview={data}
-          conversation={conversation}
-          isOrgAdmin={isOrgAdmin}
-          jump={activeJump}
-          onBack={() => {
-            select(null);
-            // Below md the sidebar is a sheet; going back means showing the conversation list.
-            if (isMobile) setOpenMobile(true);
-          }}
-          onSearch={() => setDialog("search")}
-          onOverviewChanged={() => overview.refresh()}
-        >
-          {notice && notice.groupId === groupId ? (
-            <p className="border-b bg-warning-surface px-4 py-1.5 text-xs" role="status">
-              {notice.text}
-              <Button size="xs" variant="link" onClick={() => setNotice(null)}>
-                <T context="dismiss a notice">Dismiss</T>
-              </Button>
-            </p>
-          ) : null}
-        </TeamRelayConversationPane>
+        <PingKeywords environmentId={environmentId}>
+          <TeamRelayConversationPane
+            drafts={drafts}
+            key={`${environmentId}:${data.me}:${teamRelayConversationKey(conversation)}:${activeJump?.key ?? 0}`}
+            environmentId={environmentId}
+            overview={data}
+            conversation={conversation}
+            isOrgAdmin={isOrgAdmin}
+            jump={activeJump}
+            onBack={() => {
+              select(null);
+              // Below md the sidebar is a sheet; going back means showing the conversation list.
+              if (isMobile) setOpenMobile(true);
+            }}
+            onSearch={() => setDialog("search")}
+            onOverviewChanged={() => overview.refresh()}
+          >
+            {notice && notice.groupId === groupId ? (
+              <p className="border-b bg-warning-surface px-4 py-1.5 text-xs" role="status">
+                {notice.text}
+                <Button size="xs" variant="link" onClick={() => setNotice(null)}>
+                  <T context="dismiss a notice">Dismiss</T>
+                </Button>
+              </p>
+            ) : null}
+          </TeamRelayConversationPane>
+        </PingKeywords>
       )}
-      {dialog === "search" ? (
+      {shownDialog === "search" ? (
         <TeamRelaySearchDialog
           environmentId={environmentId}
           overview={data}
@@ -320,7 +332,7 @@ export function TeamRelayChat({
           }
         />
       ) : null}
-      {dialog === "create" ? (
+      {shownDialog === "create" ? (
         <TeamRelayCreateChannelDialog
           environmentId={environmentId}
           overview={data}
@@ -333,7 +345,7 @@ export function TeamRelayChat({
           }}
         />
       ) : null}
-      {dialog === "browse" ? (
+      {shownDialog === "browse" ? (
         <TeamRelayBrowseChannelsDialog
           environmentId={environmentId}
           overview={data}
@@ -345,7 +357,7 @@ export function TeamRelayChat({
           }}
         />
       ) : null}
-      {dialog === "dm" ? (
+      {shownDialog === "dm" ? (
         <TeamRelayNewDmDialog
           environmentId={environmentId}
           overview={data}

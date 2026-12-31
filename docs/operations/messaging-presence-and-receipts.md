@@ -99,6 +99,10 @@ receipts and forwards none, so you can't see others' receipts either.
   Disturb turns it on through the server that saved the status, which turns it off again when the
   status clears or lapses. It never turns off a Do Not Disturb the person switched on themselves.
   `/dnd` keeps its end in the same setting, marked `timed`, so a status neither ends nor extends it.
+- With the Ping flag `notifications` on, each of a person's servers mirrors both settings to the
+  `dnd` and `away` entries of their `notifications` document, and applies newer ones it receives
+  (`PingPresence.ts`). A Do Not Disturb that reaches its end is not written there, because
+  another computer may have moved that end. Servers with the flag off keep their own.
 - Turning receipts off is reciprocal. There is no per-conversation override.
 
 ## Relay work (not in this repo)

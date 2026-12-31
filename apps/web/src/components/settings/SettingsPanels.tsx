@@ -5,6 +5,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { BoringSidebarRow } from "./BoringSidebarSettings";
+import { PingNotifySettings } from "../teamRelay/ping/PingNotifySettings";
 import { MessagingNotificationSettings, NotificationSettings } from "./NotificationSettings";
 import { TelemetrySettings } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
@@ -938,6 +939,7 @@ export function GeneralSettingsPanel() {
       <SettingsSection {...subsection("notifications")}>
         <NotificationSettings />
         <MessagingNotificationSettings />
+        <PingNotifySettings />
         <SettingsRow
           {...setting("notifications-only-when-needed")}
           description={<T>Approvals, questions and failures. Finished turns stay quiet.</T>}

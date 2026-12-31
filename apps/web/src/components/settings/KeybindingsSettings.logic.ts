@@ -686,12 +686,16 @@ const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "view.reopenClosed": msg("Reopen Closed Tab"),
   "preview.focusUrl": msg("Preview: Focus URL"),
   "preview.find": msg("Preview: Find on Page"),
+  "messaging.switcher": msg("Ping: Quick switcher"),
   "messaging.search": msg("Ping: Search"),
   "messaging.previous": msg("Ping: Previous"),
   "messaging.next": msg("Ping: Next"),
   "messaging.previousUnread": msg("Ping: Previous unread"),
   "messaging.nextUnread": msg("Ping: Next unread"),
   "messaging.markAllRead": msg("Ping: Mark all as read"),
+  "messaging.activity": msg("Ping: Jump to Activity"),
+  "messaging.threads": msg("Ping: Jump to Threads"),
+  "messaging.unreads": msg("Ping: Jump to Unreads"),
 };
 
 export function commandLabel(

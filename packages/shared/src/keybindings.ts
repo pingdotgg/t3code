@@ -149,6 +149,11 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   },
   { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
   {
+    key: "mod+alt+k",
+    command: "messaging.switcher",
+    when: "messagingFocus && !terminalFocus",
+  },
+  {
     key: "alt+arrowup",
     command: "messaging.previous",
     when: "messagingFocus && !composerFocus && !terminalFocus",
@@ -158,7 +163,10 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command: "messaging.next",
     when: "messagingFocus && !composerFocus && !terminalFocus",
   },
-  // These three do nothing until Ping shortcuts are on in Labs.
+  // These six do nothing until Ping shortcuts are on in Labs.
+  { key: "mod+alt+shift+m", command: "messaging.activity", when: "!terminalFocus" },
+  { key: "mod+alt+shift+r", command: "messaging.threads", when: "!terminalFocus" },
+  { key: "mod+alt+shift+u", command: "messaging.unreads", when: "!terminalFocus" },
   {
     key: "alt+shift+arrowup",
     command: "messaging.previousUnread",

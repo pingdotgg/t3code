@@ -30,6 +30,7 @@ import {
   MESSAGING_BOOKMARKS_TOOL,
   MESSAGING_CONTACTS_TOOL,
   MESSAGING_FILES_TOOL,
+  MESSAGING_SEARCH_TOOL,
   MESSAGING_INBOX_TOOL,
   MESSAGING_MAX_TEXT_LENGTH,
   MESSAGING_PINS_TOOL,
@@ -457,6 +458,37 @@ export const layer = McpToolAccess.toLayer(MessagingToolkit, {
     }),
   ),
 
+  [MESSAGING_SEARCH_TOOL]: McpToolAccess.readsAsCaller((params) =>
+    Effect.gen(function* () {
+      const scope = yield* refuseBotThreads(MESSAGING_SEARCH_TOOL);
+      if (!scope.pingSearch) return yield* denied("Turn on Ping search filters in Labs first.");
+      const chat = yield* TeamRelayChat.TeamRelayChat;
+      const overview = yield* loadOverview;
+      const people = directory(overview);
+      const readable = new Set(overview.channels.filter(isReadable).map((c) => c.groupId));
+      const result = yield* chat
+        .act({
+          _tag: "search",
+          search: {
+            ...params,
+            query: params.query.trim(),
+            advanced: true,
+            limit: params.limit ?? DEFAULT_READ,
+          },
+        })
+        .pipe(Effect.mapError(messagingFailure));
+      return {
+        hits: (result.found ?? [])
+          .filter((hit) => readable.has(hit.groupId))
+          .map(({ message, groupId }) => ({
+            ...toReadMessage(overview, people, message),
+            text: message.content || message.attachments.map((file) => file.name).join(", "),
+            conversationId: groupId,
+          })),
+        partial: result.searchPartial === true,
+      };
+    }),
+  ),
   [MESSAGING_READ_TOOL]: McpToolAccess.readsAsCaller((params) =>
     Effect.scoped(
       Effect.gen(function* () {

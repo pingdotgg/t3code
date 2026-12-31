@@ -25,6 +25,8 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { readPingNotificationPrefs, type PingNotifySynced } from "./pingNotify.ts";
+import { readPingMutes } from "./pingSidebarDocument.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   subscribe,
@@ -213,6 +215,9 @@ const undeliveredChanges = (
         change.savedAt > (state.docs[change.doc]?.[change.id]?.updatedAt ?? -1)),
   );
 
+/** How long to wait for what is synced before deciding without it. */
+const NOTIFY_LOADING_MS = 10_000;
+
 const DOCUMENTS = Object.keys(PING_STATE_DOCUMENT_FEATURES) as ReadonlyArray<PingStateDocument>;
 
 /** Ping state per environment: each document live, and one command that changes them. */
@@ -265,6 +270,28 @@ export function createPingStateAtoms<R, E>(
       return held && held.value !== null ? { value: held.value, updatedAt: held.updatedAt } : null;
     }).pipe(Atom.withEquality(Equal.equals));
   });
+  /** Runs while something still waits for the notification choices. */
+  const notifyWait = Atom.family((_environmentId: EnvironmentId) =>
+    runtime.atom(Effect.sleep(NOTIFY_LOADING_MS)),
+  );
+  const notifySynced = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): PingNotifySynced | "loading" | null => {
+      const config = get(serverConfigValueAtom(environmentId));
+      if (config && !config.settings.pingFeatures?.notifications) return null;
+      const read = <Doc extends PingStateDocument>(doc: Doc) =>
+        config &&
+        (get(document(JSON.stringify([doc, environmentId]))) as PingStateEntries<Doc> | null);
+      const sidebar = read("sidebar");
+      const notifications = read("notifications");
+      const choices = {
+        muted: readPingMutes(sidebar ?? {}),
+        prefs: notifications && readPingNotificationPrefs(notifications),
+      };
+      if (sidebar && notifications) return choices;
+      if (AsyncResult.isInitial(get(notifyWait(environmentId)))) return "loading";
+      return config ? choices : null;
+    }).pipe(Atom.withEquality(Equal.equals)),
+  );
   const command = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:team-relay:ping-state-update",
     tag: WS_METHODS.teamRelayPingStateUpdate,
@@ -297,6 +324,14 @@ export function createPingStateAtoms<R, E>(
         readonly value: PingStateValue<Doc, Id>;
         readonly updatedAt: number;
       } | null>,
+    /**
+     * What `pingNotify` needs of the synced documents; null while the `notifications` flag is off.
+     * While it is loading, keep what arrives and decide after: that lasts seconds at most, also
+     * when the documents can't be read.
+     */
+    pingNotifySynced: (
+      environmentId: EnvironmentId,
+    ): Atom.Atom<PingNotifySynced | "loading" | null> => notifySynced(environmentId),
     /** How that computer keeps up with the person's others; null before it said. */
     pingSubscribedAt: (environmentId: EnvironmentId) =>
       Atom.make((get) => get(pingState(environmentId)).subscribedAt),

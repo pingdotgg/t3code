@@ -60,6 +60,19 @@ export const {
   clear: clearMessagingPrefs,
 } = store;
 
+const importedMutes = new Set<string>();
+
+/**
+ * Whether this phone's own mutes went into the synced sidebar of this `pingScope`. The import
+ * leaves this file behind once it is done.
+ */
+export function arePhoneMutesImported(scope: string): boolean {
+  if (importedMutes.has(scope)) return true;
+  if (!new File(Paths.document, "ping-import-" + encodeURIComponent(scope)).exists) return false;
+  importedMutes.add(scope);
+  return true;
+}
+
 export function useMessagingPrefs() {
   store.load();
   return useAtomValue(store.atom);

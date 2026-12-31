@@ -1526,7 +1526,10 @@ function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
   const serverConfig = useSettingsScope().environment?.serverConfig;
   const serverKeybindings = serverConfig?.keybindings;
-  const hidden = isPingFeatureOn(serverConfig, "shortcuts") ? undefined : PING_SHORTCUT_COMMANDS;
+  const hidden = new Set<KeybindingCommand>(
+    isPingFeatureOn(serverConfig, "shortcuts") ? [] : PING_SHORTCUT_COMMANDS,
+  );
+  if (!isPingFeatureOn(serverConfig, "search")) hidden.add("messaging.switcher");
   const m = useMessages();
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   return {

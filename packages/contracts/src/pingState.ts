@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import type { PingFeature, PingFeatures } from "./pingFeatures.ts";
+import { MessagingDoNotDisturbFromStatus } from "./settings.ts";
 import { TeamRelayAttachment, TeamRelayGroupMention } from "./teamRelayChat.ts";
 
 /**
@@ -151,12 +152,20 @@ export const PingNotificationSchedule = Schema.Struct({
 });
 export type PingNotificationSchedule = typeof PingNotificationSchedule.Type;
 
-export const PingNotificationPrefs = Schema.Struct({
-  schedule: Schema.optionalKey(PingNotificationSchedule),
-  pausedUntil: Schema.optionalKey(Millis),
-  keywords: Schema.Array(Schema.String),
+/*
+ * What a person chose about being notified, an entry for each choice, so that computers changing
+ * different ones all keep their change.
+ */
+export const PingNotificationPause = Schema.Struct({ until: Millis });
+export const PingNotificationKeywords = Schema.Struct({ words: Schema.Array(Schema.String) });
+/** Do Not Disturb and Away as this person's computers share them; each keeps its settings to it. */
+export const PingDoNotDisturb = Schema.Struct({
+  on: Schema.Boolean,
+  /** Its end, which passes on every computer by itself: nobody writes that here. */
+  fromStatus: Schema.NullOr(MessagingDoNotDisturbFromStatus),
 });
-export type PingNotificationPrefs = typeof PingNotificationPrefs.Type;
+export type PingDoNotDisturb = typeof PingDoNotDisturb.Type;
+export const PingAway = Schema.Struct({ away: Schema.Boolean });
 
 /** Everything up to `readAt` counts as read; one item's own entry overrides it. */
 export const PingActivityPrefs = Schema.Struct({ readAt: Millis });
@@ -217,7 +226,11 @@ const Changes = {
     ),
     PingActivityPrefs,
   ),
-  notificationPrefs: change(PREFS, PingNotificationPrefs),
+  schedule: change(Schema.Literal("schedule"), PingNotificationSchedule),
+  pause: change(Schema.Literal("pause"), PingNotificationPause),
+  keywords: change(Schema.Literal("keywords"), PingNotificationKeywords),
+  doNotDisturb: change(Schema.Literal("dnd"), PingDoNotDisturb),
+  away: change(Schema.Literal("away"), PingAway),
   readPrefs: change(PREFS, PingActivityPrefs),
   activityItem: change(ItemId, PingActivityItem),
 };
@@ -280,7 +293,16 @@ export const PingStateUpdate = Schema.Union([
   ),
   updateOf("scheduled", Changes.scheduled),
   updateOf("threads", Schema.Union([Changes.thread, Changes.threadRead, Changes.readPrefs])),
-  updateOf("notifications", Changes.notificationPrefs),
+  updateOf(
+    "notifications",
+    Schema.Union([
+      Changes.schedule,
+      Changes.pause,
+      Changes.keywords,
+      Changes.doNotDisturb,
+      Changes.away,
+    ]),
+  ),
   updateOf("activity", Schema.Union([Changes.readPrefs, Changes.activityItem])),
 ]);
 export type PingStateUpdate = typeof PingStateUpdate.Type;
@@ -314,7 +336,16 @@ export const PingStateDocumentEntries = Schema.Union([
       stamped(Changes.readPrefs),
     ]),
   ),
-  entriesOf("notifications", stamped(Changes.notificationPrefs)),
+  entriesOf(
+    "notifications",
+    Schema.Union([
+      stamped(Changes.schedule),
+      stamped(Changes.pause),
+      stamped(Changes.keywords),
+      stamped(Changes.doNotDisturb),
+      stamped(Changes.away),
+    ]),
+  ),
   entriesOf("activity", Schema.Union([stamped(Changes.readPrefs), stamped(Changes.activityItem)])),
 ]);
 export type PingStateDocumentEntries = typeof PingStateDocumentEntries.Type;

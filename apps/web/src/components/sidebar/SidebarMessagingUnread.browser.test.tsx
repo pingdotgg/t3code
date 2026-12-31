@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import type { PingStateUpdate } from "@t3tools/contracts/pingState";
 import type { TeamRelayChatChannel, TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -7,12 +8,14 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { useSidebarModeStore } from "../../sidebarModeStore";
 import { SidebarProvider } from "../ui/sidebar";
+import { MessagingSwitcherBadge } from "./SidebarModeSwitcher";
 import { SidebarMessagingNav } from "./SidebarMessagingNav";
 import {
   BRYANT_PUBKEY,
   CARLA_PUBKEY,
   createSidebarTestRegistry,
   makeTestStatus,
+  type SidebarTestRegistryOptions,
   ME_PUBKEY,
 } from "./sidebarTestFixtures";
 
@@ -54,12 +57,24 @@ function makeOverview(): TeamRelayChatOverview {
   };
 }
 
-function setup() {
+function setup(options: Partial<SidebarTestRegistryOptions> = {}) {
   localStorage.clear();
   sessionStorage.clear();
   useSidebarModeStore.setState(useSidebarModeStore.getInitialState(), true);
-  return createSidebarTestRegistry({ status: makeTestStatus("member"), overview: makeOverview() });
+  return createSidebarTestRegistry({
+    status: makeTestStatus("member"),
+    overview: makeOverview(),
+    ...options,
+  });
 }
+
+const sidebar = (env: ReturnType<typeof setup>) => (
+  <RegistryContext value={env.registry}>
+    <SidebarProvider>
+      <SidebarMessagingNav onNavigate={() => {}} />
+    </SidebarProvider>
+  </RegistryContext>
+);
 
 const row = (name: RegExp) => page.getByRole("link", { name }).element();
 const pill = (link: Element) => link.querySelector("[data-count-pill]");
@@ -67,14 +82,7 @@ const pill = (link: Element) => link.querySelector("[data-count-pill]");
 describe("Messaging sidebar unread (Slack's convention)", () => {
   it("bolds unread channels without a count, and counts only mentions and DMs", async () => {
     using env = setup();
-    await using _ = await render(
-      <RegistryContext value={env.registry}>
-        <SidebarProvider>
-          <SidebarMessagingNav onNavigate={() => {}} />
-        </SidebarProvider>
-      </RegistryContext>,
-      { router: "/ping/chat" },
-    );
+    await using _ = await render(sidebar(env), { router: "/ping/chat" });
     await expect.element(page.getByRole("link", { name: /^busy/ })).toBeVisible();
 
     const busy = row(/^busy/);
@@ -100,5 +108,77 @@ describe("Messaging sidebar unread (Slack's convention)", () => {
 
     const group = row(/^Bryant Stephens, Carla Diaz/);
     expect(pill(group)?.textContent).toBe("1");
+  });
+
+  it("shows a muted conversation's mentions and nothing else, and unmutes it everywhere", async () => {
+    const mute = (key: string) => ({
+      [`mute:${key}`]: { id: `mute:${key}` as const, value: { muted: true }, updatedAt: 1 },
+    });
+    const updates: PingStateUpdate[] = [];
+    using env = setup({
+      pingFeatures: { notifications: true },
+      pingDocuments: { sidebar: { ...mute("g:busy"), ...mute("g:pinged") }, notifications: {} },
+      onPingUpdate: (update) => updates.push(update),
+    });
+    await using _ = await render(sidebar(env), { router: "/ping/chat" });
+    await page.getByRole("button", { name: /^Muted/ }).click();
+    await expect.element(page.getByRole("link", { name: /^busy/ })).toBeVisible();
+    expect(row(/^busy/).hasAttribute("data-unread")).toBe(false);
+    expect(pill(row(/^pinged/))?.getAttribute("aria-label")).toBe("2 mentions");
+
+    await page.getByRole("button", { name: "Options for busy" }).click();
+    await page.getByRole("menuitemradio", { name: "All new messages" }).click();
+    expect(updates).toEqual([
+      { doc: "sidebar", changes: [{ id: "mute:g:busy", value: { muted: false } }] },
+    ]);
+  });
+
+  it("leaves muted conversations out of the badge on the rail, but for their mentions", async () => {
+    const mute = (key: string) => ({
+      [`mute:${key}`]: { id: `mute:${key}` as const, value: { muted: true }, updatedAt: 1 },
+    });
+    const pingDocuments = {
+      sidebar: { ...mute("g:busy"), ...mute("g:pinged") },
+      notifications: {},
+    };
+    // 27 + 14 + 3 + 1 unread; muted, only the two mentions of the first 41 are left.
+    for (const [notifications, count] of [
+      [false, 45],
+      [true, 6],
+    ] as const) {
+      using env = setup({ pingFeatures: { notifications }, pingDocuments });
+      await using _ = await render(
+        <RegistryContext value={env.registry}>
+          <MessagingSwitcherBadge hidden={false} />
+        </RegistryContext>,
+        { router: "/ping/chat" },
+      );
+      await expect.element(page.getByLabelText(`${count} unread messages`)).toBeVisible();
+    }
+  });
+
+  it("pauses notifications, says until when, and resumes", async () => {
+    const pausedUntil = Date.UTC(2100, 0, 1);
+    const updates: PingStateUpdate[] = [];
+    using env = setup({
+      pingFeatures: { notifications: true },
+      pingDocuments: {
+        sidebar: {},
+        notifications: {
+          pause: { id: "pause", value: { until: pausedUntil }, updatedAt: 1 },
+        },
+      },
+      onPingUpdate: (update) => updates.push(update),
+    });
+    await using _ = await render(sidebar(env), { router: "/ping/chat" });
+    await page.getByRole("button", { name: /^Paused until/ }).click();
+    await page.getByRole("menuitem", { name: "For 4 hours" }).click();
+    await page.getByRole("button", { name: /^Paused until/ }).click();
+    await page.getByRole("menuitem", { name: "Resume notifications" }).click();
+    const [sooner, resumed] = updates.flatMap(({ doc, changes }) =>
+      doc === "notifications" ? changes.map(({ value }) => value) : [],
+    );
+    expect(sooner && "until" in sooner && sooner.until).toBeLessThan(pausedUntil);
+    expect(resumed).toBeNull();
   });
 });

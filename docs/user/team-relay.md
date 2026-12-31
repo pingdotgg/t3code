@@ -30,7 +30,7 @@ Once the server is connected, **Ping** appears in the sidebar and in the command
 - **Commands** (a Labs feature, **Slash commands**, on web and desktop): type `/` at the start of a message to pick one, such as `/away`, `/dnd 1 hour`, `/status 🥪 Lunch`, `/topic`, `/invite @person` or `/msg #channel`. `/help` lists the ones you can use. Their answers are marked **Only visible to you**, are never sent, and go away when you reload. To send a message that starts with `/`, put a space first.
 - **Mention everyone** (a Labs feature, **Group mentions**; send them from web and desktop): `@channel` and `@everyone` notify everyone in a channel, and `@here` only the people online; for the others it's an ordinary unread message. The menu shows how many people that is. Bots don't react to them, and some channels let only their admins use them. Relay Admins can also mention a user group, such as `@eng`.
 
-`/away` and `/dnd` are settings of the computer you use them on, not of your other computers. `/away` lasts until `/active`; you can also turn off **Appear away** in **Settings → Ping**. If you're active on another computer, others still see you as online. `/dnd` ends by itself and pauses notifications on that computer. While it's on for any of your computers, others see you as Do Not Disturb and `@here` doesn't notify you.
+`/away` and `/dnd` are settings of the computer you use them on, not of your other computers. `/away` lasts until `/active`; you can also turn off **Appear away** in **Settings → Ping**. If you're active on another computer, others still see you as online. `/dnd` ends by itself and pauses notifications on that computer. While it's on for any of your computers, others see you as Do Not Disturb and `@here` doesn't notify you. With **Notification schedule and keywords** on in **Settings → Labs → Ping**, both follow you to every computer where that's on.
 
 The relay decides what you may do. Guests, for example, can only message the people their org allows. When the relay refuses something, the conversation shows its reason.
 
@@ -42,9 +42,20 @@ Turn on **Sidebar sections** in **Settings → Labs → Ping** first; it's off b
 - **Hide inactive**: open **Sidebar options** and pick how many days a conversation can go without a new message before it's hidden. A section can use its own number, from the menu beside its name. **Show all** under a section brings its hidden conversations back. Conversations that are unread, starred, open or hold a draft always stay.
 - **Unread only** shows only conversations with something new, in the whole sidebar or in one section.
 - **Sort** by most recent, A to Z, or mentions and then unread.
-- **Mute and hide**, in a conversation's right-click menu, moves it to the folded **Muted** section at the bottom. Turn off **Show muted** in **Sidebar options** to hide that section too. Notifications still follow the choice made on each computer.
+- **Mute and hide**, in a conversation's right-click menu, moves it to the folded **Muted** section at the bottom. Turn off **Show muted** in **Sidebar options** to hide that section too. Notifications still follow the choice made on each computer, unless you turn on [**Notification schedule and keywords**](#choose-what-notifies-you).
 
 With **Keyboard shortcuts** on in the same place, `Shift+Escape` or **Mark all as read** in **Sidebar options** marks everything read, and `Alt+Shift+Up/Down` moves through the unread conversations in the list. What you've read in channels and direct messages stays on that computer: marking everything read here doesn't mark it read on your others. See [Keybindings](./keybindings.md#commands-with-special-behavior).
+
+### Choose what notifies you
+
+Turn on **Notification schedule and keywords** in **Settings → Labs → Ping** first; it's off by default on each server. Your choices then follow you to every computer you sign in on where it's on. Set them on web or desktop.
+
+- **Mute a conversation**: right-click it and choose **Mute and hide**, or pick **Nothing** from its bell. It stops notifying you and counting as unread, its row is dimmed, and mentions of you still show a number. What you had already muted on a computer is added the first time you open Ping there.
+- **Pause notifications**: use the bell above your conversations, or **Settings → General**. Pick a time or **Custom time…**. The bell then shows when the pause ends, and its menu has **Resume notifications**.
+- **Schedule**: in **Settings → General**, choose the days, hours and time zone in which Ping may notify you. Outside them, mentions and direct messages wait as unread.
+- **Keywords**: also in **Settings → General**. A message with one of your words in a channel you're in is highlighted and notifies you like a mention. Words match whole, in upper or lower case. Keywords don't add to the count for confidential messages and aren't listed under **Activity**.
+
+A mute, a pause, the schedule and Do Not Disturb also keep an invitation to a huddle from ringing. Reminders and failed scheduled messages still reach you during a pause, outside the schedule and from muted conversations, but not during Do Not Disturb.
 
 ### Link previews
 
@@ -79,6 +90,17 @@ To register commands or offer buttons, have the bot end its Ping post with a sep
 Which report should I prepare?
 ping:{"buttons":[{"id":"weekly","label":"Weekly report"}],"commands":[{"name":"report","args":"period","help":"Prepare a report"}]}
 ```
+
+### Search and people on web and desktop
+
+Turn on **Settings → Labs → Ping → Search filters**. Press **Cmd/Ctrl+F** in Ping to search. Pick a filter or type it, for example `deploy from:@"Alice Lee" in:#release has:link`. Select a suggestion to complete a name. Remove a chip to clear that filter.
+
+- Use `on:2026-12-10` for a day in your time zone. `after:` and `before:` exclude the dates you enter.
+- Combine `has:file`, `has:link`, `has:reaction` and `is:thread` (replies). These filters check up to 200 candidate messages per page. Choose **Search older** to continue, even if a page has no matches. **Newer results** takes you back. When a full page falls in one second, search may skip other messages from that second. Confidential messages stay out of search.
+- Choose **People** to find a coworker, open a profile or start a DM. **Files** searches file names when **Files and links** is also on.
+- Press **Cmd/Ctrl+Alt+K** in Ping for the quick switcher. Type a conversation, person or view, use the arrow keys and press Enter. Escape closes it. The app-wide **Cmd/Ctrl+K** palette also finds Ping conversations.
+
+Turn on **People directory** independently in the same Labs group. Open **People directory** in the Ping sidebar to filter by shared department or title. Guests see people they share channels with. If TruSphere cards are unavailable, you can still look up Ping names.
 
 ### Activity and followed threads
 
@@ -228,6 +250,6 @@ Sharing and Ping settings are on web and desktop. The mobile app has your conver
 
 Choose **Sign in with TruSphere** in the app. Your computers, threads, conversations and bots appear, as long as at least one of your computers is on and signed in to Ping. Signing out removes all of it from the phone.
 
-In a conversation, long-press a message to react, reply, forward, copy or save it. **Reply** quotes the message. **Reply in thread** keeps the answers under it, in channels and direct messages, and on the main app swiping a message to the right does the same. Confidential messages have no threads. Muted and pinned conversations, saved messages and reminders stay on that phone.
+In a conversation, long-press a message to react, reply, forward, copy or save it. **Reply** quotes the message. **Reply in thread** keeps the answers under it, in channels and direct messages, and on the main app swiping a message to the right does the same. Confidential messages have no threads. Muted and pinned conversations, saved messages and reminders stay on that phone. The main app's notifications also follow the mutes, pause, schedule and keywords you [set on a computer](#choose-what-notifies-you).
 
 Google sign-in, both binding the key and starting a compliance session, runs in a browser. In the desktop app, open the same server in T3 Code on the web (see [Remote access](./remote-access.md)) and sign in there. The key belongs to the server, so it applies to the desktop app as well. A compliance session stays in the browser where you started it.

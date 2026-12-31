@@ -8,6 +8,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { useCommandPaletteMount } from "../../commandPaletteStore";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { installCommandPaletteCommands } from "../../shortcuts/commandPaletteCommands";
 import { syncSidebarModeForPath, useSidebarModeStore } from "../../sidebarModeStore";
 import { resetSplitViewStoreForTests, useSplitViewStore } from "../../splitViewStore";
@@ -19,6 +20,7 @@ import {
   makeTestLocalBot,
   makeTestStatus,
   makeTestThreadShell,
+  type SidebarTestRegistryOptions,
   ME_PUBKEY,
   TEST_ENV_ID,
 } from "./sidebarTestFixtures";
@@ -29,12 +31,18 @@ const keybindings = compileResolvedKeybindingsConfig([
   { key: "mod+alt+1", command: "code.open" },
   { key: "mod+alt+2", command: "teamRelay.open" },
   { key: "mod+alt+3", command: "bots.open" },
+  { key: "mod+alt+shift+m", command: "messaging.activity" },
+  { key: "mod+alt+shift+u", command: "messaging.unreads" },
 ]);
 
 function MountedShortcuts() {
   useCommandPaletteMount();
   return null;
 }
+
+/** Ping's own list has a Threads button too. */
+const threadsOnRail = (screen: Pick<typeof page, "getByRole">) =>
+  screen.getByRole("navigation", { name: "The Hub" }).getByRole("button", { name: /^Threads/ });
 
 function makeLargeOverview(): TeamRelayChatOverview {
   return {
@@ -58,7 +66,7 @@ function makeLargeOverview(): TeamRelayChatOverview {
   };
 }
 
-function setup() {
+function setup(options: Partial<SidebarTestRegistryOptions> = {}) {
   localStorage.clear();
   sessionStorage.clear();
   useSidebarModeStore.setState(useSidebarModeStore.getInitialState(), true);
@@ -72,6 +80,7 @@ function setup() {
       makeTestLocalBot(index + 1, index === 0 ? "Ops Bot" : `Helper Bot ${index + 1}`),
     ),
     botsEnabled: true,
+    ...options,
   });
 }
 
@@ -110,7 +119,7 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     expect(router.state.location.pathname).toBe(THREAD_PATH);
 
     // The thread stays open in the workspace, which its rail button marks.
-    const agents = screen.getByRole("button", { name: /^Threads/ }).element();
+    const agents = threadsOnRail(screen).element();
     expect(agents.querySelector("[data-active-workspace-indicator]")).not.toBeNull();
     // Like Threads', the Ping unread badge hides while its own list is showing.
     const messaging = screen.getByRole("button", { name: /^Ping/ }).element();
@@ -154,7 +163,7 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     await expect.poll(() => router.state.location.pathname).toBe("/ping/chat");
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
 
-    await userEvent.click(screen.getByRole("button", { name: /^Threads/ }));
+    await userEvent.click(threadsOnRail(screen));
     await expect.poll(() => router.state.location.pathname).toBe(THREAD_PATH);
     expect(useSidebarModeStore.getState().mode).toBe("code");
   });
@@ -199,7 +208,7 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     scrollViewport().scrollTop = 90;
 
     // Return to Code: both search query and scrollTop restore
-    await userEvent.click(screen.getByRole("button", { name: /^Threads/ }));
+    await userEvent.click(threadsOnRail(screen));
     await expect
       .element(screen.getByRole("combobox", { name: "Search threads" }))
       .toHaveValue("auth");
@@ -265,6 +274,48 @@ describe("SidebarModeSwitching (Stream S1)", () => {
     await vi.waitFor(() => expect(wrapper?.getAttribute("data-sidebar-state")).toBe("expanded"));
     expect(useSidebarModeStore.getState().mode).toBe("messaging");
     expect(router.state.location.pathname).toBe(THREAD_PATH);
+  });
+
+  it("jumps from a thread to unread conversations or the Activity page, only while shortcuts are on", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 800);
+    await using _restoreViewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    for (const shortcuts of [false, true]) {
+      using env = setup({ pingFeatures: { shortcuts, activity: true } });
+      using _registry = vi
+        .spyOn(appAtomRegistry, "get")
+        .mockImplementation((atom) => env.registry.get(atom));
+      await using screen = await render(
+        <RegistryContext value={env.registry}>
+          <AppSidebarLayout>
+            <MountedShortcuts />
+            <main className="flex-1">Main workspace</main>
+          </AppSidebarLayout>
+        </RegistryContext>,
+        { router: THREAD_PATH },
+      );
+      const router = screen.router!;
+      using commands = new DisposableStack();
+      commands.defer(installCommandPaletteCommands(router, { keybindings: () => keybindings }));
+
+      // Left from before; it must not stand in for what the shortcut shows.
+      useSidebarModeStore.getState().setSearchQuery("messaging", "channel-2");
+      await userEvent.keyboard("{Control>}{Alt>}{Shift>}u{/Shift}{/Alt}{/Control}");
+      if (!shortcuts) {
+        expect(useSidebarModeStore.getState().mode).toBe("code");
+        continue;
+      }
+      // Only general has something new, and the thread stays open.
+      await expect.element(screen.getByRole("link", { name: /^general/ })).toBeVisible();
+      expect(screen.getByRole("link", { name: /^channel-2/ }).query()).toBeNull();
+      expect(router.state.location.pathname).toBe(THREAD_PATH);
+
+      await userEvent.keyboard("{Control>}{Alt>}{Shift>}m{/Shift}{/Alt}{/Control}");
+      await expect.poll(() => router.state.location.pathname).toBe("/ping/activity");
+    }
   });
 
   it("ignores a stale single split pane on non-pane routes, while keeping real split-view indicators", async () => {

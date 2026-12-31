@@ -16,7 +16,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useContext } from "react";
 
 import { parseConversationKey } from "../teamRelayChat.logic";
-import type { SyncedPingSidebar } from "../usePingSidebar";
+import type { SyncedPingMutes, SyncedPingSidebar } from "../usePingSidebar";
 import {
   drawnPingSections,
   openConversationKeys,
@@ -37,11 +37,13 @@ export function usePingSidebarWalk({
   scope,
   layout,
   synced,
+  mutes,
 }: {
   readonly environmentId: EnvironmentId;
   readonly scope: string;
   readonly layout: PingLayout;
   readonly synced: SyncedPingSidebar | null;
+  readonly mutes: SyncedPingMutes | null;
 }) {
   const registry = useContext(RegistryContext);
   const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
@@ -65,7 +67,7 @@ export function usePingSidebarWalk({
     );
     const { drafts } = registry.get(pingActivity(scope)).read();
     const sections = listPingRows(
-      pingSidebarRows(overview, overrides, selected, live?.pings, synced?.settings.muted),
+      pingSidebarRows(overview, overrides, selected, live?.pings, mutes?.muted, mutes?.mentions),
       layout,
       {
         query: "",

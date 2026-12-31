@@ -20,6 +20,12 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
+import type { PingFeatures } from "@t3tools/contracts/pingFeatures";
+import type {
+  PingStateDocument,
+  PingStateEntries,
+  PingStateUpdate,
+} from "@t3tools/contracts/pingState";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type Bot } from "@t3tools/contracts/bots";
@@ -213,7 +219,10 @@ function makeTestProject(): OrchestrationProjectShell {
   };
 }
 
-function makeTestServerConfig(botsEnabled: boolean): ServerConfig {
+function makeTestServerConfig(
+  botsEnabled: boolean,
+  pingFeatures: Partial<PingFeatures> = {},
+): ServerConfig {
   return {
     environment: {
       environmentId: TEST_ENV_ID,
@@ -244,6 +253,7 @@ function makeTestServerConfig(botsEnabled: boolean): ServerConfig {
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
       botsEnabled,
+      pingFeatures: { ...DEFAULT_SERVER_SETTINGS.pingFeatures, ...pingFeatures },
       teamRelayUrl: "wss://relay.example/",
       teamRelayTruSphereUrl: "https://trusphere.example",
     },
@@ -260,6 +270,13 @@ export interface SidebarTestRegistryOptions {
   readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly botsEnabled?: boolean;
   readonly history?: TeamRelayChatHistory;
+  readonly pingFeatures?: Partial<PingFeatures>;
+  /** The synced documents as the relay would have sent them. */
+  readonly pingDocuments?: {
+    readonly [Doc in PingStateDocument]?: PingStateEntries<Doc>;
+  };
+  /** Takes the place of the server for every change to those. */
+  readonly onPingUpdate?: (update: PingStateUpdate) => void;
   /** Takes the place of the relay for every chat action. */
   readonly onChatAction?: (action: TeamRelayChatAction) => TeamRelayChatActionResult;
 }
@@ -321,7 +338,7 @@ export function createSidebarTestRegistry(
     pings: {},
   });
   const history = options.history ?? { messages: [], activity: [], hasMore: false };
-  const serverConfig = makeTestServerConfig(botsEnabled);
+  const serverConfig = makeTestServerConfig(botsEnabled, options.pingFeatures);
   const presentation: EnvironmentPresentation = {
     entry,
     connection: { phase: "connected", error: null, traceId: null },
@@ -459,6 +476,24 @@ export function createSidebarTestRegistry(
     "permissionAtom",
     (() => allowAtom) as never,
   );
+  const pingAtoms = new Map(
+    Object.entries(options.pingDocuments ?? {}).map(([doc, entries]) => [doc, Atom.make(entries)]),
+  );
+  const noDocument = Atom.make(null);
+  overrideProp(
+    stack,
+    teamRelayEnvironment,
+    "pingDocument",
+    ((_environmentId: EnvironmentId, doc: string) => pingAtoms.get(doc) ?? noDocument) as never,
+  );
+  const { onPingUpdate } = options;
+  if (onPingUpdate)
+    overrideProp(stack, teamRelayEnvironment.updatePingState, "run", (_registry, { input }) =>
+      Effect.sync(() => {
+        onPingUpdate(input);
+        return { doc: input.doc, entries: [] };
+      }),
+    );
   const { onChatAction } = options;
   if (onChatAction)
     overrideProp(stack, teamRelayEnvironment.chatAction, "run", (_registry, { input }) =>

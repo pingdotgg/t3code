@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /** Messaging's dialogs, opened from the sidebar's conversation list or the page itself. */
-export type MessagingDialog = "search" | "create" | "browse" | "dm" | null;
+export type MessagingDialog = "switcher" | "search" | "create" | "browse" | "dm" | null;
 
 export interface MessagingDialogState {
   readonly dialog: MessagingDialog;

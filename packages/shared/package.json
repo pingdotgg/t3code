@@ -116,6 +116,7 @@
     "./threadLinks": "./src/threadLinks.ts",
     "./workflowRunLinks": "./src/workflowRunLinks.ts",
     "./composerContextReferences": "./src/composerContextReferences.ts",
+    "./pingKeywords": "./src/pingKeywords.ts",
     "./questionAnswers": "./src/questionAnswers.ts",
     "./diffExcerpt": "./src/diffExcerpt.ts",
     "./reviewCommentFormat": "./src/reviewCommentFormat.ts",

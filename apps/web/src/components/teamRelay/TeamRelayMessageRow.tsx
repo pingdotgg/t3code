@@ -38,12 +38,14 @@ import {
 } from "lucide-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { pingGroupHighlights } from "@t3tools/client-runtime/state/ping-mentions";
+import { markPingKeywords } from "@t3tools/client-runtime/state/ping-notify";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
 import { PingMarkdown } from "./ping/PingEmojiAdminImages";
 import { PingMessageButtons } from "./ping/PingMessageButtons";
+import { usePingKeywords } from "./ping/PingNotifyKeywords";
 import { useWriteWindowLabels } from "../bots/writeWindowLabels";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -294,9 +296,14 @@ export function TeamRelayMessageRow({
   const time = new Date(message.createdAt * 1000);
   const timeLabel = time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const groups = can.groupMentions ? pingGroupHighlights(message, overview) : [];
+  const words = usePingKeywords();
+  const mine = own || author?.sameAs === overview.me;
+  const keywords = !mine && words?.matches(message.content) ? words : null;
   const mentioned =
     !item.removed &&
-    (message.mentions?.includes(overview.me) || groups.some((group) => group.self));
+    (message.mentions?.includes(overview.me) ||
+      groups.some((group) => group.self) ||
+      keywords !== null);
   const hasMenu =
     !item.removed &&
     (can.reply || can.react || can.pin || can.markUnread || can.forward || (own && can.edit));
@@ -509,12 +516,20 @@ export function TeamRelayMessageRow({
               parseRawHtml={false}
               renderInsights={false}
               extensions={
-                message.mentions?.length || groups.length > 0
+                message.mentions?.length || groups.length > 0 || keywords
                   ? {
                       userMessage: true,
                       githubEmoji: true,
-                      splitMentions: (text) =>
-                        splitMentions(text, message.mentions, overview.people, overview.me, groups),
+                      splitMentions: (text) => {
+                        const parts = splitMentions(
+                          text,
+                          message.mentions,
+                          overview.people,
+                          overview.me,
+                          groups,
+                        );
+                        return keywords ? markPingKeywords(parts, keywords) : parts;
+                      },
                     }
                   : RELAY_MARKDOWN
               }

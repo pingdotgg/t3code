@@ -2,15 +2,16 @@ import type { pingSidebarRows } from "@t3tools/client-runtime/state/team-relay-m
 import { useEffect } from "react";
 import { create } from "zustand";
 
+import type { PingShortcut } from "./pingViews";
 import { flattenSplitPanes, paneCurrentTarget, type SplitColumn } from "~/splitViewStore";
 
 interface PingSidebarStore {
   /** By `pingScope`: sections showing their inactive conversations, until the app restarts. */
   readonly revealed: Readonly<Record<string, ReadonlySet<string>>>;
   readonly toggleRevealed: (scope: string, section: string) => void;
-  /** Asks the conversation list for its Unreads, wherever that list is or will be. */
-  readonly unreadsRequested: boolean;
-  readonly requestUnreads: (requested: boolean) => void;
+  /** Asks the conversation list for one of its shortcuts, wherever that list is or will be. */
+  readonly requestedView: PingShortcut | null;
+  readonly requestView: (view: PingShortcut | null) => void;
 }
 
 const NONE: ReadonlySet<string> = new Set();
@@ -23,8 +24,8 @@ export const usePingSidebarStore = create<PingSidebarStore>((set) => ({
       if (!next.delete(section)) next.add(section);
       return { revealed: { ...revealed, [scope]: next } };
     }),
-  unreadsRequested: false,
-  requestUnreads: (unreadsRequested) => set({ unreadsRequested }),
+  requestedView: null,
+  requestView: (requestedView) => set({ requestedView }),
 }));
 
 export const revealedSections = ({ revealed }: Pick<PingSidebarStore, "revealed">, scope: string) =>

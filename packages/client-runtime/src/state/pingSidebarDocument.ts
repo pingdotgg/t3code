@@ -76,6 +76,18 @@ export interface PingSidebar {
   readonly settings: PingSidebarSettings;
 }
 
+/** Conversation key → muted or not, where the person said so. */
+export function readPingMutes(entries: Entries): ReadonlyMap<string, boolean> {
+  const muted = new Map<string, boolean>();
+  for (const id of Object.keys(entries)) {
+    if (!id.startsWith("mute:")) continue;
+    const key = id.slice("mute:".length);
+    const value = pingStateValue(entries, `mute:${key}`);
+    if (value) muted.set(key, value.muted);
+  }
+  return muted;
+}
+
 /** What the document says, as the sidebar draws it. */
 export function readPingSidebar(entries: Entries): PingSidebar {
   const custom: { id: string; order: number; section: PingSidebarSection; keys: string[] }[] = [];
@@ -84,7 +96,6 @@ export function readPingSidebar(entries: Entries): PingSidebar {
   const homes = new Map<string, string>();
   const pinnedConversations: string[] = [];
   const placed = new Map<string, number>();
-  const muted = new Map<string, boolean>();
   for (const entryId of Object.keys(entries)) {
     if (entryId.startsWith("section:")) {
       const documentId = entryId.slice("section:".length);
@@ -107,10 +118,6 @@ export function readPingSidebar(entries: Entries): PingSidebar {
       const order = pingStateValue(entries, `order:${key}`)?.order;
       // Its number was for the section that is gone.
       if (order !== undefined && !isStray(entries, key)) placed.set(key, order);
-    } else if (entryId.startsWith("mute:")) {
-      const key = entryId.slice("mute:".length);
-      const value = pingStateValue(entries, `mute:${key}`);
-      if (value) muted.set(key, value.muted);
     }
   }
   if (!sections.has("muted")) collapsed.push("muted");
@@ -134,7 +141,7 @@ export function readPingSidebar(entries: Entries): PingSidebar {
       prefs: pingStateValue(entries, "prefs") ?? DEFAULT_PREFS,
       sections,
       placed,
-      muted,
+      muted: readPingMutes(entries),
     },
   };
 }

@@ -154,6 +154,8 @@ export interface PingSidebarItem {
   readonly key: string;
   readonly section: MessagingSectionId;
   readonly muted: boolean;
+  /** Mentions count here though it is muted. */
+  readonly mutedMentions?: boolean;
   readonly unreadCount: number;
   readonly mentionCount: number;
   readonly fresh?: boolean;
@@ -165,7 +167,9 @@ export interface PingSidebarItem {
 
 /** What the Unreads list, the unread-only filter and the unread shortcuts all go by. */
 export const isPingRowUnread = (row: PingSidebarItem) =>
-  !row.muted && (row.unreadCount > 0 || row.mentionCount > 0 || row.fresh === true);
+  row.muted
+    ? row.mutedMentions === true && row.mentionCount > 0
+    : row.unreadCount > 0 || row.mentionCount > 0 || row.fresh === true;
 
 const byRecent = (a: PingSidebarItem, b: PingSidebarItem) =>
   (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0);

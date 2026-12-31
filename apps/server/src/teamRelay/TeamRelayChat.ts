@@ -46,6 +46,7 @@ import {
   type TeamRelayThreadActivityEntry,
   type TeamRelayReadCursor,
 } from "@t3tools/contracts/teamRelayChat";
+import { pingKeywordMatcher, type PingKeywordMatcher } from "@t3tools/shared/pingKeywords";
 import {
   TeamRelayError,
   TeamRelayIdentity,
@@ -189,6 +190,8 @@ export interface PersonSession {
   readonly keys: Effect.Effect<ReadonlyArray<string>, TeamRelayError>;
   readonly membership: Effect.Effect<Membership, TeamRelayError>;
   readonly channelReadAt: (id: string) => number;
+  /** The words that count as a mention of this person when a channel message has one. */
+  readonly countKeywords: (keywords: ReadonlyArray<string>) => Effect.Effect<void>;
   /** Held while an edit is built from the message's newest one and published. */
   readonly editing: Semaphore.Semaphore;
 }
@@ -381,6 +384,7 @@ interface Membership {
 
 interface Session {
   watchEmoji?: Effect.Effect<void>;
+  keywords?: { readonly key: string; readonly matcher: PingKeywordMatcher | null };
   membership?: Membership;
   counts: Map<string, Counts>;
   /**
@@ -941,6 +945,8 @@ const make = Effect.gen(function* () {
         count.unreadCount++;
         if (
           tagValues(event, "p").some((p) => mainKey(s, p) === s.me) ||
+          // In this person's own shared thread most of it is their agent talking.
+          (!s.owned.has(groupId) && s.keywords?.matcher?.matches(event.content)) ||
           (groupMentions && groupMentionReached(s, event.id, groupMentionOf(event)))
         )
           count.mentionCount++;
@@ -2331,17 +2337,50 @@ const make = Effect.gen(function* () {
           yield* sendQuietly(s, typingDraft(action.groupId, yield* nowSeconds));
         return {};
       case "search": {
-        if (action.search.query.length > 256)
-          return yield* refused("Search for up to 256 characters.");
-        const filter = searchFilter(action.search);
-        const hits = (yield* s.connection.query([filter])).filter(
+        const input = action.search;
+        const advanced =
+          input.advanced || input.has !== undefined || input.thread !== undefined || !input.query;
+        if (advanced && !(yield* features)?.search) return yield* pingDisabled();
+        if (input.query.length > 256) return yield* refused("Search for up to 256 characters.");
+        const { search, limit, ...scope } = searchFilter(input);
+        const postFilter = input.has?.length || input.thread;
+        const scan = postFilter ? 200 : limit;
+        const authors =
+          advanced && input.authors
+            ? [...new Set(input.authors.flatMap((key) => keysOf(s, mainKey(s, key))))]
+            : scope.authors;
+        const events = yield* s.connection.query([
+          {
+            ...scope,
+            ...(authors ? { authors } : {}),
+            ...(search ? { search } : {}),
+            limit: scan,
+          },
+        ]);
+        const page = (reactionsLimited = false, truncatedAt?: number) => {
+          if (!advanced) return {};
+          const full = events.length >= scan;
+          const oldest =
+            truncatedAt ?? (full ? Math.min(...events.map((e) => e.created_at)) : undefined);
+          // A whole page in the same second would otherwise repeat forever.
+          const next = oldest !== undefined && oldest === input.until ? oldest - 1 : oldest;
+          return {
+            searchScanned: events.length,
+            searchPartial:
+              full ||
+              truncatedAt !== undefined ||
+              (reactionsLimited && input.has?.includes("reaction") === true),
+            ...(next !== undefined && next >= (input.since ?? 0) ? { searchNextUntil: next } : {}),
+          };
+        };
+        const hits = events.filter(
           (event) =>
             event.kind === KIND.chat &&
             !isBookmarkEvent(event) &&
             tagValues(event, "h").length === 1 &&
-            (!action.search.groupIds || action.search.groupIds.includes(tagValue(event, "h")!)),
+            (!input.groupIds || input.groupIds.includes(tagValue(event, "h")!)),
         );
-        if (!hits.length) return { found: [] };
+        if (!hits.length) return { found: [], ...page() };
         // Recheck visibility through the authenticated metadata path, even for an unscoped search.
         const groups = [...new Set(hits.map((event) => tagValue(event, "h")!))];
         const metadata = yield* s.connection.query([
@@ -2351,13 +2390,21 @@ const make = Effect.gen(function* () {
         const visible = hits
           .filter((event) => readable.has(tagValue(event, "h")!))
           .sort((a, b) => b.created_at - a.created_at)
-          .slice(0, filter.limit);
-        const messages = yield* s.messages.project(visible, false);
+          .slice(0, scan);
+        const { messages, reactionsLimited } = yield* s.messages.projectPage(visible, false);
+        const found = messages.flatMap((message, index) => {
+          if (input.thread && !message.rootId) return [];
+          if (input.has?.includes("file") && !message.attachments.length) return [];
+          if (input.has?.includes("link") && !extractPingLinks(message.content).length) return [];
+          if (input.has?.includes("reaction") && !message.reactions?.length) return [];
+          return [{ groupId: tagValue(visible[index]!, "h")!, message }];
+        });
         return {
-          found: messages.map((message, index) => ({
-            groupId: tagValue(visible[index]!, "h")!,
-            message,
-          })),
+          found: found.slice(0, limit),
+          ...page(
+            reactionsLimited,
+            found.length > limit ? found[limit - 1]?.message.createdAt : undefined,
+          ),
         };
       }
       case "redeemThreadInvite": {
@@ -2475,6 +2522,15 @@ const make = Effect.gen(function* () {
       connection: s.connection,
       editing: s.editing,
       channelReadAt: (id) => (s.cursors.get("g:" + id)?.at ?? 0) * 1000,
+      countKeywords: (keywords) =>
+        Effect.suspend(() => {
+          const key = keywords.join("\n");
+          if (key === (s.keywords?.key ?? "")) return Effect.void;
+          s.keywords = { key, matcher: pingKeywordMatcher(keywords) };
+          s.counts = new Map();
+          s.revision++;
+          return PubSub.publish(live, { connection: s.connection });
+        }),
       membership: Effect.gen(function* () {
         if (s.membership) return s.membership;
         const revision = s.revision;

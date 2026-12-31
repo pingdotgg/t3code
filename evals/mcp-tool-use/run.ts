@@ -732,6 +732,7 @@ const hiddenFromOutsideClients = new Set(
     McpInvocationContext.hiddenFromOutsideClients,
     McpInvocationContext.hiddenWithoutBackgroundWait,
     McpInvocationContext.ownerThreadsOnly,
+    McpInvocationContext.ownerThreadsWhilePingSearchOn,
     McpInvocationContext.ownerThreadsWhilePingInboxOn,
     McpInvocationContext.ownerThreadsWhilePingScheduleOn,
     McpInvocationContext.linkedCallersOnly,

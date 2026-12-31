@@ -45,6 +45,7 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { PingSwitcherHost } from "./teamRelay/ping/PingSwitcher";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
 import { HubRail } from "./hub/HubRail";
@@ -474,6 +475,7 @@ export function AppSidebarLayout({
     renderedPathname,
     panelAnimationsActive,
   );
+  const onPing = useLocation({ select: (location) => location.pathname.startsWith("/ping/") });
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = macosDesktopBridge() !== null;
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
@@ -559,6 +561,7 @@ export function AppSidebarLayout({
         <BackgroundThreadAnnouncer />
         <ProblemReportDialog />
         <RecentThreadSwitcher />
+        {onPing ? <PingSwitcherHost /> : null}
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>

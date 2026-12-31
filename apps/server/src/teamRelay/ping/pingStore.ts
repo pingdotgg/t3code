@@ -188,7 +188,12 @@ export const openPingStore = Effect.fn("PingState.openStore")(function* (options
   };
 
   const update = Effect.fn("PingState.apply")(
-    function* ({ doc, changes, import: importing }: PingStateUpdate, claimTime?: number) {
+    function* (
+      { doc, changes, import: importing }: PingStateUpdate,
+      claimTime?: number,
+      /** When a person made changes that couldn't be saved then. Newer entries stay. */
+      madeAt?: number,
+    ) {
       const now = claimTime ?? (yield* Clock.currentTimeMillis);
       const document = documentOf(doc);
       const isStale =
@@ -226,10 +231,11 @@ export const openPingStore = Effect.fn("PingState.openStore")(function* (options
           value,
           updatedAt: importing
             ? PING_STATE_IMPORTED_AT
-            : Math.max(now, (held?.updatedAt ?? PING_STATE_IMPORTED_AT) + 1),
+            : (madeAt ?? Math.max(now, (held?.updatedAt ?? PING_STATE_IMPORTED_AT) + 1)),
         });
       }
-      const accepted = importing ? newerEntries(doc, document, staged) : staged;
+      const accepted =
+        importing || madeAt !== undefined ? newerEntries(doc, document, staged) : staged;
       if (accepted.size > 0) {
         const { document: next, buckets } = withEntries(doc, document, accepted);
         for (const bucket of buckets) {

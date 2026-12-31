@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
-import { messagingConversationLevel } from "@t3tools/client-runtime/state/team-relay-messaging";
+import { pingMayAlert } from "@t3tools/client-runtime/state/ping-notify";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PingHuddleRing } from "@t3tools/contracts/pingHuddle";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
@@ -24,6 +24,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "../../ui/alert
 import { Button } from "../../ui/button";
 import { PortalContainerContext } from "../../ui/portal-container";
 import { SharedTooltipProvider } from "../../ui/shared-tooltip";
+import { usePresenceClock } from "../TeamRelayPresence";
 import { useTeamRelayChatEnvironmentId } from "../teamRelayAvailability";
 import { channelTitle, displayName } from "../teamRelayChat.logic";
 import { PingHuddlePanel } from "./PingHuddlePanel";
@@ -154,14 +155,21 @@ function Ring({
   const act = useAtomCommand(teamRelayEnvironment.huddleAction, { reportFailure: false });
   const global = useClientSettings((settings) => settings.messagingNotifications);
   const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
-  const isDoNotDisturb =
+  const doNotDisturb =
     useServerConfigs().get(environmentId)?.settings.messagingDoNotDisturb === true;
+  const synced = useAtomValue(teamRelayEnvironment.pingNotifySynced(environmentId));
+  const now = usePresenceClock() / 1000;
   const kind = overview.channels.find(({ groupId }) => groupId === ring.groupId)?.kind ?? "private";
   const key = `g:${ring.groupId}`;
+  // Being asked to join alerts like a message to this person, also in what holds that back.
   const isQuiet =
-    isDoNotDisturb ||
-    global === "off" ||
-    messagingConversationLevel({ key, kind, global, overrides }) === "nothing";
+    synced === "loading" ||
+    !pingMayAlert({
+      key,
+      kind,
+      settings: { global, overrides, doNotDisturb, synced, mutesImported: true },
+      now,
+    });
   const { huddle, groupId, from } = ring;
   const heading = gt`${{ name: displayName(from, overview.people) }} invites you to a huddle`;
 

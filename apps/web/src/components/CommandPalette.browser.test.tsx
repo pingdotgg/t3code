@@ -1,4 +1,7 @@
+import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import type { PingFeatures } from "@t3tools/contracts/pingFeatures";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -10,12 +13,15 @@ import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPaletteHost";
+import { usePingSidebarStore } from "./teamRelay/ping/pingSidebarStore";
+import { teamRelayChatEnvironmentIdAtom } from "./teamRelay/teamRelayAvailability";
 import { filterCommandPaletteGroups } from "./CommandPalette.logic";
 
 const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
   activeThread: undefined as Thread | undefined,
+  pingFeatures: {} as Partial<PingFeatures>,
   handleNewThread: vi.fn(async () => undefined),
   preloadThreadPullRequestsPanel: vi.fn(),
 }));
@@ -58,7 +64,10 @@ vi.mock("../state/entities", async (original) => ({
     new Map([
       [
         EnvironmentId.make("local"),
-        { environment: { capabilities: {} }, settings: { studioEnabled: false } },
+        {
+          environment: { capabilities: {} },
+          settings: { studioEnabled: false, pingFeatures: entities.pingFeatures },
+        },
       ],
     ]),
 }));
@@ -71,6 +80,7 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
+  entities.pingFeatures = state.pingFeatures ?? {};
   entities.handleNewThread.mockClear();
   entities.preloadThreadPullRequestsPanel.mockClear();
 }
@@ -229,6 +239,27 @@ describe("CommandPalette open intents", () => {
     element.setSelectionRange(0, 0);
     await userEvent.keyboard("{Shift>}{End}{/Shift}");
     expect([element.selectionStart, element.selectionEnd]).toEqual([0, 4]);
+  });
+
+  it("offers every Ping jump its shortcuts have, without the Activity and Threads pages", async () => {
+    setup({ pingFeatures: { shortcuts: true } });
+    const registry = AtomRegistry.make({
+      initialValues: [[teamRelayChatEnvironmentIdAtom, EnvironmentId.make("local")]],
+    });
+    registry.mount(teamRelayChatEnvironmentIdAtom);
+    await using _screen = await render(
+      <RegistryContext value={registry}>
+        <CommandPalette>{null}</CommandPalette>
+      </RegistryContext>,
+    );
+    openCommandPalette({ query: "Jump to" });
+    for (const name of [/^Ping: Jump to Unreads/, /^Jump to Activity/, /^Jump to Threads/])
+      await expect.element(page.getByRole("option", { name })).toBeVisible();
+
+    await page.getByRole("option", { name: /^Jump to Activity/ }).click();
+    // No Activity page yet: the sidebar shows its mentions.
+    expect(usePingSidebarStore.getState().requestedView).toBe("mentions");
+    registry.dispose();
   });
 
   it("shows the environment label on scratch threads without a project", async () => {
