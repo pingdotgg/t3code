@@ -2603,6 +2603,12 @@ it.effect.each([
     expected: "could not authenticate",
   },
   {
+    name: "unreachable SSH host",
+    stderr: "ssh: connect to host git.example.com port 22: No route to host",
+    expected: "could not reach the remote",
+    retryable: true,
+  },
+  {
     name: "DNS failure",
     stderr: "fatal: Could not resolve host: example.com",
     expected: "could not reach the remote",
