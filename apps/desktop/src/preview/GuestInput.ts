@@ -149,6 +149,24 @@ const releaseObject = (debuggee: Electron.Debugger, objectId?: string, sessionId
 export const trackHostComposition = (host: Electron.WebContents) =>
   host.executeJavaScript(trackCompositionScript);
 
+/**
+ * A page that saw no focus event does not report its field again, so the system input method stays
+ * off. Any change to the field's input state is reported: flip its keyboard hint for two frames.
+ */
+const REPORT_FIELD_AGAIN = `(() => {
+  let field = document.activeElement;
+  while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
+  if (!field || field === document.body || globalThis.__t3PreviewReporting) return;
+  globalThis.__t3PreviewReporting = true;
+  const hint = field.getAttribute("inputmode");
+  field.setAttribute("inputmode", hint === "search" ? "text" : "search");
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (hint === null) field.removeAttribute("inputmode");
+    else field.setAttribute("inputmode", hint);
+    delete globalThis.__t3PreviewReporting;
+  }));
+})()`;
+
 /** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
 const sendPointerPress = async (
   webContents: Electron.WebContents,
@@ -179,14 +197,15 @@ const sendPointerPress = async (
       if (typeof personPage === "number") {
         // webview.focus() would blur a field inside a frame. A press without a button, outside
         // the page, moves the keyboard too, and the page sees no event.
-        electronWebContents
-          .fromId(personPage)
-          ?.debugger.sendCommand("Input.dispatchMouseEvent", {
+        const page = electronWebContents.fromId(personPage);
+        page?.debugger
+          .sendCommand("Input.dispatchMouseEvent", {
             type: "mousePressed",
             x: -1,
             y: -1,
             button: "none",
           })
+          .then(() => page.focusedFrame?.executeJavaScript(REPORT_FIELD_AGAIN))
           .catch(() => {});
       }
     }
