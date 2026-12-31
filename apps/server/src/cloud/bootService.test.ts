@@ -24,6 +24,7 @@ import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
   disabledServiceTask,
+  LIST_SCHEDULED_TASKS_SCRIPT,
   parseServiceState,
   serviceTaskIsDisabled,
   SERVICE_ENV_FILE,
@@ -113,6 +114,12 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     task?: { xml: string; enabled: boolean };
     /** A task whose record is damaged reads as missing, yet fails `/Create /F` until `/Delete`. */
     taskUnloadable?: boolean;
+    userDomain?: string;
+    /**
+     * The name the task was registered under. Windows finds it by `/Query` in any case, but refuses
+     * to change it when a non-ASCII letter differs, and echoes back the name `/TN` asked for.
+     */
+    registeredTaskName?: string;
     /** What Win32_Process lists for the launcher query. */
     processes?: ReadonlyArray<object>;
   } = {
@@ -148,8 +155,16 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       if (command === control.interruptCommand) return yield* Effect.interrupt;
       invocations.push(input);
       timeouts.set(command, input.timeout);
+      const taskName = input.args[input.args.indexOf("/TN") + 1] ?? "";
+      const taskNameRefused =
+        input.command === SCHTASKS &&
+        input.args[0] !== "/Query" &&
+        control.registeredTaskName !== undefined &&
+        taskName !== control.registeredTaskName &&
+        taskName.toLowerCase() === control.registeredTaskName.toLowerCase();
       const failed =
         command === control.failCommand ||
+        taskNameRefused ||
         (control.taskUnloadable === true &&
           input.command === SCHTASKS &&
           input.args[0] === "/Create");
@@ -216,7 +231,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       return {
         stdout:
           input.command === POWERSHELL
-            ? JSON.stringify(control.processes ?? [])
+            ? input.args.includes(LIST_SCHEDULED_TASKS_SCRIPT)
+              ? `${control.registeredTaskName ?? ""}\r\n`
+              : JSON.stringify(control.processes ?? [])
             : input.command === "busctl"
               ? JSON.stringify({
                   type: "as",
@@ -313,7 +330,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 ...(xdgConfigHome === undefined ? {} : { XDG_CONFIG_HOME: xdgConfigHome }),
                 USERPROFILE: home,
                 LOCALAPPDATA: path.join(home, "AppData", "Local"),
-                USERDOMAIN: "PC",
+                USERDOMAIN: control.userDomain ?? "PC",
                 windir: "D:\\WinNT",
                 USERNAME: "theo",
                 ...(installerPwd === undefined ? {} : { PWD: installerPwd }),
@@ -1244,6 +1261,22 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(yield* service.restart).toBe("restarted");
 
       expect(control.task?.xml).toContain("<UserId>CÔTE\\theo</UserId>");
+    }),
+  );
+
+  // regression: #70094
+  it.effect("restarts a Windows task registered with an accented letter in another case", () =>
+    Effect.gen(function* () {
+      const { control, makeService } = yield* makeHarness("win32");
+      control.userDomain = "CÔTE";
+      const service = yield* makeService();
+      yield* service.install();
+      control.registeredTaskName = "t3code-côte-theo";
+
+      const exit = yield* service.restart.pipe(Effect.exit);
+
+      expect(exit).toMatchObject({ _tag: "Success", value: "restarted" });
+      expect(control.task).toMatchObject({ enabled: true });
     }),
   );
 
