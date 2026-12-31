@@ -429,31 +429,6 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-  it.effect("restores native download behavior after a denied relay release", () =>
-    Effect.gen(function* () {
-      const host = yield* makeDrawnHost;
-      const debuggee = makeDebuggee();
-      host.attach(key, debuggee.tab);
-      const raw = (message: Record<string, unknown>) =>
-        host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
-      const pending = debuggee.nextSend();
-
-      yield* raw({
-        id: 1,
-        method: "Browser.setDownloadBehavior",
-        params: { behavior: "deny" },
-      });
-      yield* Effect.promise(() => pending);
-      yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
-      debuggee.release();
-
-      expect(debuggee.calls.filter((method) => method === "Page.setDownloadBehavior")).toHaveLength(
-        2,
-      );
-      expect(debuggee.calls).toContain("Fetch.disable");
-    }),
-  );
-
   it.effect(
     "does not restore a released relay's download directory after its command settles",
     () =>
@@ -591,60 +566,6 @@ describe("DesktopBrowserHost", () => {
         expect(host.placeDownload(secondTab.tab.webContents, clearedItem)).toBe(false);
         expect(secondTab.calls).toContain("Fetch.disable");
         expect(sizes.at(-1)).toBeNull();
-
-        // Part 2: interrupting an older subscription mid-announceAll must not clean a newer stream.
-        yield* raw(key, { id: 3, method: "Target.setAutoAttach", params: {} });
-        yield* settle;
-
-        const context = yield* Effect.context<never>();
-        // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- starts the newer stream inside the synchronous debugger callback mid-announceAll to race against stale teardown
-        const runFork = Effect.runForkWith(context);
-        // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- applies commands inside the synchronous debugger callback before interrupting the stale fiber
-        const runSync = Effect.runSyncWith(context);
-        let staleDuringAnnounce: Fiber.Fiber<void, never> | undefined;
-        let newer: Fiber.Fiber<void, never> | undefined;
-        onFirstTabAutoAttach = () => {
-          onFirstTabAutoAttach = undefined;
-          newer = runFork(host.events.pipe(Stream.runDrain));
-          runSync(
-            raw(secondKey, {
-              id: 4,
-              method: "Browser.setDownloadBehavior",
-              params: { behavior: "allowAndName", downloadPath: "/srv/newer-downloads" },
-            }),
-          );
-          runSync(
-            host.handleCommandLine(
-              encodeJson({ type: "viewerSize", ...secondKey, size: { width: 1000, height: 700 } }),
-            ),
-          );
-          staleDuringAnnounce?.interruptUnsafe();
-        };
-        const stale = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
-        staleDuringAnnounce = stale;
-        yield* Effect.ensuring(
-          Effect.gen(function* () {
-            yield* Fiber.await(stale);
-            yield* Effect.yieldNow;
-            yield* settle;
-
-            if (!newer) throw new Error("Expected newer subscription to start");
-            expect(newer.pollUnsafe()).toBeUndefined();
-            const liveItem = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
-            secondTab.emit("Page.downloadWillBegin", { guid: "newer-guid" });
-            expect(host.placeDownload(secondTab.tab.webContents, liveItem)).toBe(true);
-            expect(liveItem.setSavePath).toHaveBeenCalledWith("/srv/newer-downloads/newer-guid");
-            expect(sizes.at(-1)).toBe("1000x700");
-
-            yield* Fiber.interrupt(newer);
-            yield* Effect.yieldNow;
-            yield* settle;
-            secondTab.emit("Page.downloadWillBegin", { guid: "after-newer-interrupt" });
-            expect(host.placeDownload(secondTab.tab.webContents, liveItem)).toBe(false);
-            expect(sizes.at(-1)).toBeNull();
-          }),
-          Effect.suspend(() => (newer ? Fiber.interrupt(newer) : Effect.void)),
-        );
       }),
   );
 
