@@ -1,20 +1,20 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   isOlderSettledThreadShell,
   ORCHESTRATION_V2_WS_METHODS,
-  type EnvironmentId,
   type OrchestrationV2OlderSettledCursor,
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { request } from "../rpc/client.ts";
@@ -384,9 +384,13 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     return Atom.make((get) => {
       const state = shellStateValue(get(shellStateAtom(environmentId)));
       const cut = state === null ? undefined : Option.getOrNull(state.snapshot)?.olderSettled;
-      // A cached shell (an environment not connected yet, or offline) must not hold the shelf
-      // back for other environments, so it lists what it holds until its first snapshot.
-      if (state === null || cut === undefined || state.generation === 0) return keep(NO_PAGES);
+      if (state === null || cut === undefined) return keep(NO_PAGES);
+      const held = Option.getOrNull(get.self<OlderSettledPages>());
+      // Growing another environment remounts all rows. Keep this shelf's pages while it is
+      // paused, without a frontier that would hold the other environments back.
+      if (state.generation === 0) {
+        return keep(held === null ? NO_PAGES : { ...NO_PAGES, reads: held.reads });
+      }
       let frontier: OrchestrationV2OlderSettledCursor = { settledAt: cut.before };
       if (pages === 0) return keep({ reads: [], frontier, status: "ready" });
       const reads: OrchestrationV2ThreadFamily[] = [];
@@ -399,11 +403,17 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         );
         const page = selectEnvironmentQueryData(result);
         if (page === null) {
-          return keep({
-            reads,
-            frontier,
-            status: threadFamilyRead(result) === "failed" ? "failed" : "pending",
-          });
+          const status = threadFamilyRead(result) === "failed" ? "failed" : "pending";
+          // A cache resume keeps the pages it holds until all are read again. A pending frontier
+          // would hide their rows; a failed one does not, and Retry reads from it.
+          if (state.resumedFromCache && held !== null && held.reads.length > reads.length) {
+            return keep({
+              reads: held.reads,
+              frontier: status === "failed" ? frontier : null,
+              status,
+            });
+          }
+          return keep({ reads, frontier, status });
         }
         reads.push(page);
         const last = page.threads.at(-1);
@@ -519,4 +529,28 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     searchAtom: (environmentId: EnvironmentId, search: OrchestrationV2SearchThreadsInput) =>
       searchAtom(JSON.stringify([environmentId, search])),
   };
+}
+
+/**
+ * Whether a project has any thread, loaded or only counted as older settled.
+ * A per-project boolean, so readers update when it flips, not on every
+ * thread-shell change (which is frequent while agents work).
+ */
+export function createProjectHasThreadsAtom(sources: {
+  readonly threadRefsByProject: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<ReadonlyMap<ProjectId, ReadonlyArray<unknown>>>;
+  readonly olderSettled: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<{ readonly counts: ReadonlyMap<ProjectId, number> } | null>;
+}) {
+  return Atom.family((environmentId: EnvironmentId) =>
+    Atom.family((projectId: ProjectId) =>
+      Atom.make(
+        (get) =>
+          (get(sources.olderSettled(environmentId))?.counts.get(projectId) ?? 0) > 0 ||
+          (get(sources.threadRefsByProject(environmentId)).get(projectId)?.length ?? 0) > 0,
+      ).pipe(Atom.withLabel(`project-has-threads:${environmentId}:${projectId}`)),
+    ),
+  );
 }

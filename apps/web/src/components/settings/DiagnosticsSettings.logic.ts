@@ -1,6 +1,5 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { formatFixed } from "../../lib/formatBytes";
-
-const processNameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export function formatDiagnosticsDuration(value: number): string {
   const milliseconds = Math.round(value);
@@ -30,7 +29,5 @@ export function formatShortProcessName(process: {
   readonly name?: string;
 }): string {
   const name = formatProcessName(process);
-  if (name.length <= 42) return name;
-  const end = processNameGraphemes.segment(name).containing(39)?.index ?? 39;
-  return `${name.slice(0, end)}...`;
+  return name.length <= 42 ? name : `${graphemePrefix(name, 39)}...`;
 }

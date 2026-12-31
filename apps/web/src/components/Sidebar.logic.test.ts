@@ -6,7 +6,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { mSource } from "gt-react";
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
@@ -33,7 +34,6 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
-  threadGroupDestinations,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -46,7 +46,8 @@ import {
   adjacentGroupMembers,
   placePinnedGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
@@ -247,6 +248,15 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(resolveThreadListStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
+    // Opening the thread clears a failure, but a usage limit still holds, as its sidebar row says.
+    const opened = { ...failed, lastVisitedAt: "2026-03-09T10:06:00.000Z" };
+    expect(resolveThreadStatusPill({ thread: opened })).toBeNull();
+    const limited = {
+      ...opened,
+      runtime: { ...failed.runtime, lastErrorClass: "usage_limit" as const },
+    };
+    expect(resolveThreadListStatus(limited)).toBe("limited");
+    expect(mSource(resolveThreadStatusPill({ thread: limited })?.label)).toBe("Limited");
   });
 });
 
@@ -706,46 +716,6 @@ describe("Working shelf (beta)", () => {
         });
       });
 
-      it("offers a new thread only where one can start, and names machines when they differ", () => {
-        const local = EnvironmentId.make("local");
-        const remote = EnvironmentId.make("remote");
-        const offline = EnvironmentId.make("offline");
-        const web = ProjectId.make("web");
-        const destinations = (members: ReadonlyArray<readonly [EnvironmentId, string]>) =>
-          threadGroupDestinations({
-            members: members.map(([environmentId, projectId]) => ({
-              environmentId,
-              projectId: ProjectId.make(projectId),
-            })),
-            // The offline machine and the archived project take no new thread.
-            projectLabel: ({ environmentId, projectId }) =>
-              environmentId === offline || projectId === "archived" ? null : `Project ${projectId}`,
-            environmentLabel: (environmentId) => `Machine ${environmentId}`,
-          });
-
-        // One place to start: the menu item opens its draft with no submenu.
-        expect(
-          destinations([
-            [local, "web"],
-            [local, "web"],
-            [offline, "web"],
-            [local, "archived"],
-          ]),
-        ).toEqual([
-          {
-            projectRef: { environmentId: local, projectId: web },
-            projectLabel: "Project web",
-            environmentLabel: null,
-          },
-        ]);
-        expect(
-          destinations([
-            [local, "web"],
-            [remote, "web"],
-          ]).map((destination) => `${destination.projectLabel} on ${destination.environmentLabel}`),
-        ).toEqual(["Project web on Machine local", "Project web on Machine remote"]);
-      });
-
       it("moves a group as one block, past another group and never into it", () => {
         expect(resolveSidebarDropTarget(grouped, "heading:G", "s1")).toBeNull();
         expect(resolveSidebarDropTarget(grouped, "heading:G", "b")).toBeNull();
@@ -993,7 +963,7 @@ describe("resolveSidebarRouteReveal", () => {
         delegatedUnderParent: new Set(),
         findThread,
       }),
-    ).toEqual({ pendingKey: hiddenKey, widensScope: true });
+    ).toEqual({ pendingKey: hiddenKey, hiddenThread: hidden });
   });
 });
 

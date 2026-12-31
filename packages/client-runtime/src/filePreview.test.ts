@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
-import { readFilePreviewResponse } from "./filePreview.ts";
+import { advanceSourceContentsRevision, readFilePreviewResponse } from "./filePreview.ts";
 
 describe("readFilePreviewResponse", () => {
   it("supports native AbortSignal implementations without throwIfAborted", async () => {
@@ -26,5 +26,25 @@ describe("readFilePreviewResponse", () => {
     expect(result.text.length).toBe(FILE_TEXT_PREVIEW_MAX_BYTES);
     expect(result.truncated).toBe(true);
     expect(cancelled).toBe(true);
+  });
+
+  it("rejects a file that ends before its known size", async () => {
+    const signal = new AbortController().signal;
+    await expect(readFilePreviewResponse(new Response("half"), signal, 8)).rejects.toThrow(
+      "could not be loaded",
+    );
+  });
+});
+
+describe("advanceSourceContentsRevision", () => {
+  it("advances revision on same-length edits and reverts, keeping reference on identical refreshes", () => {
+    const initial = { contents: "const a = 1;", revision: 0 };
+    const edited = advanceSourceContentsRevision(initial, "const b = 2;");
+    const reverted = advanceSourceContentsRevision(edited, "const a = 1;");
+
+    expect(edited.contents.length).toBe(initial.contents.length);
+    expect(edited.revision).toBe(1);
+    expect(reverted.revision).toBe(2);
+    expect(advanceSourceContentsRevision(reverted, "const a = 1;")).toBe(reverted);
   });
 });

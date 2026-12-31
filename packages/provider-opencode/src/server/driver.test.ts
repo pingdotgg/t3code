@@ -1,17 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- lays out fake opencode binaries with chmod and symlinks synchronously
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -680,12 +676,13 @@ const npmGlobalInstall = (prefix: string, packagePath: ReadonlyArray<string>, bi
   const link = NodePath.join(prefix, "bin", "opencode");
   NodeFS.mkdirSync(NodePath.dirname(link), { recursive: true });
   NodeFS.symlinkSync(target, link);
+  NodeFS.writeFileSync(NodePath.join(prefix, "bin", "npm"), "#!/bin/sh\n", { mode: 0o755 });
   return link;
 };
 const resolveUpdate = (generation: "v1" | "v2", binaryPath: string) =>
   ProviderMaintenance.resolveProviderMaintenanceCapabilitiesEffect(openCodeUpdateFor(generation), {
     binaryPath,
-    env: { PATH: "" },
+    env: { PATH: NodePath.dirname(binaryPath) },
   }).pipe(
     Effect.provideService(
       ChildProcessSpawner.ChildProcessSpawner,
@@ -698,8 +695,9 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "updates npm-global OpenCode by generation and runs upgrade only for its own installer's path",
   () =>
     Effect.gen(function* () {
-      const root = NodeFS.realpathSync(
-        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-opencode-update-")),
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-update-" }),
       );
       const v2Prefix = NodePath.join(root, "v2");
       const v1Prefix = NodePath.join(root, "v1");
@@ -741,7 +739,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         assert.deepStrictEqual(update?.args, ["upgrade", "--method", "curl"]);
         assert.strictEqual(update?.env?.HOME, root);
       }
-    }),
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 const versionOutput: { current: string | undefined } = { current: undefined };

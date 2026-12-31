@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 import { claudeBackgroundSubagentAfterRootInput } from "./claude_background_subagent_after_root/input.ts";
 import { assertClaudeBackgroundSubagentAfterRootOutput } from "./claude_background_subagent_after_root/output.ts";
@@ -12,6 +12,8 @@ import { assertClaudeBackgroundWakeBeforeQueuedPromptOutput } from "./claude_bac
 import { claudeBackgroundWakeBeforeQueuedPromptNoEchoInput } from "./claude_background_wake_before_queued_prompt_no_echo/input.ts";
 import { assertClaudeBackgroundWakeBeforeQueuedPromptNoEchoOutput } from "./claude_background_wake_before_queued_prompt_no_echo/output.ts";
 import { assertClaudeBackgroundTaskInterruptOutput } from "./claude_background_task_interrupt/output.ts";
+import { claudeBackgroundMcpTaskInput } from "./claude_background_mcp_task/input.ts";
+import { assertClaudeBackgroundMcpTaskOutput } from "./claude_background_mcp_task/output.ts";
 import { claudeBackgroundMonitorWakeInput } from "./claude_background_monitor_wake/input.ts";
 import { assertClaudeBackgroundMonitorWakeOutput } from "./claude_background_monitor_wake/output.ts";
 import { claudeBackgroundTaskWakeInput } from "./claude_background_task_wake/input.ts";
@@ -24,10 +26,14 @@ import { assertClaudeCompactAfterPeerTurnOutput } from "./claude_compact_after_p
 import { assertClaudeCompactAfterPeerTurnNoEchoOutput } from "./claude_compact_after_peer_turn_no_echo/output.ts";
 import { claudeCompactAfterResumeWakeInput } from "./claude_compact_after_resume_wake/input.ts";
 import { assertClaudeCompactAfterResumeWakeOutput } from "./claude_compact_after_resume_wake/output.ts";
+import { claudeCompactBetweenTurnsInput } from "./claude_compact_between_turns/input.ts";
+import { assertClaudeCompactBetweenTurnsOutput } from "./claude_compact_between_turns/output.ts";
 import { claudeIdleResumeInput } from "./claude_idle_resume/input.ts";
 import { assertClaudeIdleResumeOutput } from "./claude_idle_resume/output.ts";
 import { claudeAutoModeInput } from "./claude_auto_mode/input.ts";
 import { assertClaudeAutoModeOutput } from "./claude_auto_mode/output.ts";
+import { claudeAutoModeBlockedInput } from "./claude_auto_mode_blocked/input.ts";
+import { assertClaudeAutoModeBlockedOutput } from "./claude_auto_mode_blocked/output.ts";
 import { claudeAutoModeUnavailableInput } from "./claude_auto_mode_unavailable/input.ts";
 import { assertClaudeAutoModeUnavailableOutput } from "./claude_auto_mode_unavailable/output.ts";
 import { claudeLocalBashTaskInput } from "./claude_local_bash_task/input.ts";
@@ -38,6 +44,8 @@ import { claudeNestedSubagentModelInput } from "./claude_nested_subagent_model/i
 import { assertClaudeNestedSubagentModelOutput } from "./claude_nested_subagent_model/output.ts";
 import { claudeMcpToolPresentationInput } from "./claude_mcp_tool_presentation/input.ts";
 import { assertClaudeMcpToolPresentationOutput } from "./claude_mcp_tool_presentation/output.ts";
+import { claudeSendUserMessageInput } from "./claude_send_user_message/input.ts";
+import { assertClaudeSendUserMessageOutput } from "./claude_send_user_message/output.ts";
 import { claudeResultIsErrorInput } from "./claude_result_is_error/input.ts";
 import { assertClaudeResultIsErrorOutput } from "./claude_result_is_error/output.ts";
 import { assertClaudeUsageLimitOutput } from "./usage_limit/claude_output.ts";
@@ -61,11 +69,10 @@ import {
 } from "./kiro_permission_modes/output.ts";
 import { kiroSubagentInterruptInput } from "./kiro_subagent_interrupt/input.ts";
 import { assertKiroSubagentInterruptOutput } from "./kiro_subagent_interrupt/output.ts";
-import { assertClaudeMessageSteeringOutput } from "./message_steering/claude_output.ts";
-import { assertMessageSteeringOutput } from "./message_steering/codex_output.ts";
-import { assertCursorMessageSteeringOutput } from "./message_steering/cursor_output.ts";
-import { assertFxMessageSteeringOutput } from "./message_steering/fx_output.ts";
-import { assertSteeredMessageOutput } from "./message_steering/shared_output.ts";
+import {
+  assertNativeSteerOutput,
+  assertRestartSteerOutput,
+} from "./message_steering/shared_output.ts";
 import { messageSteeringInput } from "./message_steering/input.ts";
 import { assertPiMessageSteeringOutput } from "./message_steering/pi_output.ts";
 import { MUSE_PERMISSION_DECLINED_FILE, musePermissionInput } from "./muse_permission/input.ts";
@@ -100,7 +107,6 @@ import { openCode2RevertInput } from "./opencode2_revert/input.ts";
 import { assertOpenCode2RevertOutput } from "./opencode2_revert/output.ts";
 import { assertOpenCode2InboxOutput } from "./opencode2_inbox/output.ts";
 import { openCode2CommandInput } from "./opencode2_command/input.ts";
-import { assertOpenCode2CommandOutput } from "./opencode2_command/output.ts";
 import { openCode2CompactionInput } from "./opencode2_compaction/input.ts";
 import { assertOpenCode2CompactionOutput } from "./opencode2_compaction/output.ts";
 import { openCode2InterruptInput } from "./opencode2_interrupt/input.ts";
@@ -119,7 +125,6 @@ import { openCode2ResumeAfterRestartInput } from "./opencode2_resume_after_resta
 import { assertOpenCode2ResumeAfterRestartOutput } from "./opencode2_resume_after_restart/output.ts";
 import { openCode2SimpleInput } from "./opencode2_simple/input.ts";
 import { openCode2SkillInput } from "./opencode2_skill/input.ts";
-import { assertOpenCode2SkillOutput } from "./opencode2_skill/output.ts";
 import { assertOpenCode2SimpleOutput } from "./opencode2_simple/output.ts";
 import { assertOpenCode2MissingStepUsageOutput } from "./opencode2_missing_step_usage/output.ts";
 import { assertCodexModelRerouteOutput } from "./codex_model_reroute/output.ts";
@@ -148,8 +153,10 @@ import { skillInvocationInput } from "./skill_invocation/input.ts";
 import { assertSimpleOutput } from "./simple/codex_output.ts";
 import { assertPiSimpleOutput } from "./simple/pi_output.ts";
 import { simpleInput } from "./simple/input.ts";
-import { malformedSessionUpdateInput } from "./malformed_session_update/input.ts";
-import { assertMalformedSessionUpdateOutput } from "./malformed_session_update/output.ts";
+import {
+  MALFORMED_SESSION_UPDATE_PROMPT,
+  malformedSessionUpdateInput,
+} from "./malformed_session_update/input.ts";
 import { assertSubagentOutput } from "./subagent/codex_output.ts";
 import { assertClaudeSubagentOutput } from "./subagent/claude_output.ts";
 import { subagentInput } from "./subagent/input.ts";
@@ -181,8 +188,7 @@ import { assertTodoListOutput } from "./todo_list/codex_output.ts";
 import { assertTodoListCursorOutput } from "./todo_list/cursor_output.ts";
 import { assertTodoListRegistryOutput } from "./todo_list/shared_output.ts";
 import { todoListInput } from "./todo_list/input.ts";
-import { assertToolCallDeniedWriteClaudeOutput } from "./tool_call_denied_write/claude_output.ts";
-import { assertToolCallDeniedWriteFxOutput } from "./tool_call_denied_write/fx_output.ts";
+import { assertToolCallDeniedWriteOutput } from "./tool_call_denied_write/output.ts";
 import {
   DENIED_WRITE_POLICY,
   TOOL_CALL_DENIED_WRITE_TARGET,
@@ -211,7 +217,6 @@ import { toolCallRestrictedGranularInput } from "./tool_call_restricted_granular
 import { assertToolCallWorkspaceNeverClaudeOutput } from "./tool_call_workspace_never/claude_output.ts";
 import { assertToolCallWorkspaceNeverOutput } from "./tool_call_workspace_never/codex_output.ts";
 import { toolCallWorkspaceNeverInput } from "./tool_call_workspace_never/input.ts";
-import { assertTurnInterruptClaudeOutput } from "./turn_interrupt/claude_output.ts";
 import { assertCommandOutputStreamingOutput } from "./command_output_streaming/output.ts";
 import { commandOutputStreamingInput } from "./command_output_streaming/input.ts";
 import { assertTurnInterruptOutput } from "./turn_interrupt/codex_output.ts";
@@ -239,6 +244,7 @@ import { assertWebSearchOutput } from "./web_search/codex_output.ts";
 import { webSearchInput } from "./web_search/input.ts";
 import {
   ACP_REGISTRY_MODEL_SELECTION,
+  assertPromptReply,
   CLAUDE_MODEL_SELECTION,
   CODEX_MODEL_SELECTION,
   CURSOR_MODEL_SELECTION,
@@ -246,7 +252,9 @@ import {
   KIRO_MODEL_SELECTION,
   MUSE_MODEL_SELECTION,
   OPENCODE_MODEL_SELECTION,
+  OPENCODE2_COMMAND_PROMPT,
   OPENCODE2_MODEL_SELECTION,
+  OPENCODE2_SKILL_PROMPT,
   PI_MODEL_SELECTION,
   READ_ONLY_NEVER_POLICY,
   READ_ONLY_ON_REQUEST_POLICY,
@@ -377,6 +385,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
     ],
   },
   {
+    name: "claude_compact_between_turns",
+    buildInput: claudeCompactBetweenTurnsInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        transcriptFile: new URL(
+          "./claude_compact_between_turns/claude_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        assertOutput: assertClaudeCompactBetweenTurnsOutput,
+      },
+    ],
+  },
+  {
     name: "claude_compact_after_peer_turn_no_echo",
     buildInput: claudeCompactAfterPeerTurnNoEchoInput,
     providers: [
@@ -388,6 +411,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
         assertOutput: assertClaudeCompactAfterPeerTurnNoEchoOutput,
+      },
+    ],
+  },
+  {
+    name: "claude_background_mcp_task",
+    buildInput: claudeBackgroundMcpTaskInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        transcriptFile: new URL(
+          "./claude_background_mcp_task/claude_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        assertOutput: assertClaudeBackgroundMcpTaskOutput,
       },
     ],
   },
@@ -430,6 +468,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         transcriptFile: new URL("./claude_auto_mode/claude_transcript.ndjson", import.meta.url),
         modelSelection: CLAUDE_MODEL_SELECTION,
         assertOutput: assertClaudeAutoModeOutput,
+      },
+    ],
+  },
+  {
+    name: "claude_auto_mode_blocked",
+    buildInput: claudeAutoModeBlockedInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        transcriptFile: new URL(
+          "./claude_auto_mode_blocked/claude_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        assertOutput: assertClaudeAutoModeBlockedOutput,
       },
     ],
   },
@@ -505,6 +558,21 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         ),
         modelSelection: CLAUDE_MODEL_SELECTION,
         assertOutput: assertClaudeMcpToolPresentationOutput,
+      },
+    ],
+  },
+  {
+    name: "claude_send_user_message",
+    buildInput: claudeSendUserMessageInput,
+    providers: [
+      {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        transcriptFile: new URL(
+          "./claude_send_user_message/claude_transcript.ndjson",
+          import.meta.url,
+        ),
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        assertOutput: assertClaudeSendUserMessageOutput,
       },
     ],
   },
@@ -709,7 +777,10 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
           import.meta.url,
         ),
         modelSelection: ACP_REGISTRY_MODEL_SELECTION,
-        assertOutput: assertMalformedSessionUpdateOutput,
+        assertOutput: assertPromptReply(
+          MALFORMED_SESSION_UPDATE_PROMPT,
+          "malformed update fixture ok",
+        ),
       },
     ],
   },
@@ -814,7 +885,7 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         modelSelection: CLAUDE_MODEL_SELECTION,
         runtimePolicyOverride: DENIED_WRITE_POLICY,
         expectedAbsentWorkspacePaths: [TOOL_CALL_DENIED_WRITE_TARGET],
-        assertOutput: assertToolCallDeniedWriteClaudeOutput,
+        assertOutput: assertToolCallDeniedWriteOutput,
       },
       {
         driver: ProviderDriverKind.make("fx"),
@@ -822,7 +893,7 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         modelSelection: FX_MODEL_SELECTION,
         runtimePolicyOverride: DENIED_WRITE_POLICY,
         expectedAbsentWorkspacePaths: [TOOL_CALL_DENIED_WRITE_TARGET],
-        assertOutput: assertToolCallDeniedWriteFxOutput,
+        assertOutput: assertToolCallDeniedWriteOutput,
       },
     ],
   },
@@ -1303,8 +1374,12 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
   },
   ...(
     [
-      ["opencode2_command", openCode2CommandInput, assertOpenCode2CommandOutput],
-      ["opencode2_skill", openCode2SkillInput, assertOpenCode2SkillOutput],
+      [
+        "opencode2_command",
+        openCode2CommandInput,
+        assertPromptReply(OPENCODE2_COMMAND_PROMPT, "HELLO WORLD"),
+      ],
+      ["opencode2_skill", openCode2SkillInput, assertPromptReply(OPENCODE2_SKILL_PROMPT, "MANGO")],
     ] as const
   ).map(([name, buildInput, assertOutput]) => ({
     name,
@@ -1665,31 +1740,31 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         driver: ProviderDriverKind.make("codex"),
         transcriptFile: new URL("./message_steering/codex_transcript.ndjson", import.meta.url),
         modelSelection: CODEX_MODEL_SELECTION,
-        assertOutput: assertMessageSteeringOutput,
+        assertOutput: assertNativeSteerOutput,
       },
       {
         driver: ProviderDriverKind.make("claudeAgent"),
         transcriptFile: new URL("./message_steering/claude_transcript.ndjson", import.meta.url),
         modelSelection: CLAUDE_MODEL_SELECTION,
-        assertOutput: assertClaudeMessageSteeringOutput,
+        assertOutput: assertNativeSteerOutput,
       },
       {
         driver: ProviderDriverKind.make("cursor"),
         transcriptFile: new URL("./message_steering/cursor_transcript.ndjson", import.meta.url),
         modelSelection: CURSOR_MODEL_SELECTION,
-        assertOutput: assertCursorMessageSteeringOutput,
+        assertOutput: assertNativeSteerOutput,
       },
       {
         driver: ProviderDriverKind.make("fx"),
         transcriptFile: new URL("./message_steering/fx_transcript.ndjson", import.meta.url),
         modelSelection: FX_MODEL_SELECTION,
-        assertOutput: assertFxMessageSteeringOutput,
+        assertOutput: assertNativeSteerOutput,
       },
       {
         driver: ProviderDriverKind.make("acpRegistry"),
         transcriptFile: new URL("./message_steering/registry_transcript.ndjson", import.meta.url),
         modelSelection: ACP_REGISTRY_MODEL_SELECTION,
-        assertOutput: assertSteeredMessageOutput,
+        assertOutput: assertRestartSteerOutput,
       },
       {
         driver: ProviderDriverKind.make("pi"),
@@ -1715,7 +1790,7 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         transcriptFile: new URL("./turn_interrupt/claude_transcript.ndjson", import.meta.url),
         modelSelection: CLAUDE_MODEL_SELECTION,
         runtimePolicyOverride: WORKSPACE_NEVER_POLICY,
-        assertOutput: assertTurnInterruptClaudeOutput,
+        assertOutput: assertTurnInterruptOutput,
       },
       {
         driver: ProviderDriverKind.make("fx"),

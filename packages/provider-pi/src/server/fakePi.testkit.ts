@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -17,6 +17,7 @@ import { makePiAdapter, PI_PROVIDER, PiAdapterDriver, type PiAdapterOptions } fr
 import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_INLINE_CONTEXT_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import type { PiRpcRecord } from "./rpc.ts";
@@ -214,6 +215,7 @@ export interface FakePiOptions {
 const SERVICE_TIER_CMD = `/${PI_T3_SERVICE_TIER_COMMAND}`;
 const EXTENSION_CMDS = [
   SERVICE_TIER_CMD,
+  `/${PI_T3_INLINE_CONTEXT_COMMAND}`,
   `/${PI_T3_PREPARED_COMPACTION_COMMAND}`,
   `/${PI_T3_COMPACTION_POINT_COMMAND}`,
 ];
@@ -551,6 +553,8 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
   readonly leafIdFor?: (file: string, entries: ReadonlyArray<FakePiSessionEntry>) => string | null;
   readonly hangSwitch?: Deferred.Deferred<void>;
   readonly persistFork?: boolean;
+  /** Fails `get_entries` without `since`, as Pi's response for a long session exceeds the RPC record limit. */
+  readonly oversizedFullListing?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const sessions = new Map<string, ReadonlyArray<FakePiSessionEntry>>();
@@ -580,6 +584,13 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
         const leafId = options.leafIdFor
           ? options.leafIdFor(liveFile, entries)
           : (entries.at(-1)?.id ?? null);
+        if (typeof req.since === "string") {
+          const i = entries.findIndex(({ id }) => id === req.since);
+          if (i === -1) return { ...res, success: false, error: `Entry not found: ${req.since}` };
+          return { ...res, data: { entries: entries.slice(i + 1), leafId } };
+        }
+        if (options.oversizedFullListing)
+          return { ...res, success: false, error: "response is larger than the limit" };
         return { ...res, data: { entries, leafId } };
       }
       if (req.type === "switch_session") {

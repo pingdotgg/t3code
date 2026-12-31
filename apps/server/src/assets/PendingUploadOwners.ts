@@ -1,4 +1,4 @@
-import { ATTACHMENT_UPLOAD_URL_TTL_MS } from "@t3tools/contracts";
+import { ATTACHMENT_UPLOAD_URL_TTL_MS } from "@t3tools/contracts/assets";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

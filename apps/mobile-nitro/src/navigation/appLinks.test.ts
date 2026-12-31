@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { parseAppLink } from "./appLinks.ts";
-import { notificationLinkFromBody } from "./notificationLinks.ts";
+import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 
 describe("parseAppLink", () => {
   it("maps apps/mobile paths across t3nitro, t3code, and https://app.t3.codes", () => {
@@ -44,6 +44,7 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "Environment", environmentId: "env" },
     });
+    expect(parseAppLink("t3nitro://wrapped")).toEqual({ kind: "wrapped" });
     expect(parseAppLink("t3nitro://workflows")).toEqual({ kind: "workflows" });
     expect(parseAppLink("t3nitro://workflows/env/run")).toEqual({
       kind: "workflow-run",
@@ -137,7 +138,7 @@ describe("parseAppLink", () => {
     });
   });
 
-  it("parses settings routes including diagnostics, scheduled-tasks/new, and direct language", () => {
+  it("parses settings routes including web page names, licenses, and scheduled-tasks/new", () => {
     expect(parseAppLink("t3nitro://settings/language")).toEqual({
       kind: "settings",
       screen: { name: "Language" },
@@ -145,6 +146,16 @@ describe("parseAppLink", () => {
     expect(parseAppLink("https://app.t3.codes/settings/diagnostics")).toEqual({
       kind: "settings",
       screen: { name: "Diagnostics" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/storage")).toEqual({
+      kind: "settings",
+      screen: { name: "ServerSettings", page: "maintenance" },
+    });
+    expect(
+      parseAppLink("t3code://settings/open-source-licenses/%40effect%2Fatom-react%404.1.5"),
+    ).toEqual({
+      kind: "settings",
+      screen: { name: "LicenseDetail", entryKey: "@effect/atom-react@4.1.5" },
     });
     expect(parseAppLink("t3code://settings/scheduled-tasks/new")).toEqual({
       kind: "settings",
@@ -204,6 +215,26 @@ describe("parseAppLink", () => {
     expect(parseAppLink("t3nitro://workflows/env")).toBeNull();
     expect(parseAppLink("t3nitro://pull-requests/env/proj/repo/abc")).toBeNull();
     expect(parseAppLink("t3code://settings/constructor")).toBeNull();
+    expect(parseAppLink("t3code://settings/voice/advanced/extra")).toBeNull();
+    expect(parseAppLink("t3code://settings/voice/other")).toBeNull();
+    expect(parseAppLink("t3code://new/other")).toBeNull();
+    expect(parseAppLink("t3code://new/project/extra")).toBeNull();
+  });
+
+  it("maps classic thread-preferences, voice/advanced, and new/project links", () => {
+    expect(parseAppLink("t3code://settings/thread-preferences")).toEqual({
+      kind: "settings",
+      screen: { name: "ServerSettings", page: "threads" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/voice/advanced")).toEqual({
+      kind: "settings",
+      screen: { name: "VoiceAdvanced" },
+    });
+    expect(parseAppLink("t3code://new/project")).toEqual({ kind: "new-chat" });
+    expect(parseAppLink("https://app.t3.codes/new/project?prompt=Start+app")).toEqual({
+      kind: "new-chat",
+      promptSearch: "prompt=Start+app",
+    });
   });
 });
 
@@ -217,5 +248,20 @@ describe("notificationLinkFromBody", () => {
     expect(
       notificationLinkFromBody('{"deepLink":"/settings","environmentId":"e","threadId":"t"}'),
     ).toEqual({ kind: "thread", environmentId: "e", threadId: "t" });
+  });
+});
+
+describe("threadDeepLinkOnScreen", () => {
+  it("names the open thread on its own pages, not one whose sheet opened over the list", () => {
+    const params = { environmentId: "env", threadId: "mcp:launch:1" };
+    const home = { name: "Home" };
+    const thread = { name: "Thread", params };
+    const link = "/threads/env/mcp%3Alaunch%3A1";
+
+    expect(threadDeepLinkOnScreen([home, thread])).toBe(link);
+    expect(threadDeepLinkOnScreen([home, thread, { name: "ThreadFiles", params }])).toBe(link);
+    expect(threadDeepLinkOnScreen([home, thread, { name: "ThreadAgents", params }])).toBe(link);
+    expect(threadDeepLinkOnScreen([home, { name: "ThreadHandoff", params }])).toBeUndefined();
+    expect(threadDeepLinkOnScreen([home])).toBeUndefined();
   });
 });

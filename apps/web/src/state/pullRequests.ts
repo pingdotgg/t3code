@@ -19,14 +19,16 @@ import {
   pullRequestHostAnswer,
   type PullRequestPendingEdit,
 } from "@t3tools/client-runtime/state/pull-requests";
+import { isAwaitingAnswer } from "@t3tools/client-runtime/state/runtime";
 
 export { newestPullRequestSummary };
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
   PullRequestListResult,
   PullRequestOperationError,
   PullRequestUnavailableError,
-  type EnvironmentId,
-  type ProjectId,
+  type PullRequestCheck,
   type PullRequestChecksState,
   type PullRequestFilesViewedResult,
   type PullRequestListInput,
@@ -36,9 +38,8 @@ import {
   type PullRequestListEntry,
   type PullRequestRef,
   type PullRequestSummary,
-  type RepositoryIdentity,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,
@@ -50,18 +51,18 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import type { EnvironmentPullRequestStat } from "../components/pullRequest/pullRequestList.logic";
 import {
   UNDATED_PULL_REQUEST_UPDATED_AT,
-  type EnvironmentPullRequestStat,
-} from "../components/pullRequest/pullRequestList.logic";
-import {
   readPullRequestDetailSnapshot,
   writePullRequestDetailSnapshot,
-} from "../components/pullRequest/pullRequestDetail.logic";
+} from "../components/pullRequest/pullRequestSnapshotStorage";
 import { pullRequestChecksState } from "../components/pullRequest/pullRequestPresentation";
 import { useGuideRunStore } from "../components/pullRequest/guide/guideRunStore";
 import { formatEnvironmentQueryError } from "./query";
@@ -72,6 +73,7 @@ export interface ObservedPullRequestSummary {
   readonly summary: PullRequestSummary;
   /** Client arrival time, the only ordering older servers leave us for same-dated snapshots. */
   readonly observedAt: number;
+  readonly rows?: ObservedPullRequestChecks["rows"];
 }
 
 /** A stored snapshot carries no edit, so a shared summary dated the same wins over it. */
@@ -210,6 +212,8 @@ export interface ObservedPullRequestChecks {
   readonly readAt: number | undefined;
   /** Client arrival time. */
   readonly observedAt: number;
+  /** Shows which required checks are unreported; absent when the read cannot tell. */
+  readonly rows?: ReadonlyArray<PullRequestCheck> | undefined;
 }
 
 /**
@@ -220,6 +224,8 @@ export interface ObservedPullRequestChecks {
 export interface PullRequestObservations {
   readonly metadata: ObservedPullRequestSummary | null;
   readonly checks: ObservedPullRequestChecks | null;
+  /** The newest read with rows. A list can be newer than it and still know less. */
+  readonly checkRows?: ObservedPullRequestChecks | null;
 }
 
 const noObservations: PullRequestObservations = { metadata: null, checks: null };
@@ -236,6 +242,11 @@ const observedMetadataAtom = Atom.family((key: string) =>
   Atom.make((get) => get(pullRequestObservationsAtom(key)).metadata?.summary),
 );
 
+const observedMergeabilityRows = new WeakMap<
+  PullRequestListEntry,
+  WeakMap<PullRequestSummary, PullRequestListEntry>
+>();
+
 // A detail read can settle a conflict while the page still holds an older list or continuation.
 export function withObservedMergeability<Entry extends PullRequestListEntry>(
   get: <A>(atom: Atom.Atom<A>) => A,
@@ -247,22 +258,56 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
     ? entry
     : pullRequestObservationReference(entry, projectRepositoryIdentity(get, environmentId, entry));
   const summary = get(observedMetadataAtom(pullRequestSummaryKey(environmentId, reference)));
-  return summary?.mergeability === undefined || !acceptsObservedMergeability(entry, summary)
-    ? entry
-    : { ...entry, mergeability: summary.mergeability };
+  if (summary?.mergeability === undefined || !acceptsObservedMergeability(entry, summary)) {
+    return entry;
+  }
+  // The same row for the same observation, so list readers can compare rows by identity.
+  let bySummary = observedMergeabilityRows.get(entry);
+  if (bySummary === undefined) {
+    bySummary = new WeakMap();
+    observedMergeabilityRows.set(entry, bySummary);
+  }
+  let row = bySummary.get(summary) as Entry | undefined;
+  if (row === undefined) {
+    row = { ...entry, mergeability: summary.mergeability };
+    bySummary.set(summary, row);
+  }
+  return row;
+}
+
+function isNewerChecksRead(
+  previous: ObservedPullRequestChecks | null | undefined,
+  incoming: ObservedPullRequestChecks,
+): boolean {
+  return (
+    previous == null ||
+    (previous.readAt !== undefined && incoming.readAt !== undefined
+      ? incoming.readAt >= previous.readAt
+      : incoming.observedAt >= previous.observedAt)
+  );
 }
 
 export function observePullRequestChecks(
   current: PullRequestObservations,
   incoming: ObservedPullRequestChecks,
 ): PullRequestObservations {
-  const previous = current.checks;
-  const newer =
-    previous === null ||
-    (previous.readAt !== undefined && incoming.readAt !== undefined
-      ? incoming.readAt >= previous.readAt
-      : incoming.observedAt >= previous.observedAt);
-  return newer ? { ...current, checks: incoming } : current;
+  const newer = isNewerChecksRead(current.checks, incoming);
+  const newerRows = incoming.rows !== undefined && isNewerChecksRead(current.checkRows, incoming);
+  if (!newer && !newerRows) return current;
+  return {
+    ...current,
+    ...(newer ? { checks: incoming } : {}),
+    ...(newerRows ? { checkRows: incoming } : {}),
+  };
+}
+
+// The host's rollup passes while a required check has yet to report.
+function observedChecksState({ checks, checkRows }: PullRequestObservations) {
+  return checks?.checksState === "passing" &&
+    checkRows?.checksState !== "passing" &&
+    checkRows?.rows?.some((check) => check.unreported)
+    ? "pending"
+    : checks?.checksState;
 }
 
 export function observePullRequestMetadata(
@@ -278,6 +323,7 @@ export function observePullRequestMetadata(
         checksState,
         readAt: incoming.summary.observedAt,
         observedAt: incoming.observedAt,
+        rows: incoming.rows,
       });
 }
 
@@ -290,12 +336,13 @@ const summariesWithChecks = new WeakMap<PullRequestSummary, PullRequestSummary>(
 export function observedPullRequestSummary(
   observations: PullRequestObservations,
 ): PullRequestSummary | null {
-  const { metadata, checks } = observations;
+  const { metadata } = observations;
   if (metadata === null) return null;
-  if (checks === null) return metadata.summary;
+  const checksState = observedChecksState(observations);
+  if (checksState === undefined) return metadata.summary;
   const cached = summariesWithChecks.get(metadata.summary);
-  if (cached?.checksState === checks.checksState) return cached;
-  const summary = { ...metadata.summary, checksState: checks.checksState };
+  if (cached?.checksState === checksState) return cached;
+  const summary = { ...metadata.summary, checksState };
   summariesWithChecks.set(metadata.summary, summary);
   return summary;
 }
@@ -316,9 +363,10 @@ function observePullRequestSummary(
   key: string,
   summary: PullRequestSummary,
   observedAt: number,
+  rows: ObservedPullRequestChecks["rows"],
 ): void {
   recordObservation(registry, key, (current) =>
-    observePullRequestMetadata(current, { summary, observedAt }),
+    observePullRequestMetadata(current, { summary, observedAt, rows }),
   );
 }
 
@@ -535,6 +583,8 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
           checkoutObservationKey(registry, environmentId, entry),
           pullRequestListEntryToSummary(entry),
           observedAt,
+          // Nothing is awaited once a pull request is closed.
+          entry.state === "open" ? undefined : [],
         );
       }
     }),
@@ -549,6 +599,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
         checkoutObservationKey(registry, environmentId, input),
         { ...detail, checksState: pullRequestChecksState(detail.checks) },
         at,
+        detail.checks,
       );
     }),
   checks: ({ environmentId, input }, checks, registry) =>
@@ -562,6 +613,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
             checksState: pullRequestChecksState(checks.checks),
             readAt: checks.observedAt,
             observedAt,
+            rows: checks.checks,
           }),
       );
     }),
@@ -591,6 +643,8 @@ export const linkedPullRequestDetailAtom = createLinkedPullRequestSummaryAtomFam
         checkoutObservationKey(registry, environmentId, input),
         summary,
         observedAt,
+        // Linked summaries count required checks, so passing means every one reported.
+        summary.checksState === "passing" ? [] : undefined,
       ),
     ),
 );
@@ -937,6 +991,8 @@ interface MergedEnvironmentQueryView<Input, A> {
   /** Targets whose latest read failed, even when an earlier answer is still shown. */
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<Input>>;
   readonly isPending: boolean;
+  /** A target is reading and has not failed; a retry after a failure is pending but not this. */
+  readonly awaitingFirstAnswer: boolean;
 }
 
 const failedListObservedAt = new WeakMap<object, number>();
@@ -978,9 +1034,11 @@ function createMergedEnvironmentQuery<Input, A>(
       const failed: Array<EnvironmentQueryTarget<Input>> = [];
       let error: MergedEnvironmentQueryView<Input, A>["error"] = null;
       let isPending = false;
+      let awaitingFirstAnswer = false;
       for (const target of targets) {
         const result = get(atomFor(target));
         isPending ||= result.waiting;
+        awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result.waiting) pendingEnvironments.add(target.environmentId);
         if (result._tag === "Failure" && error === null) {
           error = {
@@ -1005,6 +1063,7 @@ function createMergedEnvironmentQuery<Input, A>(
         error,
         failed,
         isPending,
+        awaitingFirstAnswer,
         // Another batch can still find a readable checkout on this environment.
         observations: observations.filter(
           ([environmentId]) => !pendingEnvironments.has(environmentId),
@@ -1018,6 +1077,7 @@ function createMergedEnvironmentQuery<Input, A>(
     error: null,
     failed: [],
     isPending: false,
+    awaitingFirstAnswer: false,
   }).pipe(Atom.withLabel(`${label}:empty`));
   return function useMergedQuery(targets: ReadonlyArray<EnvironmentQueryTarget<Input>>) {
     const key = JSON.stringify(targets);
@@ -1105,6 +1165,7 @@ export interface MergedPullRequestListView {
   readonly error: EnvironmentQueryError | null;
   readonly failed: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>;
   readonly isPending: boolean;
+  readonly awaitingFirstAnswer: boolean;
   readonly observations: ReadonlyArray<readonly [EnvironmentId, PullRequestListResult, number]>;
   readonly refresh: (targets?: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>) => void;
   readonly retry: () => void;
@@ -1122,6 +1183,7 @@ export function usePullRequestList(
     error: query.error,
     failed: query.failed,
     isPending: query.isPending,
+    awaitingFirstAnswer: query.awaitingFirstAnswer,
     observations: query.observations,
     refresh: query.refresh,
     retry: query.retry,
@@ -1138,6 +1200,7 @@ export function usePullRequestHostList(
     error: query.error,
     failed: query.failed,
     isPending: query.isPending,
+    awaitingFirstAnswer: query.awaitingFirstAnswer,
     observations: query.observations,
     refresh: query.refresh,
     retry: query.retry,
