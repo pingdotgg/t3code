@@ -19,6 +19,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ProviderTurn,
@@ -256,6 +257,7 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  readonly providers?: ReadonlyArray<ServerProvider>;
 }
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
@@ -827,7 +829,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
+    Layer.provide(ProviderRegistryMock.layer(options?.providers ?? [boxClaude])),
     Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
     Layer.provide(
       Layer.effect(
@@ -1524,6 +1526,111 @@ it.effect.each([
         );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("options named for a task there replace only those of the parent's", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const effort = { id: "reasoningEffort", value: "high" };
+      const lowEffort = { id: "reasoningEffort", value: "low" };
+      const program = { id: "cyberAccessProgram", value: "standard" };
+      const mode = { id: "_t3/session-mode", value: "yolo" };
+      const { thread, a } = yield* setupDelegation({
+        access: "auto-accept-edits",
+        parentModelSelection: { ...modelSelection, options: [effort, program, mode] },
+      });
+      const launchedOptions = Effect.fn(function* (target: object) {
+        const result = yield* a.call("delegate_task", {
+          task: "Run the suite on the box.",
+          target: { environmentId: box.environmentId, ...target },
+        });
+        expect(result.isError, JSON.stringify(result.content)).toBe(false);
+        return (yield* Ref.get(thread.launchedWith))?.modelSelection.options;
+      });
+
+      // The parent's agent mode still stays behind on a link below full access.
+      expect(yield* launchedOptions({ options: [lowEffort] })).toEqual([program, lowEffort]);
+      expect(yield* launchedOptions({ options: [] })).toEqual([]);
+      expect(yield* launchedOptions({ model: "gpt-another", options: [lowEffort] })).toEqual([
+        lowEffort,
+      ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("the parent's options that the project there refuses stay behind", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const select = (id: string, values: ReadonlyArray<string>) => ({
+        id,
+        label: id,
+        type: "select" as const,
+        options: values.map((value) => ({ id: value, label: value })),
+      });
+      const modelsWith = (...optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>) => [
+        {
+          slug: modelSelection.model,
+          name: "GPT-5.4",
+          isCustom: false,
+          capabilities: { optionDescriptors },
+        },
+      ];
+      const agent = { ...select("agent", ["plan", "build"]), role: "mode" as const };
+      const verbosities = select("verbosity", ["low"]);
+      // The machine offers all the parent's options, but the project's own config does not.
+      const boxCodex: ServerProvider = {
+        ...boxClaude,
+        instanceId,
+        driver,
+        models: modelsWith(
+          select("reasoningEffort", ["low", "high"]),
+          verbosities,
+          select("serviceTier", ["priority"]),
+          agent,
+        ),
+        workspaceSnapshots: [
+          {
+            cwd: "/srv/app",
+            checkedAt: boxClaude.checkedAt,
+            slashCommands: [],
+            skills: [],
+            models: modelsWith(select("reasoningEffort", ["low"]), verbosities, agent),
+          },
+        ],
+      };
+      const effort = { id: "reasoningEffort", value: "high" };
+      const lowEffort = { id: "reasoningEffort", value: "low" };
+      const verbosity = { id: "verbosity", value: "low" };
+      const tier = { id: "serviceTier", value: "priority" };
+      // Only the box knows that this one is an agent mode, which the link may not pick.
+      const build = { id: "agent", value: "build" };
+      const { thread, a } = yield* setupDelegation({
+        access: "auto-accept-edits",
+        parentModelSelection: { ...modelSelection, options: [effort, verbosity, tier, build] },
+        box: { providers: [boxCodex] },
+      });
+      const delegate = (target: object) =>
+        a.call("delegate_task", {
+          task: "Run the suite on the box.",
+          target: { environmentId: box.environmentId, ...target },
+        });
+
+      const partial = yield* delegate({ options: [lowEffort] });
+      expect(partial.isError, JSON.stringify(partial.content)).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection.options).toEqual([
+        verbosity,
+        lowEffort,
+      ]);
+
+      expect((yield* delegate({})).isError).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection.options).toEqual([verbosity]);
+
+      // An option the caller named is still refused.
+      const unknown = yield* delegate({ options: [tier] });
+      expect(unknown.isError).toBe(true);
+      expect(JSON.stringify(unknown.content)).toContain("Unknown option serviceTier");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a task naming another driver there runs on it with the options saved there", () =>
