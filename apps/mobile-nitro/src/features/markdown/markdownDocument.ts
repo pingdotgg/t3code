@@ -246,10 +246,26 @@ function multilineFileLinks(
   return { markdown: cursor === 0 ? markdown : out + markdown.slice(cursor), closed };
 }
 
+// The renderer asks for link targets immediately after preparing the streaming tail.
+// Remember only unchanged input so a rewritten link still gets its normal second pass.
+let unchangedProse: string | undefined;
+
+function prepareProseFileLinks(text: string, windowsDrivePaths?: boolean): string {
+  const linked = markdownWithProseFileLinks(text, windowsDrivePaths);
+  // Link targets enable drive paths. Both C:\ and file:///C%3A/ need a colon before a slash.
+  unchangedProse =
+    text.length <= 64 * 1024 &&
+    linked === text &&
+    (windowsDrivePaths !== false || !/:[\\/]/.test(text))
+      ? text
+      : undefined;
+  return linked;
+}
+
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
 function linkTargets(prepared: string) {
   // Bare file paths in prose become links, so their destinations are found the way they are made.
-  const linked = markdownWithProseFileLinks(prepared);
+  const linked = prepared === unchangedProse ? prepared : markdownWithProseFileLinks(prepared);
   return {
     hrefs: linked.includes("](") ? extractMarkdownLinkHrefs(linked) : [],
     codeSpans: prepared.includes("`")
@@ -1558,7 +1574,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       fileLink,
     );
     return {
-      markdown: markdownWithProseFileLinks(linked.markdown, windowsDrivePaths),
+      markdown: prepareProseFileLinks(linked.markdown, windowsDrivePaths),
       closed: scripted.closed && linked.closed,
     };
   };
@@ -1586,7 +1602,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
       HTML_IMAGE.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return markdownWithProseFileLinks(
+      return prepareProseFileLinks(
         markdownWithMultilineFileLinks(
           markdownWithoutFileLinks(text, nativeAutolinks),
           windowsDrivePaths,
