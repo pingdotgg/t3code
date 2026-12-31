@@ -219,15 +219,25 @@ export function resolveAddressBarInput(
       } catch {}
       if (!opensDirectly) return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
-    const authority = address.split(/[/?#]/, 1)[0] ?? "";
+    const rawAuthority = address.split(/[/?#]/, 1)[0] ?? "";
+    const authority = rawAuthority.split("\\", 1)[0] ?? "";
+    const hasPathQueryOrFragment = authority.length < address.length;
     const hostPort = authority.replace(/^[^@]*@/, "");
     const hasCredentials = /^[^@]+@/.test(authority);
     const host = hostPort.replace(/:\d+$/, "");
     const hasPort = host.length < hostPort.length;
+    const hasSingleLabelBackslashAddress =
+      host.length > 0 &&
+      authority.length < rawAuthority.length &&
+      DOTTED_HOST_PATTERN.test(rawAuthority.replace(/^[^@]*@/, ""));
     if (
       hasPort ||
       ADDRESS_HOST_PATTERN.test(host) ||
-      (protocolRelative || hasCredentials ? DOTTED_HOST_PATTERN : DOMAIN_HOST_PATTERN).test(host)
+      hasSingleLabelBackslashAddress ||
+      (protocolRelative || hasCredentials || hasPathQueryOrFragment
+        ? DOTTED_HOST_PATTERN
+        : DOMAIN_HOST_PATTERN
+      ).test(host)
     ) {
       try {
         return normalizePreviewUrl(trimmed);
