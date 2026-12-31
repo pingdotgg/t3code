@@ -548,7 +548,6 @@ const makeReconcile = <R>(input: {
         yield* Scope.close(live.scope, Exit.void);
       }
 
-      // New sessions see the replacement while open sessions finish on the old instance.
       const removedIds: Array<ProviderInstanceId> = [];
       const replacedIds = new Set<ProviderInstanceId>();
       const drainingReplacements = new Map<ProviderInstanceId, LiveEntry>();
@@ -563,16 +562,11 @@ const makeReconcile = <R>(input: {
           (nextEntry !== undefined && !runtimeEqual(live.entry, nextEntry))
         ) {
           replacedIds.add(instanceId);
-          if (
-            nextEntry &&
-            ((drain && rebuild.has(instanceId)) ||
-              (!rebuild.has(instanceId) && catalogOnly(live.entry, nextEntry)))
-          ) {
+          if (nextEntry && (rebuild.has(instanceId) ? drain : catalogOnly(live.entry, nextEntry))) {
             drainingReplacements.set(instanceId, live);
           }
         }
       }
-      // Keep draining instances available until their replacement is ready.
       const retiredIds = [...removedIds, ...replacedIds].filter(
         (id) => !drainingReplacements.has(id),
       );

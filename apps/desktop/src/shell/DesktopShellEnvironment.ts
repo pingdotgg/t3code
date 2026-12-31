@@ -216,21 +216,17 @@ const hasInheritedNoProxy = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform):
     ? readWindowsNoProxyRaw(env) !== undefined
     : NO_PROXY_ENV_NAMES.some((name) => env[name] !== undefined);
 
-const buildShellEnvironmentPatch = (
-  source: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): ShellEnvironmentPatch => {
-  const entries: Array<[string, string | null]> = [];
-  for (const name of Object.keys(ShellEnvironmentPatch.fields)) {
-    if (platform === "win32" && name === "no_proxy") continue;
-    if (platform === "win32" && name === "NO_PROXY") {
-      entries.push([name, readWindowsNoProxyRaw(source) ?? null]);
-      continue;
-    }
-    entries.push([name, source[name] ?? null]);
-  }
-  return Object.fromEntries(entries);
-};
+const buildShellEnvironmentPatch = (source: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
+  Object.fromEntries(
+    Object.keys(ShellEnvironmentPatch.fields)
+      .filter((name) => !(platform === "win32" && name === "no_proxy"))
+      .map((name) => [
+        name,
+        (platform === "win32" && name === "NO_PROXY"
+          ? readWindowsNoProxyRaw(source)
+          : source[name]) ?? null,
+      ]),
+  ) as ShellEnvironmentPatch;
 
 const normalizeRuntimeDir = (value: string): string => value.replace(/\/+$/u, "");
 
@@ -563,15 +559,9 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
     if (!config.env.FNM_MULTISHELL_PATH && profile.FNM_MULTISHELL_PATH) {
       config.env.FNM_MULTISHELL_PATH = profile.FNM_MULTISHELL_PATH;
     }
-    const inheritedNoProxy = readWindowsNoProxyRaw(config.env);
-    if (inheritedNoProxy !== undefined) {
-      setWindowsEnvVariable(config.env, "NO_PROXY", inheritedNoProxy);
-    } else {
-      const profileNoProxy = trimNonEmpty(profile.NO_PROXY);
-      if (Option.isSome(profileNoProxy)) {
-        setWindowsEnvVariable(config.env, "NO_PROXY", profileNoProxy.value);
-      }
-    }
+    const noProxy =
+      readWindowsNoProxyRaw(config.env) ?? Option.getOrUndefined(trimNonEmpty(profile.NO_PROXY));
+    if (noProxy !== undefined) setWindowsEnvVariable(config.env, "NO_PROXY", noProxy);
     for (const name of [
       "T3CODE_TELEMETRY_ENABLED",
       "T3CODE_TELEMETRY_TIER",
@@ -706,14 +696,10 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       }
     }
 
-    // HTTP clients such as undici and curl check `no_proxy` before `NO_PROXY`, so a
-    // profile-only spelling must not shadow an inherited proxy bypass setting.
     if (NO_PROXY_ENV_NAMES.every((name) => config.env[name] === undefined)) {
       for (const name of NO_PROXY_ENV_NAMES) {
         const value = trimNonEmpty(shellEnvironment[name]);
-        if (Option.isSome(value)) {
-          config.env[name] = value.value;
-        }
+        if (Option.isSome(value)) config.env[name] = value.value;
       }
     }
 
@@ -913,19 +899,15 @@ export const make = Effect.gen(function* () {
           ([name, value]) => value != null && (pathTrusted || !PATH_ENV_NAMES.includes(name)),
         );
         const keptHasNoProxy = NO_PROXY_ENV_NAMES.some((name) => kept.value.patch[name] != null);
-        const fallbackPatch: ShellEnvironmentPatch = keptHasNoProxy
-          ? {
-              ...patch,
-              NO_PROXY: null,
-              ...(environment.platform === "win32" ? {} : { no_proxy: null }),
-            }
-          : patch;
         const path = mergePaths(environment.platform, [
           pathTrusted ? nonEmptyPath(kept.value.patch.PATH) : Option.none(),
           nonEmptyPath(patch.PATH),
         ]);
         next = {
-          ...fallbackPatch,
+          ...patch,
+          ...(keptHasNoProxy
+            ? { NO_PROXY: null, ...(environment.platform === "win32" ? {} : { no_proxy: null }) }
+            : {}),
           ...Object.fromEntries(keptValues),
           ...(Option.isSome(path) ? { PATH: path.value } : {}),
         };

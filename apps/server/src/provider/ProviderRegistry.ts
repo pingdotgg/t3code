@@ -93,11 +93,7 @@ export class ProviderRegistry extends Context.Service<
      */
     readonly rebuildMissingAndRefresh: Effect.Effect<ReadonlyArray<ServerProvider>>;
 
-    /**
-     * Drain-rebuilds and re-checks all enabled live instances after host proxy bypass variables
-     * (`NO_PROXY`/`no_proxy`) changed, so installed providers pick them up without killing active
-     * sessions.
-     */
+    /** Drain-rebuilds enabled instances after host proxy bypass variables change. */
     readonly rebuildEnabledAndRefresh: Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Rebuilds and refreshes only the instances that read a secret, with the value the caller just read. */
@@ -1089,30 +1085,17 @@ export const layer = Layer.effect(
         }),
       );
       if (missing.length === 0) return yield* Ref.get(providersRef);
-      yield* instanceRegistryMutator.rebuild(missing.map((instance) => instance.instanceId));
-      // A shared pass already in flight may hold the retired instances, so probe each rebuilt one.
-      yield* Effect.forEach(
-        missing,
-        (instance) =>
-          refreshInstance(instance.instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
-        { concurrency: "unbounded", discard: true },
-      );
-      return yield* Ref.get(providersRef);
+      return yield* rebuildAndRefresh(missing);
     });
 
-    // Proxy bypass changes affect installed providers too; draining lets running turns finish
-    // while new sessions and probes use the rebuilt adapters with the updated host environment.
-    const rebuildEnabledAndRefresh = Effect.fn("rebuildEnabledAndRefresh")(function* () {
-      const instances = (yield* instanceRegistry.listInstances).filter(
-        (instance) => instance.enabled,
-      );
-      if (instances.length === 0) return yield* Ref.get(providersRef);
+    const rebuildAndRefresh = Effect.fn("rebuildAndRefresh")(function* (
+      instances: ReadonlyArray<{ readonly instanceId: ProviderInstanceId }>,
+      options?: { readonly drain?: boolean },
+    ) {
       yield* instanceRegistryMutator.rebuild(
         instances.map((instance) => instance.instanceId),
-        { drain: true },
+        options,
       );
-      yield* Ref.set(lastHostPathRef, readHostPath());
-      // A shared pass already in flight may hold the superseded instances, so probe each rebuilt one.
       yield* Effect.forEach(
         instances,
         (instance) =>
@@ -1120,6 +1103,15 @@ export const layer = Layer.effect(
         { concurrency: "unbounded", discard: true },
       );
       return yield* Ref.get(providersRef);
+    });
+
+    const rebuildEnabledAndRefresh = Effect.fn("rebuildEnabledAndRefresh")(function* () {
+      const instances = (yield* instanceRegistry.listInstances).filter(
+        (instance) => instance.enabled,
+      );
+      if (instances.length === 0) return yield* Ref.get(providersRef);
+      yield* Ref.set(lastHostPathRef, readHostPath());
+      return yield* rebuildAndRefresh(instances, { drain: true });
     });
 
     const applySecretAndRefresh = Effect.fn("applySecretAndRefresh")(function* (

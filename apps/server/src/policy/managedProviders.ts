@@ -162,7 +162,9 @@ const LAUNCH_OVERRIDE_VARIABLES = ["T3CODE_CODEX_LAUNCH_ARGS"] as const;
 
 const isLaunchOverrideVariable = (name: string | symbol): boolean =>
   typeof name === "string" &&
-  LAUNCH_OVERRIDE_VARIABLES.some((override) => override === name.toUpperCase());
+  LAUNCH_OVERRIDE_VARIABLES.includes(
+    name.toUpperCase() as (typeof LAUNCH_OVERRIDE_VARIABLES)[number],
+  );
 
 /** The environment provider drivers launch from under the policy clients were told about. */
 export const providerHostEnvironment = (
@@ -170,8 +172,6 @@ export const providerHostEnvironment = (
   environment: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv => {
   if (summary === undefined) return environment;
-  // Drivers keep this reference across rebuilds, so live reads let late desktop shell updates
-  // (PATH, NO_PROXY/no_proxy, etc.) reach them while still hiding launch overrides.
   return new Proxy(environment, {
     get(target, prop, receiver) {
       if (isLaunchOverrideVariable(prop)) return undefined;

@@ -178,7 +178,7 @@ export class DesktopTelemetryReceiver extends Context.Service<
     >;
     /** Emits when a desktop shell environment changes this process's PATH; replays the last one. */
     readonly pathChanges: Stream.Stream<void>;
-    /** Emits when a desktop shell environment changes NO_PROXY/no_proxy; replays the last one. */
+    /** Emits when a desktop shell environment changes proxy bypass variables. */
     readonly proxyBypassChanges: Stream.Stream<void>;
     readonly health: Effect.Effect<DesktopTelemetryReceiverHealth>;
     readonly subscribeHealth: Effect.Effect<
@@ -423,16 +423,17 @@ export const makeDesktopShellEnvironmentUpdates = Effect.fn(
     PubSub.shutdown,
   );
   const readPath = () => environment.PATH ?? environment.Path;
-  const readProxyBypass = (): readonly [string | undefined, string | undefined] => {
-    if (platform !== "win32") return [environment.NO_PROXY, environment.no_proxy];
-    const value =
-      environment.NO_PROXY ??
-      environment.no_proxy ??
-      Object.entries(environment).find(
-        ([key, entry]) => key.toUpperCase() === "NO_PROXY" && entry !== undefined,
-      )?.[1];
-    return [value, undefined];
-  };
+  const readProxyBypass = () =>
+    platform === "win32"
+      ? ([
+          environment.NO_PROXY ??
+            environment.no_proxy ??
+            Object.entries(environment).find(
+              ([key, entry]) => key.toUpperCase() === "NO_PROXY" && entry !== undefined,
+            )?.[1],
+          undefined,
+        ] as const)
+      : ([environment.NO_PROXY, environment.no_proxy] as const);
   // Untraced: applyShellEnvironment already carries this operation's span.
   const apply = Effect.fnUntraced(function* (message: DesktopShellEnvironmentSnapshot) {
     const beforePath = readPath();
@@ -440,7 +441,6 @@ export const makeDesktopShellEnvironmentUpdates = Effect.fn(
     yield* applyShellEnvironment(message);
     const [afterNoProxy, afterLowerNoProxy] = readProxyBypass();
     if (afterNoProxy !== beforeNoProxy || afterLowerNoProxy !== beforeLowerNoProxy) {
-      // Proxy bypass rebuilds every enabled provider, which subsumes a PATH-only missing rebuild.
       yield* PubSub.publish(proxyBypassChanges, undefined);
     } else if (readPath() !== beforePath) {
       yield* PubSub.publish(pathChanges, undefined);

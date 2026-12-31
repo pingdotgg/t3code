@@ -5,11 +5,7 @@ import * as Stream from "effect/Stream";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
-/**
- * The desktop's shell PATH and proxy bypass can arrive after drivers were built against a bare
- * environment. PATH-only updates rebuild missing providers; proxy bypass updates drain-rebuild
- * enabled providers too so installed adapters pick up the new NO_PROXY/no_proxy.
- */
+/** Rebuild providers when late desktop shell PATH or proxy-bypass snapshots arrive. */
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;

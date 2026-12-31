@@ -11,11 +11,7 @@ export interface ProviderInstanceRegistryMutatorShape {
   readonly reconcile: (configMap: ProviderInstanceConfigMap) => Effect.Effect<void>;
   /** Re-reads the secrets of every instance, or one, and rebuilds those whose secrets changed. */
   readonly reloadSecrets: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
-  /**
-   * Rebuilds these live instances from their current configuration and the host environment.
-   * When `drain` is true, open sessions finish on the old instance while new sessions use the
-   * replacement, and resolved secrets carry over without re-reading vaults.
-   */
+  /** Rebuilds these live instances, optionally draining open sessions into replacements. */
   readonly rebuild: (
     instanceIds: ReadonlyArray<ProviderInstanceId>,
     options?: { readonly drain?: boolean },

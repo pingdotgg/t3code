@@ -1845,15 +1845,13 @@ export function applyShellEnvironment(
   const hasWindowsNoProxy =
     platform === "win32" && (patch.NO_PROXY !== undefined || patch.no_proxy !== undefined);
   for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) continue;
+    if (value === undefined || (hasWindowsNoProxy && (key === "NO_PROXY" || key === "no_proxy")))
+      continue;
     if (key === "PATH" && platform === "win32") setWindowsPath(env, value);
-    else if (hasWindowsNoProxy && (key === "NO_PROXY" || key === "no_proxy")) continue;
     else if (value === null) delete env[key];
     else env[key] = value;
   }
   if (hasWindowsNoProxy) {
-    // Windows env names are case-insensitive; combine both spellings so a null sibling
-    // cannot delete the non-null value on process.env.
     setWindowsEnvVariable(env, "NO_PROXY", patch.no_proxy ?? patch.NO_PROXY ?? null);
   }
 }
