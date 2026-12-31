@@ -94,8 +94,22 @@ function reproducesPatch(fileDiff: FileDiffMetadata, oldContents: string, newCon
   if (lastHunk === undefined) return true;
   const oldLines = splitLines(oldContents);
   const newLines = splitLines(newContents);
-  const hunksMatch = fileDiff.hunks.every(
-    (hunk) =>
+  let oldEnd = 0;
+  let newEnd = 0;
+  function contextMatches(oldStop: number, newStop: number) {
+    if (oldStop - oldEnd !== newStop - newEnd) return false;
+    for (let offset = 0; offset < oldStop - oldEnd; offset++) {
+      if (!sameLine(oldLines[oldEnd + offset], newLines[newEnd + offset])) return false;
+    }
+    return true;
+  }
+  const hunksMatch = fileDiff.hunks.every((hunk) => {
+    const oldNext = hunkSideEnd(hunk.deletionStart, hunk.deletionCount);
+    const newNext = hunkSideEnd(hunk.additionStart, hunk.additionCount);
+    if (!contextMatches(oldNext - hunk.deletionCount, newNext - hunk.additionCount)) return false;
+    oldEnd = oldNext;
+    newEnd = newNext;
+    return (
       hunkSideMatches(
         fileDiff.deletionLines,
         hunk.deletionLineIndex,
@@ -109,13 +123,10 @@ function reproducesPatch(fileDiff: FileDiffMetadata, oldContents: string, newCon
         newLines,
         hunk.additionStart,
         hunk.additionCount,
-      ),
-  );
-  return (
-    hunksMatch &&
-    oldLines.length - hunkSideEnd(lastHunk.deletionStart, lastHunk.deletionCount) ===
-      newLines.length - hunkSideEnd(lastHunk.additionStart, lastHunk.additionCount)
-  );
+      )
+    );
+  });
+  return hunksMatch && contextMatches(oldLines.length, newLines.length);
 }
 
 function createDiffFileContentsLoader(

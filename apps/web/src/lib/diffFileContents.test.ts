@@ -66,6 +66,11 @@ describe("createGitDiffFileContentsLoader", () => {
   });
 
   it.each([
+    ...[0, 39].map((position) => ({
+      name: `changed outside the hunk at line ${position + 1}`,
+      oldLines: originalLines,
+      newLines: changedLines.map((line, index) => (index === position ? "edited since" : line)),
+    })),
     {
       name: "have unchanged tails that no longer match between sides",
       oldLines: originalLines,
