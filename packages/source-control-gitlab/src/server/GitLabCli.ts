@@ -8,7 +8,11 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as DateTime from "effect/DateTime";
 
-import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import {
+  GitRefName,
+  TrimmedNonEmptyString,
+  trimAsciiWhitespace,
+} from "@t3tools/contracts/baseSchemas";
 import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
 import {
   VcsProcessExitError,
@@ -28,6 +32,7 @@ import {
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -127,12 +132,28 @@ export class GitLabMergeRequestNotFoundError extends Schema.TaggedError<GitLabMe
   }
 }
 
+export class GitLabCliTimeoutError extends Schema.TaggedError<GitLabCliTimeoutError>()(
+  "GitLabCliTimeoutError",
+  { ...gitLabCliExecutionErrorContext, timeoutMs: Schema.Number },
+) {
+  get detail(): string {
+    return `GitLab CLI command timed out after ${this.timeoutMs}ms.`;
+  }
+
+  override get message(): string {
+    return `GitLab CLI failed in ${this.operation}: ${this.detail}`;
+  }
+}
+
 export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandError>()(
   "GitLabCliCommandError",
   { ...gitLabCliExecutionErrorContext, userFacingDetail: Schema.optional(Schema.String) },
 ) {
   get detail(): string {
-    return "GitLab CLI command failed.";
+    // Use the classified failure, never the upstream text, which can include credentials.
+    return isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found"
+      ? RESOURCE_NOT_FOUND
+      : "GitLab CLI command failed.";
   }
 
   override get message(): string {
@@ -161,12 +182,15 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
             return new GitLabCliCommandError({ ...context, cause });
         }
       },
-      VcsProcessTimeoutError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsProcessTimeoutError: (cause) =>
+        new GitLabCliTimeoutError({ ...context, timeoutMs: cause.timeoutMs, cause }),
       VcsProcessStdinWriteError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessOutputReadError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessOutputLimitError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessMissingExitCodeError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsRepositoryDetectionError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsCheckpointSizeLimitError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsCheckpointLinkRemovalError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsCheckpointStorageError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsUnsupportedOperationError: (cause) => new GitLabCliCommandError({ ...context, cause }),
     });
@@ -268,6 +292,7 @@ export const GitLabCliError = Schema.Union([
   GitLabCliAuthenticationError,
   GitLabCliRateLimitError,
   GitLabMergeRequestNotFoundError,
+  GitLabCliTimeoutError,
   GitLabCliCommandError,
   GitLabMergeRequestListDecodeError,
   GitLabMergeRequestDecodeError,
@@ -351,7 +376,7 @@ export class GitLabCli extends Context.Service<
       readonly title: string;
       readonly bodyFile: string;
       readonly draft?: boolean;
-    }) => Effect.Effect<void, GitLabCliError>;
+    }) => Effect.Effect<GitLabMergeRequestSummary | undefined, GitLabCliError>;
 
     readonly getDefaultBranch: (input: {
       readonly cwd: string;
@@ -424,10 +449,15 @@ function stateArgs(state: "open" | "closed" | "merged" | "all"): ReadonlyArray<s
   }
 }
 
+/** glab reads a number with Unicode padding as a branch name. */
+function mergeRequestArgument(reference: string): string {
+  return /^#?(\d+)$/.exec(reference.trim())?.[1] ?? reference;
+}
+
 function normalizeHeadSelector(headSelector: string): string {
-  const trimmed = headSelector.trim();
-  const ownerBranch = /^[^:]+:(.+)$/.exec(trimmed);
-  return ownerBranch?.[1]?.trim() || trimmed;
+  const trimmed = trimAsciiWhitespace(headSelector);
+  const ownerBranch = /^[^:]+:([^\r\n]+)$/.exec(trimmed);
+  return trimAsciiWhitespace(ownerBranch?.[1] ?? "") || trimmed;
 }
 
 function sourceRefName(input: {
@@ -585,7 +615,7 @@ export const make = Effect.gen(function* () {
           endpointOnly = isEndpointLimit(stderr);
           return classifyGlabFailure(stderr);
         },
-        notFoundDetail: "Merge request not found.",
+        notFoundDetail: RESOURCE_NOT_FOUND,
         timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
@@ -737,7 +767,7 @@ export const make = Effect.gen(function* () {
       return executeMergeRequest({
         cwd: input.cwd,
         reference: input.reference,
-        args: ["mr", "view", "--output", "json", "--", input.reference],
+        args: ["mr", "view", "--output", "json", "--", mergeRequestArgument(input.reference)],
       }).pipe(
         Effect.map((result) => result.stdout.trim()),
         Effect.flatMap((raw) =>
@@ -913,7 +943,7 @@ export const make = Effect.gen(function* () {
         );
         targetProjectId = targetProject.id;
       }
-      yield* execute({
+      const { stdout } = yield* execute({
         cwd: input.cwd,
         args: [
           "api",
@@ -934,6 +964,9 @@ export const make = Effect.gen(function* () {
         ],
         stdin: description,
       });
+      // Creation already succeeded. An unreadable reply falls back to branch lookup.
+      const decoded = decodeGitLabMergeRequestJson(stdout.trim());
+      return Result.isSuccess(decoded) ? decoded.success : undefined;
     }),
     getDefaultBranch: Effect.fn("GitLabCli.getDefaultBranch")(function (input) {
       return execute({
@@ -961,7 +994,7 @@ export const make = Effect.gen(function* () {
       return executeMergeRequest({
         cwd: input.cwd,
         reference: input.reference,
-        args: ["mr", "checkout", "--", input.reference],
+        args: ["mr", "checkout", "--", mergeRequestArgument(input.reference)],
       }).pipe(Effect.asVoid);
     }),
   });

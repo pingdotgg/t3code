@@ -221,9 +221,18 @@ final class T3NativeFilePresentation: NSObject, QLPreviewControllerDataSource,
   nonisolated private static func startsLikeMarkup(_ file: URL) throws -> Bool {
     let handle = try FileHandle(forReadingFrom: file)
     defer { try? handle.close() }
-    let start = String(decoding: try handle.read(upToCount: 1024) ?? Data(), as: UTF8.self)
-    let first = start.unicodeScalars.first { !$0.properties.isWhitespace && $0 != "\u{FEFF}" }
-    return first == nil || first == "<"
+    var bytes = (try handle.read(upToCount: 1024) ?? Data()).makeIterator()
+    // Decode up to the first visible character only: the read can split a later one, and the page may not be UTF-8.
+    var decoder = UTF8()
+    while true {
+      switch decoder.decode(&bytes) {
+      case .scalarValue(let scalar):
+        if scalar.properties.isWhitespace || scalar == "\u{FEFF}" { continue }
+        return scalar == "<"
+      case .emptyInput: return true
+      case .error: return false
+      }
+    }
   }
 
   /// Writes the bytes behind a file, data or http(s) URL to `destination`, returning the MIME type it declares.

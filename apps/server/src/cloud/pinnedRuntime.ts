@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as CliError from "effect/cli/CliError";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -109,10 +110,15 @@ export class PinnedRuntimePreflightBlockedError extends Schema.TaggedError<Pinne
   {
     version: Schema.String,
     reason: Schema.String,
+    untilRestart: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {
     return this.reason;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 

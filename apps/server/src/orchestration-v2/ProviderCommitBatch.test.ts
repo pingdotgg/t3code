@@ -618,61 +618,54 @@ it.effect("makes streams wait to read more once the shared backlog is full", () 
   }),
 );
 
-it.effect.each([false])(
-  "orders a backlog by focus, thread kind and a finishing control with starved=%s",
-  (starved) =>
-    Effect.gen(function* () {
-      const writer = yield* blockFirstCommit;
-      const recorder = yield* recordBatches(writer.block, (threadId) => threadId === "focused");
-      const leading = yield* recorder
-        .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* Deferred.await(writer.started);
-      const streams = [
-        { name: "subagent", delegated: true, finishing: false },
-        { name: "main", delegated: false, finishing: false },
-        { name: "finishing", delegated: false, finishing: true },
-        { name: "focused", delegated: false, finishing: false },
-      ];
-      const pulled = yield* Deferred.make<void>();
-      let arrivals = 0;
-      const consumers = yield* Effect.forEach(streams, ({ name, delegated, finishing }) =>
-        recorder
-          .consume(
-            // Open streams, so only the control marks a stream as finishing; EOF would too.
-            Stream.concat(
-              Stream.make(snapshot(name, name, name), ...(finishing ? [control] : [])),
-              Stream.never,
-            ).pipe(
-              Stream.tap(() =>
-                ++arrivals === streams.length + 1
-                  ? Deferred.succeed(pulled, undefined)
-                  : Effect.void,
-              ),
+it.effect("orders a backlog by focus, thread kind and a finishing control", () =>
+  Effect.gen(function* () {
+    const writer = yield* blockFirstCommit;
+    const recorder = yield* recordBatches(writer.block, (threadId) => threadId === "focused");
+    const leading = yield* recorder
+      .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.await(writer.started);
+    const streams = [
+      { name: "subagent", delegated: true, finishing: false },
+      { name: "main", delegated: false, finishing: false },
+      { name: "finishing", delegated: false, finishing: true },
+      { name: "focused", delegated: false, finishing: false },
+    ];
+    const pulled = yield* Deferred.make<void>();
+    let arrivals = 0;
+    const consumers = yield* Effect.forEach(streams, ({ name, delegated, finishing }) =>
+      recorder
+        .consume(
+          // Open streams, so only the control marks a stream as finishing; EOF would too.
+          Stream.concat(
+            Stream.make(snapshot(name, name, name), ...(finishing ? [control] : [])),
+            Stream.never,
+          ).pipe(
+            Stream.tap(() =>
+              ++arrivals === streams.length + 1 ? Deferred.succeed(pulled, undefined) : Effect.void,
             ),
-            recorder.process,
-            Effect.succeed(false),
-            Effect.succeed(true),
-            { threadId: name, delegated },
-          )
-          .pipe(Effect.forkScoped({ startImmediately: true })),
-      );
-      yield* Deferred.await(pulled);
-      yield* TestClock.adjust(starved ? "30 seconds" : 0);
-      yield* Deferred.succeed(writer.release, undefined);
-      yield* Fiber.join(leading);
-      const outputs = yield* Queue.takeN(recorder.output, 3);
-      yield* Effect.forEach(consumers, Fiber.interrupt, { discard: true });
-      // Waiting 30 seconds ranks a subagent like a main thread.
-      const order = starved
-        ? ["focused", "finishing", "subagent", "main"]
-        : ["focused", "finishing", "main", "subagent"];
-      assert.deepEqual(Array.from(outputs), [
-        [event(-1)],
-        order.map((name) => snapshot(name, name, name)),
-        [control],
-      ]);
-    }),
+          ),
+          recorder.process,
+          Effect.succeed(false),
+          Effect.succeed(true),
+          { threadId: name, delegated },
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true })),
+    );
+    yield* Deferred.await(pulled);
+    yield* TestClock.adjust(0);
+    yield* Deferred.succeed(writer.release, undefined);
+    yield* Fiber.join(leading);
+    const outputs = yield* Queue.takeN(recorder.output, 3);
+    yield* Effect.forEach(consumers, Fiber.interrupt, { discard: true });
+    const order = ["focused", "finishing", "main", "subagent"];
+    assert.deepEqual(Array.from(outputs), [
+      [event(-1)],
+      order.map((name) => snapshot(name, name, name)),
+      [control],
+    ]);
+  }),
 );
 
 it.effect.each(["failure", "stop"] as const)(
