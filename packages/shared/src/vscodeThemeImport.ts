@@ -631,7 +631,9 @@ export function resolveThemeLabelCollisions(
 ): ReadonlyArray<ThemeDefinition> {
   const rename = (theme: ThemeDefinition, name: string): ThemeDefinition | null => {
     try {
-      return renameTheme(theme, truncateThemeName(name));
+      const label = truncateThemeName(name);
+      const id = themeIdFromName(label);
+      return renameTheme(theme, label, isReservedThemeId(id) ? `${id}-vscode` : id);
     } catch {
       return null;
     }
