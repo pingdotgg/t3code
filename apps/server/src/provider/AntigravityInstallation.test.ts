@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -766,6 +765,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     "cancelled",
     "locked",
     "briefly locked",
+    "cleanup busy",
     "before move",
     "before publish",
     "wrong range",
@@ -784,12 +784,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const handleBusy = yield* Deferred.make<void>();
         let moves = 0;
         let restores = 0;
+        let removals = 0;
         const { installation, validations } = yield* makeHarness({
           baseDir,
           platform: "win32",
           archive,
           fileSystem: FileSystem.FileSystem.of({
             ...fs,
+            remove: (target, options) => {
+              if (scenario !== "cleanup busy" || !path.basename(target).startsWith(".t3-agy-"))
+                return fs.remove(target, options);
+              return Effect.gen(function* () {
+                removals++;
+                yield* Deferred.succeed(handleBusy, undefined);
+                return yield* PlatformError.systemError({
+                  _tag: "Busy",
+                  module: "FileSystem",
+                  method: "remove",
+                  pathOrDescriptor: target,
+                });
+              });
+            },
             link: (from, to) => {
               if (
                 to === executablePath &&
@@ -891,12 +906,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             canInstall: () => Effect.succeed(scenario !== "cancelled" || validations.length === 0),
           })
           .pipe(Effect.exit, Effect.forkScoped);
-        if (scenario.startsWith("restore") || scenario.endsWith("locked")) {
-          yield* Deferred.await(handleBusy);
+        if (
+          scenario.startsWith("restore") ||
+          scenario.endsWith("locked") ||
+          scenario === "cleanup busy"
+        ) {
+          yield* Effect.raceFirst(Deferred.await(handleBusy), Fiber.await(attempt));
           yield* TestClock.adjust("11 seconds");
         }
         const result = yield* Fiber.join(attempt);
-        const updated = scenario === "success" || scenario === "briefly locked";
+        const updated =
+          scenario === "success" || scenario === "briefly locked" || scenario === "cleanup busy";
         if (scenario === "briefly locked") expect(moves).toBe(2);
         if (scenario === "restore failed") {
           expect(Exit.isFailure(result)).toBe(true);
@@ -922,6 +942,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           );
         } else {
           expect(result).toEqual(Exit.succeed(updated));
+          if (scenario === "cleanup busy") expect(removals).toBeGreaterThan(1);
           expect(validations).toHaveLength(1);
         }
         expect(yield* fs.readFileString(executablePath)).toBe(
@@ -935,7 +956,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           false,
         );
         const entries = yield* fs.readDirectory(baseDir);
-        expect(entries.some((name) => name.startsWith(".t3-agy-"))).toBe(false);
+        expect(entries.some((name) => name.startsWith(".t3-agy-"))).toBe(
+          scenario === "cleanup busy",
+        );
         const backups = entries.filter((name) => name.endsWith(".rollback"));
         expect(backups).toHaveLength(scenario === "before publish" ? 1 : 0);
         for (const name of backups) {
@@ -951,8 +974,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       for (let i = 0; i < 5; i++)
         archive.fill(i, i * size, Math.min((i + 1) * size, archive.length));
       const lastPart = yield* Deferred.make<void>();
-      const interrupted = yield* Deferred.make<number>();
-      let retryDelay = 0;
+      const interrupted = yield* Deferred.make<void>();
+      const missing = `bytes=${size + 10}-${2 * size - 1}`;
       const ranges: Array<string | undefined> = [];
       const { installation, baseDir, path, fs } = yield* makeHarness({
         archive,
@@ -977,12 +1000,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
             Effect.gen(function* () {
               if (start === 0) yield* Deferred.await(lastPart);
               if (start === 3 * size) yield* Deferred.succeed(lastPart, undefined);
-              if (start === size)
-                yield* Deferred.succeed(interrupted, yield* Clock.currentTimeMillis);
-              if (start === size + 10) {
-                retryDelay =
-                  (yield* Clock.currentTimeMillis) - (yield* Deferred.await(interrupted));
-              }
+              if (start === size) yield* Deferred.succeed(interrupted, undefined);
               return body;
             }),
           );
@@ -1005,11 +1023,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         })
         .pipe(Effect.forkScoped);
       yield* Deferred.await(interrupted);
-      yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust("999 millis");
+      expect(ranges).not.toContain(missing);
+      yield* TestClock.adjust("1 milli");
       expect(yield* Fiber.join(recovery)).toBe(true);
-      expect(retryDelay).toBeGreaterThanOrEqual(1000);
       expect(ranges).toHaveLength(6);
-      expect(ranges).toContain(`bytes=${size + 10}-${2 * size - 1}`);
+      expect(ranges).toContain(missing);
       expect(Buffer.from(yield* fs.readFile(executablePath)).equals(archive)).toBe(true);
     }),
   );

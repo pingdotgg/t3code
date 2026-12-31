@@ -2221,10 +2221,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       if (!(yield* unchanged) || !(yield* canInstall(asset.version))) return false;
       yield* onProgress("Retrying the interrupted Antigravity download");
       // Keep staging on the same volume as the standalone CLI. Google owns .new.
-      const directory = yield* fs.makeTempDirectoryScoped({
-        directory: path.dirname(executablePath),
-        prefix: ".t3-agy-",
-      });
+      const directory = yield* Effect.acquireRelease(
+        fs.makeTempDirectory({ directory: path.dirname(executablePath), prefix: ".t3-agy-" }),
+        (staging) =>
+          fs
+            .remove(staging, { recursive: true, force: true })
+            .pipe(retryWhileWindowsHoldsHandles, Effect.ignore),
+      );
       const staged = path.join(directory, asset.executable.name);
       yield* downloadVerified(asset, staged, onProgress);
       yield* onProgress("Checking the downloaded Antigravity runtime");
