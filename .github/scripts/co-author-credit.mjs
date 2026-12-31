@@ -5,9 +5,10 @@ import * as NodeChildProcess from "node:child_process";
 import { removeAgentCredits } from "../../packages/source-control-core/src/server/mergeMessage.ts";
 
 function readCommits() {
-  const { GITHUB_REPOSITORY, PR_NUMBER } = process.env;
-  const path = `repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits?per_page=100`;
-  const fields = ".[] | {sha, email: .commit.author.email, message: .commit.message}";
+  const { GITHUB_REPOSITORY, BASE_REF, HEAD_SHA } = process.env;
+  // The endpoint that lists a pull request's commits stops at 250.
+  const path = `repos/${GITHUB_REPOSITORY}/compare/${BASE_REF}...${HEAD_SHA}?per_page=100`;
+  const fields = ".commits[] | {sha, email: .commit.author.email, message: .commit.message}";
   for (let attempt = 1; ; attempt += 1) {
     try {
       const output = NodeChildProcess.execFileSync(

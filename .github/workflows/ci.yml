@@ -114,8 +114,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-      # Lists the pull request's commits.
-      pull-requests: read
     name: Lint
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
@@ -219,7 +217,8 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node .github/scripts/co-author-credit.mjs
 
   build:
