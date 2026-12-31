@@ -142,7 +142,9 @@ const makeDebuggee = (
       webContents: webContents as unknown as Electron.WebContents,
       debugger: debuggee as unknown as Electron.Debugger,
     },
-    emit: (method: string, params: unknown) => emitter.emit("message", {}, method, params, ""),
+    /** An event from the page, or from the child session named. */
+    emit: (method: string, params: unknown, sessionId = "") =>
+      emitter.emit("message", {}, method, params, sessionId),
     navigate: () => webContents.emit("did-navigate"),
     reloads: () => reloads,
     /** The page's unsaved-changes guard blocks an unload, as Electron reports it; true if let through. */
@@ -634,6 +636,64 @@ describe("DesktopBrowserHost", () => {
       yield* command(host, 7, "Runtime.evaluate");
       yield* settle;
       expect(debuggee.focusEmulation).toEqual([true]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("clears the request records Chromium keeps for a session that goes on polling", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      yield* watchReplies(host);
+      const send = (id: number, method: string, sessionId: string) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params: { id }, sessionId }),
+          }),
+        );
+      const poll = (sessionId?: string) => {
+        for (let made = 0; made < DesktopBrowserHost.NETWORK_RECORDS_LIMIT; made++) {
+          debuggee.emit("Network.loadingFinished", { requestId: `${made}` }, sessionId);
+        }
+      };
+      yield* send(1, "Network.enable", "t3-preview-page");
+      yield* send(2, "Network.enable", "WORKER-SESSION");
+      yield* settle;
+      const cleared = () =>
+        debuggee.methods.flatMap((method, index) =>
+          index < 2 ? [] : [[method, debuggee.sent[index], debuggee.sessionIds[index]]],
+        );
+
+      for (let made = 1; made < DesktopBrowserHost.NETWORK_RECORDS_LIMIT; made++) {
+        debuggee.emit("Network.loadingFinished", { requestId: `${made}` });
+      }
+      expect(cleared()).toEqual([]);
+      debuggee.emit("Network.loadingFailed", { requestId: "last" });
+      // The client's own enable again, so the session reports as it did.
+      const page = [
+        ["Network.disable", undefined, undefined],
+        ["Network.enable", 1, undefined],
+      ];
+      expect(cleared()).toEqual(page);
+
+      poll("WORKER-SESSION");
+      const worker = [
+        ["Network.disable", undefined, "WORKER-SESSION"],
+        ["Network.enable", 2, "WORKER-SESSION"],
+      ];
+      expect(cleared()).toEqual([...page, ...worker]);
+
+      // Disabling would silently drop the headers, so this session keeps its records.
+      yield* send(3, "Network.setExtraHTTPHeaders", "t3-preview-page");
+      yield* settle;
+      poll();
+      expect(cleared()).toEqual([
+        ...page,
+        ...worker,
+        ["Network.setExtraHTTPHeaders", 3, undefined],
+      ]);
     }).pipe(Effect.scoped),
   );
 
