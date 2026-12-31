@@ -27,6 +27,16 @@ export const FilesystemGetMetadataResult = Schema.Struct({
 });
 export type FilesystemGetMetadataResult = typeof FilesystemGetMetadataResult.Type;
 
+/** The path's file system did not answer in time, so the path is neither found nor missing. */
+export class FilesystemMetadataUnavailableError extends Schema.TaggedError<FilesystemMetadataUnavailableError>()(
+  "FilesystemMetadataUnavailableError",
+  { path: Schema.String },
+) {
+  override get message(): string {
+    return `The file system did not answer in time for '${this.path}'.`;
+  }
+}
+
 export const FilesystemBrowseInput = Schema.Struct({
   partialPath: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH)),
   cwd: Schema.optional(NonBlankString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH))),
