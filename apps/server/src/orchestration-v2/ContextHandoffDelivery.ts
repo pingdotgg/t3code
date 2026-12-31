@@ -102,6 +102,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         return true;
       }),
     );
+    // A handoff lists an item both as a message and as omitted when only an error copy's room fit it.
+    const refillIds = new Set<string>(stored.map(({ itemId }) => itemId));
+    for (const { history } of pending) {
+      const omitted = new Set(history?.omittedItemIds);
+      for (const { itemId } of history?.messages ?? [])
+        if (!omitted.has(itemId)) refillIds.delete(itemId);
+    }
     // Quoting breaks the command match, so classify first. A record stored without the flag may
     // have lost its attachments, so it keeps its place as an instruction.
     const messages = stored.map(({ attachedComments: _, attachedExcerpts: __, ...message }) => ({
@@ -144,8 +151,14 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         const strategy = strategyByItem.get(itemId);
         return strategy === "full_thread_summary" || strategy === "delta_since_target_last_seen";
       },
-      omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
-      omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
+      refillIds,
+      omittedItems: pending.reduce(
+        (sum, handoff) => sum + (handoff.history?.omittedItems ?? 0),
+        -refillIds.size,
+      ),
+      omittedItemIds: pending
+        .flatMap((handoff) => handoff.history?.omittedItemIds ?? [])
+        .filter((itemId) => !refillIds.has(itemId)),
       budget,
     });
     if (historyCost(selected.messages, selected.context) > budget) {
