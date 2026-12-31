@@ -72,6 +72,9 @@ interface ChipResolver {
 
 const NO_MODELS: IsKnownModel = () => false;
 
+// Straight under a line of text, Markdown reads these dashes as that line's heading underline.
+const DASH_RULE_LINE = /^-+[ \t]*\r?$/;
+
 const MARK_NESTING_ORDER: RichTextMark[] = ["strike", "bold", "italic", "code"];
 
 const MARK_TO_TIPTAP: Record<RichTextMark, string> = {
@@ -1242,7 +1245,8 @@ export function buildTiptapContent(
     }
     // The serializer separates a quote or list from the prose after it with one blank line; it is not an empty paragraph.
     // After a list it precedes any empty paragraphs the user left, so those survive.
-    // Markdown reads a numbered item that does not start at 1 straight after a line as more of that line.
+    // Markdown reads a numbered item that does not start at 1 straight after a line as more of that line,
+    // and a dash rule there as its heading underline, so both get the same blank line after prose.
     const afterProse = isProseLine(entries[entryIndex - 1], false) && isProseLine(entry, true);
     let proseIndex = entryIndex + 1;
     if (afterProse || (openQuote === null && rootLists.length > 0 && isProseLine(entry, true))) {
@@ -1253,14 +1257,16 @@ export function buildTiptapContent(
       isProseLine(entry, true) &&
       isProseLine(entries[proseIndex], false);
     const next = entries[proseIndex];
-    const laterListSeparator =
+    const proseSeparator =
       afterProse &&
       next !== undefined &&
-      "line" in next &&
-      next.line.list?.kind === "ordered" &&
-      Number.parseInt(next.line.list.marker, 10) !== 1;
+      ("rule" in next
+        ? DASH_RULE_LINE.test(next.rule)
+        : "line" in next &&
+          next.line.list?.kind === "ordered" &&
+          Number.parseInt(next.line.list.marker, 10) !== 1);
     flushQuote();
-    if (blockSeparator || laterListSeparator) {
+    if (blockSeparator || proseSeparator) {
       flushLists();
       continue;
     }
@@ -1424,7 +1430,8 @@ function horizontalRuleSource(block: ProseMirrorNode): string {
 }
 
 // A blank line keeps prose out of a quote or list (lazy continuation) and a dash rule from
-// underlining the line above into a setext heading; an empty paragraph already separates them.
+// underlining the line above into a setext heading. After a list or prose it is written even
+// before empty paragraphs, so reopening the text can tell it from a line the user left.
 function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number): boolean {
   const previous = blocks[index - 1]!;
   const block = blocks[index]!;
@@ -1441,15 +1448,14 @@ function needsBlankLineBetween(blocks: readonly ProseMirrorNode[], index: number
   if (previous.type.name === "paragraph" && previous.content.size > 0) {
     let next = index;
     while (isEmptyParagraph(blocks[next])) next += 1;
-    const marker = String(blocks[next]?.firstChild?.attrs.marker ?? "");
-    if (blocks[next]?.type.name === "orderedList" && Number.parseInt(marker, 10) !== 1) return true;
+    const following = blocks[next];
+    if (following?.type.name === "horizontalRule") {
+      return DASH_RULE_LINE.test(horizontalRuleSource(following));
+    }
+    const marker = String(following?.firstChild?.attrs.marker ?? "");
+    return following?.type.name === "orderedList" && Number.parseInt(marker, 10) !== 1;
   }
-  return (
-    block.type.name === "horizontalRule" &&
-    previous.type.name === "paragraph" &&
-    previous.content.size > 0 &&
-    /^-+[ \t]*\r?$/.test(horizontalRuleSource(block))
-  );
+  return false;
 }
 
 // Blank-line runs own no document characters; offsets clamp to the start of the next block.

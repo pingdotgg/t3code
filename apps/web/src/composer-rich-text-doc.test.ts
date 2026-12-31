@@ -451,6 +451,37 @@ describe("composer rich text document model", () => {
     },
   );
 
+  it.each([0, 1, 2])("reopens a dash rule with %i empty lines between it and the text", (empty) => {
+    const skillLabelFor = (name: string) => ({ label: name, description: null });
+    const doc = ProseMirrorNode.fromJSON(schema, {
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "hello" }] },
+        ...Array.from({ length: empty }, () => ({ type: "paragraph" })),
+        { type: "horizontalRule", attrs: { source: "---" } },
+        { type: "paragraph" },
+      ],
+    });
+    const { value } = serializeEditorDoc(doc);
+    expect(value).toBe(`hello\n\n${"\n".repeat(empty)}---`);
+    const reopened = ProseMirrorNode.fromJSON(schema, buildDocJson(value, skillLabelFor));
+    expect(reopened.toJSON()).toEqual(doc.toJSON());
+  });
+
+  // A line holding a space is the user's text, in a plain-text draft too.
+  it("keeps a line of one space above a dash rule", () => {
+    const value = "hello\n \n---\nworld";
+    const json = buildDocJson(value, () => null);
+    expect(json.content.map((node) => node.type)).toEqual([
+      "paragraph",
+      "paragraph",
+      "horizontalRule",
+      "paragraph",
+    ]);
+    const { value: saved } = serializeEditorDoc(ProseMirrorNode.fromJSON(schema, json));
+    expect(buildDocJson(saved, () => null)).toEqual(json);
+  });
+
   it("keeps a rule when a chip is inserted on the empty line below it", () => {
     const skillLabelFor = (name: string) => ({ label: name, description: null });
     const doc = ProseMirrorNode.fromJSON(schema, buildDocJson("---", skillLabelFor));
