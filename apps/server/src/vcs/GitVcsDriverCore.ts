@@ -8645,7 +8645,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       return yield* reviewCommitError(cwd, "Could not resolve the current branch commit.");
     }
-    const { mergeBase } = yield* resolveReviewMergeBase(
+    const { baseRef, mergeBase } = yield* resolveReviewMergeBase(
       cwd,
       repository.currentBranch,
       input.baseRef,
@@ -8661,7 +8661,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--encoding=UTF-8",
         "--format=%H%x00%s%x00%cI",
         `--max-count=${REVIEW_BRANCH_COMMIT_LIMIT + 1}`,
-        `${mergeBase}..HEAD`,
+        baseRef === null ? "HEAD" : `${mergeBase}..HEAD`,
+        "--",
       ],
       {
         maxOutputBytes: REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES,

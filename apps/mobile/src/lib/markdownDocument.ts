@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
   absoluteFilePathMatches,
+  decodeMarkdownString,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
   mayHaveProseFilePath,
@@ -21,6 +22,7 @@ import { mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { mathKind, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { DIRECTION_MARK, hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
@@ -203,6 +205,16 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
   return { pending: replacements, next: 0, open: 0 };
 }
 
+const SCRIPT_TAG = /^<(\/?)(sup|sub)[\s/>]/i;
+
+function scriptPair(openTag: string, closeTag: string, text: string): string | null {
+  const open = SCRIPT_TAG.exec(openTag);
+  const close = SCRIPT_TAG.exec(closeTag);
+  if (!open || open[1] || /\/\s*>$/.test(openTag) || !close || !close[1]) return null;
+  const name = open[2]!.toLowerCase();
+  return close[2]!.toLowerCase() === name ? scriptNumber(name, text) : null;
+}
+
 const RUBY_TAG = /^<\/?(?:ruby|rt|rp)[\s/>]/i;
 
 /**
@@ -343,6 +355,8 @@ export function markdownHtmlContent(
     readonly inline?: boolean;
     readonly blockBreak?: string;
     readonly suppressCenterBreak?: boolean;
+    /** Converts only numeric `<sup>` and `<sub>` pairs; every other tag stays. */
+    readonly scriptsOnly?: boolean;
     /** `markdownHtmlTags(content)`, when the caller already has it. */
     readonly tags?: readonly RegExpExecArray[];
   } = {},
@@ -373,9 +387,29 @@ export function markdownHtmlContent(
     headingStart = undefined;
   };
   let end = 0;
-  for (const match of tags) {
+  for (let index = 0; index < tags.length; index += 1) {
+    const match = tags[index]!;
     const text = content.slice(end, match.index);
     append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
+    const closing = tags[index + 1];
+    const scripted = closing
+      ? scriptPair(
+          match[0],
+          closing[0],
+          decodeMarkdownString(content.slice(match.index + match[0].length, closing.index)),
+        )
+      : null;
+    if (scripted !== null) {
+      append(anchors.open > 0 ? labelOutput(scripted, anchors) : scripted);
+      end = closing!.index + closing![0].length;
+      index += 1;
+      continue;
+    }
+    if (options.scriptsOnly) {
+      append(match[0]);
+      end = match.index + match[0].length;
+      continue;
+    }
     const rawTag = match[0];
     end = match.index + rawTag.length;
     const headingOpen =
@@ -776,6 +810,29 @@ export function markdownWithHtml(markdown: string): string {
           inMarkdownLink,
           suppressCenterBreak,
         );
+        continue;
+      }
+      const middle = children[index + 1];
+      const closing = children[index + 2];
+      const scripted =
+        phrasing &&
+        middle?.type === "text" &&
+        closing?.type === "html" &&
+        start !== undefined &&
+        closing.position?.end.offset !== undefined &&
+        childTags.get(child)?.[0]?.[0] === child.value &&
+        childTags.get(closing)?.[0]?.[0] === closing.value
+          ? scriptPair(child.value, closing.value, middle.value)
+          : null;
+      if (scripted !== null) {
+        edits.push({
+          start: start!,
+          end: closing!.position!.end.offset!,
+          content: anchors?.open ? labelOutput(scripted, anchors) : scripted,
+        });
+        hasVisibleBefore = true;
+        justEmittedBreak = false;
+        index += 2;
         continue;
       }
       const tags = childTags.get(child);
