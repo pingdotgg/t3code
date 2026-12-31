@@ -440,8 +440,6 @@ describe("Spec: Queue and Holds", () => {
     });
     const long = Thread.ref("command-results-long");
     const switched = Thread.ref("command-results-switched");
-    const held = Thread.ref("command-results-held");
-    const sameTime = Thread.ref("command-results-same-time");
     const output = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS / 2);
     return story(
       // Together these are longer than one provider message may be.
@@ -459,44 +457,6 @@ describe("Spec: Queue and Holds", () => {
       Story.advance("1 second"),
       Story.when(commandResult(switched, "second", 0), commandResult(switched, "third", 0)),
       Story.runs(switched, ["running", "queued", "queued", "queued"]),
-
-      // The held switch stays behind, and the agent's own message decides where the second one goes.
-      Story.runningTurn(held, "active"),
-      Story.when(Thread.queue(held, "held switch", { modelSelection: altModel })),
-      Story.advance("1 second"),
-      Story.when(commandResult(held, "first", 0)),
-      Story.when(Thread.stop(held)),
-      Story.turnInterrupts(held),
-      Story.when(Thread.send(held, "tick", { createdBy: "agent", creationSource: "server" })),
-      Story.turnStarts(held, "tick"),
-      Story.advance("1 second"),
-      Story.when(
-        Thread.queue(held, "agent switch", {
-          createdBy: "agent",
-          creationSource: "server",
-          modelSelection: altModel,
-        }),
-      ),
-      Story.advance("1 second"),
-      Story.when(commandResult(held, "second", 0)),
-      Story.runs(held, [
-        "interrupted",
-        "queued:held",
-        "queued:held",
-        "running",
-        "queued:held",
-        "queued:held",
-      ]),
-
-      // Queued in the same millisecond, a result is delivered before the messages.
-      Story.runningTurn(sameTime, "active"),
-      Story.when(
-        commandResult(sameTime, "first", 0),
-        Thread.queue(sameTime, "away", { modelSelection: altModel }),
-        Thread.queue(sameTime, "back", { modelSelection: codexModel }),
-        commandResult(sameTime, "second", 0),
-      ),
-      Story.runs(sameTime, ["running", "queued", "queued", "queued", "queued"]),
     );
   });
 

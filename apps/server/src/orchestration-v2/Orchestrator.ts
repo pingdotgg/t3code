@@ -10504,27 +10504,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} has a pending merge-back transfer; queued merge-back consumption is not implemented yet.`,
         });
       }
-      if (notification?.source.kind === "monitor") {
-        const combined = combineQueuedCheckNotice(projection, { text: dispatchText, notification });
+      const incoming = notification && { text: dispatchText, notification };
+      let combined: OrchestrationV2ConversationMessage | undefined;
+      if (incoming?.notification.source.kind === "monitor") {
+        combined = combineQueuedCheckNotice(projection, incoming);
+      } else if (
+        incoming !== undefined &&
+        isCommandResult({ ...command, notification }) &&
+        followsThreadSelection &&
+        // A declined steer already has its own message, so it keeps its own run.
+        command.steerFollowUpOfRunId === undefined
+      ) {
+        // A result joins only the one it would directly follow: with nothing queued between them,
+        // both reach the same model and context whatever changes ahead of them.
+        const last = queuedRunsInDeliveryOrder(projection).at(-1);
+        const waiting = projection.messages.find((message) => message.id === last?.userMessageId);
         if (
-          combined &&
-          expandAssistantCitationsForProvider(combined.text).length <=
-            PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+          waiting !== undefined &&
+          isCommandResult(waiting) &&
+          waiting.followsThreadSelection === true &&
+          (yield* taskOfNextWake(command, projection.thread)) === last?.delegatedTaskId
         ) {
-          const now = yield* DateTime.now;
-          yield* emit(
-            events,
-            command,
-          )({
-            type: "message.updated",
-            threadId: command.threadId,
-            ...(combined.runId !== null && { runId: combined.runId }),
-            ...(combined.nodeId !== null && { nodeId: combined.nodeId }),
-            occurredAt: now,
-            payload: { ...combined, updatedAt: now },
-          });
-          return;
+          combined = withCommandResult(waiting, incoming);
         }
+      }
+      if (
+        combined &&
+        expandAssistantCitationsForProvider(combined.text).length <=
+          PROVIDER_SEND_TURN_MAX_INPUT_CHARS &&
+        // The detail holds whole commands, and every join sends it again.
+        (combined.notification?.detail?.length ?? 0) <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+      ) {
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "message.updated",
+          threadId: command.threadId,
+          ...(combined.runId !== null && { runId: combined.runId }),
+          ...(combined.nodeId !== null && { nodeId: combined.nodeId }),
+          occurredAt: now,
+          payload: { ...combined, updatedAt: now },
+        });
+        return;
       }
       const queueProviderThread =
         activeProviderThread ??
@@ -10550,47 +10573,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               modelSelection.instanceId,
               yield* readProviderThreadsRetiredByCompaction(projection),
             )[0];
-      // Results that pile up behind a long turn, or a Stop, start one turn rather than one each.
-      // One joins only the result it would directly follow: with nothing queued between them, both
-      // reach the same model and context whatever changes ahead of them. A declined steer already
-      // has its own message, so it keeps its own run.
-      if (
-        notification !== undefined &&
-        isCommandResult({ ...command, notification }) &&
-        followsThreadSelection &&
-        command.steerFollowUpOfRunId === undefined
-      ) {
-        const last = queuedRunsInDeliveryOrder(projection).at(-1);
-        const waiting = projection.messages.find((message) => message.id === last?.userMessageId);
-        const queued =
-          waiting !== undefined &&
-          isCommandResult(waiting) &&
-          waiting.followsThreadSelection === true &&
-          (yield* taskOfNextWake(command, projection.thread)) === last?.delegatedTaskId
-            ? waiting
-            : undefined;
-        const combined = queued && withCommandResult(queued, { text: dispatchText, notification });
-        if (
-          combined &&
-          expandAssistantCitationsForProvider(combined.text).length <=
-            PROVIDER_SEND_TURN_MAX_INPUT_CHARS &&
-          // The detail holds whole commands, and every join sends it again.
-          (combined.notification?.detail?.length ?? 0) <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
-        ) {
-          yield* emit(
-            events,
-            command,
-          )({
-            type: "message.updated",
-            threadId: command.threadId,
-            ...(combined.runId !== null && { runId: combined.runId }),
-            ...(combined.nodeId !== null && { nodeId: combined.nodeId }),
-            occurredAt: now,
-            payload: { ...combined, updatedAt: now },
-          });
-          return;
-        }
-      }
       const queuedAdapter = yield* providerAdapters
         .get(modelSelection.instanceId)
         .pipe(mapDispatchError(command));
