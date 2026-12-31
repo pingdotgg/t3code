@@ -6609,12 +6609,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ): AcpToolCallState => {
           if (appendOutput.length === 0) return toolCall;
           const shown = toolOutputText(toolCall) || (textFromUnknown(toolCall.data.content) ?? "");
-          const text = `${shown}${appendOutput}`;
-          const exitCode = endedToolExitCode(toolCall) ?? 0;
-          // Not typed "Text": a failed command's own text must still outrank its terminal.
-          return exitCode === 0
-            ? setToolOutputText(toolCall, text)
-            : { ...toolCall, data: { ...toolCall.data, rawOutput: { text, exitCode } } };
+          return setToolOutputText(toolCall, `${shown}${appendOutput}`);
         };
 
         const boundStreamedOutput = (
@@ -8112,6 +8107,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           agentTerminalsById.set(terminalKey, { ...terminal, output: "", outputBytes: 0 });
         };
 
+        /** Results written from a terminal; any other result is the call's own. */
+        const terminalResults = new WeakSet<object>();
+
         const projectAgentTerminalUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
           context: ActiveAcpTurn | null,
@@ -8149,14 +8147,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "terminal_output_chunk" && next.exitStatus === undefined
               ? decodeAcpAgentTerminalChunk(before, update)
               : undefined;
-          // A failed command's own result outranks its terminal, whichever arrives last. After
-          // exit 0 the terminal can still print, like a server the command started.
-          const withTerminalOutput = (tool: AcpToolCallState): AcpToolCallState =>
-            (endedToolExitCode(tool) ?? 0) !== 0 &&
-            unknownRecord(tool.data.rawOutput)?.type !== "Text" &&
-            textFromUnknown(tool.data.rawOutput)
-              ? tool
-              : setToolOutputText(tool, next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS));
+          // The terminal never replaces a failed command's own text. After exit 0 it can still
+          // print, like a server the command started.
+          const withTerminalOutput = (tool: AcpToolCallState): AcpToolCallState => {
+            const own = tool.data.rawOutput;
+            const failed = tool.status === "failed" || (endedToolExitCode(tool) ?? 0) !== 0;
+            if (failed && textFromUnknown(own) && !terminalResults.has(own as object)) return tool;
+            const text = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+            const written = setToolOutputText(tool, text);
+            terminalResults.add(written.data.rawOutput as object);
+            return written;
+          };
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
             // It ended in an earlier turn, which has its row; its output is no longer held.
@@ -8165,7 +8166,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               !context.finalized &&
               chunk !== undefined &&
               existing !== undefined &&
-              (yield* streamCommandOutput(context, setToolOutputText(existing, next.output), chunk))
+              (yield* streamCommandOutput(context, withTerminalOutput(existing), chunk))
             ) {
               continue;
             }

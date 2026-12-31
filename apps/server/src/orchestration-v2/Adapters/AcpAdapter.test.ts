@@ -3304,6 +3304,12 @@ describe("AcpAdapter", () => {
       const terminal = (id: string) => ({ content: [{ type: "terminal", terminalId: id }] });
       const fail = (id: string, output: Record<string, unknown> = {}) =>
         u.tcu(id, { status: "failed", rawOutput: { exitCode: 1, ...output } });
+      const ownResult = (id: string, rawOutput: Record<string, unknown>) => [
+        run(id, terminal(id)),
+        u.termChunk(id, "building\n"),
+        u.tcu(id, { status: "failed", rawOutput }),
+        u.term(id, { exitStatus: { exitCode: 1 } }),
+      ];
       const acp = yield* openAcpHarness({
         runtime: {
           onPrompt: (_p, _o, ctrl) =>
@@ -3327,11 +3333,13 @@ describe("AcpAdapter", () => {
               fail("mixed", { stderr: "make: denied" }),
               u.tcc("mixed", "\nsee log"),
               u.term("c", { exitStatus: { exitCode: 1 } }),
+              ...ownResult("no code", { stderr: "make: denied" }),
+              ...ownResult("typed", { type: "Text", text: "make: denied", exitCode: 1 }),
             ).pipe(Effect.as(END_TURN)),
         },
       });
       yield* acp.thread.turn("run");
-      const shown = ["result", "code", "chunks", "mixed"].map((id) => {
+      const shown = ["result", "code", "chunks", "mixed", "no code", "typed"].map((id) => {
         const row = acp.items().findLast((item) => item.nativeItemRef?.nativeId === id);
         return row?.type === "command_execution" ? [row.output, row.exitCode] : row?.type;
       });
@@ -3340,6 +3348,8 @@ describe("AcpAdapter", () => {
         ["building\n", 1],
         ["building\nmake: denied", 1],
         ["make: denied\nsee log", 1],
+        ["make: denied", undefined],
+        ["make: denied", 1],
       ]);
     }).pipe(Effect.provide(layerTest)),
   );
