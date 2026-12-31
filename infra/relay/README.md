@@ -47,8 +47,7 @@ vp run --filter t3code-relay deploy
 
 The stack provisions the Cloudflare Workers and queues, managed endpoint resources, database
 connectivity, and relay tracing resources. The deploy token needs Workers Routes Edit on the API
-zone. An edge Worker answers browser preflights on `/v1/client/dpop-token`, `/v1/environments` and
-`/v1/environments/*` and passes other requests on those routes to the API near the database.
+zone for the Worker that answers browser preflights at the edge.
 
 Copy [`infra/relay/.env.example`](./.env.example) to
 `infra/relay/.env` and fill in the deployment-specific values before deploying. Alchemy loads that
