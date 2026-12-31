@@ -108,55 +108,57 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
-    it.effect("bounds stalled lookups and keeps answering other requests", () =>
+    it.effect("answers for healthy paths while stalled lookups hold every lane", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const healthy = yield* makeTempDir;
-        const stalled = Array.from({ length: 16 }, (_, index) =>
-          path.join(healthy, "stalled", `${index}.txt`),
-        );
+        const stalled = ["a", "b", "c"].map((name) => path.join(healthy, name));
         const starts = yield* Queue.unbounded<string>();
         const mountAnswers = yield* Deferred.make<void>();
-        let running = 0;
+        const pooled: Array<string> = [];
         const service = yield* WorkspaceFileSystem.make.pipe(
           Effect.provide(layerKnownWorkspacesTest),
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
             stat: (target) =>
-              stalled.includes(target)
-                ? Effect.gen(function* () {
-                    running++;
-                    yield* Queue.offer(starts, target);
-                    yield* Deferred.await(mountAnswers);
-                    running--;
-                    return yield* fs.stat(target);
-                  })
-                : fs.stat(target),
+              Effect.gen(function* () {
+                pooled.push(target);
+                if (stalled.includes(target)) {
+                  yield* Queue.offer(starts, target);
+                  yield* Deferred.await(mountAnswers);
+                }
+                return yield* fs.stat(target);
+              }),
           }),
         );
         const lookup = (paths: ReadonlyArray<string>) =>
-          service.getMetadata({ paths }).pipe(Effect.flip, Effect.forkChild);
+          service.getMetadata({ paths }).pipe(Effect.forkChild);
         const directory = { entries: [{ kind: "directory" }] };
 
-        const first = yield* lookup(stalled.slice(0, 8));
-        yield* Queue.takeN(starts, 2);
-        expect(yield* service.getMetadata({ paths: [healthy] })).toEqual(directory);
-        const second = yield* lookup(stalled.slice(8));
+        const first = yield* lookup(stalled.slice(0, 1));
         yield* Queue.take(starts);
-        expect(running).toBe(3);
+        // Asking again about a stuck path takes no further lane, so the other two still start.
+        const repeats = yield* Effect.forEach([1, 2, 3], () => lookup(stalled.slice(0, 1)));
+        const others = yield* lookup(stalled.slice(1));
+        yield* Queue.takeN(starts, 2);
 
-        // Abandoned lookups keep their lanes, and an unchecked path is not reported as missing.
+        const independent = yield* lookup([healthy]);
+        yield* TestClock.adjust("100 millis");
+        expect(yield* Fiber.join(independent)).toEqual(directory);
+        expect(pooled.toSorted()).toEqual(stalled);
+
+        // No answer in time is a failure, not a missing path.
         yield* TestClock.adjust("10 seconds");
-        const unchecked = yield* lookup([healthy]);
-        yield* TestClock.adjust("10 seconds");
-        for (const fiber of [first, second, unchecked]) {
-          expect((yield* Fiber.join(fiber))._tag).toBe("FilesystemMetadataUnavailableError");
+        for (const fiber of [first, ...repeats, others]) {
+          const error = yield* Fiber.join(fiber).pipe(Effect.flip);
+          expect(error._tag).toBe("FilesystemMetadataUnavailableError");
         }
-        expect(running).toBe(3);
 
         yield* Deferred.succeed(mountAnswers, undefined);
-        expect(yield* service.getMetadata({ paths: [healthy] })).toEqual(directory);
+        expect(yield* service.getMetadata({ paths: stalled })).toEqual({
+          entries: [null, null, null],
+        });
       }).pipe(Effect.provide(TestClock.layer())),
     );
 

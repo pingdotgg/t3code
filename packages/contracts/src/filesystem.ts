@@ -27,13 +27,13 @@ export const FilesystemGetMetadataResult = Schema.Struct({
 });
 export type FilesystemGetMetadataResult = typeof FilesystemGetMetadataResult.Type;
 
-/** The drive did not answer in time, so whether the path exists is unknown. */
+/** The lookup got no answer, so whether the path exists is unknown. */
 export class FilesystemMetadataUnavailableError extends Schema.TaggedError<FilesystemMetadataUnavailableError>()(
   "FilesystemMetadataUnavailableError",
   { path: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `File details for '${this.path}' did not arrive in time.`;
+    return `File details for '${this.path}' are unavailable.`;
   }
 }
 

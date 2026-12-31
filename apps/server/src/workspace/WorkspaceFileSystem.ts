@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeWorkerThreads from "node:worker_threads";
 
 import {
   type FilesystemEntryMetadata,
@@ -31,6 +32,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import { rawAsset } from "../rawAsset.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
@@ -46,10 +48,31 @@ const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 const FILE_READ_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
 // A stat on a stalled mount holds a thread the same way. Three lanes leave one thread for file reads
-// and compression, and a request takes at most two, so others still get answers while it is stuck.
+// and compression. A lookup that finds no free lane in time runs on a worker thread of its own, outside
+// the pool, so healthy paths still get answers while all lanes are stuck.
 const METADATA_LANES = 3;
-const METADATA_LANES_PER_REQUEST = 2;
+const METADATA_LANE_WAIT = "100 millis";
+const METADATA_WORKERS = 16;
 const decodeBase64 = Schema.decodeUnknownSync(Schema.Uint8ArrayFromBase64);
+
+interface FoundPath {
+  readonly type: string;
+  readonly size: number | bigint;
+  readonly realPath?: string;
+}
+
+const statInWorker = (target: string) =>
+  new Promise<FoundPath | null>((resolve, reject) => {
+    const worker = new NodeWorkerThreads.Worker(rawAsset("workspace/stat.raw.cjs"), {
+      eval: true,
+      execArgv: [],
+      workerData: target,
+    });
+    worker.unref();
+    worker.on("message", resolve);
+    worker.on("error", reject);
+    worker.on("exit", (code) => reject(new Error(`Stat worker exited (${code})`)));
+  });
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
 const isGitMetadataName = (segment: string) => {
@@ -289,44 +312,84 @@ export const make = Effect.gen(function* () {
     );
 
   const readLanes = yield* Semaphore.make(FILE_READ_LANES);
-  const metadataLanes = yield* Semaphore.make(METADATA_LANES);
 
   // The read runs detached, so one the caller stopped waiting for keeps its lane until the OS call returns.
-  const inLane = <A, E>(lanes: Semaphore.Semaphore, read: Effect.Effect<A, E>) =>
+  const inReadLane = <A, E>(read: Effect.Effect<A, E>) =>
     Effect.uninterruptibleMask((restore) =>
-      restore(lanes.take(1)).pipe(
-        Effect.andThen(Effect.forkDetach(Effect.ensuring(read, lanes.release(1)))),
+      restore(readLanes.take(1)).pipe(
+        Effect.andThen(Effect.forkDetach(Effect.ensuring(read, readLanes.release(1)))),
         Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
       ),
     ).pipe(Effect.timeout(FILE_READ_TIMEOUT));
 
-  const metadataForPath = Effect.fnUntraced(function* (hostPath: string) {
-    const expandedPath = expandHomePath(hostPath, yield* HostProcess.HomeDirectory);
+  const metadataLanes = yield* Semaphore.make(METADATA_LANES);
+  const metadataWorkers = yield* Semaphore.make(METADATA_WORKERS);
+  const metadataLocks = yield* KeyedLock.make<string>();
+
+  // Null when the path is missing or a server state file, which readFile refuses too.
+  const findPath = (target: string) =>
+    Effect.suspend(() => {
+      let started = false;
+      const start = <A, E>(call: Effect.Effect<A, E>) =>
+        Effect.suspend(() => {
+          started = true;
+          return call;
+        });
+      const inPool = Effect.gen(function* () {
+        const info = yield* fileSystem.stat(target).pipe(Effect.option);
+        if (Option.isNone(info) || (yield* isServerInternalPath(target))) return null;
+        return info.value satisfies FoundPath;
+      });
+      const inWorker = Effect.gen(function* () {
+        const found = yield* Effect.tryPromise({
+          try: () => statInWorker(target),
+          catch: (cause) => new FilesystemMetadataUnavailableError({ path: target, cause }),
+        });
+        return found && !(yield* isServerInternalPath(target, found.realPath)) ? found : null;
+      });
+      const find = Effect.gen(function* () {
+        const direct = yield* metadataLanes.withPermitsIfAvailable(1)(start(inPool));
+        if (Option.isSome(direct)) return direct.value;
+        const lane = yield* Effect.forkChild(metadataLanes.withPermit(start(inPool)));
+        const found = yield* Fiber.join(lane).pipe(Effect.timeoutOption(METADATA_LANE_WAIT));
+        if (Option.isSome(found)) return found.value;
+        if (started) return yield* Fiber.join(lane);
+        lane.interruptUnsafe();
+        return yield* metadataWorkers.withPermit(start(inWorker));
+      });
+      // One call per path: asking again about a stuck one waits for it instead of holding a second
+      // thread. A started call keeps the lock and its thread until the OS answers.
+      return Effect.acquireUseRelease(
+        Effect.forkDetach(metadataLocks.withLock(target, find)),
+        Fiber.join,
+        (fiber) =>
+          Effect.sync(() => {
+            if (!started) fiber.interruptUnsafe();
+          }),
+      );
+    }).pipe(
+      Effect.timeout(FILE_READ_TIMEOUT),
+      Effect.catchTags({
+        TimeoutError: (cause) =>
+          Effect.fail(new FilesystemMetadataUnavailableError({ path: target, cause })),
+      }),
+    );
+
+  const metadataForPath = Effect.fnUntraced(function* (requestedPath: string) {
+    const expandedPath = expandHomePath(
+      yield* toHostPath(requestedPath),
+      yield* HostProcess.HomeDirectory,
+    );
     // Chips ask as soon as an agent's message renders, and touching a network
     // path makes Windows sign in to its host with the user's NTLM credentials.
     if (!path.isAbsolute(expandedPath) || isNetworkPath(expandedPath)) return null;
-    const stat = yield* inLane(
-      metadataLanes,
-      Effect.gen(function* () {
-        const info = yield* fileSystem.stat(expandedPath).pipe(Effect.option);
-        // Server state files answer like missing paths, as readFile refuses them.
-        if (Option.isSome(info) && (yield* isServerInternalPath(expandedPath)))
-          return Option.none();
-        return info;
-      }),
-    ).pipe(
-      Effect.catchTags({
-        TimeoutError: (cause) =>
-          Effect.fail(new FilesystemMetadataUnavailableError({ path: hostPath, cause })),
-      }),
-    );
-    if (Option.isNone(stat)) return null;
-    if (stat.value.type === "Directory") return { kind: "directory" } as const;
-    if (stat.value.type !== "File") return { kind: "other" } as const;
+    const found = yield* findPath(expandedPath);
+    if (found === null) return null;
+    if (found.type === "Directory") return { kind: "directory" } as const;
+    if (found.type !== "File") return { kind: "other" } as const;
     let mimeType: string | undefined;
-    if (path.extname(expandedPath) === "" && stat.value.size > 0) {
-      mimeType = yield* inLane(
-        readLanes,
+    if (path.extname(expandedPath) === "" && found.size > 0) {
+      mimeType = yield* inReadLane(
         Effect.tryPromise({
           try: async () => {
             const handle = await NodeFSP.open(
@@ -348,7 +411,7 @@ export const make = Effect.gen(function* () {
     }
     return {
       kind: "file",
-      byteLength: Number(stat.value.size),
+      byteLength: Number(found.size),
       ...(mimeType === undefined ? {} : { mimeType }),
     } satisfies FilesystemEntryMetadata;
   });
@@ -357,10 +420,7 @@ export const make = Effect.gen(function* () {
     "WorkspaceFileSystem.getMetadata",
   )(function* (input) {
     const paths = [...new Set(input.paths)];
-    const hostPaths = yield* Effect.forEach(paths, toHostPath, { concurrency: 8 });
-    const entries = yield* Effect.forEach(hostPaths, metadataForPath, {
-      concurrency: METADATA_LANES_PER_REQUEST,
-    });
+    const entries = yield* Effect.forEach(paths, metadataForPath, { concurrency: METADATA_LANES });
     const byPath = new Map(paths.map((value, index) => [value, entries[index] ?? null]));
     return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
   });
@@ -661,7 +721,7 @@ export const make = Effect.gen(function* () {
                 }),
             }),
     );
-    return yield* inLane(readLanes, read).pipe(
+    return yield* inReadLane(read).pipe(
       Effect.catchTags({
         TimeoutError: (cause) =>
           Effect.fail(

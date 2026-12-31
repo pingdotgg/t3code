@@ -14,9 +14,17 @@ export const makeIsServerInternalPath = Effect.gen(function* () {
   // Native realpath returns the on-disk letter case.
   const realPath = (value: string) =>
     Effect.promise(() => NodeFSP.realpath(value).catch(() => path.resolve(value)));
-  return Effect.fn("ServerInternalPaths.isServerInternalPath")(function* (filePath: string) {
+  return Effect.fn("ServerInternalPaths.isServerInternalPath")(function* (
+    filePath: string,
+    /** Given when the caller resolved the path already, which on a stalled mount must not repeat. */
+    resolvedPath?: string,
+  ) {
     const [file, stateDir, secretsDir] = yield* Effect.all(
-      [realPath(filePath), realPath(config.stateDir), realPath(config.secretsDir)],
+      [
+        resolvedPath === undefined ? realPath(filePath) : Effect.succeed(resolvedPath),
+        realPath(config.stateDir),
+        realPath(config.secretsDir),
+      ],
       { concurrency: "unbounded" },
     );
     return (
