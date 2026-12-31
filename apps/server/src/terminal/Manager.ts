@@ -4922,19 +4922,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
+    const viewer =
+      viewerId === undefined ? undefined : terminalViewers.get(sessionKey)?.get(viewerId);
+    const answeredQuery =
+      viewer && CURSOR_REPORT.test(input.data) && session.openCursorQuery?.askedOf.has(viewer)
+        ? session.openCursorQuery
+        : null;
     if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) {
-      const refused = terminalViewers.get(sessionKey)?.get(viewerId ?? "");
-      if (refused && CURSOR_REPORT.test(input.data)) {
-        session.openCursorQuery?.askedOf.delete(refused);
-      }
+      if (viewer) answeredQuery?.askedOf.delete(viewer);
       return;
     }
     // Every viewer's emulator answers the queries it was handed, and native mobile replies are
     // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
-    const delivered =
-      viewerId === undefined
-        ? undefined
-        : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
+    const delivered = viewer?.delivered;
     if (
       delivered !== undefined &&
       session.omittedQueries.length > 0 &&
@@ -5082,6 +5082,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
     if (heldLine?.cancelled) {
       return yield* writeError("Input cancelled before the shell was ready");
+    }
+    // While this answer waited for a paste, its viewer can leave and another be asked or answer.
+    if (viewer && answeredQuery) {
+      if (!answeredQuery.askedOf.has(viewer)) return;
+      answeredQuery.askedOf.clear();
     }
     if (phase !== "start" || viewerId === undefined) {
       yield* writeData(input.data, input.binary);
