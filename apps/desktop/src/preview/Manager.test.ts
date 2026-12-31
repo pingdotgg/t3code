@@ -250,7 +250,12 @@ type TestDisplayMediaHandler = (
 
 interface TestHostWebContents {
   readonly id: number;
-  readonly mainFrame: { readonly frameTreeNodeId: number };
+  readonly mainFrame: {
+    readonly frameTreeNodeId: number;
+    readonly isDestroyed: () => boolean;
+    visibilityState: string;
+  };
+  readonly send: ReturnType<typeof vi.fn<(channel: string, ...args: unknown[]) => void>>;
   readonly executeJavaScript: ReturnType<typeof vi.fn>;
   readonly isDestroyed: () => boolean;
   readonly session: {
@@ -267,9 +272,10 @@ const makeTestHostWebContents = (): TestHostWebContents => {
   let handler: TestDisplayMediaHandler | undefined;
   return {
     id: 7,
-    mainFrame: { frameTreeNodeId: 7 },
+    mainFrame: { frameTreeNodeId: 7, isDestroyed: () => false, visibilityState: "visible" },
     executeJavaScript: vi.fn(async () => true),
     isDestroyed: () => false,
+    send: vi.fn(),
     session: {
       setDisplayMediaRequestHandler: vi.fn((next: TestDisplayMediaHandler) => {
         handler = next;
@@ -389,7 +395,7 @@ const setupRecordingRaceTabs = (manager: PreviewManager.PreviewManager["Service"
       host,
       grants,
       destroy: (id: number) => destroyedIds.add(id),
-      takeGrant: (frame = host.mainFrame) =>
+      takeGrant: (frame: { readonly frameTreeNodeId: number } = host.mainFrame) =>
         host.displayMediaHandler()?.({ frame }, (value) => {
           grants.push(value);
         }),
@@ -828,6 +834,13 @@ describe("PreviewManager", () => {
         beforeInput(
           { preventDefault: vi.fn() } as never,
           { ...key, key: "v", shift: false } as never,
+        );
+        expect(
+          (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
+        ).toHaveBeenLastCalledWith(false);
+        beforeInput(
+          { preventDefault: vi.fn() } as never,
+          { ...key, key: "V", code: "KeyV", shift: true } as never,
         );
         expect(
           (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
@@ -1498,7 +1511,9 @@ describe("PreviewManager", () => {
           yield* manager.setMainWindow({
             isDestroyed: () => false,
             once: vi.fn(),
-            webContents: { setBackgroundThrottling: hostThrottling },
+            webContents: Object.assign(makeTestHostWebContents(), {
+              setBackgroundThrottling: hostThrottling,
+            }),
           } as never);
           const one = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
           const two = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
@@ -1567,7 +1582,7 @@ describe("PreviewManager", () => {
         yield* manager.setMainWindow({
           isDestroyed: () => false,
           once: vi.fn(),
-          webContents: { setBackgroundThrottling },
+          webContents: Object.assign(host, { setBackgroundThrottling }),
         } as never);
 
         yield* manager.startRecording("tab_capture_throttling_1");
@@ -1632,10 +1647,12 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
         const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
-        const windowThrottling = vi.fn<(enabled: boolean) => void>();
-        const mainWebContents = Object.assign(makeTestHostWebContents(), {
-          setBackgroundThrottling: windowThrottling,
+        const mainWebContents = makeTestHostWebContents();
+        mainWebContents.mainFrame.visibilityState = "hidden";
+        const windowThrottling = vi.fn((enabled: boolean) => {
+          mainWebContents.mainFrame.visibilityState = enabled ? "hidden" : "visible";
         });
+        Object.assign(mainWebContents, { setBackgroundThrottling: windowThrottling });
         const contents = Object.assign(
           makeTestPreviewWebContents(
             async () => {
@@ -1704,11 +1721,15 @@ describe("PreviewManager", () => {
         expect(yield* Queue.take(capturing)).toBe(true);
         // A locked or covered window paints a guest it had hidden only while unthrottled.
         expect(windowThrottling.mock.calls).toEqual([[false]]);
+        // That makes its page read as visible, so the page hears first that it is still hidden.
+        expect(mainWebContents.send.mock.calls).toEqual([["desktop:window-hidden-state", true]]);
+        expect(mainWebContents.send).toHaveBeenCalledBefore(windowThrottling);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
         yield* manager.setCaptureDrawn("tab_1", true);
         screenshot.resolve({ data: "" });
         expect(yield* Queue.take(capturing)).toBe(false);
         expect(windowThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(mainWebContents.send).toHaveBeenCalledTimes(1);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
         // Navigating kept the size, so the next change is the next size.
         yield* viewerSize({ width: 1000, height: 700 });
@@ -2510,7 +2531,7 @@ describe("PreviewManager", () => {
           );
 
           const result = yield* Fiber.join(pick);
-          expect(capturePage).toHaveBeenCalledExactlyOnceWith();
+          expect(capturePage).toHaveBeenLastCalledWith();
           expect(result?.annotation.comment).toBe("Tighten this spacing");
           expect(result?.submission).toBe("attach");
           return { result, crop };
@@ -2551,6 +2572,77 @@ describe("PreviewManager", () => {
         expect(result?.annotation.screenshot).toBeNull();
         expect(result?.screenshotFailed).toBe(true);
       }),
+    );
+
+    effectIt.effect("attaches the crop when a throttled guest draws no frames", () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          let onPicked: ((event: unknown, ...args: unknown[]) => void) | undefined;
+          let throttled = true;
+          const image = {
+            isEmpty: () => false,
+            getSize: () => ({ width: 2000, height: 1200 }),
+            toBitmap: () => Buffer.alloc(0),
+            toPNG: () => Buffer.from("unused"),
+            toJPEG: () => Buffer.from("unused"),
+            toDataURL: () => "data:image/png;base64,full",
+            crop: (rect: Electron.Rectangle) => ({
+              isEmpty: () => false,
+              getSize: () => ({ width: rect.width, height: rect.height }),
+              toDataURL: () => "data:image/png;base64,cropped",
+            }),
+          };
+          const capturePage = vi.fn(() =>
+            throttled ? new Promise<typeof image>(() => {}) : Promise.resolve(image),
+          );
+          const wc = Object.assign(makeTestStillImageWebContents(capturePage), {
+            isFocused: () => true,
+            once: vi.fn(),
+            ipc: {
+              on: vi.fn((channel: string, listener: typeof onPicked) => {
+                if (channel === "preview:element-picked") onPicked = listener;
+              }),
+              off: vi.fn(),
+              removeListener: vi.fn(),
+            },
+          });
+          wc.setBackgroundThrottling.mockImplementation((enabled) => {
+            throttled = enabled;
+          });
+          fromId.mockReturnValue(wc);
+
+          yield* manager.createTab("tab_1");
+          yield* manager.registerWebview("tab_1", 42);
+          const pick = yield* manager
+            .pickElement("tab_1")
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.yieldNow;
+          onPicked?.(
+            {},
+            {
+              id: "annotation_1",
+              pageUrl: "https://example.com",
+              pageTitle: "Example",
+              comment: "Name this button",
+              elements: [],
+              regions: [{ id: "region_1", rect: { x: 20, y: 20, width: 100, height: 40 } }],
+              strokes: [],
+              styleChanges: [],
+              screenshot: null,
+              createdAt: "2026-06-11T00:00:00.000Z",
+            },
+            { x: 10, y: 10, width: 120, height: 60 },
+            "attach",
+            2,
+          );
+          yield* TestClock.adjust(10_000);
+
+          const result = yield* Fiber.join(pick);
+          expect(result?.screenshotFailed).toBeUndefined();
+          expect(result?.annotation.screenshot?.dataUrl).toBe("data:image/png;base64,cropped");
+          expect(throttled).toBe(true);
+        }),
+      ),
     );
   });
 

@@ -17,6 +17,7 @@ import {
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceMutation,
 } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -24,6 +25,7 @@ import {
   requiredScopesForServerSettingsPatch,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
+  textGeneratorForSelection,
   type ProjectSettingsOverrides,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -488,11 +490,29 @@ export function resolveTextGenerationProvider(
   return usable.find((provider) => provider.instanceId === instanceId) ?? usable[0];
 }
 
+/**
+ * The model a "use a separate model" switch starts from: the first of `candidates`, which come in
+ * order of preference, that every target has, else the first the shown target has.
+ */
+export function chooseSeparateModel<Target>(input: {
+  readonly candidates: readonly [ModelSelection, ...ModelSelection[]];
+  readonly shownTarget: Target;
+  readonly targetsLacking: (selection: ModelSelection) => readonly Target[];
+}): ModelSelection {
+  const { candidates, shownTarget, targetsLacking } = input;
+  const usable = candidates.filter((selection) => selection.model !== "");
+  return (
+    usable.find((selection) => targetsLacking(selection).length === 0) ??
+    usable.find((selection) => !targetsLacking(selection).includes(shownTarget)) ??
+    candidates[0]
+  );
+}
+
 type ProviderInstanceUpsert = Extract<ProviderInstanceMutation, { readonly operation: "upsert" }>;
 
 /** The write that saves `next`. Turning off the text generation provider also resets that choice. */
 export function planProviderInstanceUpdate(input: {
-  readonly settings: Pick<ServerSettings, "textGenerationModelSelection">;
+  readonly settings: Pick<ServerSettings, "textGenerators" | "textGenerationModelSelection">;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly instanceId: ProviderInstanceId;
   readonly previous: ProviderInstanceConfig;
@@ -503,12 +523,13 @@ export function planProviderInstanceUpdate(input: {
   readonly providerInstanceMutation: ProviderInstanceUpsert;
 } {
   const { settings, providers, instanceId, previous, next } = input;
+  const selectedId = settings.textGenerationModelSelection.instanceId;
   const resetsTextGeneration =
     input.canWriteSettings &&
     next.enabled === false &&
     resolveProviderInstanceEnabled(previous) &&
-    resolveTextGenerationProvider(settings.textGenerationModelSelection.instanceId, providers)
-      ?.instanceId === instanceId;
+    textGeneratorForSelection(settings, selectedId) === undefined &&
+    resolveTextGenerationProvider(selectedId, providers)?.instanceId === instanceId;
   return {
     patch: resetsTextGeneration
       ? { textGenerationModelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection }
