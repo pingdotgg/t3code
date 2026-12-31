@@ -2629,7 +2629,7 @@ export const makeClaudeQueryRunner = (
                 message_uuid: uuid,
               }),
             catch: (cause) => queryRunnerError(cause, "withdrawPrompt"),
-          }).pipe(Effect.asVoid),
+          }).pipe(Effect.map((reply) => Predicate.isObject(reply) && reply.cancelled === true)),
         hasListeningServer: portDiscovery.hasAgentServerForThreads(new Set([input.threadId])),
         mcpServerStatus: Effect.tryPromise({
           try: async () => {
@@ -12507,7 +12507,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !context.pendingSteers.has(lifecycle.uuid) ||
             (lifecycle.state !== "cancelled" &&
               lifecycle.state !== "discarded" &&
-              lifecycle.state !== "refused")
+              lifecycle.state !== "refused") ||
+            // Stop ends this run and cancels the steer.
+            (context.heldResult !== undefined &&
+              (yield* Ref.get(interruptedTurns)).has(context.providerTurnId))
           )
             return;
           yield* dropUnreadSteer(context, lifecycle.uuid);
@@ -16180,13 +16183,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   // A steer sent meanwhile gets the full wait too.
                   if ([...context.pendingSteers.keys()].some((uuid) => !waited.has(uuid))) continue;
                   if (!(yield* waiting)) return;
-                  // These are sent again, so Claude must not run its own copies later.
-                  for (const uuid of context.pendingSteers.keys()) {
-                    yield* (liveQuery.query.withdrawPrompt?.(uuid) ?? Effect.void).pipe(
+                  // Claude may still run a steer it does not confirm as withdrawn, so only a
+                  // confirmed one is sent again.
+                  const withdrawn = yield* Effect.filter(waited, (uuid) =>
+                    (liveQuery.query.withdrawPrompt?.(uuid) ?? Effect.succeed(false)).pipe(
                       Effect.timeout("10 seconds"),
-                      Effect.ignore,
-                    );
-                  }
+                      Effect.orElseSucceed(() => false),
+                    ),
+                  );
                   yield* sdkMessageLock.withPermits(1)(
                     Effect.gen(function* () {
                       if (!(yield* waiting)) return;
@@ -16194,8 +16198,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         providerTurnId: context.providerTurnId,
                         nativeThreadId: context.nativeThreadId,
                       });
-                      for (const uuid of waited) yield* dropUnreadSteer(context, uuid);
-                      if (context.pendingSteers.size > 0) return;
+                      for (const uuid of withdrawn) yield* dropUnreadSteer(context, uuid);
+                      if ([...context.pendingSteers.keys()].some((uuid) => !waited.has(uuid)))
+                        return;
                       yield* finalizeActiveTurn({
                         context,
                         status: "completed",

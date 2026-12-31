@@ -12608,7 +12608,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["dropped", "stopped"] as const)(
+  it.effect.each(["dropped", "withdrawn", "stopped"] as const)(
     "ends a wake run whose unread steer was %s and keeps its usage",
     (how) =>
       Effect.gen(function* () {
@@ -12642,7 +12642,11 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.lengthOf(h.harness.terminals(), 1);
 
         if (how === "dropped") yield* TestClock.adjust("2 minutes");
-        else {
+        else if (how === "withdrawn") {
+          for (const { uuid } of h.claude.offers().slice(-2)) {
+            yield* h.claude.emitAndWait(F.commandLifecycle(uuid!, "cancelled"));
+          }
+        } else {
           yield* h.runtime.interruptTurn({
             providerThread: h.providerThread,
             providerTurnId: h.lastProviderTurn().id,
@@ -12650,14 +12654,15 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         }
         assert.equal(
           (yield* h.awaitTerminal(2)).status,
-          how === "dropped" ? "completed" : "interrupted",
+          how === "stopped" ? "interrupted" : "completed",
         );
         assert.equal(h.lastProviderTurn().turnTokenUsage?.outputTokens, 20);
-        // A pending steer is sent again as the next turn.
+        // Only a pending steer is sent again. Claude may still run one it did not withdraw.
         assert.equal(
           h.harness.eventsOf("steer.updated").at(-1)?.status,
-          how === "dropped" ? "pending" : "cancelled",
+          { dropped: "completed", withdrawn: "pending", stopped: "cancelled" }[how],
         );
+        if (how === "dropped") return;
         yield* h.startTurn("And the tests?", { appContext: notes });
         const sent = encodeJsonString(h.claude.offers().at(-1)?.message.content);
         assert.include(sent, "note a");
