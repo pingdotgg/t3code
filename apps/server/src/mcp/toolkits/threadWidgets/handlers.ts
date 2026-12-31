@@ -1,6 +1,8 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { type ThreadWidgetError } from "@t3tools/contracts/threadWidget";
+import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { widgetIconDataUrl } from "@t3tools/shared/mcpAppHostApi";
+import { isAbsolutePath, isNetworkPath } from "@t3tools/shared/path";
 import { THREAD_WIDGET_GUIDE } from "@t3tools/shared/threadWidgetGuide";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -32,12 +34,22 @@ const readPage = Effect.fn("ThreadWidgetToolkit.readPage")(function* (input: {
   }
   const { limits } = yield* loadCaller();
   if (limits.runtimeMode !== "full-access") {
-    return yield* invalid("Pass html instead of path: only full-access threads may pass a path.");
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Pass html instead of path: only full-access threads may pass a path.",
+    });
+  }
+  const { path } = input;
+  if (!isAbsolutePath(path) || isNetworkPath(path)) {
+    return yield* invalid("path must be the absolute path of a file on this machine.");
   }
   const fileSystem = yield* FileSystem.FileSystem;
-  return yield* fileSystem
-    .readFileString(input.path)
-    .pipe(Effect.mapError(() => invalid(`Could not read ${input.path}.`)));
+  const unreadable = () => invalid(`Could not read ${path}.`);
+  const info = yield* fileSystem.stat(path).pipe(Effect.mapError(unreadable));
+  if (info.type !== "File" || info.size > MCP_APP_MAX_HTML_BYTES) {
+    return yield* invalid(`${path} must be a file of up to 5 MB.`);
+  }
+  return yield* fileSystem.readFileString(path).pipe(Effect.mapError(unreadable));
 });
 
 export const layer = McpToolAccess.toLayer(ThreadWidgetToolkit, {

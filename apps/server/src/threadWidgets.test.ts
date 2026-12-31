@@ -3,7 +3,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "./config.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
@@ -46,6 +48,9 @@ it.layer(layer)("ThreadWidgetService", (it) => {
         yield* widgets.change(first.id, { type: "set", linkedThreadId: agent });
         assert.lengthOf(yield* widgets.forAgent(agent), 1);
         assert.lengthOf(yield* widgets.forAgent(stranger), 0);
+        const linked = yield* widgets.publish({ ...page, threadId: agent });
+        assert.strictEqual(linked.id, first.id);
+        assert.deepStrictEqual(linked.data, again.data);
         yield* widgets.change(first.id, { type: "set", linkedThreadId: null });
         assert.lengthOf(yield* widgets.forAgent(agent), 0);
 
@@ -57,5 +62,43 @@ it.layer(layer)("ThreadWidgetService", (it) => {
         yield* widgets.change(first.id, { type: "remove" });
         assert.lengthOf(yield* widgets.forAgent(builder), 0);
       }),
+  );
+
+  it.effect("sends subscribers what changed, and leaves nothing of a deleted thread", () =>
+    Effect.gen(function* () {
+      const widgets = yield* ThreadWidgets.ThreadWidgetService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const [deleted, kept] = [ThreadId.make("deleted"), ThreadId.make("kept")];
+      const page = { threadId: deleted, name: "Jobs", html: "<p>1</p>" };
+      const first = yield* widgets.publish(page);
+      const second = yield* widgets.publish({ ...page, name: "Bugs" });
+      const other = yield* widgets.publish({ ...page, threadId: kept });
+      yield* widgets.change(other.id, { type: "set", linkedThreadId: deleted });
+
+      const pull = yield* Stream.toPull(widgets.subscribe(deleted));
+      const [all] = yield* pull;
+      assert.deepStrictEqual(
+        all.widgets.map(({ id }) => id),
+        [first.id, second.id],
+      );
+      yield* widgets.change(first.id, { type: "data", patch: { a: 1 } });
+      yield* widgets.change(first.id, { type: "data", patch: { b: 2 } });
+      yield* widgets.change(second.id, { type: "remove" });
+      const [changed] = yield* pull;
+      assert.deepInclude(changed, { type: "changed", removed: [second.id] });
+      assert.deepStrictEqual(
+        changed.widgets.map(({ data }) => data),
+        [{ a: 1, b: 2 }],
+      );
+
+      yield* widgets.deleteForThread(deleted);
+      assert.deepStrictEqual(yield* pull, [{ type: "changed", widgets: [], removed: [first.id] }]);
+      assert.deepStrictEqual(
+        (yield* widgets.forAgent(deleted)).map(({ id }) => id),
+        [other.id],
+      );
+      assert.lengthOf(yield* fileSystem.readDirectory(attachmentsDir), 1);
+    }),
   );
 });

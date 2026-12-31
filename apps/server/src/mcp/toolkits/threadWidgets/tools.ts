@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
+  ThreadWidget,
   ThreadWidgetData,
   ThreadWidgetId,
   ThreadWidgetNotification,
@@ -42,7 +43,10 @@ const PublishTool = Tool.make("thread_widget_publish", {
   description:
     "Add a widget to this thread from an HTML file, or update it: publishing the same name again replaces its page and keeps its data. Its icon appears at the top of the thread. Read thread_widget_guide first.",
   parameters: Schema.Struct({
-    name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40)),
+    // The trimmed name alone would leave its length limit out of the schema the agent reads.
+    name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40)).pipe(
+      Schema.decodeTo(ThreadWidget.fields.name),
+    ),
     path: Schema.optionalKey(
       Schema.String.annotate({ description: "Absolute path to the HTML file." }),
     ),

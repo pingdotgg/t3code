@@ -665,7 +665,7 @@ export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(func
 export const createThread = Effect.fn("EnvironmentCommands.createThread")(function* (
   input: CreateThreadInput,
 ) {
-  return yield* dispatch({
+  const command = {
     type: "thread.create",
     commandId: yield* allocateCommandId(input),
     createdBy: "user",
@@ -678,7 +678,8 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     interactionMode: input.interactionMode,
     branch: input.branch,
     worktreePath: input.worktreePath,
-  });
+  } as const;
+  return yield* resendAfterSocketLoss(dispatch(command));
 });
 
 function simpleThreadCommand(

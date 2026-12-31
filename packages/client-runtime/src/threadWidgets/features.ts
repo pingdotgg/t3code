@@ -1,6 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadWidgetChange, ThreadWidgetData } from "@t3tools/contracts/threadWidget";
 import {
+  MAX_WIDGET_NOTIFICATION_DATA_LENGTH,
   T3_HOST_API_PREFIX,
   T3_HOST_API_VERSION,
   type T3Command,
@@ -114,7 +115,8 @@ const WIDGET_FEATURES: Readonly<Record<string, Feature<PinnedHost>>> = {
         id: text(params.id, 100) ?? host.newId(),
         title: required(params.title, 120, "notify"),
         ...(body === undefined ? {} : { body }),
-        ...(params.data === undefined || JSON.stringify(params.data).length > 4096
+        ...(params.data === undefined ||
+        JSON.stringify(params.data).length > MAX_WIDGET_NOTIFICATION_DATA_LENGTH
           ? {}
           : { data: params.data as ThreadWidgetData[string] }),
         tone: readTone(params.tone) ?? "info",
@@ -191,7 +193,9 @@ const WIDGET_FEATURES: Readonly<Record<string, Feature<PinnedHost>>> = {
     if (host.view() !== "hidden") host.widget.close(host.view());
   },
   draft: ({ text: draft }, host) =>
-    host.view() !== "hidden" && host.widget.draft(required(draft, 20_000, "draft")),
+    host.clicked() &&
+    host.view() !== "hidden" &&
+    host.widget.draft(required(draft, 20_000, "draft")),
   save: async ({ patch }, host) => ({
     value: Predicate.isObject(patch)
       ? ((await host.widget.change({ type: "data", patch: patch as ThreadWidgetData })) ?? null)

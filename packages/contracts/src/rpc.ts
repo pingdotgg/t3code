@@ -513,8 +513,8 @@ import {
   ThreadWidgetChangeResult,
   ThreadWidgetError,
   ThreadWidgetPinInput,
+  ThreadWidgetsEvent,
   ThreadWidgetsInput,
-  ThreadWidgetsResult,
 } from "./threadWidget.ts";
 import {
   SecretRequestAnswerInput,
@@ -2760,7 +2760,7 @@ const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
 
 const WsThreadWidgetsSubscribeRpc = Rpc.make(WS_METHODS.threadWidgetsSubscribe, {
   payload: ThreadWidgetsInput,
-  success: ThreadWidgetsResult,
+  success: ThreadWidgetsEvent,
   error: Schema.Union([ThreadWidgetError, EnvironmentAuthorizationError]),
   stream: true,
 });

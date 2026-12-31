@@ -5,6 +5,7 @@ import type {
   ThreadWidget,
   ThreadWidgetChange,
   ThreadWidgetNotification,
+  ThreadWidgetPinInput,
 } from "@t3tools/contracts/threadWidget";
 import type { T3Command } from "@t3tools/shared/mcpAppHostApi";
 import type { M } from "gt-i18n";
@@ -42,7 +43,7 @@ export function createThreadWidgets<FamilyError>(client: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly mcpApps: Pick<
     ReturnType<typeof createMcpAppEnvironmentAtoms>,
-    "threadWidgets" | "changeWidget"
+    "threadWidgets" | "changeWidget" | "pinWidget"
   >;
   readonly threads: Pick<ReturnType<typeof createThreadEnvironmentAtoms>, "startTurn" | "create">;
   readonly families: {
@@ -55,8 +56,9 @@ export function createThreadWidgets<FamilyError>(client: {
   readonly waitForThreadShell: (ref: ScopedThreadRef) => Promise<boolean>;
   readonly canOperate: (environmentId: EnvironmentId) => boolean;
   readonly newId: () => string;
+  readonly creationSource?: "web" | "mobile";
 }) {
-  const { registry } = client;
+  const { registry, creationSource = "web" } = client;
   const widgetsAtom = (ref: ScopedThreadRef) =>
     client.mcpApps.threadWidgets({
       environmentId: ref.environmentId,
@@ -78,6 +80,7 @@ export function createThreadWidgets<FamilyError>(client: {
       input: { id, change: edit },
     });
   const markRead = (ref: ScopedThreadRef, id: string) => {
+    if (!client.canOperate(ref.environmentId)) return;
     const pin = readPin(ref, id);
     if (pin && unreadNotifications(pin).length > 0) void change(ref, pin.id, { type: "read" });
   };
@@ -123,6 +126,35 @@ export function createThreadWidgets<FamilyError>(client: {
     if (!client.canOperate(environmentId)) throw new Error(m(WIDGET_COPY.denied));
   };
 
+  /** A change the user asked for. Throws a message for the user. */
+  const edit = async (
+    ref: ScopedThreadRef,
+    id: ThreadWidget["id"],
+    wanted: ThreadWidgetChange,
+    m: M,
+    fallback: string = WIDGET_COPY.notDone,
+  ) => {
+    requireOperate(ref.environmentId, m);
+    const result = await runAtomCommand(
+      registry,
+      client.mcpApps.changeWidget,
+      { environmentId: ref.environmentId, input: { id, change: wanted } },
+      { reportFailure: false },
+    );
+    requireSuccess(result, fallback, m);
+  };
+  /** Pins an MCP server's app to a thread. Throws a message for the user. */
+  const pinApp = async (
+    input: { readonly environmentId: EnvironmentId; readonly input: ThreadWidgetPinInput },
+    m: M,
+  ) => {
+    requireOperate(input.environmentId, m);
+    const result = await runAtomCommand(registry, client.mcpApps.pinWidget, input, {
+      reportFailure: false,
+    });
+    requireSuccess(result, WIDGET_COPY.notDone, m);
+  };
+
   /** Sends to the widget's thread. Throws a message for the user. */
   const send = async (threadRef: ScopedThreadRef, pin: WidgetPin, text: string, m: M) => {
     const { environmentId } = threadRef;
@@ -147,6 +179,7 @@ export function createThreadWidgets<FamilyError>(client: {
       {
         environmentId,
         input: {
+          creationSource,
           threadId: target.threadId,
           message: {
             messageId: MessageId.make(client.newId()),
@@ -233,6 +266,7 @@ export function createThreadWidgets<FamilyError>(client: {
         {
           environmentId,
           input: {
+            creationSource,
             threadId,
             projectId: owner.projectId,
             title: m(WIDGET_COPY.agentThread(pin.name)),
@@ -250,10 +284,12 @@ export function createThreadWidgets<FamilyError>(client: {
     unlinked.set(key, { threadId, insteadOf: pin.linkedThreadId });
     await client.waitForThreadShell(scopeThreadRef(environmentId, threadId));
     if (choices.get(key) !== choice) return;
-    requireSuccess(
-      await change(threadRef, pin.id, { type: "set", linkedThreadId: threadId }),
-      WIDGET_COPY.threadNotLinked,
+    await edit(
+      threadRef,
+      pin.id,
+      { type: "set", linkedThreadId: threadId },
       m,
+      WIDGET_COPY.threadNotLinked,
     );
     unlinked.delete(key);
   };
@@ -261,13 +297,12 @@ export function createThreadWidgets<FamilyError>(client: {
   /** Sends the widget's messages to another thread. Throws a message for the user. */
   const link = async (threadRef: ScopedThreadRef, pin: WidgetPin, threadId: ThreadId, m: M) => {
     choose(widgetKey(threadRef, pin.id));
-    requireSuccess(
-      await change(threadRef, pin.id, {
-        type: "set",
-        linkedThreadId: threadId === threadRef.threadId ? null : threadId,
-      }),
-      WIDGET_COPY.threadNotLinked,
+    await edit(
+      threadRef,
+      pin.id,
+      { type: "set", linkedThreadId: threadId === threadRef.threadId ? null : threadId },
       m,
+      WIDGET_COPY.threadNotLinked,
     );
   };
 
@@ -311,6 +346,8 @@ export function createThreadWidgets<FamilyError>(client: {
     readPin,
     isUnpinned,
     change,
+    edit,
+    pinApp,
     markRead,
     showsThread,
     send,

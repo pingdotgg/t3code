@@ -672,8 +672,18 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          // Only deletion queues this one, so it also removes the thread's widgets.
           case "scheduled-tasks.cleanup":
-            return resourceCleanup.cleanupScheduledTasks(effect.threadId).pipe(
+            return Effect.partition(
+              [
+                resourceCleanup.cleanupScheduledTasks(effect.threadId),
+                resourceCleanup.cleanupWidgets(effect.threadId),
+              ],
+              (cleanup) => cleanup,
+            ).pipe(
+              Effect.flatMap(([, [failure]]) =>
+                failure === undefined ? Effect.void : Effect.fail(failure),
+              ),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({

@@ -7,10 +7,14 @@ import {
   ThreadWidgetError,
   ThreadWidgetId,
   type ThreadWidgetPinInput,
-  type ThreadWidgetsResult,
+  type ThreadWidgetsEvent,
 } from "@t3tools/contracts/threadWidget";
 import { MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
-import { MAX_WIDGET_ICON_LENGTH } from "@t3tools/shared/mcpAppHostApi";
+import {
+  MAX_WIDGET_ICON_LENGTH,
+  MAX_WIDGET_NOTIFICATION_DATA_LENGTH,
+} from "@t3tools/shared/mcpAppHostApi";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -20,6 +24,7 @@ import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 
 import { resolveAttachmentRelativePath } from "./attachmentPaths.ts";
@@ -49,7 +54,7 @@ export class ThreadWidgetService extends Context.Service<
   {
     readonly subscribe: (
       threadId: ThreadId,
-    ) => Stream.Stream<ThreadWidgetsResult, ThreadWidgetError>;
+    ) => Stream.Stream<ThreadWidgetsEvent, ThreadWidgetError>;
     /** The widgets a thread's agent may use: its own and those whose messages come to it. */
     readonly forAgent: (
       threadId: ThreadId,
@@ -65,6 +70,11 @@ export class ThreadWidgetService extends Context.Service<
       id: ThreadWidgetId,
       ...changes: ReadonlyArray<ThreadWidgetChange>
     ) => Effect.Effect<ThreadWidgetChangeResult, ThreadWidgetError>;
+    /**
+     * Removes a deleted thread's widgets. One that only sends to it stays linked, so its user is
+     * asked for another thread instead of their messages going to one they did not pick.
+     */
+    readonly deleteForThread: (threadId: ThreadId) => Effect.Effect<void, ThreadWidgetError>;
   }
 >()("t3/threadWidgets/ThreadWidgetService") {}
 
@@ -74,6 +84,7 @@ const Row = Schema.Struct({
 });
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
 const encodeData = Schema.encodeEffect(Schema.fromJsonString(ThreadWidgetData));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 const isWidgetError = Schema.is(ThreadWidgetError);
 const encodeWidget = Schema.encodeEffect(Schema.fromJsonString(ThreadWidget));
 
@@ -134,36 +145,25 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-  const changes = yield* PubSub.unbounded<ThreadId>();
-
-  // Not a numbered migration: this fork's number would hide the upstream one that later takes it.
-  yield* sql`
-    CREATE TABLE IF NOT EXISTS thread_widgets (
-      widget_id TEXT PRIMARY KEY,
-      thread_id TEXT NOT NULL,
-      linked_thread_id TEXT,
-      widget_json TEXT NOT NULL,
-      source_path TEXT
-    )
-  `.pipe(Effect.orDie);
+  const changes = yield* PubSub.unbounded<{
+    readonly threadId: ThreadId;
+    readonly id: ThreadWidgetId;
+  }>();
 
   const read = Effect.fn("ThreadWidgetService.read")(
-    function* (where: "id" | "thread" | "agent", value: string) {
+    function* (where: Statement.Fragment) {
       const rows = yield* sql`
         SELECT widget_json AS "widget", source_path AS "path" FROM thread_widgets
-        WHERE ${
-          where === "id"
-            ? sql`widget_id = ${value}`
-            : where === "thread"
-              ? sql`thread_id = ${value}`
-              : sql`(thread_id = ${value} OR linked_thread_id = ${value})`
-        }
+        WHERE ${where}
         ORDER BY rowid
-      `;
+      `.pipe(NodeSqliteClient.readOnly);
       return yield* decodeRows(rows);
     },
     Effect.mapError((cause) => fail("Could not read this thread's widgets.", cause)),
   );
+  const readThread = (threadId: ThreadId) => read(sql`thread_id = ${threadId}`);
+  const readForAgent = (threadId: ThreadId) =>
+    read(sql`(thread_id = ${threadId} OR linked_thread_id = ${threadId})`);
 
   const store = Effect.fn("ThreadWidgetService.store")(function* (
     widget: ThreadWidget,
@@ -181,17 +181,17 @@ const make = Effect.gen(function* () {
   });
 
   // Uninterruptible so a cancelled request cannot commit without telling subscribers.
-  const commit = <A extends { readonly threadId: ThreadId }, E>(write: Effect.Effect<A, E>) =>
+  const commit = <A extends Pick<ThreadWidget, "id" | "threadId">, E>(write: Effect.Effect<A, E>) =>
     sql.withTransaction(write).pipe(
       Effect.mapError((error) =>
         isWidgetError(error) ? error : fail("Could not save the widget.", error),
       ),
-      Effect.tap(({ threadId }) => PubSub.publish(changes, threadId)),
+      Effect.tap(({ id, threadId }) => PubSub.publish(changes, { id, threadId })),
       Effect.uninterruptible,
     );
 
   const requireRoom = Effect.fn("ThreadWidgetService.requireRoom")(function* (threadId: ThreadId) {
-    if ((yield* read("thread", threadId)).length >= MAX_WIDGETS_PER_THREAD) {
+    if ((yield* readThread(threadId)).length >= MAX_WIDGETS_PER_THREAD) {
       return yield* fail(`A thread holds up to ${MAX_WIDGETS_PER_THREAD} widgets. Unpin one.`);
     }
   });
@@ -207,13 +207,21 @@ const make = Effect.gen(function* () {
     Effect.orDie,
   );
 
-  const list = (threadId: ThreadId) =>
-    read("thread", threadId).pipe(
-      Effect.map((rows) => ({ widgets: rows.map(({ widget }) => widget) })),
+  const all = (threadId: ThreadId) =>
+    readThread(threadId).pipe(
+      Effect.map((rows) => ({ type: "all" as const, widgets: rows.map(({ widget }) => widget) })),
+    );
+  const changed = (ids: ReadonlyArray<ThreadWidgetId>) =>
+    read(sql`widget_id IN ${sql.in(ids)}`).pipe(
+      Effect.map((rows) => {
+        const widgets = rows.map(({ widget }) => widget);
+        const kept = new Set(widgets.map(({ id }) => id));
+        return { type: "changed" as const, widgets, removed: ids.filter((id) => !kept.has(id)) };
+      }),
     );
 
   const forAgent = Effect.fn("ThreadWidgetService.forAgent")(function* (threadId: ThreadId) {
-    const rows = yield* read("agent", threadId);
+    const rows = yield* readForAgent(threadId);
     return rows.map(({ widget, path }) => ({ ...widget, ...(path === null ? {} : { path }) }));
   });
 
@@ -221,7 +229,7 @@ const make = Effect.gen(function* () {
     const id = yield* newId;
     return yield* commit(
       Effect.gen(function* () {
-        const pinned = (yield* read("thread", input.threadId)).find(
+        const pinned = (yield* readThread(input.threadId)).find(
           ({ widget }) => widget.source?.itemId === input.source.itemId,
         );
         if (pinned !== undefined) return pinned.widget;
@@ -262,15 +270,15 @@ const make = Effect.gen(function* () {
     if (app === undefined) return yield* fail("The page is empty or over 5 MB.");
     return yield* commit(
       Effect.gen(function* () {
-        const rows = yield* read("agent", page.threadId);
+        const rows = yield* readForAgent(page.threadId);
         // Asked twice for the same thing, an agent updates it instead of adding a second icon.
-        const current = rows.find(({ widget }) =>
-          page.id === undefined
-            ? widget.threadId === page.threadId &&
-              widget.source === undefined &&
-              widget.name === page.name
-            : widget.id === page.id,
+        const sameName = rows.filter(
+          ({ widget }) => widget.source === undefined && widget.name === page.name,
         );
+        const current =
+          page.id === undefined
+            ? (sameName.find(({ widget }) => widget.threadId === page.threadId) ?? sameName[0])
+            : rows.find(({ widget }) => widget.id === page.id);
         if (page.id !== undefined && current === undefined) {
           return yield* fail("This thread has no widget with that id. Call thread_widget_read.");
         }
@@ -309,10 +317,19 @@ const make = Effect.gen(function* () {
     id: ThreadWidgetId,
     ...edits: ReadonlyArray<ThreadWidgetChange>
   ) {
+    for (const edit of edits) {
+      if (edit.type !== "notify" || edit.notification.data === undefined) continue;
+      const json = yield* encodeJson(edit.notification.data).pipe(
+        Effect.mapError((cause) => fail("Could not save the widget.", cause)),
+      );
+      if (json.length > MAX_WIDGET_NOTIFICATION_DATA_LENGTH) {
+        return yield* fail("A notification carries up to 4 KB of data.");
+      }
+    }
     let removed: ThreadWidget | undefined;
-    const changed = yield* commit(
+    const saved = yield* commit(
       Effect.gen(function* () {
-        const [row] = yield* read("id", id);
+        const [row] = yield* read(sql`widget_id = ${id}`);
         if (row === undefined) return yield* fail("This widget is no longer pinned.");
         const next = edits.reduce<ThreadWidget | undefined>(
           (widget, edit) => (widget === undefined ? undefined : applyChange(widget, edit)),
@@ -333,7 +350,26 @@ const make = Effect.gen(function* () {
       }),
     );
     if (removed !== undefined && removed.source === undefined) yield* removePage(removed.app);
-    return changed;
+    return saved;
+  }, Effect.uninterruptible);
+
+  const deleteForThread = Effect.fn("ThreadWidgetService.deleteForThread")(function* (
+    threadId: ThreadId,
+  ) {
+    const rows = yield* readThread(threadId);
+    // Pages first: a retry finds them only through their rows.
+    yield* Effect.forEach(
+      rows,
+      ({ widget }) => (widget.source === undefined ? removePage(widget.app) : Effect.void),
+      { discard: true },
+    );
+    yield* sql`DELETE FROM thread_widgets WHERE thread_id = ${threadId}`.pipe(
+      Effect.mapError((cause) => fail("Could not delete the thread's widgets.", cause)),
+    );
+    yield* PubSub.publishAll(
+      changes,
+      rows.map(({ widget }) => ({ id: widget.id, threadId })),
+    );
   }, Effect.uninterruptible);
 
   return ThreadWidgetService.of({
@@ -343,12 +379,16 @@ const make = Effect.gen(function* () {
           // Subscribe before reading so a change between the two is not lost.
           const subscription = yield* PubSub.subscribe(changes);
           return Stream.concat(
-            Stream.fromEffect(list(threadId)),
-            Stream.fromSubscription(subscription).pipe(
-              Stream.filter((changed) => changed === threadId),
-              // A slow reader needs only the newest list, but must not miss that there is one.
-              Stream.buffer({ capacity: 1, strategy: "sliding" }),
-              Stream.mapEffect(() => list(threadId)),
+            Stream.fromEffect(all(threadId)),
+            // All that changed while a slow reader was busy arrives together, each widget once.
+            Stream.fromEffectRepeat(PubSub.takeAll(subscription)).pipe(
+              Stream.map((batch) => [
+                ...new Set(
+                  batch.filter((change) => change.threadId === threadId).map(({ id }) => id),
+                ),
+              ]),
+              Stream.filter((ids) => ids.length > 0),
+              Stream.mapEffect(changed),
             ),
           );
         }),
@@ -357,6 +397,7 @@ const make = Effect.gen(function* () {
     pin,
     publish,
     change,
+    deleteForThread,
   });
 });
 

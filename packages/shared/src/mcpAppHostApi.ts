@@ -84,13 +84,15 @@ export interface T3HostApi {
   setContext(context: T3Context | null): Promise<boolean>;
   /** Sends to the thread. A pinned app sends at once, and only from a click in the app. */
   send(text: string): Promise<boolean>;
-  /** Puts text in the thread's composer for the user to edit and send. */
+  /** Puts text in the thread's composer to edit and send. Only from a click in the app. */
   draft(text: string): Promise<boolean>;
   confirm(question: string): Promise<boolean>;
   /** Only from a click in the app. */
   copy(text: string): Promise<boolean>;
 }
 
+/** Of a notification's `data` as JSON. */
+export const MAX_WIDGET_NOTIFICATION_DATA_LENGTH = 4096;
 /** Of the data URL, as it is stored. */
 export const MAX_WIDGET_ICON_LENGTH = 32 * 1024;
 
@@ -125,7 +127,8 @@ function merge(data,patch){
   var next=Object.assign({},data);
   Object.keys(patch).forEach(function(key){
     var value=patch[key];
-    if(value===null||value===undefined)delete next[key];
+    if(value===undefined)return;
+    if(value===null)delete next[key];
     else next[key]=isObject(value)?merge(isObject(next[key])?next[key]:{},value):value;
   });
   return next;

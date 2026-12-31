@@ -22,5 +22,6 @@ export const WIDGET_COPY = {
   ownerNotLoaded: msg("This thread is not loaded yet."),
   threadNotCreated: msg("Could not create the thread."),
   threadNotLinked: msg("Could not link the thread."),
+  notDone: msg("The action could not be completed. Try again."),
   denied: msg("This connection cannot change threads or projects."),
 };

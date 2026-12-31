@@ -21,7 +21,7 @@ T3 Code draws its own message box under the widget, with the thread picker. Neve
 - \`t3.setBadge(3)\` shows a count on the icon, \`t3.setStatus({ text: "2 interviews this week" })\` a line on the mini page. Update both in render.
 - \`t3.notify({ id, title, body, tone, data })\` is for something that happened while the user was away. \`t3.on("notification", ({ data }) => …)\` runs when they open it.
 - Hovering the icon shows the mini page, 348px wide. Call \`t3.setPeek({ height: 220 })\` and use CSS to show a small summary there: \`<html data-t3-view>\` is "peek", "panel", "cover" or "hidden". Style "hidden" like "peek".
-- \`t3.open()\` from a click in the mini page opens the widget. \`t3.confirm(question)\` and \`t3.copy(text)\` also exist.
+- \`t3.open()\` from a click in the mini page opens the widget. \`t3.draft(text)\` puts text in the chat's own message box and \`t3.copy(text)\` copies it, both only from a click. \`t3.confirm(question)\` also exists.
 
 ## Layout and look
 - "panel" is about 540px wide beside the chat, "cover" about 1170px. On a phone "panel" is the whole screen, 360 to 430px wide, with no hover. Lay out all of them: one column in the panel, more in cover. Fill the height with \`html, body { height: 100% }\` and scroll inside.

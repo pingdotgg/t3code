@@ -47,8 +47,16 @@ export type ThreadWidget = typeof ThreadWidget.Type;
 
 export const ThreadWidgetsInput = Schema.Struct({ threadId: ThreadId });
 export type ThreadWidgetsInput = typeof ThreadWidgetsInput.Type;
-export const ThreadWidgetsResult = Schema.Struct({ widgets: Schema.Array(ThreadWidget) });
-export type ThreadWidgetsResult = typeof ThreadWidgetsResult.Type;
+/** All of the thread's widgets first, then only those that change. */
+export const ThreadWidgetsEvent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("all"), widgets: Schema.Array(ThreadWidget) }),
+  Schema.Struct({
+    type: Schema.Literal("changed"),
+    widgets: Schema.Array(ThreadWidget),
+    removed: Schema.Array(ThreadWidgetId),
+  }),
+]);
+export type ThreadWidgetsEvent = typeof ThreadWidgetsEvent.Type;
 
 export const ThreadWidgetPinInput = Schema.Struct({
   threadId: ThreadId,
