@@ -161,6 +161,13 @@ describe("planClaudeSkillDispatch", () => {
     const result = planClaudeSkillDispatch(prompt, SKILLS);
     expect(result?.commandText).toBe("/implement now");
     expect(result?.leadingText).toContain("/review this then /implement now");
+
+    const tightMarker = serializeAssistantCitation({ ...citation, comment: "use $review" });
+    const tightPrompt = expandAssistantCitationsForProvider(`${tightMarker}now please`);
+    const tightResult = planClaudeSkillDispatch(tightPrompt, SKILLS);
+    expect(tightResult?.commandText).toBe("/review now please");
+    expect(tightResult?.leadingText).toContain("use /review now please");
+    expect(tightResult?.leadingText).not.toContain("/reviewnow");
   });
 
   it("keeps every expanded citation block when dispatching across joined steers", () => {

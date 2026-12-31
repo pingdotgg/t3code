@@ -14,6 +14,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Run,
@@ -1047,7 +1048,23 @@ it.effect(
           runId: quotedOnlyRunId,
           nodeId: null,
           role: "user",
-          text: citedQuotedOnly,
+          text: `${citedQuotedOnly} [Terminal](t3-context://v1/terminal/terminal_1)`,
+          context: {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                kind: "terminal",
+                contextId: ComposerContextId.make("terminal_1"),
+                label: "Terminal",
+                terminalId: "term-1",
+                terminalLabel: "zsh",
+                lineStart: 1,
+                lineEnd: 1,
+                text: "cd $HOME now",
+              },
+            ],
+          },
           attachments: [],
           streaming: false,
           createdBy: "user",
@@ -1091,5 +1108,6 @@ it.effect(
       });
       assert.strictEqual(joinedQuotedOnly.steers.length, 1);
       assert.include(joinedQuotedOnly.promptText, "<assistant_citations>");
+      assert.include(joinedQuotedOnly.promptText, "cd $HOME now");
     }).pipe(Effect.provide(layerDatabase)),
 );

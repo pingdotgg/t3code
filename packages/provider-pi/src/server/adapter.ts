@@ -802,15 +802,21 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const message = String(prompt.record["message"]);
         const ownText = message.slice(prompt.inlineContextLength ?? 0);
         const citations = expandedAssistantCitationRanges(ownText).map(
-          ({ start, end, comments }) => ({
+          ({ start, end, citations }) => ({
             start,
             end,
-            comments: comments.map((text) => ({
-              text,
-              code: markdownCodeRanges(text)
-                .filter(({ start, end }) => /\p{Sc}/u.test(text.slice(start, end)))
-                .flatMap(({ start, end }) => [start, end]),
-            })),
+            comments: citations.flatMap(({ comment }) =>
+              comment === ""
+                ? []
+                : [
+                    {
+                      text: comment,
+                      code: markdownCodeRanges(comment)
+                        .filter(({ start, end }) => /\p{Sc}/u.test(comment.slice(start, end)))
+                        .flatMap(({ start, end }) => [start, end]),
+                    },
+                  ],
+            ),
           }),
         );
         const code = /\p{Sc}/u.test(ownText)

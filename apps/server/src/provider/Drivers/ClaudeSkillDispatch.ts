@@ -34,6 +34,7 @@ function extractUserPromptAndSkillMentions(text: string): {
     readonly end: number;
   }> = [];
 
+  let previousWasComment = false;
   for (const part of parts) {
     if (part.citationComment) {
       if (userPrompt !== "") userPrompt += "\n\n";
@@ -46,12 +47,17 @@ function extractUserPromptAndSkillMentions(text: string): {
           end: commentStart + mention.end,
         });
       }
+      previousWasComment = true;
     } else {
+      if (previousWasComment && !/\s$/.test(userPrompt) && !/^\s/.test(part.text)) {
+        userPrompt += " ";
+      }
       const proseStart = prose.length;
       const userStart = userPrompt.length;
       prose += part.text;
       userPrompt += part.text;
       proseChunks.push({ proseStart, proseEnd: prose.length, userStart });
+      previousWasComment = false;
     }
   }
 

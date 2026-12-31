@@ -11,7 +11,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { reindexExpandedAssistantCitationIds } from "@t3tools/shared/assistantCitations";
+import {
+  expandAssistantCitationsForProvider,
+  reindexExpandedAssistantCitationIds,
+} from "@t3tools/shared/assistantCitations";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
@@ -94,7 +97,11 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         previous.createdBy,
       );
       // Claude expands one skill per message, so a steer naming one keeps its own turn.
-      if (session.driver === "claudeAgent" && hasClaudeSkillMention(text)) break;
+      if (
+        session.driver === "claudeAgent" &&
+        hasClaudeSkillMention(expandAssistantCitationsForProvider(message.text))
+      )
+        break;
       const joined = reindexExpandedAssistantCitationIds(
         [promptText, text].filter((part) => part !== "").join("\n\n"),
       );

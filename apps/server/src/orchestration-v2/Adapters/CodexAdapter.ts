@@ -102,7 +102,10 @@ import {
   CodexSettings,
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
+import {
+  rewriteOutsideExpandedAssistantCitations,
+  userTextSegmentsOfExpandedCitations,
+} from "@t3tools/shared/assistantCitations";
 import { matchSkillMentions, SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -563,18 +566,19 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
  * Codex only parses `$name` as a skill mention.
  */
 function codexSkillMentionText(text: string): string {
-  return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
+  return rewriteOutsideExpandedAssistantCitations(text, (segment) =>
+    segment.replace(SKILL_MENTION_PATTERN, "$1$$$2"),
+  );
 }
 
 function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
   return matchSkillMentions(text).some(({ name }) => skillNames.has(name));
 }
 
-/** A skill named only in a quoted reply is not invoked. Quotes are removed only after a match. */
+/** A skill named only in a quoted reply is not invoked. */
 function steerInvokesCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
-  return (
-    mentionsCodexSkill(text, skillNames) &&
-    mentionsCodexSkill(userTextOfExpandedCitations(text), skillNames)
+  return userTextSegmentsOfExpandedCitations(text).some((segment) =>
+    mentionsCodexSkill(segment, skillNames),
   );
 }
 
@@ -2951,7 +2955,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         });
         const waitForMentionedPlugin = (text: string) =>
           text.includes(":") &&
-          text.matchAll(SKILL_MENTION_PATTERN).some((match) => match[2]?.includes(":"))
+          userTextSegmentsOfExpandedCitations(text).some((segment) =>
+            matchSkillMentions(segment).some(({ name }) => name.includes(":")),
+          )
             ? pluginSkillsReady
             : Effect.void;
         const readSkillNames = Effect.fn("CodexAdapter.readSkillNames")(
@@ -10721,7 +10727,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Codex loads skills only from turn/start; turn/steer ignores even a typed skill item.
               // Declining runs the message as the next turn.
               if (
-                turnInput.message.text.search(SKILL_MENTION_PATTERN) !== -1 &&
+                userTextSegmentsOfExpandedCitations(turnInput.message.text).some(
+                  (segment) => matchSkillMentions(segment).length > 0,
+                ) &&
                 steerInvokesCodexSkill(
                   turnInput.message.text,
                   yield* readSkillNames(activeTurn.input.runtimePolicy.cwd, turnInput.message.text),

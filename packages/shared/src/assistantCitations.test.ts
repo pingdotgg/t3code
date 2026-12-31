@@ -149,7 +149,7 @@ describe("assistant citation references", () => {
     const [range] = expandedAssistantCitationRanges(expanded);
     expect(range).toBeDefined();
     expect(expanded.slice(range!.start, range!.end)).toContain("<assistant_citations>");
-    expect(range?.comments).toStrictEqual(["$review this"]);
+    expect(range?.citations).toStrictEqual([{ id: "assistant-quote-1", comment: "$review this" }]);
   });
 
   it("places non-empty citation comments at their markers without injecting blanks for comment-less quotes", () => {
