@@ -24,11 +24,13 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { StepReferences } from "./runReferences.ts";
+import * as forgeApi from "./forgeApi.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
 
 const projectId = ProjectId.make("project-1");
 const TIMESTAMP = "2026-07-01T00:00:00.000Z";
+const HEAD_SHA = "1".repeat(40);
 
 const ME_APP: RepositoryIdentity = {
   canonicalKey: "github.com/me/app",
@@ -62,7 +64,7 @@ const changeRequestDetail: ProviderChangeRequestDetail = {
   body: "",
   baseBranch: "main",
   headBranch: "fix/minutes",
-  headSha: "1".repeat(40),
+  headSha: HEAD_SHA,
   state: "merged",
   isDraft: false,
   mergeability: "mergeable",
@@ -135,7 +137,13 @@ const fakeGithubTracker: IssueTrackerApi = {
 
 const makeForge = (
   workspaceRoot: string,
-  listIssues?: IssueService.IssueService["Service"]["list"],
+  options?: {
+    readonly listIssues?: IssueService.IssueService["Service"]["list"];
+    readonly onRunAction?: (input: {
+      readonly action: string;
+      readonly expectedHeadSha?: string | undefined;
+    }) => void;
+  },
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -144,7 +152,7 @@ const makeForge = (
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
             getChangeRequest: () => Effect.succeed(changeRequestDetail),
-            runAction: () => Effect.void,
+            runAction: (input) => Effect.sync(() => options?.onRunAction?.(input)),
           }),
         ],
       });
@@ -171,12 +179,12 @@ const makeForge = (
         ),
       );
       const issuesLayer =
-        listIssues === undefined
+        options?.listIssues === undefined
           ? issueServiceLayer
           : Layer.effect(
               IssueService.IssueService,
               Effect.map(IssueService.IssueService, (real) =>
-                IssueService.IssueService.of({ ...real, list: listIssues }),
+                IssueService.IssueService.of({ ...real, list: options.listIssues! }),
               ),
             ).pipe(Layer.provide(issueServiceLayer));
       return WorkflowForge.layer.pipe(
@@ -295,6 +303,42 @@ it.effect("an issue listing missing a tracker scope says it is incomplete", () =
 
       current = { ...issueListResult, errors: [] };
       assert.isFalse((yield* issues.listPage({ project: workspaceRoot })).incomplete);
-    }).pipe(Effect.provide(makeForge(workspaceRoot, () => Effect.succeed(current))));
+    }).pipe(
+      Effect.provide(makeForge(workspaceRoot, { listIssues: () => Effect.succeed(current) })),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("pullRequests.act pins merges to expectedHeadSha and refuses moved heads", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    const actions: Array<{
+      readonly action: string;
+      readonly expectedHeadSha?: string | undefined;
+    }> = [];
+    const pr = { project: workspaceRoot, url: "https://github.com/Me/App/pull/7" };
+    yield* Effect.gen(function* () {
+      const moved = yield* Effect.flip(
+        forgeApi.pullRequests.act(pr, "merge", {
+          expectedHeadSha: "0".repeat(40),
+        }),
+      );
+      assert.equal(moved._tag, "WorkflowForgeError");
+      assert.lengthOf(actions, 0);
+
+      yield* forgeApi.pullRequests.act(pr, "merge", {
+        expectedHeadSha: HEAD_SHA,
+      });
+      assert.deepStrictEqual(actions, [{ action: "merge", expectedHeadSha: HEAD_SHA }]);
+    }).pipe(
+      Effect.provide(
+        makeForge(workspaceRoot, {
+          onRunAction: (input) => {
+            actions.push({ action: input.action, expectedHeadSha: input.expectedHeadSha });
+          },
+        }),
+      ),
+    );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
