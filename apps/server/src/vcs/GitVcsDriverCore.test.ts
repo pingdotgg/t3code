@@ -10977,6 +10977,52 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("commit context", () => {
+    it.effect("only retries slow context patches, preserving the index and range arguments", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "changed\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const started = yield* Queue.unbounded<void>();
+        const attempts: string[][] = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("--patch")) {
+            attempts.push(command.args.map(String));
+            if (command.args.includes("--minimal")) {
+              return Queue.offer(started, undefined).pipe(Effect.andThen(Effect.never));
+            }
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const staged = yield* driver.prepareCommitContext(cwd).pipe(Effect.forkScoped);
+        yield* Queue.take(started);
+        yield* TestClock.adjust("1999 millis");
+        assert.lengthOf(attempts, 1);
+        yield* TestClock.adjust("1 millis");
+        assert.include((yield* Fiber.join(staged))?.stagedPatch ?? "", "+changed");
+        yield* git(cwd, ["commit", "-am", "Update readme"]);
+        const range = yield* driver.readRangeContext(cwd, "HEAD~1").pipe(Effect.forkScoped);
+        yield* Queue.take(started);
+        yield* TestClock.adjust("2 seconds");
+        assert.include((yield* Fiber.join(range)).diffPatch, "+changed");
+        assert.lengthOf(attempts, 4);
+        for (const i of [0, 2]) {
+          assert.deepStrictEqual(
+            attempts[i + 1],
+            attempts[i]?.map((arg) => (arg === "--minimal" ? "--diff-algorithm=myers" : arg)),
+          );
+        }
+        const cancelled = yield* driver.readRangeContext(cwd, "HEAD~1").pipe(Effect.forkScoped);
+        yield* Queue.take(started);
+        yield* Fiber.interrupt(cancelled);
+        yield* TestClock.adjust("3 seconds");
+        assert.lengthOf(attempts, 5);
+      }),
+    );
+
     it.effect("previews and commits staged submodule updates hidden by diff.ignoreSubmodules", () =>
       withGitFileProtocol(
         Effect.gen(function* () {
