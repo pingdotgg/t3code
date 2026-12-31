@@ -284,14 +284,6 @@ fn ease<D: Desktop>(waiting: &mut Waiting, held: &mut Held<D>) {
             // own key waiting behind it.
             return Eased::Skipped;
         }
-        if held.input.dragging() && (is_move(command) || is_button_up(command)) {
-            // A drag goes on ahead of the text, to where the viewer let go of the button, and
-            // that was the command's turn. No pointer move waits in front of it: with a
-            // button down, each had its turn here.
-            let size = held.desktop.size();
-            held.input.handle(command, size, &mut held.desktop);
-            return Eased::Skipped;
-        }
         if minds_keys(command) {
             return Eased::Waits;
         }
@@ -311,31 +303,22 @@ fn is_button_up(command: &Command) -> bool {
     )
 }
 
-fn is_move(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Mouse {
-            action: MouseAction::Move,
-            ..
-        }
-    )
-}
-
 /// What `Waiting::ease` is to do about a command.
 enum Eased {
     /// It minds no key, and has let go of its own if it is a key-up.
     Passed,
-    /// It is not to take its turn: it has had it, or is to have none.
+    /// It is not to take its turn at all.
     Skipped,
     /// No key-up behind it lets go before it had its turn.
     Waits,
 }
 
 /// Commands that arrived behind text being typed, each with the bytes it came as. They keep
-/// their order and take their turn once the text is out, with one exception: a key the
-/// viewer let go of comes up ahead of its turn, and a drag goes on to where its button was
-/// let go of, so that text is not typed with either held. Behind a command that minds the
-/// keys held they wait, or the Ctrl of a queued Ctrl+S would be up before the S.
+/// their order and take their turn once the text is out, with one exception: a key-up lets go
+/// ahead of its turn, so that text is not typed with a key down that the viewer let go of.
+/// Behind a command that minds the keys held it waits, or the Ctrl of a queued Ctrl+S would
+/// be up before the S. The pointer keeps its order, a button-up too: where it is and what it
+/// clicks can decide which window the rest of the text goes to.
 #[derive(Default)]
 struct Waiting {
     /// None for a command that was skipped, which only has its bytes left to give back.
@@ -645,6 +628,7 @@ mod tests {
         let mut queue = waiting(behind());
         assert_eq!(eased(&mut queue), named(behind()));
         // Behind the S of a Ctrl+S, the same release would turn the shortcut into a letter.
+        // Behind the end of a drag it would turn a copy into a move: checked below.
         let chord = || {
             vec![
                 key("up", "s"),
@@ -671,6 +655,15 @@ mod tests {
         let turns: Vec<_> = std::iter::from_fn(|| queue.pop()).collect();
         assert_eq!(turns.len(), 5);
         assert_eq!(turns[1], (None, 1));
+
+        // A button-up keeps its turn, and the keys let go of after it wait for it.
+        let mut queue = waiting(vec![
+            mouse("move", "none"),
+            mouse("up", "left"),
+            key("up", "Control"),
+        ]);
+        assert_eq!(eased(&mut queue), named(vec![mouse("move", "none")]));
+        assert_eq!(left(queue).len(), 3);
     }
 
     #[test]

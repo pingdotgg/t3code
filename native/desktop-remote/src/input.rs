@@ -439,7 +439,7 @@ impl<Key: Copy + PartialEq> Input<Key> {
     }
 
     /// The letting go of a key-up, ahead of the command's turn. The command still takes its
-    /// turn, where nothing is left for it to release.
+    /// turn, where nothing is left for it to release. Nothing else goes early.
     pub fn release_early(&mut self, command: &Command, backend: &mut impl Backend<Key = Key>) {
         if let Command::Key {
             action: KeyAction::Up,
@@ -448,11 +448,6 @@ impl<Key: Copy + PartialEq> Input<Key> {
         {
             self.handle(command, (0, 0), backend);
         }
-    }
-
-    /// Whether a button is down, so that the pointer's moves are a drag.
-    pub fn dragging(&self) -> bool {
-        !self.buttons.is_empty()
     }
 
     /// Whether a key-down is the viewer's keyboard repeating a key that is held. Not so with

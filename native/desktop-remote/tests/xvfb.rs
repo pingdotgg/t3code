@@ -537,28 +537,24 @@ fn lets_go_without_waiting_for_text_to_be_typed() {
     );
     assert!(typed < characters, "the key came up behind the text");
 
-    // So does a button, where the viewer dragged it to and let go of it.
+    // A drag keeps its turn behind the text: where the pointer goes and what it lets go of
+    // can decide which window the rest of the text is typed into.
     helper.send(&[
         &mouse("move", 25, 35, "none", 3),
         &mouse("up", 30, 40, "left", 2),
     ]);
+
+    // Giving up control lets go of the rest where it is, and the text keeps coming.
+    helper.send(&[r#"{"type":"releaseControl"}"#]);
     let released = Cell::new(None);
-    typed += heard.until("a button let go of mid-text comes up", |event| {
+    typed += heard.until("the buttons come up with control", |event| {
         let Event::ButtonRelease(button) = event else {
             return false;
         };
-        released.set(Some((button.detail, button.root_x, button.root_y)));
+        released.set(Some((button.root_x, button.root_y)));
         true
     });
-    assert!(typed < characters, "the button came up behind the text");
-    assert_eq!(released.take(), Some((1, 30, 40)));
-    assert!(any_button(&connection));
-
-    // Giving up control lets go of the rest, and the text keeps coming.
-    helper.send(&[r#"{"type":"releaseControl"}"#]);
-    typed += heard.until("the other button comes up with control", |event| {
-        matches!(event, Event::ButtonRelease(_))
-    });
+    assert_eq!(released.take(), Some((20, 20)));
     typed += 1 + heard.until("the text goes on", |event| {
         matches!(event, Event::KeyPress(_))
     });
