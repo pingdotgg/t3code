@@ -31,6 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -354,41 +355,44 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }),
   );
 
-  // Stop can be accepted while the provider's successful terminal is being written: the run is
-  // then `waiting` with a stored request and no result, and capture is what settles it.
-  it.effect("ends a waiting run as interrupted when Stop was accepted before capture", () =>
+  // Stop can be accepted while the provider's terminal is being written: the run then has a
+  // stored request and no result, and capture settles it without moving an end already stored.
+  it.effect.each(["waiting", "cancelled"] as const)("interrupts a stopped %s run", (status) =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const ids = yield* IdAllocator.IdAllocatorV2;
       const now = yield* DateTime.now;
-      const stopThreadId = ThreadId.make("thread:checkpoint-capture-stop-race");
-      const stopRunId = RunId.make("run:checkpoint-capture-stop-race");
-      const stopScopeId = CheckpointScopeId.make("scope:checkpoint-capture-stop-race");
-      const stopRootNodeId = NodeId.make("node:checkpoint-capture-stop-race-root");
-      const stopProviderThreadId = ProviderThreadId.make("provider-thread:stop-race");
+      const endedAt = status === "waiting" ? null : now;
+      const stopThreadId = ThreadId.make(`thread:checkpoint-capture-stop-race-${status}`);
+      const stopRunId = RunId.make(`run:checkpoint-capture-stop-race-${status}`);
+      const stopScopeId = CheckpointScopeId.make(`scope:checkpoint-capture-stop-race-${status}`);
+      const stopRootNodeId = NodeId.make(`node:checkpoint-capture-stop-race-${status}-root`);
+      const stopProviderThreadId = ProviderThreadId.make(`provider-thread:stop-race-${status}`);
       const baseline = makeCheckpoint(stopThreadId, stopScopeId, 0, now, {
-        id: CheckpointId.make("checkpoint:stop-race-baseline-0"),
+        id: CheckpointId.make(`checkpoint:stop-race-${status}-baseline-0`),
         nodeId: stopRootNodeId,
-        ref: CheckpointRef.make("checkpoint-ref:stop-race-baseline-0"),
+        ref: CheckpointRef.make(`checkpoint-ref:stop-race-${status}-baseline-0`),
       });
 
       yield* seedCaptureContext({
-        key: "stop-race",
+        key: `stop-race-${status}`,
         threadId: stopThreadId,
         run: makeRun(stopThreadId, stopRunId, now, {
           providerThreadId: stopProviderThreadId,
           rootNodeId: stopRootNodeId,
-          status: "waiting",
+          status,
+          completedAt: endedAt,
         }),
         rootNodeId: stopRootNodeId,
         scopeId: stopScopeId,
         providerThreadId: stopProviderThreadId,
         now,
-        nodeStatus: "waiting",
+        nodeStatus: status,
+        nodeCompletedAt: endedAt,
         readyBaseline: baseline,
       });
       yield* projectionStore.apply(
-        turnItemUpdatedEvent("event:stop-race:interrupt-request", {
+        turnItemUpdatedEvent(`event:stop-race-${status}:interrupt-request`, {
           id: ids.derive.runSignalTurnItem({ runId: stopRunId, signal: "interrupt-request" }),
           threadId: stopThreadId,
           runId: stopRunId,
@@ -419,12 +423,12 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               capture: () =>
                 Effect.succeed(
                   makeCheckpoint(stopThreadId, stopScopeId, 1, now, {
-                    id: CheckpointId.make("checkpoint:stop-race-captured-1"),
+                    id: CheckpointId.make(`checkpoint:stop-race-${status}-captured-1`),
                     runId: stopRunId,
                     nodeId: stopRootNodeId,
                     parentCheckpointId: baseline.id,
                     appRunOrdinal: 1,
-                    ref: CheckpointRef.make("checkpoint-ref:stop-race-captured-1"),
+                    ref: CheckpointRef.make(`checkpoint-ref:stop-race-${status}-captured-1`),
                   }),
                 ),
             }),
@@ -433,23 +437,25 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         ),
       );
 
+      yield* TestClock.adjust("8 seconds");
+      const settledAt = endedAt ?? (yield* DateTime.now);
       yield* CheckpointCaptureService.CheckpointCaptureServiceV2.use((service) =>
         service.execute({ threadId: stopThreadId, runId: stopRunId, scopeId: stopScopeId }),
       ).pipe(Effect.provide(layerCapture));
 
       const events = yield* Ref.get(committed);
-      const runUpdated = events.find((event) => event.type === "run.updated");
-      assert.equal(
-        runUpdated?.type === "run.updated" ? runUpdated.payload.status : undefined,
-        "interrupted",
+      const settled = events.flatMap((event) =>
+        event.type === "run.updated" ||
+        event.type === "node.updated" ||
+        (event.type === "turn-item.updated" && event.payload.type === "run_interrupt_result")
+          ? [[event.type, event.payload.status, event.payload.completedAt]]
+          : [],
       );
-      assert.isTrue(
-        events.some(
-          (event) =>
-            event.type === "turn-item.updated" && event.payload.type === "run_interrupt_result",
-        ),
-        "the accepted Stop request must be paired with a result",
-      );
+      assert.deepEqual(settled, [
+        ["turn-item.updated", "interrupted", settledAt],
+        ["run.updated", "interrupted", settledAt],
+        ["node.updated", "interrupted", settledAt],
+      ]);
     }).pipe(Effect.provide(IdAllocator.layer)),
   );
 
@@ -943,9 +949,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           });
         // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. diff-tree
         // lists where it differs from HEAD, cat-file checks its blobs survived gc, and the
-        // second diff-tree checks no .gitattributes changed under it.
-        const stage = ["rev-parse", "log", "config", "diff-tree", "cat-file", "add"];
-        const publish = ["log", "commit-tree", "update-ref"];
+        // second diff-tree checks no .gitattributes changed under it. After rev-parse the reflog,
+        // the config and the previous checkpoint are read together.
+        const read = ["rev-parse", "log", "config", "log"];
+        const stage = [...read, "diff-tree", "cat-file", "add"];
+        const publish = ["commit-tree", "update-ref"];
         const snapshot = [...stage, "write-tree", "diff-tree", ...publish];
 
         assert.deepEqual(yield* capture(2, thread.write(`${root}/README.md`, "# two\n")), {
@@ -989,15 +997,15 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         // An index that only Git can compare, as every large one: with nothing new staged, no
         // ls-files lists the repository's ignored paths.
         yield* thread.git(root, "update-index", "--index-version", "4");
-        const compare = ["rev-parse", "log", "config", "diff-tree", "diff"];
+        const compare = [...read, "diff-tree", "diff"];
         const compared = yield* capture(5, Effect.void);
-        assert.deepEqual(compared.commands.slice(0, 6), [...compare, "add"]);
+        assert.deepEqual(compared.commands.slice(0, 7), [...compare, "add"]);
         // When Git fails to compare it, the listing decides and the checkpoint is still saved. Here
         // a change is staged and the configured order file is not on this branch.
         yield* thread.git(root, "config", "diff.orderFile", "only-on-another-branch");
         yield* thread.git(root, "rm", "--cached", "README.md");
         const failed = yield* capture(6, Effect.void);
-        assert.deepEqual(failed.commands.slice(0, 7), [...compare, "ls-files", "add"]);
+        assert.deepEqual(failed.commands.slice(0, 8), [...compare, "ls-files", "add"]);
         assert.include(failed.commands, "update-ref");
       }),
     ),
