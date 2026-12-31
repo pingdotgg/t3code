@@ -71,8 +71,16 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
       val obj = activitiesArr.optJSONObject(i) ?: continue
       val rawPhase = obj.optString("phase", "running")
       val isTerminal = rawPhase == "completed" || rawPhase == "failed"
-      val phase = if (stale && !isTerminal) "stale" else rawPhase
-      val status = if (stale && !isTerminal) outOfDateLabel else obj.optString("status", "")
+      val phase = when {
+        stale && !isTerminal -> "stale"
+        rawPhase == "running" && obj.optBoolean("waitingForPullRequest") -> "waiting"
+        else -> rawPhase
+      }
+      val status = when (phase) {
+        "stale" -> outOfDateLabel
+        "waiting" -> textObj?.optString("waiting")?.takeIf { it.isNotBlank() } ?: "Waiting"
+        else -> obj.optString("status", "")
+      }
       rows.add(
         Row(
           threadTitle = obj.optString("threadTitle", ""),
@@ -88,15 +96,15 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
     val attentionCount = rows.count {
       it.phase == "waiting_for_approval" || it.phase == "waiting_for_input"
     }
-    val workingCount = rows.count { it.phase == "running" || it.phase == "starting" }
-    val activeCount = payload?.optInt("activeCount", workingCount) ?: workingCount
+    val inFlightCount = rows.count { it.phase == "running" || it.phase == "starting" || it.phase == "waiting" }
+    val activeCount = payload?.optInt("activeCount", inFlightCount) ?: inFlightCount
 
     val summary = when {
       attentionCount > 0 ->
         textObj?.optJSONObject("needAttention")?.optString(attentionCount.toString())
           ?.takeIf { it.isNotBlank() }
           ?: "$attentionCount need${if (attentionCount == 1) "s" else ""} attention"
-      workingCount > 0 ->
+      inFlightCount > 0 ->
         textObj?.optJSONObject("active")?.optString(activeCount.toString())
           ?.takeIf { it.isNotBlank() }
           ?: "$activeCount active"
@@ -182,7 +190,7 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
   private fun phasePriority(phase: String): Int = when (phase) {
     "waiting_for_approval", "waiting_for_input" -> 0
     "failed" -> 1
-    "running", "starting" -> 2
+    "running", "starting", "waiting" -> 2
     else -> 3
   }
 
@@ -192,6 +200,7 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
       "waiting_for_input" -> if (isDark) "#A5B4FC" else "#4F46E5"
       "failed" -> if (isDark) "#FCA5A5" else "#DC2626"
       "completed" -> if (isDark) "#6EE7B7" else "#059669"
+      "waiting" -> if (isDark) "#AEAEB2" else "#6B7280"
       "stale" -> if (isDark) "#94A3B8" else "#64748B"
       else -> if (isDark) "#7DD3FC" else "#0284C7"
     },

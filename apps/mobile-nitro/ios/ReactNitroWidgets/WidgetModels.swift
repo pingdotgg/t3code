@@ -63,6 +63,7 @@ struct AgentActivityRow: Codable, Hashable, Sendable, Identifiable {
   var modelTitle: String
   var phase: String
   var status: String
+  var waitingForPullRequest: Bool?
   var updatedAt: String
   var deepLink: String
 
@@ -76,6 +77,7 @@ struct AgentActivityText: Codable, Hashable, Sendable {
   var workFailed: String?
   var workCompleted: String?
   var statusOutOfDate: String?
+  var waiting: String?
   var approval: String?
   var input: String?
   var noActiveAgents: String?
@@ -92,6 +94,16 @@ struct AgentActivityPayload: Codable, Hashable, Sendable {
   var activeCount: Int?
   var updatedAt: String?
   var activities: [AgentActivityRow]?
+
+  var displayRows: [AgentActivityRow] {
+    (activities ?? []).map { row in
+      guard row.phase == "running", row.waitingForPullRequest == true else { return row }
+      var copy = row
+      copy.phase = "waiting"
+      copy.status = text?.waiting ?? "Waiting"
+      return copy
+    }
+  }
 }
 
 enum AgentPhaseStyle {
@@ -99,7 +111,7 @@ enum AgentPhaseStyle {
     switch phase {
     case "waiting_for_approval", "waiting_for_input": return 0
     case "failed": return 1
-    case "running", "starting": return 2
+    case "running", "starting", "waiting": return 2
     default: return 3
     }
   }
@@ -130,7 +142,7 @@ enum AgentPhaseStyle {
     case "waiting_for_input": return Color(hex: light ? "#4f46e5" : "#a5b4fc")
     case "failed": return Color(hex: light ? "#dc2626" : "#fca5a5")
     case "completed": return Color(hex: light ? "#059669" : "#6ee7b7")
-    case "stale": return .secondary
+    case "waiting", "stale": return .secondary
     default: return Color(hex: light ? "#0284c7" : "#7dd3fc")
     }
   }

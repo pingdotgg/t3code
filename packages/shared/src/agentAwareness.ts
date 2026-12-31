@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
+  isPullRequestWatchTask,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -107,6 +108,7 @@ export interface AgentAwarenessState {
   readonly projectTitle: string;
   readonly threadTitle: string;
   readonly phase: AgentAwarenessPhase;
+  readonly waitingForPullRequest?: true;
   readonly headline: string;
   readonly detail?: string;
   readonly modelTitle: string;
@@ -180,6 +182,14 @@ export function projectThreadAwarenessV2(
   ) {
     return null;
   }
+  // Keep the running heartbeat while widgets distinguish a passive PR watch from live work.
+  const waitingForPullRequest =
+    phase === "running" &&
+    runStatus === "completed" &&
+    !monitorHoldsWakeCompletion(thread) &&
+    !backgroundWorkHoldsCompletion(
+      (thread.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task)),
+    );
   const detail =
     phase === "completed"
       ? "Review the completed task."
@@ -192,6 +202,7 @@ export function projectThreadAwarenessV2(
     projectTitle: project.title,
     threadTitle: thread.title,
     phase,
+    ...(waitingForPullRequest ? { waitingForPullRequest: true } : {}),
     headline: headlineForPhase(phase),
     ...(detail === undefined ? {} : { detail }),
     modelTitle: thread.modelSelection.model,

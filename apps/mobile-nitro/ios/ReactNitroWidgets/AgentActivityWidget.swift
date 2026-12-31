@@ -102,15 +102,15 @@ private struct AgentActivityWidgetView: View {
       renderingMode == .accented || renderingMode == .vibrant || isLuminanceReduced
 
     let loaded = props?.activities != nil
-    let rows = (props?.activities ?? []).sorted {
+    let rows = (props?.displayRows ?? []).sorted {
       AgentPhaseStyle.priority($0.phase) < AgentPhaseStyle.priority($1.phase)
     }
     let shown = Array(rows.prefix(accessory || small ? 2 : 4))
     let attentionCount = rows.filter {
       $0.phase == "waiting_for_approval" || $0.phase == "waiting_for_input"
     }.count
-    let workingCount = rows.filter { $0.phase == "running" || $0.phase == "starting" }.count
-    let activeCount = props?.activeCount ?? workingCount
+    let inFlightCount = rows.filter { $0.phase == "running" || $0.phase == "starting" || $0.phase == "waiting" }.count
+    let activeCount = props?.activeCount ?? inFlightCount
 
     let summary: String = {
       if attentionCount > 0 {
@@ -118,7 +118,7 @@ private struct AgentActivityWidgetView: View {
         return table?[String(attentionCount)]
           ?? "\(attentionCount) need\(attentionCount == 1 ? "s" : "") \(small ? "you" : "attention")"
       }
-      if workingCount > 0 {
+      if inFlightCount > 0 {
         return text?.active?[String(activeCount)] ?? "\(activeCount) active"
       }
       if rows.contains(where: { $0.phase == "stale" }) {

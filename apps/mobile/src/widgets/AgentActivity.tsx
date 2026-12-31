@@ -39,6 +39,7 @@ export interface AgentActivityRowProps {
   readonly threadTitle: string;
   readonly modelTitle: string;
   readonly phase: AgentActivityPhase;
+  readonly waitingForPullRequest?: true | undefined;
   readonly status: string;
   readonly updatedAt: string;
   readonly deepLink: string;
@@ -55,6 +56,7 @@ export interface AgentActivityText {
   readonly workFailed: string;
   readonly workCompleted: string;
   readonly statusOutOfDate: string;
+  readonly waiting: string;
   readonly approval: string;
   readonly input: string;
   readonly noActiveAgents: string;
@@ -90,14 +92,19 @@ function AgentActivity(
 
   // iPhone uses dark Live Activity material, macOS light; choose the web palette variant by color scheme.
   const isLightScheme = environment.colorScheme === "light";
-  const phaseTint = (phase: AgentActivityPhase | undefined): Foreground => {
+  const isWaiting = (row: AgentActivityRowProps) =>
+    row.phase === "running" && row.waitingForPullRequest;
+  const rowStatus = (row: AgentActivityRowProps) =>
+    isWaiting(row) ? (text?.waiting ?? "Waiting") : row.status;
+  const rowTint = (row: AgentActivityRowProps | undefined): Foreground => {
     if (environment.isLuminanceReduced) {
       return secondaryForeground;
     }
     if (monochrome) {
       return primaryForeground;
     }
-    switch (phase) {
+    if (row && isWaiting(row)) return secondaryForeground;
+    switch (row?.phase) {
       case "waiting_for_approval":
         return isLightScheme ? "#d97706" : "#fcd34d";
       case "waiting_for_input":
@@ -142,12 +149,8 @@ function AgentActivity(
   const attentionRow = attentionRows[0];
   const failedRow = activities.find((row) => row.phase === "failed");
   const heroRow = attentionRow ?? failedRow ?? row0;
-  const tint = phaseTint(heroRow?.phase);
-  const headerTint = attentionRow
-    ? phaseTint(attentionRow.phase)
-    : failedRow
-      ? phaseTint(failedRow.phase)
-      : tint;
+  const tint = rowTint(heroRow);
+  const headerTint = attentionRow ? rowTint(attentionRow) : failedRow ? rowTint(failedRow) : tint;
 
   const allDone = props.activeCount === 0;
   const doneLabel = failedRow ? (text?.failed ?? "Failed") : (text?.done ?? "Done");
@@ -239,11 +242,11 @@ function AgentActivity(
       <Text
         modifiers={[
           font({ weight: "semibold", size: 11 }),
-          foregroundStyle(phaseTint(row.phase)),
+          foregroundStyle(rowTint(row)),
           layoutPriority(1),
         ]}
       >
-        {row.status}
+        {rowStatus(row)}
       </Text>
     </HStack>
   );
@@ -351,8 +354,8 @@ function AgentActivity(
               {row0.threadTitle}
             </Text>
             <Spacer minLength={6} />
-            <Text modifiers={[font({ size: 11 }), foregroundStyle(phaseTint(row0.phase))]}>
-              {row0.status}
+            <Text modifiers={[font({ size: 11 }), foregroundStyle(rowTint(row0))]}>
+              {rowStatus(row0)}
             </Text>
           </HStack>
         ) : null}
@@ -395,7 +398,7 @@ function AgentActivity(
       </Text>
     ),
     minimal: heroRow
-      ? renderGlyph(phaseSymbol(heroRow.phase), 13, phaseTint(heroRow.phase), linkModifiers)
+      ? renderGlyph(phaseSymbol(heroRow.phase), 13, rowTint(heroRow), linkModifiers)
       : renderLogo(11, tint, linkModifiers),
     expandedLeading: (
       <HStack spacing={5} alignment="center" modifiers={[padding({ leading: 4, vertical: 4 })]}>
