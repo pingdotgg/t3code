@@ -4392,6 +4392,42 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("does not repeat text that the reconnect history already holds", () =>
+    Effect.gen(function* () {
+      const delta = (d: string) =>
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_assistant_gap",
+          ordinal: 0,
+          delta: d,
+        });
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        delta("one"),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          content: [{ type: "text", text: "one two three" }],
+          finish: undefined,
+        }),
+        ...openRequests(),
+        // The new stream opened before the history read, so it still holds text that read returned.
+        delta(" two"),
+        delta(" three"),
+        delta(" four"),
+        textEnded("msg_assistant_gap", "one two three four"),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const texts = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem.text] : []));
+      assert.deepEqual(
+        texts.filter((text) => !"one two three four".startsWith(text)),
+        [],
+      );
+      assert.equal(texts.at(-1), "one two three four");
+    }),
+  );
+
   it.effect("closes every streamed block when the server died mid-response", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
