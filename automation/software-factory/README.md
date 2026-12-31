@@ -111,6 +111,10 @@ Releases ship from `main` only. The release coordinators set the t3code Actions 
 `FACTORY_SHIPPABLE_MAIN_SHA` when `main` is cleared; a job releases once that commit is on
 `main` and contains its fix, checking every 6 hours for up to 30 days.
 
+A coordinator who plans a release holds its version with the t3code Actions variable
+`HUB_RESERVED_VERSIONS` (versions separated by commas, e.g. `0.5.1`); the factory picks a version
+above any reserved one. `gh variable set HUB_RESERVED_VERSIONS -R Truly-Free-Inc/t3code --body 0.5.1`.
+
 ## Rehearsal on stage
 
 ```sh

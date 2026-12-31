@@ -136,6 +136,19 @@ describe("version picking", () => {
     ).toBe("0.4.15");
   });
 
+  it("skips versions a release coordinator reserved", () => {
+    expect(
+      nextVersion({
+        line: "0.5",
+        packageVersion: "0.5.0",
+        releases: [],
+        tags: ["v0.5.0"],
+        runVersions: [],
+        reserved: ["0.5.1", "v0.5.2", "0.6.0"],
+      }),
+    ).toBe("0.5.3");
+  });
+
   it("never leaves the line of the release commit's package.json", () => {
     expect(
       nextVersion({

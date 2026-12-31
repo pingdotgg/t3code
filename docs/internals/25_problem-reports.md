@@ -173,8 +173,9 @@ with one agent working at a time (pool `factory-agents`) and one release at a ti
    (set by the release coordinators) is on `main` and contains the fix (checked every 6 hours for
    30 days), inside the `hub-release` lock: wait while a draft above the latest published
    release or a release or update-path run is in progress; pick the next micro version of the
-   pinned commit's line above every version published, drafted, tagged or ever dispatched (a
-   dispatch publishes the Work add-on, so a used version is never rebuilt); ask a person unless
+   pinned commit's line above every version published, drafted, tagged, ever dispatched (a
+   dispatch publishes the Work add-on, so a used version is never rebuilt) or reserved by a
+   coordinator in the t3code Actions variable `HUB_RESERVED_VERSIONS`; ask a person unless
    `factory/release-mode` is `"auto"`; then an agent runs the release coordinator's procedure and
    publishes once both release runs (Mac/Linux and Windows) have built. Releases wait on build →
    release → publish only, not on full test suites or update-path runs: Braden's rule (2026-12-30).
