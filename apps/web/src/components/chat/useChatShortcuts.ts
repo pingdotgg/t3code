@@ -302,12 +302,10 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       command === "threadPanel.toggle";
     if (isBlockedByOpenLayer) {
       const selector =
-        command === "threadPanel.toggle" ? OPEN_LAYER_EXCEPT_THREAD_DETAILS : OPEN_LAYER;
-      if (
-        doc.querySelector(selector) ||
-        (command === "chat.find" && getShortcutContext().modelPickerOpen)
-      )
-        return;
+        command === "threadPanel.toggle" || command === "chat.find"
+          ? OPEN_LAYER_EXCEPT_THREAD_DETAILS
+          : OPEN_LAYER;
+      if (doc.querySelector(selector)) return;
     }
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
@@ -358,27 +356,19 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (event.defaultPrevented || isCommandPaletteOpen(view)) return;
     if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
     if (handleFindShortcut(event)) return;
-    let cachedShortcutContext: ReturnType<ChatShortcutsInput["getShortcutContext"]> | undefined;
-    const getShortcutContext = () => {
-      if (cachedShortcutContext === undefined) {
-        cachedShortcutContext = input.getShortcutContext(event.target);
-      }
-      return cachedShortcutContext;
-    };
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       matchCommand: (candidate) =>
         SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),
-      readContext: getShortcutContext,
+      readContext: () => input.getShortcutContext(event.target),
     });
+    if (
+      command === "chat.find" &&
+      pane.ownerDocument.querySelector(OPEN_LAYER_EXCEPT_THREAD_DETAILS)
+    )
+      return;
     let run: ChatShortcutHandler | undefined;
-    if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) {
-      if (
-        command === "chat.find" &&
-        (pane.ownerDocument.querySelector(OPEN_LAYER) || getShortcutContext().modelPickerOpen)
-      )
-        return;
-      run = input.commands[command];
-    } else if (
+    if (command && SIDE_CHAT_OWN_COMMANDS.has(command)) run = input.commands[command];
+    else if (
       command &&
       (isInsideComposerFloatingLayer(event.target) ||
         (event.target instanceof Node && composerElement?.contains(event.target)))
