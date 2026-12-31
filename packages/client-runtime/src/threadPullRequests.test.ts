@@ -225,19 +225,27 @@ describe("chain selection and badge state", () => {
     },
   );
 
-  it("shows a state only when every visible PR shares it, treating drafts separately", () => {
+  it("shows open when all visible PRs are open unless every one is a draft", () => {
+    const draft = link(1, { snapshot: snapshot({ isDraft: true }) });
+    const ready = link(2, { snapshot: snapshot() });
+
+    expect(resolveThreadPullRequestBadge([draft, ready])?.state).toBe("open");
+    expect(resolveThreadPullRequestBadge([ready, draft])?.state).toBe("open");
+    expect(
+      resolveThreadPullRequestBadge([draft, ready], () => snapshot({ isDraft: true }))?.state,
+    ).toBe("draft");
+  });
+
+  it("keeps mixed or missing PR states neutral", () => {
     const merged = link(1, { snapshot: snapshot({ state: "merged" }) });
     const other = link(2, { snapshot: snapshot({ state: "merged" }) });
     const draft = link(3, { snapshot: snapshot({ isDraft: true }) });
     const ready = link(4, { snapshot: snapshot() });
 
     expect(resolveThreadPullRequestBadge([draft, merged, other])?.state).toBeNull();
-    expect(resolveThreadPullRequestBadge([ready, draft])?.state).toBeNull();
+    expect(resolveThreadPullRequestBadge([ready, draft, merged])?.state).toBeNull();
     expect(resolveThreadPullRequestBadge([ready, link(5)])?.state).toBeNull();
     expect(resolveThreadPullRequestBadge([merged, other])?.state).toBe("merged");
-    expect(
-      resolveThreadPullRequestBadge([draft, ready], () => snapshot({ isDraft: true }))?.state,
-    ).toBe("draft");
   });
 
   it("keeps mixed states neutral for both stacks and unrelated links", () => {
