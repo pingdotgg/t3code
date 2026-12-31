@@ -306,10 +306,11 @@ export const OpenCodeDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    const home = yield* HostProcess.HomeDirectory;
     const effectiveConfig = {
       ...config,
       enabled,
-      binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
+      binaryPath: expandHomePath(config.binaryPath, home),
       // The instance registry has already read a referenced password from its secret provider.
       serverPassword: settingsSecretLiteral(config.serverPassword),
     } satisfies OpenCodeSettings;
@@ -1002,9 +1003,15 @@ export const OpenCodeDriver: ProviderDriver<
         const runtime = Option.getOrUndefined(yield* runtimeProbe.lastSuccess);
         if (runtime?.generation !== "v2" || (yield* openCode2Server.isRunning)) return true;
 
+        const machine = host.paths.cwd;
+        const exists = (file: string) =>
+          fileSystem.exists(file).pipe(Effect.orElseSucceed(() => true));
+        // Only OpenCode knows which project ID (and personal overlay) applies to a directory.
+        const configDir = OpenCode2Server.configDirectory(pathService, processEnv, home);
+        if (yield* exists(pathService.resolve(machine, configDir, "project"))) return true;
+
         // OpenCode reads config up to the filesystem root. Only folders not shared with the
         // machine catalog can change the models, including config unique to the host's cwd.
-        const machine = host.paths.cwd;
         for (const [start, other] of [
           [cwd, machine],
           [machine, cwd],
@@ -1012,9 +1019,7 @@ export const OpenCodeDriver: ProviderDriver<
           let directory = pathService.resolve(start);
           while (!isSameOrInsideProjectPath(directory, other)) {
             for (const name of ["opencode.json", "opencode.jsonc", ".opencode"]) {
-              const file = pathService.join(directory, name);
-              if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => true)))
-                return true;
+              if (yield* exists(pathService.join(directory, name))) return true;
             }
             const parent = pathService.dirname(directory);
             if (parent === directory) break;
