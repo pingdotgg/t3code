@@ -2,7 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { DesktopPreviewColorScheme } from "@t3tools/contracts/ipc";
 import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 import { useShallow } from "zustand/react/shallow";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { guestRequests, previewBridge } from "~/components/preview/previewBridge";
 import {
@@ -62,7 +62,8 @@ declare global {
 /**
  * Chromium keeps macOS Secure Event Input on, which blocks other apps' shortcuts, when a guest goes
  * away under a focused password field, until a text field takes focus: https://crbug.com/567613584.
- * The guest is gone by now, so no key meant for its page can land in this field.
+ * The guest is gone by now, so no key meant for its page can land in this field. A focused text
+ * field of the app has already released it.
  */
 function releaseSecureInput(): void {
   const focused = document.activeElement;
@@ -114,6 +115,8 @@ export function HostedBrowserWebview(props: {
   const lostUrlRef = useRef<string | null>(null);
   /** A config reload keeps the element and its guest, so this outlives the effect below. */
   const registeredWebviewRef = useRef<ElectronWebview | null>(null);
+  /** Whether the guest was ever used. A close button takes focus from it before the tab unmounts. */
+  const guestFocusedRef = useRef(false);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const presentation = useBrowserSurfaceStore(
     useShallow((state) => {
@@ -220,6 +223,7 @@ export function HostedBrowserWebview(props: {
     // Guest clicks never reach this document, so replay a pointerdown to dismiss host popups.
     // The guest preload reports each press, since the guest does not always take focus.
     const dismissHostPopups = () => {
+      guestFocusedRef.current = true;
       webview.dispatchEvent(
         new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
       );
@@ -284,12 +288,11 @@ export function HostedBrowserWebview(props: {
     webviewGeneration,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a layout cleanup still sees the closing tab's webview focused; its page cannot say whether a password field was
-  useLayoutEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases Secure Event Input when the tab closes; its page is gone and cannot say whether a password field had focus
+  useEffect(() => {
     if (!isMacPlatform(navigator.platform)) return;
     return () => {
-      const webview = webviewRef.current;
-      if (webview && document.activeElement === webview) queueMicrotask(releaseSecureInput);
+      if (guestFocusedRef.current) releaseSecureInput();
     };
   }, []);
 
