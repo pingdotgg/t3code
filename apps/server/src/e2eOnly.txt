@@ -1,0 +1,1 @@
+E2E_MODE=packaged E2E_STOPS=app:quit
