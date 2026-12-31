@@ -48,6 +48,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
+  TOOL_STOPPED_AWAITING_APPROVAL,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
@@ -11754,6 +11755,11 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                       content: "The user doesn't want to proceed with this tool use.",
                     },
                     {
+                      toolUseId: "tool-waiting-bash",
+                      isError: true,
+                      content: "The user doesn't want to proceed with this tool use.",
+                    },
+                    {
                       toolUseId: "tool-failed-bash",
                       isError: true,
                       content: "Process exited with code 1",
@@ -11762,6 +11768,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                   {
                     toolResultMeta: [
                       { id: "tool-running-bash", non_execution_kind: "user-rejected" },
+                      { id: "tool-waiting-bash", non_execution_kind: "user-rejected" },
                     ],
                   },
                 ),
@@ -11800,6 +11807,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                       name: "Bash",
                       input: { command: "exit 1" },
                     },
+                    {
+                      type: "tool_use",
+                      id: "tool-waiting-bash",
+                      name: "Bash",
+                      input: { command: "rm -rf build" },
+                    },
                   ],
                   stop_reason: "tool_use",
                   stop_sequence: null,
@@ -11807,6 +11820,14 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                 },
               }),
             );
+            yield* h.claude
+              .requestToolPermission({
+                toolName: "Bash",
+                toolInput: { command: "rm -rf build" },
+                toolUseID: "tool-waiting-bash",
+              })
+              .pipe(Effect.forkScoped);
+            yield* h.harness.awaitRequest();
             yield* h.runtime.interruptTurn({
               providerThread: h.providerThread,
               providerTurnId: active.providerTurn.id,
@@ -11815,12 +11836,19 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
             assert.equal(h.claude.closeCount(), 1);
             assert.lengthOf(h.harness.terminals(), 1);
-            const itemStatus = (nativeId: string) =>
+            const item = (nativeId: string) =>
               h.harness
                 .eventsOf("turn_item.updated")
-                .findLast((e) => e.turnItem.nativeItemRef?.nativeId === nativeId)?.turnItem.status;
-            assert.equal(itemStatus("tool-failed-bash"), "failed");
-            assert.equal(itemStatus("tool-running-bash"), "interrupted");
+                .findLast((e) => e.turnItem.nativeItemRef?.nativeId === nativeId)?.turnItem;
+            assert.equal(item("tool-failed-bash")?.status, "failed");
+            assert.equal(item("tool-running-bash")?.status, "interrupted");
+            // Claude reports both the same way; only the one still waiting for approval never ran.
+            assert.equal(item("tool-running-bash")?.toolNonExecutionKind, "user-rejected");
+            assert.equal(item("tool-waiting-bash")?.status, "interrupted");
+            assert.equal(
+              item("tool-waiting-bash")?.toolNonExecutionKind,
+              TOOL_STOPPED_AWAITING_APPROVAL,
+            );
           }),
         );
 
