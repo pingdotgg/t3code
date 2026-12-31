@@ -116,7 +116,9 @@ export function ProviderAuthenticationSection({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<AccountAction | null>(null);
   const pendingRef = useRef(false);
-  const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
+  const terminalQueue = useRef<
+    { readonly input: ProviderAuthRespondInput; readonly onError: (message: string) => void }[]
+  >([]);
   const terminalSending = useRef(false);
   const auth = query.data;
   const interaction = auth?.interaction;
@@ -466,12 +468,15 @@ export function ProviderAuthenticationSection({
                       offset += 4_096
                     ) {
                       terminalQueue.current.push({
-                        instanceId,
-                        flowId: auth.flowId,
-                        interactionId: interaction.id,
-                        response: {
-                          ...response,
-                          data: response.data.slice(offset, offset + 4_096),
+                        onError,
+                        input: {
+                          instanceId,
+                          flowId: auth.flowId,
+                          interactionId: interaction.id,
+                          response: {
+                            ...response,
+                            data: response.data.slice(offset, offset + 4_096),
+                          },
                         },
                       });
                     }
@@ -479,13 +484,15 @@ export function ProviderAuthenticationSection({
                     terminalSending.current = true;
                     void (async () => {
                       while (terminalQueue.current.length > 0) {
-                        const input = terminalQueue.current.shift()!;
+                        const { input, onError } = terminalQueue.current.shift()!;
                         const result = await respond({ environmentId, input });
                         if (result._tag !== "Success") {
-                          terminalQueue.current = [];
+                          // A sign-in started since then shares this queue, and its input still goes out.
+                          terminalQueue.current = terminalQueue.current.filter(
+                            (queued) => queued.onError !== onError,
+                          );
                           if (!isAtomCommandInterrupted(result))
                             onError(gt`The provider sign-in terminal is no longer available.`);
-                          break;
                         }
                       }
                     })()
