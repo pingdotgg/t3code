@@ -15,6 +15,7 @@ import {
   isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
   ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+  SKILL_REQUIRES_NEW_TURN_CODE,
   OrchestrationV2DispatchCommandError,
   orchestrationV2RunWorkStartedAt,
   WORKSPACE_MISSING_ERROR_CODE,
@@ -1118,6 +1119,27 @@ export function splitPendingBackgroundWork(
 }
 
 const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+
+export function queuedSkillRestart(
+  error: unknown,
+  activeRun: OrchestrationV2ThreadProjection["runs"][number] | null | undefined,
+  resolve: M,
+) {
+  if (
+    !isDispatchCommandError(error) ||
+    error.code !== SKILL_REQUIRES_NEW_TURN_CODE ||
+    !activeRun?.activeAttemptId
+  ) {
+    return null;
+  }
+  return {
+    input: { targetRunId: activeRun.id, restartForSkillAttemptId: activeRun.activeAttemptId },
+    title: resolve(msg("Skill cannot be steered without a new turn")),
+    message: resolve(msg("This provider doesn't allow sending skills in a steer.")),
+    confirmText: resolve(msg("Stop turn and send")),
+    cancelText: resolve(msg("Keep queued")),
+  };
+}
 
 /** Whether the server rejected a command until the thread's background work is stopped. */
 export function isBackgroundWorkRefusal(error: unknown): boolean {

@@ -22,6 +22,7 @@ import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
+import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -106,7 +107,7 @@ function Elapsed({
   const duration = (running ? now : Date.parse(endedAt ?? "")) - start;
   if (!Number.isFinite(duration)) return null;
   return (
-    <Text fontSize={11} color={theme.secondary}>
+    <Text font={TABULAR_FONT} fontSize={11} color={theme.secondary}>
       {running
         ? formatLiveDuration(duration, m, locale)
         : formatDuration(Math.max(0, duration), m, locale)}

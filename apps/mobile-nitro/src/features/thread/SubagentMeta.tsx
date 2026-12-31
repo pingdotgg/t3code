@@ -28,6 +28,7 @@ import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
+import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -89,6 +90,7 @@ export function SubagentStatusDot(props: { readonly tone: SubagentRowTone }) {
 
 /** One segment of a row's metadata line. `shrink` lets it truncate when the line runs out of room. */
 export function MetaText(props: {
+  readonly tabular?: boolean;
   readonly children: string;
   readonly color?: string;
   readonly medium?: boolean;
@@ -98,6 +100,7 @@ export function MetaText(props: {
   return (
     <Text
       fontSize={13}
+      {...(props.tabular ? { font: TABULAR_FONT } : {})}
       fontWeight={props.medium === true ? "medium" : "regular"}
       color={props.color ?? theme.muted}
       numberOfLines={1}
@@ -152,7 +155,7 @@ function LiveMetaElapsed(props: {
   return elapsedMs === null ? null : (
     <>
       <MetaSeparator />
-      <MetaText>{formatLiveDuration(elapsedMs, m, locale)}</MetaText>
+      <MetaText tabular>{formatLiveDuration(elapsedMs, m, locale)}</MetaText>
     </>
   );
 }
