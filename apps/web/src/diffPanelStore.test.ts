@@ -26,6 +26,7 @@ describe("diffPanelStore", () => {
     useDiffPanelSessionStore.setState({
       collapsedFileKeysByScopeKey: {},
       knownFileKeysByScopeKey: {},
+      revealedFileRequestByScopeKey: {},
     });
   });
 
@@ -75,6 +76,18 @@ describe("diffPanelStore", () => {
       kind: "branch",
       baseRef: "origin/dev",
     });
+  });
+
+  it("asks for a new reveal when the same file is opened again after a Git scope", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const store = useDiffPanelStore.getState();
+    const openFile = () => {
+      store.selectTurn(ref, latestTurnId, "src/app.ts");
+      return useDiffPanelStore.getState().byThreadKey[scopedThreadKey(ref)];
+    };
+    const first = openFile();
+    store.selectGitScope(ref, "branch");
+    expect(openFile()).not.toEqual(first);
   });
 
   it("refreshes a live tool-call target when its source item completes", () => {
@@ -178,6 +191,27 @@ describe("diffPanelStore", () => {
     store.selectGitRepository(other, "/work/api");
     store.removeThread(other);
     expect(repository(other)).toBeNull();
+  });
+
+  it("opens a repository's changes without carrying a commit or base across checkouts", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const store = useDiffPanelStore.getState();
+    const selection = () => selectThreadDiffPanelSelection(useDiffPanelStore.getState(), ref);
+    store.setDefaultScope("latest-turn");
+    store.selectBranchBaseRef(ref, "release");
+    store.selectCommit(ref, "abc123", null);
+    store.selectGitScope(ref, "unstaged", "/work/tracks");
+    expect(selection()).toEqual({ kind: "unstaged" });
+    expect(selectThreadGitRepositoryPath(useDiffPanelStore.getState(), ref)).toBe("/work/tracks");
+    store.selectGitScope(ref, "branch");
+    expect(selection()).toEqual({ kind: "branch", baseRef: null });
+    store.selectBranchBaseRef(ref, "dev");
+    store.selectGitScope(ref, "branch", "/work/tracks");
+    expect(selection()).toEqual({ kind: "branch", baseRef: "dev" });
+    store.selectGitScope(ref, "branch", null);
+    expect(selection()).toEqual({ kind: "branch", baseRef: null });
+    expect(selectThreadGitRepositoryPath(useDiffPanelStore.getState(), ref)).toBeNull();
+    expect(useDiffPanelStore.getState().defaultScope).toBe("latest-turn");
   });
 
   it("keeps the picks another browser tab saved or removed after this tab loaded", async () => {
