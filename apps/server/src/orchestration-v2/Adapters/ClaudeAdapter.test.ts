@@ -3459,37 +3459,93 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           assert.equal(imagesSent(), 1);
           yield* h.finishTurn("Seen.");
         }
+        const seenTurn = h.lastProviderTurn();
         yield* h.startTurn(trigger === "manual" ? "/compact" : "Continue.");
         const reply = { type: "assistant", uuid: "00000000-0000-4000-8000-000000000803" };
-        const prompts = h.claude
+        const [first, kept] = h.claude
           .offers()
           .map(({ uuid, message }) => ({ type: "user", uuid, message }));
-        yield* fileSystem.writeFileString(
-          path.join(
-            environment.CLAUDE_CONFIG_DIR,
-            "projects",
-            "-workspace",
-            `${NATIVE_SESSION}.jsonl`,
-          ),
-          [...prompts.slice(0, 2), reply, ...(trigger === "manual" ? [] : prompts.slice(2))]
-            .map((entry) => `${encodeJsonString(entry)}\n`)
-            .join(""),
-        );
+        const uuids = [reply.uuid, kept!.uuid!];
+        const boundary = F.compactBoundary({
+          trigger,
+          pre_tokens: 1500,
+          post_tokens: 400,
+          preserved_messages: { anchor_uuid: "00000000-0000-4000-8000-000000000802", uuids },
+        });
         yield* h.claude.emitAndWait(F.status("compacting"));
-        yield* h.claude.emitAndWait(
-          F.compactBoundary({
-            trigger,
-            pre_tokens: 1500,
-            post_tokens: 400,
-            preserved_messages: {
-              anchor_uuid: "00000000-0000-4000-8000-000000000802",
-              uuids: [reply.uuid],
-            },
-          }),
-        );
+        yield* h.claude.emitAndWait(boundary);
         yield* h.finishTurn("Done.");
-        yield* h.startTurn("And this one?", { attachments: [image] });
-        assert.equal(imagesSent(), 1);
+
+        const boundaryRow = {
+          type: "system",
+          subtype: "compact_boundary",
+          uuid: boundary.uuid,
+          compactMetadata: { preservedMessages: { uuids } },
+        };
+        const writeTranscript = (rows: ReadonlyArray<object>) =>
+          fileSystem.writeFileString(
+            path.join(
+              environment.CLAUDE_CONFIG_DIR,
+              "projects",
+              "-workspace",
+              `${NATIVE_SESSION}.jsonl`,
+            ),
+            rows.map((row) => `${encodeJsonString(row)}\n`).join(""),
+          );
+        // A transcript without every kept message cannot tell how much is left.
+        for (const rows of [
+          [first!, reply],
+          [first!, reply, boundaryRow],
+        ]) {
+          yield* writeTranscript(rows);
+          yield* h.startTurn("And this one?", { attachments: [image] });
+          assert.equal(imagesSent(), 0);
+          yield* h.finishTurn("Cannot see it.");
+        }
+        yield* writeTranscript([first!, reply, kept!, boundaryRow]);
+        const compactedThread = h.lastProviderThread();
+
+        // A rewind can bring back what the compaction removed.
+        const rewound = yield* h.runtime.rollbackThread({
+          providerThread: compactedThread,
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("checkpoint-before-compaction"),
+            appRunOrdinal: 1,
+            providerTurn: {
+              ...seenTurn,
+              nativeTurnRef: {
+                driver: ClaudeAdapter.CLAUDE_PROVIDER,
+                nativeId: reply.uuid,
+                strength: "weak",
+              },
+            },
+          },
+          providerThreadTurns: [],
+        });
+        const { recount, ...used } = compactedThread.nativeMetadata!.claudeAttachmentBudget!;
+        assert.isDefined(recount);
+        assert.deepEqual(rewound.providerThread.nativeMetadata?.claudeAttachmentBudget, used);
+
+        // The pending recount survives a new provider session.
+        const resumed = yield* makeClaudeHarness({ environment });
+        yield* fileSystem.writeFile(
+          path.join(resumed.attachmentsDir, attachmentRelativePath(image)!),
+          Buffer.alloc(image.sizeBytes, 1),
+        );
+        const providerThread = yield* resumed.runtime.resumeThread({
+          providerThread: yield* decodeProviderThreadJson(
+            yield* encodeProviderThreadJson(compactedThread),
+          ),
+        });
+        yield* resumed.startTurn("And these?", {
+          providerThread,
+          attachments: [image, image],
+          nativeThreadHasTurns: true,
+        });
+        const content = resumed.claude.offers().at(-1)?.message.content;
+        // One kept image and one new one fit.
+        assert.lengthOf(Array.isArray(content) ? content.filter((b) => b.type === "image") : [], 1);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
