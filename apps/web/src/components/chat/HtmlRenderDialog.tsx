@@ -56,7 +56,11 @@ export function HtmlRenderDialog(props: {
         bottomStickOnMobile={false}
         className="row-start-1"
         ref={popupRef}
-        initialFocus={popupRef}
+        initialFocus={() => {
+          // Safari types at the text cursor, not at the focus, and would leave it in the message box.
+          document.getSelection()?.removeAllRanges();
+          return popupRef.current;
+        }}
       >
         <DialogTitle className="sr-only">{gt`Expanded ${{ title }} preview`}</DialogTitle>
         {/* 1144px is the widest the server measures a page; pages are written for the reply column and stretch badly beyond it. */}
