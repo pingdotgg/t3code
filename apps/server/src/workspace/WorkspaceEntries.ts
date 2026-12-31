@@ -130,6 +130,9 @@ const MIN_FILES_FOR_TRACKED_LOOKUP = 100;
 /** With a large index, the lookup already pays off for a folder with this many children. */
 const MIN_CHILDREN_FOR_TRACKED_LOOKUP = 32;
 
+/** Below this many paths, a second `git check-ignore` process costs what it saves. */
+const MIN_PATHS_FOR_SPLIT_CHECK = 48;
+
 /** Roughly 10,000 tracked files. */
 const LARGE_GIT_INDEX_BYTES = 1024 * 1024;
 
@@ -718,6 +721,7 @@ export const make = Effect.gen(function* () {
         // check-ignore scans the index per path. A single glob lists only direct tracked files,
         // even at the root. Keep the index for the rest: it can hold skip-worktree .gitignore files.
         const isWide = plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP;
+        let splitCheck = false;
         if (
           !throughSymlink &&
           (isWide ||
@@ -762,16 +766,33 @@ export const make = Effect.gen(function* () {
             );
             plainPaths = plainPaths.filter((p) => !trackedPaths.has(p.slice(gitPrefix.length)));
           }
+          // A mostly untracked folder gains nothing from the lookup, so scan in two halves at
+          // once to win back the time it took.
+          splitCheck = !isWide && plainPaths.length >= MIN_PATHS_FOR_SPLIT_CHECK;
         }
-        for (let offset = 0; offset < plainPaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
-          const result = yield* checkIgnore(
-            plainPaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
-          );
-          if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
-          for (const ignoredPath of result.stdout.split("\0")) {
-            ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
-          }
+        const checkSize = splitCheck
+          ? Math.min(IGNORE_CHECK_CHUNK_SIZE, Math.ceil(plainPaths.length / 2))
+          : IGNORE_CHECK_CHUNK_SIZE;
+        const checkChunks: Array<ReadonlyArray<string>> = [];
+        for (let offset = 0; offset < plainPaths.length; offset += checkSize) {
+          checkChunks.push(plainPaths.slice(offset, offset + checkSize));
         }
+        let checkFailed = false;
+        yield* Effect.forEach(
+          checkChunks,
+          Effect.fnUntraced(function* (chunk) {
+            if (checkFailed) return;
+            const result = yield* checkIgnore(chunk);
+            if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) {
+              checkFailed = true;
+              return;
+            }
+            for (const ignoredPath of result.stdout.split("\0")) {
+              ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
+            }
+          }),
+          { concurrency: splitCheck ? 2 : 1, discard: true },
+        );
         // Pathspecs go in arguments, so batches stay well under Windows' command-line limit.
         const globBatches: Array<Array<string>> = [];
         let batchLength = Infinity;
