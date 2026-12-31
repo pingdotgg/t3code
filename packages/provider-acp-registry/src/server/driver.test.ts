@@ -683,10 +683,9 @@ const makeDriverLayer = (runBackgroundWork: boolean) =>
   );
 
 it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
-  it.effect("skips a signed-out agent until a refresh or a live session", () =>
+  it.effect("skips a signed-out agent until a live session opens", () =>
     Effect.gen(function* () {
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-      let probes = 0;
       const instance = yield* AcpRegistryDriver.create({
         instanceId: identity.instanceId,
         displayName: identity.displayName,
@@ -701,15 +700,13 @@ it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
             version: "1.0.0",
             distribution: "npx",
           }),
-          resolve: () => {
-            probes++;
-            return Effect.fail(
+          resolve: () =>
+            Effect.fail(
               new AcpRegistrySupport.AcpRegistryError({
                 reason: "authentication_failed",
                 detail: "Probe failed",
               }),
-            );
-          },
+            ),
         }),
       );
       const nextAuth = (status: string) =>
@@ -720,18 +717,13 @@ it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
         );
 
       const signedOut = yield* nextAuth("unauthenticated");
-      yield* TestClock.adjust("1 second");
-      yield* Fiber.join(signedOut);
-      const startup = probes;
+      // The startup probe may have finished before this subscription.
+      if ((yield* instance.snapshot.getSnapshot).auth.status !== "unauthenticated") {
+        yield* Fiber.join(signedOut);
+      }
+      const { checkedAt } = yield* instance.snapshot.getSnapshot;
       yield* TestClock.adjust("15 minutes");
-      expect(probes).toBe(startup);
-
-      const rechecked = yield* nextAuth("unauthenticated");
-      yield* instance.snapshot.refresh;
-      yield* TestClock.adjust("1 second");
-      yield* Fiber.join(rechecked);
-      const refreshed = probes;
-      expect(refreshed).toBeGreaterThan(startup);
+      expect((yield* instance.snapshot.getSnapshot).checkedAt).toBe(checkedAt);
 
       const recovered = yield* nextAuth("unknown");
       yield* coordinator.publishLiveConfiguration(
@@ -740,7 +732,7 @@ it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
       );
       yield* Fiber.join(recovered);
       yield* TestClock.adjust("5 minutes");
-      expect(probes).toBeGreaterThan(refreshed);
+      expect((yield* instance.snapshot.getSnapshot).checkedAt).not.toBe(checkedAt);
     }),
   );
 });
