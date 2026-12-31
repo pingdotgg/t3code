@@ -2689,7 +2689,7 @@ it.layer(
           yield* h.registry.refreshWorkspaceSnapshot({
             instanceId,
             cwd: "/workspace",
-            modelsOnly: true,
+            modelLookup: "list",
           });
           assert.equal(yield* Queue.size(h.scans), 0);
           assert.isUndefined(yield* h.skillsOf("/workspace"));
@@ -2697,35 +2697,52 @@ it.layer(
     );
 
     it.effect(
-      "a models-only retry clears an expired override after the folder config is removed",
+      "rechecks a rejected option even when a model list would reuse the machine catalog",
       () =>
         Effect.gen(function* () {
           const h = yield* makeWorkspaceRescanHarness;
           const cwd = "/workspace";
-          const initial = yield* h.refresh(cwd).pipe(Effect.forkChild);
-          const complete = yield* h.nextScan(cwd);
+          const instanceId = h.first.instance.instanceId;
+          yield* Ref.set(h.instances, [
+            { ...h.first.instance, needsWorkspaceModelScan: () => Effect.succeed(false) },
+          ]);
+          yield* h.registry.refreshWorkspaceSnapshot({ instanceId, cwd, modelLookup: "list" });
+          assert.equal(yield* Queue.size(h.scans), 0);
+
+          const retry = yield* h.registry
+            .refreshWorkspaceSnapshot({
+              instanceId,
+              cwd,
+              modelLookup: "recheck",
+            })
+            .pipe(Effect.forkChild);
+          const complete = yield* Effect.raceFirst(
+            h.nextScan(cwd),
+            Fiber.join(retry).pipe(Effect.andThen(Effect.die("skipped the option recheck"))),
+          );
           yield* complete("before", [
             { slug: "project", name: "Project", isCustom: false, capabilities: null },
           ]);
           assert.equal(
-            (yield* Fiber.join(initial))[0]?.workspaceSnapshots?.[0]?.models?.[0]?.slug,
+            (yield* Fiber.join(retry))[0]?.workspaceSnapshots?.[0]?.models?.[0]?.slug,
             "project",
           );
 
+          // Once the config is gone, a list must clear the expired override.
           yield* TestClock.adjust("6 minutes");
-          const retry = yield* h.registry
+          const listing = yield* h.registry
             .refreshWorkspaceSnapshot({
-              instanceId: h.first.instance.instanceId,
+              instanceId,
               cwd,
-              modelsOnly: true,
+              modelLookup: "list",
             })
             .pipe(Effect.forkChild);
           const finish = yield* Effect.raceFirst(
             h.nextScan(cwd),
-            Fiber.join(retry).pipe(Effect.andThen(Effect.die("returned stale folder models"))),
+            Fiber.join(listing).pipe(Effect.andThen(Effect.die("returned stale folder models"))),
           );
           yield* finish("after");
-          assert.isUndefined((yield* Fiber.join(retry))[0]?.workspaceSnapshots?.[0]?.models);
+          assert.isUndefined((yield* Fiber.join(listing))[0]?.workspaceSnapshots?.[0]?.models);
         }),
     );
 

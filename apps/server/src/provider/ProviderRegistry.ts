@@ -114,8 +114,8 @@ export class ProviderRegistry extends Context.Service<
       /** Directory the driver scans; the snapshot stays keyed by `cwd`. Defaults to `cwd`. */
       readonly scanCwd?: string;
       readonly fresh?: boolean;
-      /** Skip providers whose scan finds only skills and commands. */
-      readonly modelsOnly?: boolean;
+      /** A rejected option can expose stale machine models even when a list could reuse them. */
+      readonly modelLookup?: "list" | "recheck";
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
@@ -1446,7 +1446,7 @@ export const layer = Layer.effect(
       readonly cwd: string;
       readonly scanCwd?: string;
       readonly fresh?: boolean;
-      readonly modelsOnly?: boolean;
+      readonly modelLookup?: "list" | "recheck";
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
     }
@@ -1507,12 +1507,11 @@ export const layer = Layer.effect(
       const snapshotForCwd = instance?.snapshotForCwd;
       if (!instance || !snapshotForCwd) return providers;
       // An old folder override still hides the machine models until a scan replaces it.
-      if (
-        input.modelsOnly &&
-        scannedFrom?.models === undefined &&
-        (!instance.needsWorkspaceModelScan || !(yield* instance.needsWorkspaceModelScan(scanCwd)))
-      ) {
-        return providers;
+      if (input.modelLookup && scannedFrom?.models === undefined) {
+        if (!instance.needsWorkspaceModelScan) return providers;
+        if (input.modelLookup === "list" && !(yield* instance.needsWorkspaceModelScan(scanCwd))) {
+          return providers;
+        }
       }
       // A report never enrolls a cwd nobody requested, nor outlives the instance that made it.
       if (input.rescan && (input.rescan !== instance || (!runningScan && !scannedFrom))) {
