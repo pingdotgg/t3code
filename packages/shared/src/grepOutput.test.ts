@@ -129,7 +129,7 @@ describe("parseGrepOutput", () => {
 
   it("reads Gemini's File and L-numbered form", () => {
     const output = [
-      'Found 2 matches for pattern "needle" in path "src:12:archive":',
+      'Found 2 matches for pattern "needle" in path "src:12:archive" (filter: "*.ts"):',
       "---",
       "File: one.ts",
       "L2: const needle = 1;",
@@ -161,6 +161,11 @@ describe("parseGrepOutput", () => {
   it.each([
     ["a file list", "/repo/a.ts\n/repo/b.ts"],
     ["no matches", "No files found"],
+    ["a Gemini miss", 'No matches found for pattern "10:30:00" in path "src".'],
+    [
+      "a Gemini file list",
+      'Found 2 files with matches for pattern "10:30:00" in the workspace directory:\na.ts\nb.ts',
+    ],
   ])("leaves %s raw", (_name, output) => {
     expect(parseGrepOutput(output, "/repo")).toBeUndefined();
   });

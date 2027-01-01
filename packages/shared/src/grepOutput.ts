@@ -14,7 +14,8 @@ const NOTE_MAX_CHARS = 500;
 // The word must end the summary's first clause, so files such as `Found 2 files.txt` stay matches.
 const SUMMARY_LINE =
   /^(?:Found \d+ (?:match(?:es)?|files?)|No (?:files|matches) found)(?=$|[\s:(]|[.!]+$)/i;
-const GEMINI_HEADER = /^Found \d+ match(?:es)? for pattern ".*":$/i;
+const GEMINI_SUMMARY =
+  /^(?:Found \d+ (?:files with )?match(?:es)?|No matches found) for pattern ".*"(?: |[.:]$)/i;
 const NOTE_LINE = /^\(.*\)$/;
 const FILE_HEADING = /^File: (.+)$/;
 // OpenCode and Gemini put a space after the colon; ripgrep's `--heading` lines start right after it.
@@ -94,7 +95,7 @@ export function parseGrepOutput(
     const nextLine = lines[index + 1] ?? "";
     const inline = inlineMatch(line, options?.searchedFile === true ? root : undefined);
     // A path may start like a summary, but Gemini's quoted pattern or path can itself contain :N:.
-    if (SUMMARY_LINE.test(trimmed) && (!inline || GEMINI_HEADER.test(trimmed))) continue;
+    if (SUMMARY_LINE.test(trimmed) && (!inline || GEMINI_SUMMARY.test(trimmed))) continue;
     // Check for path-N-text context before a numeric filename can be read as a line number.
     if (
       inline &&
