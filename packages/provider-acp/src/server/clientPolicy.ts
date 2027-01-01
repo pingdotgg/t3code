@@ -82,8 +82,7 @@ const MAX_ACP_CHANGED_PATHS = 256;
  * A drive path or UNC share with no later colon. Node also calls `/D:/a`, `\foo` and `\\?\D:\a`
  * absolute, but walking up from those can miss a junction or land on another drive.
  */
-const WINDOWS_ABSOLUTE_PATH =
-  /^(?:[A-Za-z]:[\\/]|[\\/]{2}(?![.?][\\/])[^\\/:]+[\\/][^\\/:]+)[^:]*$/;
+const WINDOWS_ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]{2}(?![.?][\\/])[^\\/:]+[\\/][^\\/:])[^:]*$/;
 
 /**
  * The path as given when policy can resolve it the way the agent will. Blank strings, non-strings
