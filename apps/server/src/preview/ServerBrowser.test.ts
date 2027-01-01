@@ -937,6 +937,15 @@ it.effect(
           input: {},
         });
         expect(popup.profileWarning).toContain("no T3 Code window");
+        const mismatch = yield* broker
+          .invoke<PreviewAutomationStatus>({
+            scope,
+            tabId: event.snapshot.tabId,
+            operation: "open",
+            input: { show: false, profileId: "default" },
+          })
+          .pipe(Effect.flip);
+        expect(mismatch._tag).toBe("PreviewAutomationExecutionError");
       }),
     ).pipe(Effect.provide(layer)),
 );
@@ -4456,6 +4465,39 @@ it.effect(
           _tag: "PreviewAutomationExecutionError",
           reason:
             'No browser profile is named "Personal". Use one of: Default (id default), Incognito (id incognito), Work (id profile-work).',
+        });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect.each(["default", "incognito"])(
+  "preview_open does not reuse an unprofiled isolated tab for %s",
+  (profileId) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker, tabId } = yield* ready;
+        const open = (target?: PreviewTabId) =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope,
+            ...(target === undefined ? {} : { tabId: target }),
+            operation: "open",
+            input: { show: false, profileId },
+          });
+        const opened = yield* open();
+        expect(opened.tabId).not.toBe(tabId);
+        expect(opened.tabs).toContainEqual(
+          expect.objectContaining({ tabId: opened.tabId, profileId }),
+        );
+        const reused = yield* open(PreviewTabId.make(opened.tabId!));
+        expect(reused.tabId).toBe(opened.tabId);
+        expect(contextRequests).toEqual([
+          { profileId: "default", isolated: true },
+          { profileId, isolated: profileId === "incognito" },
+        ]);
+        const error = yield* open(tabId).pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "PreviewAutomationExecutionError",
+          reason: "A tab keeps its browser profile. Omit tabId to open a new tab instead.",
         });
       }),
     ).pipe(Effect.provide(layer)),

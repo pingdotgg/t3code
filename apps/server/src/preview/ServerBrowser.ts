@@ -476,6 +476,7 @@ interface ServerTab {
   /** A desktop app was connected but did not take the tab, so it runs without the user's profile. */
   readonly desktopMissed: boolean;
   readonly profileId: string | undefined;
+  readonly contextProfileId: string | undefined;
   readonly openerTabId: string | undefined;
 
   readonly downloads: Array<ServerDownload>;
@@ -688,7 +689,9 @@ const make = Effect.gen(function* () {
   const closedPendingTabs = new Set<string>();
   const adoptedPages = new Map<
     string,
-    { readonly page: Page; readonly openerTabId: string; readonly desktopMissed: boolean }
+    Pick<ServerTab, "page" | "desktopMissed" | "contextProfileId"> & {
+      readonly openerTabId: string;
+    }
   >();
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
@@ -1411,6 +1414,10 @@ const make = Effect.gen(function* () {
       desktop: desktop === null ? null : { close: desktop.close },
       desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
+      // A popup shares its opener's context even though it doesn't own its cleanup.
+      contextProfileId: adopted
+        ? adopted.contextProfileId
+        : (snapshot.profileId ?? (isolatedContext ? undefined : DEFAULT_BROWSER_PROFILE_ID)),
       openerTabId: adopted?.openerTabId,
       downloads: [],
       fileChooser: null,
@@ -2047,6 +2054,7 @@ const make = Effect.gen(function* () {
             page: popup,
             openerTabId: opener.tabId,
             desktopMissed: opener.desktopMissed,
+            contextProfileId: opener.contextProfileId,
           }),
       }),
     ).then(
@@ -3203,12 +3211,20 @@ const make = Effect.gen(function* () {
           });
         }
         // Reusing another session's tab requires explicit tabId; reading it grants no implicit takeover.
-        const existing =
+        let existing =
           found && (request.tabIdExplicit || found.control.agentId === request.agentSessionId)
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
-        const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        const profileId = resolveOpenProfile(open.profileId);
+        if (existing && open.profileId !== undefined && existing.contextProfileId !== profileId) {
+          if (request.tabIdExplicit)
+            throw new ServerBrowserPage.ServerBrowserOperationError({
+              tag: "PreviewAutomationExecutionError",
+              message: "A tab keeps its browser profile. Omit tabId to open a new tab instead.",
+            });
+          existing = undefined;
+        }
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
