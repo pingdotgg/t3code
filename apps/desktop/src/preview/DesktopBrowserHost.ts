@@ -161,7 +161,7 @@ interface AttachedTab {
   readonly debuggee: DesktopBrowserTabDebugger;
   relay: CdpRelayConnection | null;
   navigation: number;
-  viewportOverridden: boolean;
+  viewportOverride: object | null;
   screenshotTurn: object | null;
   /** Each keeps the guest painting while whoever queued it still waits, and focused while `held`. */
   readonly waitingScreenshots: Array<{
@@ -743,7 +743,7 @@ export const make = Effect.gen(function* () {
           method === "Emulation.setDeviceMetricsOverride" ||
           method === "Page.setDeviceMetricsOverride"
         )
-          tab.viewportOverridden = true;
+          tab.viewportOverride = {};
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
           const accept = params["accept"] === true;
@@ -761,6 +761,8 @@ export const make = Effect.gen(function* () {
         }
         if (LEAVE_METHODS.has(method)) tab.leave = { method, params, state: "sent" };
       }
+      // A clear can reply after another set. Only release the override it saw.
+      const viewportOverride = tab.viewportOverride;
       const result = await (method === "Page.getFrameTree" && received !== undefined
         ? debuggee.sendCommand(method, params, sessionId).then((result) => {
             received();
@@ -780,10 +782,11 @@ export const make = Effect.gen(function* () {
           }));
       if (
         sessionId === undefined &&
+        tab.viewportOverride === viewportOverride &&
         (method === "Emulation.clearDeviceMetricsOverride" ||
           method === "Page.clearDeviceMetricsOverride")
       )
-        tab.viewportOverridden = false;
+        tab.viewportOverride = null;
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
     };
@@ -835,7 +838,7 @@ export const make = Effect.gen(function* () {
               // targets, and all optional CDP behavior on Chromium's implementation.
               if (
                 !encodeViewportPng ||
-                tab.viewportOverridden ||
+                tab.viewportOverride !== null ||
                 sessionId !== undefined ||
                 params["format"] !== "png" ||
                 Object.keys(params).length !== 1 ||
@@ -1014,7 +1017,7 @@ export const make = Effect.gen(function* () {
       debuggee,
       relay: null,
       navigation: 0,
-      viewportOverridden: false,
+      viewportOverride: null,
       screenshotTurn: null,
       waitingScreenshots: [],
       downloadDirectory: null,

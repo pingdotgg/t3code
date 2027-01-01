@@ -563,6 +563,36 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  it.effect("keeps a newer viewport override when an earlier clear replies late", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({
+        answer: (method) =>
+          method === "Emulation.clearDeviceMetricsOverride" ? undefined : { data: "cdp" },
+      });
+      const native = vi.spyOn(debuggee.tab.webContents, "capturePage").mockResolvedValue({
+        isEmpty: () => false,
+      } as Electron.NativeImage);
+      host.attach(key, { ...debuggee.tab, encodeViewportPng: async () => "worker" });
+      const replies = yield* watchReplies(host);
+      const clearing = debuggee.nextSend();
+      yield* command(host, 1, "Emulation.clearDeviceMetricsOverride", {});
+      yield* Effect.promise(() => clearing);
+      yield* command(host, 2, "Emulation.setDeviceMetricsOverride", {
+        width: 390,
+        height: 734,
+        deviceScaleFactor: 2,
+        mobile: true,
+      });
+      expect(yield* Queue.take(replies)).toBe(2);
+      debuggee.releaseFirst();
+      expect(yield* Queue.take(replies)).toBe(1);
+      yield* command(host, 3, "Page.captureScreenshot", { format: "png" });
+      expect(yield* Queue.take(replies)).toBe(3);
+      expect(native).not.toHaveBeenCalled();
+    }),
+  );
+
   it.effect("sends a page one screenshot at a time", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
