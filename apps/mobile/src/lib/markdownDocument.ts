@@ -1160,7 +1160,11 @@ function transformNativeMarkdown(
     checks !== undefined && (checks.inlineCode || documentChecks?.inlineCode === true);
   const linkProseFiles = checks !== undefined && (checks.prose || documentChecks?.prose === true);
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
-  if (!linkFiles && !linkProseFiles && !breakTables && !linkUrls) return markdown;
+  // The document's checks also reach blocks without the backtick inline code needs, or the
+  // separator `absoluteFilePathMatches` needs.
+  const mayLinkFiles =
+    (linkFiles && markdown.includes("`")) || (linkProseFiles && /[\\/]/.test(markdown));
+  if (!mayLinkFiles && !breakTables && !linkUrls) return markdown;
   // Without a tree an earlier pass already parsed, URL-only edits go through the shared rewriter,
   // which reparses only what a streaming reply added.
   if (!linkFiles && !linkProseFiles && !breakTables && lastParse?.markdown !== markdown)
