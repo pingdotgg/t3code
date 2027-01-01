@@ -76,7 +76,11 @@ const ORDER_CLOCK_SKEW_MS = 60_000;
 // Shells are immutable, so an unchanged row keeps its key while others stream updates.
 const inboxKeys = new WeakMap<InboxThreadInput, { at: number | undefined; key: string }>();
 
-function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: number): string {
+/** When a thread returned, or the sort key of the place it is held in. */
+export type InboxPlace = number | string;
+
+function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: InboxPlace): string {
+  if (typeof observedReturnAt === "string") return observedReturnAt;
   const cached = inboxKeys.get(thread);
   if (cached !== undefined && cached.at === observedReturnAt) return cached.key;
   const key = computeInboxThreadSortKey(thread, observedReturnAt);
@@ -111,7 +115,7 @@ function arrangedInboxKey(thread: InboxThreadInput, returnedAt: number): string 
 
 /** Active order with the Working section on: a thread goes to the top when it returns. */
 export function inboxActiveOrder<T extends InboxThreadInput>(
-  observedReturnAt?: (thread: T) => number | undefined,
+  observedReturnAt?: (thread: T) => InboxPlace | undefined,
 ): ActiveOrder<T> {
   return {
     key: (thread) => inboxThreadSortKey(thread, observedReturnAt?.(thread)),
@@ -139,7 +143,7 @@ function inboxOriginAt(thread: InboxThreadInput, formedAt: number): number {
 
 export function sortInboxThreadsByReturn<T extends InboxThreadInput>(
   threads: readonly T[],
-  observedReturnAt?: (thread: T) => number | undefined,
+  observedReturnAt?: (thread: T) => InboxPlace | undefined,
   context?: readonly T[],
 ): T[] {
   return sortActiveThreadsByOrderKey(threads, inboxActiveOrder(observedReturnAt), context);
@@ -226,8 +230,8 @@ const STALE_EXIT_MS = 60_000;
 interface InboxTrackState {
   working: boolean;
   pending: { deadline: number; completedAt: number | null } | null;
-  /** Set while the thread keeps the place it had before it started working, by its sort key. */
-  hold: { deadline: number; sortKey: string } | null;
+  /** Set while the thread keeps the place it had before it started working. */
+  hold: { deadline: number; sortKey: string; returnedAt: number | undefined } | null;
   thread: TrackedInboxThread;
   hasPlacement: boolean;
   archivedAt: string | null;
@@ -243,8 +247,6 @@ interface InboxTrackState {
   orderedAt: string | null;
   epoch: number;
 }
-
-const EMPTY_INBOX_RETURNS: ReadonlyMap<string, number> = new Map();
 
 function isParked(thread: TrackedInboxThread, now: string): boolean {
   return (
@@ -266,17 +268,14 @@ export function createInboxReturnTracker() {
   let observeEpoch = 0;
   let holdsPaused = false;
   let lastObservedWorking: ReadonlyMap<string, boolean> | null = null;
-  let lastObservedReturns: ReadonlyMap<string, number> | null = null;
+  let lastObservedReturns: ReadonlyMap<string, InboxPlace> | null = null;
   let lastObserved: {
     readonly isWorking: (thread: WorkingThreadInput & ThreadKeyInput) => boolean;
-    readonly returnedAt: (thread: ThreadKeyInput) => number | undefined;
+    readonly returnedAt: (thread: ThreadKeyInput) => InboxPlace | undefined;
   } | null = null;
   const now = () => {
     // oxlint-disable-next-line effecttsgo/global-date -- The grace deadline is wall-clock time shared by web and native clients.
     return Date.now();
-  };
-  const dropHeldKey = (state: InboxTrackState) => {
-    if (state.hold !== null) inboxKeys.delete(state.thread);
   };
   const schedule = (knownNext?: number) => {
     let next = knownNext;
@@ -307,7 +306,6 @@ export function createInboxReturnTracker() {
             state.pending = null;
           }
           if (!holdsPaused && state.hold !== null && state.hold.deadline <= at) {
-            dropHeldKey(state);
             state.hold = null;
             state.working = isThreadWorking(state.thread);
           }
@@ -340,12 +338,11 @@ export function createInboxReturnTracker() {
       dragging = false,
     ): {
       readonly isWorking: (thread: WorkingThreadInput & ThreadKeyInput) => boolean;
-      readonly returnedAt: (thread: ThreadKeyInput) => number | undefined;
+      readonly returnedAt: (thread: ThreadKeyInput) => InboxPlace | undefined;
     } {
       if (threads === null) {
         clearTimeout(timer);
         timer = undefined;
-        for (const state of states.values()) dropHeldKey(state);
         states.clear();
         returns.clear();
         lastObserved = null;
@@ -445,9 +442,11 @@ export function createInboxReturnTracker() {
           ) {
             // A send during a hold starts it again from the same place, also one that steers the run.
             hold = {
+              ...(previous.hold ?? {
+                sortKey: inboxThreadSortKey(previous.thread, returns.get(key)),
+                returnedAt: returns.get(key),
+              }),
               deadline: at + WORKING_ENTRY_HOLD_MS,
-              sortKey:
-                previous.hold?.sortKey ?? inboxThreadSortKey(previous.thread, returns.get(key)),
             };
           } else {
             hold = running;
@@ -472,12 +471,9 @@ export function createInboxReturnTracker() {
         if (previous !== undefined && previous.orderedAt !== orderedAt) {
           if (returns.delete(key)) returnsChanged = true;
         }
-        if (previous !== undefined) dropHeldKey(previous);
-        if (hold !== null) {
-          inboxKeys.set(thread, { at: returns.get(key), key: hold.sortKey });
-          if (!dragging && hold.deadline < nextDeadline) nextDeadline = hold.deadline;
-        } else if (previous !== undefined && previous.hold !== null) {
-          workingChanged = true;
+        if (previous?.hold?.sortKey !== hold?.sortKey) returnsChanged = true;
+        if (hold !== null && !dragging && hold.deadline < nextDeadline) {
+          nextDeadline = hold.deadline;
         }
         const nextPending = working ? pending : null;
         if (nextPending !== null && nextPending.deadline < nextDeadline) {
@@ -528,10 +524,9 @@ export function createInboxReturnTracker() {
       if (seenExisting < initialStateCount) {
         for (const [key, state] of states) {
           if (state.epoch !== epoch) {
-            dropHeldKey(state);
             states.delete(key);
             workingChanged = true;
-            if (returns.delete(key)) returnsChanged = true;
+            if (returns.delete(key) || state.hold !== null) returnsChanged = true;
           }
         }
       }
@@ -550,9 +545,13 @@ export function createInboxReturnTracker() {
       const observedReturns =
         lastObservedReturns !== null && !returnsChanged
           ? lastObservedReturns
-          : returns.size === 0
-            ? EMPTY_INBOX_RETURNS
-            : new Map(returns);
+          : (() => {
+              const map = new Map<string, InboxPlace>(returns);
+              for (const [key, state] of states) {
+                if (state.hold !== null) map.set(key, state.hold.sortKey);
+              }
+              return map;
+            })();
       lastObservedWorking = observedWorking;
       lastObservedReturns = observedReturns;
       lastObserved = {
@@ -563,6 +562,11 @@ export function createInboxReturnTracker() {
     },
     isWorking: (thread: WorkingThreadInput & ThreadKeyInput) =>
       states.get(keyOf(thread))?.working ?? isThreadWorking(thread),
-    returnedAt: (thread: ThreadKeyInput) => returns.get(keyOf(thread)),
+    /** Leaves the hold out: Arrange threads lists rows where they belong, and would only catch up mid-drag. */
+    returnedAt: (thread: ThreadKeyInput) => {
+      const key = keyOf(thread);
+      const hold = states.get(key)?.hold;
+      return hold ? hold.returnedAt : returns.get(key);
+    },
   };
 }

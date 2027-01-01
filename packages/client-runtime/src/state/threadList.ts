@@ -13,6 +13,7 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import type { OlderSettledScope } from "./olderSettledThreads.ts";
 import {
   isThreadWorking,
+  type InboxPlace,
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "./threadInbox.ts";
@@ -223,7 +224,7 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   /** Boring mode: sort active threads by user's latest message instead of order key. */
   readonly sortActiveBySend?: boolean | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
-  readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
+  readonly inboxReturnAt?: ((thread: T) => InboxPlace | undefined) | undefined;
   readonly sortSettled?: ((threads: readonly T[]) => readonly T[]) | undefined;
   readonly sortSections?: ThreadListSectionSorters<T> | undefined;
   readonly overrideThread?:

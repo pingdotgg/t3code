@@ -40,6 +40,7 @@ import {
 import {
   asLaunchingThread,
   createInboxReturnTracker,
+  type InboxPlace,
   inboxActiveOrder,
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
@@ -478,7 +479,7 @@ function deriveSidebarReorderKeys(input: {
   readonly activeThreads: readonly EnvironmentThreadShell[];
   readonly visibleThreads: readonly EnvironmentThreadShell[];
   readonly workingShelfEnabled: boolean;
-  readonly inboxReturnAt: (thread: EnvironmentThreadShell) => number | undefined;
+  readonly inboxReturnAt: (thread: EnvironmentThreadShell) => InboxPlace | undefined;
   readonly draggableThreadKeys: ReadonlySet<string>;
   readonly threadByKey: ReadonlyMap<string, EnvironmentThreadShell>;
   readonly operableEnvironments: ReadonlySet<EnvironmentId>;

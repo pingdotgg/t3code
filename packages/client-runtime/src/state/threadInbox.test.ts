@@ -164,13 +164,19 @@ describe("createInboxReturnTracker", () => {
       },
     });
     const order = (row: typeof open | ReturnType<typeof send>) =>
-      sortInboxThreadsByReturn([row, top], tracker.returnedAt).map(({ id }) => id);
+      sortInboxThreadsByReturn([row, top], tracker.observe([top, row], key).returnedAt).map(
+        ({ id }) => id,
+      );
 
     tracker.observe([top, open], key);
     const first = send(1);
     tracker.observe([top, first], key);
     expect(tracker.isWorking(first)).toBe(false);
     expect(order(first)).toEqual(["top", "open"]);
+    expect(sortInboxThreadsByReturn([top, first], tracker.returnedAt).map(({ id }) => id)).toEqual([
+      "open",
+      "top",
+    ]);
 
     vi.advanceTimersByTime(1_500);
     const ended = { ...first, runtime: null };
@@ -192,7 +198,9 @@ describe("createInboxReturnTracker", () => {
     background.observe([top, thread("open", true)], key);
     background.observe([top, done], key);
     const placed = () =>
-      sortInboxThreadsByReturn([done, top], background.returnedAt).map(({ id }) => id);
+      sortInboxThreadsByReturn([done, top], background.observe([top, done], key).returnedAt).map(
+        ({ id }) => id,
+      );
     expect(placed()).toEqual(["top", "open"]);
     vi.advanceTimersByTime(2_000);
     expect(placed()).toEqual(["open", "top"]);
