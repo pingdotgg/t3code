@@ -132,16 +132,16 @@ describe("scheduled task schedule calculation", () => {
       DateTime.makeUnsafe("2026-12-14T12:00:01.000Z"),
     );
     expect(corrected).toBeNull();
-    // The 11:50, 11:55 and 12:00 runs all happened before the clock went back to 11:45.
-    const fiveMinutely = makeSlotCorrections().correct(
+    // 08:55 and the 09:00 restart both ran before the clock went back to 08:40.
+    const usedTwice = makeSlotCorrections().correct(
       "used",
-      { ...schedule, everyMs: 300_000 },
-      DateTime.makeUnsafe("2026-12-14T12:05:00.000Z"),
-      DateTime.makeZonedUnsafe("2026-12-14T11:45:00.000Z", { timeZone: "UTC" }),
-      DateTime.makeUnsafe("2026-12-14T12:00:00.000Z"),
-      DateTime.makeUnsafe("2026-12-14T12:00:00.000Z"),
+      { ...schedule, everyMs: 1435 * 60_000 },
+      DateTime.makeUnsafe("2026-12-15T08:55:00.000Z"),
+      DateTime.makeZonedUnsafe("2026-12-14T08:40:00.000Z", { timeZone: "UTC" }),
+      DateTime.makeUnsafe("2026-12-14T09:00:02.000Z"),
+      DateTime.makeUnsafe("2026-12-14T09:00:02.000Z"),
     );
-    expect(fiveMinutely).toBeNull();
+    expect(usedTwice).toBeNull();
   });
 
   it.each([
