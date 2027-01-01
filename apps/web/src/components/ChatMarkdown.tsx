@@ -327,6 +327,7 @@ interface ChatMarkdownProps {
   sourceControlContent?: boolean | undefined;
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
+  sourceControlMediaHost?: string | undefined;
   headingLevelOffset?: number | undefined;
 }
 
@@ -784,6 +785,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlContent = false,
     sourceControlMediaRepository,
+    sourceControlMediaHost,
   }: ChatMarkdownProps,
   streamingBlocks: MarkdownStreamBlocks | null | undefined,
 ) {
@@ -853,6 +855,7 @@ function useChatMarkdownState(
       environmentId: environmentId ?? undefined,
       sourceControlMedia: sourceControlContent,
       sourceControlMediaRepository,
+      sourceControlMediaHost,
       httpBaseUrl:
         environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
       createAssetUrl,
@@ -896,6 +899,7 @@ function useChatMarkdownState(
         environmentId: environmentId ?? undefined,
         sourceControlMedia: sourceControlContent,
         sourceControlMediaRepository,
+        sourceControlMediaHost,
         // Read the connection on click; reconnect replaces it, and subscriptions would refresh every markdown
         // context.
         httpBaseUrl:
@@ -1422,6 +1426,7 @@ function useChatMarkdownState(
     fileLinkChip,
     sourceControlContent,
     sourceControlMediaRepository,
+    sourceControlMediaHost,
     renderContextReference,
     headingLevelOffset,
     homeDirectory,
@@ -2088,6 +2093,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       environmentId,
       sourceControlContent,
       sourceControlMediaRepository,
+      sourceControlMediaHost,
       homeDirectory,
       imageBaseDir,
       mediaSizes,
@@ -2201,7 +2207,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const mediaResource =
       directUri === null || cwd === undefined
         ? null
-        : pullRequestMediaResource(directUri, cwd, sourceControlMediaRepository);
+        : pullRequestMediaResource(
+            directUri,
+            cwd,
+            sourceControlMediaRepository,
+            sourceControlMediaHost,
+          );
     if (
       sourceControlContent &&
       cwd !== undefined &&
