@@ -324,7 +324,7 @@ function ProjectScriptEditorForm({
 
   const isEditing = request.scriptId != null;
   // Another window can delete the action and add one with the same name, so the same id. Once
-  // gone it stays gone, so Save never overwrites the replacement.
+  // gone it stays gone, so Save and Delete never touch the replacement.
   const [removed, setRemoved] = useState(false);
   if (!removed && isEditing && !scripts.some((script) => script.id === request.scriptId)) {
     setRemoved(true);
