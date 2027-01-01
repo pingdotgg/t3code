@@ -186,7 +186,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     );
     return {
       data: optimistic ?? state.file,
-      error: null,
+      error: state.readError?.message ?? null,
       isPending: false,
       readError: state.readError,
       isNotFile: false,
@@ -453,15 +453,21 @@ describe("source file focus", () => {
 
   it("types without setting up the file viewer again on every key", async () => {
     using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
-    const contents = "const server = 1;\n";
-    state.file = {
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
       relativePath: "server.ts",
-      contents,
-      byteLength: contents.length,
-      truncated: false,
-    };
+      failure: "operation_failed",
+    });
+    state.fileRefresh.mockImplementation(() => {
+      state.readError = null;
+      state.file = { relativePath: "server.ts", contents: "", byteLength: 0, truncated: false };
+    });
+    using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     await using screen = await render(filePreview("server.ts"));
+    await expect.element(screen.getByRole("alert")).toBeVisible();
+    await screen.getByRole("button", { name: "Refresh workspace files" }).click();
     const editor = await vi.waitFor(() => {
       const content = screen.container
         .querySelector("diffs-container")
@@ -469,15 +475,33 @@ describe("source file focus", () => {
       expect(content).toBeTruthy();
       return content!;
     });
-    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
-    await userEvent.keyboard("{End}a");
-    await vi.waitFor(() => expect(editor.textContent).toContain("const server = 1;a"));
+    const copyButton = screen.getByRole("button", { name: "Copy contents" });
+    await expect.element(copyButton).not.toBeInTheDocument();
+    await userEvent.click(editor);
+    await vi.waitFor(() => expect(deepActiveElement()).toBe(editor));
+    await cdp().send("Input.imeSetComposition", {
+      text: "に",
+      selectionStart: 1,
+      selectionEnd: 1,
+    });
+    await cdp().send("Input.insertText", { text: "日" });
+    await vi.waitFor(() => expect(state.optimistic?.contents).toBe("日"));
 
     using setOptions = vi.spyOn(VirtualizedFile.prototype, "setOptions");
-    await userEvent.keyboard("bcd");
-    await vi.waitFor(() => expect(editor.textContent).toContain("const server = 1;abcd"));
-    expect(state.optimistic?.contents).toBe("const server = 1;abcd\n");
+    await userEvent.keyboard("a");
+    await vi.waitFor(() => expect(editor.textContent).toContain("日a"));
     expect(setOptions, "typing set up the file viewer again").not.toHaveBeenCalled();
+
+    await copyButton.click();
+    expect(copy).toHaveBeenCalledExactlyOnceWith("日a");
+    // Closing the file flushes its save session.
+    await screen.rerender(<div />);
+    await vi.waitFor(() =>
+      expect(state.writeFile).toHaveBeenLastCalledWith({
+        environmentId,
+        input: { cwd: "/workspace", relativePath: "server.ts", contents: "日a", ifRevisions: [] },
+      }),
+    );
   });
 
   it("does not undo a reload from disk back over the reloaded file", async () => {
@@ -717,7 +741,20 @@ describe("source file scroll", () => {
       document
         .querySelector("diffs-container")
         ?.shadowRoot?.querySelector<HTMLElement>(`[data-content] [data-line="${line}"]`);
-    const shown = Math.ceil(9000 / row(500)!.getBoundingClientRect().height) + 5;
+    const shown = await vi.waitFor(() => {
+      const viewport = scroller()!.getBoundingClientRect();
+      const rows = document
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelectorAll<HTMLElement>(
+          '[data-content][contenteditable="true"] [data-line]',
+        );
+      const visible = [...(rows ?? [])].find((candidate) => {
+        const box = candidate.getBoundingClientRect();
+        return box.top >= viewport.top && box.bottom <= viewport.bottom;
+      });
+      expect(visible).toBeDefined();
+      return Number(visible!.dataset.line);
+    });
     await userEvent.click(row(shown)!);
     await userEvent.keyboard("{End}x");
     await vi.waitFor(() => expect(row(shown)?.textContent).toMatch(/;x$/));
