@@ -2662,6 +2662,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
   // Lets promotion find a loaded thread's skills without I/O.
   const threadCwds = new Map<ProviderThreadId, string>();
+  // A frozen app-server holds its threads' writer locks until it is force killed.
+  const closingAppServers = new Set<Deferred.Deferred<void>>();
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -2710,6 +2712,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
+        const closed = yield* Deferred.make<void>();
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.suspend(() => {
+            closingAppServers.delete(closed);
+            return Deferred.succeed(closed, undefined);
+          }),
+        );
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
@@ -2718,6 +2728,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
+        // Finalizers run in reverse order: this one before the app-server ends, `closed` after.
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.sync(() => closingAppServers.add(closed)),
+        );
         const pluginSkillsReady = yield* makeCodexPluginSkillsReady(client);
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
@@ -9524,6 +9539,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     Effect.tap(() => Effect.sync(() => archivedThreads.delete(threadId))),
                     Effect.andThen(resume),
                   );
+                }
+                if (isCodexActiveWriterError(cause) && closingAppServers.size > 0) {
+                  return Effect.forEach([...closingAppServers], Deferred.await, {
+                    discard: true,
+                  }).pipe(Effect.timeoutOption("10 seconds"), Effect.andThen(resume));
                 }
                 if (/\bthread \S+ is closing\b/i.test(cause.errorMessage)) {
                   const closing = threadClosings.get(threadId);
