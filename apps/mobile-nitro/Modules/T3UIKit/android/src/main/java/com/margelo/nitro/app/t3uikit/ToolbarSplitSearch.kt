@@ -260,7 +260,7 @@ internal class ToolbarSearch(
       contentDescription = "Clear search"
       alpha = 0f
       visibility = View.INVISIBLE
-      setOnClickListener { close() }
+      setOnClickListener { field.setText("") }
     }
     val glyphSize = context.dp(20f)
     pill.addView(glyph, FrameLayout.LayoutParams(glyphSize, glyphSize, Gravity.CENTER_VERTICAL or Gravity.START).apply {

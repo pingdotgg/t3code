@@ -32,7 +32,6 @@ export interface SidebarThreadHeaderProps {
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
   onSearchFocus: () => void;
-  onSearchClick: () => void;
   onSearchKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
   isSearching: boolean;
   searchResultKeys: ReadonlyArray<string>;
@@ -52,7 +51,6 @@ export function SidebarThreadHeader({
   searchQuery,
   onSearchQueryChange,
   onSearchFocus,
-  onSearchClick,
   onSearchKeyDown,
   isSearching,
   searchResultKeys,
@@ -73,7 +71,6 @@ export function SidebarThreadHeader({
           query={searchQuery}
           onQueryChange={onSearchQueryChange}
           onFocus={onSearchFocus}
-          onClick={onSearchClick}
           onKeyDown={onSearchKeyDown}
           isSearching={isSearching}
           resultKeys={searchResultKeys}
@@ -86,9 +83,7 @@ export function SidebarThreadHeader({
             variant="ghost-muted"
             className="shrink-0"
             aria-label={gt`Clear thread search`}
-            onClick={() => {
-              onClearSearch();
-            }}
+            onClick={onClearSearch}
           >
             <XIcon className="size-3" />
           </Button>
@@ -131,7 +126,6 @@ function SidebarSearchInput({
   query: string;
   onQueryChange: (value: string) => void;
   onFocus: () => void;
-  onClick: () => void;
   onKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
   isSearching: boolean;
   resultKeys: ReadonlyArray<string>;
@@ -153,7 +147,7 @@ function SidebarSearchInput({
       value={props.query}
       onChange={(event) => props.onQueryChange(event.currentTarget.value)}
       onFocus={props.onFocus}
-      onClick={props.onClick}
+      onClick={props.onFocus}
       onKeyDown={props.onKeyDown}
       placeholder={gt({ context: "search field placeholder" })`Search`}
       aria-label={gt`Search threads`}

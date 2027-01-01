@@ -1161,7 +1161,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [optimisticDrop, setOptimisticDrop] = useState<SidebarOptimisticDrop | null>(null);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const clearSearchHistoryRef = useRef<HTMLButtonElement>(null);
-  const suppressSearchFocusRef = useRef(false);
   const projectScopeTriggerRef = useRef<HTMLButtonElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
@@ -1814,12 +1813,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const clearThreadSearch = () => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     changeThreadSearch("");
-  };
-  const focusSearchInput = () => {
-    const input = threadSearchInputRef.current;
-    if (input === null || document.activeElement === input) return;
-    suppressSearchFocusRef.current = true;
-    input.focus();
   };
   const selectThreadSearchResult = useStableCallback((thread: EnvironmentThreadShell) => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
@@ -3897,9 +3890,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             className="z-[1]"
             onBlur={(event) => {
               const next = event.relatedTarget;
-              if (next === clearSearchHistoryRef.current) {
-                return;
-              }
+              if (next && next === clearSearchHistoryRef.current) return;
               setSearchFocused(false);
               if (showRecentSearches) clearSearchHighlight();
             }}
@@ -3933,21 +3924,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={changeThreadSearch}
-              onSearchFocus={() => {
-                if (suppressSearchFocusRef.current) {
-                  suppressSearchFocusRef.current = false;
-                  return;
-                }
-                setSearchFocused(true);
-              }}
-              onSearchClick={() => setSearchFocused(true)}
+              onSearchFocus={() => setSearchFocused(true)}
               onSearchKeyDown={handleThreadSearchKeyDown}
               isSearching={isSearchingThreads}
               searchResultKeys={searchResultKeys}
               searchHighlight={searchHighlight}
               onClearSearch={() => {
+                // Focus opens recent searches, so clear after it to leave the threads showing.
+                threadSearchInputRef.current?.focus();
                 clearThreadSearch();
-                focusSearchInput();
               }}
             />
             {scopedProjectGroups.length > 0 && !showEmptyState ? (

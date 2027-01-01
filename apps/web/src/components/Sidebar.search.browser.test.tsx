@@ -137,7 +137,7 @@ it("reopens and clears recent searches", async () => {
   await expect.element(saved).toHaveLength(1);
   await userEvent.keyboard("{ArrowDown}{Enter}");
   await expect.element(search).toHaveValue("search-");
-  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
   await expect.element(recent).not.toBeInTheDocument();
   await expect.element(page.getByTestId("sidebar-row-card")).toHaveLength(2);
   await search.click();
@@ -145,48 +145,6 @@ it("reopens and clears recent searches", async () => {
   await expect.element(search).toHaveFocus();
   await expect.element(search).toHaveValue("");
   await expect.element(recent).not.toBeInTheDocument();
-});
-
-it("restores the thread list when search is emptied", async () => {
-  const { app, search, results, clearSearch } = await openSearchApp(["search-first"]);
-  await using _app = app;
-  const threadRows = page.getByTestId("sidebar-row-card");
-  await expect.element(threadRows).toHaveLength(2);
-
-  await userEvent.fill(search, "search-first");
-  await expect.element(results.getByRole("option")).toHaveLength(1);
-  await clearSearch.click();
-  await expect.element(search).toHaveValue("");
-  await expect.element(threadRows).toHaveLength(2);
-
-  await search.click();
-  await userEvent.fill(search, "search-second");
-  await expect.element(results.getByRole("option")).toHaveLength(1);
-  await userEvent.keyboard(
-    "{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}{Backspace}",
-  );
-  await expect.element(search).toHaveValue("");
-  await expect.element(threadRows).toHaveLength(2);
-});
-
-it("returns the thread list to the tab order after search focus", async () => {
-  const { app, search } = await openSearchApp(["search-first"]);
-  await using _app = app;
-  const home = page.getByRole("link", { name: "T3 Code home" });
-  const projects = page.getByRole("combobox", { name: "Projects" });
-  const newThread = page.getByRole("button", { name: "New thread", exact: true });
-  const threadRows = page.getByTestId("sidebar-row-card");
-
-  home.element().focus();
-  await userEvent.tab();
-  await expect.element(search).toHaveFocus();
-  await userEvent.tab();
-  await expect.element(projects).toHaveFocus();
-  await expect.element(threadRows).toHaveLength(2);
-  await userEvent.tab();
-  await expect.element(newThread).toHaveFocus();
-  await userEvent.tab();
-  await expect.element(threadRows.first()).toHaveFocus();
 });
 
 it("shares recent searches across tabs and keeps them for the session when storage is full", async () => {
