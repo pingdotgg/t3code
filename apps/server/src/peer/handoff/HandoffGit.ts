@@ -1691,7 +1691,7 @@ const make = Effect.gen(function* () {
     branch: string | null,
   ) {
     if (branch === null) return null;
-    const configured = yield* git(repoRoot, ["config", "--get", "--", `branch.${branch}.remote`], {
+    const configured = yield* git(repoRoot, ["config", "--get", `branch.${branch}.remote`], {
       allowNonZeroExit: true,
     });
     const name = configured.exitCode === 0 ? configured.stdout.trim() : "";
