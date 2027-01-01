@@ -18,8 +18,12 @@ struct Refusal: Error {
     init(_ message: String) { self.message = message }
 }
 
+// A key may still be down in the app. The helper must end this grant.
+struct UnreleasedKey: Error {}
+
 // The picker authorizes pixels. Input requires a separate grant, a live owner
 // and the same focused window. Never fall back to system-wide input.
+@MainActor
 struct WindowInput {
     let windowID: CGWindowID
     let pid: pid_t
@@ -92,7 +96,7 @@ struct WindowInput {
         )
     }
 
-    func perform(_ request: Request, previousFrame: CGRect, pixels: CGSize) throws {
+    func perform(_ request: Request, previousFrame: CGRect, pixels: CGSize) async throws {
         let frame = try bounds(forInput: true)
         guard previousFrame == frame else {
             throw Refusal("Window moved or resized. Take a new screenshot before acting.")
@@ -135,12 +139,12 @@ struct WindowInput {
             var chunk = [UniChar]()
             for scalar in text.unicodeScalars {
                 if chunk.count + scalar.utf16.count > 20 {
-                    try key(0, text: chunk)
+                    try await key(0, text: chunk)
                     chunk.removeAll(keepingCapacity: true)
                 }
                 chunk.append(contentsOf: scalar.utf16)
             }
-            try key(0, text: chunk)
+            try await key(0, text: chunk)
         case "key":
             let codes = ["enter": kVK_Return, "tab": kVK_Tab, "escape": kVK_Escape,
                          "backspace": kVK_Delete, "space": kVK_Space, "left": kVK_LeftArrow,
@@ -149,26 +153,35 @@ struct WindowInput {
             guard let name = request.key, let code = codes[name] else {
                 throw Refusal("Unsupported key.")
             }
-            try key(CGKeyCode(code), command: name.hasPrefix("cmd+"))
+            try await key(CGKeyCode(code), command: name.hasPrefix("cmd+"))
         default:
             throw Refusal("Unsupported action.")
         }
     }
 
-    private func key(_ code: CGKeyCode, text: [UniChar] = [], command: Bool = false) throws {
+    private func key(_ code: CGKeyCode, text: [UniChar] = [], command: Bool = false) async throws {
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else {
             throw Refusal("Could not create a key event.")
         }
-        for event in [down, up] {
-            event.flags = command ? .maskCommand : []
-            if !text.isEmpty {
-                event.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
-            }
-            // Events go to a process. Focus can change between chunks or even on key down.
-            try requireInputFocus()
-            event.postToPid(pid)
+        down.flags = command ? .maskCommand : []
+        up.flags = down.flags
+        if !text.isEmpty {
+            down.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
         }
+        try requireInputFocus()
+        down.postToPid(pid)
+        do {
+            try requireInputFocus()
+        } catch {
+            // Key-down can open a panel. Retry only the release, only in the
+            // original window, and never continue the interrupted text.
+            try await Task.sleep(for: .milliseconds(180))
+            guard (try? bounds(forInput: true)) != nil else { throw UnreleasedKey() }
+            up.postToPid(pid)
+            throw Refusal("Input interrupted. The key was released. Check the window before continuing.")
+        }
+        up.postToPid(pid)
     }
 }
 

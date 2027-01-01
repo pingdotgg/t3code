@@ -179,8 +179,10 @@ final class ComputerUse: NSObject, SCContentSharingPickerObserver {
                 return
             }
             do {
-                try target.perform(request, previousFrame: frame, pixels: pixels)
+                try await target.perform(request, previousFrame: frame, pixels: pixels)
                 try await Task.sleep(for: .milliseconds(180))
+            } catch is UnreleasedKey {
+                Self.finish("Sharing stopped. A key may still be pressed because the shared window lost focus. Ask the user to check the app.")
             } catch let error as Refusal {
                 Self.send(["error": error.message])
                 return

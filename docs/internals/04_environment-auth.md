@@ -63,7 +63,9 @@ login nor a socket handshake authorizes an RPC. Check each method in
 - [Input](../../native/computer-use/WindowInput.swift) requires a separate opt-in
   and macOS Accessibility permission. Refuse input during secure input or when
   the focused window ID cannot be verified. Recheck focus before each keyboard
-  event because macOS delivers it to the process.
+  event because macOS delivers it to the process. If focus changes during a
+  keypress, stop typing. Retry only the release after 180 ms and only if the
+  selected window has regained focus. Otherwise end sharing.
 - Stop, the end of the run, helper or server disconnect, two minutes of
   inactivity or the 15-minute session limit ends sharing. Close the helper
   even if the picker is still open.
