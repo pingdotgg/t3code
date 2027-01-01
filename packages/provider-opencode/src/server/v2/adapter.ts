@@ -4908,10 +4908,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const turn = threads.get(sessionId)?.active;
         // Stop ends its turn from the live stream.
         if (unread !== undefined && turn?.interrupted !== true) {
+          const goal = event.type === "rpc.opencode.goal.changed";
           if (!unread.lost && unread.waiting.length < UNREAD_EVENT_LIMIT) {
             unread.waiting.push([event, turn]);
           } else {
-            unread.waiting = [];
+            // History has no goal, so each session's latest change outlives the events dropped here.
+            unread.waiting = unread.waiting.filter(
+              ([kept]) =>
+                kept.type === "rpc.opencode.goal.changed" &&
+                !(goal && sessionOfEvent(kept) === sessionId),
+            );
+            if (goal) unread.waiting.push([event, turn]);
             unread.lost = true;
           }
           return;
@@ -5662,9 +5669,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const restoreRequests = Effect.fnUntraced(function* (
         active: Readonly<Record<string, unknown>>,
         reads?: (root: ThreadState) => boolean,
+        // The requests pending before `active` was read; later ones are in no list taken from it.
+        settles?: ReadonlySet<unknown>,
       ) {
-        // A request the new stream brings during these reads is in no list taken before it.
-        const before = new Set(pending.values());
         const listed = new Map<string, Set<string>>();
         for (const sessionId of Object.keys(active)) {
           const owner = ownerOf(sessionId);
@@ -5699,7 +5706,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* lock.withPermit(
           Effect.gen(function* () {
             for (const entry of Array.from(pending.values())) {
-              if (!before.has(entry)) continue;
+              if (settles?.has(entry) === false) continue;
               const owner = ownerOf(entry.sessionId);
               if (owner !== undefined && reads?.(rootOf(owner)) === false) continue;
               if (listed.get(entry.sessionId)?.has(entry.native.id) !== true) {
@@ -5756,10 +5763,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return [...unread].map(([root, turns]) =>
         Effect.gen(function* () {
           let active: Record<string, unknown> | undefined;
+          let settles = new Set(pending.values());
           for (let held = unreadThreads.get(root); held !== undefined;) {
             const unread = held;
             // Events dropped past the limit are in the history read from here on.
             unread.lost = false;
+            settles = new Set(pending.values());
             for (const [sessionId, state, turn] of turns) {
               if (state.active !== turn) continue;
               const { submitting } = turn;
@@ -5785,7 +5794,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (background.includes(root)) {
             yield* lock.withPermit(settleLost(active, root).pipe(Effect.andThen(emitLost(root))));
           }
-          yield* restoreRequests(active, (read) => read === root);
+          yield* restoreRequests(active, (read) => read === root, settles);
         }).pipe(
           // oxlint-disable-next-line t3code/no-unbounded-retry -- the stream's scope ends it when the stream drops or the process exits
           Effect.retry(OWNED_RECOVERY_RETRY),

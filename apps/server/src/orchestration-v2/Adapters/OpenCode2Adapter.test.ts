@@ -4699,6 +4699,120 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("[#70636] keeps a new subagent's approval that waited for late history", () =>
+    Effect.gen(function* () {
+      const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const gate = makeProviderReplayGate(["waiting"]);
+      const running = { [SESSION]: { type: "running" } };
+      let reads = 0;
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(running),
+          ...req(
+            "message.list",
+            { sessionID: SESSION, order: "desc", limit: "50" },
+            { status: 500, body: { _tag: "UnknownError", message: "failed" } },
+          ),
+          ...reconnected(running).slice(2),
+          ev("session.created", childCreated(CHILD, { permissions: supervisedRules })),
+          ...instructionsPut(CHILD),
+          ev("permission.asked", { ...shellAsk, sessionID: CHILD }),
+          ev("server.heartbeat", {}, "waiting"),
+          ...openRequests([], [colorForm]),
+          ...permReply(shellAsk.id, CHILD),
+          ...formReply(colorForm.id, { q0: "Red" }),
+          execOk(),
+        ],
+        {
+          supervised: true,
+          processExit: Effect.never,
+          replayGate: gate,
+          beforeResponse: (p) =>
+            p.endsWith("/message") && ++reads === 2
+              ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : Effect.void,
+        },
+      );
+      reads = 0;
+      const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      yield* Deferred.await(reading);
+      // The subagent and its approval arrive while the parent's history is still being read.
+      yield* Effect.promise(() => gate.waitForReached("waiting"));
+      gate.release("waiting");
+      yield* Deferred.succeed(resume, undefined);
+      // The question comes from the list, so the listing has settled once it shows.
+      const question = yield* turn.awaitRequest((r) => r.kind === "user_input");
+      const approval = yield* turn.awaitRequest((r) => r.kind !== "user_input");
+      yield* turn.respond({ requestId: approval.id, decision: "accept" });
+      yield* turn.respond({ requestId: question.id, answers: { q0: "Red" } });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  it.effect("[#70636] keeps a goal change among more events than late history waits for", () =>
+    Effect.gen(function* () {
+      const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const gate = makeProviderReplayGate(["waiting"]);
+      const running = { [SESSION]: { type: "running" } };
+      let reads = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...req("rpc.call", "<any>", { output: { unreadable: true } }),
+          ...emptyShells,
+          ...activeSeq(running),
+          ...req(
+            "message.list",
+            { sessionID: SESSION, order: "desc", limit: "50" },
+            { status: 500, body: { _tag: "UnknownError", message: "failed" } },
+          ),
+          ...reconnected(running).slice(2),
+          goalEv(nativeGoal("active")),
+          ...Array.from({ length: 4096 }, () =>
+            ev("session.text.delta", {
+              sessionID: SESSION,
+              assistantMessageID: "msg_live",
+              ordinal: 0,
+              delta: "x",
+            }),
+          ),
+          ev("server.heartbeat", {}, "waiting"),
+          // The dropped events are read from history again.
+          ...reconnected(running).slice(2),
+          ...openRequests(),
+          execOk(),
+          ...req("rpc.call", "<any>", { output: nativeGoal("active") }),
+          execStart(),
+          goalEv(nativeGoal("complete")),
+          textEnded("msg_goal_final", "Final goal output"),
+          execOk(),
+        ],
+        {
+          version: "2.2.5",
+          processExit: Effect.never,
+          replayGate: gate,
+          beforeResponse: (p) =>
+            p.endsWith("/message") && ++reads === 2
+              ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : Effect.void,
+        },
+      );
+      reads = 0;
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reading);
+      yield* Effect.promise(() => gate.waitForReached("waiting"));
+      gate.release("waiting");
+      yield* Deferred.succeed(resume, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.include(asstTexts(harness), "Final goal output");
+    }),
+  );
+
   it.effect("[#70636] reads the reply once history that failed for 90 seconds answers", () =>
     Effect.gen(function* () {
       const beats = Array.from({ length: 9 }, (_, index) => `beat ${index}`);
