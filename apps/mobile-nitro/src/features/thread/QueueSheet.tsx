@@ -3,7 +3,11 @@ import {
   collectComposerModelMentions,
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
-import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import {
+  readQueuedEdit,
+  withQueuedEditHold,
+  queuedRunEditBlockedReason,
+} from "@t3tools/client-runtime/queued-run-edit";
 import { queuedSkillRestart } from "@t3tools/client-runtime/state/thread-execution";
 import {
   atomCommandFailureMessage,
@@ -168,81 +172,46 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         return;
       }
       if (row.message === undefined || row.context?.guest !== undefined) return;
-      const takeover = row.run.pendingSteer?.editing;
-      const originalRevision = row.run.pendingSteer?.revision;
-      let revision = originalRevision;
-      if (revision !== undefined) {
-        setBusyRunId(runId);
-        const result = await runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedSteer, {
-          environmentId: target.environmentId,
-          input: {
-            threadId: target.threadId,
-            runId,
-            revision,
-            ...(takeover ? { takeover: true } : {}),
-          },
-        });
-        setBusyRunId(null);
-        if (result._tag === "Failure") {
-          if (!isAtomCommandInterrupted(result)) {
-            void showAlert(
-              mNow(msg("Could not edit message")),
-              atomCommandFailureMessage(result, mNow),
-            );
-          }
-          return;
-        }
-        if (takeover) revision = result.value.revision;
-      }
-      const entry = appAtomRegistry
-        .get(environmentThreadDetails.queueWorkflowAtom(target))
-        ?.queuedRuns.find(({ run }) => run.id === runId);
-      const currentRevision = entry?.run.pendingSteer?.revision;
-      const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
-      if (
-        entry?.message === undefined ||
-        entry.context?.guest !== undefined ||
-        (currentRevision !== originalRevision && currentRevision !== revision) ||
-        (requests?.userInputs.length ?? 0) > 0 ||
-        appAtomRegistry.get(targetAtom) !== target
-      ) {
-        if (revision !== undefined) {
-          await runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedSteer, {
-            environmentId: target.environmentId,
-            input: { threadId: target.threadId, runId, revision, release: true },
-          });
-        }
-        return;
-      }
-      const expectedSteerRevision = revision;
-      const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
-      const followsThreadSelection = entry.message.followsThreadSelection === true;
-      const originalText = restoreTrailingTokenSpace(
-        withoutVoiceReferences(
-          stripAttachmentOnlyBootstrapPrompt(entry.message.text),
-          entry.context,
-          entry.attachments,
-        ),
-        (text) => [
-          ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
-          ...collectComposerModelMentions(text).filter((mention) =>
-            /\s/u.test(text[mention.end] ?? ""),
-          ),
-        ],
+
+      setBusyRunId(runId);
+      const result = await withQueuedEditHold(
+        target,
+        row.run,
+        (request) => runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedSteer, request),
+        (expectedSteerRevision) => {
+          const edit = readQueuedEdit(
+            appAtomRegistry,
+            environmentThreadDetails,
+            target,
+            row.run,
+            expectedSteerRevision,
+          );
+          if (!edit || appAtomRegistry.get(targetAtom) !== target) return false;
+          const originalText = restoreTrailingTokenSpace(
+            withoutVoiceReferences(
+              stripAttachmentOnlyBootstrapPrompt(edit.originalText),
+              edit.context,
+              edit.existingAttachments,
+            ),
+            (text) => [
+              ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+              ...collectComposerModelMentions(text).filter((mention) =>
+                /\s/u.test(text[mention.end] ?? ""),
+              ),
+            ],
+          );
+          beginQueuedRunEdit(target, { ...edit, originalText });
+          uikit().dismissSheet();
+          return true;
+        },
       );
-      beginQueuedRunEdit(target, {
-        runId,
-        ...(expectedSteerRevision === undefined ? {} : { expectedSteerRevision }),
-        messageId: entry.message.id,
-        originalText,
-        existingAttachments: entry.attachments,
-        context: entry.context,
-        followsThreadSelection,
-        modelSelection: followsThreadSelection
-          ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
-          : entry.run.modelSelection,
-      });
-      uikit().dismissSheet();
+      setBusyRunId(null);
+      if (result && !isAtomCommandInterrupted(result)) {
+        void showAlert(
+          mNow(msg("Could not edit message")),
+          atomCommandFailureMessage(result, mNow),
+        );
+      }
       return;
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;

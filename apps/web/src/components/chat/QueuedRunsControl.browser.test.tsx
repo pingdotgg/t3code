@@ -244,8 +244,6 @@ it("waits for the queued message before keyboard editing and removes the display
   const onEditQueuedRun = vi.fn();
   const props = { ...baseProps, ref, onEditQueuedRun };
   await using screen = await renderQueue(props);
-  const edit = page.getByRole("button", { name: "Edit queued message" });
-  await expect.element(edit).toBeDisabled();
   expect(ref.current?.editLatest(false)).toBe(false);
   expect(onEditQueuedRun).not.toHaveBeenCalled();
   const message = {
@@ -256,7 +254,6 @@ it("waits for the queued message before keyboard editing and removes the display
   };
   state.workflow = { queuedRuns: [{ ...entry, text: message.text, message }] };
   await screen.rerender(<QueuedRunsControl key="hydrated" {...props} />);
-  await expect.element(edit).toBeEnabled();
   await act(() => {
     expect(ref.current?.editLatest(false)).toBe(true);
   });

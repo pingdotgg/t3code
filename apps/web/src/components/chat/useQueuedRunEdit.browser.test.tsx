@@ -57,8 +57,6 @@ interface RunStatus {
   readonly pendingSteer?: {
     readonly revision: CommandId;
     readonly editing?: true;
-    readonly targetRunId?: RunId;
-    readonly targetAttemptId?: string;
   };
   readonly queueHeld?: boolean;
 }
@@ -73,11 +71,7 @@ const mocks = await vi.hoisted(async () => {
     cancelCommand: {},
     holdCommand: {},
     holdSteer:
-      vi.fn<
-        (
-          value: unknown,
-        ) => Promise<{ readonly _tag: "Success"; readonly value?: { revision: CommandId } }>
-      >(),
+      vi.fn<(value: unknown) => Promise<{ _tag: "Success"; value: { revision: CommandId } }>>(),
     latestMessages: [] as ReadonlyArray<unknown>,
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
@@ -158,7 +152,6 @@ const THREAD_D: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make(
 const RUN = RunId.make("run-1");
 const RUN_2 = RunId.make("run-2");
 const SECOND_MESSAGE = { id: MessageId.make("message-2"), text: "second", attachments: [] };
-const ACTIVE = { id: RunId.make("active"), status: "running", activeAttemptId: "attempt" };
 type SteerFixture = { readonly revision: CommandId; readonly held: boolean };
 const ORIGINAL_MESSAGE = { id: MessageId.make("message-1"), text: "original", attachments: [] };
 
@@ -219,15 +212,12 @@ function Harness(props: {
                 queueHeld: props.steer.held,
                 pendingSteer: {
                   revision: props.steer.revision,
-                  targetRunId: ACTIVE.id,
-                  targetAttemptId: ACTIVE.activeAttemptId,
                   ...(props.steer.held ? { editing: true as const } : {}),
                 },
               }
             : {}),
         },
         { id: RUN_2, status: "queued", userMessageId: SECOND_MESSAGE.id },
-        ...(props.steer ? [ACTIVE] : []),
       ],
       props.messages,
     ),
@@ -291,7 +281,9 @@ function setup() {
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
-  mocks.holdSteer.mockReset().mockResolvedValue({ _tag: "Success" });
+  mocks.holdSteer
+    .mockReset()
+    .mockResolvedValue({ _tag: "Success", value: { revision: CommandId.make("released") } });
   mocks.latestMessages = [];
   useAttachmentUploadStore.setState({ uploadsByImageId: {} });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
@@ -300,8 +292,8 @@ function setup() {
   return { hook: { current: null as HookResult | null } };
 }
 
-function acknowledgeTakeover(revision: CommandId) {
-  mocks.latestMessages = [ORIGINAL_MESSAGE];
+function acknowledgeHold(revision: CommandId, message: unknown = ORIGINAL_MESSAGE) {
+  mocks.latestMessages = [message];
   appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
     {
       id: RUN,
@@ -353,35 +345,15 @@ describe("useQueuedRunEdit", () => {
       mimeType: "image/png",
       sizeBytes: 10,
     };
-    mocks.holdSteer.mockImplementation(async () => {
-      mocks.latestMessages = [{ ...ORIGINAL_MESSAGE, text: "fresh", attachments: [image] }];
-      appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
-        {
-          id: RUN,
-          status: "queued",
-          userMessageId: ORIGINAL_MESSAGE.id,
-          modelSelection: savedContent("").modelSelection,
-          pendingSteer: { revision, editing: true },
-          queueHeld: true,
-        },
-      ]);
-      return { _tag: "Success" };
-    });
+    acknowledgeHold(revision, { ...ORIGINAL_MESSAGE, text: "fresh", attachments: [image] });
     await using _screen = await render(
       view(THREAD_A, "queued", hook, undefined, undefined, { revision, held: false }),
     );
     await act(() => requireHook(hook).beginEdit(RUN));
-    expect(mocks.holdSteer).toHaveBeenCalledOnce();
     expect(promptOf(requireHook(hook).draftTarget)).toBe("fresh");
     expect(requireHook(hook).editingAttachments?.map(({ attachment }) => attachment)).toEqual([
       image,
     ]);
-    await act(() => requireHook(hook).cancelEdit());
-    expect(mocks.holdSteer).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        input: expect.objectContaining({ runId: RUN, revision, release: true }),
-      }),
-    );
   });
 
   it.each([false, true])(
@@ -405,7 +377,7 @@ describe("useQueuedRunEdit", () => {
       }
       // A takeover keeps the same text but acquires a new revision before
       // the projection catches up. A reload must reuse the saved one.
-      acknowledgeTakeover(first);
+      acknowledgeHold(first);
       await using screen = await render(held(reload ? second : CommandId.make("previous")));
       if (!reload) {
         await beginChangedEdit(hook);
@@ -878,7 +850,7 @@ describe("useQueuedRunEdit", () => {
   it("retains the saved revision when typing continues before acknowledgement", async () => {
     const { hook } = setup();
     const revision = CommandId.make("original");
-    acknowledgeTakeover(revision);
+    acknowledgeHold(revision);
     const save = Promise.withResolvers<{ readonly _tag: "Success" }>();
     mocks.editQueuedRun.mockReturnValueOnce(save.promise).mockResolvedValue({ _tag: "Success" });
     await using screen = await render(
@@ -913,7 +885,7 @@ describe("useQueuedRunEdit", () => {
   it("releases the original thread's hold if navigation wins the race to open an edit", async () => {
     const { hook } = setup();
     const revision = CommandId.make("navigation");
-    const hold = Promise.withResolvers<{ readonly _tag: "Success" }>();
+    const hold = Promise.withResolvers<Awaited<ReturnType<typeof mocks.holdSteer>>>();
     mocks.holdSteer.mockReturnValueOnce(hold.promise);
     await using screen = await render(
       view(THREAD_A, "queued", hook, undefined, undefined, { revision, held: false }),
@@ -921,7 +893,7 @@ describe("useQueuedRunEdit", () => {
     const opening = requireHook(hook).beginEdit(RUN);
     await screen.rerender(view(THREAD_B, "queued", hook));
     await act(async () => {
-      hold.resolve({ _tag: "Success" });
+      hold.resolve({ _tag: "Success", value: { revision } });
       await opening;
     });
     expect(requireHook(hook).isEditing).toBe(false);

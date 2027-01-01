@@ -4,6 +4,8 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
 
 import { useAtomValue } from "@effect/atom-react";
 import {
+  buildCancelQueuedRunCommand,
+  withQueuedEditHold,
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
   withoutRemovedScreenshots,
@@ -511,6 +513,15 @@ export function useQueuedRunEdit(input: {
     );
     if (!resume) focusComposerSoon();
   };
+  const reportHoldFailure = (result: Awaited<ReturnType<typeof holdQueuedSteer>>) => {
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title:
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
+      });
+    }
+  };
   const openHeldEdit = useStableCallback(
     (runId: RunId, revision: CommandId, acquired: CommandId) => {
       // Another client may have removed or saved the message while the hold was in flight.
@@ -544,42 +555,14 @@ export function useQueuedRunEdit(input: {
     const busy = queueBusyRunAtom(editKey);
     if (appAtomRegistry.get(busy) !== null) return;
     appAtomRegistry.set(busy, run.id);
-    const result = await holdQueuedSteer({
-      environmentId,
-      input: {
-        threadId: routeThreadRef.threadId,
-        runId: run.id,
-        revision: run.pendingSteer.revision,
-        ...(run.pendingSteer.editing ? { takeover: true } : {}),
-      },
+    const result = await withQueuedEditHold(routeThreadRef, run, holdQueuedSteer, (acquired) => {
+      if (!acquired || !run.pendingSteer || currentRouteThreadKeyRef.current !== editKey)
+        return false;
+      openHeldEdit(runId, run.pendingSteer.revision, acquired);
+      return queuedRunEdits.get(editKey)?.expectedSteerRevision === acquired;
     });
     appAtomRegistry.set(busy, null);
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
-        toastManager.add({
-          type: "error",
-          title:
-            errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-            m(msg("An error occurred.")),
-        });
-      }
-      return;
-    }
-    const acquired = run.pendingSteer.editing ? result.value.revision : run.pendingSteer.revision;
-    if (currentRouteThreadKeyRef.current === editKey)
-      openHeldEdit(runId, run.pendingSteer.revision, acquired);
-    if (queuedRunEdits.get(editKey)?.expectedSteerRevision !== acquired) {
-      // A navigation or a new question can prevent opening after the hold was accepted.
-      await holdQueuedSteer({
-        environmentId,
-        input: {
-          threadId: routeThreadRef.threadId,
-          runId,
-          revision: acquired,
-          release: true,
-        },
-      });
-    }
+    if (result) reportHoldFailure(result);
   });
   const resumeEdit = useStableCallback((runId: RunId) => openEdit(runId, true));
 
@@ -622,14 +605,7 @@ export function useQueuedRunEdit(input: {
       });
       if (!finish(result._tag === "Success")) return;
       if (result._tag === "Failure") {
-        if (!isAtomCommandInterrupted(result)) {
-          toastManager.add({
-            type: "error",
-            title:
-              errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-              m(msg("An error occurred.")),
-          });
-        }
+        reportHoldFailure(result);
         return;
       }
     } else {
@@ -648,14 +624,9 @@ export function useQueuedRunEdit(input: {
     }
     const { threadId, runId, expectedSteerRevision } = editing;
     const draftBeforeCancel = useComposerDraftStore.getState().getComposerDraft(draftTarget);
-    const result = await cancelQueuedRun({
-      environmentId,
-      input: {
-        threadId,
-        runId,
-        ...(expectedSteerRevision !== undefined ? { expectedSteerRevision } : {}),
-      },
-    });
+    const result = await cancelQueuedRun(
+      buildCancelQueuedRunCommand({ environmentId, threadId }, runId, expectedSteerRevision),
+    );
     if (result._tag !== "Success") {
       move.unstash();
       finishRemoval(false);

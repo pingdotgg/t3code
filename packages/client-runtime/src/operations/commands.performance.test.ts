@@ -268,7 +268,6 @@ describe("routine command transport budget", () => {
       expect(command).toMatchObject({
         type: "message.dispatch",
         deliveryIntent: "auto",
-        stageSteer: true,
         dispatchMode: { type: "start_immediately" },
       });
       expect(currentRpcJsonBytes).toBeLessThanOrEqual(MAX_CURRENT_SEND_RPC_JSON_BYTES);

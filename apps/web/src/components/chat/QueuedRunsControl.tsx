@@ -1,3 +1,4 @@
+import { buildCancelQueuedRunCommand } from "@t3tools/client-runtime/queued-run-edit";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type AtomCommandResult,
@@ -260,14 +261,7 @@ export function QueuedRunsControl({
 
   const remove = async (runId: RunId, expectedSteerRevision: CommandId | undefined) => {
     setBusyRunId(runId);
-    const result = await cancel({
-      environmentId: props.environmentId,
-      input: {
-        threadId: props.threadId,
-        runId,
-        ...(expectedSteerRevision !== undefined ? { expectedSteerRevision } : {}),
-      },
-    });
+    const result = await cancel(buildCancelQueuedRunCommand(props, runId, expectedSteerRevision));
     finishAction(result);
   };
 

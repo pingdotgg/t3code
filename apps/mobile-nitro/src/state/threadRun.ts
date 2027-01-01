@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
+  buildCancelQueuedRunCommand,
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   pinnedQueuedEditModel,
@@ -249,14 +250,11 @@ export function sendQueuedRunNow(ref: ThreadRef, runId: RunId) {
 }
 
 export function removeQueuedRun(ref: ThreadRef, runId: RunId, expectedSteerRevision?: CommandId) {
-  return runAtomCommand(appAtomRegistry, threadEnvironment.cancelQueuedRun, {
-    environmentId: ref.environmentId,
-    input: {
-      threadId: ref.threadId,
-      runId,
-      ...(expectedSteerRevision === undefined ? {} : { expectedSteerRevision }),
-    },
-  });
+  return runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.cancelQueuedRun,
+    buildCancelQueuedRunCommand(ref, runId, expectedSteerRevision),
+  );
 }
 
 export function reorderQueuedRun(ref: ThreadRef, runId: RunId, beforeRunId: RunId | null) {

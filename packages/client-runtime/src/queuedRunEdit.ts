@@ -6,7 +6,12 @@ import type { M } from "gt-i18n";
  * once, when the projection reports it, wherever the user is in the app. It also
  * owns the edit's save, because a save outlives the view that started it.
  */
-import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import type { HoldQueuedSteerInput } from "./operations/commands.ts";
+import type { AtomCommandResult } from "./state/runtime.ts";
+import type { createEnvironmentThreadDetailAtoms } from "./state/threadDetail.ts";
+import type { CommandId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Atom from "effect/reactivity/Atom";
@@ -263,5 +268,78 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
         return watches.get(threadKey) === watch;
       };
     },
+  };
+}
+
+// A question, navigation or a newer revision can win while the hold is in flight.
+export async function withQueuedEditHold<A extends { revision: CommandId }, E>(
+  { environmentId, threadId }: ScopedThreadRef,
+  run: OrchestrationV2Run,
+  hold: (request: {
+    environmentId: ScopedThreadRef["environmentId"];
+    input: HoldQueuedSteerInput;
+  }) => Promise<AtomCommandResult<A, E>>,
+  open: (revision?: CommandId) => boolean,
+) {
+  if (!run.pendingSteer) {
+    open();
+    return;
+  }
+  const { revision, editing } = run.pendingSteer;
+  const input = { threadId, runId: run.id, revision };
+  const result = await hold({
+    environmentId,
+    input: editing ? { ...input, takeover: true } : input,
+  });
+  if (result._tag === "Failure") return result;
+  const acquired = result.value.revision;
+  if (!open(acquired))
+    await hold({ environmentId, input: { ...input, revision: acquired, release: true } });
+}
+
+export function readQueuedEdit(
+  registry: AtomRegistry.AtomRegistry,
+  details: Pick<
+    ReturnType<typeof createEnvironmentThreadDetailAtoms>,
+    "queueWorkflowAtom" | "pendingRequestsAtom" | "quietThreadAtom"
+  >,
+  target: ScopedThreadRef,
+  run: OrchestrationV2Run,
+  expectedSteerRevision?: CommandId,
+) {
+  const workflow = registry.get(details.queueWorkflowAtom(target));
+  const entry = workflow?.queuedRuns.find((row) => row.run.id === run.id);
+  const revision = entry?.run.pendingSteer?.revision;
+  if (
+    !entry?.message ||
+    entry.context?.guest ||
+    (revision !== run.pendingSteer?.revision && revision !== expectedSteerRevision) ||
+    registry.get(details.pendingRequestsAtom(target))?.userInputs.length
+  )
+    return;
+  const followsThreadSelection = entry.message.followsThreadSelection === true;
+  return {
+    runId: run.id,
+    messageId: entry.message.id,
+    originalText: entry.message.text,
+    existingAttachments: entry.attachments,
+    followsThreadSelection,
+    modelSelection: followsThreadSelection
+      ? (registry.get(details.quietThreadAtom(target))?.projection.thread.modelSelection ??
+        entry.run.modelSelection)
+      : entry.run.modelSelection,
+    ...(entry.context ? { context: entry.context } : {}),
+    ...(expectedSteerRevision ? { expectedSteerRevision } : {}),
+  };
+}
+
+export function buildCancelQueuedRunCommand(
+  { environmentId, threadId }: ScopedThreadRef,
+  runId: RunId,
+  expectedSteerRevision?: CommandId,
+) {
+  return {
+    environmentId,
+    input: { threadId, runId, ...(expectedSteerRevision ? { expectedSteerRevision } : {}) },
   };
 }

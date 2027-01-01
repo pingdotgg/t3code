@@ -3,6 +3,9 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunsAtom,
+  buildCancelQueuedRunCommand,
+  readQueuedEdit,
+  withQueuedEditHold,
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
@@ -63,7 +66,6 @@ import { environmentThreadDetails, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
-  buildCancelQueuedRunCommand,
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
 
@@ -214,81 +216,42 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (action === "edit") {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       if (editing !== null || row.message === undefined || row.context?.guest !== undefined) return;
-      const takeover = row.run.pendingSteer?.editing;
-      const originalRevision = row.run.pendingSteer?.revision;
-      let revision = originalRevision;
-      if (revision !== undefined) {
-        busyRef.current = true;
-        setBusyRunId(runId);
-        const result = await hold({
-          environmentId: target.environmentId,
-          input: {
+      busyRef.current = true;
+      setBusyRunId(runId);
+      const result = await withQueuedEditHold(target, row.run, hold, (expectedSteerRevision) => {
+        const edit = readQueuedEdit(
+          appAtomRegistry,
+          environmentThreadDetails,
+          target,
+          row.run,
+          expectedSteerRevision,
+        );
+        if (!edit || !navigation.isFocused()) return false;
+        void Haptics.selectionAsync();
+        beginQueuedRunEdit(
+          threadKey,
+          edit,
+          makeQueuedRunsAtom({
             threadId: target.threadId,
-            runId,
-            revision,
-            ...(takeover ? { takeover: true } : {}),
-          },
-        });
-        busyRef.current = false;
-        setBusyRunId(null);
-        if (result._tag === "Failure") {
-          if (!isAtomCommandInterrupted(result)) {
-            Dialog.alert(
-              gt`Could not edit message`,
-              errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
-            );
-          }
-          return;
-        }
-        if (takeover) revision = result.value.revision;
+            snapshot: threadEnvironment.snapshotAtom(target.environmentId),
+            detailStatus: environmentThreadDetails.statusAtom(target),
+            runs: Atom.make(
+              (get) =>
+                get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
+            ),
+          }),
+        );
+        navigation.goBack();
+        return true;
+      });
+      busyRef.current = false;
+      setBusyRunId(null);
+      if (result && !isAtomCommandInterrupted(result)) {
+        Dialog.alert(
+          gt`Could not edit message`,
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+        );
       }
-      const entry = appAtomRegistry
-        .get(environmentThreadDetails.queueWorkflowAtom(target))
-        ?.queuedRuns.find(({ run }) => run.id === runId);
-      const currentRevision = entry?.run.pendingSteer?.revision;
-      const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
-      if (
-        entry?.message === undefined ||
-        entry.context?.guest !== undefined ||
-        (currentRevision !== originalRevision && currentRevision !== revision) ||
-        (requests?.userInputs.length ?? 0) > 0 ||
-        !navigation.isFocused()
-      ) {
-        if (revision !== undefined) {
-          await hold({
-            environmentId: target.environmentId,
-            input: { threadId: target.threadId, runId, revision, release: true },
-          });
-        }
-        return;
-      }
-      const expectedSteerRevision = revision;
-      void Haptics.selectionAsync();
-      beginQueuedRunEdit(
-        threadKey,
-        {
-          runId,
-          ...(expectedSteerRevision === undefined ? {} : { expectedSteerRevision }),
-          messageId: entry.message.id,
-          originalText: entry.message.text,
-          modelSelection: entry.message.followsThreadSelection
-            ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection
-                .thread.modelSelection ?? entry.run.modelSelection)
-            : entry.run.modelSelection,
-          followsThreadSelection: entry.message.followsThreadSelection === true,
-          existingAttachments: entry.attachments,
-          ...(entry.context ? { context: entry.context } : {}),
-        },
-        makeQueuedRunsAtom({
-          threadId: target.threadId,
-          snapshot: threadEnvironment.snapshotAtom(target.environmentId),
-          detailStatus: environmentThreadDetails.statusAtom(target),
-          runs: Atom.make(
-            (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
-          ),
-        }),
-      );
-      navigation.goBack();
       return;
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
@@ -304,13 +267,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             input: { threadId: target.threadId, runId, beforeRunId },
           })
         : action === "remove"
-          ? await cancel(
-              buildCancelQueuedRunCommand({
-                ...target,
-                runId,
-                expectedSteerRevision: row.run.pendingSteer?.revision,
-              }),
-            )
+          ? await cancel(buildCancelQueuedRunCommand(target, runId, row.run.pendingSteer?.revision))
           : workflow?.canSendNow
             ? await resume({ ...target, input: { threadId: target.threadId, runId } })
             : workflow?.activeRun && workflow.canPromoteToSteer
