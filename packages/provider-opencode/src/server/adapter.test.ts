@@ -1119,6 +1119,8 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     ["Retry-After date", { responseHeaders: { "retry-after": "Thu, 01 Jan 1970 08:28:32 GMT" } }],
     ["x-quota-reset", { responseHeaders: { "x-quota-reset": "1970-01-01T08:28:32.000Z" } }],
     ["top-level body field", { responseBody: '{"reset_at":"1970-01-01T08:28:32Z"}' }],
+    ["nested body field", { responseBody: '{"error":{"reset_at":"1970-01-01T08:28:32Z"}}' }],
+    ["retry_after_s", { responseBody: '{"retry_after_s":30512}' }],
     [
       "earliest future time, past unusable values",
       {
@@ -1141,6 +1143,30 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         terminal.status === "failed" ? terminal.failure.resetAt?.slice(0, 19) : undefined,
         "1970-01-01T08:28:32",
       );
+    }),
+  );
+
+  it.effect("ignores impossible calendar dates and non-positive waits", () =>
+    Effect.gen(function* () {
+      const { thread, push, promptIds } = yield* openHarness({ suffix: "reset-time-invalid" });
+      const turn = yield* thread.startTurn("hello");
+      yield* push(
+        ev.user(promptIds[0]!),
+        ev.status("busy"),
+        ev.error("APIError", {
+          message: "Rate limited. Resets at 2027-02-30T08:28:32Z.",
+          statusCode: 429,
+          responseHeaders: { "x-quota-reset": "2027-04-31T08:28:32.000Z" },
+          responseBody:
+            '{"error":{"reset_at":"2027-02-29T08:28:32Z","retry_after_s":0},"resets_at":"soon"}',
+        }),
+      );
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      if (terminal.status === "failed") {
+        assert.equal(terminal.failure.class, "usage_limit");
+        assert.isUndefined(terminal.failure.resetAt);
+      }
     }),
   );
 
