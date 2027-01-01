@@ -36,6 +36,8 @@ const Meta = Schema.Struct({
   tree: Schema.String,
   checksum: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fingerprint: Schema.String,
+  attributeDirectories: Schema.Array(Schema.String),
+  attributeSignature: Schema.String,
 });
 const MetaJson = Schema.fromJsonString(Meta);
 const decodeMeta = Schema.decodeEffect(MetaJson);
@@ -184,15 +186,14 @@ export const make = (
               args: ["config", "--type=path", "--get", "core.attributesFile"],
               allowNonZeroExit: true,
             })).stdout.replace(/\n$/, "");
-      // Files inside the folder are staged, so a change to a tracked or untracked .gitattributes
-      // there shows in the tree; an ignored one above it, the root included, does not.
+      // Git reads attributes at the workspace root and above it, even when ignored.
       const parents = [""];
       for (
         let end = input.prefix.indexOf("/");
         end !== -1;
         end = input.prefix.indexOf("/", end + 1)
       ) {
-        if (end + 1 < input.prefix.length) parents.push(input.prefix.slice(0, end + 1));
+        parents.push(input.prefix.slice(0, end + 1));
       }
       const signatures = yield* Effect.forEach(
         [
@@ -224,6 +225,59 @@ export const make = (
       !excluded.some((entry) => entryPath === entry || entryPath.startsWith(`${entry}/`));
   };
 
+  const parentDirectories = (paths: ReadonlyArray<string>) => {
+    const directories = new Set<string>();
+    for (const entryPath of paths) {
+      for (
+        let end = entryPath.lastIndexOf("/");
+        end > 0 && !directories.has(entryPath.slice(0, end));
+        end = entryPath.lastIndexOf("/", end - 1)
+      ) {
+        directories.add(entryPath.slice(0, end));
+      }
+    }
+    return directories;
+  };
+
+  const attributeSignature = (cwd: string, directories: ReadonlyArray<string>) =>
+    Effect.forEach(
+      directories,
+      (directory) => statSignature(fileSystem, path.join(cwd, directory, ".gitattributes")),
+      { concurrency: 64 },
+    ).pipe(Effect.map((signatures) => signatures.join("\0")));
+
+  // Ignored attributes affect git add without appearing in either tree. Check only the
+  // parents of added and modified paths, without walking the workspace or ignored folders.
+  const nestedAttributes = Effect.fn("GitVcsDriver.checkpoints.nestedAttributes")(
+    function* (cwd: string, head: string, tree: string, env: NodeJS.ProcessEnv) {
+      const listing = yield* execute({
+        operation,
+        cwd,
+        env,
+        args: [
+          "diff-tree",
+          "-r",
+          "-z",
+          "--relative",
+          "--name-only",
+          "--no-renames",
+          "--diff-filter=AMT",
+          head,
+          tree,
+        ],
+        maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
+        outputMode: "error",
+      });
+      if (listing.stdout.includes("\uFFFD")) return undefined;
+      const attributeDirectories = [...parentDirectories(listing.stdout.split("\0"))];
+      return {
+        attributeDirectories,
+        attributeSignature: yield* attributeSignature(cwd, attributeDirectories),
+      };
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
   /**
    * Of captured paths HEAD lacks, the ones a rebuilt index would leave out: unstaged paths that
    * are now ignored, and paths inside a directory that became a repository. Undefined when Git
@@ -252,16 +306,7 @@ export const make = (
     const ignoredPaths = new Set(
       ignored.stdout.split("\0").map((entryPath) => entryPath.replace(/^\.\//, "")),
     );
-    const directories = new Set<string>();
-    for (const entryPath of paths) {
-      for (
-        let end = entryPath.lastIndexOf("/");
-        end > 0 && !directories.has(entryPath.slice(0, end));
-        end = entryPath.lastIndexOf("/", end - 1)
-      ) {
-        directories.add(entryPath.slice(0, end));
-      }
-    }
+    const directories = parentDirectories(paths);
     const repositories = new Set<string>();
     yield* Effect.forEach(
       directories,
@@ -412,7 +457,9 @@ export const make = (
       if (
         meta.scope !== source.scope ||
         meta.cwd !== location.cwd ||
-        meta.fingerprint !== input.fingerprint
+        meta.fingerprint !== input.fingerprint ||
+        meta.attributeSignature !==
+          (yield* attributeSignature(location.cwd, meta.attributeDirectories))
       ) {
         return undefined;
       }
@@ -595,7 +642,9 @@ export const make = (
         meta.tree !== input.tree ||
         meta.scope !== input.location.scope ||
         meta.cwd !== input.location.cwd ||
-        meta.fingerprint !== (yield* input.fingerprint)
+        meta.fingerprint !== (yield* input.fingerprint) ||
+        meta.attributeSignature !==
+          (yield* attributeSignature(input.location.cwd, meta.attributeDirectories))
       ) {
         return false;
       }
@@ -786,10 +835,13 @@ export const make = (
     function* (input: {
       readonly location: Location;
       readonly indexFile: string;
+      readonly attributes: Effect.Success<ReturnType<typeof nestedAttributes>>;
       readonly tree: string;
       readonly fingerprint: string;
       readonly excludePaths: ReadonlyArray<string>;
     }) {
+      const { attributes } = input;
+      if (attributes === undefined) return;
       const { directory } = input.location;
       const root = path.dirname(directory);
       const metaFile = path.join(directory, "meta.json");
@@ -809,12 +861,17 @@ export const make = (
           tree: input.tree,
           checksum: indexChecksum,
           fingerprint: input.fingerprint,
+          ...attributes,
         }),
       );
       // The same tree reuses the index's name. Its old meta must not vouch for entries hashed
       // under other conversion rules if the server stops between the two renames.
       const rulesChanged = yield* decodeMeta(previousMeta).pipe(
-        Effect.map((meta) => meta.fingerprint !== input.fingerprint),
+        Effect.map(
+          (meta) =>
+            meta.fingerprint !== input.fingerprint ||
+            meta.attributeSignature !== attributes.attributeSignature,
+        ),
         Effect.orElseSucceed(() => false),
       );
       if (rulesChanged) yield* fileSystem.remove(metaFile);
@@ -869,5 +926,14 @@ export const make = (
       ),
   );
 
-  return { locate, checksum, fingerprint, claim, unchanged, attributesChanged, save };
+  return {
+    locate,
+    checksum,
+    fingerprint,
+    claim,
+    unchanged,
+    nestedAttributes,
+    attributesChanged,
+    save,
+  };
 };

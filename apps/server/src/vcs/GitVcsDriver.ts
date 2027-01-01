@@ -2512,6 +2512,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           head === undefined || topLevel === undefined || sparseCheckout || workspaceIgnored
             ? undefined
             : {
+                head,
                 location: captureIndexes.locate({
                   gitCommonDir,
                   checkpointRef: input.checkpointRef,
@@ -2534,7 +2535,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 topLevel: topLevel!,
                 prefix,
                 excludePaths: input.excludePaths ?? [],
-                head: head!,
                 indexFile: tempIndexPath,
                 env: commitEnv,
                 indexConfig,
@@ -3170,6 +3170,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           yield* captureIndexes.save({
             ...captureIndex,
             indexFile: tempIndexPath,
+            attributes: yield* captureIndexes.nestedAttributes(
+              input.cwd,
+              captureIndex.head,
+              tree,
+              commitEnv,
+            ),
             tree,
             excludePaths: input.excludePaths ?? [],
           });
@@ -3343,9 +3349,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               : ((yield* resolveHeadCommit(input.cwd)) ?? "");
         // The commit stays in the private store until it is published, so it can be written while
         // the index is still being checked.
-        const { staleIndex, committed } = yield* Effect.all(
+        const { staleIndex, committed, attributes } = yield* Effect.all(
           {
             staleIndex: attributesChanged,
+            attributes:
+              captureIndex !== undefined && keptIndex
+                ? captureIndexes.nestedAttributes(input.cwd, captureIndex.head, treeOid, commitEnv)
+                : Effect.undefined,
             // HEAD is the first parent so listAuthoredPaths can see how HEAD moved between checkpoints.
             committed: execute({
               operation,
@@ -3400,6 +3410,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ? captureIndexes.save({
                   ...captureIndex,
                   indexFile: keptIndexPath,
+                  attributes,
                   tree: treeOid,
                   excludePaths: input.excludePaths ?? [],
                 })

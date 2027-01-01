@@ -939,6 +939,19 @@ it.effect.each([
       write(".git/capture-attributes", "*.txt text eol=lf\n"),
   },
   {
+    name: "an ignored nested .gitattributes was removed",
+    reuses: false,
+    setup: (context: CaptureIndexChange) =>
+      Effect.gen(function* () {
+        yield* context.git(["config", "core.autocrlf", "false"]);
+        yield* context.write(".gitignore", "nested/.gitattributes\n");
+        yield* context.write("nested/.gitattributes", "*.txt text eol=crlf\n");
+        yield* backdate(context);
+      }),
+    change: ({ fs, path, cwd }: CaptureIndexChange) =>
+      fs.remove(path.join(cwd, "nested/.gitattributes")),
+  },
+  {
     name: "an ignored root .gitattributes changed its rules",
     reuses: false,
     setup: ({ write }: CaptureIndexChange) =>
@@ -1994,6 +2007,7 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
         ...(head === "committed" || head === "configured hook" ? ["read-tree"] : []),
         "add",
         "write-tree",
+        ...(head !== "unborn" ? ["diff-tree"] : []),
         "commit-tree",
         "update-ref",
       ]);
@@ -2910,7 +2924,11 @@ it.effect("copies a checkpoint only while a capture would record the same files"
         ...options,
       });
     // A file Git ignores but tracks, one it does not track, and a folder with its own checkpoints.
-    yield* write(".git/info/exclude", "*.log\n");
+    yield* write(".git/info/exclude", "*.log\nlocal/.gitattributes\n");
+    yield* fileSystem.makeDirectory(file("local"));
+    yield* write("local/notes.txt", "notes\r\n");
+    yield* write("local/.gitattributes", "*.txt text eol=crlf\n");
+    yield* git(["config", "core.autocrlf", "false"]);
     yield* write("tracked.log", "tracked\n");
     yield* git(["add", "--force", "tracked.log"]);
     yield* git(["commit", "-m", "track a log"]);
@@ -2942,6 +2960,10 @@ it.effect("copies a checkpoint only while a capture would record the same files"
       ordinal += 2;
     });
 
+    yield* refusesAfter(
+      "removed local attributes",
+      fileSystem.remove(file("local/.gitattributes")),
+    );
     // The same size within the same second: only the content tells.
     yield* refusesAfter("an edit", write("file.txt", "unstageD\n"));
     yield* refusesAfter("a new file", write("added.txt", "added\n"));
