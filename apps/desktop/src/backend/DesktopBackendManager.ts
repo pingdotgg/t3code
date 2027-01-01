@@ -898,16 +898,15 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   });
 
   const clearConfiguring = (configCancel: Deferred.Deferred<void>) =>
-    mutex.withPermits(1)(
-      SubscriptionRef.update(state, (latest) =>
-        Option.isSome(latest.configCancel) && latest.configCancel.value === configCancel
-          ? {
-              ...latest,
-              configuring: false,
-              configCancel: Option.none(),
-            }
-          : latest,
-      ),
+    // cancelRestart can await this finalizer while holding the lifecycle mutex.
+    SubscriptionRef.update(state, (latest) =>
+      Option.isSome(latest.configCancel) && latest.configCancel.value === configCancel
+        ? {
+            ...latest,
+            configuring: false,
+            configCancel: Option.none(),
+          }
+        : latest,
     );
 
   const startWith = (fromRestart: boolean): Effect.Effect<void> =>

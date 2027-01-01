@@ -311,6 +311,33 @@ describe("DesktopBackendManager", () => {
     }),
   );
 
+  it.effect("can interrupt a queued start while readiness holds the lifecycle lock", () =>
+    Effect.gen(function* () {
+      const readyStarted = yield* Deferred.make<void>();
+      const releaseReady = yield* Deferred.make<void>();
+      const instance = yield* makeTestInstance({
+        onReady: Deferred.succeed(readyStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseReady)),
+        ),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.succeed(makeProcess({ exitCode: Effect.never }))),
+        ),
+      });
+
+      yield* instance.start;
+      yield* Deferred.await(readyStarted);
+      const queued = yield* Effect.forkChild(instance.start, { startImmediately: true });
+      const interrupt = yield* Effect.forkChild(Fiber.interrupt(queued), {
+        startImmediately: true,
+      });
+      const completed = interrupt.pollUnsafe();
+      yield* Deferred.succeed(releaseReady, undefined);
+      yield* Fiber.join(interrupt);
+      assert.isDefined(completed);
+    }),
+  );
+
   it.effect("does not let a stopped configuration clear a subsequent start", () =>
     Effect.gen(function* () {
       const firstConfigStarted = yield* Deferred.make<void>();
