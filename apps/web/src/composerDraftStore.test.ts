@@ -771,6 +771,20 @@ describe("composerDraftStore context persistence", () => {
         prompt: "typed here",
         runtimeMode: "auto-accept-edits",
       });
+
+      editor.clearComposerContent(threadRef);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()).toMatchObject({ prompt: "", runtimeMode: "auto-accept-edits" });
+
+      editor.setRuntimeMode(threadRef, "approval-required");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()?.runtimeMode).toBe("approval-required");
+
+      picker.setInteractionMode(threadRef, "plan");
+      await vi.advanceTimersByTimeAsync(300);
+      editor.clearDraftThread(threadRef);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()).toBeUndefined();
     });
 
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {

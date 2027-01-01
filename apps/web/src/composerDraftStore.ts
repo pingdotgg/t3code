@@ -179,6 +179,9 @@ let composerDraftPendingWrite: ComposerDraftWrite | null = null;
 // so it must not take over images another tab saved for the old one. A draft restored
 // unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
 const composerDraftClearedKeys = new Set<string>();
+// Threads removed here since the last save. An emptied draft keeps settings another tab saved;
+// a removed thread keeps nothing.
+const composerDraftRemovedKeys = new Set<string>();
 
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
   const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
@@ -198,6 +201,35 @@ export function readStoredComposerDrafts() {
   return Object.values(readStoredComposerDraftState()?.draftsByThreadKey ?? {});
 }
 
+/** Fields picked together are kept together: a provider without its model is not a selection. */
+const COMPOSER_DRAFT_SETTINGS = [
+  ["runtimeMode"],
+  ["interactionMode"],
+  ["modelSelectionByProvider", "activeProvider", "modelSelectionExplicit"],
+] as const;
+
+/** Keeps settings another tab saved unless this tab changed the same one. */
+function mergeComposerDraftSettings(
+  draft: PersistedComposerThreadDraftState | undefined,
+  previous: PersistedComposerThreadDraftState | undefined,
+  saved: PersistedComposerThreadDraftState | undefined,
+): PersistedComposerThreadDraftState | undefined {
+  if (!saved) return draft;
+  const merged = { ...(draft ?? { prompt: "", attachments: [] }) };
+  let hasSettings = false;
+  for (const fields of COMPOSER_DRAFT_SETTINGS) {
+    const changed = fields.some((field) => !Equal.equals(draft?.[field], previous?.[field]));
+    const source = changed ? draft : saved;
+    for (const field of fields) {
+      delete merged[field];
+      if (source?.[field] === undefined) continue;
+      Object.assign(merged, { [field]: source[field] });
+      hasSettings = true;
+    }
+  }
+  return draft || hasSettings ? merged : undefined;
+}
+
 /** Writes only what this tab changed since its last write over what other tabs saved since. */
 function mergeComposerDraftStates(
   stored: PersistedComposerDraftStoreState,
@@ -214,15 +246,24 @@ function mergeComposerDraftStates(
       stored.draftsByThreadKey,
       local.draftsByThreadKey,
       baseline.draftsByThreadKey,
-      // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
-      // removed. A message typed after a send has no images of its own and must not gain any.
-      (draft, previous, saved, key) =>
-        (draft.attachments.length > 0 || !cleared.has(key)) &&
-        persistedComposerDraftHasUserContent(previous) &&
-        persistedComposerDraftHasUserContent(draft) &&
-        Equal.equals(draft.attachments, previous.attachments)
-          ? { ...draft, attachments: saved?.attachments ?? [] }
-          : draft,
+      (draft, previous, saved, key) => {
+        const sessionRemoved =
+          baseline.draftThreadsByThreadKey[key] !== undefined &&
+          local.draftThreadsByThreadKey[key] === undefined;
+        if (!draft && (sessionRemoved || composerDraftRemovedKeys.has(key))) return undefined;
+        const merged = mergeComposerDraftSettings(draft, previous, saved);
+        // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
+        // removed. A message typed after a send has no images of its own and must not gain any.
+        return merged &&
+          draft &&
+          previous &&
+          (draft.attachments.length > 0 || !cleared.has(key)) &&
+          persistedComposerDraftHasUserContent(previous) &&
+          persistedComposerDraftHasUserContent(draft) &&
+          Equal.equals(draft.attachments, previous.attachments)
+          ? { ...merged, attachments: saved?.attachments ?? [] }
+          : merged;
+      },
     ),
     draftThreadsByThreadKey: mergeTabRecord(
       stored.draftThreadsByThreadKey,
@@ -303,6 +344,7 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
           composerDraftImages.write(name, text, composerDraftPendingWrite.images);
           composerDraftLastWrite = composerDraftPendingWrite;
           for (const key of composerDraftPendingWrite.cleared) composerDraftClearedKeys.delete(key);
+          composerDraftRemovedKeys.clear();
           confirmWrittenAttachments(composerDraftLastWrite.merged);
         }
         if (typeof window !== "undefined") {
@@ -326,6 +368,7 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
       composerDraftLoadedState = null;
       composerDraftLastWrite = null;
       composerDraftClearedKeys.clear();
+      composerDraftRemovedKeys.clear();
     },
   },
   serializeComposerDraftState,
@@ -3512,6 +3555,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           clearPendingKeysWhere((key) => key === threadKey || key === composerTargetKey(threadRef));
           clearComposerDraftHistory(threadKey);
           clearComposerDraftHistory(composerTargetKey(threadRef));
+          composerDraftRemovedKeys.add(threadKey);
           set((state) => {
             const hasDraftThread = state.draftThreadsByThreadKey[threadKey] !== undefined;
             const hasLogicalProjectMapping = Object.values(
@@ -5157,6 +5201,7 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
           return true;
         }
         revokeDraftThreadPreviewUrls(draft);
+        composerDraftRemovedKeys.add(threadKey);
         return false;
       }),
     ) as Record<string, ComposerThreadDraftState>;
