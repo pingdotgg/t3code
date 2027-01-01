@@ -2,16 +2,24 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, afterEach, describe, expect, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
-import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
-import { AzureCliInstallLocation, type AzureCliInstall } from "./azureCliLauncher.ts";
+import {
+  azureCliInstall,
+  AzureCliInstallLocation,
+  type AzureCliInstall,
+} from "./azureCliLauncher.ts";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import { primaryRemoteUrl, scopeAzureCliArgs } from "./AzureDevOpsCli.ts";
 
@@ -328,6 +336,7 @@ describe("azureCliInvocation", () => {
   const launcher = "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\wbin\\az.cmd";
   const msi: AzureCliInstall = {
     interpreter: "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\python.exe",
+    isolated: true,
     installer: "MSI",
   };
 
@@ -361,7 +370,11 @@ describe("AzureDevOpsCli.executeAll", () => {
     Layer.succeed(HostProcess.Platform, "win32"),
     Layer.succeed(HostProcess.Environment, { PATH: "C:\\tools" }),
     Layer.succeed(SpawnExecutableResolution, async () => "C:\\CLI2\\wbin\\az.cmd"),
-    Layer.succeed(AzureCliInstallLocation, () => ({ interpreter, installer: "MSI" as const })),
+    Layer.succeed(AzureCliInstallLocation, () => ({
+      interpreter,
+      isolated: true,
+      installer: "MSI" as const,
+    })),
   );
   const show = (id: string) => ["repos", "pr", "show", "--detect", "false", "--id", id];
 
@@ -424,10 +437,9 @@ describe("AzureDevOpsCli.executeAll", () => {
 });
 
 describe("AzureDevOpsCli batchable reads", () => {
-  const interpreter = "/opt/az/bin/python3";
   const show = (id: number) => ["repos", "pr", "show", "--detect", "true", "--id", String(id)];
 
-  const setup = () => {
+  const setup = (launcher: string) => {
     const calls: Array<SourceControlHost.SourceControlProcessInput> = [];
     const remote = { organization: "acme" };
     const support = Layer.mergeAll(
@@ -460,54 +472,114 @@ describe("AzureDevOpsCli batchable reads", () => {
       Layer.succeed(HostProcess.Platform, "linux"),
       Layer.succeed(HostProcess.Environment, { PATH: "/usr/bin" }),
       Layer.succeed(SpawnExecutableResolution, async () => "/usr/bin/az"),
-      Layer.succeed(AzureCliInstallLocation, () => ({ interpreter })),
+      Layer.succeed(AzureCliInstallLocation, (path) =>
+        azureCliInstall(
+          path,
+          () => true,
+          () => launcher,
+        ),
+      ),
     );
     return { calls, remote, layer: AzureDevOpsCli.layer.pipe(Layer.provide(support)) };
   };
+  const sweep = Effect.fnUntraced(function* (ids: ReadonlyArray<number>) {
+    const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+    const reads = yield* Effect.forkChild(
+      Effect.forEach(ids, (id) => az.execute({ cwd: "/repo", args: show(id), batchable: true }), {
+        concurrency: "unbounded",
+      }).pipe(Effect.provideService(SourceControlHost.Background, true)),
+      { startImmediately: true },
+    );
+    yield* TestClock.adjust("10 millis");
+    return yield* Fiber.join(reads);
+  });
 
-  it.effect("share one interpreter and one remote lookup, apart from reads someone awaits", () => {
-    const { calls, layer } = setup();
+  // The Arch package's script.
+  const ARCH = '#!/usr/bin/env bash\n/opt/azure-cli/bin/python -m azure.cli "$@"\n';
+
+  it.effect("share one process in the background and none in the foreground", () => {
+    const { calls, layer } = setup(ARCH);
     return Effect.gen(function* () {
       const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const swept = yield* Effect.forkChild(
-        Effect.forEach(
-          [1, 2, 3],
-          (id) => az.execute({ cwd: "/repo", args: show(id), batchable: true }),
-          { concurrency: "unbounded" },
-        ),
-        { startImmediately: true },
-      );
-      // Answers without the clock moving, so it waits for no batch.
-      yield* az.execute({ cwd: "/repo", args: show(4) });
-      yield* TestClock.adjust("10 millis");
-      expect((yield* Fiber.join(swept)).map(({ stdout }) => stdout)).toEqual(["1", "2", "3"]);
-      expect(calls.map(({ command }) => command).toSorted()).toEqual([
-        interpreter,
-        "az",
-        "git",
-        "git",
+      const ids = Array.from({ length: 12 }, (_, index) => index + 1);
+      expect((yield* sweep(ids)).map(({ stdout }) => stdout)).toEqual(ids.map(String));
+      const [batch, ...others] = calls.filter(({ command }) => command !== "git");
+      expect(others).toEqual([]);
+      expect([batch?.command, ...(batch?.args.slice(0, 2) ?? [])]).toEqual([
+        "/opt/azure-cli/bin/python",
+        "-B",
+        "-c",
       ]);
+      // Answers without the clock moving, so it waits for no batch.
+      yield* az.execute({ cwd: "/repo", args: show(13), batchable: true });
+      expect(calls.at(-1)?.command).toBe("az");
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("do not lend their remembered remote to a write", () => {
-    const { calls, remote, layer } = setup();
+  it.effect("follow the checkout's remote when it changes", () => {
+    const { calls, remote, layer } = setup(ARCH);
     return Effect.gen(function* () {
-      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
-      const swept = yield* Effect.forkChild(
-        az.execute({ cwd: "/repo", args: show(7), batchable: true }),
-        { startImmediately: true },
-      );
-      yield* TestClock.adjust("10 millis");
-      yield* Fiber.join(swept);
+      yield* sweep([7]);
       remote.organization = "globex";
-      yield* az.execute({
-        cwd: "/repo",
-        args: ["repos", "pr", "update", "--detect", "true", "--id", "7", "--status", "abandoned"],
-      });
-      expect(calls.at(-1)?.args).toContain("https://dev.azure.com/globex");
+      yield* sweep([7]);
+      const scopes = calls.flatMap(({ args }) =>
+        args.filter((arg) => arg.startsWith("https://dev.azure.com/")),
+      );
+      expect(scopes).toEqual(["https://dev.azure.com/acme", "https://dev.azure.com/globex"]);
     }).pipe(Effect.provide(layer));
   });
+});
+
+describe("AzureDevOpsCli over REST", () => {
+  it.effect("asks az again at once after an external logout", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const config = yield* fileSystem.makeTempDirectoryScoped();
+      const profile = `${config}/azureProfile.json`;
+      yield* fileSystem.writeFileString(profile, '{"subscriptions":[{"user":"a"}]}');
+      const answered = yield* Queue.unbounded<string>();
+      const support = Layer.mergeAll(
+        NodeServices.layer,
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) =>
+              input.args.includes("get-access-token")
+                ? Effect.succeed(
+                    processOutput(JSON.stringify({ accessToken: "a", expires_on: 86_400 })),
+                  )
+                : Effect.succeed(processOutput("az")),
+          },
+        }),
+        Layer.succeed(HostProcess.Platform, "linux"),
+        Layer.succeed(HostProcess.Environment, { AZURE_CONFIG_DIR: config }),
+        Layer.succeed(AzureCliInstallLocation, () => undefined),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Queue.offer(answered, request.url).pipe(
+              Effect.as(HttpClientResponse.fromWeb(request, Response.json("rest"))),
+            ),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+        const read = az
+          .execute({
+            cwd: "/repo",
+            remoteUrl: "https://dev.azure.com/acme/web/_git/api",
+            args: ["repos", "pr", "show", "--detect", "true", "--id", "7", "--output", "json"],
+          })
+          .pipe(Effect.map(({ stdout }) => stdout));
+        expect(yield* read).toBe("az");
+        yield* Queue.take(answered);
+        yield* TestClock.adjust(0);
+        expect(yield* read).toBe('"rest"');
+        yield* fileSystem.writeFileString(profile, '{"subscriptions":[]}');
+        expect(yield* read).toBe("az");
+      }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(support))));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("scopeAzureCliArgs", () => {

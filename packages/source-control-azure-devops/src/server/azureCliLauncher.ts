@@ -4,11 +4,13 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 /** The `AZ_INSTALLER` value each launcher sets, which `az` only reads for its user agent. */
-export type AzureCliInstaller = "MSI" | "ZIP" | "DEB" | "RPM" | "HOMEBREW";
+export type AzureCliInstaller = "MSI" | "ZIP" | "DEB" | "HOMEBREW";
 
 export interface AzureCliInstall {
-  /** The interpreter the launcher runs: `<interpreter> -IBm azure.cli`. */
+  /** The interpreter the launcher runs: `<interpreter> -m azure.cli`. */
   readonly interpreter: string;
+  /** Whether it runs isolated (`-I`), without the user's own Python packages and settings. */
+  readonly isolated: boolean;
   readonly installer?: AzureCliInstaller;
 }
 
@@ -20,11 +22,11 @@ const INSTALLERS_BY_LAUNCHER_DIRECTORY: Readonly<Record<string, AzureCliInstalle
 const MAX_POSIX_LAUNCHER_BYTES = 4096;
 
 /**
- * The whole script the Debian, RPM and Homebrew packages install as `az`, comments removed. A
- * wrapper that does anything more, or runs Python without `-I`, may set up what `az` needs.
+ * The whole script the Debian, Homebrew and Arch packages install as `az`, comments removed. A
+ * wrapper that does anything more, as the RPM's does, may set up what `az` needs.
  */
 const POSIX_LAUNCHER =
-  /^(?:bin_dir=`cd "\$\(dirname "\$BASH_SOURCE\[0\]"\)"; pwd`\n)?(?:AZ_INSTALLER=(?<installer>DEB|RPM|HOMEBREW) )?(?:exec )?(?:"\$bin_dir"(?<relative>\/[\w./@+-]+)|(?<quote>"?)(?<absolute>\/[\w./@+-]+)\k<quote>) -I(?: -)?m azure\.cli "\$@"$/u;
+  /^(?:bin_dir=`cd "\$\(dirname "\$BASH_SOURCE\[0\]"\)"; pwd`\n)?(?:AZ_INSTALLER=(?<installer>DEB|HOMEBREW) )?(?:exec )?(?:"\$bin_dir"(?<relative>\/[\w./@+-]+)|(?<quote>"?)(?<absolute>\/[\w./@+-]+)\k<quote>) (?<isolated>-I(?: -)?|-)m azure\.cli "\$@"$/u;
 
 const readLauncher = (filePath: string): string | null => {
   try {
@@ -54,9 +56,10 @@ const azureCliPosixInstall = (
     groups.absolute ??
     NodePath.posix.join(NodePath.posix.dirname(launcherPath), groups.relative ?? "");
   if (!pathExists(interpreter)) return undefined;
+  const isolated = groups.isolated !== "-";
   return groups.installer === undefined
-    ? { interpreter }
-    : { interpreter, installer: groups.installer as AzureCliInstaller };
+    ? { interpreter, isolated }
+    : { interpreter, isolated, installer: groups.installer as AzureCliInstaller };
 };
 
 /** The MSI and ZIP builds both launch the interpreter beside the install root, from `wbin` and `bin`. */
@@ -78,7 +81,7 @@ export const azureCliInstall = (
   const cliPackage = path.join(install, "Lib", "site-packages", "azure", "cli");
   if (!pathExists(cliPackage)) return undefined;
   const interpreter = path.join(install, "python.exe");
-  return pathExists(interpreter) ? { interpreter, installer } : undefined;
+  return pathExists(interpreter) ? { interpreter, isolated: true, installer } : undefined;
 };
 
 /** The launcher path comes from the host's PATH, so this reads the platform layout it names. */

@@ -21,7 +21,10 @@ import {
   VcsProcessTimeoutError,
 } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import type { SourceControlProcessInput } from "@t3tools/source-control-core/server/SourceControlHost";
+import {
+  Background as SourceControlBackground,
+  type SourceControlProcessInput,
+} from "@t3tools/source-control-core/server/SourceControlHost";
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import * as ServerConfig from "../config.ts";
@@ -72,13 +75,7 @@ const VCS_PROCESS_CONCURRENCY = 8;
 // Forge CLIs can take seconds per call; cap them together so git, checkpoints included, keeps slots.
 const NON_GIT_PROCESS_CONCURRENCY = VCS_PROCESS_CONCURRENCY / 2;
 
-/**
- * Background non-git calls, such as the pull request sync sweep's, get slots of their own and take
- * none from foreground reads or git.
- */
-export const Background = Context.Reference<boolean>("t3/vcs/VcsProcess/Background", {
-  defaultValue: () => false,
-});
+export const Background = SourceControlBackground;
 
 /** Set by background discovery so its Git commands run in their own small lane, not the user's. */
 export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGitWork", {

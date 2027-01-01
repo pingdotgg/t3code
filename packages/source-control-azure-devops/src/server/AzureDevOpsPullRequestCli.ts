@@ -183,7 +183,6 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
     readonly getPullRequest: (input: {
       readonly cwd: string;
       readonly number: number;
-      readonly batchable?: boolean | undefined;
     }) => Effect.Effect<AzureDevOpsPullRequest, AzureDevOpsPullRequestCliError>;
 
     readonly readPolicies: (input: {
@@ -194,7 +193,6 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
        * for once the policies are here, so the pull request can be read alongside them.
        */
       readonly isDraft: Effect.Effect<boolean>;
-      readonly batchable?: boolean | undefined;
     }) => Effect.Effect<AzureDevOpsPolicies, AzureDevOpsPullRequestCliError>;
 
     readonly listThreads: (input: {
@@ -347,7 +345,7 @@ export const make = Effect.gen(function* () {
     readonly args: ReadonlyArray<string>;
     readonly maxOutputBytes?: number;
     readonly stdin?: string | undefined;
-    readonly batchable?: boolean | undefined;
+    readonly batchable?: boolean;
   }) =>
     azure.execute({
       cwd: input.cwd,
@@ -571,7 +569,7 @@ export const make = Effect.gen(function* () {
     for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
       const result = yield* executeJson({
         cwd: input.cwd,
-        batchable: input.batchable,
+        batchable: true,
         args: [
           "repos",
           "pr",
@@ -766,7 +764,7 @@ export const make = Effect.gen(function* () {
     getPullRequest: Effect.fn("AzureDevOpsPullRequestCli.getPullRequest")(function (input) {
       return executeJson({
         cwd: input.cwd,
-        batchable: input.batchable,
+        batchable: true,
         args: ["repos", "pr", "show", ...detectArgs, "--id", String(input.number)],
       }).pipe(
         Effect.flatMap(

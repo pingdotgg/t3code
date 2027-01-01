@@ -230,11 +230,7 @@ export const make = Effect.gen(function* () {
     >
   >();
 
-  const readPullRequest = (input: {
-    readonly cwd: string;
-    readonly number: number;
-    readonly batchable?: boolean;
-  }) =>
+  const readPullRequest = (input: { readonly cwd: string; readonly number: number }) =>
     Effect.suspend(() => {
       const key = `${input.cwd} ${input.number}`;
       const pending = Deferred.makeUnsafe<
@@ -242,8 +238,7 @@ export const make = Effect.gen(function* () {
         AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
       >();
       pendingLocations.set(key, pending);
-      const { cwd, number, batchable } = input;
-      return cli.getPullRequest({ cwd, number, batchable }).pipe(
+      return cli.getPullRequest({ cwd: input.cwd, number: input.number }).pipe(
         Effect.map((pullRequest) => {
           if (pullRequest.location !== null) {
             remember(locations, LOCATION_CACHE_CAPACITY, key, pullRequest.location);
@@ -284,12 +279,12 @@ export const make = Effect.gen(function* () {
       isDraft: Effect.succeed(pullRequest.isDraft),
     });
 
-  /** Both at once, for the sweeps. A pull request that cannot be read ends the policies' read. */
+  /** Both at once. A pull request that cannot be read ends the policies' read. */
   const readPullRequestWithPolicies = Effect.fnUntraced(function* (input: {
     readonly cwd: string;
     readonly number: number;
   }) {
-    const read = { cwd: input.cwd, number: input.number, batchable: true };
+    const read = { cwd: input.cwd, number: input.number };
     const isDraft = yield* Deferred.make<boolean>();
     const [pullRequest, policies] = yield* Effect.all(
       [

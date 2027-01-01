@@ -2,7 +2,7 @@ import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -21,6 +21,8 @@ import {
 import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
 import type { VcsError, VcsProcessExitFailureKind } from "@t3tools/contracts/vcs";
 
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- az's own config path, on the host's platform.
+import * as NodePath from "node:path";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { decodeGitRemotePathSeparators } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -242,9 +244,8 @@ export class AzureDevOpsCli extends Context.Service<
       readonly remoteUrl?: string;
       readonly stdin?: string;
       /**
-       * For reads made for many pull requests at once: those that need `az` share a process and
-       * the checkout's remote is remembered briefly. They run there one after another, so a read
-       * someone waits for does not belong here.
+       * A read that may share one `az` process with others when it runs in the background. They
+       * run there one after another, so a read someone waits for keeps a process of its own.
        */
       readonly batchable?: boolean;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, AzureDevOpsCliError>;
@@ -622,7 +623,10 @@ export const azureCliInvocation = Effect.fn("AzureDevOpsCli.invocation")(
           command: "az",
           args: [],
           ...env,
-          batch: { command: install.interpreter, args: ["-IB", "-c", BATCH_SCRIPT] },
+          batch: {
+            command: install.interpreter,
+            args: [install.isolated ? "-IB" : "-B", "-c", BATCH_SCRIPT],
+          },
           batchIsFaster: false,
         };
   },
@@ -637,7 +641,6 @@ export const textOption = (option: string, value: string) =>
     ? { arg: `${option}=@-`, stdin: value }
     : { arg: `${option}=${value}`, stdin: undefined };
 
-const REMOTE_TTL = Duration.seconds(30);
 const REMOTE_CAPACITY = 256;
 /** Reads of one sweep arrive a few milliseconds apart, after their cache checks. */
 const BATCH_WINDOW = Duration.millis(10);
@@ -688,15 +691,25 @@ export const make = Effect.gen(function* () {
     }),
     Effect.orElseSucceed((): AzureLogin => "unavailable"),
   );
+  const fileSystem = yield* FileSystem.FileSystem;
+  const configDirectory =
+    environment.AZURE_CONFIG_DIR || NodePath.join(yield* HostProcess.HomeDirectory, ".azure");
+  // `az` rewrites its profile on each login, logout and account switch, and on nothing else.
+  const readAccount = fileSystem.stat(NodePath.join(configDirectory, "azureProfile.json")).pipe(
+    Effect.map((profile) => {
+      const changedAt = Option.match(profile.mtime, { onNone: () => 0, onSome: Number });
+      return `${changedAt} ${profile.size}`;
+    }),
+    Effect.orElseSucceed(() => "none"),
+  );
   const rest = Option.isNone(httpClient)
     ? null
     : yield* makeAzureDevOpsRest({
         httpClient: httpClient.value,
         readLogin,
+        readAccount,
         environmentPat: environment.AZURE_DEVOPS_EXT_PAT,
       });
-  let account: string | undefined;
-
   const readPrimaryRemote = (cwd: string, timeoutMs = AZ_TIMEOUT_MS) =>
     process
       .run({
@@ -724,9 +737,11 @@ export const make = Effect.gen(function* () {
         ),
         Effect.orElseSucceed(() => null),
       );
-  const primaryRemotes = yield* Cache.makeWith((cwd: string) => readPrimaryRemote(cwd), {
+  // Shares a lookup still running and keeps none: the remote may change before the next read.
+  const primaryRemotes = yield* Cache.make({
+    lookup: (cwd: string) => readPrimaryRemote(cwd),
     capacity: REMOTE_CAPACITY,
-    timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value !== null ? REMOTE_TTL : 0),
+    timeToLive: 0,
   });
 
   const executeBatch = Effect.fn("AzureDevOpsCli.executeBatch")(function* (input: {
@@ -807,7 +822,7 @@ export const make = Effect.gen(function* () {
         // Windows az running in WSL cannot inspect the server's Linux checkout.
         const remoteUrl =
           input.remoteUrl ??
-          (yield* input.batchable
+          (yield* input.batchable && input.timeoutMs === undefined
             ? Cache.get(primaryRemotes, input.cwd)
             : readPrimaryRemote(input.cwd, input.timeoutMs));
         if (remoteUrl !== null) args = scopeAzureCliArgs(args, remoteUrl);
@@ -849,15 +864,15 @@ export const make = Effect.gen(function* () {
             ),
           ),
         );
-      if (input.batchable && batchedReads !== null && !detectsScope(args)) {
+      if (
+        input.batchable &&
+        batchedReads !== null &&
+        !detectsScope(args) &&
+        (yield* SourceControlHost.Background)
+      ) {
         return yield* Effect.request(new BatchedRead({ cwd: input.cwd, args, run }), batchedReads);
       }
-      const output = yield* run;
-      if (args[0] === "account" && args[1] === "show") {
-        if (account !== undefined && account !== output.stdout) rest?.accountChanged();
-        account = output.stdout;
-      }
-      return output;
+      return yield* run;
     },
   );
 
