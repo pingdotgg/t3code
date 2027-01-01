@@ -328,8 +328,7 @@ pasteEditor.onPasteImages = { urls in
       check(pendingDeltas == [1, -1], "A finished paste must settle its preparation: \(pendingDeltas)")
       print("Composer paste-preparation checks passed")
       let savedItems = UIPasteboard.general.items
-      var fallbackDeltas: [Int] = []
-      let fallbackEditor = ComposerTextView()
+      fallbackDeltas = []
       fallbackEditor.onPasteImagesPending = { fallbackDeltas.append($0) }
       fallbackEditor.onPasteImages = { fallbackURLs in
         check(Thread.isMainThread, "Pasteboard image fallback callback must run on the main thread")
@@ -405,5 +404,7 @@ deferredProvider.registerDataRepresentation(forTypeIdentifier: UTType.png.identi
 private var pendingDeltas: [Int] = []
 private let deferredEditor = ComposerTextView()
 deferredEditor.onPasteImagesPending = { pendingDeltas.append($0) }
+private var fallbackDeltas: [Int] = []
+private let fallbackEditor = ComposerTextView()
 
 dispatchMain()

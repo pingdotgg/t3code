@@ -13,13 +13,12 @@ import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { imageMimeType, isHeicImage } from "@t3tools/shared/image";
 import type { ComposerTextPaste } from "../components/ComposerEditor";
 import {
+  collectLegacyPastedImageDigestUpgrades,
   convertPastedFilesToAttachments,
   convertPastedImagesToAttachments,
   createComposerFileAttachment,
   createPastedTextComposerAttachment,
-  hashComposerAttachmentFile,
   isPastedFileUri,
-  isRawBytesContentDigest,
   pickComposerFiles,
   pickComposerMedia,
   type ComposerMediaSource,
@@ -77,52 +76,47 @@ export function useComposerAttachmentActions(props: {
       await removeFiles(prepared);
       return { rejected: 0, problems: [] };
     }
-    const target = operation.draftKey();
-    const { attachments, warnings } = selectDraftServerAttachments(target, prepared, m);
-    const moved = target !== key;
-    const edit = moved ? null : readEdit();
-    const { text } = getComposerDraftSnapshot(target);
-    const incomingRawDigestImages = attachments.filter(
-      (attachment) =>
-        attachment.type === "image" &&
-        attachment.contentDigest !== undefined &&
-        isRawBytesContentDigest(attachment.contentDigest),
+    const resolveTarget = () => {
+      const target = operation.draftKey();
+      const { attachments, warnings } = selectDraftServerAttachments(target, prepared, m);
+      const moved = target !== key;
+      const edit = moved ? null : readEdit();
+      const { text } = getComposerDraftSnapshot(target);
+      return { target, attachments, warnings, moved, edit, text };
+    };
+    let resolved = resolveTarget();
+    const upgraded = await collectLegacyPastedImageDigestUpgrades(
+      getComposerDraftSnapshot(resolved.target).attachments,
+      resolved.attachments,
     );
-    if (incomingRawDigestImages.length > 0) {
-      const legacyCandidates = getComposerDraftSnapshot(target).attachments.filter(
-        (existing) =>
-          existing.type === "image" &&
-          existing.contentDigest !== undefined &&
-          !isRawBytesContentDigest(existing.contentDigest) &&
-          existing.fileUri !== undefined &&
-          incomingRawDigestImages.some(
-            (incoming) =>
-              incoming.name === existing.name &&
-              incoming.mimeType === existing.mimeType &&
-              incoming.sizeBytes === existing.sizeBytes,
-          ),
-      );
-      if (legacyCandidates.length > 0) {
-        const upgraded = new Map<string, string>();
-        await Promise.all(
-          legacyCandidates.map(async (existing) => {
-            if (!existing.fileUri) return;
-            try {
-              upgraded.set(existing.id, await hashComposerAttachmentFile(existing.fileUri));
-            } catch {
-              // Keep the existing digest if the legacy draft file can no longer be read.
-            }
-          }),
-        );
-        upgradeLegacyPastedImageDigests(target, upgraded);
-      }
+    if (operation.signal.aborted) {
+      await removeFiles(prepared);
+      return { rejected: 0, problems: [] };
     }
-    const rejected = appendComposerDraftAttachments(target, attachments, {
+    const previousTarget = resolved.target;
+    resolved = resolveTarget();
+    const digests =
+      resolved.target === previousTarget
+        ? upgraded
+        : await collectLegacyPastedImageDigestUpgrades(
+            getComposerDraftSnapshot(resolved.target).attachments,
+            resolved.attachments,
+          );
+    if (operation.signal.aborted) {
+      await removeFiles(prepared);
+      return { rejected: 0, problems: [] };
+    }
+    if (resolved.target !== previousTarget) resolved = resolveTarget();
+    upgradeLegacyPastedImageDigests(resolved.target, digests);
+    const { edit } = resolved;
+    const rejected = appendComposerDraftAttachments(resolved.target, resolved.attachments, {
       appendReference: true,
       skipImageReferencesWithoutText: true,
       addition: operation.addition,
       // The selection was in the draft this left, so chips go after the new draft's text.
-      insertion: moved ? { text, start: text.length, end: text.length } : insertion,
+      insertion: resolved.moved
+        ? { text: resolved.text, start: resolved.text.length, end: resolved.text.length }
+        : insertion,
       maxAttachments:
         edit === null
           ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS
@@ -130,8 +124,8 @@ export function useComposerAttachmentActions(props: {
               PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
               keptQueuedEditAttachments(edit, retained.context).length,
     });
-    await removeFiles(prepared.filter((attachment) => !attachments.includes(attachment)));
-    return { rejected, problems: warnings };
+    await removeFiles(prepared.filter((attachment) => !resolved.attachments.includes(attachment)));
+    return { rejected, problems: resolved.warnings };
   };
   // A picker may finish after its draft was discarded or the composer moved off it.
   const withDraftOperation = async <T>(

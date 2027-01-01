@@ -290,6 +290,7 @@ private constructor(
   override fun setDocument(state: ComposerEditorState, chips: Array<ComposerChip>) {
     editor.applying = true
     documentId = state.documentId
+    editor.documentId = state.documentId
     editor.setText(state.text)
     editor.applyChipsToCurrentText(state.text, chips)
     val length = state.text.length
@@ -480,6 +481,7 @@ class ComposerEditText(context: Context) : EditText(context) {
   }
 
   var applying = false
+  var documentId = 0.0
   var textPasteThresholdBytes = 0
   var maxInputChars = 0
   var hasImagePasteHandler = false
@@ -709,6 +711,7 @@ class ComposerEditText(context: Context) : EditText(context) {
       }
     }
     if (imageItems.isEmpty()) return false
+    val startedDocumentId = documentId
     pendingImageLoads += 1
     onImagePaste?.invoke(emptyList(), true, false)
     val appContext = context.applicationContext
@@ -728,6 +731,17 @@ class ComposerEditText(context: Context) : EditText(context) {
       }
       post {
         pendingImageLoads -= 1
+        if (documentId != startedDocumentId) {
+          if (urls.isNotEmpty()) {
+            pasteIoExecutor.execute {
+              urls.forEach { url ->
+                Uri.parse(url).path?.let { path -> runCatching { File(path).delete() } }
+              }
+            }
+          }
+          onImagePaste?.invoke(emptyList(), pendingImageLoads > 0, false)
+          return@post
+        }
         onImagePaste?.invoke(urls, pendingImageLoads > 0, failed)
       }
     }

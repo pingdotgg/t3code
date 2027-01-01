@@ -826,6 +826,45 @@ export async function hashComposerAttachmentFile(fileUri: string): Promise<strin
   return `${RAW_BYTES_DIGEST_PREFIX}${hex}`;
 }
 
+export async function collectLegacyPastedImageDigestUpgrades(
+  existingAttachments: ReadonlyArray<DraftComposerAttachment>,
+  incomingAttachments: ReadonlyArray<DraftComposerAttachment>,
+): Promise<Map<string, string>> {
+  const incomingRawDigestImages = incomingAttachments.filter(
+    (attachment) =>
+      attachment.type === "image" &&
+      attachment.contentDigest !== undefined &&
+      isRawBytesContentDigest(attachment.contentDigest),
+  );
+  const upgraded = new Map<string, string>();
+  if (incomingRawDigestImages.length === 0) return upgraded;
+  const legacyCandidates = existingAttachments.filter(
+    (existing) =>
+      existing.type === "image" &&
+      existing.contentDigest !== undefined &&
+      !isRawBytesContentDigest(existing.contentDigest) &&
+      existing.fileUri !== undefined &&
+      incomingRawDigestImages.some(
+        (incoming) =>
+          incoming.name === existing.name &&
+          incoming.mimeType === existing.mimeType &&
+          incoming.sizeBytes === existing.sizeBytes,
+      ),
+  );
+  if (legacyCandidates.length === 0) return upgraded;
+  await Promise.all(
+    legacyCandidates.map(async (existing) => {
+      if (!existing.fileUri) return;
+      try {
+        upgraded.set(existing.id, await hashComposerAttachmentFile(existing.fileUri));
+      } catch {
+        // Keep the existing digest if the legacy draft file can no longer be read.
+      }
+    }),
+  );
+  return upgraded;
+}
+
 /** Leave out existingCount when the draft store caps after its duplicate check. */
 export async function convertPastedImagesToAttachments(input: {
   readonly uris: ReadonlyArray<string>;

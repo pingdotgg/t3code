@@ -1,4 +1,5 @@
 import {
+  collectLegacyPastedImageDigestUpgrades,
   pickComposerFiles,
   pickComposerMedia,
   type ComposerMediaSource,
@@ -16,6 +17,7 @@ import {
   clearComposerDraft,
   getComposerDraftSnapshot,
   releaseUnusedComposerAttachmentFiles,
+  upgradeLegacyPastedImageDigests,
 } from "./use-composer-drafts";
 
 const imagePreparations = new Map<string, Set<(threadKey: string | null) => void>>();
@@ -50,10 +52,32 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
         await releaseUnusedComposerAttachmentFiles(result.attachments);
         return { error: null, rejected: 0 };
       }
+      const upgraded = await collectLegacyPastedImageDigestUpgrades(
+        getComposerDraftSnapshot(target).attachments,
+        result.attachments,
+      );
+      const latestTarget = currentDestination();
+      if (latestTarget === null || (latestTarget === key && !scope.isActive())) {
+        await releaseUnusedComposerAttachmentFiles(result.attachments);
+        return { error: null, rejected: 0 };
+      }
+      const digests =
+        latestTarget === target
+          ? upgraded
+          : await collectLegacyPastedImageDigestUpgrades(
+              getComposerDraftSnapshot(latestTarget).attachments,
+              result.attachments,
+            );
+      const finalTarget = currentDestination();
+      if (finalTarget === null || (finalTarget === key && !scope.isActive())) {
+        await releaseUnusedComposerAttachmentFiles(result.attachments);
+        return { error: null, rejected: 0 };
+      }
+      if (finalTarget === latestTarget) upgradeLegacyPastedImageDigests(finalTarget, digests);
       const rejected =
-        target === key
+        finalTarget === key
           ? scope.append(result.attachments, addition)
-          : appendUnsentQuestionAttachments(target, result.attachments, { addition });
+          : appendUnsentQuestionAttachments(finalTarget, result.attachments, { addition });
       return { error: result.error, rejected };
     },
     finish: () => {

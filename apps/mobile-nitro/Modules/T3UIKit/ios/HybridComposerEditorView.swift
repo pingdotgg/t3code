@@ -49,6 +49,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
 
   func setDocument(state: ComposerEditorState, chips: [ComposerChip]) throws {
     view.documentId = state.documentId
+    view.textView.documentId = state.documentId
     view.setDocument(
       text: state.text, chips: chips,
       selection: (Int(state.selectionStart), Int(state.selectionEnd)))
@@ -229,6 +230,7 @@ final class ComposerTextView: UITextView {
   private static let stalePastedImageAge: TimeInterval = 60 * 60
 
   var onPasteImages: (([String], Bool, Bool) -> Void)?
+  var documentId: Double = 0
   private var pendingImageLoads = 0
   var onPasteText: ((String) -> Void)?
   var onSubmit: ((Bool) -> Void)?
@@ -419,6 +421,7 @@ final class ComposerTextView: UITextView {
 
   private func stageImages(_ images: [UIImage]) {
     guard !images.isEmpty else { return }
+    let startedDocumentId = documentId
     pendingImageLoads += 1
     onPasteImages?([], true, false)
     Self.pasteStagingQueue.async { [weak self] in
@@ -432,6 +435,11 @@ final class ComposerTextView: UITextView {
           return
         }
         self.pendingImageLoads -= 1
+        if self.documentId != startedDocumentId {
+          Self.removeTemporaryFilesAsync(urls)
+          self.onPasteImages?([], self.pendingImageLoads > 0, false)
+          return
+        }
         self.onPasteImages?(urls, self.pendingImageLoads > 0, failed)
       }
     }
@@ -439,6 +447,7 @@ final class ComposerTextView: UITextView {
 
   func loadAttachments(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
+    let startedDocumentId = documentId
     pendingImageLoads += 1
     onPasteImages?([], true, false)
     let group = DispatchGroup()
@@ -505,6 +514,11 @@ final class ComposerTextView: UITextView {
         return
       }
       self.pendingImageLoads -= 1
+      if self.documentId != startedDocumentId {
+        Self.removeTemporaryFilesAsync(urls)
+        self.onPasteImages?([], self.pendingImageLoads > 0, false)
+        return
+      }
       self.onPasteImages?(urls, self.pendingImageLoads > 0, urls.count != providers.count)
     }
   }
