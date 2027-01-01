@@ -329,3 +329,28 @@ it("opens an IPv6 loopback link in the system browser through a forward", async 
   );
   expect(state.openExternal).not.toHaveBeenCalledWith("http://[::1]:5173/docs?x=1#top");
 });
+
+it("downloads raw GitHub HTML on an ordinary click and leaves modified clicks alone", async () => {
+  using _setup = setup();
+  await using screen = await renderMarkdown(
+    "[Guide](https://github.com/o/r/raw/main/Team%20Guide.html)",
+  );
+  const stopNavigation = (event: Event) => event.preventDefault();
+  window.addEventListener("click", stopNavigation);
+  try {
+    await userEvent.click(screen.anchor(), { modifiers: ["ControlOrMeta"] });
+    expect(state.download).not.toHaveBeenCalled();
+    await userEvent.click(screen.anchor());
+  } finally {
+    window.removeEventListener("click", stopNavigation);
+  }
+  expect(state.download).toHaveBeenCalledExactlyOnceWith("/work", {
+    resource: {
+      _tag: "github-media",
+      cwd: "/work",
+      url: "https://raw.githubusercontent.com/o/r/main/Team%20Guide.html",
+    },
+    name: "Team Guide.html",
+    mimeType: "text/html",
+  });
+});

@@ -18,7 +18,7 @@ const ATTACHMENT_PATH_PATTERN = /^\/user-attachments\/assets\/[\w-]+$/u;
 const LEGACY_ATTACHMENT_PATH_PATTERN = /^\/[^/]+\/[^/]+\/assets\/\d+\/[\w-]+$/u;
 const RELEASE_DOWNLOAD_PATH_PATTERN = /^\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/u;
 /** `blob` and `raw` both address file bytes; `raw` is the one the token is honoured on. */
-const REPOSITORY_FILE_PATTERN = /^\/([^/]+)\/([^/]+)\/(?:raw|blob)\/(.*[^/])$/u;
+const REPOSITORY_FILE_PATTERN = /^\/([^/]+)\/([^/]+)\/(raw|blob)\/(.*[^/])$/u;
 /** GitHub rejects 40-hex branch and tag names, and serves no SHA-256 repositories. */
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/u;
 
@@ -42,9 +42,10 @@ function media(
 }
 
 /** A branch or tag can move; a raw file is fixed only when read at a full commit SHA. */
-function rawFile(fetchUrl: string): SourceControlMediaUrl {
+function rawFile(fetchUrl: string, isRawLink = true): SourceControlMediaUrl {
   const ref = new URL(fetchUrl).pathname.split("/")[3] ?? "";
-  return media(fetchUrl, COMMIT_SHA_PATTERN.test(ref) ? { immutable: true } : {});
+  const file = media(fetchUrl, COMMIT_SHA_PATTERN.test(ref) ? { immutable: true } : {});
+  return isRawLink && /\.html?$/iu.test(file.fileName) ? { ...file, download: true } : file;
 }
 
 /** Where GitHub serves a Git LFS object; a raw read of an LFS-tracked file returns its pointer. */
@@ -70,7 +71,10 @@ export function gitHubMediaUrl(url: URL): SourceControlMediaUrl | null {
   if (gitHubReleaseAsset(url) !== null) return media(`https://github.com${url.pathname}`);
   const repositoryFile = REPOSITORY_FILE_PATTERN.exec(url.pathname);
   return repositoryFile
-    ? rawFile(`https://${RAW_HOST}/${repositoryFile[1]}/${repositoryFile[2]}/${repositoryFile[3]}`)
+    ? rawFile(
+        `https://${RAW_HOST}/${repositoryFile[1]}/${repositoryFile[2]}/${repositoryFile[4]}`,
+        repositoryFile[3] === "raw" || url.searchParams.get("raw") === "true",
+      )
     : null;
 }
 

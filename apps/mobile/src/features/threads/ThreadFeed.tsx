@@ -1,3 +1,4 @@
+import { sourceControlDownload } from "@t3tools/client-runtime/source-control-clients";
 import type { AppLinkContext } from "@t3tools/client-runtime/app-links";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
@@ -4202,6 +4203,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
 
     if (presentation.href) {
+      const download = sourceControlDownload(presentation.href, props.workspaceRoot);
+      if (download) {
+        shareFileChip(download);
+        return;
+      }
       if (/^https?:\/\//i.test(presentation.href) && isPdfFile({ name: presentation.href })) {
         openPreview(markdownLinkScope, {
           file: { kind: "pdf", uri: presentation.href, name: "Document.pdf", webLink: true },

@@ -156,6 +156,15 @@ describe("GitHub media URLs", () => {
     ).toBe("https://github.com/owner/repo/releases/download/release%2Fv1/shot.png");
   });
 
+  it("downloads raw HTML but leaves repository pages and other files alone", () => {
+    expect(
+      media("https://raw.githubusercontent.com/o/r/main/guide.HTML?token=test")?.download,
+    ).toBe(true);
+    expect(media("https://github.com/o/r/blob/main/guide.htm?raw=true")?.download).toBe(true);
+    expect(media("https://github.com/o/r/blob/main/guide.html")?.download).toBeUndefined();
+    expect(media("https://github.com/o/r/raw/main/guide.html.txt")?.download).toBeUndefined();
+  });
+
   it("claims nothing a request without a credential loads just as well", () => {
     for (const url of [
       "https://example.com/shot.png",

@@ -1654,6 +1654,15 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       expect(response.headers["content-type"]).toBe("image/png");
       expect(response.headers["content-length"]).toBe("5");
 
+      const html = yield* sourceControlMediaResponse(
+        { ...asset, url: "https://raw.githubusercontent.com/owner/repo/main/guide.html" },
+        {},
+      );
+      expect(html.status).toBe(206);
+      expect(html.headers["content-type"]).toBe("application/octet-stream");
+      expect(html.headers["content-disposition"]).toBe("attachment");
+      expect(html.headers["x-content-type-options"]).toBe("nosniff");
+
       // A pull request's own repository wins over the checkout it is shown in.
       yield* sourceControlMediaResponse({ ...asset, repository: "enterprise/private" }, {});
       expect(fetched.at(-1)?.repository).toBe("enterprise/private");

@@ -1,3 +1,4 @@
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
 import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
 import {
   HostCredentialSettings,
@@ -40,6 +41,19 @@ export {
 } from "@t3tools/source-control-core/shared/definition";
 
 export const sourceControlClients = builtInSourceControlDefinitions;
+
+export function sourceControlDownload(href: string, cwd: string | null | undefined) {
+  if (!cwd) return null;
+  const media = sourceControlClients.mediaUrl(href);
+  if (!media?.download) return null;
+  return {
+    name: media.fileName,
+    mimeType: "text/html",
+    resource: { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd, url: media.fetchUrl },
+  } as const;
+}
+
+export type SourceControlDownload = NonNullable<ReturnType<typeof sourceControlDownload>>;
 
 /** What a host writes before a change request's number, as GitLab's `!12`. */
 export function changeRequestSigil(kind: string | null | undefined): PullRequestReferenceSigil {
