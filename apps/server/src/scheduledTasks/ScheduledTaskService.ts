@@ -1007,12 +1007,13 @@ export const layer = Layer.effect(
     const awaitsPreparationRetry = sql`(next_run_at IS NOT NULL
       AND pending_outcome_message_id IS NOT NULL AND last_run_status = 'failed' AND ${usedOnce})`;
 
-    // Recover a first binding before releasing an unedited launch. The queued snapshot
-    // predates the mode chosen at dispatch, and a later edit may have unbound the thread.
+    // Recover a first binding before the running marker goes. The queued snapshot predates the
+    // mode chosen at dispatch. An edit or pause since then moves updated_at and wins; a task
+    // that was already paused when Run now started is still recovered.
     // A timed run or Run now keys its launch by its start instead of a delivery.
     const recoveredThread = (directRunIds: ReadonlyArray<string>) => sql`
       CASE WHEN last_run_status = 'running' AND thread_id IS NULL AND thread_mode != 'new_thread'
-        AND enabled = 1 AND updated_at = last_run_at
+        AND updated_at = last_run_at
       THEN (
         SELECT t.thread_id FROM orchestration_command_receipts r
         JOIN orchestration_v2_projection_threads t ON t.thread_id = r.aggregate_id
@@ -1955,18 +1956,23 @@ export const layer = Layer.effect(
         // files, and the transaction holds SQLite's writer lock.
         const origin = yield* readWebhookOrigin;
         const record = Effect.gen(function* () {
+          let [row] = yield* getRows(task.id);
           // Completion replaces the running marker needed to recover a missing first binding.
           if (
-            webhook !== undefined &&
             runSucceeded &&
             boundThreadId === null &&
-            threadMode !== "new_thread"
+            threadMode !== "new_thread" &&
+            row?.thread_id === null
           ) {
-            yield* sql`UPDATE scheduled_tasks SET thread_id = ${recoveredWebhookThread}
-              WHERE task_id = ${task.id} AND thread_id IS NULL
-                AND last_run_webhook_delivery_id = ${webhook.deliveryId}`;
+            const [binding] = yield* sql<{ thread_id: string | null }>`
+              UPDATE scheduled_tasks SET thread_id = ${recoveredThread([commandId])}
+              WHERE task_id = ${active.id} AND created_at = ${active.createdAt}
+                AND project_id = ${active.projectId} AND last_run_at = ${startedAtIso}
+                AND last_run_webhook_delivery_id IS ${webhook?.deliveryId ?? null}
+              RETURNING thread_id
+            `;
+            if (binding !== undefined) row = { ...row, thread_id: binding.thread_id };
           }
-          const [row] = yield* getRows(task.id);
           const current = row === undefined ? null : yield* decodeRow(row, origin);
           const scheduleSource = current ?? task;
           // An unscheduled run starts a fresh interval, unless an edit during dispatch saved a new slot.

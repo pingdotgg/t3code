@@ -1435,6 +1435,7 @@
   "8ccd49089de176a5": "Could not load this list",
   "2dfb700529bc5ad4": "Add",
   "df0efc81cb7bcfa1": ["Version ", ["version"]],
+  "08ee131f304c3cfa": "Commit",
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
   "8970e5abf453eb43": "The desktop app on this machine closes and relaunches to update.",
   "8333c0f3842c63a9": "Restarts T3 Code. Running threads may be interrupted.",
@@ -3117,6 +3118,8 @@
   "6b5c7ae770d1cd1c": ["Could not add ", ["provider"]],
   "d9fa5c9ce5143da4": ["T3 Code uses the name ", ["name"], " for the provider itself. Choose another one for this account."],
   "964bf1f1730cb384": [["provider"], " isn't installed"],
+  "3ec291a05872d6fc": "Hold phone alerts while you're at your computer",
+  "cfeaffbcbdad649a": "A finished turn waits up to two minutes, and reading it first skips the alert. Approvals, questions and failures alert right away.",
   "a4656c0da1840e7b": ["Using ", ["names"], " requires ", ["providerName"], " ", ["version"], " or newer, but the claude-code Homebrew cask only has ", ["latestVersion"], ". Switch to the claude-code@latest cask: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -4138,8 +4141,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " of ", ["total"], " agent working"], "other": [["live"], " of ", ["total"], " agents working"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agent done"], "other": [["count"], " agents done"] }]],
   "45fefda8ed839d5d": "Could not synchronize the thread.",
   "da591440b6b0d949": "Could not load earlier activity.",
   "716d2957c562c136": "Work history changed. Retry loading it.",
@@ -7443,7 +7444,6 @@
   "984d1a8ef47aef2a": "No models match.",
   "0bbd6d5274c50a2d": ["Show all ", ["count"], " models"],
   "344b046f45cf423f": "Fold background updates",
-  "4bbbaafe1ee73673": "Hide again",
   "602dbc9e83d974ac": "Custom model",
   "7949e3e9b0d3ddc1": "Text generator",
   "b7ed9428405781b8": "Usage source",

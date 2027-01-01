@@ -20,6 +20,7 @@ import {
   resolveUserMessageDelivery,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  withLiteralBareMarkers,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
@@ -569,7 +570,9 @@ function AutomationMessageRow({
             <div
               ref={revealRef}
               hidden={!expanded}
-              className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
+              aria-keyshortcuts="Space Shift+Space"
+              className="max-h-96 overflow-auto px-3 pb-3"
+              data-thread-find-scroll=""
               data-thread-find-text="true"
             >
               <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
@@ -1277,10 +1280,9 @@ function UserTimelineRow({
               ref={folded ? revealFoldRef : undefined}
               hidden={folded && !expanded}
               dir={markdownProseDirection(resolvedContext.text)}
-              className={cn(
-                folded && "px-3 pb-3",
-                folded && !ctx.findActive && "max-h-96 overflow-auto",
-              )}
+              aria-keyshortcuts={folded ? "Space Shift+Space" : undefined}
+              className={cn(folded && "max-h-96 overflow-auto px-3 pb-3")}
+              data-thread-find-scroll={folded ? "" : undefined}
             >
               {!mediaAboveText && mediaBlock}
               {userAudio.length > 0 ? (
@@ -1636,7 +1638,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   };
   return (
     <ChatMarkdown
-      text={text}
+      text={withLiteralBareMarkers(text)}
       cwd={props.markdownCwd}
       threadRef={ctx.threadRef ?? undefined}
       skills={props.skills}
