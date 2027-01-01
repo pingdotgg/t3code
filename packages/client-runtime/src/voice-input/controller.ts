@@ -390,8 +390,8 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
   }
   if (isVoiceTranscriptionError(error)) {
     const failure = messageFromError(error);
-    return error.code === "transcription-failed"
-      ? { ...failure, code: "transcription-failed" }
+    return error.code === "transcription-failed" || error.code === "no-speech"
+      ? { ...failure, code: error.code }
       : failure;
   }
   return {
@@ -732,8 +732,10 @@ export class VoiceInputController {
           ));
       } catch (error) {
         if (this.isCurrent(operationToken)) {
+          const failure = transcriptionFailure(error);
           if (
             this.dependencies.retryFailedRecording &&
+            failure.code !== "no-speech" &&
             errorCode(error) !== "preparation-failed" &&
             fromFile &&
             recordingUri
@@ -744,7 +746,7 @@ export class VoiceInputController {
               transcription,
             };
           }
-          this.setFailure(transcriptionFailure(error), "retry");
+          this.setFailure(failure, "retry");
         }
         return;
       }
