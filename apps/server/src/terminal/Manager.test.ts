@@ -20,6 +20,7 @@ import {
   type TerminalOpenInput,
 } from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { LinuxGraphicalSessionEnv } from "@t3tools/shared/linuxGraphicalSessionEnv";
 import * as FfiRs from "ffi-rs";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
@@ -2437,6 +2438,35 @@ it.layer(
             },
           },
         }),
+      ),
+    ),
+  );
+
+  it.effect("a terminal on a display-less Linux service gets the desktop session's display", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: { PATH: "/usr/bin:/bin" },
+        resolveProviderInstanceEnvironment: (_id, env) =>
+          Effect.succeed({ env: { ...env }, unset: ["WAYLAND_DISPLAY"] }),
+      });
+      yield* manager.open(openInput({ terminalId: "plain" }));
+      yield* manager.open(
+        openInput({ terminalId: "unset", providerInstanceId: ProviderInstanceId.make("codex") }),
+      );
+      yield* manager.open(openInput({ terminalId: "override", env: { DISPLAY: ":99" } }));
+
+      expect(ptyAdapter.spawnInputs.map(({ env }) => [env.DISPLAY, env.WAYLAND_DISPLAY])).toEqual([
+        [":0", "wayland-1"],
+        [":0", undefined],
+        // An Xvfb terminal must not reach the real desktop through Wayland.
+        [":99", undefined],
+      ]);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, { PATH: "/usr/bin:/bin" }),
+      Effect.provideService(
+        LinuxGraphicalSessionEnv,
+        Effect.succeed({ DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-1" }),
       ),
     ),
   );

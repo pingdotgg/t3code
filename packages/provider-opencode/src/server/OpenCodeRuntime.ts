@@ -44,6 +44,10 @@ import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  LinuxGraphicalSessionEnv,
+  withLinuxGraphicalSessionEnv,
+} from "@t3tools/shared/linuxGraphicalSessionEnv";
+import {
   DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
 } from "@t3tools/shared/model";
@@ -534,6 +538,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
   const hostPlatform = yield* HostProcess.Platform;
   const serverLedger = yield* OpenCodeServerLedger.OpenCodeServerLedger;
   const agentScope = yield* AgentScope;
+  const readGraphicalSessionEnv = yield* LinuxGraphicalSessionEnv;
   const random = yield* SecureRandom.SecureRandom;
   // npm's Windows shim lets the child escape libuv kill-on-close; run its executable directly.
   const resolveCommand = (command: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
@@ -667,18 +672,22 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       yield* Scope.addFinalizer(runtimeScope, agentScope.stop(launch.unit));
     }
     const ledgerScope = yield* Scope.fork(runtimeScope);
+    const spawnEnv = yield* withLinuxGraphicalSessionEnv(
+      {
+        ...input.environment,
+        OPENCODE_SERVER_PASSWORD: serverPassword,
+        // The value is set explicitly (rather than relying on inheritance) because
+        // `extendEnv` is false whenever `input.environment` is provided.
+        OPENCODE_CONFIG_CONTENT: resolveOpenCodeConfigContent(input.environment),
+      },
+      readGraphicalSessionEnv,
+    );
     const child = yield* spawner
       .spawn(
         ChildProcess.make(spawnCommand.command, spawnCommand.args, {
           detached: hostPlatform !== "win32",
           shell: spawnCommand.shell,
-          env: {
-            ...input.environment,
-            OPENCODE_SERVER_PASSWORD: serverPassword,
-            // The value is set explicitly (rather than relying on inheritance) because
-            // `extendEnv` is false whenever `input.environment` is provided.
-            OPENCODE_CONFIG_CONTENT: resolveOpenCodeConfigContent(input.environment),
-          },
+          env: spawnEnv,
           extendEnv: input.environment === undefined,
         }),
       )

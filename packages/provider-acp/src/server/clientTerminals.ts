@@ -14,6 +14,11 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  hasGraphicalLinuxSession,
+  LinuxGraphicalSessionEnv,
+  withLinuxGraphicalSessionEnv,
+} from "@t3tools/shared/linuxGraphicalSessionEnv";
 import { gitForWindowsBash, SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 const MAX_LIVE_TERMINALS = 16;
@@ -194,6 +199,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
   options: AcpClientTerminalsOptions,
 ): Effect.fn.Return<AcpClientTerminals, never, ChildProcessSpawner.ChildProcessSpawner> {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const readGraphicalSessionEnv = yield* LinuxGraphicalSessionEnv;
   const forceKillAfter = options.forceKillAfter ?? "5 seconds";
   const isWindows = yield* HostProcess.isWindows;
   const resolveExecutable = yield* SpawnExecutableResolution;
@@ -273,12 +279,18 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
             ),
           );
           const sessionEnvironment = options.environmentForSession?.(request.sessionId);
-          const environment = mergeEnvironments(isWindows, [
-            Object.entries(inheritedEnvironment),
+          const explicitEnvironment = mergeEnvironments(isWindows, [
             Object.entries(sessionEnvironment ?? {}),
             (request.env ?? []).map((variable) => [variable.name, variable.value] as const),
             // Last, so neither the host nor the request can name another session as the owner.
             [[LISTENER_OWNER_ENV, listenerOwner(options.providerSessionId)]],
+          ]);
+          const effectiveInherited = hasGraphicalLinuxSession(explicitEnvironment)
+            ? inheritedEnvironment
+            : yield* withLinuxGraphicalSessionEnv(inheritedEnvironment, readGraphicalSessionEnv);
+          const environment = mergeEnvironments(isWindows, [
+            Object.entries(effectiveInherited),
+            Object.entries(explicitEnvironment),
           ]);
           // Agents that send shell source write bash; Node's shell on Windows is cmd.exe.
           const gitExecutable =

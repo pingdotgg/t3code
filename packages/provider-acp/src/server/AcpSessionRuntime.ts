@@ -20,6 +20,7 @@ import * as EffectAcpClient from "effect-acp/client";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpProtocol from "effect-acp/protocol";
+import { withLinuxGraphicalSessionEnv } from "@t3tools/shared/linuxGraphicalSessionEnv";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   trackAgentProcess,
@@ -376,13 +377,15 @@ export const spawnAcpAgent = Effect.fn("AcpSessionRuntime.spawnAcpAgent")(functi
   const commandLookupEnv = spawnExtendsEnv(spawn)
     ? { ...process.env, ...spawn.env }
     : (spawn.env ?? {});
+  const launchEnv = yield* withLinuxGraphicalSessionEnv(commandLookupEnv);
+  const spawnEnv = launchEnv === commandLookupEnv ? spawn.env : launchEnv;
   const agentScope = yield* AgentScope;
   const scopedLaunch = yield* agentScope.wrap({
     command: spawnCommand.command,
     args: spawnCommand.args,
     name: "acp",
     threadId,
-    env: commandLookupEnv,
+    env: launchEnv,
     ...(shared ? { shared } : {}),
   });
   // A shell launch (a Windows .cmd) keeps its command line; its scope can only hold it once it runs.
@@ -395,7 +398,7 @@ export const spawnAcpAgent = Effect.fn("AcpSessionRuntime.spawnAcpAgent")(functi
     .spawn(
       ChildProcess.make(scopedSpawnCommand.command, scopedSpawnCommand.args, {
         ...(spawn.cwd ? { cwd: spawn.cwd } : {}),
-        ...(spawn.env || scopedLaunch.env ? { env: { ...spawn.env, ...scopedLaunch.env } } : {}),
+        ...(spawnEnv || scopedLaunch.env ? { env: { ...spawnEnv, ...scopedLaunch.env } } : {}),
         extendEnv: spawnExtendsEnv(spawn),
         shell: scopedSpawnCommand.shell,
         // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.

@@ -106,6 +106,7 @@ import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations"
 import { matchSkillMentions, SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { withLinuxGraphicalSessionEnv } from "@t3tools/shared/linuxGraphicalSessionEnv";
 import {
   COMPUTER_USE_TOOL_SOURCE,
   dynamicToolSurface,
@@ -2463,10 +2464,10 @@ export const openCodexAppServerClient: (
   const agentScope = yield* AgentScope;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const scope = yield* Scope.Scope;
-  const environment = {
+  const environment = yield* withLinuxGraphicalSessionEnv({
     ...codexAppServerEnvironment(input.environment),
     ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
-  };
+  });
   const binaryPath = input.settings.binaryPath || "codex";
   const args = yield* resolveCodexAppServerArgs({
     binaryPath,

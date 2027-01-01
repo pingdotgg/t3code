@@ -10,6 +10,10 @@ import {
 } from "@t3tools/shared/AgentScope";
 import { markdownCodeRanges } from "@t3tools/shared/markdownLinks";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import {
+  LinuxGraphicalSessionEnv,
+  withLinuxGraphicalSessionEnv,
+} from "@t3tools/shared/linuxGraphicalSessionEnv";
 import { commandDescription } from "@t3tools/shared/toolActivity";
 import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -461,6 +465,7 @@ interface PiWake {
 export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAdapterOptions) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope;
+  const readGraphicalSessionEnv = yield* LinuxGraphicalSessionEnv;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -567,12 +572,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
           });
+          const spawnEnv = yield* withLinuxGraphicalSessionEnv(launch.env, readGraphicalSessionEnv);
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
             args: launch.args,
             name: "pi",
             threadId: input.threadId,
-            env: launch.env,
+            env: spawnEnv,
           });
           // Finalizers run in reverse order: reap detached work after terminating Pi.
           const scopeUnit = scopedLaunch.unit;
@@ -582,7 +588,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             command: scopedLaunch.command,
             args: scopedLaunch.args,
             cwd,
-            env: launch.env,
+            env: spawnEnv,
             hold: (pid) =>
               scopeUnit === undefined
                 ? trackAgentProcess(agentScope, connectionScope, pid, "pi", input.threadId)
