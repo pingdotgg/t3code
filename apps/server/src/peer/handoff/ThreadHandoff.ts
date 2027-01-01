@@ -44,11 +44,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 import { trimToCodeUnits } from "@t3tools/shared/String";
 
-import {
-  providerOptionDescriptors,
-  runtimeModeRank,
-  withoutAgentModePicks,
-} from "../../mcp/delegatedTaskModes.ts";
+import { modelSelectionWithinMode, runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { type ProjectListRow, ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
@@ -974,21 +970,14 @@ const make = Effect.gen(function* () {
         subagentReports(subagents, extras),
       );
       const runtimeMode = yield* modeWithinLink(handoff.environmentId, thread.runtimeMode);
-      const filteredOptions =
-        runtimeMode === "full-access"
-          ? undefined
-          : withoutAgentModePicks(
-              thread.modelSelection.options,
-              providerOptionDescriptors(
-                (yield* providerRegistry.getProviders).find(
-                  (provider) => provider.instanceId === thread.modelSelection.instanceId,
-                ),
-              ),
-            );
-      const modelSelection =
-        filteredOptions === undefined
-          ? thread.modelSelection
-          : { ...thread.modelSelection, options: filteredOptions };
+      // Older environments refuse the whole move over an agent mode pick below full access.
+      const modelSelection = modelSelectionWithinMode(
+        thread.modelSelection,
+        runtimeMode,
+        (yield* providerRegistry.getProviders).find(
+          (provider) => provider.instanceId === thread.modelSelection.instanceId,
+        ),
+      );
       const importArgs = {
         source: {
           environmentId: hereId,

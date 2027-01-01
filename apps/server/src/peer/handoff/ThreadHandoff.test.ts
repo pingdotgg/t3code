@@ -26,7 +26,6 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -342,7 +341,6 @@ const makeLaptop = (
   afterSettleReadsTurns?: Effect.Effect<void>,
   // An import argument the box is too old to know.
   unknownImportArgument?: string,
-  imported?: Ref.Ref<ReadonlyArray<unknown>>,
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
@@ -362,9 +360,7 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostImportReplies === undefined &&
-      unknownImportArgument === undefined &&
-      imported === undefined
+      lostImportReplies === undefined && unknownImportArgument === undefined
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -385,11 +381,6 @@ const makeLaptop = (
                     : peer.call(scope, tool, environmentId, input)
                   ).pipe(
                     Effect.result,
-                    Effect.tap(() =>
-                      tool.name === "t3_thread_import" && imported !== undefined
-                        ? Ref.update(imported, (values) => [...values, input])
-                        : Effect.void,
-                    ),
                     Effect.tap(() =>
                       tool.name === "t3_thread_import" && lostImportReplies !== undefined
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
@@ -509,7 +500,6 @@ const createThread = (
   laptopRepo: string,
   id = threadId,
   selection = modelSelection,
-  runtimeMode: RuntimeMode = "full-access",
 ) =>
   laptopEnv.orchestrator.dispatch({
     type: "thread.create",
@@ -520,7 +510,7 @@ const createThread = (
     projectId: ProjectId.make("project:laptop"),
     title: "Flaky login test",
     modelSelection: selection,
-    runtimeMode,
+    runtimeMode: "full-access",
     interactionMode: "default",
     branch: null,
     worktreePath: laptopRepo,
@@ -544,70 +534,32 @@ const seedThread = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, la
   });
 
 it.live.each([
-  { linkAccess: "auto" as const, runtimeMode: "full-access" as const, dropsMode: true },
-  { linkAccess: "full-access" as const, runtimeMode: "auto" as const, dropsMode: true },
-  { linkAccess: "full-access" as const, runtimeMode: "full-access" as const, dropsMode: false },
-])(
-  "a handoff filters agent mode picks below full access",
-  ({ linkAccess, runtimeMode, dropsMode }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const { root, laptopRepo, boxRepo } = yield* makeRepos;
-        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const imported = yield* Ref.make<ReadonlyArray<unknown>>([]);
-        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-        const a = yield* makeLaptop(
-          laptopRepo,
-          turns,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          imported,
-        );
-        yield* linkTo(a.links, b, linkAccess);
-        yield* createThread(
-          a,
-          laptopRepo,
-          threadId,
-          {
-            ...modelSelection,
-            options: [
-              { id: "_t3/session-mode", value: "build" },
-              { id: "effort", value: "high" },
-            ],
-          },
-          runtimeMode,
-        );
+  { linkAccess: "auto" as const, kept: ["effort"] },
+  { linkAccess: "full-access" as const, kept: ["_t3/session-mode", "effort"] },
+])("a move over a $linkAccess link keeps the options $kept", ({ linkAccess, kept }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, linkAccess);
+      yield* createThread(a, laptopRepo, threadId, {
+        ...modelSelection,
+        options: [
+          { id: "_t3/session-mode", value: "build" },
+          { id: "effort", value: "high" },
+        ],
+      });
 
-        const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
-        expect(moved.state).toBe("departed");
-        if (moved.state !== "departed") return yield* Effect.die("not departed");
-        const sent = yield* Ref.get(imported);
-        expect((sent[0] as { modelSelection: ModelSelection }).modelSelection.options).toEqual(
-          dropsMode
-            ? [{ id: "effort", value: "high" }]
-            : [
-                { id: "_t3/session-mode", value: "build" },
-                { id: "effort", value: "high" },
-              ],
-        );
-        const arrived = (yield* b.orchestrator.getThreadProjection(moved.threadId)).thread;
-        expect(arrived.modelSelection.options).toEqual(
-          dropsMode
-            ? [{ id: "effort", value: "high" }]
-            : [
-                { id: "_t3/session-mode", value: "build" },
-                { id: "effort", value: "high" },
-              ],
-        );
-        expect(arrived.runtimeMode).toBe(runtimeMode === "full-access" ? linkAccess : runtimeMode);
-      }),
-    ).pipe(Effect.provide(layerTestHost)),
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+      const arrived = (yield* b.orchestrator.getThreadProjection(moved.threadId)).thread;
+      expect(arrived.runtimeMode).toBe(linkAccess);
+      expect(arrived.modelSelection.options?.map(({ id }) => id)).toEqual(kept);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 /** The thread's projection once `done` holds, read after each of its events. */

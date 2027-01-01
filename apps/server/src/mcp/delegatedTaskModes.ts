@@ -147,6 +147,17 @@ export const providerOptionDescriptors = (
 ): ReadonlyArray<ProviderOptionDescriptor> =>
   provider?.models.flatMap((model) => model.capabilities?.optionDescriptors ?? []) ?? [];
 
+/** `selection` for a thread that runs in `runtimeMode`, where only full access keeps an agent mode pick. */
+export const modelSelectionWithinMode = (
+  selection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  provider: Parameters<typeof providerOptionDescriptors>[0],
+): ModelSelection => {
+  if (runtimeMode === "full-access") return selection;
+  const options = withoutAgentModePicks(selection.options, providerOptionDescriptors(provider));
+  return options === undefined ? selection : { ...selection, options };
+};
+
 /** The task as its child receives it, with the role the caller asked for. */
 export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
   // Providers run a native slash command only when the prompt starts with one.
