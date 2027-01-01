@@ -4008,9 +4008,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...(read === "only later"
               ? [
                   ...req("message.list", "<any>", { status: 500, body: { message: "Broken" } }),
+                  ...activeSeq(),
                   ...req("message.list", "<any>", { status: 500, body: { message: "Broken" } }),
-                  ...msgList([], { limit: "50" }),
-                  out("event.subscribe"),
                   ...activeSeq(),
                 ]
               : []),
@@ -4993,7 +4992,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect.each([{ history: "answers 500" }, { history: "never answers" }])(
+  it.effect.each([
+    { history: "answers 500" },
+    { history: "never answers" },
+    { history: "takes 6 seconds" },
+    { history: "takes 6 seconds and its run goes on" },
+  ])(
     "[#70636] ends other threads' turns after a reconnect while one thread's history $history",
     ({ history }) =>
       Effect.gen(function* () {
@@ -5013,10 +5017,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           content: [{ type: "text", text }],
           finish: "stop",
         });
-        const resubscribed = (active: Record<string, unknown>) => [
-          out("event.subscribe"),
-          ...activeSeq(active),
+        const refused = history === "answers 500";
+        const goesOn = history.endsWith("goes on");
+        const gap = [answer("msg_other_gap", "Sent while down."), userMsg(OTHER_PROMPT, "hi")];
+        const running = { [OTHER]: { type: "running" } };
+        const whole = [
+          ...activeSeq(goesOn ? running : {}),
+          ...list(OTHER, {
+            data: goesOn
+              ? gap
+              : [idleMsg("msg_idle", "succeeded", 4), answer("msg_other_last", "Last."), ...gap],
+            cursor: {},
+          }),
         ];
+        const lastOfOther = [textEnded("msg_other_last", "Last.", OTHER), execOk(OTHER)];
         const harness = yield* openHarness(
           [
             ...opening,
@@ -5028,36 +5042,32 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...instructionsPut(SESSION),
             ...promptSeq("<any>", PROMPT_ID),
             { type: "runtime_exit", status: "success" },
-            ...resubscribed({ [OTHER]: { type: "running" }, [SESSION]: { type: "running" } }),
+            out("event.subscribe"),
+            ...activeSeq({ ...running, [SESSION]: { type: "running" } }),
             ...list(OTHER, failure),
             ...list(SESSION, { data: [userMsg(PROMPT_ID, "hi")], cursor: {} }),
             ...openRequests([], [], OTHER),
             ...openRequests(),
-            ...list(OTHER, failure),
-            textEnded("msg_other_last", "Last.", OTHER),
-            execOk(OTHER),
+            ...(refused ? [...activeSeq(running), ...list(OTHER, failure)] : whole),
+            ...(refused || goesOn ? lastOfOther : []),
             textEnded(ASSISTANT, "Hello"),
             execOk(),
-            ...list(OTHER, failure),
-            ...list(OTHER, { data: [], cursor: {} }),
-            ...resubscribed({}),
-            ...list(OTHER, {
-              data: [
-                idleMsg("msg_idle", "succeeded", 4),
-                answer("msg_other_last", "Last."),
-                answer("msg_other_gap", "Sent while down."),
-                userMsg(OTHER_PROMPT, "hi"),
-              ],
-              cursor: {},
-            }),
+            ...(refused ? whole : []),
           ],
           {
-            beforeResponse: (path) =>
-              path.endsWith(`${OTHER}/message`) && ++reads <= 3
-                ? Deferred.succeed(reading, undefined).pipe(
-                    Effect.andThen(history === "never answers" ? Effect.never : Effect.void),
-                  )
-                : Effect.void,
+            beforeResponse: (path) => {
+              if (!path.endsWith(`${OTHER}/message`)) return Effect.void;
+              reads += 1;
+              return Deferred.succeed(reading, undefined).pipe(
+                Effect.andThen(
+                  history.startsWith("takes")
+                    ? Effect.sleep("6 seconds")
+                    : history === "never answers" && reads === 1
+                      ? Effect.never
+                      : Effect.void,
+                ),
+              );
+            },
           },
         );
         const ensure = (id: ThreadId) =>
@@ -5075,8 +5085,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* Deferred.await(reading);
         yield* TestClock.adjust("6 seconds");
         assert.equal((yield* Fiber.join(ended)).status, "completed");
-        assert.deepEqual(asstTexts(harness), ["Hello"]);
-        assert.lengthOf(harness.terminals(), 1);
+        assert.equal(asstTexts(harness)[0], "Hello");
         const recovered = yield* stuck.awaitTerminal().pipe(Effect.forkScoped);
         yield* TestClock.adjust("25 seconds");
         assert.equal((yield* Fiber.join(recovered)).status, "completed");
@@ -5101,6 +5110,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...activeSeq({ [SESSION]: { type: "running" } }),
             ...failed,
             ...openRequests(),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
             ...failed,
             ...(over
               ? [
@@ -5143,6 +5153,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...resubscribed,
           ...read(500),
           ...openRequests(),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
           ...read(401),
           ...resubscribed,
           ...read(401),
@@ -5184,12 +5195,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...activeSeq(ended === "after" ? { [CHILD]: { type: "running" } } : {}),
             ...list(CHILD, broken),
             ...(ended === "after" ? openRequests([], [], CHILD) : []),
+            ...activeSeq(ended === "after" ? { [CHILD]: { type: "running" } } : {}),
             ...list(CHILD, broken),
             ...(ended === "after"
               ? [subagentReport("msg_report", "Subagent failed", { state: "error" })]
               : []),
-            ...list(CHILD, { data: [], cursor: {} }),
-            out("event.subscribe"),
             ...activeSeq(),
             ...list(CHILD, {
               data: [
@@ -5260,9 +5270,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         out("event.subscribe"),
         ...activeSeq(running),
         ...list(CHILD, broken),
-        ...list(SESSION, { data: [userMsg(PROMPT_ID, "hi")], cursor: {} }),
         ...openRequests(),
         ...openRequests([], [], CHILD),
+        ...activeSeq(running),
         ...list(CHILD, broken),
         execOk(CHILD),
         ev(
@@ -5278,8 +5288,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ),
         textEnded("msg_parent", "All done."),
         ev("session.execution.succeeded", { sessionID: SESSION }, "parent-end"),
-        ...list(CHILD, { data: [], cursor: {} }),
-        out("event.subscribe"),
         ...activeSeq(),
         ...list(CHILD, {
           data: [
