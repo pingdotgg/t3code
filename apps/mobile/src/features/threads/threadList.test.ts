@@ -42,6 +42,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
+import { shouldFadeThreadRow } from "./thread-row-emphasis";
 import {
   buildThreadListItems,
   buildThreadListRowItems,
@@ -199,6 +200,7 @@ describe("resolveThreadListStatus", () => {
         connectionPhase,
       });
       expect(resolveThreadListStatus(thread)).toBe(expected);
+      expect(shouldFadeThreadRow({ status: expected, selected: false })).toBe(true);
       expect(resolveThreadListStatus({ ...thread, hasPendingApprovals: true })).toBe("approval");
       expect(resolveThreadListStatus({ ...thread, hasPendingUserInput: true })).toBe("input");
     },
