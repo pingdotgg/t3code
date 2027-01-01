@@ -5412,6 +5412,8 @@ export type OrchestrationV2GetTurnItemResult = typeof OrchestrationV2GetTurnItem
 export const OrchestrationV2SummarizeCommandInput = Schema.Struct({
   threadId: ThreadId,
   itemId: TurnItemId,
+  /** Changes with command text, independently of output streaming. Older clients omit it. */
+  revision: Schema.optional(Schema.Int),
 });
 export type OrchestrationV2SummarizeCommandInput = typeof OrchestrationV2SummarizeCommandInput.Type;
 

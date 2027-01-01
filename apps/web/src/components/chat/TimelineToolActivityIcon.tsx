@@ -57,9 +57,9 @@ export function ToolActionLabel({ label }: { label: string }) {
   if (separator < 0) return label;
   return (
     <>
-      <span className="font-medium">{label.slice(0, separator)}</span>
+      <span>{label.slice(0, separator)}</span>
       <span className="mx-1.5 opacity-50">·</span>
-      <bdi className="opacity-80">{label.slice(separator + 3)}</bdi>
+      <bdi className="font-medium text-foreground/90">{label.slice(separator + 3)}</bdi>
     </>
   );
 }

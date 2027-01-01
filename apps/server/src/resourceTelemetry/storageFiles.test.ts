@@ -21,6 +21,7 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as HostResources from "./HostResources.ts";
 import * as HostStorage from "./HostStorage.ts";
+import * as ResourceMonitorBinary from "./ResourceMonitorBinary.ts";
 import { makeStorageAnalysis } from "./storageAnalysis.ts";
 import { createStorageEngine } from "./storageEngine.ts";
 import * as StorageFiles from "./storageFiles.ts";
@@ -99,11 +100,31 @@ describe("host storage", () => {
         incomplete: true,
       };
       const startedAt = yield* Effect.scoped(
-        host.start(mount, Deferred.await(gate).pipe(Effect.as(scanResult)), true),
+        host.start(
+          mount,
+          (update) =>
+            Effect.gen(function* () {
+              update({ mount, entries: 2134, bytes: 8192 });
+              yield* Deferred.await(gate);
+              return scanResult;
+            }),
+          true,
+        ),
       );
+      const progress = yield* host.watchAnalysis(otherMount).pipe(
+        Stream.filter((value) => value.progress !== undefined),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      expect(progress).toEqual({
+        startedAt,
+        progress: { mount, entries: 2134, bytes: 8192 },
+        report: null,
+        error: null,
+      });
       expect((yield* current(host)).startedAt).toBe(startedAt);
-      expect(yield* host.start(mount, Effect.die("must not run twice"))).toBe(startedAt);
-      expect(yield* host.start(otherMount, Effect.die("already included"))).toBe(startedAt);
+      expect(yield* host.start(mount, () => Effect.die("must not run twice"))).toBe(startedAt);
+      expect(yield* host.start(otherMount, () => Effect.die("already included"))).toBe(startedAt);
       yield* Deferred.succeed(gate, undefined);
       const done = yield* host.watchAnalysis(mount).pipe(
         Stream.filter((value) => value.startedAt === null),
@@ -114,7 +135,7 @@ describe("host storage", () => {
       expect(done.report.folder).toEqual(folder);
       const restarted = yield* make;
       expect(yield* current(restarted)).toEqual(done);
-      const next = yield* restarted.start(mount, Effect.never);
+      const next = yield* restarted.start(mount, () => Effect.never);
       yield* restarted.cancelAnalysis(mount, next + 1);
       expect((yield* current(restarted)).startedAt).toBe(next);
       yield* restarted.cancelAnalysis(mount, next);
@@ -239,6 +260,176 @@ describe("host storage", () => {
       yield* fs.rename(path.join(root, "old"), child);
       yield* fs.writeFileString(at("parent", "child", "file"), "x".repeat(123));
       expect((yield* scan(guarded, at("parent"))).totalBytes).toBe(123);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it("keeps distinct Btrfs subvolumes on their disk without following bind aliases", () => {
+    const mounts = [
+      "41 1 0:32 /@ / rw - btrfs /dev/disk1 rw,subvol=/@",
+      "42 1 0:33 /@home /home rw - btrfs /dev/disk1 rw,subvol=/@home",
+      "43 1 0:33 /@home/user /copy rw - btrfs /dev/disk1 rw,subvol=/@home",
+      "44 1 0:34 /@data /mnt/other rw - btrfs /dev/disk2 rw,subvol=/@data",
+      "45 1 0:35 / /home/network\\040share rw - nfs host:/share rw",
+    ];
+    expect(HostStorage.mountBoundaries(mounts.join("\n"), "/")).toEqual({
+      subvolumes: ["/home"],
+      mounts: ["/copy", "/mnt/other", "/home/network share"],
+    });
+  });
+
+  it.live("finds the monitor beside each standalone CLI without using checkout binaries", () =>
+    Effect.gen(function* () {
+      const { root, fs, path } = yield* fixture;
+      for (const platform of ["darwin", "linux", "win32"] as const) {
+        for (const arch of ["x64", "arm64"] as const) {
+          const dir = path.join(root, "resource-monitor", platform + "-" + arch);
+          const file = path.join(
+            dir,
+            platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor",
+          );
+          const candidates = ResourceMonitorBinary.ResourceMonitorBinary.pipe(
+            Effect.flatMap((monitor) => monitor.storageCandidates),
+            Effect.provide(
+              ResourceMonitorBinary.layer.pipe(
+                Layer.provide(Config.layerTest(root, path.join(root, "state"))),
+              ),
+            ),
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provideService(HostProcess.IsExecutable, true),
+            Effect.provideService(HostProcess.ExecutablePath, path.join(root, "akcode")),
+            Effect.provideService(HostProcess.Platform, platform),
+            Effect.provideService(HostProcess.Architecture, arch),
+          );
+          expect(yield* candidates).toEqual([]);
+          yield* fs.makeDirectory(dir, { recursive: true });
+          yield* fs.writeFileString(file, "");
+          yield* fs.chmod(file, 0o755);
+          expect(yield* candidates).toEqual([file]);
+        }
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "selects an index-capable debug monitor after a legacy release and verifies saved pages",
+    () =>
+      Effect.gen(function* () {
+        const { at, volume, fs, root, path } = yield* fixture;
+        if (volume.platform === "win32") return;
+        const release = path.join(root, "release");
+        const old = path.join(root, "size-only");
+        const debug = path.join(root, "debug");
+        const dir = path.join(root, "index");
+        const data = at("data");
+        yield* fs.writeFileString(data, "contents");
+        const ino = String((yield* Effect.promise(() => StorageFiles.metadata(data)))!.ino);
+        const page = {
+          entries: [{ path: data, bytes: 8, directory: false, ino }],
+          totalBytes: 8,
+          partial: false,
+          more: false,
+        };
+        yield* fs.writeFileString(
+          release,
+          `#!/bin/sh
+echo '{"type":"hello","version":3}'
+cat >/dev/null
+`,
+        );
+        yield* fs.writeFileString(
+          old,
+          `#!/bin/sh
+test "$2" != --index || echo incomplete > "$3"
+echo 'invalid disk usage arguments' >&2
+exit 1
+`,
+        );
+        yield* fs.writeFileString(
+          debug,
+          `#!/bin/sh
+if [ "$1" = --disk-list ]; then
+  echo '${JSON.stringify(page)}'
+else
+  test "$2" = --index || exit 1
+  echo scan 1 8 >&2
+  test ! -e "$3" || exit 1
+  echo index > "$3"
+  echo '{"engine":"dua-core","entries":[],"rootMeta":{"dev":"1","ino":"1"},"dirSizes":{},"totalBytes":8,"partial":false}'
+fi
+`,
+        );
+        for (const file of [release, old, debug]) yield* fs.chmod(file, 0o755);
+        const disk = { ...volume, engine: createStorageEngine([release, old, debug]) };
+        const updates: unknown[] = [];
+        const id = yield* Effect.promise((signal) =>
+          disk.engine.forVolume(disk).buildIndex(dir, signal, (value) => updates.push(value)),
+        );
+        if (!id) assert.fail("The working monitor was skipped");
+        expect(updates).toEqual([{ mount: volume.mount, entries: 1, bytes: 8 }]);
+        expect(
+          yield* Effect.promise((signal) =>
+            StorageFiles.indexedDirectory(disk, dir, id, { mount: volume.mount }, signal),
+          ),
+        ).toMatchObject({
+          totalBytes: 8,
+          entries: [{ path: data, bytes: 8 }],
+        });
+        expect(
+          yield* Effect.promise((signal) =>
+            createStorageEngine([release, old]).forVolume(volume).buildIndex(dir, signal),
+          ),
+        ).toBeUndefined();
+        yield* fs.writeFileString(
+          debug,
+          '#!/bin/sh\necho unfinished > "$3"\necho "database or disk is full" >&2\nexit 1\n',
+        );
+        yield* refused((signal) => disk.engine.forVolume(disk).buildIndex(dir, signal));
+        expect(yield* fs.readDirectory(dir)).toEqual([id + ".sqlite"]);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "accepts dua aggregate output for visible children while skipping links and ignored roots",
+    () =>
+      Effect.gen(function* () {
+        const { at, volume, fs, root, path } = yield* fixture;
+        if (volume.platform === "win32") return;
+        const dua = path.join(root, "dua");
+        yield* fs.writeFileString(
+          dua,
+          `#!/bin/sh
+test "$1" = "aggregate" && test "$2" = "--format" && test "$3" = "bytes" || exit 1
+test "$7" = "--ignore-dirs" && test "$8" = "${at("private")}" || exit 1
+printf '        17 b build cache\\n'
+`,
+        );
+        yield* fs.chmod(dua, 0o755);
+        yield* fs.makeDirectory(at("build cache"));
+        yield* fs.makeDirectory(at("private"));
+        yield* fs.symlink(at("private"), at("link"));
+        const engine = createStorageEngine(undefined, dua);
+        const disk = { ...volume, privatePaths: [at("private")], engine };
+        expect(yield* scan(disk)).toMatchObject({
+          totalBytes: 17,
+          partial: false,
+          entries: [{ name: "build cache", bytes: 17 }],
+        });
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("counts hard-linked files once across siblings without a monitor or dua", () =>
+    Effect.gen(function* () {
+      const { at, volume, fs, root, path } = yield* fixture;
+      yield* fs.makeDirectory(at("nested"));
+      yield* fs.writeFileString(at("first"), "123456");
+      yield* fs.link(at("first"), at("second"));
+      yield* fs.link(at("first"), at("nested", "third"));
+      yield* fs.writeFileString(at("nested", "other"), "abc");
+      const disk = { ...volume, engine: createStorageEngine(undefined, path.join(root, "no-dua")) };
+      const report = yield* scan(disk);
+      expect(report.totalBytes).toBe(9);
+      expect(report.entries.map((entry) => entry.bytes)).toEqual([6, 3, 0]);
+      expect(report.partial).toBe(false);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

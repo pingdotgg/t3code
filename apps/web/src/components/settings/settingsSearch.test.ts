@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { mSource, type Msg } from "gt-react";
 
 import {
@@ -44,6 +44,18 @@ const ITEMS: ReadonlyArray<SettingsSearchItem> = [
 ];
 
 describe("searchSettings", () => {
+  it("keeps speaker shortcuts out of mobile search even for a desktop host", () => {
+    using userAgent = vi.spyOn(navigator, "userAgent", "get");
+    userAgent.mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+    expect(searchSettings("Sony")[0]?.id).toBe("sony-home-theater");
+    for (const os of ["iPhone", "Android"]) {
+      userAgent.mockReturnValue(`Mozilla/5.0 (${os}) Mobile`);
+      expect(searchSettings("Sony")).toEqual([]);
+      expect(searchSettings("Subwoofer")).toEqual([]);
+      expect(searchSettings("System overview")[0]?.id).toBe("system-overview");
+    }
+  });
+
   it("matches titles, sections, and remembered setting details", () => {
     expect(searchSettings("word", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
     expect(searchSettings("network", ITEMS).map((item) => item.id)).toEqual(["network-access"]);

@@ -354,7 +354,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   darkThemeId: "t3-code",
   customThemes: [],
   toolCallVisibility: "showAll",
-  summarizeRunningCommands: false,
+  summarizeRunningCommands: true,
   fontId: null,
   monoFontId: "system",
   baseFontSize: DEFAULT_BASE_FONT_SIZE,

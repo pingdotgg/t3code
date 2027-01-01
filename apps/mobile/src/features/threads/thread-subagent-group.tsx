@@ -2,7 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import * as DateTime from "effect/DateTime";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { Pressable } from "react-native";
+import { Pressable, View } from "react-native";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -136,15 +137,28 @@ export function ThreadSubagentGroup(props: {
             <WorkLogIconSlot>
               <AgentMark item={agent} environmentId={props.environmentId} />
             </WorkLogIconSlot>
-            <Text
-              numberOfLines={1}
-              className="min-w-0 flex-1 font-t3-medium text-sm text-foreground"
-            >
-              {presentation.title}
-            </Text>
+            <View className="min-w-0 flex-1 gap-0.5 py-1.5">
+              <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">
+                {presentation.title}
+              </Text>
+              {presentation.runsOn ||
+              (presentation.detail && presentation.detail !== presentation.title) ? (
+                <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                  {[
+                    presentation.runsOn,
+                    presentation.detail !== presentation.title ? presentation.detail : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              ) : null}
+            </View>
             <AgentElapsed environmentId={props.environmentId} agent={agent} />
             <Text className="text-xs text-foreground-muted">{presentation.statusLabel}</Text>
             <SubagentStatusDot tone={presentation.tone} placement="sheet" />
+            {target ? (
+              <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
+            ) : null}
           </WorkLogPressable>
         );
       })}

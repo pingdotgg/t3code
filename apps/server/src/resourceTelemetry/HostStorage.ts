@@ -4,6 +4,7 @@ import {
   type HostStorageStartInput,
   type HostStorageReport,
   type HostStorageAnalysisState,
+  type HostStorageProgress,
   type HostScanDevCachesInput,
   type HostScanDevCachesResult,
   type HostCleanDevCachesInput,
@@ -19,6 +20,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isMacTccProtectedPath } from "@t3tools/shared/macFullDiskAccess";
 import { isNetworkPath } from "@t3tools/shared/path";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -41,6 +43,7 @@ import * as HostResources from "./HostResources.ts";
 import { makeStorageAnalysis } from "./storageAnalysis.ts";
 import {
   indexedDirectory,
+  analyzeDirectory,
   analyzeStoragePath,
   directory,
   planStorageChange,
@@ -90,23 +93,51 @@ const failed = (message: string) => (error: unknown) =>
 
 // The volume list hides virtual filesystems and folds Btrfs subvolumes into one disk.
 // A recursive scan still needs to stop before procfs, network mounts and other drives.
-function mountBoundaries(text: string, selected: string) {
-  const entries = text.split("\n").flatMap((line) => {
+export function mountBoundaries(text: string, selected: string) {
+  const entries = new Map<
+    string,
+    { device: string; type: string; source: string; root: string; subvolume: string | undefined }
+  >();
+  for (const line of text.split("\n")) {
     const fields = line.split(" ");
     const separator = fields.indexOf("-", 6);
-    if (separator < 0 || !fields[4]) return [];
+    if (separator < 0 || !fields[4]) continue;
     const mount = fields[4].replace(/\\([0-7]{3})/g, (_, oct: string) =>
       String.fromCharCode(Number.parseInt(oct, 8)),
     );
-    return [{ mount, type: fields[separator + 1], source: fields[separator + 2] }];
-  });
-  const root = entries.findLast((entry) => entry.mount === selected);
-  return entries
-    .filter(
-      (entry) =>
-        entry.type !== "btrfs" || root?.type !== entry.type || root.source !== entry.source,
-    )
-    .map((entry) => entry.mount);
+    entries.set(mount, {
+      device: fields[2]!,
+      type: fields[separator + 1]!,
+      source: fields[separator + 2]!,
+      root: fields[3]!,
+      subvolume: fields[separator + 3]
+        ?.split(",")
+        .find((opt) => opt.startsWith("subvol="))
+        ?.slice(7),
+    });
+  }
+  const root = entries.get(selected);
+  const mounts: string[] = [];
+  const subvolumes: string[] = [];
+  const seen = new Set([root?.device]);
+  for (const [mount, entry] of entries) {
+    if (mount === selected || !within(selected, mount)) continue;
+    // A Btrfs bind mount aliases content already in the tree. Only include distinct
+    // subvolume roots of this source, never a bind of a directory inside one.
+    if (
+      entry.type === "btrfs" &&
+      root?.type === entry.type &&
+      root.source === entry.source &&
+      !seen.has(entry.device) &&
+      entry.root === entry.subvolume
+    ) {
+      subvolumes.push(mount);
+      seen.add(entry.device);
+    } else {
+      mounts.push(mount);
+    }
+  }
+  return { mounts, subvolumes };
 }
 
 const make = Effect.gen(function* () {
@@ -121,9 +152,16 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const monitor = yield* ResourceMonitorBinary.ResourceMonitorBinary;
+  const resolveExecutable = yield* SpawnExecutableResolution;
   const engine = createStorageEngine(
-    yield* monitor.resolve.pipe(Effect.orElseSucceed(() => undefined)),
-    environment.T3CODE_DUA_PATH || "dua",
+    yield* monitor.storageCandidates,
+    async () =>
+      resolveExecutable(
+        environment.T3CODE_DUA_PATH?.trim() || (platform === "win32" ? "dua.exe" : "dua"),
+        platform,
+        environment,
+      ),
+    environment,
   );
   const scans = yield* Semaphore.make(4);
   const edits = yield* Semaphore.make(1);
@@ -182,37 +220,59 @@ const make = Effect.gen(function* () {
       ],
       real,
     );
-    const volumes = disks
-      .sort((a, b) => b.mount.length - a.mount.length)
-      .map(
-        ({ mount }) =>
-          ({
+    const volumes = yield* Effect.forEach(
+      disks.sort((a, b) => b.mount.length - a.mount.length),
+      ({ mount }) =>
+        Effect.gen(function* () {
+          const { mounts, subvolumes } =
+            mountInfo === null
+              ? { mounts: allDisks.map((disk) => disk.mount), subvolumes: [] as string[] }
+              : mountBoundaries(mountInfo, mount);
+          if (platform === "darwin" && mount === "/") {
+            // APFS firmlinks expose user data on the writable Data volume. Skip its
+            // second spelling so it cannot bypass home-directory exclusions.
+            mounts.push("/System/Volumes");
+            subvolumes.push("/System/Volumes/Data");
+          }
+          const devices = yield* Effect.forEach(
+            subvolumes.sort(),
+            (dir) =>
+              fs.lstat(dir).pipe(
+                Effect.map((info) =>
+                  info.type === "Directory" ? { path: dir, dev: String(info.dev) } : null,
+                ),
+                Effect.orElseSucceed(() => null),
+              ),
+            { concurrency: 4 },
+          );
+          return {
             mount,
             engine,
             platform,
             home: realHome,
             fullDiskAccess,
             privatePaths,
-            protectedRoots,
-            mounts:
-              mountInfo === null
-                ? allDisks.map((disk) => disk.mount)
-                : mountBoundaries(mountInfo, mount),
-          }) satisfies Volume,
-      );
+            protectedRoots: [...protectedRoots, ...subvolumes],
+            mounts,
+            devices: devices.filter((item) => item !== null),
+          } satisfies Volume;
+        }),
+    );
     return { volumes, projectRoots, shells };
   });
 
   const { start, savedFolder, indexDir, ...analysis } = yield* makeStorageAnalysis();
   const analyze = Effect.fn("HostStorage.analyze")(function* (
     input: HostStorageAnalyzeInput,
-    fresh?: readonly HostStorageAnalysis[],
+    fresh?: { volume: Volume; folders: readonly HostStorageAnalysis[] },
   ) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const version = yield* edits.withPermits(1)(Effect.sync(engine.version));
-      const selected = (yield* storage(input.mount)).volumes[0]!;
+      // A footprint pass already resolved the disk list and protected paths for
+      // every checkout. Repeating those probes per worktree scales quadratically.
+      const selected = fresh?.volume ?? (yield* storage(input.mount)).volumes[0]!;
       const snapshot = fresh
-        ? fresh.find((folder) => folder.mount === input.mount)
+        ? fresh.folders.find((folder) => folder.mount === input.mount)
         : yield* savedFolder(input.mount);
       // A worktree on a partially readable disk still needs an accurate local measurement.
       const indexId = fresh && snapshot?.partial ? undefined : snapshot?.indexId;
@@ -399,9 +459,10 @@ const make = Effect.gen(function* () {
     const volumeFor = (file: string) => volumes.find((volume) => within(volume.mount, file));
     const appVolume = volumeFor(config.baseDir);
     const appData = appVolume
-      ? yield* analyze({ mount: appVolume.mount, path: APP_STORAGE_PATH }).pipe(
-          Effect.orElseSucceed(() => null),
-        )
+      ? yield* analyze(
+          { mount: appVolume.mount, path: APP_STORAGE_PATH },
+          { volume: appVolume, folders: fresh },
+        ).pipe(Effect.orElseSucceed(() => null))
       : null;
     const worktrees: HostStorageReport["worktrees"][number][] = [];
     const seen = new Set<string>();
@@ -450,12 +511,14 @@ const make = Effect.gen(function* () {
         if (seen.has(key)) continue;
         if (worktrees.length === 500) return { worktrees, appData, incomplete: true };
         seen.add(key);
-        const mount = volumeFor(entry.path)?.mount ?? null;
+        const drive = volumeFor(entry.path);
+        const mount = drive?.mount ?? null;
         const measured =
-          mount && mount !== entry.path && !entry.prunable
-            ? yield* analyze({ mount, path: entry.path }, fresh).pipe(
-                Effect.orElseSucceed(() => null),
-              )
+          drive && drive.mount !== entry.path && !entry.prunable
+            ? yield* analyze(
+                { mount: drive.mount, path: entry.path },
+                { volume: drive, folders: fresh },
+              ).pipe(Effect.orElseSucceed(() => null))
             : null;
         if (!measured || measured.partial) incomplete = true;
         worktrees.push({
@@ -471,12 +534,10 @@ const make = Effect.gen(function* () {
     return { worktrees, appData, incomplete: incomplete || repositories.length > 500 };
   });
 
-  const collect = Effect.fn("HostStorage.collectAnalysis")(function* ({
-    mount,
-    profiles,
-    disk,
-    allDisks,
-  }: HostStorageStartInput) {
+  const collect = Effect.fn("HostStorage.collectAnalysis")(function* (
+    { mount, profiles, disk, allDisks }: HostStorageStartInput,
+    progress: (current: HostStorageProgress) => void,
+  ) {
     const targets = yield* storage();
     const selected = targets.volumes.find((volume) => volume.mount === mount);
     if (!selected)
@@ -486,22 +547,16 @@ const make = Effect.gen(function* () {
       Effect.tryPromise({
         try: async (signal) => {
           await directory(volume, volume.mount);
-          const id = await engine.forVolume(volume).buildIndex(indexDir, signal);
+          progress({ mount: volume.mount, entries: 0, bytes: 0 });
+          const id = await engine.forVolume(volume).buildIndex(indexDir, signal, progress);
+          if (id === undefined) return analyzeDirectory(volume, volume.mount, signal, true);
           return indexedDirectory(volume, indexDir, id, { mount: volume.mount }, signal);
         },
         catch: failed("Could not create a disk index. Check free space and access, then retry."),
       });
-    if (allDisks && !engine.available)
-      return yield* new HostStorageError({
-        message: "Install the current resource monitor to scan all disks.",
-      });
-    const folders = engine.available
-      ? yield* Effect.forEach(volumes, (volume) =>
-          volume === selected
-            ? index(volume)
-            : index(volume).pipe(Effect.orElseSucceed(() => null)),
-        )
-      : [yield* analyze({ mount })];
+    const folders = yield* Effect.forEach(volumes, (volume) =>
+      volume === selected ? index(volume) : index(volume).pipe(Effect.orElseSucceed(() => null)),
+    );
     const folder = folders[0]!;
     const additionalFolders = folders.slice(1).filter((item) => item !== null);
     const { builds, dev, trees } = yield* Effect.all(
@@ -549,7 +604,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     startAnalysis: Effect.fn("HostStorage.startAnalysis")((input: HostStorageStartInput) =>
-      start(input.mount, collect(input), input.allDisks),
+      start(input.mount, (progress) => collect(input, progress), input.allDisks),
     ),
     analyze,
     manage,

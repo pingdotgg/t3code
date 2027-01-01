@@ -41,6 +41,24 @@ describe("Spec: Steering & Completion Races", () => {
     providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
   });
 
+  it.effect.each(["send", "promote"] as const)(
+    "delivers a Codex goal clear during a running turn (%s)",
+    (mode) => {
+      const t1 = Thread.ref(`clear-goal-${mode}`);
+      return receipts(
+        Story.runningTurn(t1, "Work on the next task"),
+        ...(mode === "send"
+          ? [Story.when(Thread.send(t1, "/goal clear", { deliveryIntent: "auto" }))]
+          : [Story.when(Thread.queue(t1, "/goal clear")), Story.when(Thread.promoteQueued(t1, 0))]),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "/goal clear" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, mode === "send" ? ["completed"] : ["completed", "cancelled"]),
+      );
+    },
+  );
+
   it.effect("[#59277] steers launch completions while other system notices stay queued", () =>
     receipts(
       Story.runningTurn(caller, "coordinate"),

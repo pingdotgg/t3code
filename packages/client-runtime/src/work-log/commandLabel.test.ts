@@ -1,13 +1,34 @@
+import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   commandDisplayText,
   commandHighlightLanguage,
   commandProgramName,
+  commandSummaryQuery,
   summarizeRunningCommand,
 } from "./commandLabel.ts";
 
 describe("summarizeRunningCommand", () => {
+  it("keeps the command intent when ACP reports a generic completion title", () => {
+    expect(
+      summarizeRunningCommand(
+        'rg -n "normalizeTag" src --glob "*.ts"',
+        undefined,
+        "Ran command",
+        true,
+      ),
+    ).toBe("Searching src for “normalizeTag”");
+    expect(
+      summarizeRunningCommand(
+        "pnpm test -- src/tags.test.ts --reporter=dot",
+        undefined,
+        "Ran command",
+        true,
+      ),
+    ).toBe("Running tests · src/tags.test.ts");
+  });
+
   it.each([
     ["bash -lc 'cd app && env CI=1 pnpm run test --watch'", "Running tests"],
     ["git -C '/tmp/my project' diff --stat | head", "Reviewing changes"],
@@ -15,6 +36,14 @@ describe("summarizeRunningCommand", () => {
     ["rg --files src", "Listing files · src"],
     ["rg -n 'git status' src", "Searching src for “git status”"],
     ["sed -n '1,20p' src/index.ts", "Reading lines 1–20 of src/index.ts"],
+    ["python3 -m pytest tests/test_retry.py", "Running tests · tests/test_retry.py"],
+    ["node --test tests/retry.test.js", "Running tests · tests/retry.test.js"],
+    ["Get-Content src/retry.ts", "Reading src/retry.ts"],
+    ["cat config.json > backup.json", "Running command"],
+    ["find cache -type f -delete", "Running find"],
+    ["rg --files src | xargs ./reformat", "Running rg"],
+    ["sed -i s/a/b/ src/retry.ts", "Running sed"],
+    ["git status && ./scripts/deploy.sh", "Running command"],
     ["vp run check src", "Running checks · src"],
     ["ps aux | grep -i gradle", "Checking processes matching “gradle”"],
     ["rg -n --glob '*.ts' 'Authorization: Bearer private' src", "Searching files · src"],
@@ -22,6 +51,39 @@ describe("summarizeRunningCommand", () => {
     ["sleep 1 && git status", "Running command"],
   ])("summarizes the selected program and its subject in %s", (code, expected) => {
     expect(summarizeRunningCommand(code)).toBe(expected);
+  });
+});
+
+describe("commandSummaryQuery", () => {
+  const target = {
+    environmentId: EnvironmentId.make("remote"),
+    threadId: ThreadId.make("thread"),
+    itemId: TurnItemId.make("tool"),
+    command: "project-tool sync --target staging --source ./release/current",
+  };
+  it("skips a model round trip for native intent, common tools, short and sensitive input", () => {
+    expect(
+      commandSummaryQuery({ ...target, description: "Syncing release to staging" }),
+    ).toBeNull();
+    for (const command of [
+      "bash -lc 'cd app && pnpm run test --reporter=default src/features/worker.test.ts'",
+      "git -C /repo diff --stat -- src/features/threads/ThreadHeader.tsx",
+      "project-tool sync",
+      target.command + " --token private",
+      "tool " + "x ".repeat(2048),
+    ])
+      expect(commandSummaryQuery({ ...target, command })).toBeNull();
+  });
+  it("ties a request to its input without using command text in the query key", () => {
+    const request = commandSummaryQuery(target);
+    expect(request?.input).toEqual({
+      threadId: target.threadId,
+      itemId: target.itemId,
+      revision: expect.any(Number),
+    });
+    expect(commandSummaryQuery({ ...target, command: target.command + " --dry-run" })).not.toEqual(
+      request,
+    );
   });
 });
 

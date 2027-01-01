@@ -98,7 +98,7 @@ export function ThreadHeader(props: {
   );
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const summaries = useAtomValue(mobilePreferencesAtom, (prefs) =>
-    AsyncResult.isSuccess(prefs) ? prefs.value.summarizeRunningCommands === true : null,
+    AsyncResult.isSuccess(prefs) ? prefs.value.summarizeRunningCommands !== false : null,
   );
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);

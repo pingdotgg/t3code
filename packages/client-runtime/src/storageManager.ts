@@ -2,7 +2,9 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   HostStorageAnalysis,
   HostStorageAnalysisState,
+  HostStorageProgress,
 } from "@t3tools/contracts/resourceTelemetry";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type M } from "gt-i18n";
 import { createArtifactCleaner } from "./buildArtifacts.ts";
@@ -42,7 +44,18 @@ export const storageExplorerLabels = {
   clear: msg("Clear search"),
 };
 
+export function storageProgressText({ mount, entries, bytes }: HostStorageProgress, m: M) {
+  if (!entries) return mount;
+  const count = entries.toLocaleString();
+  return [
+    mount,
+    entries === 1 ? m(msg("1 item")) : m(msg`${{ count }} items`),
+    formatBytes(bytes),
+  ].join(" · ");
+}
+
 interface Explorer {
+  progress: HostStorageProgress | null;
   search: string | undefined;
   offset: number;
   folder: HostStorageAnalysis | null;
@@ -72,6 +85,7 @@ export function createStorageManager(
   let lastStatus: HostStorageAnalysisState | null = null;
   let starting: Promise<number | null> | null = null;
   let explorer: Explorer = {
+    progress: null,
     search: undefined,
     offset: 0,
     folder: null,
@@ -230,7 +244,14 @@ export function createStorageManager(
           return;
         }
         lastStatus = result.value;
-        const { report, startedAt, error } = result.value;
+        const { report, startedAt, error, progress } = result.value;
+        // Progress frames omit the previous report. Keep its listing and cleanup choices
+        // until the host publishes a replacement or ends the scan.
+        if (startedAt !== null && progress) {
+          stopOpening();
+          update({ progress, startedAt, running: true, opening: false, loading: false, error });
+          return;
+        }
         const completedAt = report?.completedAt ?? null;
         const changed = completedAt !== explorer.completedAt;
         const running = startedAt !== null;
@@ -248,6 +269,7 @@ export function createStorageManager(
         update({
           ...(changed ? { folder: report?.folder ?? null, search: undefined, offset: 0 } : {}),
           opening: pending !== null,
+          progress: null,
           error,
           loading: false,
           running,

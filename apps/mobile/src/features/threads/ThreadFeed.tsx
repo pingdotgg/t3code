@@ -2604,6 +2604,7 @@ function renderFeedEntry(
         expanded={entry.expanded}
         hiddenCount={entry.hiddenCount}
         iconSubtleColor={iconSubtleColor}
+        subjects={entry.subjects}
         summary={entry.summary}
         summaryKind={entry.summaryKind}
         themeAppearance={props.themeAppearance}
@@ -3575,7 +3576,7 @@ function useThreadFeedPresentation(
       environmentId: props.environmentId,
       childThreadInputs: props.childThreadInputs,
       toolCallVisibility: props.toolCallVisibility ?? "showAll",
-      summarizeRunningCommands: props.summarizeRunningCommands ?? false,
+      summarizeRunningCommands: props.summarizeRunningCommands ?? true,
       foldBackgroundUpdates: props.foldBackgroundUpdates ?? false,
       revealedMessageId,
       windowsHost: props.windowsHost ?? false,

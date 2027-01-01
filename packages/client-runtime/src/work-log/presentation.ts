@@ -43,6 +43,7 @@ import {
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
 import { mSource, msg, plural, part } from "gt-i18n";
+import { commandProgramName } from "./commandLabel.ts";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
@@ -600,7 +601,7 @@ function workEntryIndicatesToolFailureFromOutput(
 // their item is unchanged, so these per-entry checks are computed once.
 const entryChecks = new WeakMap<
   WorkLogPresentationEntry,
-  { failure?: boolean; displayFailure?: boolean; action?: ToolGroupAction }
+  { failure?: boolean; displayFailure?: boolean; action?: ToolGroupAction; program?: string }
 >();
 
 function checksFor(entry: WorkLogPresentationEntry) {
@@ -873,6 +874,41 @@ function toolGroupEntryFiles(
   return collectToolFilePaths(
     item?.type === "dynamic_tool" ? { input: item.input } : entry.toolData,
   );
+}
+
+/** Name a few of the tools or files behind a count, without revealing command arguments. */
+export function toolGroupSubjects(entries: ReadonlyArray<WorkLogPresentationEntry>) {
+  if (entries.length < 2) return undefined;
+  const subjects = new Set<string>();
+  // Bound the extra parsing cost even for a long run of identical commands.
+  for (let i = Math.max(0, entries.length - 24); i < entries.length; i++) {
+    const entry = entries[i]!;
+    if (
+      entry.itemType === "reasoning" ||
+      entry.itemType === "notification" ||
+      entry.itemType === "approval_request"
+    )
+      continue;
+    const action = toolGroupAction(entry);
+    if (action === "command" && !toolGroupStepDidNotHappen(action, entry)) {
+      const command = entry.command;
+      if (!command || command.length > 4096) continue;
+      const program = (checksFor(entry).program ??= commandProgramName(command) ?? "");
+      if (/^[\w.+-]{1,32}$/u.test(program)) subjects.add(program);
+    } else if (
+      action === "read" ||
+      (action === "edit" && !toolGroupStepDidNotHappen(action, entry))
+    ) {
+      for (const path of toolGroupEntryFiles(action, entry)) {
+        const name = path.split(/[\\/]/u).at(-1);
+        if (name) subjects.add(name);
+        if (subjects.size > 3) break;
+      }
+    }
+    if (subjects.size > 3) break;
+  }
+  if (!subjects.size) return undefined;
+  return [...subjects].slice(0, 3).join(" · ") + (subjects.size > 3 ? " …" : "");
 }
 
 function toolGroupActionCount(

@@ -1,3 +1,7 @@
+import {
+  commandSummaryQuery,
+  type CommandSummaryTarget,
+} from "@t3tools/client-runtime/work-log/command-label";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
@@ -670,20 +674,8 @@ export function useTurnItemDetail(
   );
 }
 
-export function useCommandSummary(
-  target: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly itemId: TurnItemId;
-  } | null,
-): string | null {
-  const result = useEnvironmentQuery(
-    target === null
-      ? null
-      : orchestrationEnvironment.commandSummary({
-          environmentId: target.environmentId,
-          input: { threadId: target.threadId, itemId: target.itemId },
-        }),
-  );
+export function useCommandSummary(target: CommandSummaryTarget | null): string | null {
+  const query = commandSummaryQuery(target);
+  const result = useEnvironmentQuery(query ? orchestrationEnvironment.commandSummary(query) : null);
   return result.data?.summary ?? null;
 }

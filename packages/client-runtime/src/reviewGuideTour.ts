@@ -156,11 +156,11 @@ export interface DiffRow {
   readonly hunk: number;
 }
 
-export function fileDiffRows(file: FileDiffMetadata): ReadonlyArray<DiffRow> {
-  return rowsForHunks(file, 0, file.hunks.length - 1);
+export function fileDiffRows(file: FileDiffMetadata, limit = Infinity): ReadonlyArray<DiffRow> {
+  return rowsForHunks(file, 0, file.hunks.length - 1, limit);
 }
 
-function rowsForHunks(file: FileDiffMetadata, first: number, last: number) {
+function rowsForHunks(file: FileDiffMetadata, first: number, last: number, limit = Infinity) {
   const rows: DiffRow[] = [];
   for (let hunkIndex = first; hunkIndex <= last; hunkIndex += 1) {
     const hunk = file.hunks[hunkIndex]!;
@@ -169,6 +169,7 @@ function rowsForHunks(file: FileDiffMetadata, first: number, last: number) {
     for (const content of hunk.hunkContent) {
       if (content.type === "context") {
         for (let offset = 0; offset < content.lines; offset += 1) {
+          if (rows.length === limit) return rows;
           rows.push({
             kind: "context",
             oldLine: oldAt,
@@ -184,6 +185,7 @@ function rowsForHunks(file: FileDiffMetadata, first: number, last: number) {
         continue;
       }
       for (let offset = 0; offset < content.deletions; offset += 1) {
+        if (rows.length === limit) return rows;
         rows.push({
           kind: "deletion",
           oldLine: oldAt,
@@ -196,6 +198,7 @@ function rowsForHunks(file: FileDiffMetadata, first: number, last: number) {
         oldAt += 1;
       }
       for (let offset = 0; offset < content.additions; offset += 1) {
+        if (rows.length === limit) return rows;
         rows.push({
           kind: "addition",
           oldLine: null,

@@ -2,6 +2,7 @@ import {
   HostStorageError,
   HostStorageReport,
   type HostStorageAnalysisState,
+  type HostStorageProgress,
 } from "@t3tools/contracts/resourceTelemetry";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Cause from "effect/Cause";
@@ -11,6 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -38,8 +40,9 @@ interface State {
     mount: string;
     startedAt: number;
     fiber: Fiber.Fiber<void>;
+    progress?: HostStorageProgress;
   } | null;
-  readonly failure: { mount: string; message: string } | null;
+  readonly failure: { mount: string; message: string; allDisks: boolean } | null;
 }
 
 export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(function* () {
@@ -105,13 +108,23 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
     Stream.unwrap(
       Effect.map(state, (ref) =>
         SubscriptionRef.changes(ref).pipe(
-          Stream.map(({ active, failure, reports }): HostStorageAnalysisState => ({
-            startedAt: active?.allDisks || active?.mount === mount ? active.startedAt : null,
-            report: reports.find((entry) => entry.folder.mount === mount) ?? null,
-            error: failure?.mount === mount ? failure.message : null,
-          })),
+          Stream.map(({ active, failure, reports }): HostStorageAnalysisState => {
+            const scan = active?.allDisks || active?.mount === mount ? active : null;
+            return {
+              startedAt: scan?.startedAt ?? null,
+              ...(scan?.progress ? { progress: scan.progress } : {}),
+              report: scan?.progress
+                ? null
+                : (reports.find((entry) => entry.folder.mount === mount) ?? null),
+              error: failure?.allDisks || failure?.mount === mount ? failure.message : null,
+            };
+          }),
           Stream.changesWith(
-            (a, b) => a.startedAt === b.startedAt && a.report === b.report && a.error === b.error,
+            (a, b) =>
+              a.startedAt === b.startedAt &&
+              a.report === b.report &&
+              a.error === b.error &&
+              a.progress === b.progress,
           ),
         ),
       ),
@@ -123,9 +136,13 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
     exit: Exit.Exit<ScanResult, HostStorageError>,
   ) {
     const ref = yield* state;
-    const { reports } = yield* SubscriptionRef.get(ref);
+    const { reports, active } = yield* SubscriptionRef.get(ref);
     const failed = (message: string) =>
-      SubscriptionRef.set(ref, { reports, active: null, failure: { mount, message } });
+      SubscriptionRef.set(ref, {
+        reports,
+        active: null,
+        failure: { mount, message, allDisks: active?.allDisks ?? false },
+      });
     if (Exit.isFailure(exit)) {
       yield* prune(reports);
       if (Cause.hasInterruptsOnly(exit.cause))
@@ -158,7 +175,9 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
   const start = Effect.fn("HostStorage.startBackgroundScan")(
     function* <R>(
       mount: string,
-      scan: Effect.Effect<ScanResult, HostStorageError, R>,
+      scan: (
+        update: (progress: HostStorageProgress) => void,
+      ) => Effect.Effect<ScanResult, HostStorageError, R>,
       allDisks = false,
     ) {
       const ref = yield* state;
@@ -170,7 +189,20 @@ export const makeStorageAnalysis = Effect.fn("HostStorage.makeStorageAnalysis")(
         });
       }
       const startedAt = yield* Clock.currentTimeMillis;
-      const fiber = yield* scan.pipe(
+      const progress = yield* Queue.sliding<HostStorageProgress>(1);
+      const fiber = yield* Effect.gen(function* () {
+        yield* Stream.fromQueue(progress).pipe(
+          Stream.runForEach((value) =>
+            SubscriptionRef.update(ref, (current) =>
+              current.active?.startedAt === startedAt
+                ? { ...current, active: { ...current.active, progress: value } }
+                : current,
+            ),
+          ),
+          Effect.forkChild,
+        );
+        return yield* scan((value) => Queue.offerUnsafe(progress, value));
+      }).pipe(
         Effect.interruptible,
         Effect.onExit((exit) => finish(mount, startedAt, exit)),
         Effect.ignoreCause,

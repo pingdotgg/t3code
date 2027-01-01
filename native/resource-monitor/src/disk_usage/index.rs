@@ -1,5 +1,5 @@
 use super::Directory;
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, Statement, params};
 use serde::Serialize;
 use std::{fs, io, path::Path};
 
@@ -22,29 +22,13 @@ impl Index {
         Ok(Self(db))
     }
 
-    pub(super) fn add(
-        &self,
-        path: &Path,
-        parent: usize,
-        child: Option<usize>,
-        bytes: u64,
-        ino: u64,
-    ) -> rusqlite::Result<()> {
-        if let Some(id) = child {
-            self.0
-                .prepare_cached("INSERT INTO dirs(id, path) VALUES (?, ?)")?
-                .execute(params![id, path.to_str()])?;
-        }
-        self.0
-            .prepare_cached("INSERT INTO entries VALUES (?, ?, ?, ?, ?)")?
-            .execute(params![
-                parent,
-                path.file_name().and_then(|s| s.to_str()),
-                child,
-                bytes,
-                ino as i64
-            ])?;
-        Ok(())
+    pub(super) fn writer(&self) -> rusqlite::Result<Writer<'_>> {
+        Ok(Writer {
+            directory: self.0.prepare("INSERT INTO dirs(id, path) VALUES (?, ?)")?,
+            entry: self
+                .0
+                .prepare("INSERT INTO entries VALUES (?, ?, ?, ?, ?)")?,
+        })
     }
 
     pub(super) fn finish(
@@ -66,6 +50,33 @@ impl Index {
              CREATE INDEX largest ON entries(bytes DESC) WHERE child IS NULL;
              COMMIT;",
         )
+    }
+}
+
+// Keep the prepared statements across batches so the per-file path only binds
+// the name and metadata, with no statement-cache lookup or full path allocation.
+pub(super) struct Writer<'a> {
+    directory: Statement<'a>,
+    entry: Statement<'a>,
+}
+
+impl Writer<'_> {
+    pub(super) fn directory(&mut self, id: usize, path: &str) -> rusqlite::Result<()> {
+        self.directory.execute(params![id, path])?;
+        Ok(())
+    }
+
+    pub(super) fn entry(
+        &mut self,
+        parent: usize,
+        name: &str,
+        child: Option<usize>,
+        bytes: u64,
+        ino: u64,
+    ) -> rusqlite::Result<()> {
+        self.entry
+            .execute(params![parent, name, child, bytes, ino as i64])?;
+        Ok(())
     }
 }
 
@@ -182,6 +193,7 @@ mod tests {
                 root: root.clone(),
                 ignore: HashSet::from([key(&private)]),
                 stay: true,
+                additional: HashSet::new(),
                 apparent: true,
                 limit: 0,
                 depth: 0,

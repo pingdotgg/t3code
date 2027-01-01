@@ -448,6 +448,14 @@ export function threadChangedRepositories(
 /** A repository whose uncommitted and branch changes a thread can show. */
 export type ThreadGitRepository = Pick<ThreadRepositoryScope, "repositoryPath" | "name" | "cwd">;
 
+// Checkpoints keep their original cwd for turn diffs. Only nested checkouts in the
+// current worktree may supply additional live Git controls after a handoff.
+function insideWorktree(root: string | null, cwd: string): boolean {
+  if (root === null) return false;
+  const relative = relativeFolderPath(root, cwd);
+  return relative !== undefined && relative !== "" && isRelativePathInsideFolder(relative, root);
+}
+
 /**
  * Every repository a thread can read Git changes of: the ones it changed first, then the rest of
  * its task folder's worktrees, or of the project's tracked repositories when it runs in place.
@@ -458,6 +466,7 @@ export function threadGitRepositories(input: {
   /** The project's folders, for a thread in the project folder itself; null otherwise. */
   readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state">> | null;
   readonly threadCwd: string | null;
+  readonly isWorktree?: boolean | undefined;
 }): ReadonlyArray<ThreadGitRepository> {
   const reached: ReadonlyArray<ThreadGitRepository> =
     input.taskFolder !== null
@@ -466,21 +475,27 @@ export function threadGitRepositories(input: {
           name: repository.name,
           cwd: repository.worktreePath,
         }))
-      : (input.folders ?? []).flatMap((folder) =>
+      : (input.isWorktree ? [] : (input.folders ?? [])).flatMap((folder) =>
           folder.state === "git" && folder.path !== input.threadCwd
             ? [{ repositoryPath: folder.path, name: folder.name, cwd: folder.path }]
             : [],
         );
-  if (reached.length === 0) return input.changed;
   // A checkpoint scope keeps the folder it was captured in, which a moved thread has left.
   const reachedByPath = new Map(
     reached.map((repository) => [repository.repositoryPath, repository]),
   );
-  const listed = new Set(input.changed.map((repository) => repository.repositoryPath));
+  const changed =
+    input.taskFolder !== null || input.isWorktree
+      ? input.changed.filter(
+          (repository) =>
+            reachedByPath.has(repository.repositoryPath) ||
+            insideWorktree(input.threadCwd, repository.cwd),
+        )
+      : input.changed;
+  if (reached.length === 0) return changed;
+  const listed = new Set(changed.map((repository) => repository.repositoryPath));
   return [
-    ...input.changed.map(
-      (repository) => reachedByPath.get(repository.repositoryPath) ?? repository,
-    ),
+    ...changed.map((repository) => reachedByPath.get(repository.repositoryPath) ?? repository),
     ...reached.filter((repository) => !listed.has(repository.repositoryPath)),
   ];
 }
@@ -494,6 +509,7 @@ export function resolveThreadGitCheckout(input: {
   readonly taskFolder: TaskFolder | null;
   readonly folders: ReadonlyArray<WorkspaceFolder> | null;
   readonly threadCwd: string | null;
+  readonly isWorktree?: boolean | undefined;
   readonly threadFolderIsRepo: boolean;
   readonly repositoryPath: string | null;
   readonly isPending: boolean;
@@ -504,6 +520,7 @@ export function resolveThreadGitCheckout(input: {
     taskFolder: input.taskFolder,
     folders: input.folders,
     threadCwd: input.threadCwd,
+    isWorktree: input.isWorktree,
   });
   const threadFolderIsRepo =
     input.threadFolderIsRepo && input.taskFolder?.projectIsWorktree !== false;
@@ -587,10 +604,7 @@ function taskFolderSections(
     };
   });
   const inside = changed.flatMap((scope) => {
-    const relative = relativeFolderPath(taskFolder.root, scope.cwd);
-    return byPath.has(scope.repositoryPath) ||
-      relative === undefined ||
-      !isRelativePathInsideFolder(relative, taskFolder.root)
+    return byPath.has(scope.repositoryPath) || !insideWorktree(taskFolder.root, scope.cwd)
       ? []
       : [
           {
@@ -615,6 +629,7 @@ export function threadRepositorySections(input: {
   readonly changed: ReadonlyArray<ThreadRepositoryScope>;
   readonly pinned: ReadonlyArray<PinnedThreadRepository>;
   readonly threadCwd: string | null;
+  readonly isWorktree?: boolean | undefined;
   readonly showAll: boolean;
   readonly taskFolder?: Pick<TaskFolder, "repositories" | "root"> | null | undefined;
   /**
@@ -633,10 +648,11 @@ export function threadRepositorySections(input: {
       seen.add(section.key);
       sections.push(section);
     };
-    for (const pin of input.reachesTracked === false ? [] : input.pinned) {
+    for (const pin of input.isWorktree || input.reachesTracked === false ? [] : input.pinned) {
       add({ key: pin.repositoryPath, name: pin.name, cwd: pin.repositoryPath, origin: "pinned" });
     }
     for (const scope of input.changed) {
+      if (input.isWorktree && !insideWorktree(input.threadCwd, scope.cwd)) continue;
       add({ key: scope.repositoryPath, name: scope.name, cwd: scope.cwd, origin: "changed" });
     }
   }

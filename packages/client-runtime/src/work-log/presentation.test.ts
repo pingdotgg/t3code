@@ -16,6 +16,7 @@ import {
   liveThoughtLine,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
+  toolGroupSubjects,
   type WorkLogPresentationEntry,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
@@ -422,6 +423,18 @@ describe("summarizeToolGroup steps that did not happen", () => {
     });
   const command = (status: Status, fields: Parameters<typeof commandItem>[0] = {}) =>
     step("command_execution", status, { structuredPayload: commandItem(fields) });
+  it("summarizes groups by distinct programs and basenames without command arguments or declined steps", () => {
+    expect(
+      toolGroupSubjects([
+        { ...command("completed"), command: "bash -lc 'git status'" },
+        { ...command("completed"), command: "git diff --secret value" },
+        { ...command("declined"), command: "deploy ./release" },
+        edit("src/features/retry.ts"),
+        edit("src/lib/format.ts"),
+        edit("src/lib/parse.ts"),
+      ]),
+    ).toBe("git · retry.ts · format.ts …");
+  });
 
   it.each<[string, ReadonlyArray<WorkLogPresentationEntry>]>([
     ["Tried to change 2 files", [edit("a", "failed"), edit("b", "declined"), edit("a", "failed")]],

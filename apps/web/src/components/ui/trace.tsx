@@ -5,12 +5,17 @@ import { cn } from "~/lib/utils";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./collapsible";
 import { ChevronRightIcon } from "lucide-react";
 
-function Trace({ className, ...props }: React.ComponentProps<"div">) {
+function Trace({
+  className,
+  compact,
+  ...props
+}: React.ComponentProps<"div"> & { compact?: boolean }) {
   return (
     <div
       data-slot="trace"
       className={cn(
         "flex w-full min-w-0 flex-col gap-3 *:has-[>[data-slot=trace-line]]:flex *:has-[>[data-slot=trace-line]]:w-fit *:has-[>[data-slot=trace-line]]:max-w-full *:has-[>[data-slot=trace-line]]:min-w-0 *:has-[>[data-slot=trace-line]]:rounded-lg *:has-[>[data-slot=trace-line]]:text-start *:has-[>[data-slot=trace-line]]:outline-none *:has-[>[data-slot=trace-line]]:focus-visible:ring-[3px] *:has-[>[data-slot=trace-line]]:focus-visible:ring-inset *:has-[>[data-slot=trace-line]]:focus-visible:ring-ring/50",
+        compact && "gap-1",
         className,
       )}
       {...props}
@@ -120,12 +125,21 @@ function TraceCollapsibleTrigger({
 
 function TraceCollapsibleContent({
   className,
+  compact = false,
   children,
   ...props
-}: Omit<React.ComponentProps<typeof CollapsibleContent>, "className"> & { className?: string }) {
+}: Omit<React.ComponentProps<typeof CollapsibleContent>, "className"> & {
+  className?: string;
+  compact?: boolean;
+}) {
   return (
     <CollapsibleContent data-slot="trace-collapsible-content" animate={false} {...props}>
-      <TraceBranch className={className}>{children}</TraceBranch>
+      <TraceBranch
+        compact={compact}
+        className={cn(compact && "motion-safe:animate-step-in", className)}
+      >
+        {children}
+      </TraceBranch>
     </CollapsibleContent>
   );
 }
@@ -142,12 +156,17 @@ export {
 };
 
 // The timeline virtualizes the trigger and the branch in separate rows.
-export function TraceBranch({ className, ...props }: React.ComponentProps<"div">) {
+export function TraceBranch({
+  className,
+  compact,
+  ...props
+}: React.ComponentProps<"div"> & { compact?: boolean }) {
   return (
     <div
       data-slot="trace-collapsible-content-inner"
       className={cn(
         "mt-2.5 mb-1 ms-[calc(--spacing(2)-1px)] min-w-0 border-s pe-1 ps-4 leading-relaxed wrap-break-word text-muted-foreground",
+        compact && "mt-1.5 mb-0.5 border-border/75 ps-2.5 sm:ps-3.5",
         className,
       )}
       {...props}

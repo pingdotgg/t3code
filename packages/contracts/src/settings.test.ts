@@ -172,6 +172,12 @@ describe("resolveIdleCompaction", () => {
   });
 });
 
+it("defaults to command summaries without re-enabling them after an explicit opt-out", () => {
+  expect(decodeClientSettings({}).summarizeRunningCommands).toBe(true);
+  const settings = decodeClientSettings({ summarizeRunningCommands: false });
+  expect(decodeClientSettings(encodeClientSettings(settings)).summarizeRunningCommands).toBe(false);
+});
+
 describe("ClientSettings quit confirmation", () => {
   it.each([
     [true, "hold"],

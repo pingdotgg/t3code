@@ -155,7 +155,7 @@ Open the Mac notch and choose **Find speakers**. Select a speaker on the same tr
 
 Switch between **Mac** and **Sony** above the thread list. Playback, mute, volume, subwoofer and rear speaker controls appear when the current speaker and input support them.
 
-The same setup is available in **Settings → System → Performance** on desktop, web and mobile. The selected AK Code host talks to the speaker over unencrypted HTTP. Only connect on trusted networks.
+On desktop and in desktop browsers, you can also open **Settings → System → Performance** to set up the speaker. The selected AK Code host talks to the speaker over unencrypted HTTP. Only connect on trusted networks.
 
 ![Sony playback and volume controls for a discovered speaker](./screenshots/ak-dark-sony-playback.png)
 
@@ -317,7 +317,8 @@ In **Settings → System → Storage**, choose a disk and select **Analyze stora
 </p>
 
 - **All-drive AK Code / T3 footprint:** View `~/.t3` internal data (SQLite DB, attachments, logs, caches), all projects, and all Git worktrees across every mounted drive in one view with **All drives / This disk only** filtering, inline worktree sizes in **Settings → Worktrees**, and confirmed one-click **Clean safe worktrees** bulk reclaim.
-- The bundled resource monitor includes the scanner. Hosts without it can use `dua` on PATH or set `T3CODE_DUA_PATH` to the executable. Disk Explorer skips links, nested mounts and private app directories. Folder totals can be reused for up to one minute.
+- The bundled resource monitor builds the disk index used for search and largest files. It counts file content once per hard link group, skips symbolic links, other disks and private app directories, and can reuse folder totals for up to one minute.
+- If the host lacks a compatible indexer, you can still browse folders. Install `dua` on the host's PATH or set `T3CODE_DUA_PATH` to its executable. Its apparent sizes can include directory metadata. When neither tool can safely measure a folder, AK Code uses a limited scan and marks incomplete results as partial.
 - **In-app file actions:** Browse directories, rename or move items, and perform **Trash-backed recoverable deletion** with confirmation and clear error reporting on headless mounts.
 
 Under **Quick Clean**, expand **Build artifacts** to review Node.js and Flutter caches in registered projects. You can also include Rust, Android and Python, or scan the selected disk. Choose **Android ROM · AOSP** to find the top-level `out` folder in Android ROM and Linux kernel source trees. On the system disk, the cleaner stays inside your home folder. The age shortcut uses the project folder’s modification date. Review the paths before cleaning because older projects may still be in use.
@@ -350,9 +351,18 @@ If macOS needs permission to send media keys, approve the Accessibility request.
 
 ![Desktop settings with the optional media controls enabled in a simulated Mac profile](./screenshots/ak-notch-settings.png)
 
-### Live command summaries
+### Command summaries and inline diffs
 
-Open **Settings → Appearance** and enable **Summarize running commands** to replace the current command with a short description. This option is off by default. AK Code generates the description on your device. Select the current command or summary to see its output and earlier calls. Scroll up to pause live following. Select **Tool calls** to collapse the history.
+Command summaries are on by default. AK Code uses the tool’s description or identifies common commands locally. For eligible running commands, it can send the command and nearby reasoning to the configured model for a more specific description. The label appears immediately and the model request times out after five seconds. Opening an old session doesn’t start new summary requests.
+
+Select a command to see the full invocation and output. To always show command text, turn off **Settings → Appearance → Summarize running commands**. AK Code remembers your choice.
+
+Expand a work group to see what each subagent did. Select a file edit to review the changed lines in place. On web and desktop, **Open diff** shows the full patch.
+
+<p>
+  <img src="./screenshots/ak-session-tools.png" width="72%" alt="AK Code showing a subagent result, a search summary and the changed lines of a TypeScript file" />
+  <img src="./screenshots/ak-session-tools-phone.png" width="21%" alt="A phone-width inline diff with wrapped context and highlighted changes" />
+</p>
 
 ![A live Git status check with summaries enabled](./screenshots/ak-command-summary.png)
 

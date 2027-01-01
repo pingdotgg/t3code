@@ -118,6 +118,7 @@ export function useReviewSections(input: {
     taskFolder: taskFolder.data?.taskFolder ?? null,
     folders: folders.data?.folders ?? null,
     threadCwd,
+    isWorktree: worktreePath !== null,
     threadFolderIsRepo: rootStatus.data?.isRepo ?? true,
     repositoryPath: input.repositoryPath,
     discoveryError: taskFolder.error ?? folders.error,

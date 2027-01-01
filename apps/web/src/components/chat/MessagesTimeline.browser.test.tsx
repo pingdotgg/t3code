@@ -430,6 +430,47 @@ describe("MessagesTimeline work rows", () => {
     expect(scroller()).toBeNull();
   });
 
+  it.each([true, false])(
+    "renders a known command immediately with summaries enabled = %s and exposes the full shell invocation",
+    async (enabled) => {
+      setup();
+      environmentQuery.commandSummaryCalls.length = 0;
+      __setClientSettingsForTests(
+        enabled
+          ? DEFAULT_CLIENT_SETTINGS
+          : { ...DEFAULT_CLIENT_SETTINGS, summarizeRunningCommands: false },
+      );
+      onTestFinished(() => {
+        environmentQuery.commandSummaryCalls.length = 0;
+        __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+      });
+      const command = "git log --oneline -n 15 -- src/features/retry/retry.ts";
+      const input = `/bin/bash -lc '${command}'`;
+      const id = "git-history";
+      await using screen = await renderTimeline([
+        work(id, {
+          label: input,
+          command: input,
+          itemType: "command_execution",
+          toolLifecycleStatus: "completed",
+          tone: "tool",
+          projectedItem: v2Item("command_execution", {
+            id,
+            runId: null,
+            input,
+            output: "Release notes",
+            exitCode: 0,
+          }),
+        }),
+      ]);
+      const toggle = screen.button(enabled ? "Reading commit history" : command);
+      expect(environmentQuery.commandSummaryCalls).toHaveLength(0);
+      await click(toggle);
+      await vi.waitFor(() => expect(screen.text()).toContain(input));
+      expect(screen.text()).toContain("Release notes");
+    },
+  );
+
   it("summarizes both completed and running commands when enabled and expands to the raw command", async () => {
     setup();
     environmentQuery.commandSummaries.clear();
@@ -960,6 +1001,50 @@ describe("MessagesTimeline work rows", () => {
 
     await screen.rerender(timeline(parent));
     await expect.element(work).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("opens a wrapped recorded patch in a narrow timeline and preserves the full diff action", async () => {
+    setup();
+    const fields = {
+      id: "edit-retry",
+      runId: null,
+      fileName: "/repo/src/retry.ts",
+      operation: "edit",
+      additions: 1,
+      deletions: 1,
+      updatedAt: DateTime.makeUnsafe(CREATED_AT),
+    };
+    const added = "const retryLimit = " + "longIdentifier".repeat(12);
+    const fetched = v2Item("file_change", {
+      ...fields,
+      diffStr: "@@ -11 +11 @@\n-const retryLimit = 1;\n+" + added + "\n",
+    }) as { item: unknown };
+    environmentQuery.data = { item: fetched.item };
+    environmentQuery.error = null;
+    const onOpenToolDiff = vi.fn();
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [v2Item("file_change", fields)],
+        optimisticMessages: [],
+      }),
+      { workspaceRoot: "/repo", onOpenToolDiff },
+    );
+    screen.container.style.width = "390px";
+    const toggle = screen.button(/retry\.ts/);
+    expect(screen.text()).not.toContain("retryLimit");
+    await click(toggle);
+    await vi.waitFor(() => {
+      const preview = screen.container.querySelector<HTMLElement>("[data-inline-tool-diff]");
+      expect(preview?.textContent).toContain("-const retryLimit = 1;");
+      expect(preview?.textContent).toContain("+" + added);
+      expect(preview!.scrollWidth).toBeLessThanOrEqual(preview!.clientWidth + 1);
+    });
+    await click(screen.button("Open diff"));
+    expect(onOpenToolDiff).toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: "thread-1", itemId: "edit-retry" }),
+    );
+    await click(toggle);
+    await vi.waitFor(() => expect(screen.text()).not.toContain("retryLimit"));
   });
 
   it("wraps fetched file reads and highlights more lines as they scroll into view", async () => {

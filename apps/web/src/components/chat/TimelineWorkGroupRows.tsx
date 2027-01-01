@@ -1,6 +1,5 @@
 import {
   commandDisplayText,
-  hasUsableCommandDescription,
   summarizeRunningCommand,
 } from "@t3tools/client-runtime/work-log/command-label";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -16,6 +15,7 @@ import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import {
   codexReasoningHeading,
   liveThoughtLine,
+  toolGroupSubjects,
   resolveViewedImageAsset,
   workEntriesViewedImagePaths,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -418,7 +418,7 @@ export function WorkDisclosure({
       data-scroll-anchor-ignore
       onClick={onToggle}
       aria-busy={loading}
-      className="flex min-h-6 min-w-0 cursor-pointer items-center gap-1 rounded-sm text-start text-muted-foreground tabular-nums select-none hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className="flex min-h-7 min-w-0 cursor-pointer items-center gap-1 rounded-md px-1 text-start font-medium text-muted-foreground tabular-nums select-none hover:bg-foreground/[0.045] hover:text-foreground motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >
       <TraceLine>
         <TraceIcon>
@@ -604,7 +604,19 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   );
 }
 
+function ActivityCount({ count }: { count: number }) {
+  return (
+    <span
+      key={count}
+      className="inline-flex min-w-5 shrink-0 justify-center rounded-md bg-foreground/[0.065] px-1.5 py-px text-xs font-medium text-muted-foreground tabular-nums motion-safe:animate-step-in"
+    >
+      {count}
+    </span>
+  );
+}
+
 function LiveActivityRow({
+  count,
   label,
   dir,
   iconName,
@@ -615,6 +627,7 @@ function LiveActivityRow({
   expanded,
 }: {
   label: ReactNode;
+  count?: number;
   /** The direction of a label the agent wrote. */
   dir?: TextDirection | undefined;
   iconName?: WorkEntryIconName;
@@ -669,6 +682,7 @@ function LiveActivityRow({
           {showTrailingFailureMark ? (
             <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
           ) : null}
+          {count !== undefined && count > 1 ? <ActivityCount count={count} /> : null}
           {expanded !== undefined ? <TraceIndicator expanded={expanded} /> : null}
         </>
       }
@@ -709,10 +723,12 @@ export function LiveWorkEntryTimelineRow({
     summarize &&
       !row.expanded &&
       ctx.turnItemSource === undefined &&
+      row.groupedEntries.length > 1 &&
       commandItem !== null &&
-      row.entry.projectedItem !== undefined &&
-      !hasUsableCommandDescription(commandItem.input, commandItem.description)
+      row.entry.projectedItem !== undefined
       ? {
+          command: commandItem.input,
+          description: commandItem.description,
           environmentId: ctx.activeThreadEnvironmentId,
           threadId: row.entry.projectedItem.sourceThreadId,
           itemId: row.entry.projectedItem.sourceItemId,
@@ -732,8 +748,12 @@ export function LiveWorkEntryTimelineRow({
         onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
         icon={<ListChecksIcon />}
         label={
-          <span>
-            {gt`Tool calls`} · {count}
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="shrink-0 font-medium text-foreground">{gt`Tool calls`}</span>
+            <ActivityCount count={count} />
+            <bdi dir="ltr" className="truncate font-mono text-xs text-muted-foreground">
+              {toolGroupSubjects(row.groupedEntries)}
+            </bdi>
           </span>
         }
       />
@@ -821,6 +841,7 @@ export function LiveWorkEntryTimelineRow({
         />
       ) : null}
       <LiveActivityRow
+        count={count}
         label={
           command ? (
             summarize ? (
@@ -881,6 +902,7 @@ export function WorkGroupToggleTimelineRow({
   return (
     <ChainOfThoughtHeader
       label={row.summary}
+      subjects={row.subjects}
       iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
       toolIcon={row.toolIcon ?? serverIcon}
       failed={row.hasFailure}
@@ -894,6 +916,7 @@ export function WorkGroupToggleTimelineRow({
 
 function ChainOfThoughtHeader(props: {
   label: string;
+  subjects?: string | undefined;
   iconName: WorkEntryIconName;
   toolIcon?: ToolActivityIcon | undefined;
   failed?: boolean | undefined;
@@ -906,17 +929,30 @@ function ChainOfThoughtHeader(props: {
   return (
     <WorkLogButton
       aria-label={props.failed ? gt`${{ label: props.label }}, tool call failed` : props.label}
+      aria-description={props.subjects}
       aria-expanded={props.expanded}
       onClick={props.onToggle}
       icon={
         <ToolActivityIconView
           icon={props.toolIcon}
           fallbackName={props.iconName}
-          className="size-4 shrink-0 stroke-2 text-icon-muted"
-          muted
+          className={cn(
+            "size-4 shrink-0 stroke-2",
+            props.failed ? failedToolIconClassName : toolActionTint(props.iconName),
+          )}
+          muted={!props.failed}
         />
       }
-      label={<span className="block truncate">{props.label}</span>}
+      label={
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span className="truncate font-medium text-foreground/85">{props.label}</span>
+          {props.subjects ? (
+            <bdi dir="ltr" className="max-w-1/2 truncate font-mono text-xs text-muted-foreground">
+              {props.subjects}
+            </bdi>
+          ) : null}
+        </span>
+      }
       trailing={
         <TimelineRowTimestamp createdAt={props.createdAt} timestampFormat={props.timestampFormat} />
       }

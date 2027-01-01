@@ -5,6 +5,7 @@ import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
+import { HostStorageError, type HostStorageProgress } from "@t3tools/contracts/resourceTelemetry";
 import { MAC_TCC_USER_RELATIVE_PATHS } from "@t3tools/shared/macFullDiskAccess";
 import type { Volume } from "./storageFiles.ts";
 
@@ -35,10 +36,85 @@ function below(root: string, path: string) {
   return !!rel && !NodePath.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + NodePath.sep);
 }
 
-export function createStorageEngine(binary: string | undefined, dua = "dua") {
+type Progress = (current: HostStorageProgress) => void;
+
+export function createStorageEngine(
+  monitors: string | readonly string[] | undefined,
+  dua: string | (() => Promise<string | undefined>) = "dua",
+  environment?: NodeJS.ProcessEnv,
+) {
+  const binaries = typeof monitors === "string" ? [monitors] : (monitors ?? []);
+  const unsupported = new Set<string>();
+  const noIndex = new Set<string>();
+  let resolvedCli: Promise<string | undefined> | undefined;
+  const cliEnv =
+    environment &&
+    Object.fromEntries(Object.entries(environment).filter(([name]) => !/^DUA_/i.test(name)));
+  async function monitor(
+    args: string[],
+    signal: AbortSignal,
+    progress?: (entries: number, bytes: number) => void,
+  ) {
+    const indexed = args[0] === "--disk-list" || args[1] === "--index";
+    for (const binary of binaries) {
+      signal.throwIfAborted();
+      if (unsupported.has(binary) || (indexed && noIndex.has(binary))) continue;
+      const child = run(binary, args, { signal, windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+      // Older telemetry-only helpers send a hello and wait for commands.
+      child.child.stdin?.end();
+      if (progress) {
+        let pending = "";
+        child.child.stderr?.on("data", (chunk: string) => {
+          const lines = (pending + chunk).split("\n");
+          pending = lines.pop()!.slice(-128);
+          for (const line of lines) {
+            const match = /^scan (\d+) (\d+)\r?$/.exec(line);
+            if (!match || signal.aborted) continue;
+            const entries = Number(match[1]);
+            const bytes = Number(match[2]);
+            if (valid(entries) && valid(bytes)) progress(entries, bytes);
+          }
+        });
+      }
+      try {
+        const { stdout } = await child;
+        const result: unknown = JSON.parse(stdout);
+        if (
+          typeof result === "object" &&
+          result !== null &&
+          "type" in result &&
+          result.type === "hello"
+        ) {
+          unsupported.add(binary);
+          continue;
+        }
+        return result;
+      } catch (error) {
+        signal.throwIfAborted();
+        const { code, stderr } = error as NodeJS.ErrnoException & { stderr?: string };
+        if (code === "ENOENT" || code === "EACCES" || code === "ENOEXEC") {
+          unsupported.add(binary);
+          continue;
+        }
+        if (stderr?.includes("invalid disk usage arguments")) {
+          if (args[1] === "--index") {
+            // Old helpers may create their private output before parsing new flags.
+            await NodeFSP.unlink(args[2]!).catch(() => {});
+            noIndex.add(binary);
+          }
+          continue;
+        }
+        if (/database or disk is full|no space left on device|disk full/i.test(stderr ?? "")) {
+          throw new HostStorageError({ message: "Not enough free space to save the disk index." });
+        }
+        throw error;
+      }
+    }
+    return undefined;
+  }
   const sizes = new Map<string, CachedSize>();
   let generation = 0;
-  let missingCli = false;
+
   function invalidate() {
     generation++;
     sizes.clear();
@@ -49,7 +125,22 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
       ? ["/Volumes", ...MAC_TCC_USER_RELATIVE_PATHS.map((path) => NodePath.join(volume.home, path))]
       : [];
     const excluded = [...new Set([...volume.mounts, ...volume.privatePaths, ...tcc])].sort();
-    const scope = JSON.stringify([volume.mount, volume.fullDiskAccess, excluded]);
+    const devices = volume.devices ?? [];
+    const devicesUnder = (root: string) => devices.filter((item) => below(root, item.path));
+    const scope = JSON.stringify([volume.mount, volume.fullDiskAccess, excluded, devices]);
+    // Linux mount tables can have thousands of volatile children under /run and /sys.
+    // An excluded ancestor already prunes them and they must not invalidate the index.
+    function ignoredUnder(root: string) {
+      const ignored = new Set<string>();
+      for (const path of excluded) {
+        if (!below(root, path)) continue;
+        let parent = NodePath.dirname(path);
+        while (parent !== root && parent !== NodePath.dirname(parent) && !ignored.has(parent))
+          parent = NodePath.dirname(parent);
+        if (!ignored.has(parent)) ignored.add(path);
+      }
+      return [...ignored];
+    }
     function get(path: string, directory: NodeFS.BigIntStats, mount: NodeFS.BigIntStats) {
       const item = sizes.get(path);
       if (
@@ -64,14 +155,19 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
       sizes.set(path, item);
       return item;
     }
-    async function scan(root: string, signal: AbortSignal, listing: boolean, index?: string) {
-      if (!binary || (restricted && root === "/Volumes")) return;
+    async function scan(
+      root: string,
+      signal: AbortSignal,
+      listing: boolean,
+      index?: string,
+      progress?: Progress,
+    ) {
+      if (!binaries.length || (restricted && root === "/Volumes")) return;
       const version = generation;
       const mountInfo =
         root === volume.mount ? null : await NodeFSP.lstat(volume.mount, { bigint: true });
-      const ignored = excluded.filter((path) => below(root, path));
-      const process = run(
-        binary,
+      const ignored = ignoredUnder(root);
+      const result = (await monitor(
         [
           "--disk-usage",
           ...(index ? ["--index", index, "--cache-depth", "0"] : []),
@@ -81,27 +177,31 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
           "--apparent-size",
           "--max-entries",
           listing ? "4096" : "0",
+          ...devicesUnder(root).flatMap(({ dev }) => ["--include-device", dev]),
           ...ignored.flatMap((path) => ["--ignore", path]),
         ],
-        { signal, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
-      );
-      // A pre-upgrade monitor speaks the streaming protocol and waits for stdin.
-      process.child.stdin?.end();
-      const { stdout } = await process;
-      const result = JSON.parse(stdout) as {
-        engine: string;
-        totalBytes: number;
-        partial: boolean;
-        entries: { path: string; bytes: number; directory: boolean }[];
-        rootMeta: Identity;
-        dirSizes: Record<string, Identity & { bytes: number }>;
-      };
+        signal,
+        progress && ((entries, bytes) => progress({ mount: volume.mount, entries, bytes })),
+      )) as
+        | undefined
+        | {
+            engine: string;
+            totalBytes: number;
+            partial: boolean;
+            entries: { path: string; bytes: number; directory: boolean }[];
+            rootMeta: Identity;
+            dirSizes: Record<string, Identity & { bytes: number }>;
+          };
+      if (result === undefined) return;
       if (
         result.engine !== "dua-core" ||
         !valid(result.totalBytes) ||
-        !Array.isArray(result.entries)
+        typeof result.partial !== "boolean" ||
+        !Array.isArray(result.entries) ||
+        !result.rootMeta ||
+        !result.dirSizes
       )
-        return;
+        throw new Error("Invalid disk scan report");
       const partial = result.partial || tcc.some((path) => below(root, path));
       if (generation === version && !signal.aborted && result.rootMeta) {
         const mount = mountInfo
@@ -126,11 +226,16 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
     }
     async function aggregate(root: string, signal: AbortSignal) {
       // dua canonicalizes its ignore list. Never let that probe a TCC location.
-      if (restricted || missingCli) return;
+      if (restricted || devicesUnder(root).length) return;
+      const executable =
+        typeof dua === "string" ? dua : await (resolvedCli ??= dua().catch(() => undefined));
+      if (!executable) return;
+      signal.throwIfAborted();
+      const ignored = ignoredUnder(root);
       const ambiguous = (path: string) => /[\r\n]/.test(path) || path.trim() !== path;
       if (ambiguous(root)) return null;
       const output = await run(
-        dua,
+        executable,
         [
           "aggregate",
           "--format",
@@ -138,24 +243,28 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
           "--no-total",
           "--stay-on-filesystem",
           "--apparent-size",
-          ...excluded.flatMap((path) => (below(root, path) ? ["--ignore-dirs", path] : [])),
+          ...ignored.flatMap((path) => ["--ignore-dirs", path]),
           "--",
           root,
         ],
-        { signal, windowsHide: true },
-      ).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") missingCli = true;
+        { signal, windowsHide: true, env: cliEnv, maxBuffer: 4 * 1024 * 1024 },
+      ).catch(() => {
+        signal.throwIfAborted();
         return null;
       });
       if (!output) return;
       // The CLI prints unescaped paths. Require a bijection with actual children
       // before accepting any line, including lines that look like extra totals.
-      const lines = output.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+      const lines = output.stdout === "" ? [] : output.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+      const key = (path: string) => (volume.platform === "linux" ? path : path.toLowerCase());
+      const skipped = new Set(ignored.map(key));
       const expected = new Set<string>();
       for await (const entry of await NodeFSP.opendir(root)) {
         signal.throwIfAborted();
+        const file = NodePath.join(root, entry.name);
+        if (entry.isSymbolicLink() || skipped.has(key(file))) continue;
         if (ambiguous(entry.name) || expected.size >= lines.length) return null;
-        expected.add(NodePath.join(root, entry.name));
+        expected.add(file);
       }
       let bytes = 0;
       const entries = new Map<string, number>();
@@ -183,18 +292,29 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
             String(info.dev),
             String(info.ino),
             volume.fullDiskAccess,
-            excluded.filter((path) => below(volume.mount, path)),
+            ignoredUnder(volume.mount),
+            ...devices,
           ]),
         )
         .digest("hex")
         .slice(0, 32);
     }
-    async function buildIndex(dir: string, signal: AbortSignal) {
+    async function buildIndex(dir: string, signal: AbortSignal, progress?: Progress) {
+      if (binaries.every((path) => unsupported.has(path) || noIndex.has(path))) return;
       const id = (await fingerprint()) + NodeCrypto.randomBytes(16).toString("hex");
       await NodeFSP.mkdir(dir, { recursive: true, mode: 0o700 });
-      const result = await scan(volume.mount, signal, false, NodePath.join(dir, id + ".sqlite"));
-      if (!result) throw new Error("Storage index unavailable");
-      return id;
+      const file = NodePath.join(dir, id + ".sqlite");
+      let complete = false;
+      try {
+        const result = await scan(volume.mount, signal, false, file, progress);
+        signal.throwIfAborted();
+        if (!result) return;
+        if (!(await NodeFSP.stat(file)).size) throw new Error("Empty disk index");
+        complete = true;
+        return id;
+      } finally {
+        if (!complete) await NodeFSP.unlink(file).catch(() => {});
+      }
     }
     async function readIndex(
       dir: string,
@@ -204,11 +324,10 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
       search: string | undefined,
       signal: AbortSignal,
     ) {
-      if (!binary || !/^[a-f0-9]{64}$/.test(id) || !id.startsWith(await fingerprint())) {
+      if (!binaries.length || !/^[a-f0-9]{64}$/.test(id) || !id.startsWith(await fingerprint())) {
         throw new Error("Storage index no longer matches this disk");
       }
-      const child = run(
-        binary,
+      const page = (await monitor(
         [
           "--disk-list",
           NodePath.join(dir, id + ".sqlite"),
@@ -216,18 +335,21 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
           String(offset),
           ...(search === undefined ? [] : [search]),
         ],
-        { signal, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
-      );
-      child.child.stdin?.end();
-      const { stdout } = await child;
-      const page = JSON.parse(stdout) as {
-        entries: { path: string; directory: boolean; ino: string; bytes: number }[];
-        totalBytes: number;
-        partial: boolean;
-        more: boolean;
-      };
+        signal,
+      )) as
+        | undefined
+        | {
+            entries: { path: string; directory: boolean; ino: string; bytes: number }[];
+            totalBytes: number;
+            partial: boolean;
+            more: boolean;
+          };
       if (
+        !page ||
         !valid(page.totalBytes) ||
+        !Array.isArray(page.entries) ||
+        typeof page.partial !== "boolean" ||
+        typeof page.more !== "boolean" ||
         page.entries.length > 100 ||
         page.entries.some((entry) => !valid(entry.bytes))
       ) {
@@ -237,6 +359,6 @@ export function createStorageEngine(binary: string | undefined, dua = "dua") {
     }
     return { scan, get, aggregate, buildIndex, readIndex };
   }
-  return { invalidate, forVolume, available: !!binary, version: () => generation };
+  return { invalidate, forVolume, version: () => generation };
 }
 export type StorageEngine = ReturnType<typeof createStorageEngine>;

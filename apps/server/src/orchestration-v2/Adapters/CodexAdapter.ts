@@ -6856,12 +6856,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (payload.goal.status !== "active") yield* releaseGoalHold(payload.threadId);
           }).pipe(turnTerminalizationPermit.withPermits(1)),
         );
+        const goalCleared = Effect.fn("CodexAdapter.goalCleared")(function* (threadId: string) {
+          recordNativeGoal(threadId, null);
+          yield* emitGoalUpdate(threadId);
+          yield* releaseGoalHold(threadId);
+        }, turnTerminalizationPermit.withPermits(1));
         yield* client.handleServerNotification("thread/goal/cleared", (payload) =>
-          Effect.gen(function* () {
-            recordNativeGoal(payload.threadId, null);
-            yield* emitGoalUpdate(payload.threadId);
-            yield* releaseGoalHold(payload.threadId);
-          }).pipe(turnTerminalizationPermit.withPermits(1)),
+          goalCleared(payload.threadId),
         );
 
         yield* client.handleServerNotification("error", (payload) =>
@@ -10714,6 +10715,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
               const latestTurnId = latestRunTurnId(turnInput.providerTurnId);
               const held = heldGoalTurn(turnInput.providerThread, latestTurnId);
+              // A held goal may never start another turn once cleared. Handle the
+              // control before waiting for a continuation and never send it as text.
+              if (parseCodexGoalCommand(turnInput.message)?.type === "clear") {
+                if (
+                  held === undefined &&
+                  !Array.from((yield* Ref.get(activeTurns)).values()).some(
+                    (turn) =>
+                      turn.providerTurnId === latestTurnId && turn.input.runId === turnInput.runId,
+                  )
+                ) {
+                  return yield* toProtocolError("The turn is no longer active.");
+                }
+                yield* client
+                  .request("thread/goal/clear", { threadId })
+                  .pipe(withAppServerDeadline("thread/goal/clear"));
+                restartLoads.delete(threadId);
+                yield* emitProviderEvent({
+                  type: "steer.updated",
+                  driver: CODEX_PROVIDER,
+                  threadId: turnInput.threadId,
+                  runId: turnInput.runId,
+                  messageId: turnInput.message.messageId,
+                  status: "completed",
+                });
+                return yield* goalCleared(threadId);
+              }
               const providerTurnId =
                 held === undefined
                   ? latestTurnId

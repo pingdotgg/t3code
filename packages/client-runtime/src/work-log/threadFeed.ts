@@ -54,6 +54,7 @@ import {
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupSummaryKind,
+  toolGroupSubjects,
   latestRunningWork,
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
@@ -301,6 +302,7 @@ type ThreadFeedEntryContent =
       readonly expanded: boolean;
       readonly summary: string;
       readonly summaryKind: ToolGroupSummaryKind;
+      readonly subjects?: string | undefined;
       readonly toolSurface?: WorkLogPresentationEntry["toolSurface"];
       readonly toolIcon?: WorkLogPresentationEntry["toolIcon"];
       /** The group's tool source, so a client can show an icon the provider didn't send. */
@@ -1135,7 +1137,7 @@ export async function resolveWorkRowCopyText(input: {
       isRead: input.isRead,
     });
   }
-  if (!input.row.fetchesDetail) {
+  if (!input.row.fetchesDetail || input.row.projectedItem.item.type === "file_change") {
     return input.row.getCopyText();
   }
   if (input.signal?.aborted) {
@@ -1221,7 +1223,7 @@ export function createWorkRowCopyCoordinator(
       );
       return Promise.resolve();
     }
-    if (!input.row.fetchesDetail) {
+    if (!input.row.fetchesDetail || input.row.projectedItem.item.type === "file_change") {
       input.onCopy(input.row.id, input.row.getCopyText());
       return Promise.resolve();
     }
@@ -1325,7 +1327,7 @@ function singleToolCallLabel(
   activity: ThreadFeedActivity,
   expanded: boolean,
   resolve: M,
-  summarizeRunningCommands = false,
+  summarizeRunningCommands = true,
 ): string {
   if (activity.workEntry.itemType === "reasoning")
     return expanded
@@ -1338,13 +1340,14 @@ function singleToolCallLabel(
   const item = activity.projectedItem.item;
   const command = activity.workEntry.command?.trim();
   if (
-    summarizeRunningCommands &&
     !expanded &&
     command &&
     item.type === "command_execution" &&
     toolGroupAction(activity.workEntry) !== "read"
   ) {
-    return summarizeRunningCommand(command, resolve, item.description);
+    return summarizeRunningCommands && canSummarizeCommand(activity)
+      ? summarizeRunningCommand(command, resolve, item.description, true)
+      : commandPreview(command);
   }
   const description = workEntryCommandDescription(activity.workEntry, resolve);
   if (description) return compactWorkEntryText(description);
@@ -2716,7 +2719,7 @@ export function deriveThreadFeedPresentation(
   const retainedFeedIndices: number[] = [];
   const { toolCallVisibility, revealedMessageId } = display;
   const windowsHost = display.windowsHost ?? false;
-  const summarizeRunningCommands = display.summarizeRunningCommands ?? false;
+  const summarizeRunningCommands = display.summarizeRunningCommands ?? true;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
   const failedRunIds = failedFeedRunIds(feed, latestRun);
@@ -3554,11 +3557,8 @@ function appendToolGroupRows(
   const shimmer = activeTail && (active || latestActivity.status === "success");
   const singleActivity = activities.length === 1 ? latestActivity : null;
   const heading = codexReasoningHeading(latestActivity.projectedItem.item);
-  const groupSummary = summarizeToolGroup(
-    activities.map((activity) => activity.workEntry),
-    resolve,
-    locale,
-  );
+  const entries = activities.map((activity) => activity.workEntry);
+  const groupSummary = summarizeToolGroup(entries, resolve, locale);
   let thought = "";
   let streamingThoughtItemId: TurnItemId | undefined;
   if (live && !expanded) {
@@ -3662,6 +3662,7 @@ function appendToolGroupRows(
     summary: heading && live ? (expanded ? groupSummary.summary : heading) : summary,
     ...(heading && live && !expanded ? { inlineThought: true } : {}),
     summaryKind: toolGroupSummaryKind(headerActivities.map((activity) => activity.workEntry)),
+    subjects: live ? undefined : toolGroupSubjects(entries),
     ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
     ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),
     ...(primarySourceKey ? { toolSourceKey: primarySourceKey } : {}),
@@ -4187,6 +4188,30 @@ function commandPreview(command: string) {
   return truncate(commandDisplayText(command), 200);
 }
 
+function canSummarizeCommand(row: ThreadFeedActivity) {
+  return (
+    row.status !== "failure" &&
+    (row.lifecycleStatus === "completed" || (row.live && row.lifecycleStatus === "inProgress"))
+  );
+}
+
+export function workRowCommandSummaryTarget(row: ThreadFeedActivity, environmentId: EnvironmentId) {
+  const item = row.projectedItem.item;
+  if (
+    item.type !== "command_execution" ||
+    !canSummarizeCommand(row) ||
+    toolGroupAction(row.workEntry) === "read"
+  )
+    return null;
+  return {
+    command: item.input,
+    description: item.description,
+    environmentId,
+    threadId: row.projectedItem.sourceThreadId,
+    itemId: row.projectedItem.sourceItemId,
+  };
+}
+
 export function workRowCommandLabel(
   row: ThreadFeedActivity,
   options?: {
@@ -4199,16 +4224,17 @@ export function workRowCommandLabel(
   const item = row.projectedItem.item;
   const command = row.workEntry.command?.trim();
   if (
-    options?.summarize &&
-    !options.expanded &&
+    !options?.expanded &&
     command &&
     item.type === "command_execution" &&
     toolGroupAction(row.workEntry) !== "read"
   ) {
+    if (options?.summarize === false || !canSummarizeCommand(row)) return commandPreview(command);
     return summarizeRunningCommand(
       command,
-      options.resolve ?? mSource,
-      options.modelSummary ?? item.description,
+      options?.resolve ?? mSource,
+      options?.modelSummary ?? item.description,
+      item.status === "completed",
     );
   }
   const liveCommand =

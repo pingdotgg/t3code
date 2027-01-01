@@ -554,6 +554,23 @@ describe("compacted item detail fetch predicates", () => {
     updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
   };
 
+  it("fetches omitted patches on completed edits without refetching a recorded patch or a failed edit", () => {
+    const item = {
+      ...baseFields,
+      id: TurnItemId.make("edit"),
+      type: "file_change",
+      fileName: "src/retry.ts",
+      operation: "edit",
+    } as const;
+    expect(turnItemNeedsDetailFetch(item)).toBe(true);
+    expect(turnItemNeedsDetailFetch({ ...item, status: "running" })).toBe(false);
+    expect(turnItemNeedsDetailFetch({ ...item, status: "failed", diffStr: "No match" })).toBe(
+      false,
+    );
+    expect(turnItemNeedsDetailFetch({ ...item, oldStr: "old", newStr: "new" })).toBe(false);
+    expect(turnItemNeedsDetailFetch({ ...item, diffStr: "@@ -1 +1 @@\n-a\n+b" })).toBe(false);
+  });
+
   it("triggers detail fetch for omitted reasoning, subagent, and checkpoint items", () => {
     const compactedReasoning: OrchestrationV2TurnItem = {
       ...baseFields,

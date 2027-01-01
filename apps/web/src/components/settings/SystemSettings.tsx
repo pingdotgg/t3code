@@ -25,7 +25,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { showSonyControls, useSearchableSetting } from "./settingsSearch";
 import { EnvironmentDoctor } from "./EnvironmentDoctor";
 import { ProviderLibrary } from "./ProviderLibrary";
 import { SonyHomeTheater } from "./SonyHomeTheater";
@@ -205,7 +205,7 @@ function SystemSettingsBody({
             />
           </SettingsSection>
 
-          <SonyHomeTheater environmentId={environmentId} />
+          {showSonyControls() && <SonyHomeTheater environmentId={environmentId} />}
           {summary ? (
             <SettingsSection
               title={gt`Disks`}

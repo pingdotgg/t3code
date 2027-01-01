@@ -171,6 +171,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     folders:
       folders === null ? null : (AsyncResult.getOrElse(folders, () => null)?.folders ?? null),
     threadCwd: cwd,
+    isWorktree: worktreePath != null,
     threadFolderIsRepo:
       rootStatus === null || (AsyncResult.getOrElse(rootStatus, () => null)?.isRepo ?? true),
     repositoryPath,

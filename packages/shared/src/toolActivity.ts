@@ -1,3 +1,4 @@
+import * as Hash from "effect/Hash";
 import type {
   OrchestrationV2Notification,
   OrchestrationV2TurnItem,
@@ -49,6 +50,21 @@ export function commandDescription(input: unknown) {
   return {};
 }
 
+/** Cache discriminator only. The server always reads the actual command from its own item. */
+export function commandSummaryRevision(command: string) {
+  return Hash.string(command.trim());
+}
+
+export function commandCanUseModelSummary(command: string) {
+  return (
+    command.length >= 48 &&
+    command.length <= 4096 &&
+    !/(?:password|secret|token|api[_-]?key|bearer|authorization|[\w-]{32}|:\/\/[^/\s]+@|\[redacted\])/iu.test(
+      command,
+    )
+  );
+}
+
 export function usableCommandDescription(
   description: string | null | undefined,
   code: string,
@@ -61,7 +77,7 @@ export function usableCommandDescription(
     intent !== code.trim() &&
     (displayCode === undefined || intent !== displayCode) &&
     /\p{L}/u.test(intent) &&
-    !/^(?:searching files|running (?:command|ps)|reading files|listing files|command)$/iu.test(
+    !/^(?:searching files|(?:run|ran|running|executed) command|running ps|reading files|listing files|command)$/iu.test(
       intent,
     ) &&
     !/[\p{Cc}\p{Cf}{}`$|;<>]|(?:^|\s)--?\w|(?:password|secret|token|api[_-]?key|bearer|authorization)\s*[:= ]|[\w-]{32}/iu.test(

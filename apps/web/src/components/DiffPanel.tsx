@@ -436,6 +436,7 @@ export default function DiffPanel({
     taskFolder: taskFolderData?.taskFolder ?? null,
     folders: projectFoldersData?.folders ?? null,
     threadCwd: activeCwd ?? null,
+    isWorktree: threadWorktreePath !== null,
     threadFolderIsRepo: gitStatusData?.isRepo ?? true,
     repositoryPath: gitRepositoryPath,
     discoveryError: taskFolderQuery.error ?? projectFoldersQuery.error,

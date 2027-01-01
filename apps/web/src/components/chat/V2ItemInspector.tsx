@@ -1,6 +1,10 @@
 import { T, Var, useGT, useMessages } from "gt-react";
 import { systemNoticeLabel } from "@t3tools/client-runtime/contract-labels";
 import { providerErrorPresentation } from "@t3tools/client-runtime/work-log/presentation";
+import {
+  inlineToolDiff,
+  type ToolCallDiffItem,
+} from "@t3tools/client-runtime/work-log/tool-call-diff";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -349,6 +353,57 @@ function ToolCallBody(
   );
 }
 
+function InlineToolDiff({
+  item,
+  workspaceRoot,
+}: {
+  item: ToolCallDiffItem;
+  workspaceRoot: string | undefined;
+}) {
+  const gt = useGT();
+  const lines = inlineToolDiff(item, workspaceRoot);
+  if (!lines.length) return null;
+  return (
+    <pre
+      dir="ltr"
+      data-inline-tool-diff
+      role="region"
+      aria-label={gt`Diff`}
+      tabIndex={0}
+      aria-keyshortcuts="Space Shift+Space"
+      className="max-h-[min(22rem,50dvh)] overflow-auto rounded-lg border border-border/70 bg-muted/25 py-1 font-mono text-(length:--font-size-code,var(--text-2xs)) leading-relaxed text-foreground tabular-nums select-text motion-safe:animate-step-in focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      {lines.map((line, index) => (
+        <span
+          // oxlint-disable-next-line react/no-array-index-key -- A recorded patch is immutable.
+          key={index}
+          className={cn(
+            "flex min-w-0 gap-2 px-2",
+            line.kind === "addition" && "bg-diff-addition/10",
+            line.kind === "deletion" && "bg-diff-deletion/10",
+            line.kind === "separator" && "bg-muted/70 py-0.5 text-muted-foreground",
+            line.kind === "context" && "text-muted-foreground",
+          )}
+        >
+          {line.kind !== "separator" ? (
+            <span
+              aria-hidden
+              className={cn(
+                "min-w-[3ch] shrink-0 text-end text-muted-foreground/80 select-none",
+                line.kind === "addition" && "text-diff-addition-foreground",
+                line.kind === "deletion" && "text-diff-deletion-foreground",
+              )}
+            >
+              {line.number}
+            </span>
+          ) : null}
+          <code className="min-w-0 whitespace-pre-wrap wrap-anywhere">{line.text}</code>
+        </span>
+      ))}
+    </pre>
+  );
+}
+
 export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspectorProps) {
   const gt = useGT();
   const m = useMessages();
@@ -427,9 +482,9 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "file_change" && filePaths ? (
-        <div className="space-y-1">
+        <div className="min-w-0 space-y-1.5">
           {filePaths.lines.length > 0 ? (
-            <ul className={cn("space-y-1 text-foreground", monoClassName)}>
+            <ul dir="ltr" className={cn("space-y-1 text-foreground", monoClassName)}>
               {filePaths.lines.map(({ key, text }) => (
                 <li key={key}>{text}</li>
               ))}
@@ -443,7 +498,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
             </div>
           ) : null}
           {showFileChangeCounts || props.onOpenToolDiff ? (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between gap-2">
               {showFileChangeCounts ? (
                 <span
                   role="group"
@@ -474,6 +529,8 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
               ) : null}
             </div>
           ) : null}
+          {showsOutputStatus ? <TurnItemDetailStatus {...outputState} /> : null}
+          <InlineToolDiff item={item} workspaceRoot={props.workspaceRoot} />
           {item.status === "failed" && item.diffStr?.trim() ? (
             <StructuredValue value={item.diffStr} />
           ) : null}

@@ -1,4 +1,5 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
+import { browserClientOs } from "~/connection/clientMetadata";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -2404,6 +2405,12 @@ export function filterAvailableSettingsSearchItems(
   );
 }
 
+export function showSonyControls(): boolean {
+  if (isElectron || typeof navigator === "undefined") return true;
+  const os = browserClientOs(navigator);
+  return os !== "iOS" && os !== "Android";
+}
+
 /** The settings that exist on this platform and app channel. */
 export function settingsForThisPlatform(
   items: ReadonlyArray<SettingsSearchItem>,
@@ -2412,6 +2419,7 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
+      (item.id !== "sony-home-theater" || showSonyControls()) &&
       (item.id !== "translucent-window" ||
         window.desktopBridge?.getWindowChrome?.().translucent != null) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
