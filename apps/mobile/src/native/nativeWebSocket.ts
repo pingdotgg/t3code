@@ -2,6 +2,8 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
+import { holdSocketForLaunch } from "../lib/launchPaintGate";
+
 // Android uses React Native's own WebSocket, which ignores a close before the socket opens and still
 // opens it. Only this module can cancel one, so an app built without it sends no headers.
 const native = requireOptionalNativeModule<{ cancelConnecting(socketId: number): void }>(
@@ -10,7 +12,10 @@ const native = requireOptionalNativeModule<{ cancelConnecting(socketId: number):
 
 export const supportsHeaders = native !== null;
 
-type ReactNativeWebSocket = Socket.WebSocketLike & { readonly _socketId: number };
+type ReactNativeWebSocket = Socket.WebSocketLike & {
+  readonly _socketId: number;
+  dispatchEvent(event: { readonly type: string }): boolean;
+};
 type ReactNativeWebSocketCtor = new (
   url: string,
   protocols?: string | ReadonlyArray<string> | null,
@@ -30,6 +35,7 @@ function layerFromModule(module: NonNullable<typeof native>) {
       if (socket.readyState === 0) module.cancelConnecting(socket._socketId);
       close(code, reason);
     };
+    holdSocketForLaunch(socket);
     return socket;
   });
 }
