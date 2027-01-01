@@ -35,6 +35,7 @@ import { threadOutboxManager } from "./thread-outbox";
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
+  (ref) => environmentThreadDetails.relatedThreadIdsAtom(ref),
 );
 export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
@@ -65,6 +66,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   snapshotAtom: threadEnvironment.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
+  openThreadAtom: threadFamilies.openThreadAtom,
   subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   hiddenThreadTagsUnreadAtom: serverEnvironment.hiddenThreadTagsUnreadAtom,

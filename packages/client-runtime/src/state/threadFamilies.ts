@@ -27,6 +27,7 @@ import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReduc
 import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
 
 const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
+const NO_RELATED_THREADS_ATOM = Atom.make<ReadonlyArray<ThreadId>>([]);
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
 
 interface MountedRows {
@@ -83,7 +84,7 @@ export function createThreadActiveAgentCountAtom(input: {
 /**
  * Family rows the shell does not have. A shell row is at least as new as any family copy, since
  * shell deltas carry every change; a family copy read before the shell removed that thread is
- * stale.
+ * stale. Only the read for a subagent itself has its `issues`, so that copy wins.
  */
 function threadFamilyRowsMissingFromShell(input: {
   readonly shellThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -91,16 +92,17 @@ function threadFamilyRowsMissingFromShell(input: {
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }): ReadonlyArray<OrchestrationV2ThreadShell> {
   const present = new Set<ThreadId>(input.shellThreads.map((thread) => thread.id));
-  const missing: OrchestrationV2ThreadShell[] = [];
+  const missing = new Map<ThreadId, OrchestrationV2ThreadShell>();
   for (const family of input.families) {
     for (const thread of family.threads) {
       if (present.has(thread.id)) continue;
       if ((input.removedAt.get(thread.id) ?? -1) > family.snapshotSequence) continue;
-      present.add(thread.id);
-      missing.push(thread);
+      const earlier = missing.get(thread.id);
+      if (earlier !== undefined && (earlier.issues?.length || !thread.issues?.length)) continue;
+      missing.set(thread.id, thread);
     }
   }
-  return missing;
+  return [...missing.values()];
 }
 
 /**
@@ -114,6 +116,9 @@ export function createThreadFamilyAtoms<R, ER, E>(
   shellStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentShellState, E>>,
+  /** Family threads an open thread shows, null until it loads (`relatedThreadIdsAtom`). */
+  relatedThreadIdsAtom: (ref: ScopedThreadRef) => Atom.Atom<ReadonlyArray<ThreadId> | null> = () =>
+    NO_RELATED_THREADS_ATOM,
 ) {
   const shellStateValue = (state: AsyncResult.AsyncResult<EnvironmentShellState, E>) =>
     AsyncResult.getOrElse(state, () => null);
@@ -131,6 +136,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     execute: Effect.fn("ThreadFamilies.read")(function* (input: {
       readonly threadId: ThreadId;
       readonly generation: number;
+      readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
     }) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);
@@ -146,6 +152,10 @@ export function createThreadFamilyAtoms<R, ER, E>(
       if (config.shellThreadFamilies !== true) return EMPTY_FAMILY;
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
         threadId: input.threadId,
+        ...(input.relatedThreadIds === undefined
+          ? {}
+          : { relatedThreadIds: input.relatedThreadIds }),
+        omitSubagentIssues: true,
         compactShell: true,
         compactIds: true,
       });
@@ -165,6 +175,49 @@ export function createThreadFamilyAtoms<R, ER, E>(
   });
   const familyKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
     JSON.stringify([environmentId, threadId]);
+
+  // Ids the shell already has are left out, so a subagent that starts while the thread is open
+  // does not read again. The shell is read once per change of the ids, not followed.
+  const openThreadQueryAtom = Atom.family((key: string) => {
+    const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+    return Atom.make((get) => {
+      const generation = get(generationAtom(environmentId));
+      const related = get(relatedThreadIdsAtom({ environmentId, threadId }));
+      if (generation === 0 || related === null) return null;
+      const snapshot = shellStateValue(get.once(shellStateAtom(environmentId)))?.snapshot;
+      const listed = new Set(
+        snapshot === undefined || related.length === 0
+          ? []
+          : Option.getOrNull(snapshot)?.threads.map((thread) => thread.id),
+      );
+      const relatedThreadIds = related.filter((id) => id !== threadId && !listed.has(id)).sort();
+      return familyQueryAtom({ environmentId, input: { threadId, generation, relatedThreadIds } });
+    }).pipe(Atom.withLabel(`environment-open-thread-query:${key}`));
+  });
+  const openThreadAtom = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const query = get(openThreadQueryAtom(key));
+      return query === null ? AWAITING_AUTHORITATIVE_SHELL : get(query);
+    }).pipe(Atom.withLabel(`environment-open-thread:${key}`)),
+  );
+  // Loading earlier turns reads again with more ids; the rows of the last read stay until then.
+  const openThreadRowsAtom = Atom.family((key: string) => {
+    const [environmentId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+    const held = Atom.make(
+      (get): { readonly generation: number; readonly rows: typeof EMPTY_READS | null } => {
+        const generation = get(generationAtom(environmentId));
+        const read = selectEnvironmentQueryData(get(openThreadAtom(key)));
+        if (read !== null) return { generation, rows: [read] };
+        const previous = Option.getOrNull(
+          get.self<{ readonly generation: number; readonly rows: typeof EMPTY_READS | null }>(),
+        );
+        return previous?.generation === generation ? previous : { generation, rows: null };
+      },
+    );
+    return Atom.map(held, ({ rows }) => rows).pipe(
+      Atom.withLabel(`environment-open-thread-rows:${key}`),
+    );
+  });
 
   /** Reads the current generation's family again, so a failed read does not last the session. */
   const refresh = (
@@ -295,6 +348,20 @@ export function createThreadFamilyAtoms<R, ER, E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-family-mount:${key}`));
   });
 
+  const openThreadMountAtom = Atom.family((key: string) => {
+    const [environmentId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+    return Atom.make((get) => {
+      const { registry } = get;
+      get.addFinalizer(mountRows(registry, environmentId, `open:${key}`, openThreadRowsAtom(key)));
+      // Opening the thread again after a failure retries, as `mount` does.
+      if (threadFamilyRead(registry.get(openThreadAtom(key))) === "failed") {
+        const query = registry.get(openThreadQueryAtom(key));
+        if (query !== null) registry.refresh(query);
+      }
+      return null;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-open-thread-mount:${key}`));
+  });
+
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     interface FamilySnapshot {
       readonly mounts: ReadonlyMap<string, MountedRows>;
@@ -384,6 +451,15 @@ export function createThreadFamilyAtoms<R, ER, E>(
     /** Atom that mounts a thread's family for as long as it has a subscriber (for `useAtomMount`). */
     mountAtom: (environmentId: EnvironmentId, threadId: ThreadId, scope = "default") =>
       mountAtom(JSON.stringify([environmentId, threadId, scope])),
+    /**
+     * What an open thread shows of its family: itself, its ancestors, the threads its loaded turns
+     * name, and whether it has other subagents. Unlike the family, it does not grow with them.
+     */
+    openThreadAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
+      openThreadAtom(familyKey(environmentId, threadId)),
+    /** Atom that keeps `openThreadAtom`'s rows merged while it has a subscriber. */
+    openThreadMountAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
+      openThreadMountAtom(familyKey(environmentId, threadId)),
     mount,
     mountRows,
     readWithFamily,

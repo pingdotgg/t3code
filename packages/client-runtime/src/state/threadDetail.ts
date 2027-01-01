@@ -1,3 +1,4 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ConversationMessage,
@@ -702,6 +703,38 @@ export function makeSubagentsSourceSelector() {
   };
 }
 
+/**
+ * The family threads the loaded turns name: their subagents, and the agents that sent messages.
+ * Null until the thread loads.
+ */
+function makeRelatedThreadIdsSelector() {
+  let previous: Pick<ThreadStructure, "subagents" | "messages"> | null = null;
+  let value: ReadonlyArray<ThreadId> | null = null;
+  return (
+    projection: Pick<ThreadStructure, "subagents" | "messages"> | null,
+  ): ReadonlyArray<ThreadId> | null => {
+    if (projection === null) {
+      previous = null;
+      value = null;
+    } else if (
+      projection.subagents !== previous?.subagents ||
+      projection.messages !== previous?.messages
+    ) {
+      previous = { subagents: projection.subagents, messages: projection.messages };
+      const ids = new Set<ThreadId>();
+      for (const { childThreadId } of projection.subagents) {
+        if (childThreadId !== null) ids.add(childThreadId);
+      }
+      for (const { senderThreadId } of projection.messages) {
+        if (senderThreadId !== undefined) ids.add(senderThreadId);
+      }
+      const next = [...ids];
+      if (value === null || !arrayElementsEqual(value, next)) value = next;
+    }
+    return value;
+  };
+}
+
 const NO_WORKFLOW_AGENTS: WorkflowAgentCounts = new Map();
 
 /** Holds its value until a count changes, so a workflow's progress does not rebuild timelines. */
@@ -1055,6 +1088,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
     "environment-thread-subagents-source",
     makeSubagentsSourceSelector,
   );
+  const relatedThreadIdsAtomFamily = structureFamily(
+    "environment-thread-related-ids",
+    makeRelatedThreadIdsSelector,
+  );
   const workflowAgentCountsAtomFamily = Atom.family((key: string) => {
     const select = makeWorkflowAgentCountsSelector();
     return Atom.make((get) => select(get(subagentsSourceAtomFamily(key)))).pipe(
@@ -1147,6 +1184,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
     subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),
+    relatedThreadIdsAtom: (ref: ScopedThreadRef) => relatedThreadIdsAtomFamily(threadKey(ref)),
     workflowAgentCountsAtom: (ref: ScopedThreadRef) =>
       workflowAgentCountsAtomFamily(threadKey(ref)),
     checkpointSummariesAtom: (ref: ScopedThreadRef) =>

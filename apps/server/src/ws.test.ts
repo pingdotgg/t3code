@@ -10,6 +10,7 @@ import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Builds FIFO paths outside Effect services.
 import * as NodePath from "node:path";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import {
   defaultProviderContinuationIdentity,
   type ProviderInstance,
@@ -3836,6 +3837,7 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
   readonly worktreePath?: string | null;
   readonly archived?: boolean;
   readonly deleted?: boolean;
+  readonly issues?: OrchestrationV2AppThread["issues"];
 }) {
   const sink = yield* EventSink.EventSinkV2;
   const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
@@ -3850,6 +3852,7 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
       relationshipToParent: parentThreadId === null ? null : "subagent",
       rootThreadId: input.rootThreadId ?? input.id,
     },
+    ...(input.issues === undefined ? {} : { issues: input.issues }),
   });
   const events: Array<OrchestrationV2DomainEvent> = [
     threadCreatedEvent(`${input.id}:created`, baseThread),
@@ -3999,6 +4002,57 @@ it.effect(
         compactDecoded.threads.map((thread) => thread.id).toSorted(),
         [activeChildId, rootId].toSorted(),
       );
+    }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
+);
+
+it.effect(
+  "getThreadFamily with omitSubagentIssues keeps only the requested subagent's issues",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:family-issues");
+      const instanceId = ProviderInstanceId.make("codex-family-instance");
+      const rootId = ThreadId.make("thread:issues-root");
+      const childIds = [
+        ThreadId.make("thread:issues-a"),
+        ThreadId.make("thread:issues-b"),
+      ] as const;
+      const issues: OrchestrationV2AppThread["issues"] = [
+        {
+          tracker: IssueTrackerKind.make("github"),
+          host: "github.com",
+          scope: "acme/widgets",
+          key: "42",
+          projectId,
+          url: "https://github.com/acme/widgets/issues/42",
+          source: "agent",
+          linkedAt: "2026-10-23T00:00:00.000Z",
+          displayKey: "#42",
+          title: "Linked issue",
+        },
+      ];
+      yield* seedOmittableShellThread({ id: rootId, projectId, instanceId, issues });
+      for (const id of childIds) {
+        yield* seedOmittableShellThread({
+          id,
+          projectId,
+          instanceId,
+          parentThreadId: rootId,
+          rootThreadId: rootId,
+          issues,
+        });
+      }
+      const call = yield* makeOmittableShellWireCaller();
+      const family = yield* call(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+        threadId: childIds[0],
+        omitSubagentIssues: true,
+        compactShell: true,
+        compactIds: true,
+      }).pipe(Effect.flatMap(decodeWireThreadFamily));
+      assert.sameMembers(
+        family.threads.filter((thread) => thread.issues?.length).map((thread) => thread.id),
+        [rootId, childIds[0]],
+      );
+      assert.lengthOf(family.threads, 3);
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
 

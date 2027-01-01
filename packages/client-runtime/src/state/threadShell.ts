@@ -524,6 +524,14 @@ export function createEnvironmentThreadShellAtoms(input: {
     environmentId: EnvironmentId,
     threadId: ThreadId,
   ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>;
+  /**
+   * The bounded read an open thread mounts (`openThreadAtom`), for a client that mounts it instead
+   * of the family. It names every loaded subagent, so it can also prove one gone.
+   */
+  readonly openThreadAtom?: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>;
   readonly subagentsSourceAtom?: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<Pick<ThreadStructure, "subagents"> | null>;
@@ -1495,7 +1503,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     const ref = parseThreadKey(key);
     return Atom.make((get): ReadonlySet<ThreadId> | null => {
       if (!input.subagentsSourceAtom || get(environmentRemovedAtom(ref.environmentId))) return null;
-      const read = threadFamilyRead(get(input.threadFamilyAtom(ref.environmentId, ref.threadId)));
+      const readAtom = input.openThreadAtom ?? input.threadFamilyAtom;
+      const read = threadFamilyRead(get(readAtom(ref.environmentId, ref.threadId)));
       const previous = Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
       const removals = read === "settled" ? null : get(removalsAtom(ref.environmentId));
       const source = get(input.subagentsSourceAtom(ref));

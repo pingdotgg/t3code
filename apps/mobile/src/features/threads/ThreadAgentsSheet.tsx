@@ -230,16 +230,13 @@ const NO_FAMILY_MOUNT_ATOM = Atom.make(null).pipe(
   Atom.withLabel("mobile-thread-family-mount:empty"),
 );
 
-function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "sheet"): void {
+export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
+  // The whole family can hold thousands of threads, so only the Agents list reads it.
   useAtomMount(
     target === null
       ? NO_FAMILY_MOUNT_ATOM
-      : threadFamilies.mountAtom(target.environmentId, target.threadId, scope),
+      : threadFamilies.openThreadMountAtom(target.environmentId, target.threadId),
   );
-}
-
-export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
-  useMountThreadFamily(target, "badge");
   const excludedChildIds = useAtomValue(
     target === null
       ? NO_EXCLUDED_CHILDREN
@@ -283,7 +280,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const messages = useMessages();
   const { confirmDeleteThread } = useThreadListActions();
 
-  useMountThreadFamily(target, "sheet");
+  useAtomMount(threadFamilies.mountAtom(target.environmentId, target.threadId, "sheet"));
   const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(target));
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));

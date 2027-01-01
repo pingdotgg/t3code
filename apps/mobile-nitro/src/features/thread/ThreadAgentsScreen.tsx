@@ -82,16 +82,13 @@ function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolea
   return (shell?.runningSubagentCount ?? 0) > 0;
 }
 
-function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" | "sheet"): void {
+export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
+  // The whole family can hold thousands of threads, so only the Agents list reads it.
   useAtomMount(
     threadRef === null
       ? NO_FAMILY_MOUNT_ATOM
-      : threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, scope),
+      : threadFamilies.openThreadMountAtom(threadRef.environmentId, threadRef.threadId),
   );
-}
-
-export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
-  useMountThreadFamily(threadRef, "badge");
   const excludedChildIds = useAtomValue(
     threadRef === null
       ? NO_EXCLUDED_CHILDREN
@@ -430,7 +427,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     threadId,
   }));
 
-  useMountThreadFamily(threadRef, "sheet");
+  useAtomMount(threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, "sheet"));
   const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));

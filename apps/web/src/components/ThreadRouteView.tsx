@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -51,6 +51,16 @@ const NO_THREAD = Atom.make(undefined);
  */
 export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: boolean) {
   const key = threadRef === null ? null : scopedThreadKey(threadRef);
+  // Another thread's family has a subagent's row without its issue links; its own read has them.
+  const isSubagent = useAtomValue(
+    threadRef === null ? NO_THREAD : environmentThreadShells.quietThreadShellAtom(threadRef),
+    (shell) => shell?.lineage.relationshipToParent === "subagent",
+  );
+  useAtomMount(
+    threadRef !== null && isSubagent
+      ? threadFamilies.openThreadMountAtom(threadRef.environmentId, threadRef.threadId)
+      : NO_THREAD,
+  );
   // Sticks to the route thread, so the row the family brings in does not release it.
   const [mountedKey, setMountedKey] = useState<string | null>(null);
   const nextKey = missing || mountedKey === key ? key : null;

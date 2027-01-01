@@ -863,6 +863,13 @@ export interface ShellSnapshotOptions {
    * subagent trees. The thread may be deleted: forks keep a deleted source's root.
    */
   readonly familyOf?: ThreadId;
+  /**
+   * Narrows `familyOf` to that thread, its ancestors, these members, and one more direct subagent,
+   * which tells whether the thread has any besides these.
+   */
+  readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
+  /** Leaves `issues` off the family's subagents, except `familyOf` itself. */
+  readonly omitSubagentIssues?: boolean;
   readonly worktreePath?: string;
   readonly threadIds?: ReadonlyArray<ThreadId>;
   readonly groupId?: string;
@@ -13923,6 +13930,44 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND link.type = 'link_request' AND link.status = 'waiting'
     ) THEN ${latestUserAuthoredMessageAt} END`;
 
+    const relatedFamilyThreadIds = (
+      familyOf: ThreadId,
+      relatedThreadIds: ReadonlyArray<ThreadId>,
+    ) => {
+      const related = encodeIdList(relatedThreadIds);
+      return sql`
+        WITH RECURSIVE ancestry(thread_id) AS (
+          SELECT ${familyOf}
+          UNION
+          SELECT json_extract(member.payload_json, '$.lineage.parentThreadId')
+          FROM ancestry
+          CROSS JOIN orchestration_v2_projection_threads member
+            ON member.thread_id = ancestry.thread_id
+        )
+        SELECT thread_id FROM ancestry WHERE thread_id IS NOT NULL
+        UNION ALL
+        SELECT value FROM json_each(${related})
+        UNION ALL
+        SELECT thread_id FROM (
+          SELECT t.thread_id
+          FROM orchestration_v2_projection_threads t
+            INDEXED BY orchestration_v2_projection_threads_root_thread_idx
+          WHERE ${indexedField("$.lineage.rootThreadId")} = (
+              SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
+              FROM orchestration_v2_projection_threads member
+              WHERE member.thread_id = ${familyOf}
+            )
+            AND t.deleted_at IS NULL
+            AND t.archived_at IS NULL
+            AND json_extract(t.payload_json, '$.lineage.parentThreadId') = ${familyOf}
+            AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+            AND t.thread_id NOT IN (SELECT value FROM json_each(${related}))
+          LIMIT 1
+        )
+      `;
+    };
+
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -13931,6 +13976,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         unsettledOnly = false,
         activityCandidatesOnly = false,
         familyOf,
+        relatedThreadIds,
+        omitSubagentIssues = false,
         worktreePath,
         threadIds,
         groupId,
@@ -13944,7 +13991,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<ShellThreadRow>`
             SELECT
               t.thread_id,
-              ${awarenessOnly ? sql`json_remove(t.payload_json, '$.issues')` : sql`t.payload_json`} AS payload_json,
+              ${
+                awarenessOnly
+                  ? sql`json_remove(t.payload_json, '$.issues')`
+                  : omitSubagentIssues && familyOf !== undefined
+                    ? sql`CASE WHEN t.thread_id <> ${familyOf}
+                        AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                        THEN json_remove(t.payload_json, '$.issues') ELSE t.payload_json END`
+                    : sql`t.payload_json`
+              } AS payload_json,
               t.updated_at,
               ${inheritsShellHistory} AS inherits_history,
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
@@ -14124,12 +14179,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }${
               familyOf === undefined
                 ? sql``
-                : sql` AND CASE WHEN json_valid(t.payload_json)
+                : // The + keeps SQLite off the family index, so a narrowed read seeks only its ids.
+                  sql` AND ${relatedThreadIds === undefined ? sql`` : sql`+`}CASE WHEN json_valid(t.payload_json)
                     THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END = (
                     SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
                     FROM orchestration_v2_projection_threads member
                     WHERE member.thread_id = ${familyOf}
                   )`
+            }${
+              familyOf === undefined || relatedThreadIds === undefined
+                ? sql``
+                : sql` AND t.thread_id IN (${relatedFamilyThreadIds(familyOf, relatedThreadIds)})`
             }${
               worktreePath === undefined
                 ? sql``

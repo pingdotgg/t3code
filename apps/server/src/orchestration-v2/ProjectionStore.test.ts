@@ -3736,6 +3736,14 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     assert.sameMembers([...(yield* family(id("grandchild")))], tree);
     assert.deepEqual([...(yield* family(id("missing")))], []);
 
+    // An open thread reads only its ancestors, the named members, and one more direct subagent.
+    const related = (threadId: ThreadId, relatedThreadIds: ReadonlyArray<ThreadId>) =>
+      store
+        .getShellSnapshot({ location: "active", familyOf: threadId, relatedThreadIds })
+        .pipe(Effect.map((snapshot) => snapshot.threads.map((thread) => thread.id)));
+    assert.sameMembers([...(yield* related(id("root"), [id("child")]))], [id("root"), id("child")]);
+    assert.sameMembers([...(yield* related(id("grandchild"), []))], tree);
+
     const discovery = yield* store.getPullRequestSnapshot({});
     const sweep = yield* store.getPullRequestSnapshot({
       excludeSubagents: true,
@@ -3822,6 +3830,18 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     assert.sameMembers(
       [...(yield* store.listActiveSubagentThreadIds())],
       [id("child"), id("grandchild")],
+    );
+
+    yield* createThread({ name: "wide" });
+    for (const name of ["wide-1", "wide-2", "wide-3"]) {
+      yield* createThread({ name, parent: "wide", root: "wide" });
+    }
+    const unnamed = yield* related(id("wide"), []);
+    assert.lengthOf(unnamed, 2);
+    assert.include(unnamed, id("wide"));
+    assert.sameMembers(
+      [...(yield* related(id("wide"), [id("wide-1"), id("wide-2"), id("other-child")]))],
+      [id("wide"), id("wide-1"), id("wide-2"), id("wide-3")],
     );
   }).pipe(Effect.provide(layerTest)),
 );

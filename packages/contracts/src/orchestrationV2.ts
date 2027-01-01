@@ -4860,6 +4860,16 @@ export type OrchestrationV2SubscribeShellInput = typeof OrchestrationV2Subscribe
 
 export const OrchestrationV2GetThreadFamilyInput = Schema.Struct({
   threadId: ThreadId,
+  /**
+   * Returns only what an open thread shows of its family: itself, its ancestors, these members, and
+   * one more direct subagent if it has any. Older servers ignore this and return the whole family.
+   */
+  relatedThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
+  /**
+   * Leaves `issues` off every subagent but the requested thread. Subagents from older servers each
+   * hold a copy of their parent's links.
+   */
+  omitSubagentIssues: Schema.optionalKey(Schema.Boolean),
   compactShell: Schema.optionalKey(Schema.Boolean),
   compactIds: Schema.optionalKey(Schema.Boolean),
 });

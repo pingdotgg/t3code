@@ -316,6 +316,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
       execute: (input) =>
         request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
+          omitSubagentIssues: true,
           compactShell: true,
           compactIds: true,
           ...input,
