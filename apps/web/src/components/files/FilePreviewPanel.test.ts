@@ -360,6 +360,39 @@ describe("document preview contents", () => {
     );
   });
 
+  it("leaves Symbol glyphs as written in RTF all-caps and small-caps text", () => {
+    const html = (body: string) => {
+      const result = openRtf(
+        bytes(
+          String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset0 Symbol;}{\f2\fcharset2 Symbol;}}${body}}`,
+        ),
+      );
+      if (result.type !== "document") throw new Error("Expected document");
+      return result.pages[0]!.html.slice("<p data-rtf-whitespace>".length, -"</p>".length);
+    };
+    const symbol = (text: string) => `<span data-rtf-symbol>${text}</span>`;
+    // Symbol bytes and a SYMBOL field, next to letters that are capitalized.
+    expect(
+      html(
+        String.raw`\caps a{\f2 m}{\scaps b{\field{\*\fldinst SYMBOL 109 \\f "Symbol"}{\fldrslt}}}`,
+      ),
+    ).toBe(
+      "<span data-rtf-caps>a</span>\u03bc" +
+        "<span data-rtf-small-caps><span data-rtf-caps>b</span></span>\u03bc",
+    );
+    // A letter the Symbol font does not map is still capitalized.
+    expect(html(String.raw`\caps\b\f2 m\u97?`)).toBe(
+      `<span data-rtf-caps><strong>${symbol("\u03bc")}a</strong></span>`,
+    );
+    // Text that has no capital does not split the glyphs around it, or need any markup.
+    expect(html(String.raw`\f1\caps\b \u-3987?\'b1\u-3987?1`)).toBe(
+      "<strong>\u03bc\u00b1\u03bc1</strong>",
+    );
+    expect(html(String.raw`\f1\caps \u-3987?\'b1\u-3987?&x`)).toBe(
+      `<span data-rtf-caps>${symbol("\u03bc\u00b1\u03bc")}&amp;x</span>`,
+    );
+  });
+
   it("shows ruby text saved as an RTF EQ field with an empty result", () => {
     const eq = (code: string, result = "{}") =>
       String.raw`{\field{\*\fldinst { EQ ${code}}}{\fldrslt ${result}}}`;
@@ -565,7 +598,22 @@ describe("document preview contents", () => {
                 { data: { "text/html": [""] } },
                 { data: { "text/html": [], "text/plain": "array fallback" } },
                 { data: { "text/html": "", "text/plain": "\u001b[1mstring fallback\u001b[0m" } },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "text/html": [],
+                    "text/plain": ["<IPython.core.display.HTML object>"],
+                  },
+                },
                 { data: { "text/html": "  ", "text/plain": "space fallback" } },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "text/html": "",
+                    "text/plain": "<IPython.core.display.HTML object>",
+                    "application/vnd.plotly.v1+json": { data: [] },
+                  },
+                },
                 { output_type: "stream", text: ["\u001b[", "32m42\u001b[0m\n"] },
                 {
                   output_type: "stream",
@@ -699,6 +747,7 @@ describe("document preview contents", () => {
             { kind: "text", text: "array fallback" },
             { kind: "text", text: "string fallback" },
             { kind: "text", text: "space fallback" },
+            { kind: "text", text: "<IPython.core.display.HTML object>" },
             { kind: "text", text: "42\n" },
             { kind: "text", text: "100%|##########|\ndone\nX ready\n" },
             { kind: "html", text: "<b>Results</b>" },

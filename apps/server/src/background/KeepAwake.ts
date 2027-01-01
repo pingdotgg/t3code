@@ -17,13 +17,15 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "../orchestration-v2/pullRequestWatch.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { PHONE_ALERT_HOLD_MS } from "../relay/AgentAwarenessRelay.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
 import { holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
 
-// Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
-const RELEASE_GRACE = Duration.seconds(60);
+// Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue. Outlasts
+// a held phone alert, which would otherwise go out only once the machine wakes.
+const RELEASE_GRACE = Duration.millis(PHONE_ALERT_HOLD_MS + 30_000);
 
 // Events that can change whether a run, native subagent, background task or watch is holding work.
 const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([

@@ -256,6 +256,34 @@ describe("environment voice input", () => {
     ]);
     expect(onPostProcessingError).toHaveBeenCalledOnce();
   });
+
+  it("reuses a retained cleaned transcript when retrying a stale draft", async () => {
+    const cleanupStarted = deferred<void>();
+    const draftReady = deferred<void>();
+    const postProcess = vi.fn(async () => {
+      cleanupStarted.resolve();
+      return "cleaned text";
+    });
+    const harness = createHarness({
+      postProcess,
+      waitForDraft: () => draftReady.promise,
+    });
+
+    await harness.controller.start();
+    const stopping = harness.controller.stop();
+    await cleanupStarted.promise;
+    harness.setDraft(draft({ ownerKey: "environment:other" }));
+    draftReady.resolve();
+    await stopping;
+    expect(harness.controller.currentState.errorCode).toBe("draft-changed");
+
+    harness.setDraft(draft());
+    await harness.controller.start();
+    expect(postProcess).toHaveBeenCalledOnce();
+    expect(harness.commits).toEqual([
+      { text: "hello cleaned text", selection: { start: 18, end: 18 } },
+    ]);
+  });
 });
 
 describe("resolveTranscriptCommit", () => {
@@ -566,16 +594,16 @@ describe("VoiceInputController", () => {
   it("keeps a late transcript for retry after the draft owner changes", async () => {
     const transcription = deferred<string>();
     const transcriptionEntered = deferred<void>();
-    const postProcess = vi.fn(async (text: string) => `${text}, cleaned`);
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockImplementationOnce(() => {
+        transcriptionEntered.resolve(undefined);
+        return transcription.promise;
+      })
+      .mockResolvedValue("unused");
     const harness = createHarness({
-      retryFailedRecording: true,
-      postProcess,
       getTranscriber: () => ({
-        prepare: async () =>
-          preparedTranscription(() => {
-            transcriptionEntered.resolve(undefined);
-            return transcription.promise;
-          }),
+        prepare: async () => preparedTranscription(transcribe),
       }),
     });
     await harness.controller.start();
@@ -589,11 +617,20 @@ describe("VoiceInputController", () => {
     expect(harness.controller.currentState.error).toContain("draft changed");
     expect(harness.deleted).toEqual([]);
 
+    harness.setDraft(null);
+    await harness.controller.start();
+    expect(harness.controller.currentState).toMatchObject({
+      errorCode: "draft-unavailable",
+      hasRetainedRetry: true,
+    });
+
     harness.setDraft(draft());
     await harness.controller.start();
     expect(harness.recorder.record).toHaveBeenCalledOnce();
-    expect(postProcess).toHaveBeenCalledOnce();
-    expect(harness.commits[0]?.text).toBe("hello late text, cleaned");
+    expect(transcribe).toHaveBeenCalledOnce();
+    expect(harness.commits).toEqual([
+      { text: "hello late text", selection: { start: 15, end: 15 } },
+    ]);
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
