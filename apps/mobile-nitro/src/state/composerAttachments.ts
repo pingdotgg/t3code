@@ -615,6 +615,23 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
   return yield* queue.upload(request);
 });
 
+/** Why the server would refuse one of these files, or null when it takes them all. */
+export function attachmentRefusal(
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<DraftAttachment>,
+): string | null {
+  const limit = serverFileAttachmentLimit(
+    appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+  );
+  const refused = attachments.find(
+    ({ kind, sizeBytes }) => kind !== "image" && (limit === null || sizeBytes > limit),
+  );
+  if (refused === undefined) return null;
+  return limit === null
+    ? mNow(msg("This server does not support file attachments."))
+    : fileAttachmentTooLargeMessage(refused.name, limit, mNow);
+}
+
 /** Uploads the attachments and resolves their message references in order, or an error to show. */
 export async function uploadAttachmentsForSend(
   environmentId: EnvironmentId,

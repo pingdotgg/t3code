@@ -24,6 +24,7 @@ import { useIsFocused } from "../../lib/screenState.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
+  attachmentRefusal,
   type DraftAttachment,
   draftAttachmentsAtom,
   useDraftImportsPending,
@@ -358,6 +359,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       return branchesResult._tag === "Failure"
         ? formatQueryError(branchesResult.cause, m)
         : m(msg("Still reading the project's branches."));
+    // The draft keeps files its machine refuses. From the outbox, the alert could also keep iOS from
+    // opening the thread.
+    const refusal = ready ? attachmentRefusal(environmentId, attachments) : null;
+    if (refusal !== null) return refusal;
     setSubmitting(true);
     // An incoming share waits for this, so it never lands on the thread being sent.
     return sendNewChat(draft.threadId, async () => {
