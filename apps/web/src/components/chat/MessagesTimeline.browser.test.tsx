@@ -1989,6 +1989,46 @@ describe("MessagesTimeline agent messages", () => {
       range.startContainer.parentElement?.closest("[data-thread-find-highlights]"),
     ).not.toBeNull();
   });
+
+  it.each([
+    { attribution: "agent", overrides: { createdBy: "agent", senderThreadId: SENDER_THREAD_ID } },
+    { attribution: "automation", overrides: { scheduledTaskId: TASK_ID } },
+  ] as const)(
+    "scrolls an expanded $attribution message to a find match without growing it",
+    async ({ overrides }) => {
+      setup();
+      const text = `Review finished\n\n${"Checked the next file.\n\n".repeat(80)}The migration drops the index.`;
+      const props = { ...baseProps(), timelineEntries: [message(text, overrides)] };
+      await using screen = await renderElement(<MessagesTimeline {...props} />);
+      await click(screen.button(/Review finished/));
+      const bubble = screen.container.querySelector("[data-user-message-bubble]")!;
+      const height = bubble.getBoundingClientRect().height;
+
+      await screen.rerender(
+        <MessagesTimeline
+          {...props}
+          findExpanded
+          findQuery="drops the index"
+          activeFindMatch={{ entryId: "entry-message-1", runId: null, occurrence: 0 }}
+        />,
+      );
+      await vi.waitFor(() => {
+        const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
+        const match = range.getBoundingClientRect();
+        const box = bubble.getBoundingClientRect();
+        expect(box.height).toBeCloseTo(height, 0);
+        expect(match.top).toBeGreaterThanOrEqual(box.top);
+        expect(match.bottom).toBeLessThanOrEqual(box.bottom);
+      });
+
+      const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
+      await screen.rerender(<MessagesTimeline {...props} />);
+      const match = range.getBoundingClientRect();
+      const box = bubble.getBoundingClientRect();
+      expect(match.top).toBeGreaterThanOrEqual(box.top);
+      expect(match.bottom).toBeLessThanOrEqual(box.bottom);
+    },
+  );
 });
 
 describe("MessagesTimeline attachments", () => {
