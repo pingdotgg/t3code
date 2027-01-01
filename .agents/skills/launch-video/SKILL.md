@@ -142,7 +142,7 @@ Steps:
 3. **Devices.** Use the device tools (`device_list`, `device_open`); the local iPhone 18 Pro
    simulator and the `Pixel_Tablet_T3` emulator fit the 3D model and tablet frame. Install
    and pair with the `test-t3-mobile` skill: `vp run mobile:install`, Metro from
-   `apps/mobile` (`APP_VARIANT=development npx expo start --dev-client --scheme t3code-dev
+   `apps/mobile` (`APP_VARIANT=development npx expo start --dev-client --scheme agentvela-dev
    --port <p> --localhost`), then its `pair-client.sh` with `--base-dir <out>/home`. Android
    also needs `adb reverse tcp:<port> tcp:<port>` for the server and Metro. Seed threads the
    beat needs by sending their prompts from the device before you record.
