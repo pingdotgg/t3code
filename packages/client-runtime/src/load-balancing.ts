@@ -1,5 +1,4 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
@@ -57,42 +56,31 @@ function withProvider<P extends ServerProvider>(base: P, other: P, otherIsRemote
 
 /**
  * The draft machine's providers with the models of the other machines Auto balance may pick.
- * `others` holds each machine's providers that take balanced threads. An instance the draft's
- * machine cannot take the draft on gives way to another machine's, models included.
+ * `others` holds each machine's providers that take balanced threads. Only an instance the draft's
+ * machine can take the draft on (`runsHere`) gains models: its own settings decide the rest.
  */
 export function mergeBalancedProviders<P extends ServerProvider>(
   local: ReadonlyArray<P>,
   runsHere: (provider: P) => boolean,
   others: ReadonlyArray<ReadonlyArray<P>>,
-): {
-  readonly providers: ReadonlyArray<P>;
-  /** Instances only another machine runs, which the draft machine's settings may switch off. */
-  readonly runElsewhere?: ReadonlySet<ProviderInstanceId>;
-} {
-  if (others.every((providers) => providers.length === 0)) return { providers: local };
-  const runElsewhere = new Set<ProviderInstanceId>();
+): ReadonlyArray<P> {
+  if (others.every((providers) => providers.length === 0)) return local;
   const merged = [...local];
-  const indexes = new Map(local.map((provider, index) => [provider.instanceId, index]));
+  const indexes = new Map(
+    local.flatMap((provider, index) => (runsHere(provider) ? [[provider.instanceId, index]] : [])),
+  );
   for (const provider of others.flat()) {
     const index = indexes.get(provider.instanceId);
     const current = index === undefined ? undefined : merged[index];
-    if (current !== undefined && current.driver !== provider.driver) continue;
-    if (current === undefined || (current === local[index!] && !runsHere(current))) {
-      merged[index ?? merged.length] = { ...provider, models: provider.models.map(asCatalogModel) };
-      indexes.set(provider.instanceId, index ?? merged.length - 1);
-      runElsewhere.add(provider.instanceId);
+    if (index === undefined || current === undefined || current.driver !== provider.driver)
       continue;
-    }
     // An instance with nothing to offer here must not hide the models of a machine that has some.
-    merged[index!] =
+    merged[index] =
       !isProviderSnapshotPickerReady(current) && isProviderSnapshotPickerReady(provider)
         ? withProvider({ ...provider, models: provider.models.map(asCatalogModel) }, current, false)
         : withProvider(current, provider, true);
   }
-  return {
-    providers: merged.every((provider, index) => provider === local[index]) ? local : merged,
-    ...(runElsewhere.size > 0 ? { runElsewhere } : {}),
-  };
+  return merged.every((provider, index) => provider === local[index]) ? local : merged;
 }
 
 /** Callers supply only connected machines hosting the project and selected provider. */

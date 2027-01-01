@@ -1021,7 +1021,6 @@ export default function ChatView(props: ChatViewProps) {
       typeof selections === "function" ? selections(current) : selections,
     );
   };
-  const setMultipleModelSelectionsStable = useStableCallback(setMultipleModelSelections);
   const feedbackUploadsInFlightRef = useRef(new Set<string>());
 
   const terminalUiState = useTerminalUiStateStore((state) =>
@@ -1616,23 +1615,42 @@ export default function ChatView(props: ChatViewProps) {
       return draft.threadContexts.filter((record) => referenced.has(record.contextId));
     }),
   );
-  // A draft holding attachments stays on its machine, so it offers that machine's models only.
-  const { providers: providerStatuses, runElsewhere: providersRunElsewhere } = useBalancedProviders(
-    {
-      local: resolveProvidersForCwd(
-        (providerEnvironmentId === undefined
-          ? undefined
-          : providersByEnvironment.get(providerEnvironmentId)) ?? EMPTY_PROVIDERS,
-        gitCwd,
-      ),
-      localEnvironmentId: providerEnvironmentId,
-      balanced: automaticEnvironment && !composerHasAttachments,
-      logicalProjectEnvironments,
-      environmentById,
-      providersByEnvironment,
-      loadBalancingWeights: loadBalancingSettings.loadBalancingWeights,
-      referencedThreadContexts,
-    },
+  const draftMachineProviders = resolveProvidersForCwd(
+    (providerEnvironmentId === undefined
+      ? undefined
+      : providersByEnvironment.get(providerEnvironmentId)) ?? EMPTY_PROVIDERS,
+    gitCwd,
+  );
+  // Attachments stay on their machine, and every model of a multiple-model send starts on the
+  // draft's machine, so both offer that machine's models only.
+  const providerStatuses = useBalancedProviders({
+    local: draftMachineProviders,
+    localEnvironmentId: providerEnvironmentId,
+    balanced: automaticEnvironment && !composerHasAttachments && multipleModelSelections === null,
+    logicalProjectEnvironments,
+    environmentById,
+    providersByEnvironment,
+    loadBalancingWeights: loadBalancingSettings.loadBalancingWeights,
+    referencedThreadContexts,
+  });
+  const offers = (providers: ReadonlyArray<ServerProvider>, selection: ModelSelection) =>
+    providers.some(
+      (provider) =>
+        provider.instanceId === selection.instanceId &&
+        provider.models.some((model) => model.slug === selection.model),
+    );
+  // A model only another machine lists cannot join a multiple-model selection.
+  const setDraftMachineModelSelectionsStable = useStableCallback(
+    (selections: SetStateAction<ReadonlyArray<ModelSelection> | null>) =>
+      setMultipleModelSelections((current) => {
+        const next = typeof selections === "function" ? selections(current) : selections;
+        if (next === null || providerStatuses === draftMachineProviders) return next;
+        const kept = next.filter(
+          (selection) =>
+            offers(draftMachineProviders, selection) || !offers(providerStatuses, selection),
+        );
+        return kept.length === next.length ? next : kept.length > 1 ? kept : null;
+      }),
   );
   const composerModelSelectionApplies = draftModelSelectionApplies(
     { modelSelectionExplicit: composerModelSelectionExplicit },
@@ -1678,7 +1696,6 @@ export default function ChatView(props: ChatViewProps) {
     providerStatuses,
     settings,
     activeProject?.id ?? null,
-    providersRunElsewhere,
   );
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
   const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({
@@ -4606,7 +4623,9 @@ export default function ChatView(props: ChatViewProps) {
                                   serverConfig?.environment.capabilities
                                     .requiredWorktreeBootstrap === true
                                 }
-                                onMultipleModelSelectionsChange={setMultipleModelSelectionsStable}
+                                onMultipleModelSelectionsChange={
+                                  setDraftMachineModelSelectionsStable
+                                }
                                 composerRef={composerRef}
                                 composerDraftTarget={composerDraftTarget}
                                 environmentId={environmentId}
@@ -4693,7 +4712,6 @@ export default function ChatView(props: ChatViewProps) {
                                 defaultRuntimeMode={defaultRuntimeMode}
                                 lockedProvider={modelPickerLockedProvider}
                                 providerStatuses={providerStatuses as ServerProvider[]}
-                                providersRunElsewhere={providersRunElsewhere}
                                 providerCatalogKnown={serverConfig !== null}
                                 activeProjectDefaultModelSelection={
                                   activeProjectDefaultModelSelection

@@ -39,3 +39,37 @@ export function useProviderWorkspaceSnapshotRefresh(input: {
     scanning: isProviderWorkspaceSnapshotScanning(useAtomValue(atom)),
   };
 }
+
+// Keyed by content: callers derive the list every render.
+const workspaceSnapshotsRefresh = Atom.family((targets: string) =>
+  Atom.make((get) => {
+    for (const target of targets === "" ? [] : targets.split("\n")) {
+      const [environmentId, instanceId, cwd] = target.split("\0");
+      if (!environmentId || !instanceId || !cwd) continue;
+      get(
+        providerWorkspaceSnapshotRefresh({
+          environmentId: environmentId as EnvironmentId,
+          instanceId: instanceId as ProviderInstanceId,
+          cwd,
+        }),
+      );
+    }
+  }),
+);
+
+/** Keeps the workspace snapshots of several providers fresh while mounted. */
+export function useProviderWorkspaceSnapshotsRefresh(
+  targets: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly cwd: string;
+  }>,
+): void {
+  useAtomValue(
+    workspaceSnapshotsRefresh(
+      targets
+        .map(({ environmentId, instanceId, cwd }) => `${environmentId}\0${instanceId}\0${cwd}`)
+        .join("\n"),
+    ),
+  );
+}

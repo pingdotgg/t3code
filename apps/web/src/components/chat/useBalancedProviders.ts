@@ -2,22 +2,28 @@ import {
   mergeBalancedProviders,
   providerTakesBalancedThreads,
 } from "@t3tools/client-runtime/load-balancing";
+import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import type { EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
+import { useSyncExternalStore } from "react";
+
+import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../../modelPickerVisibility";
+import { useProjects } from "../../state/entities";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { environmentsReadingEveryThread } from "./composerSend.logic";
+import { useProviderWorkspaceSnapshotsRefresh } from "./useProviderWorkspaceSnapshotRefresh";
+
+const subscribeToNothing = () => () => {};
 
 /**
  * The providers an Auto balance draft chooses from: its machine's, with the models of the other
- * machines it may run on. Any other draft or thread keeps its machine's own. A machine counts
- * only where routing would send the draft: connected, not weighted to never, and able to read
- * every thread the draft references.
+ * machines routing may send it to. Each machine lists its own project folder's models; the other
+ * machines are asked to scan theirs while the model picker is open.
  */
 export function useBalancedProviders(input: {
   readonly local: ReadonlyArray<ServerProvider>;
@@ -36,10 +42,7 @@ export function useBalancedProviders(input: {
   readonly providersByEnvironment: ReturnType<typeof useEnvironmentProviders>;
   readonly loadBalancingWeights: Readonly<Record<string, number>>;
   readonly referencedThreadContexts: ReadonlyArray<ThreadContextRecord>;
-}): {
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly runElsewhere?: ReadonlySet<ProviderInstanceId>;
-} {
+}): ReadonlyArray<ServerProvider> {
   const {
     local,
     localEnvironmentId,
@@ -55,13 +58,20 @@ export function useBalancedProviders(input: {
   const linkedEnvironments = useLinkedEnvironments(
     referencedThreadContexts.length > 0 ? draftEnvironmentId : null,
   );
-  if (!balanced) return { providers: local };
-  const machines = logicalProjectEnvironments.filter(
-    ({ environmentId, projectId }) =>
-      projectId !== null &&
-      environmentById.get(environmentId)?.connection.phase === "connected" &&
-      (loadBalancingWeights[environmentId] ?? 50) > 0,
+  const projects = useProjects();
+  // Only a balanced draft follows the picker, so opening it re-renders no other chat.
+  const pickerOpen = useSyncExternalStore(
+    balanced ? subscribeToModelPickerVisibility : subscribeToNothing,
+    () => balanced && isModelPickerOpen(),
   );
+  const machines = balanced
+    ? logicalProjectEnvironments.filter(
+        ({ environmentId, projectId }) =>
+          projectId !== null &&
+          environmentById.get(environmentId)?.connection.phase === "connected" &&
+          (loadBalancingWeights[environmentId] ?? 50) > 0,
+      )
+    : [];
   const readers = new Set(
     environmentsReadingEveryThread({
       threadContexts: referencedThreadContexts,
@@ -79,13 +89,29 @@ export function useBalancedProviders(input: {
   const here = machines.find(
     (machine) => machine.environmentId === localEnvironmentId && readers.has(machine.environmentId),
   );
+  // Nothing is merged unless the draft's machine is itself a candidate.
+  const others = (here ? machines : []).flatMap((machine) => {
+    const { environmentId, projectId } = machine;
+    if (environmentId === localEnvironmentId || !readers.has(environmentId)) return [];
+    const cwd = projects.find(
+      (project) => project.environmentId === environmentId && project.id === projectId,
+    )?.workspaceRoot;
+    const providers = (providersByEnvironment.get(environmentId) ?? []).filter(
+      takesThreads(machine),
+    );
+    return [{ environmentId, cwd, providers: resolveProvidersForCwd(providers, cwd) }];
+  });
+  useProviderWorkspaceSnapshotsRefresh(
+    pickerOpen
+      ? others.flatMap(({ environmentId, cwd, providers }) =>
+          cwd ? providers.map(({ instanceId }) => ({ environmentId, instanceId, cwd })) : [],
+        )
+      : [],
+  );
+  if (!here) return local;
   return mergeBalancedProviders(
     local,
-    here ? takesThreads(here) : () => false,
-    machines.flatMap((machine) =>
-      machine.environmentId !== localEnvironmentId && readers.has(machine.environmentId)
-        ? [(providersByEnvironment.get(machine.environmentId) ?? []).filter(takesThreads(machine))]
-        : [],
-    ),
+    takesThreads(here),
+    others.map(({ providers }) => providers),
   );
 }

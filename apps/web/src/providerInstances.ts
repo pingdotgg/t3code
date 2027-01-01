@@ -137,12 +137,9 @@ export function applyProviderInstanceSettings(
   entries: ReadonlyArray<ProviderInstanceEntry>,
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   projectId: ProjectId | null,
-  runElsewhere?: ReadonlySet<ProviderInstanceId>,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => {
-    const enabled =
-      runElsewhere?.has(entry.instanceId) === true ||
-      resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
+    const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
     return applyProviderInstanceBranding(
       enabled === entry.enabled ? entry : { ...entry, enabled },
       settings,
@@ -182,12 +179,10 @@ export function providerInstanceEntriesFor(
   providers: ReadonlyArray<ServerProvider>,
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   projectId: ProjectId | null,
-  /** Instances an Auto balance draft can run on another machine; this machine's settings do not switch them off. */
-  runElsewhere?: ReadonlySet<ProviderInstanceId>,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return Function.pipe(
     deriveProviderInstanceEntries(providers),
-    (entries) => applyProviderInstanceSettings(entries, settings, projectId, runElsewhere),
+    (entries) => applyProviderInstanceSettings(entries, settings, projectId),
     sortProviderInstanceEntries,
   );
 }

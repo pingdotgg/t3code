@@ -63,6 +63,7 @@ import {
   updateClientSettings,
 } from "~/hooks/useSettings";
 import { isModelPickerOpen } from "~/modelPickerVisibility";
+import { draftFanoutSelectionsAtom } from "~/components/chat/chatViewSend";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
 import {
@@ -325,15 +326,32 @@ it("an Auto balance draft finds a model only another machine has, and moves ther
     ...CODEX_PROVIDER,
     instanceId: "opencode",
     driver: "opencode",
-    models: [{ slug: "anthropic/ajax", name: "Ajax", isCustom: false, capabilities: null }],
   };
+  const ajax = { slug: "anthropic/ajax", name: "Ajax", isCustom: false, capabilities: null };
+  const zen = { slug: "opencode/zen", name: "Zen", isCustom: false, capabilities: null };
   using _environment = installFakeEnvironment([], {
     // OpenCode is installed here with no upstream connected, so it lists nothing.
     providers: [
       CODEX_PROVIDER,
       { ...openCode, status: "warning", auth: { status: "unknown" }, models: [] },
     ],
-    otherMachineProviders: [openCode],
+    multipleModels: true,
+    // Only the other machine's copy of the project configures Ajax.
+    otherMachineProviders: [
+      {
+        ...openCode,
+        models: [zen],
+        workspaceSnapshots: [
+          {
+            cwd: "/workspace/render",
+            checkedAt: "2026-03-17T19:12:28.000Z",
+            slashCommands: [],
+            skills: [],
+            models: [zen, ajax],
+          },
+        ],
+      },
+    ],
     settings: { providerInstances: { opencode: { driver: "opencode", enabled: true } } },
     repositoryIdentity: {
       canonicalKey: "github.com/render/render",
@@ -393,7 +411,19 @@ it("an Auto balance draft finds a model only another machine has, and moves ther
   await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
   const search = page.getByPlaceholder("Search models...");
   await userEvent.type(search, "Ajax");
-  await page.getByRole("option", { name: "Ajax", exact: false }).click();
+  const option = page.getByRole("option", { name: "Ajax", exact: false });
+  await expect.element(option).toBeVisible();
+  // Every model of a multiple-model send starts on the draft's machine, which lacks Ajax.
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(
+    appAtomRegistry.get(
+      draftFanoutSelectionsAtom(
+        scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("thread-auto-model"))),
+      ),
+    ),
+  ).toBeNull();
+  expect(draft()?.environmentId).toBe(ENVIRONMENT_ID);
+  await option.click();
   await vi.waitFor(() => expect(draft()?.environmentId).toBe(other));
   expect(draft()?.environmentSelection).toBe("auto");
   await expect.element(page.getByRole("button", { name: "Ajax", exact: true })).toBeVisible();

@@ -171,15 +171,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             ),
         );
         if (providers.length === 0) return [];
-        // The model picker lists a project's own models for the draft's machine only.
         const cwd =
-          selectedModel !== null && candidate.environmentId === draftThread?.environmentId
-            ? allProjects.find(
+          selectedModel === null
+            ? undefined
+            : allProjects.find(
                 (project) =>
                   project.environmentId === candidate.environmentId &&
                   project.id === candidate.projectId,
-              )?.workspaceRoot
-            : undefined;
+              )?.workspaceRoot;
         return [[candidate.environmentId, resolveProvidersForCwd(providers, cwd)] as const];
       }),
   );

@@ -27,43 +27,36 @@ const slugs = (merged: ServerProvider | undefined) => merged?.models.map((model)
 
 it("keeps the draft machine's providers as they are when no machine adds a model", () => {
   const local = [provider("codex", ["shared"])];
-  const merged = mergeBalancedProviders(local, always, [[provider("codex", ["shared"])]]);
-  expect(merged.providers).toBe(local);
-  expect(merged.runElsewhere).toBeUndefined();
+  expect(mergeBalancedProviders(local, always, [[provider("codex", ["shared"])]])).toBe(local);
 });
 
-it("leaves out the models of an instance the draft's machine cannot take the draft on", () => {
-  const { providers, runElsewhere } = mergeBalancedProviders(
-    [provider("codex", ["shared"]), provider("opencode", ["ajax"])],
-    (local) => local.instanceId !== "opencode",
-    [[provider("opencode", ["zen"])]],
-  );
-  expect(providers.map(slugs)).toEqual([["shared"], ["zen"]]);
-  expect([...(runElsewhere ?? [])]).toEqual(["opencode"]);
-});
-
-it("adds the models and instances only another machine has", () => {
+it("adds the models only another machine has to an instance that runs on both", () => {
   const ajax = { slug: "ajax", name: "Ajax", isCustom: true, capabilities: null };
-  const { providers, runElsewhere } = mergeBalancedProviders(
-    [provider("codex", ["shared"])],
-    always,
-    [[provider("codex", ["shared"], { models: [ajax] }), provider("opencode", ["zen"])]],
-  );
-  expect(providers.map(slugs)).toEqual([["shared", "ajax"], ["zen"]]);
+  const providers = mergeBalancedProviders([provider("codex", ["shared"])], always, [
+    [provider("codex", ["shared"], { models: [ajax] })],
+  ]);
+  expect(providers.map(slugs)).toEqual([["shared", "ajax"]]);
   // The draft machine's settings do not hold the other machine's custom model.
   expect(providers[0]?.models[1]?.isCustom).toBe(false);
-  expect([...(runElsewhere ?? [])]).toEqual(["opencode"]);
 });
 
-it("offers an instance that only runs on another machine as that machine reports it", () => {
+it("leaves instances the draft's machine cannot take the draft on to its own settings", () => {
+  const local = [provider("codex", ["shared"]), provider("opencode", ["ajax"])];
+  const providers = mergeBalancedProviders(local, (entry) => entry.instanceId !== "opencode", [
+    [provider("opencode", ["zen"]), provider("pi", ["pi-1"])],
+  ]);
+  expect(providers).toBe(local);
+});
+
+it("offers an instance with nothing to list here as the machine that has models reports it", () => {
   const idle = provider("opencode", [], { status: "warning", auth: { status: "unknown" } });
-  const { providers } = mergeBalancedProviders([idle], always, [[provider("opencode", ["ajax"])]]);
+  const providers = mergeBalancedProviders([idle], always, [[provider("opencode", ["ajax"])]]);
   expect(providers[0]?.status).toBe("ready");
   expect(slugs(providers[0])).toEqual(["ajax"]);
 });
 
 it("counts a backend as usable when one machine is signed in to it", () => {
-  const { providers } = mergeBalancedProviders(
+  const providers = mergeBalancedProviders(
     [provider("fx", [], { subProviders: [{ name: "zen", unavailableReason: "Signed out" }] })],
     always,
     [[provider("fx", [], { subProviders: [{ name: "zen" }, { name: "go" }] })]],

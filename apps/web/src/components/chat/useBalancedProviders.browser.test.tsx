@@ -70,13 +70,11 @@ function input(
 }
 
 function Probe(props: { input: Input }) {
-  const { providers, runElsewhere } = useBalancedProviders(props.input);
   return (
     <output>
-      {providers
+      {useBalancedProviders(props.input)
         .map((entry) => `${entry.instanceId}: ${entry.models.map((model) => model.slug).join(" ")}`)
         .join(", ")}
-      {runElsewhere ? ` (elsewhere: ${[...runElsewhere].join(" ")})` : ""}
     </output>
   );
 }
@@ -96,7 +94,7 @@ it("offers what the other machine lists next to the draft machine's own", async 
   expect(text()).toBe("codex: shared, opencode: ajax zen");
 });
 
-it("leaves out models of an instance the project switches off on the draft's machine", async () => {
+it("adds nothing to an instance the project switches off on the draft's machine", async () => {
   const { screen, text } = await offered(
     input(
       {
@@ -108,7 +106,7 @@ it("leaves out models of an instance the project switches off on the draft's mac
     ),
   );
   await using _screen = screen;
-  expect(text()).toBe("codex: shared, opencode: zen (elsewhere: opencode)");
+  expect(text()).toBe("codex: shared, opencode: ajax");
 });
 
 it("leaves out a machine that cannot read a thread the draft references", async () => {
