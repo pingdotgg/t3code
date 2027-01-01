@@ -63,7 +63,8 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 4d    | The last 166, through `5c65240734` (`#65958`), 3 from earlier in the window, and 6 older fixes              | Ported, 155 commits |
 | 5     | 74 mobile fixes                                                                                             | Ported, 57 commits  |
 | 5b    | libghostty-vt 1.0.2, and the two terminal fixes that wait for it                                            | Ported, 3 commits   |
-| 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
+| 6     | Eight named small features, with the fixes that wait for them                                               | Ported, 19 commits  |
+| 7     | The missing mobile settings                                                                                 | Open                |
 
 Some commits came forward because later fixes build on them: `#60345`, `#53260` and `#61030` in batch 1a, and `#59604`, `#63508` and `#63601` in batch 1b. Batch 1b also takes `#64395`, which adds migration `153_WorkflowStepMessage`. A commit that leaves out part of its upstream fix has a `Not ported:` line in its message.
 
@@ -224,6 +225,26 @@ Things to know about 5b:
 - The web terminal redraws a full screen in about 0.1 ms instead of 0.3 ms. The file the browser downloads grows from 198 KB to 233 KB compressed.
 - Empty and plain cells of a row now share objects, so code that reads a snapshot must not change a cell.
 - The Android libraries were checked on an x86_64 emulator with API 36: styles, wide characters, scrollback, `less`, selection, copy and paste. The other three link against the app but have not run on a device.
+
+Things to know about 6:
+
+- The features are the tray (`#65805`, off until someone turns it on in Labs), the file link dialog (`#63563`), **Copy file** on the desktop (`#63576`), `/secret` in the composer (`#60929`), links to the thread something came from (`#62957`), `agentvela thread settle` and `unsettle` (`#62641`), archived threads in `t3_thread_list` (`#61511`), and notifications that skip finished turns (`#61466`).
+- Migration 170 adds `scheduled_tasks.created_from_json`. It took 10 ms on a copy of a 3.3 GB database that had no scheduled tasks.
+- A file link in the chat now opens in a dialog. **Settings → Chat → Open file links in** brings back the side panel.
+- The right panel can have its own window here, which upstream does not have. A link in a side chat inside that window opens in the panel, because the dialog would appear behind it.
+- `#63950` is smaller here: this fork has no toolbar for quoting selected file text, so only **Add to chat** in the file tree closes the dialog.
+- `useThreadOrigin.ts` is a fork file. Upstream resolves the origin inside `ChatView`, where the React Compiler does not cache it, and every render of a forked or delegated thread then renders the header and timeline again. `ChatHeader` takes the origin's two ids instead of one object for the same reason.
+- Four bugs that `v0.1.18` still has are fixed here. Closing the file dialog returned focus to the first link ever opened. On mobile, **Save privately** did nothing when an image joined the draft while the question was open, a send that waited for an image could go out with the key in it, and a connection lost while saving a secret showed no error.
+- On an Android emulator, `/secret` and the question about a pasted key were walked through: the value reached only the private file on the server, not the draft, the database or a log. The tray and **Copy file** have not been tried in a real desktop window.
+- Rows that read another thread know only threads of this environment, so the linked-thread half of `#62957` in work rows is left out, with `66cc44d75b` (`#45877`) on the older list.
+
+These gaps are the same in `v0.1.18` and stay open:
+
+- A secret is one line of up to 4,096 characters. The web field cuts a longer value without a message, and drops the line breaks of a pasted private key.
+- `/secret` followed by a typed value is sent as ordinary text; only the menu entry opens the form.
+- On mobile a recognized key is in the saved draft until the question is answered.
+- A file link that needs a slow lookup can open its dialog when the user comes back to a thread they left meanwhile.
+- After a failed backend restart, the recovery window stays open once the backend works if the main window is hidden in the tray.
 
 Older commits that are not taken: `bb93db04cc` (`#56301`) needs the quota code this fork removed, `861a51a6c4` (`#26164`) is a feature this fork removed on purpose, `9c2f55756f` (`#51951`) belongs to Simlock, and `e1b810e48f` (`#48089`) saves little once `#47115` is in.
 
