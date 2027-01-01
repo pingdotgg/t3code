@@ -618,16 +618,30 @@ export type QueuedRunEditCommand = Extract<
   /** An agent rewords the text without seeing what its links carry, so omitted ones are kept. */
   readonly keepContextLinks?: true;
 };
+export type ThreadGroupSetCommand = Extract<
+  OrchestrationV2Command,
+  { readonly type: "thread.group.set" }
+> & {
+  /** Rejected when another thread is in `expectedGroup` as the change commits. */
+  readonly onlyIfAlone?: true;
+};
 type DispatchCommand =
   | Exclude<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "queued-run.edit" | "thread.metadata.update" }
+      {
+        readonly type:
+          | "run.interrupt"
+          | "queued-run.edit"
+          | "thread.metadata.update"
+          | "thread.group.set";
+      }
     >
   | (Extract<OrchestrationV2ServerCommand, { readonly type: "thread.metadata.update" }> & {
       readonly automaticLimitRecovery?: true;
     })
   | RunInterruptCommand
-  | QueuedRunEditCommand;
+  | QueuedRunEditCommand
+  | ThreadGroupSetCommand;
 
 /** Chips that are words of the sentence. Rewording it may drop them, unlike something attached. */
 const SENTENCE_CHIP_KINDS = new Set(["mention", "skill", "environment"]);
@@ -21473,6 +21487,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(plan.updateDelegatedCompletionOnlyRunId === undefined
           ? {}
           : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
+        ...(command.type === "thread.group.set" && command.onlyIfAlone && command.expectedGroup
+          ? { unlessGroupShared: command.expectedGroup.id }
+          : {}),
       })
       .pipe(
         Effect.mapError(
