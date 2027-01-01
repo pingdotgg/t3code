@@ -76,6 +76,11 @@ describe("parseFileUrlHref", () => {
       "D:/Programme/t3code/OpenInPicker.tsx",
       "#L69",
     ],
+    [
+      "file:///c%3A/Users/alice/project/src/app.ts#L42",
+      "c%3A/Users/alice/project/src/app.ts",
+      "#L42",
+    ],
     ["file://localhost/home/me/notes.md", "/home/me/notes.md", ""],
   ])("parses %s", (href, path, hash, localHostname?: string) => {
     expect(parseFileUrlHref(href, localHostname)).toEqual({ path, hash });
