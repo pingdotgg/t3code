@@ -50,6 +50,7 @@ import {
   cursorRunResult,
   makeCursorRunner,
   openCursorHarness,
+  reopenCursorHarness,
 } from "./fakeCursorRunner.ts";
 import { loadCursorSqlite } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
@@ -737,11 +738,12 @@ describe("CursorAdapter", () => {
       let createdAgents = 0;
       let teamBlocksT3 = false;
       let outage = false;
+      let checkpointed = true;
 
       const setDeviceAccess = (device: boolean) =>
         seedMcpSession(threadId, { capabilities: device ? ["device", "preview"] : [] });
 
-      const { harness, thread } = yield* openCursorHarness({
+      let { harness, thread } = yield* openCursorHarness({
         threadId,
         open: (openInput) => {
           const agentId = openInput.agentId ?? `native-cursor-device-${++createdAgents}`;
@@ -749,6 +751,7 @@ describe("CursorAdapter", () => {
             agentId,
             listMessages: Effect.succeed([]),
             close: Effect.void,
+            runCheckpointed: () => Effect.succeed(checkpointed),
             rewindAfterRun: (runId) =>
               rewindFails
                 ? Effect.fail(
@@ -822,7 +825,7 @@ describe("CursorAdapter", () => {
         },
       });
 
-      // Starts at run 5: a conversation from before device instructions existed, now resumed.
+      // Starts at run 5: a conversation from before T3 saved what it delivered, now resumed.
       let runOrdinal = 4;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let notices = 0;
@@ -852,6 +855,7 @@ describe("CursorAdapter", () => {
         lastProviderTurn = harness.providerTurns().find((t) => t.runAttemptId === turn.attemptId);
         notices = harness.turnItems(turn).filter((item) => item.type === "system_notice").length;
         const sent = sentMessages.at(-1)!;
+        assert.notInclude(sent, "use your native tool", "Cursor's own subagents block the turn");
         return [
           sent.includes("## T3 Code orchestration"),
           sent.includes("## T3 Code devices"),
@@ -862,10 +866,50 @@ describe("CursorAdapter", () => {
       const told = (orch: boolean, dev: boolean, runtime: boolean) =>
         [orch, dev, dev, runtime] as const;
 
+      const reopen = Effect.fn("CursorInstructions.reopen")(function* (
+        stored = thread.currentProviderThread(),
+      ) {
+        ({ harness, thread } = yield* reopenCursorHarness(harness, stored));
+      });
+
       yield* setDeviceAccess(true);
-      assert.deepEqual(yield* send(), told(false, true, true));
+      assert.deepEqual(yield* send(false, true), told(true, true, true));
+      assert.include(sentMessages.at(-1)!, "Use `delegate_task` for subagents");
       assert.deepEqual(yield* send(), told(false, false, false));
+      yield* reopen();
+      assert.deepEqual(
+        yield* send(false, true),
+        told(false, false, true),
+        "a new session knows what the conversation was told",
+      );
+
+      const stored = thread.currentProviderThread();
+      yield* reopen({
+        ...stored,
+        nativeMetadata: {
+          ...stored.nativeMetadata,
+          deliveredInstructions: {
+            ...stored.nativeMetadata!.deliveredInstructions!,
+            instructions: "digest-of-older-wording",
+          },
+        },
+      });
+      checkpointed = false;
+      assert.deepEqual(
+        yield* send(false, true, { status: "error" }),
+        told(true, true, true),
+        "changed instructions are sent again",
+      );
+      checkpointed = true;
+      yield* reopen();
+      assert.deepEqual(
+        yield* send(false, true),
+        told(true, true, true),
+        "instructions in a dropped prompt are not recorded",
+      );
+
       yield* send(true);
+      yield* reopen();
       assert.deepEqual(yield* send(), told(true, true, true), "compaction drops instructions");
       yield* setDeviceAccess(false);
       assert.deepEqual(yield* send(), told(false, false, false));
@@ -911,6 +955,7 @@ describe("CursorAdapter", () => {
         told(false, false, false),
         "a failed auto-compaction keeps delivered instructions",
       );
+      yield* reopen();
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
         told(true, true, true),
@@ -945,6 +990,7 @@ describe("CursorAdapter", () => {
       assert.equal(harness.session.providerSession.startupPhase, "launch");
       assert.deepEqual(rewoundAfter, [keptTurn.nativeTurnRef?.nativeId]);
       assert.deepEqual(rewound.providerThread.nativeThreadRef, beforeRollbackRef);
+      yield* reopen();
       assert.deepEqual(
         yield* send(false, true, { model: "gemini-4-neon" }),
         told(true, true, true),
@@ -957,6 +1003,7 @@ describe("CursorAdapter", () => {
         rolledBack.providerThread.nativeThreadRef?.nativeId,
         priorThread.nativeThreadRef?.nativeId,
       );
+      assert.isUndefined(rolledBack.providerThread.nativeMetadata?.deliveredInstructions);
       assert.deepEqual(
         yield* send(false, false, { model: "gemini-4-neon" }),
         told(true, true, true),
@@ -973,6 +1020,13 @@ describe("CursorAdapter", () => {
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
+      teamBlocksT3 = false;
+      yield* reopen();
+      assert.deepEqual(
+        yield* send(),
+        told(false, false, true),
+        "turns without T3's tools keep what was delivered before",
+      );
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -985,7 +1039,9 @@ describe("CursorAdapter", () => {
       const runEnds: Array<Deferred.Deferred<"finished" | "cancelled">> = [];
       const runDeltas: Array<(update: InteractionUpdate) => Effect.Effect<void>> = [];
 
+      yield* seedMcpSession(ThreadId.make("cursor-steer-thread"));
       const { harness, thread } = yield* openCursorHarness({
+        threadId: ThreadId.make("cursor-steer-thread"),
         agentId: "native-cursor-steer",
         runCheckpointed: (runId) =>
           Effect.succeed(checkpointedRuns.has(runId ?? `native-cursor-run-${sentMessages.length}`)),
@@ -1059,10 +1115,17 @@ describe("CursorAdapter", () => {
       );
       assert.lengthOf(sentMessages, 0);
 
+      const instructionCopies = (index: number) =>
+        sentMessages[index]!.split("## T3 Code orchestration").length - 1;
+      const savedInstructions = () =>
+        thread.currentProviderThread().nativeMetadata?.deliveredInstructions?.instructions;
+
       const firstPrompt = "Write me a 1000 word story about a dog.";
       const steerText = "No wait, a pig please.";
       yield* thread.startTurn(firstPrompt, { runOrdinal: 1 });
       const firstProviderTurn = yield* interruptRunning(1);
+      yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 1);
+      assert.isUndefined(savedInstructions(), "Cursor dropped the first prompt");
       assert.isTrue(
         yield* harness.session.nativeTurnKept!({
           providerThread: thread.currentProviderThread(),
@@ -1074,8 +1137,10 @@ describe("CursorAdapter", () => {
       assert.include(sentMessages[1]!, steerText);
       assert.include(sentMessages[1]!, firstPrompt);
       assert.include(sentMessages[1]!, "<runtime_info>");
+      assert.equal(instructionCopies(1), 1);
 
       yield* finishRun(1, 2);
+      assert.isDefined(savedInstructions());
       yield* thread.startTurn("Now a cow.", { runOrdinal: 3 });
       assert.notInclude(sentMessages[2]!, firstPrompt);
       assert.notInclude(sentMessages[2]!, "<runtime_info>");
@@ -1121,8 +1186,19 @@ describe("CursorAdapter", () => {
       yield* resume(11, neonSelection);
       assert.strictEqual(sentMessages[10], "");
       yield* finishRun(10, 11);
+      assert.isUndefined(savedInstructions());
       yield* thread.startTurn("After resume.", { runOrdinal: 12, modelSelection: neonSelection });
       assert.include(sentMessages[11]!, "as gemini-4-neon");
+      assert.equal(instructionCopies(11), 1);
+
+      // A replayed request delivers the instructions its dropped run carried.
+      yield* interruptRunning(12);
+      yield* resume(13, neonSelection);
+      assert.strictEqual(sentMessages[12], sentMessages[11]);
+      checkpointedRuns.add("native-cursor-run-13");
+      yield* interruptRunning(13);
+      yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 13);
+      assert.isDefined(savedInstructions(), "Cursor kept the stopped run's prompt");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
