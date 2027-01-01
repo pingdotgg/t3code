@@ -58,6 +58,7 @@ import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { EnvironmentsMap } from "./EnvironmentsMap";
+import { FailedUnlistedEnvironmentRow } from "./EnvironmentsMapDetails";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -342,6 +343,13 @@ function ConnectionsSettingsContent({
   );
   const listedEnvironments = savedEnvironments.filter(
     (environment) => !isDesktopLocalConnectionTarget(environment.entry.target),
+  );
+  // The list leaves out this app's own and local environments until one has a failure to explain.
+  const failedUnlistedEnvironments = environments.filter(
+    (environment) =>
+      environment.connection.error !== null &&
+      (environment.entry.target._tag === "PrimaryConnectionTarget" ||
+        isDesktopLocalConnectionTarget(environment.entry.target)),
   );
   const hasPinnedListedEnvironments = listedEnvironments.some((environment) => environment.pinned);
   const savedUpdateStates = useAtomValue(
@@ -1746,6 +1754,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           />
         ) : (
           <>
+            {failedUnlistedEnvironments.map((environment) => (
+              <FailedUnlistedEnvironmentRow
+                key={environment.environmentId}
+                environment={environment}
+                fallback={null}
+              />
+            ))}
             {listedEnvironments.map((environment, index) => {
               const showPinnedHeading = hasPinnedListedEnvironments && index === 0;
               const showOtherHeading =

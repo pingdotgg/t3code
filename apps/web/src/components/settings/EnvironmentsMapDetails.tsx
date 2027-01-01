@@ -689,21 +689,19 @@ function LinkList({
   );
 }
 
-/** An environment the list has no row for: this app's own one, or a local one such as WSL. */
+/** An environment without a saved row: this app's own one, or a local one such as WSL. */
 function UnlistedEnvironmentRow({
   environment,
+  below,
+  detail,
 }: {
   readonly environment: EnvironmentPresentation;
+  readonly below?: ReactNode;
+  readonly detail?: ReactNode;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { environmentId, connection, serverConfig } = environment;
-  const retryNow = useAtomCommand(environmentCatalog.retryNow);
-  const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
-  const resumingUpdate = updateState.status === "running" && updateState.stage === "resuming";
-  const { diagnosis: currentDiagnosis, state } = useConnectionDiagnosis(environment);
-  const diagnosis = resumingUpdate ? null : currentDiagnosis;
-  const [diagnosisOpen, setDiagnosisOpen] = useState(false);
+  const { connection, serverConfig } = environment;
   return (
     <EnvironmentRow
       kind={resolveEnvironmentMachineKind(serverConfig)}
@@ -722,24 +720,49 @@ function UnlistedEnvironmentRow({
             : ""}
         </>
       }
+      below={below}
+      detail={detail}
+    />
+  );
+}
+
+/**
+ * The same row with what failed, or `fallback` when there is nothing to explain. Mount it only
+ * while the connection has an error, so a healthy environment adds no subscriptions.
+ */
+export function FailedUnlistedEnvironmentRow({
+  environment,
+  fallback,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly fallback: ReactNode;
+}) {
+  const { environmentId } = environment;
+  const retryNow = useAtomCommand(environmentCatalog.retryNow);
+  const updateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
+  const resumingUpdate = updateState.status === "running" && updateState.stage === "resuming";
+  const { diagnosis, state } = useConnectionDiagnosis(environment);
+  const [diagnosisOpen, setDiagnosisOpen] = useState(false);
+  if (diagnosis === null || resumingUpdate) return fallback;
+  return (
+    <UnlistedEnvironmentRow
+      environment={environment}
       below={
-        diagnosis ? (
-          <ConnectionDiagnosisSummary
-            diagnosis={diagnosis}
-            retryAt={state.phase === "backoff" ? state.retryAt : null}
-            attempt={state.attempt}
-            expanded={diagnosisOpen}
-            onToggle={() => setDiagnosisOpen((open) => !open)}
-          />
-        ) : null
+        <ConnectionDiagnosisSummary
+          diagnosis={diagnosis}
+          retryAt={state.phase === "backoff" ? state.retryAt : null}
+          attempt={state.attempt}
+          expanded={diagnosisOpen}
+          onToggle={() => setDiagnosisOpen((open) => !open)}
+        />
       }
       detail={
-        diagnosis && diagnosisOpen ? (
+        diagnosisOpen ? (
           <ConnectionDiagnosisPanel
             hostLabel={environment.label}
             diagnosis={diagnosis}
             onRetry={() => void retryNow(environmentId)}
-            reloadsToRetry={connection.signInMissing === true}
+            reloadsToRetry={environment.connection.signInMissing === true}
             onAddRoute={null}
           />
         ) : null
@@ -852,11 +875,18 @@ function NodeDetails({
   }
   const environment = environments.find((entry) => entry.environmentId === node.environmentId);
   const saved = environment ? renderSavedEnvironment(environment) : null;
+  const plain = environment ? <UnlistedEnvironmentRow environment={environment} /> : null;
+  const unlisted =
+    environment && environment.connection.error !== null ? (
+      <FailedUnlistedEnvironmentRow environment={environment} fallback={plain} />
+    ) : (
+      plain
+    );
   const note = linksNote(node, gt);
   const loaded = node.outgoing === "loaded";
   return (
     <>
-      {saved ?? (environment ? <UnlistedEnvironmentRow environment={environment} /> : null)}
+      {saved ?? unlisted}
       <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}
         {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
