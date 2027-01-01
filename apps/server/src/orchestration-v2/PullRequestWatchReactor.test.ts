@@ -2107,4 +2107,64 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.deepEqual(messages, []);
     }),
   );
+
+  // regression: #70810 hosts stamp remarks to the second, which dated them before the watch
+  it.effect("wakes for a remark posted later in the second the watch started", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const millis = (yield* DateTime.now).epochMilliseconds % 1_000;
+      yield* TestClock.adjust(`${1_742 - millis} millis`);
+      const { threadId, key, watch } = yield* createWatchedThread("same-second");
+      const stamp = `${watch.startedAt.slice(0, 19)}Z`;
+      assert.isBelow(Date.parse(stamp), Date.parse(watch.startedAt));
+      yield* TestClock.adjust("100 millis");
+      const projectId = ProjectId.make(`${threadId}-project`);
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: () =>
+                Effect.succeed(
+                  watchedPullRequestDetail({ projectId, number: key.number, at: watch.startedAt }),
+                ),
+              activity: () =>
+                Effect.succeed({
+                  comments: [
+                    {
+                      id: "same-second",
+                      kind: "issue-comment",
+                      author: { login: "reviewer", name: null, avatarUrl: null },
+                      body: "One more thing.",
+                      createdAt: stamp,
+                      url: null,
+                      path: null,
+                      reviewState: null,
+                    },
+                  ],
+                  commentCount: 1,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                }),
+            }),
+          ),
+        ),
+      );
+      yield* reactor.sweep;
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-stop`),
+        threadId,
+        ...key,
+        watching: false,
+      });
+      assert.deepEqual(
+        messages.map((message) => message.notification?.summary),
+        ["#7: new comments"],
+      );
+    }),
+  );
 });
