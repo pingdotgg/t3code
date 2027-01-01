@@ -10,6 +10,7 @@ import { it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import type {
+  PreviewAutomationOpenInput,
   PreviewAutomationResizeResult,
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
@@ -3084,7 +3085,16 @@ it.effect("an HTTP Basic challenge asks for credentials and sends them to Chromi
         type: "auth",
         message: "http://localhost:18914 asks you to sign in. It says: test",
       });
+      const reopen = (input: PreviewAutomationOpenInput) =>
+        broker.invoke<PreviewAutomationStatus>({ scope, tabId, operation: "open", input });
+      const blocked = { reason: "dialogPending" };
+      const navigate = yield* reopen({ url: "http://localhost:5173/other" }).pipe(Effect.flip);
+      expect(navigate).toMatchObject(blocked);
+      expect(yield* reopen({ open: false }).pipe(Effect.flip)).toMatchObject(blocked);
+      const reveal = yield* reopen({ open: true }).pipe(Effect.forkScoped);
       const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      expect((yield* Fiber.join(reveal)).dialog).toEqual(pending.dialog);
+      expect(yield* reopen({ open: true }).pipe(Effect.flip)).toMatchObject(blocked);
       yield* viewer.input({ type: "takeControl" });
       expect(pending.dialog?.authChallengeId).toBeTypeOf("string");
       yield* viewer.input({ type: "dialog", accept: false, authChallengeId: "stale" });
@@ -4260,8 +4270,8 @@ it.effect("preview_open and status distinguish hidden tabs and popups from offsc
         input: { reuseExistingTab: false, open: false },
       });
       const tabId = PreviewTabId.make(opened.tabId!);
-      const status = (id: PreviewTabId) =>
-        invoke({ scope, tabId: id, operation: "status", input: {} });
+      const status = (id: PreviewTabId, caller = scope) =>
+        invoke({ scope: caller, tabId: id, operation: "status", input: {} });
       const expectBackground = (result: PreviewAutomationStatus) => {
         expect(result.visible).toBe(false);
         expect(result.notVisibleReason).toMatch(
@@ -4271,6 +4281,9 @@ it.effect("preview_open and status distinguish hidden tabs and popups from offsc
       };
       expectBackground(opened);
       expectBackground(yield* status(tabId));
+      const other = yield* status(tabId, asSession("agent-b"));
+      expect(other.notVisibleReason).toMatch(/background.*another agent/);
+      expect(other.notVisibleReason).not.toContain("preview_open");
 
       const events = yield* (yield* Manager.PreviewManager).subscribeEvents;
       contexts[0]!.page.emit("popup", makeContext().page);

@@ -187,6 +187,8 @@ const NOT_VISIBLE_REASON =
   "No client has this tab on screen: the user is not looking at this thread, or its browser panel shows something else. The tab stays in this thread's browser panel. If the user should see it, tell them to open it there; opening it again will not show it.";
 const BACKGROUND_NOT_VISIBLE_REASON =
   "This tab is in the background and hidden from the thread's browser panel on desktop and web. If the user should see it, call preview_open with this tabId and open: true.";
+const OTHER_AGENT_BACKGROUND_NOT_VISIBLE_REASON =
+  "This tab is in the background and hidden from the thread's browser panel on desktop and web. It belongs to another agent, so only that agent can reveal it.";
 
 const DESKTOP_MISSED_WARNING =
   "The desktop app did not take this tab, usually because no T3 Code window is open. It runs in T3's separate headless browser, which does not share the desktop app's sign-ins or cookies, and some sites refuse to sign in there. If the page needs the user's accounts, ask them to open the T3 Code window, then open the page again in a new tab (reuseExistingTab false).";
@@ -2520,6 +2522,13 @@ const make = Effect.gen(function* () {
     return loadError?.url ?? (url === "about:blank" ? null : url);
   };
 
+  const notVisibleReason = (tab: ServerTab, agentSessionId?: string) => {
+    if (tab.revealed) return NOT_VISIBLE_REASON;
+    return agentSessionId === undefined || tab.control.agentMayAct(agentSessionId)
+      ? BACKGROUND_NOT_VISIBLE_REASON
+      : OTHER_AGENT_BACKGROUND_NOT_VISIBLE_REASON;
+  };
+
   const statusWithTitle = async (
     tab: ServerTab | undefined,
     agentSessionId?: string,
@@ -2556,9 +2565,7 @@ const make = Effect.gen(function* () {
     return {
       available: true,
       visible,
-      ...(visible
-        ? {}
-        : { notVisibleReason: tab.revealed ? NOT_VISIBLE_REASON : BACKGROUND_NOT_VISIBLE_REASON }),
+      ...(visible ? {} : { notVisibleReason: notVisibleReason(tab, agentSessionId) }),
       ...(tab.desktopMissed ? { profileWarning: DESKTOP_MISSED_WARNING } : {}),
       tabId: tab.tabId,
       url: statusUrl,
@@ -3228,7 +3235,10 @@ const make = Effect.gen(function* () {
               { reclaimIdleSlot: true },
             ),
           ));
-        if (existing?.dialog)
+        const reveal = open.open ?? open.show;
+        const revealPendingAuth = (candidate: ServerTab) =>
+          !candidate.revealed && candidate.dialog?.type === "auth" && !url && reveal !== false;
+        if (existing?.dialog && !revealPendingAuth(existing))
           throw new BrowserControlInterrupted({
             message:
               "A browser dialog is pending. Read preview_status and use preview_dialog first.",
@@ -3238,7 +3248,7 @@ const make = Effect.gen(function* () {
           request.agentSessionId,
           async () => {
             // A new tab's first page may already show a dialog; report it.
-            if (tab.dialog && existing)
+            if (tab.dialog && existing && !revealPendingAuth(tab))
               throw new BrowserControlInterrupted({
                 message:
                   "A browser dialog is pending. Read preview_status and use preview_dialog first.",
@@ -3270,7 +3280,6 @@ const make = Effect.gen(function* () {
                   throw cause;
                 });
             }
-            const reveal = open.open ?? open.show;
             if (reveal !== false) {
               const { offscreen } = await runPromise(
                 manager.requestReveal({
