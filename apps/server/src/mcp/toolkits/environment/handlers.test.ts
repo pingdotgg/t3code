@@ -24,6 +24,7 @@ import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
+import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as NativeTelemetryClient from "../../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as WindowsFixedDrives from "../../../resourceTelemetry/windowsFixedDrives.ts";
@@ -109,6 +110,7 @@ const layerEnvironment = (
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
     readonly host?: Layer.Layer<never>;
+    readonly peerCall?: PeerForwarding.PeerForwarding["Service"]["call"];
   } = {},
 ) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -166,6 +168,14 @@ const layerEnvironment = (
           Layer.provide(overrides.host ?? Layer.empty),
           Layer.provide(layerSignIn),
         ),
+        overrides.peerCall === undefined
+          ? Layer.empty
+          : Layer.effect(
+              PeerForwarding.PeerForwarding,
+              Effect.map(PeerForwarding.PeerForwarding, (real) =>
+                PeerForwarding.PeerForwarding.of({ ...real, call: overrides.peerCall! }),
+              ),
+            ).pipe(Layer.provide(layerSignIn)),
       ),
     ),
   );
@@ -342,9 +352,9 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
   }).pipe(Effect.provide(layerEnvironment())),
 );
 
-it.effect("t3_environment_read never calls a saturated Windows machine calm", () => {
+const layerSaturatedWindows = () => {
   let reads = 0;
-  const saturatedWindows = Layer.mergeAll(
+  return Layer.mergeAll(
     Layer.succeed(HostProcess.Platform, "win32"),
     Layer.succeed(WindowsFixedDrives.NativeModulePath, null),
     Layer.succeed(HostResources.HostSystemProbes, {
@@ -361,7 +371,10 @@ it.effect("t3_environment_read never calls a saturated Windows machine calm", ()
       availableParallelism: () => 8,
     }),
   );
-  return Effect.gen(function* () {
+};
+
+it.effect("t3_environment_read never calls a saturated Windows machine calm", () =>
+  Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const readMachine = Effect.gen(function* () {
       const fiber = yield* toolkit
@@ -378,7 +391,54 @@ it.effect("t3_environment_read never calls a saturated Windows machine calm", ()
     expect(machine?.pressure.cpu).not.toBe("none");
     expect(machine?.pressure.memory).not.toBe("none");
     expect(machine?.pressure.io).not.toBe("none");
-  }).pipe(Effect.provide(layerEnvironment({ host: saturatedWindows })));
+  }).pipe(Effect.provide(layerEnvironment({ host: layerSaturatedWindows() }))),
+);
+
+it.effect("a link carries unmeasured pressure in a form older servers still decode", () => {
+  const read = (params: { readonly environmentId?: EnvironmentId }) =>
+    Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const fiber = yield* toolkit
+        .handle("t3_environment_read", params)
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild);
+      yield* TestClock.adjust("5 seconds");
+      const result = (yield* Fiber.join(fiber)).at(-1)?.result;
+      if (result === undefined || !("machine" in result)) return yield* Effect.die("no machine");
+      return result;
+    });
+  return Effect.gen(function* () {
+    const answer = yield* Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      return yield* read({}).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scope,
+          thread: undefined,
+          client: { sessionId: "link", label: "Peer", access: "full-access", linked: true },
+        }),
+      );
+    }).pipe(Effect.provide(layerEnvironment({ host: layerSaturatedWindows() })));
+    expect(answer.machine?.pressure).toEqual({
+      memory: "none",
+      cpu: "none",
+      io: "none",
+      disk: "none",
+    });
+
+    const shown = yield* read({ environmentId: EnvironmentId.make("windows-peer") }).pipe(
+      Effect.provide(
+        layerEnvironment({
+          peerCall: () => Effect.succeed(answer as never),
+        }),
+      ),
+    );
+    expect(shown.machine?.pressure).toEqual({
+      memory: "unknown",
+      cpu: "unknown",
+      io: "unknown",
+      disk: "none",
+    });
+    expect(shown.machine).not.toHaveProperty("unmeasuredPressure");
+  });
 });
 
 it("preferences cuts writing-style instructions at a whole grapheme", () => {
