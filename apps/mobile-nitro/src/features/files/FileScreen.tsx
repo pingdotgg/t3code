@@ -112,7 +112,9 @@ function workspaceAssetResource(
   threadRef: ScopedThreadRef,
   cwd: string,
   path: string,
+  isDraft: boolean,
 ): AssetResource {
+  if (isDraft) return { _tag: "draft-workspace-file", cwd, path };
   const kind = filePreviewKind({ name: path });
   return {
     _tag:
@@ -133,11 +135,12 @@ function useIsFolder(
   cwd: string | null,
   path: string,
   rendersHtml: boolean,
+  isDraft: boolean,
 ): boolean {
   const view = fileView(path);
   const resource =
     cwd !== null && (isAssetView(view) || (view === "html" && rendersHtml))
-      ? workspaceAssetResource(threadRef, cwd, path)
+      ? workspaceAssetResource(threadRef, cwd, path, isDraft)
       : null;
   const asset = useAssetUrlState(threadRef.environmentId, resource);
   const read = useOptionalAtomValue(
@@ -169,7 +172,7 @@ export function ThreadFileScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const { cwd, projectName, isDraft } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(params.environmentId);
   const theme = useTheme();
   const m = useMessages();
@@ -181,6 +184,7 @@ export function ThreadFileScreen() {
     access.canReadFiles ? cwd : null,
     params.path,
     params.line === undefined,
+    isDraft,
   );
   const title = fileBasename(params.path);
   const entryPath = projectEntryPath(params.path);
@@ -269,6 +273,7 @@ export function ThreadFileScreen() {
   const view = fileView(params.path);
   const fileProps = {
     threadRef,
+    isDraft,
     cwd,
     path: params.path,
     title,
@@ -294,6 +299,7 @@ export function ThreadFileScreen() {
 
 interface FileProps {
   readonly threadRef: ScopedThreadRef;
+  readonly isDraft: boolean;
   readonly cwd: string;
   readonly path: string;
   readonly title: string;
@@ -308,7 +314,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const m = useMessages();
   const url = useAssetUrl(
     props.threadRef.environmentId,
-    workspaceAssetResource(props.threadRef, props.cwd, props.path),
+    workspaceAssetResource(props.threadRef, props.cwd, props.path, props.isDraft),
   );
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -380,7 +386,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const previewsHtml = props.kind === "html" && rendered;
   const htmlUrl = useAssetUrl(
     threadRef.environmentId,
-    previewsHtml ? workspaceAssetResource(threadRef, cwd, path) : null,
+    previewsHtml ? workspaceAssetResource(threadRef, cwd, path, props.isDraft) : null,
   );
   // The HTML preview loads the file itself; its source is read only when shown.
   const fileResult: Atom.Type<typeof fileAtom> = useAtomValue(
