@@ -3,7 +3,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ReactNode } from "react";
-import { act } from "react";
+import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -17,6 +17,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     updateSettings: vi.fn(),
     alert: vi.fn(),
     targets: [] as ReturnType<typeof environment>[],
+    targetListeners: new Set<() => void>(),
     readOnly: new Set<string>(),
     projectSelected: false,
   },
@@ -164,7 +165,13 @@ vi.mock("./components/SettingsSelectRow", () => ({
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
-    selectedTargets: mocks.targets,
+    selectedTargets: useSyncExternalStore(
+      (listener) => {
+        mocks.targetListeners.add(listener);
+        return () => mocks.targetListeners.delete(listener);
+      },
+      () => mocks.targets,
+    ),
     projectGroups: [
       {
         key: "project",
@@ -256,6 +263,30 @@ describe("SettingsServerControlsRouteScreen", () => {
       environmentId: "local",
       input: { patch: { branchNamePrefix: "feat/", branchNameInstructions: "New rules." } },
     });
+  });
+
+  // regression: #70677 typing for another environment dropped the text whose save failed
+  it("keeps text whose save failed when you type for another environment", async () => {
+    const local = environment("local", "Local");
+    const remote = environment("remote", "Remote");
+    mocks.updateSettings.mockResolvedValueOnce(AsyncResult.fail(new Error("offline")));
+    const select = async (target: typeof local) => {
+      mocks.targets = [target];
+      act(() => mocks.targetListeners.forEach((listener) => listener()));
+      // The save sent on leaving settles here.
+      await act(async () => {});
+    };
+
+    act(() => root.render(<SettingsWorktreesRouteScreen />));
+    await select(local);
+    act(() => mocks.worktree.texts!.field("branchNamePrefix").setText("feat/"));
+    await select(remote);
+    expect(mocks.updateSettings).toHaveBeenCalledOnce();
+    act(() => mocks.worktree.texts!.field("branchNamePrefix").setText("fix/"));
+    await select(local);
+
+    expect(mocks.worktree.texts!.field("branchNamePrefix").text).toBe("feat/");
+    expect(mocks.worktree.texts!.changed).toBe(true);
   });
 
   it("disables auto-settle when a selected environment cannot save settings", () => {
