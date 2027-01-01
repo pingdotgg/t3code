@@ -3976,14 +3976,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   it.effect.each([
     { attempt: "first try", error: "ProviderAdapterSteerDeclinedError" },
     { attempt: "retry after a lost reply", error: "ProviderAdapterProtocolError" },
-    { attempt: "retry after a cut-off request", error: "ProviderAdapterProtocolError" },
+    { attempt: "retry after a late receipt", error: "ProviderAdapterProtocolError" },
   ])("answers a steer's $attempt with $error when the turn fails during its lookup", (row) =>
     Effect.gen(function* () {
       const retries = row.attempt !== "first try";
-      const cutOff = row.attempt === "retry after a cut-off request";
+      const received = row.attempt === "retry after a late receipt";
       const [lookingUp, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
-      const requested = yield* Deferred.make<void>();
-      const gate = makeProviderReplayGate(["failure"]);
+      const gate = makeProviderReplayGate(["receipt", "failure"]);
       const skill = {
         id: "greet",
         name: "greet",
@@ -3993,7 +3992,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const skills = req("skill.list", { "location[directory]": WORK }, dirResp([skill]));
       let lookups = 0;
       const prompts: Array<unknown> = [];
-      const { thread } = yield* openResumed(
+      const { harness, thread } = yield* openResumed(
         [
           ...promptSeq(),
           execStart(),
@@ -4006,6 +4005,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 }),
               ]
             : []),
+          ...(received
+            ? [
+                ev(
+                  "session.inbox.enqueued",
+                  {
+                    inboxID: STEER_ID,
+                    sessionID: SESSION,
+                    item: { type: "user", payload: { text: "$greet" }, delivery: "steer" },
+                  },
+                  "receipt",
+                ),
+                textEnded(ASSISTANT, "Working"),
+              ]
+            : []),
           ...skills,
           ev(
             "session.execution.failed",
@@ -4016,25 +4029,22 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         {
           replayGate: gate,
           onPrompt: (input) => prompts.push(input),
-          beforeResponse: (path) => {
-            if (path === "/api/skill" && ++lookups === (retries ? 2 : 1)) {
-              return Deferred.succeed(lookingUp, undefined).pipe(
-                Effect.andThen(Deferred.await(release)),
-              );
-            }
-            return cutOff && path.endsWith("/prompt") && prompts.length === 2
-              ? Deferred.succeed(requested, undefined).pipe(Effect.andThen(Effect.never))
-              : Effect.void;
-          },
+          beforeResponse: (path) =>
+            path === "/api/skill" && ++lookups === (retries ? 2 : 1)
+              ? Deferred.succeed(lookingUp, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
         },
       );
       const turn = yield* thread.startTurn("hi");
       const send = turn.steer("$greet", { messageId: STEER_MSG_ID }).pipe(Effect.flip);
-      if (cutOff) {
-        const sent = yield* Effect.forkScoped(send);
-        yield* Deferred.await(requested);
-        yield* Fiber.interrupt(sent);
-      } else if (retries) yield* send;
+      if (retries) yield* send;
+      if (received) {
+        gate.release("receipt");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Working",
+        );
+      }
       const sending = yield* Effect.forkScoped(send);
       yield* Deferred.await(lookingUp);
       gate.release("failure");
