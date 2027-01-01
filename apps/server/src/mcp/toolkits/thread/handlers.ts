@@ -56,7 +56,7 @@ export function queueEntry(
   const run = projection.runs.find((run) => run.id === runId && run.status === "queued");
   const message = projection.messages.find((message) => message.id === run?.userMessageId);
   if (run === undefined || message === undefined) return undefined;
-  return { queuedRunId: run.id, ...cutQueuedText(message.text, limit) };
+  return { queuedRunId: run.id, ...cutQueuedText(withVisibleDel(message.text), limit) };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
@@ -643,6 +643,36 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           command = { ...common, type: `thread.${input.action}` };
       }
       const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+      return { sequence: result.sequence };
+    }),
+  ),
+  t3_captain_thread: writesThread((input) =>
+    Effect.gen(function* () {
+      const { threads, projection, caller } = yield* readThread(input.threadId);
+      const { id, lineage } = projection.thread;
+      if (caller === undefined || caller.captain == null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Only a captain can take over or give back threads.",
+        });
+      }
+      if (input.action === "give_back" && lineage.parentThreadId !== caller.id) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "You do not run this thread, so you cannot give it back.",
+        });
+      }
+      const result = yield* threads
+        .dispatch({
+          type: "thread.captain.assign",
+          commandId: yield* newCommandId(),
+          threadId: id,
+          byCaptain: true,
+          ...(input.action === "take_over"
+            ? { captainThreadId: caller.id }
+            : { captainThreadId: null, expectedCaptainThreadId: caller.id }),
+        })
+        .pipe(Effect.mapError(dispatchFailure));
       return { sequence: result.sequence };
     }),
   ),
