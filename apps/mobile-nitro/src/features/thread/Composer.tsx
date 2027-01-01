@@ -1,3 +1,4 @@
+import { updateNewChat } from "../../state/newChat.ts";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -74,6 +75,7 @@ import {
   isClearComposerCommand,
   isForkComposerCommand,
   isTriggerAtPromptStart,
+  parseCaptainCommand,
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
@@ -1286,6 +1288,7 @@ export const Composer = memo(function Composer(props: {
     codexFeedback: local.codexFeedback && !redirectsApproval,
     fork: local.handlesFork,
     freshSession: local.offersFreshSession && !redirectsApproval,
+    captain: local.becomeCaptain !== undefined,
   });
   const presentation = resolveComposerSendPresentation(
     {
@@ -1612,8 +1615,8 @@ export const Composer = memo(function Composer(props: {
   const send = async (followUp?: ActiveTurnComposerAction) => {
     if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
     const sending = attachments;
-    const typed = draftRef.current;
-    const text = trimMessageText(typed);
+    let typed = draftRef.current;
+    let text = trimMessageText(typed);
     const records = composerDraftContext(draftKey, text);
     const sendingReviewCommentIds = new Set(
       appAtomRegistry
@@ -1632,6 +1635,23 @@ export const Composer = memo(function Composer(props: {
     setSendInFlight(true);
     let handOffSucceeded = false;
     try {
+      const captainCommand = local.becomeCaptain ? parseCaptainCommand(text) : null;
+      if (captainCommand && local.becomeCaptain) {
+        const became = await local.becomeCaptain();
+        if (!became || draftRef.current !== typed || !attachmentsCurrent()) return;
+        // The role is set, so only the words after the command are left to send, now or on a retry.
+        typed = captainCommand.prompt;
+        text = captainCommand.prompt;
+        replaceDraft(text);
+        if (
+          text === "" &&
+          sending.length === 0 &&
+          records.length === 0 &&
+          sendingReviewCommentIds.size === 0
+        ) {
+          return;
+        }
+      }
       handOffSucceeded =
         (await performSend(followUp, sending, typed, text, records, sendingReviewCommentIds)) ===
         true;
@@ -2132,6 +2152,17 @@ export const Composer = memo(function Composer(props: {
             ),
           )}
           onDismiss={() => setFreshSessionPending(composerKey, false)}
+        />
+      ) : null}
+      {local.startsAsCaptain ? (
+        <ComposerNotice
+          icon="square.stack.3d.up"
+          text={m(
+            msg(
+              "This thread starts as a captain. It runs other threads for you and messages you when it matters.",
+            ),
+          )}
+          onDismiss={() => updateNewChat({ captain: false })}
         />
       ) : null}
       {usageOpenedAt === null ? null : (

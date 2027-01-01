@@ -175,7 +175,7 @@ type PendingBackgroundWorkTurnItem = {
 };
 
 /** Follow-ups sent to one child thread, here or on a linked environment, are one agent. */
-function subagentChildKey(item: PendingBackgroundWorkTurnItem): string | null {
+export function subagentChildKey(item: PendingBackgroundWorkTurnItem): string | null {
   if (item.childThreadId != null) return item.childThreadId;
   const remote = item.remoteChild;
   return remote === undefined ? null : `${remote.environmentId}:${remote.threadId}`;
@@ -486,6 +486,11 @@ const WATCH_LABEL = {
   checks: "Watching checks on",
   reviews: "Watching for reviews on",
 } as const;
+
+/** Whether a pull request watch still holds its thread. */
+export const awaitsPullRequest = (
+  pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
+): boolean => pullRequestWatchTasks(pullRequests).some((task) => task.awaited === true);
 
 function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
