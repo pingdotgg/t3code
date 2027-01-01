@@ -412,6 +412,32 @@ describe("Spec: Run Execution", () => {
       );
     });
 
+    it.effect("stores held text ahead of the tool call that follows it", () => {
+      const t1 = Thread.ref("words-before-tool-call");
+      return paragraphs(
+        Story.runningTurn(t1, "fix it"),
+        Story.emit(
+          Provider.assistantSnapshot(t1, {
+            id: "words",
+            text: "I'll run the tests.",
+            streaming: true,
+          }),
+        ),
+        Story.emit(Provider.commandItem(t1, { id: "tests", command: "npm test" })),
+        Story.events(t1, (events) =>
+          assert.deepEqual(
+            events.flatMap((event) => {
+              if (event.type !== "turn-item.updated") return [];
+              if (event.payload.type === "assistant_message") return [event.payload.text];
+              return event.payload.type === "command_execution" ? [event.payload.input] : [];
+            }),
+            ["I'll run the tests.", "npm test"],
+          ),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    });
+
     it.effect("stores only the final reply of a turn that streams many tiny deltas", () => {
       const t1 = Thread.ref("tiny-deltas");
       const deltas = Array.from({ length: 400 }, (_, index) =>
@@ -899,6 +925,240 @@ describe("Regressions: Run Execution", () => {
       );
     },
   );
+
+  it.effect("[#69048] a run that fails on a database write ends its open tool calls", () => {
+    const t1 = Thread.ref("failed-write-tools");
+    const openTools = (p: OrchestrationV2ThreadProjection) =>
+      p.turnItems.filter(
+        (item) =>
+          (item.type === "command_execution" || item.type === "dynamic_tool") &&
+          item.status === "running",
+      );
+    return story(
+      Story.runningTurn(t1, "build and read"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "read",
+          type: "dynamic_tool",
+          toolName: "Read",
+          input: { path: "notes.txt" },
+          status: "running",
+        }),
+      ),
+      Story.projection(t1, (p) => {
+        assert.lengthOf(openTools(p), 2);
+      }),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.assistantMessage(t1, "Reading"))),
+      Story.failWrites(false),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          openTools(p).map((item) => item.id),
+          [],
+        );
+      }),
+      // That interrupt went unanswered, so the work stays listed and Stop asks the provider again.
+      Story.shell(t1, (shell) => {
+        assert.deepEqual(
+          shell.pendingBackgroundTasks?.map((task) => task.taskId),
+          ["build", "read"],
+        );
+      }),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.advance("30 seconds"),
+      Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+    );
+  });
+
+  it.effect("[#69048] a stopped turn whose write failed leaves nothing to wait for", () => {
+    const t1 = Thread.ref("failed-write-stopped");
+    return story(
+      Story.runningTurn(t1, "build"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.assistantMessage(t1, "Building"))),
+      Story.failWrites(false),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+    );
+  });
+
+  it.effect("[#70637] closing the session ends the command its run had open", () => {
+    const t1 = Thread.ref("closed-session-command");
+    // The provider's own process ends with the close, so it never answers the interrupt.
+    return Story.make({
+      name: "closed-session-command",
+      providers: { codex: { processExit: Effect.void } },
+    })(
+      Story.runningTurn(t1, "build"),
+      Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+      Story.closeSession(t1),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.turnItems.flatMap((item) => (item.type === "command_execution" ? [item.status] : [])),
+          ["interrupted"],
+        );
+      }),
+      Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+    );
+  });
+
+  it.effect("[#70637] a background command ends with the provider's own process", () => {
+    const t1 = Thread.ref("closed-session-dead-shell");
+    return Story.make({
+      name: "closed-session-dead-shell",
+      providers: {
+        codex: {
+          processExit: Effect.void,
+          // The adapter never heard the shell end, so its own list still has it.
+          backgroundTaskProbeAfterStop: () => Effect.succeed(() => true),
+        },
+      },
+    })(
+      Story.runningTurn(t1, "serve"),
+      Story.emit(
+        Provider.commandItem(t1, { id: "serve", command: "sleep 900", nativeId: "shell-1" }),
+      ),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "shell-1", kind: "command" }])),
+      Story.closeSession(t1),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.turnItems.flatMap((item) => (item.type === "command_execution" ? [item.status] : [])),
+          ["interrupted"],
+        );
+      }),
+      Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+    );
+  });
+
+  it.effect(
+    "[#70637] a command stays running when a server that goes on refuses the interrupt",
+    () => {
+      const t1 = Thread.ref("closed-session-live-command");
+      return Story.make({
+        name: "closed-session-live-command",
+        // A foreground command is on no background roster.
+        providers: { codex: { backgroundTaskProbeAfterStop: () => Effect.succeed(() => false) } },
+      })(
+        Story.runningTurn(t1, "build"),
+        Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+        Story.closeSession(t1),
+        Story.advance("30 seconds"),
+        Story.runs(t1, ["failed"]),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.turnItems.flatMap((item) => (item.type === "command_execution" ? [item.status] : [])),
+            ["running"],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect.each(["confirmed", "refused"] as const)(
+    "[#70637] a background command the provider stopped ends when the interrupt is %s",
+    (interrupt) => {
+      const t1 = Thread.ref(`closed-session-stopped-shell-${interrupt}`);
+      return Story.make({
+        name: `closed-session-stopped-shell-${interrupt}`,
+        // The provider removed the shell before it answered the interrupt, or never answered.
+        providers: { codex: { backgroundTaskProbeAfterStop: () => Effect.succeed(() => false) } },
+      })(
+        Story.runningTurn(t1, "serve and build"),
+        Story.emit(
+          Provider.commandItem(t1, { id: "serve", command: "sleep 900", nativeId: "shell-1" }),
+        ),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "build",
+            type: "command_execution",
+            input: "make",
+            status: "running",
+          }),
+        ),
+        Story.emit(Provider.backgroundTasks(t1, [{ taskId: "shell-1", kind: "command" }])),
+        Story.closeSession(t1),
+        ...(interrupt === "confirmed"
+          ? [
+              Story.call(Provider.interruptTurn, { threadId: t1 }),
+              Story.succeed(Provider.interruptTurn),
+            ]
+          : [Story.advance("30 seconds")]),
+        Story.runs(t1, ["failed"]),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.turnItems.flatMap((item) =>
+              item.type === "command_execution" ? [[item.id, item.status]] : [],
+            ),
+            [
+              ["serve", "interrupted"],
+              // Only a confirmed interrupt says the turn's own command stopped.
+              ["build", interrupt === "confirmed" ? "interrupted" : "running"],
+            ],
+          );
+        }),
+        Story.shell(t1, (shell) => {
+          assert.deepEqual(
+            shell.pendingBackgroundTasks?.map((task) => task.taskId),
+            interrupt === "confirmed" ? [] : ["build"],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("[#70637] a shell the provider still runs after the close stays running", () => {
+    const t1 = Thread.ref("closed-session-surviving-shell");
+    return Story.make({
+      name: "closed-session-surviving-shell",
+      providers: {
+        codex: {
+          backgroundTaskProbeAfterStop: () => Effect.succeed((nativeId) => nativeId === "shell-1"),
+        },
+      },
+    })(
+      Story.runningTurn(t1, "serve and build"),
+      Story.emit(
+        Provider.commandItem(t1, { id: "serve", command: "sleep 900", nativeId: "shell-1" }),
+      ),
+      Story.emit(
+        Provider.turnItem(t1, {
+          id: "build",
+          type: "command_execution",
+          input: "make",
+          status: "running",
+        }),
+      ),
+      Story.closeSession(t1),
+      // The shared server confirms the turn's interrupt but could not remove the shell.
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.turnItems.flatMap((item) =>
+            item.type === "command_execution" ? [[item.id, item.status]] : [],
+          ),
+          [
+            ["serve", "running"],
+            ["build", "interrupted"],
+          ],
+        );
+      }),
+    );
+  });
 
   it.effect("[#65778] a native child's completion is stored once writes work again", () => {
     const parent = Thread.ref("failed-completion-parent");

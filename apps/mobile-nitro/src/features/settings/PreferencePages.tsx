@@ -74,6 +74,7 @@ export function KeyboardScreen() {
         <GroupedRow title={m(msg("Review changes"))} detail="⇧⌘R" />
         <GroupedRow title={m(msg("Copy PR link or thread"))} detail="⇧⌘C" />
         <GroupedRow title={m(msg("Next machine"))} detail="⇧⌘H" />
+        <GroupedRow title={m(msg("Arrange threads"))} detail="⌥⌘O" />
       </GroupedSection>
     </SettingsPage>
   );
@@ -140,6 +141,17 @@ export function GeneralScreen() {
           title={m(msg("Working section"))}
           value={preferences.workingShelfEnabled}
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
+        />
+      </GroupedSection>
+      <GroupedSection
+        footer={m(
+          msg`Organize threads into project folders, similar to ${{ claudeCode: "Claude Code" }} and ${{ codex: "Codex" }}.`,
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Boring sidebar (group by project)"))}
+          value={preferences.boringSidebarEnabled}
+          onChange={(boringSidebarEnabled) => void savePreferences({ boringSidebarEnabled })}
         />
       </GroupedSection>
       <GroupedSection title={m(msg("New threads"))}>
