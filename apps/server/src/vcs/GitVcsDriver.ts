@@ -3856,16 +3856,67 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return true;
   });
 
+  // As a Git index names a file: 32-bit numbers, and on Windows only the creation time, as ctime.
+  const fileId = (file: string) =>
+    Effect.promise(() =>
+      NodeFSP.lstat(file, { bigint: true }).then(
+        ({ dev, ino, birthtimeNs }) =>
+          hostPlatform === "win32"
+            ? `${birthtimeNs / 1_000_000_000n}:${birthtimeNs % 1_000_000_000n}`
+            : `${BigInt.asUintN(32, dev)}:${BigInt.asUintN(32, ino)}`,
+        () => "",
+      ),
+    );
+
+  /**
+   * The files that once had exactly the contents the checkpoint holds, whatever they are called now.
+   * `recorded` has "<blob>\t<quoted path>" of the checkpoint. Empty when no index was kept.
+   */
+  const listRecordedFiles = Effect.fnUntraced(
+    function* (
+      operation: string,
+      cwd: string,
+      checkpointRef: string,
+      recorded: ReadonlySet<string>,
+    ) {
+      const files = new Set<string>();
+      const gitCommonDir = yield* resolveGitCommonDir(cwd);
+      const indexes = yield* captureIndexes.list(
+        captureIndexes.locate({ gitCommonDir, checkpointRef, cwd }),
+      );
+      for (const index of indexes) {
+        let matches = false;
+        yield* streamLines(
+          operation,
+          cwd,
+          ["-c", "core.quotePath=true", "ls-files", "--stage", "--debug", "--full-name"],
+          (line) => {
+            const entry = /^\d+ ([0-9a-f]+) \d\t(.*)$/.exec(line);
+            if (entry !== null) matches = recorded.has(`${entry[1]}\t${entry[2]}`);
+            const id = (
+              hostPlatform === "win32" ? /^ {2}ctime: (\d+:\d+)$/ : /^ {2}dev: (\d+)\tino: (\d+)$/
+            ).exec(line);
+            if (matches && id !== null) files.add(id.slice(1).join(":"));
+          },
+          { GIT_INDEX_FILE: index },
+        );
+      }
+      return files;
+    },
+    Effect.orElseSucceed((): ReadonlySet<string> => new Set<string>()),
+  );
+
   /**
    * Files older than the checkpoint that it does not hold, such as an ignored folder the turn
    * renamed: deleted, nothing could bring them back. `renamed` are exact renames, whose contents the
-   * checkpoint holds. A merely similar file can have lines no other copy has. `kept` are those found
-   * before.
+   * checkpoint holds. A merely similar file can have lines no other copy has, unless `recordedFiles`
+   * shows that it is the recorded file, moved and edited. `kept` are those found before.
    */
   const findOlder = Effect.fnUntraced(function* (
     { topLevel, capturedAt, checkpointRefPath }: GitPreparedRestore,
     changed: ReadonlyArray<{ readonly entry: string; readonly deleted: boolean }>,
     renamed: ReadonlySet<string>,
+    recordedFiles: Effect.Effect<ReadonlySet<string>>,
     kept: ReadonlySet<string>,
   ) {
     const older = new Set<string>();
@@ -3904,11 +3955,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           const inode = Option.match(ino, { onNone: () => "", onSome: (id) => `${dev}:${id}` });
           const isOld =
             type !== "Directory" && madeAt > 0 && madeAt < since.value && !isAfterRef(info);
-          const isDatabase =
+          const isRecorded =
             isOld &&
-            (renamed.has(entry) || (deleted && links > 1n)) &&
-            (yield* hasWritesBeside(file));
-          return [{ entry, links, inode, isDatabase, old: isDatabase || (isOld && deleted) }];
+            (renamed.has(entry) || (deleted && (yield* recordedFiles).has(yield* fileId(file))));
+          const isDatabase =
+            isOld && (isRecorded || (deleted && links > 1n)) && (yield* hasWritesBeside(file));
+          const old = isDatabase || (isOld && deleted && !isRecorded);
+          return [{ entry, links, inode, isDatabase, old }];
         },
         Effect.orElseSucceed(() => []),
       ),
@@ -3940,12 +3993,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   ) {
     const changed: Array<{ readonly entry: string; readonly deleted: boolean }> = [];
     const renamed = new Set<string>();
+    const recorded = new Set<string>();
     yield* streamLines(operation, cwd, diffArgs, (line) => {
-      const [header = "", entry] = line.split("\t");
-      if (entry !== undefined) changed.push({ entry, deleted: header.endsWith(" D") });
-      if (entry !== undefined && header.endsWith(" R100")) renamed.add(entry);
+      const [header = "", entry, target = entry] = line.split("\t");
+      if (entry === undefined) return;
+      const deleted = header.endsWith(" D");
+      changed.push({ entry, deleted });
+      if (header.endsWith(" R100")) renamed.add(entry);
+      if (!deleted) recorded.add(`${header.split(" ")[3]}\t${target}`);
     });
-    return { older: yield* findOlder(prepared, changed, renamed, new Set()), renamed };
+    // Cached and lazy: most restores find no older file that needs it.
+    const recordedFiles = yield* Effect.cached(
+      listRecordedFiles(operation, cwd, prepared.checkpointRef, recorded),
+    );
+    const older = yield* findOlder(prepared, changed, renamed, recordedFiles, new Set());
+    return { older, renamed, recordedFiles };
   });
 
   /** Deletes what the checkpoint lacks. False when a file could not be removed. */
@@ -4409,6 +4471,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           : capturedRefTrees.get(refTreeKey(input.cwd, input.currentCheckpointRef));
       let older: ReadonlySet<string> = new Set();
       let renamed: ReadonlySet<string> = new Set();
+      let recordedFiles: Effect.Effect<ReadonlySet<string>> = Effect.succeed(new Set());
       const diffTreeArgs = (from: string, to: string, ...format: ReadonlyArray<string>) => [
         "-c",
         "core.quotePath=true",
@@ -4430,11 +4493,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         input.currentCheckpointRef !== undefined
       ) {
         // An incomplete capture cannot plan the restore, but it still names files to keep.
-        ({ older, renamed } = yield* listOlderUnrecorded(
+        ({ older, renamed, recordedFiles } = yield* listOlderUnrecorded(
           operation,
           input.cwd,
           prepared,
-          diffTreeArgs(input.currentCheckpointRef, prepared.targetTreeOid, "--find-renames=100%"),
+          diffTreeArgs(
+            input.currentCheckpointRef,
+            prepared.targetTreeOid,
+            "--no-abbrev",
+            "--find-renames=100%",
+          ),
         ));
       }
       if (
@@ -4472,11 +4540,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
         const linked = yield* removeNewLinks(operation, input.cwd, prepared, changedFolders);
-        ({ older, renamed } = yield* listOlderUnrecorded(
+        ({ older, renamed, recordedFiles } = yield* listOlderUnrecorded(
           operation,
           input.cwd,
           prepared,
-          diffTree("--find-renames=100%"),
+          diffTree("--no-abbrev", "--find-renames=100%"),
         ));
         const cleanDirs = prepared.cleanDryRunDirs ?? [];
         const plan =
@@ -4765,7 +4833,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const findShownOlder = Effect.fnUntraced(function* (shown: ReadonlySet<string>) {
         if (prepared === undefined || input.currentCheckpointRef === undefined) return older;
         const changed = Array.from(shown, (entry) => ({ entry, deleted: !renamed.has(entry) }));
-        const found = yield* findOlder(prepared, changed, renamed, older);
+        const found = yield* findOlder(prepared, changed, renamed, recordedFiles, older);
         older = new Set([...older, ...found]);
         return found;
       });

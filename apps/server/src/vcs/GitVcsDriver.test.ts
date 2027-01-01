@@ -2151,6 +2151,7 @@ it.effect.each([
       const source = Array.from({ length: 40 }, (_, line) => `line ${line}\n`).join("");
       yield* write(".gitignore", "data/\ncache/\n*.local\n");
       yield* write("src/a.ts", source);
+      yield* write("src/b.ts", "export const b = 1;\n");
       yield* write("settings.sample", source);
       yield* write("seed.db", "seed\n");
       yield* git(["add", "-A"]);
@@ -2175,6 +2176,10 @@ it.effect.each([
       yield* write("cache-v2/turn.txt", "turn\n");
       yield* move("notes", "notes-v2");
       yield* move("src", "lib");
+      // Edited in place, they stay the files the checkpoint recorded, however little is left.
+      yield* write("lib/a.ts", `${source}turn\n`);
+      yield* write("lib/b.ts", "rewritten\n");
+      yield* move("lib/b.ts", "cache-v2/b.ts");
       // Git calls config.txt a rename of this file, though one line is only there.
       yield* fs.remove(path.join(cwd, "settings.sample"));
       yield* fs.remove(path.join(cwd, "seed.db"));
@@ -2201,9 +2206,9 @@ it.effect.each([
         yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, currentCheckpointRef }),
       );
 
-      const files = (yield* fs.readDirectory(cwd, { recursive: true })).filter(
-        (file) => file.includes(".") && !/^(?:\.git|nested)/.test(file),
-      );
+      const files = (yield* fs.readDirectory(cwd, { recursive: true }))
+        .filter((file) => file.includes(".") && !/^(?:\.git|nested)/.test(file))
+        .map((file) => file.replaceAll("\\", "/"));
       assert.sameMembers(files, [
         "cache-v2/app.db",
         "config.txt",
@@ -2220,6 +2225,7 @@ it.effect.each([
         "seed.db",
         "settings.sample",
         "src/a.ts",
+        "src/b.ts",
       ]);
       const kept = [
         "config.txt",

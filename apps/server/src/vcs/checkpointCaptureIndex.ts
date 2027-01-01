@@ -21,6 +21,11 @@ const DIRECTORY = "t3-checkpoint-indexes";
 // Archived threads stop capturing; their indexes age out instead of waiting for a delete.
 const IDLE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_INDEXES = 32;
+// Earlier indexes of a scope tell a restore which files a checkpoint recorded, wherever a turn moved
+// them. The fewest that revert a turn: its start, its end and the capture before the restore.
+const MIN_EARLIER_INDEXES = 2;
+const MAX_EARLIER_INDEXES = 31;
+const EARLIER_INDEXES_BYTES = 8 * 1024 * 1024;
 const MAX_REMEMBERED_FOLDERS = 128;
 const LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 // A listing grows with the workspace, not the change, so Git is asked about parts of this size.
@@ -797,8 +802,8 @@ export const make = (
       const readPreviousMeta = fileSystem
         .readFileString(metaFile)
         .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
-      const [indexChecksum, previousMeta] = yield* Effect.all(
-        [checksum(input.indexFile), readPreviousMeta],
+      const [indexChecksum, previousMeta, { size }] = yield* Effect.all(
+        [checksum(input.indexFile), readPreviousMeta, fileSystem.stat(input.indexFile)],
         { concurrency: "unbounded" },
       );
       yield* fileSystem.writeFileString(
@@ -827,32 +832,44 @@ export const make = (
       if (lastSaved.size > MAX_REMEMBERED_FOLDERS) {
         lastSaved.delete(lastSaved.keys().next().value!);
       }
-      yield* Effect.forEach(
-        (yield* fileSystem.readDirectory(directory)).filter(
-          (entry) => entry.startsWith("index.") && entry !== indexName,
-        ),
-        (entry) => fileSystem.remove(path.join(directory, entry), { force: true }),
-        { discard: true },
+      const newestFirst = (parent: string, entries: ReadonlyArray<string>) =>
+        Effect.forEach(
+          entries,
+          (entry) =>
+            fileSystem.stat(path.join(parent, entry)).pipe(
+              Effect.map((info) => ({
+                entry,
+                at: Option.match(info.mtime, { onNone: () => 0, onSome: (at) => at.getTime() }),
+              })),
+              Effect.orElseSucceed(() => ({ entry, at: 0 })),
+            ),
+          { concurrency: 16 },
+        ).pipe(Effect.map((found) => found.toSorted((left, right) => right.at - left.at)));
+      const earlier = (yield* fileSystem.readDirectory(directory)).filter(
+        (entry) => entry.startsWith("index.") && entry !== indexName,
       );
+      const earlierLimit = Math.min(
+        MAX_EARLIER_INDEXES,
+        Math.max(MIN_EARLIER_INDEXES, Math.floor(EARLIER_INDEXES_BYTES / Number(size))),
+      );
+      if (earlier.length > earlierLimit) {
+        yield* Effect.forEach(
+          (yield* newestFirst(directory, earlier)).slice(earlierLimit),
+          ({ entry }) => fileSystem.remove(path.join(directory, entry), { force: true }),
+          { discard: true },
+        );
+      }
 
       const now = yield* Clock.currentTimeMillis;
-      const others = yield* Effect.forEach(
+      const others = yield* newestFirst(
+        root,
         (yield* fileSystem.readDirectory(root)).filter(
           (entry) => path.join(root, entry) !== directory,
         ),
-        (entry) =>
-          fileSystem.stat(path.join(root, entry)).pipe(
-            Effect.map((info) => ({
-              entry,
-              at: Option.match(info.mtime, { onNone: () => 0, onSome: (at) => at.getTime() }),
-            })),
-            Effect.orElseSucceed(() => ({ entry, at: 0 })),
-          ),
-        { concurrency: 16 },
       );
-      const stale = others
-        .toSorted((left, right) => right.at - left.at)
-        .filter((other, index) => index >= MAX_INDEXES - 1 || now - other.at > IDLE_MS);
+      const stale = others.filter(
+        (other, index) => index >= MAX_INDEXES - 1 || now - other.at > IDLE_MS,
+      );
       yield* Effect.forEach(
         stale,
         ({ entry }) =>
@@ -869,5 +886,17 @@ export const make = (
       ),
   );
 
-  return { locate, checksum, fingerprint, claim, unchanged, attributesChanged, save };
+  /** The scope's kept indexes, newest and earlier. */
+  const list = ({ directory }: Location) =>
+    fileSystem
+      .readDirectory(directory)
+      .pipe(
+        Effect.map((entries) =>
+          entries
+            .filter((entry) => entry.startsWith("index."))
+            .map((entry) => path.join(directory, entry)),
+        ),
+      );
+
+  return { locate, list, checksum, fingerprint, claim, unchanged, attributesChanged, save };
 };
