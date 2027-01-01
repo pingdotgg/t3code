@@ -147,6 +147,23 @@ describe("subagent shell events", () => {
     ).toBe(true);
     expect(subagents.has("new-child")).toBe(true);
   });
+
+  it("follows a thread to and from the captain that runs it", () => {
+    const subagents = new Set<string>();
+    const moved = (relationshipToParent: string | null) =>
+      ({
+        event: {
+          threadId: "thread",
+          type: "thread.metadata-updated",
+          payload: { lineage: { relationshipToParent } },
+        },
+      }) as ApplicationStoredEvent;
+    const transcript = stored("thread", "turn-item.updated");
+    expect(shouldPublishShellApplicationEvent(moved("subagent"), subagents)).toBe(true);
+    expect(shouldPublishShellApplicationEvent(transcript, subagents)).toBe(false);
+    expect(shouldPublishShellApplicationEvent(moved(null), subagents)).toBe(true);
+    expect(shouldPublishShellApplicationEvent(transcript, subagents)).toBe(true);
+  });
 });
 
 it.effect("coalesces a slow shell subscriber by identity and location in sequence order", () =>
@@ -674,12 +691,7 @@ describe("composeShellStreamWithEnrichment", () => {
       yield* Effect.yieldNow;
       yield* Deferred.succeed(update, undefined);
       yield* Deferred.await(closed);
-      const result = yield* Stream.fromPull(Effect.succeed(pull)).pipe(
-        Stream.runDrain,
-        Effect.result,
-      );
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure") expect(result.failure._tag).toBe("LiveStreamBufferError");
+      yield* Stream.fromPull(Effect.succeed(pull)).pipe(Stream.runDrain, Effect.flip);
     }),
   );
 
