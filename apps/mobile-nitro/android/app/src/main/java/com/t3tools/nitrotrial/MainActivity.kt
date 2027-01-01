@@ -28,6 +28,7 @@ class MainActivity : NitroActivity() {
     }
     super.onCreate(savedInstanceState)
     activityResultRegistry.onRestoreInstanceState(openRequests)
+    openRequests.clear()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       // Tab and back swaps toggle large subtrees GONE/VISIBLE; skip AiAi ContentCapture walks on traversal.
       window.decorView.importantForContentCapture =

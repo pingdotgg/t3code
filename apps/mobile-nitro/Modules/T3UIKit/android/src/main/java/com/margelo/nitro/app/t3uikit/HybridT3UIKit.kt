@@ -115,7 +115,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       AndroidHitchMonitor.attach(activity)
       // A recreated Activity holds the camera's result under the same key until it is re-registered.
       pendingCapture?.let { registerCapture(activity, it) }
-      registerPicker?.invoke(activity)
+      openPickers.values.forEach { register -> register(activity) }
     }
   }
 
@@ -1167,28 +1167,11 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       } else {
         ActivityResultContracts.PickVisualMedia.ImageOnly
       }
-      val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
-        mainHandler.post {
-          val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(emptyList())
-            return@post
-          }
-          val key = "t3_uikit_media_${requestSeq.incrementAndGet()}"
-          if (limit == 1) {
-            val launcher = openPicker(activity, key, ActivityResultContracts.PickVisualMedia()) { uri ->
-              if (cont.isActive) cont.resume(if (uri != null) listOf(uri) else emptyList())
-            }
-            cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
-            launcher.launch(PickVisualMediaRequest(mediaType))
-          } else {
-            val launcher = openPicker(activity, key, ActivityResultContracts.PickMultipleVisualMedia(limit)) { list ->
-              if (cont.isActive) cont.resume(list)
-            }
-            cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
-            launcher.launch(PickVisualMediaRequest(mediaType))
-          }
-        }
+      val request = PickVisualMediaRequest(mediaType)
+      val uris = if (limit == 1) {
+        listOfNotNull(pick(ActivityResultContracts.PickVisualMedia(), request, null))
+      } else {
+        pick(ActivityResultContracts.PickMultipleVisualMedia(limit), request, emptyList())
       }
       if (uris.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
       withContext(Dispatchers.IO) {
@@ -1259,21 +1242,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
     Promise.async {
-      val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
-        mainHandler.post {
-          val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(emptyList())
-            return@post
-          }
-          val key = "t3_uikit_docs_${requestSeq.incrementAndGet()}"
-          val launcher = openPicker(activity, key, ActivityResultContracts.OpenMultipleDocuments()) { list ->
-            if (cont.isActive) cont.resume(list)
-          }
-          cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
-          launcher.launch(arrayOf("*/*"))
-        }
-      }
+      val uris = pick(ActivityResultContracts.OpenMultipleDocuments(), arrayOf("*/*"), emptyList())
       if (uris.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
       withContext(Dispatchers.IO) {
         AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = false)
@@ -1579,18 +1548,27 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     // iOS-only Duo/iPad chrome posture; Android uses width-driven layout directly.
   }
 
-  private fun <I, O> openPicker(
-    activity: FragmentActivity,
-    key: String,
-    contract: ActivityResultContract<I, O>,
-    onResult: (O) -> Unit,
-  ): ActivityResultLauncher<I> {
-    registerPicker = { openPicker(it, key, contract, onResult) }
-    return activity.activityResultRegistry.register(key, contract) { result ->
-      registerPicker = null
-      onResult(result)
+  private suspend fun <I, O> pick(contract: ActivityResultContract<I, O>, input: I, none: O): O =
+    withContext(Dispatchers.Main) {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@withContext none
+      val key = "t3_uikit_pick_${requestSeq.incrementAndGet()}"
+      var launcher: ActivityResultLauncher<I>? = null
+      try {
+        suspendCancellableCoroutine<O> { cont ->
+          val register = { host: FragmentActivity ->
+            launcher = host.activityResultRegistry.register(key, contract) { result ->
+              if (cont.isActive) cont.resume(result)
+            }
+          }
+          openPickers[key] = register
+          register(activity)
+          launcher?.launch(input)
+        }
+      } finally {
+        openPickers.remove(key)
+        launcher?.unregister()
+      }
     }
-  }
 
   private class PendingCapture(val onDone: (Result<Boolean>) -> Unit) {
     var launcher: ActivityResultLauncher<Uri>? = null
@@ -1619,8 +1597,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     private const val CAPTURE_KEY = "t3_uikit_camera_photo"
     private var composerCamera: ComposerCamera? = null
     @Volatile private var pendingCapture: PendingCapture? = null
-    // Registers the open picker again in a recreated Activity.
-    private var registerPicker: ((FragmentActivity) -> Unit)? = null
+    // Registers each open picker again in a recreated Activity. Main thread only.
+    private val openPickers = mutableMapOf<String, (FragmentActivity) -> Unit>()
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
     private const val KEY_ASKED_CAMERA = "asked_camera"
     private val requestSeq = AtomicInteger(0)
