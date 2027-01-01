@@ -1,9 +1,9 @@
 import { SELECTION_METHOD } from "./protocol.ts";
 
 if (window.parent !== window || window.ReactNativeWebView) {
-  let pending = false;
+  let pending = 0;
   let shown = false;
-  // Escape can come before the event or the frame that reports the selection it closed.
+  // Escape can come before the event that reports the selection it closed.
   let dismissed = null;
   function ends() {
     const selection = document.getSelection();
@@ -15,7 +15,7 @@ if (window.parent !== window || window.ReactNativeWebView) {
     ];
   }
   function report() {
-    pending = false;
+    pending = 0;
     const current = ends();
     if (dismissed?.every((end, index) => end === current[index])) return;
     dismissed = null;
@@ -63,13 +63,15 @@ if (window.parent !== window || window.ReactNativeWebView) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") dismissed = null;
       if (event.key !== "Escape") return;
       dismissed = ends();
+      // A queued report would reopen the menu, since Escape leaves the text selected.
+      cancelAnimationFrame(pending);
+      pending = 0;
       dismiss(false);
     },
     true,
   );
   window.addEventListener("pointerdown", () => (dismissed = null), true);
   document.addEventListener("selectionchange", () => {
-    if (!pending) requestAnimationFrame(report);
-    pending = true;
+    pending ||= requestAnimationFrame(report);
   });
 }
