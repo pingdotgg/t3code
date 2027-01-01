@@ -8,7 +8,7 @@ import {
   createScopeStopper,
   exitSignalFromCause,
 } from "@t3tools/shared/AgentScope";
-import { markdownCodeRanges } from "@t3tools/shared/markdownLinks";
+import { skillLiteralRanges } from "@t3tools/shared/composerInlineTokens";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { commandDescription } from "@t3tools/shared/toolActivity";
 import { readToolOutputImage } from "@t3tools/shared/toolOutput";
@@ -800,7 +800,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const message = String(prompt.record["message"]);
         const ownText = message.slice(prompt.inlineContextLength ?? 0);
         const code = /\p{Sc}/u.test(ownText)
-          ? markdownCodeRanges(ownText).filter(({ start, end }) =>
+          ? skillLiteralRanges(ownText).filter(({ start, end }) =>
               /\p{Sc}/u.test(ownText.slice(start, end)),
             )
           : [];

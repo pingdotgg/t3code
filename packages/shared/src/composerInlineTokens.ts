@@ -65,28 +65,53 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   "gu",
 );
 
-/** `items` must be in text order. */
-function excludeMarkdownCode<T extends { readonly start: number; readonly end: number }>(
-  text: string,
-  items: ReadonlyArray<T>,
-): T[] {
-  const last = items.at(-1);
-  if (!last) return [];
-  const lineEnd = text.indexOf("\n", last.end);
-  const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
-  return excludeOverlappingRanges(items, markdownCodeRanges(source));
+/** The text through the line of the last of `items`; a later line changes no earlier code. */
+function throughLastLine(text: string, items: ReadonlyArray<{ readonly end: number }>): string {
+  let last = 0;
+  for (const { end } of items) last = Math.max(last, end);
+  const lineEnd = text.indexOf("\n", last);
+  return lineEnd === -1 ? text : text.slice(0, lineEnd);
 }
 
-/** Skills named in Markdown source. In code, `$name` is a variable. */
+// A file name may hold backticks, so a token is code only where code opened before it.
+function excludeStartingInCode<T extends { readonly start: number }>(
+  items: ReadonlyArray<T>,
+  code: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+): T[] {
+  if (code.length === 0) return [...items];
+  return items.filter((item) => {
+    let low = 0;
+    let high = code.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (code[mid]!.end > item.start) high = mid;
+      else low = mid + 1;
+    }
+    const range = code[low];
+    return range === undefined || range.start > item.start;
+  });
+}
+
+/**
+ * Where `$name` is no skill, in text order: Markdown code, where it is a variable, and file
+ * mentions outside code, where it is part of a file name.
+ */
+export function skillLiteralRanges(text: string, codeSource = text) {
+  const code = markdownCodeRanges(codeSource);
+  // Sending trims the space that confirms a trailing mention.
+  const mentions = excludeStartingInCode(collectMentionTokens(`${text} `), code);
+  return mentions.length === 0 ? code : mergeRanges([...code, ...mentions]);
+}
+
+/** Skills named in Markdown source, as the composer shows them. */
 export function matchSkillMentions(text: string) {
-  return excludeMarkdownCode(
-    text,
-    Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => ({
-      name: match[2] ?? "",
-      start: match.index + (match[1]?.length ?? 0),
-      end: match.index + match[0].length,
-    })),
-  );
+  const skills = Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => ({
+    name: match[2] ?? "",
+    start: match.index + (match[1]?.length ?? 0),
+    end: match.index + match[0].length,
+  }));
+  if (skills.length === 0) return skills;
+  return excludeOverlappingRanges(skills, skillLiteralRanges(text, throughLastLine(text, skills)));
 }
 
 /** Rewrites the skills `matchSkillMentions` finds; `undefined` keeps one as written. */
@@ -438,14 +463,11 @@ export function collectComposerInlineTokens(
     }
   }
 
-  // Before the formula scan, which a text whose only tokens are variables in code then skips.
-  const matches = [
-    ...found.filter((token) => token.type !== "skill"),
-    ...excludeMarkdownCode(
-      text,
-      found.filter((token) => token.type === "skill"),
-    ),
-  ];
+  // Before the formula scan, which a text whose only tokens are in code then skips.
+  const matches =
+    found.length > 0
+      ? excludeStartingInCode(found, markdownCodeRanges(throughLastLine(text, found)))
+      : found;
 
   // TeX can contain literal skill and file tokens, especially inside \text{}.
   // They remain formula source rather than becoming composer context chips.
@@ -486,15 +508,8 @@ export function collectComposerInlineTokens(
   return resolved;
 }
 
-/** Items that overlap none of the `excluded` ranges, in their original order. */
-export function excludeOverlappingRanges<
-  T extends { readonly start: number; readonly end: number },
->(
-  items: ReadonlyArray<T>,
-  excluded: ReadonlyArray<{ readonly start: number; readonly end: number }>,
-): T[] {
-  if (items.length === 0 || excluded.length === 0) return [...items];
-  const sorted = [...excluded].sort((a, b) => a.start - b.start || a.end - b.end);
+function mergeRanges(ranges: ReadonlyArray<{ readonly start: number; readonly end: number }>) {
+  const sorted = [...ranges].sort((a, b) => a.start - b.start || a.end - b.end);
   const merged: Array<{ start: number; end: number }> = [];
   for (const range of sorted) {
     const last = merged.at(-1);
@@ -504,6 +519,18 @@ export function excludeOverlappingRanges<
       merged.push({ start: range.start, end: range.end });
     }
   }
+  return merged;
+}
+
+/** Items that overlap none of the `excluded` ranges, in their original order. */
+export function excludeOverlappingRanges<
+  T extends { readonly start: number; readonly end: number },
+>(
+  items: ReadonlyArray<T>,
+  excluded: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+): T[] {
+  if (items.length === 0 || excluded.length === 0) return [...items];
+  const merged = mergeRanges(excluded);
   return items.filter((item) => {
     let low = 0;
     let high = merged.length;
@@ -535,8 +562,13 @@ export function composerFileLinksToPlainText(text: string): string {
   let result = "";
   let cursor = 0;
   // The composer reads a link as a mention only before whitespace, so one may end the text.
-  for (const token of collectMentionTokens(`${text} `)) {
-    if (!token.source.startsWith("[")) continue;
+  const links = collectMentionTokens(`${text} `).filter((token) => token.source.startsWith("["));
+  if (links.length === 0) return text;
+  // A link in Markdown code is shown as written, as the composer shows it.
+  for (const token of excludeStartingInCode(
+    links,
+    markdownCodeRanges(throughLastLine(text, links)),
+  )) {
     result += text.slice(cursor, token.start) + fileBasename(token.value);
     cursor = token.end;
   }

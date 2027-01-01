@@ -5,7 +5,10 @@ import {
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
   composerMathRanges,
+  matchSkillMentions,
+  replaceSkillMentions,
   restoreTrailingTokenSpace,
+  skillLiteralRanges,
 } from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
@@ -55,6 +58,52 @@ describe("collectComposerInlineTokens", () => {
         (token) => token.value,
       ),
     ).toEqual(["review", "ship"]);
+  });
+
+  it.each([
+    "```md\nsee @inside.md and [inside.md](docs/inside.md) here\n```",
+    "Write `see @inside.md here` or `open [inside.md](docs/inside.md) here` yourself",
+  ])("takes no file mention in code, only one in prose: %s", (code) => {
+    expect(collectComposerInlineTokens(`${code} `)).toEqual([]);
+    expect(composerFileLinksToPlainText(code)).toBe(code);
+    const text = `Read @outside.md then\n\n${code}\n\nand [after.md](src/after.md) too`;
+    expect(collectComposerInlineTokens(text).map((token) => token.value)).toEqual([
+      "outside.md",
+      "src/after.md",
+    ]);
+    expect(composerFileLinksToPlainText(text)).toBe(
+      `Read @outside.md then\n\n${code}\n\nand after.md too`,
+    );
+  });
+
+  it("keeps a mention whose file name holds backticks", () => {
+    const link = serializeComposerFileLink("docs/a`b`c.md");
+    expect(
+      collectComposerInlineTokens(`See ${link} and @"my \`old\` notes.md" now`).map(
+        (token) => token.value,
+      ),
+    ).toEqual(["docs/a`b`c.md", "my `old` notes.md"]);
+  });
+
+  it("takes no skill from a file name, in either spelling of the mention", () => {
+    const link = serializeComposerFileLink("docs/my $deploy file.md");
+    for (const mention of [link, '@"docs/my $deploy file.md"']) {
+      expect(matchSkillMentions(`Review ${mention} please`)).toEqual([]);
+      expect(matchSkillMentions(`Review ${mention}`)).toEqual([]);
+      expect(matchSkillMentions(`$review ${mention} then $ship`).map(({ name }) => name)).toEqual([
+        "review",
+        "ship",
+      ]);
+      // In code the mention is no chip, and its `$name` is a variable there anyway.
+      expect(
+        matchSkillMentions(`Run \`${mention} now\` then $ship`).map(({ name }) => name),
+      ).toEqual(["ship"]);
+    }
+    expect(replaceSkillMentions(`€review ${link} €deploy`, (name) => `$${name}`)).toBe(
+      `$review ${link} $deploy`,
+    );
+    const prompt = `$review ${link} please`;
+    expect(skillLiteralRanges(prompt)).toEqual([{ start: 8, end: 8 + link.length }]);
   });
 
   it("leaves digits-only dollar amounts and compact monetary expressions as text", () => {
