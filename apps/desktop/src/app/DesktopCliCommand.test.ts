@@ -243,6 +243,57 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
+  it.effect("resolves a relative link from its directory and a relative T3 home from cwd", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const bin = path.join(home, "bin");
+      const link = path.join(bin, "t3");
+      const root = yield* fs.makeTempDirectoryScoped({ directory: path.resolve(".") });
+      const baseDir = path.basename(root);
+      const target = path.join(baseDir, "bin", "t3");
+      const owner = yield* commandIn({ home, baseDir: path.join(bin, baseDir) });
+      yield* fs.makeDirectory(path.join(bin, baseDir, "bin"));
+      yield* fs.writeFileString(path.join(bin, target), DesktopCliShim.MARKER);
+      yield* fs.symlink(target, link);
+
+      const other = yield* commandIn({ home, baseDir });
+      expect((yield* other.state).installedPath).toBeNull();
+      yield* other.uninstall;
+      expect((yield* owner.state).installedPath).toBe(link);
+      expect((yield* other.install).installedPath).toBe(link);
+      expect(yield* fs.realPath(link)).toBe(yield* fs.realPath(path.join(root, "bin", "t3")));
+    }),
+  );
+
+  it.effect("cannot lose a successful install to another home's pending removal", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const link = path.join(home, ".local", "bin", "t3");
+      const second = yield* commandIn({ home, baseDir: path.join(home, "second") });
+      let installed: boolean | undefined;
+      const first = yield* commandIn({ home }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          remove: (file, options) =>
+            Effect.gen(function* () {
+              // Force the takeover after the last ownership check, just before unlink.
+              if (file === link) installed = yield* Effect.isSuccess(second.install);
+              yield* fs.remove(file, options);
+            }),
+        }),
+      );
+      yield* first.install;
+      yield* first.uninstall;
+      expect(installed).toBe(false);
+      yield* second.install;
+      expect((yield* second.state).installedPath).toBe(link);
+    }),
+  );
+
   it.effect("never replaces or removes a t3 it did not create", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
