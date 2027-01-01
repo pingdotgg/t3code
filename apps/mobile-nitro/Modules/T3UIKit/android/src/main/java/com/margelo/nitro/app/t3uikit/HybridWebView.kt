@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -112,6 +113,7 @@ private constructor(
 
   override fun setOnLoadEnd(listener: Callback<(url: String) -> Unit>?) {
     onLoadEndListener = listener
+    if (listener == null) destroyIfClosed()
   }
 
   override fun setOnLoadError(listener: Callback<(status: Double, description: String) -> Unit>?) {
@@ -201,9 +203,29 @@ private constructor(
     }
   }
 
+  /**
+   * JS can keep a closed view alive for long, and its page with it. As in HybridPdfView, WebView.tsx
+   * clears the listener when React removes the view. Detaching alone is not a close: scrolling and a
+   * recreated Activity attach the view again.
+   */
+  private fun destroyIfClosed() {
+    mainHandler.post {
+      if (onLoadEndListener != null || webView.isAttachedToWindow) return@post
+      fullscreenVideo?.exit()
+      webView.destroy()
+    }
+  }
+
   init {
     nativeState.bind(this)
     configureWebView()
+    webView.addOnAttachStateChangeListener(
+      object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) = Unit
+
+        override fun onViewDetachedFromWindow(view: View) = destroyIfClosed()
+      },
+    )
   }
 
   companion object : HybridWebViewSpec.Companion {
