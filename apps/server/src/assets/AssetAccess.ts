@@ -789,58 +789,64 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       break;
     }
     case "project-favicon": {
+      const absoluteOverride =
+        input.projectCheckout !== "pending" &&
+        input.projectFaviconPath !== undefined &&
+        path.isAbsolute(input.projectFaviconPath)
+          ? input.projectFaviconPath
+          : null;
+      const existingRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            // An icon outside the project stays valid after the project folder moves.
+            const overrideFile =
+              absoluteOverride === null
+                ? null
+                : yield* resolveCanonicalFile(absoluteOverride).pipe(
+                    Effect.mapError(
+                      (inspectionCause) =>
+                        new AssetProjectFaviconInspectionError({
+                          resource: input.resource,
+                          cause: inspectionCause,
+                        }),
+                    ),
+                  );
+            if (overrideFile !== null) return null;
+            return yield* new AssetWorkspaceRootNormalizationError({
+              resource: input.resource,
+              cause,
+            });
+          }),
+        ),
+      );
+      const workspaceRoot = existingRoot ?? input.resource.cwd;
       const faviconResolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
-      const normalizeProjectWorkspaceRoot = workspacePaths
-        .normalizeWorkspaceRoot(input.resource.cwd)
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new AssetWorkspaceRootNormalizationError({
-                resource: input.resource,
-                cause,
-              }),
-          ),
-        );
-      const hasAbsoluteProjectFavicon =
-        input.projectFaviconPath !== undefined && path.isAbsolute(input.projectFaviconPath);
-      const workspaceRoot =
-        input.projectCheckout !== "pending" && hasAbsoluteProjectFavicon
-          ? null
-          : yield* normalizeProjectWorkspaceRoot;
-      const resolverCwd = workspaceRoot ?? input.resource.cwd;
       // A lookup in a half-cloned checkout would cache a miss that outlives the clone.
       // Once it lands, a miss cached before (by enrichment) is stale too.
-      if (input.projectCheckout === "cloned") yield* faviconResolver.invalidate(resolverCwd);
+      if (input.projectCheckout === "cloned") yield* faviconResolver.invalidate(workspaceRoot);
       const faviconPath =
         input.projectCheckout === "pending"
           ? null
-          : yield* faviconResolver
-              .resolvePath(resolverCwd, input.projectFaviconPath ?? undefined)
-              .pipe(
-                Effect.mapError((cause) =>
-                  cause.operation === "normalize-workspace"
-                    ? new AssetWorkspaceRootNormalizationError({
-                        resource: input.resource,
-                        cause: cause.cause,
-                      })
-                    : new AssetProjectFaviconResolutionError({
+          : existingRoot === null
+            ? absoluteOverride
+            : yield* faviconResolver
+                .resolvePath(workspaceRoot, input.projectFaviconPath ?? undefined)
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new AssetProjectFaviconResolutionError({
                         resource: input.resource,
                         cause,
                       }),
-                ),
-              );
+                  ),
+                );
       const isExternalOverride =
         faviconPath !== null &&
         input.projectFaviconPath !== undefined &&
         path.isAbsolute(input.projectFaviconPath) &&
         path.normalize(faviconPath) === path.normalize(input.projectFaviconPath);
-      const resolvedWorkspaceRoot = isExternalOverride
-        ? null
-        : (workspaceRoot ?? (yield* normalizeProjectWorkspaceRoot));
       const relativePath =
-        faviconPath && resolvedWorkspaceRoot !== null
-          ? path.relative(resolvedWorkspaceRoot, faviconPath)
-          : null;
+        faviconPath && !isExternalOverride ? path.relative(workspaceRoot, faviconPath) : null;
       const sourceFaviconPath = isExternalOverride ? faviconPath : relativePath;
       if (sourceFaviconPath && !isProjectFaviconPath(sourceFaviconPath)) {
         return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
@@ -848,12 +854,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       sourcePath = sourceFaviconPath ?? undefined;
       const canonicalFaviconPath = sourceFaviconPath
         ? yield* (
-            resolvedWorkspaceRoot === null
+            isExternalOverride
               ? resolveCanonicalFile(sourceFaviconPath)
-              : resolveCanonicalWorkspaceFile({
-                  workspaceRoot: resolvedWorkspaceRoot,
-                  relativePath: sourceFaviconPath,
-                })
+              : resolveCanonicalWorkspaceFile({ workspaceRoot, relativePath: sourceFaviconPath })
           ).pipe(
             Effect.mapError(
               (cause) =>
@@ -873,35 +876,29 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       if (canonicalFaviconPath && !isProjectFaviconPath(canonicalFaviconPath)) {
         return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
       }
-      if (resolvedWorkspaceRoot === null) {
-        if (!canonicalFaviconPath) {
-          return yield* new AssetProjectFaviconNotFoundError({
-            resource: input.resource,
-          });
-        }
-        claims = {
-          version: 1,
-          kind: "project-favicon-external",
-          filePath: canonicalFaviconPath,
-          expiresAt,
-        };
-      } else {
-        claims = {
-          version: 1,
-          kind: "project-favicon",
-          workspaceRoot: yield* canonicalPath(resolvedWorkspaceRoot).pipe(
-            Effect.mapError(
-              (cause) =>
-                new AssetWorkspaceResolutionError({
-                  resource: input.resource,
-                  cause,
-                }),
-            ),
-          ),
-          relativePath,
-          expiresAt,
-        };
-      }
+      claims =
+        isExternalOverride && canonicalFaviconPath
+          ? {
+              version: 1,
+              kind: "project-favicon-external",
+              filePath: canonicalFaviconPath,
+              expiresAt,
+            }
+          : {
+              version: 1,
+              kind: "project-favicon",
+              workspaceRoot: yield* canonicalPath(workspaceRoot).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AssetWorkspaceResolutionError({
+                      resource: input.resource,
+                      cause,
+                    }),
+                ),
+              ),
+              relativePath,
+              expiresAt,
+            };
       if (sourceFaviconPath && canonicalFaviconPath) {
         const digest = yield* Digest.Digest;
         const faviconBytes = yield* WorkspacePaths.projectFileProbe(

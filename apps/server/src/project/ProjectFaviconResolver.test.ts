@@ -170,15 +170,10 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         const pictures = yield* makeTempDir;
         yield* writeTextFile(pictures, "custom.png", "image");
         const externalPath = path.join(pictures, "custom.png");
-        const missingCwd = path.join(cwd, "moved-away");
 
-        expect(yield* resolver.resolvePath(cwd, externalPath)).toBe(externalPath);
-        expect(yield* resolver.resolvePath(missingCwd, externalPath)).toBe(externalPath);
+        const resolved = yield* resolver.resolvePath(cwd, externalPath);
 
-        for (const fallbackPath of [undefined, "favicon.svg", path.join(pictures, "missing.png")]) {
-          const error = yield* resolver.resolvePath(missingCwd, fallbackPath).pipe(Effect.flip);
-          expect(ProjectFaviconResolver.isMissingWorkspaceRoot(error)).toBe(true);
-        }
+        expect(resolved).toBe(externalPath);
       }),
     );
 

@@ -1,5 +1,3 @@
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { routineSpan } from "@t3tools/shared/observability";
 import { characterEntities } from "character-entities";
@@ -582,22 +580,10 @@ const make = Effect.gen(function* () {
     return null;
   });
 
-  const normalizeCwd = (cwd: string) =>
-    Effect.map(HostProcess.HomeDirectory, (homeDirectory) =>
-      path.resolve(expandHomePath(cwd, homeDirectory)),
-    );
-
   const resolvePathUncached = Effect.fn("ProjectFaviconResolver.resolvePathUncached")(function* (
     cwd: string,
     faviconPath?: string,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
-    if (faviconPath !== undefined && path.isAbsolute(faviconPath)) {
-      const existing = yield* findExistingFile(cwd, [faviconPath], "filesystem");
-      if (existing) {
-        return existing;
-      }
-    }
-
     const projectCwd = yield* workspacePaths.normalizeWorkspaceRoot(cwd).pipe(
       Effect.mapError(
         (cause) =>
@@ -608,8 +594,8 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    if (faviconPath !== undefined && !path.isAbsolute(faviconPath)) {
-      const existing = yield* findExistingFile(projectCwd, [faviconPath], "workspace");
+    if (faviconPath !== undefined) {
+      const existing = yield* findExistingFile(projectCwd, [faviconPath], "filesystem");
       if (existing) {
         return existing;
       }
@@ -675,7 +661,7 @@ const make = Effect.gen(function* () {
   const resolvePath: ProjectFaviconResolver["Service"]["resolvePath"] = Effect.fn(
     "ProjectFaviconResolver.resolvePath",
   )(function* (cwd, faviconPath) {
-    const key = faviconCacheKey(yield* normalizeCwd(cwd), faviconPath);
+    const key = faviconCacheKey(cwd, faviconPath);
     const cached = yield* Cache.get(faviconCache, key);
     if (cached === null) {
       return null;
@@ -700,17 +686,16 @@ const make = Effect.gen(function* () {
     return yield* Cache.get(faviconCache, key);
   });
 
-  const invalidate: ProjectFaviconResolver["Service"]["invalidate"] = Effect.fn(
-    "ProjectFaviconResolver.invalidate",
-  )(function* (cwd) {
-    const normalizedCwd = yield* normalizeCwd(cwd);
-    const keys = yield* Cache.keys(faviconCache);
-    yield* Effect.forEach(
-      Array.from(keys).filter((key) => parseFaviconCacheKey(key).cwd === normalizedCwd),
-      (key) => Cache.invalidate(faviconCache, key),
-      { discard: true },
+  const invalidate: ProjectFaviconResolver["Service"]["invalidate"] = (cwd) =>
+    Cache.keys(faviconCache).pipe(
+      Effect.flatMap((keys) =>
+        Effect.forEach(
+          Array.from(keys).filter((key) => parseFaviconCacheKey(key).cwd === cwd),
+          (key) => Cache.invalidate(faviconCache, key),
+          { discard: true },
+        ),
+      ),
     );
-  });
 
   return ProjectFaviconResolver.of({ resolvePath, invalidate });
 });

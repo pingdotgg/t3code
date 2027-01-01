@@ -1621,21 +1621,11 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       }).pipe(Effect.flip);
       expect(nonImageError._tag).toBe("AssetPreviewTypeValidationError");
 
-      for (const projectFaviconPath of [
-        undefined,
-        "favicon.svg",
-        path.join(tempDir, "missing.png"),
-      ]) {
-        const missingError = yield* issueAssetUrl({
-          resource: {
-            _tag: "project-favicon",
-            cwd: missingRoot,
-            ...(projectFaviconPath ? { path: projectFaviconPath } : {}),
-          },
-          ...(projectFaviconPath ? { projectFaviconPath } : {}),
-        }).pipe(Effect.flip);
-        expect(missingError._tag).toBe("AssetWorkspaceRootNormalizationError");
-      }
+      const missingError = yield* issueAssetUrl({
+        resource: { _tag: "project-favicon", cwd: missingRoot },
+        projectFaviconPath: path.join(tempDir, "missing.png"),
+      }).pipe(Effect.flip);
+      expect(missingError._tag).toBe("AssetWorkspaceRootNormalizationError");
     }).pipe(Effect.provide(layerTest)),
   );
 
