@@ -2492,8 +2492,15 @@ const make = Effect.gen(function* () {
             providerSessionId,
             ownProviderThreadIds,
             throughRunOrdinal,
-            // A promoted follow-up may not have marked its turn busy yet.
-            keepIf: laterRunActive(providerSessionId),
+            // A promoted follow-up, or another thread that attached since the check above, may not
+            // have marked its turn busy yet.
+            keepIf: sessions
+              .otherWorkingThreads({ providerSessionId, threadId: input.threadId })
+              .pipe(
+                Effect.flatMap((others) =>
+                  others.length > 0 ? Effect.succeed(true) : laterRunActive(providerSessionId),
+                ),
+              ),
             retireProcess: true,
             reason: "manual_shutdown",
             detail: FORCE_STOP_REASON,
