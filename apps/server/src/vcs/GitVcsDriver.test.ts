@@ -2181,6 +2181,8 @@ it.effect.each([
       yield* write("data-v2/app \u00e9.db-wal", "recent rows\n");
       yield* write("data-v2/turn.txt", "turn\n");
       yield* write("turn.txt", "turn\n");
+      // As tar does. On macOS this also moves the creation time back.
+      yield* fs.utimes(path.join(cwd, "turn.txt"), 1_000_000_000, 1_000_000_000);
       // An installed package is a hard link to an older file, which stays where it came from.
       yield* fs.link(path.join(cwd, ".git/config"), path.join(cwd, "linked.txt"));
       if (staged) yield* git(["add", "-A"]);

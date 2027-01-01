@@ -3477,6 +3477,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     readonly prefix: string;
     readonly targetCommitOid: string;
     readonly targetTreeOid: string;
+    readonly checkpointRefPath: string;
     readonly sparseCheckout: boolean;
     readonly ignoreCase: boolean;
     readonly submoduleRecurse: boolean;
@@ -3862,7 +3863,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
    * before.
    */
   const findOlder = Effect.fnUntraced(function* (
-    { topLevel, capturedAt }: GitPreparedRestore,
+    { topLevel, capturedAt, checkpointRefPath }: GitPreparedRestore,
     changed: ReadonlyArray<{ readonly entry: string; readonly deleted: boolean }>,
     renamed: ReadonlySet<string>,
     kept: ReadonlySet<string>,
@@ -3870,6 +3871,19 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const older = new Set<string>();
     const since = Exit.getSuccess(yield* capturedAt.pipe(Effect.exit));
     if (Option.isNone(since)) return older;
+    // On macOS a copy, clone or extracted archive can carry the creation time of its source. APFS
+    // numbers files in order, so one made after the checkpoint has a higher inode than its ref.
+    const refFile =
+      hostPlatform === "darwin" && changed.length > 0
+        ? yield* fileSystem.lstat(checkpointRefPath).pipe(Effect.option)
+        : Option.none();
+    const isAfterRef = ({ dev, ino }: FileSystem.File.Info) =>
+      Option.exists(
+        refFile,
+        (ref) =>
+          ref.dev === dev &&
+          Option.exists(ino, (id) => Option.exists(ref.ino, (refId) => id > refId)),
+      );
     // SQLite keeps recent writes beside the database, in files it makes again. A rule can hide them
     // from `changed`.
     const databaseOf = (entry: string) => entry.replace(/-(?:wal|shm|journal)("?)$/, "$1");
@@ -3882,12 +3896,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       Effect.fnUntraced(
         function* ({ entry, deleted }) {
           const file = path.join(topLevel, unquoteGitPatchPath(entry));
-          const { type, birthtime, nlink, dev, ino } = yield* fileSystem.lstat(file);
+          const info = yield* fileSystem.lstat(file);
+          const { type, birthtime, nlink, dev, ino } = info;
           // A file system that keeps no creation time reports zero.
           const madeAt = Option.match(birthtime, { onNone: () => 0, onSome: (at) => at.getTime() });
           const links = Option.getOrElse(nlink, () => 1n);
           const inode = Option.match(ino, { onNone: () => "", onSome: (id) => `${dev}:${id}` });
-          const isOld = type !== "Directory" && madeAt > 0 && madeAt < since.value;
+          const isOld =
+            type !== "Directory" && madeAt > 0 && madeAt < since.value && !isAfterRef(info);
           const isDatabase =
             isOld &&
             (renamed.has(entry) || (deleted && links > 1n)) &&
@@ -4153,6 +4169,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 "--show-prefix",
                 "--git-path",
                 "index",
+                "--git-path",
+                input.checkpointRef,
                 `${input.checkpointRef}^{commit}`,
                 `${input.checkpointRef}^{tree}`,
               ],
@@ -4207,13 +4225,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         );
         const { resolved, config, cleanDryRun, touched, untracked, flagged, capturedAt } = probe;
         const lines = resolved.stdout.split("\n");
-        if (resolved.exitCode !== 0 || lines.length !== 6 || lines[5] !== "") {
+        if (resolved.exitCode !== 0 || lines.length !== 7 || lines[6] !== "") {
           return undefined;
         }
         const [
           topLevel = "",
           prefix = "",
           indexPath = "",
+          checkpointRefPath = "",
           targetCommitOid = "",
           targetTreeOid = "",
         ] = lines;
@@ -4242,6 +4261,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           prefix,
           targetCommitOid,
           targetTreeOid,
+          checkpointRefPath,
           sparseCheckout: config.sparseCheckout,
           ignoreCase: config.ignoreCase,
           submoduleRecurse: config.submoduleRecurse,
