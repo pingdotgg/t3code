@@ -110,6 +110,14 @@ export class DesktopBackendPool extends Context.Service<
     readonly unregister: (
       id: BackendInstanceId,
     ) => Effect.Effect<void, DesktopBackendPoolCannotUnregisterPrimaryError>;
+    /**
+     * Before an update stops the backends: marks the update in each running WSL backend's own
+     * T3 home. The updater's marker is in the desktop's home, which a service in the distro
+     * never reads.
+     */
+    readonly beginUpdateHandoff: Effect.Effect<void>;
+    /** The install failed: removes the markers `beginUpdateHandoff` wrote. */
+    readonly cancelUpdateHandoff: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/backend/DesktopBackendPool") {}
 
@@ -136,6 +144,8 @@ interface ClosingRegisteredInstance {
 
 type RegisteredInstance = ActiveRegisteredInstance | ClosingRegisteredInstance;
 
+type WslRun = Pick<DesktopBackendManager.DesktopBackendStartConfig, "runningDistro" | "wslT3Home">;
+
 type RegisterAction =
   | { readonly _tag: "Registered"; readonly instance: DesktopBackendInstance }
   | { readonly _tag: "Wait"; readonly done: Deferred.Deferred<void> };
@@ -157,6 +167,7 @@ export const layer = Layer.effect(
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+    const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
     const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
     const recovery = yield* makeRecovery;
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
@@ -174,16 +185,35 @@ export const layer = Layer.effect(
       DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
     );
     const serverRuntimePath = environment.path.join(environment.stateDir, "server-runtime.json");
+    const setWslUpdateMarker = (run: WslRun, action: DesktopWslEnvironment.WslUpdateMarkerAction) =>
+      run.runningDistro === undefined
+        ? Effect.void
+        : wslEnvironment.updateMarker(run.runningDistro, run.wslT3Home ?? null, action);
+    // The updater's marker outlives the restart, so finding it at the primary's readiness means
+    // this launch follows an update. From then on every ready WSL backend ends its own handoff.
+    let endingUpdateHandoff = false;
+    // WSL backends that were ready before the primary found the marker.
+    const readyWslRuns = new Map<BackendInstanceId, WslRun>();
+    const publishedWslRuns = yield* Ref.make<ReadonlyArray<WslRun>>([]);
     // The server publishes its runtime after HTTP readiness. Until then an SSH launcher
     // finds nothing to adopt, so dropping the marker earlier lets it start a competing server.
     const releaseUpdateMarker = Effect.fn("desktop.backendPool.releaseUpdateMarker")(function* (
       httpBaseUrl: URL,
       pid: number,
+      run: WslRun,
     ) {
       const marker = yield* fileSystem.readFileString(updateMarkerPath).pipe(Effect.option);
       if (Option.isNone(marker)) {
         return;
       }
+      endingUpdateHandoff = true;
+      yield* setWslUpdateMarker(run, "release");
+      const readyRuns = [...readyWslRuns.values()];
+      readyWslRuns.clear();
+      yield* Effect.forEach(readyRuns, (ready) => setWslUpdateMarker(ready, "release"), {
+        concurrency: "unbounded",
+        discard: true,
+      });
       yield* fileSystem.readFileString(serverRuntimePath).pipe(
         Effect.flatMap(decodeServerRuntime),
         Effect.map((runtime) => runtime.pid === pid && runtime.port === Number(httpBaseUrl.port)),
@@ -324,8 +354,8 @@ export const layer = Layer.effect(
               ),
           }),
       // Absorb window errors so readiness can reset restartAttempt.
-      onReady: (httpBaseUrl, pid) =>
-        FiberHandle.run(updateMarkerWait, releaseUpdateMarker(httpBaseUrl, pid)).pipe(
+      onReady: (httpBaseUrl, pid, run) =>
+        FiberHandle.run(updateMarkerWait, releaseUpdateMarker(httpBaseUrl, pid, run)).pipe(
           Effect.andThen(reloadStaleMain),
           Effect.andThen(desktopWindow.handleBackendReady(httpBaseUrl)),
           // Only once the main window exists, so the recovery window never closes into nothing.
@@ -358,6 +388,43 @@ export const layer = Layer.effect(
       ]),
     );
 
+    const activeInstances = SynchronizedRef.get(instancesRef).pipe(
+      Effect.map((instances) =>
+        Array.from(instances.values()).flatMap((entry) =>
+          entry._tag === "Active" ? [entry.instance] : [],
+        ),
+      ),
+    );
+
+    const beginUpdateHandoff = Effect.gen(function* () {
+      const runs = yield* Effect.forEach(
+        yield* activeInstances,
+        Effect.fnUntraced(function* (instance) {
+          const config = yield* instance.currentConfig;
+          return (yield* instance.snapshot).desiredRunning &&
+            Option.isSome(config) &&
+            config.value.runningDistro !== undefined
+            ? [config.value]
+            : [];
+        }),
+      ).pipe(Effect.map((found) => found.flat()));
+      yield* Ref.set(publishedWslRuns, runs);
+      yield* Effect.forEach(runs, (run) => setWslUpdateMarker(run, "publish"), {
+        concurrency: "unbounded",
+        discard: true,
+      });
+    }).pipe(Effect.withSpan("desktop.backendPool.beginUpdateHandoff"));
+
+    const cancelUpdateHandoff = Ref.getAndSet(publishedWslRuns, []).pipe(
+      Effect.flatMap((runs) =>
+        Effect.forEach(runs, (run) => setWslUpdateMarker(run, "release"), {
+          concurrency: "unbounded",
+          discard: true,
+        }),
+      ),
+      Effect.withSpan("desktop.backendPool.cancelUpdateHandoff"),
+    );
+
     const register: DesktopBackendPool["Service"]["register"] = (spec) =>
       Effect.suspend(() =>
         SynchronizedRef.modifyEffect(
@@ -383,10 +450,16 @@ export const layer = Layer.effect(
             return Effect.gen(function* () {
               // Provide the child Scope last so the captured pool Scope cannot shadow it and orphan stop/restart finalizers.
               const instanceScope = yield* Scope.fork(layerScope, "sequential");
-              const instance = yield* DesktopBackendManager.makeBackendInstance(spec).pipe(
-                Scope.provide(instanceScope),
-                Effect.provide(factoryContext),
-              );
+              const instance = yield* DesktopBackendManager.makeBackendInstance({
+                ...spec,
+                onReady: (httpBaseUrl, pid, run) =>
+                  (endingUpdateHandoff
+                    ? setWslUpdateMarker(run, "release")
+                    : Effect.sync(() => {
+                        if (run.runningDistro !== undefined) readyWslRuns.set(spec.id, run);
+                      })
+                  ).pipe(Effect.andThen(spec.onReady?.(httpBaseUrl, pid, run) ?? Effect.void)),
+              }).pipe(Scope.provide(instanceScope), Effect.provide(factoryContext));
               const next = new Map(current);
               next.set(spec.id, {
                 _tag: "Active",
@@ -471,22 +544,21 @@ export const layer = Layer.effect(
           }),
         );
       }),
-      list: SynchronizedRef.get(instancesRef).pipe(
-        Effect.map((instances) =>
-          Array.from(instances.values()).flatMap((entry) =>
-            entry._tag === "Active" ? [entry.instance] : [],
-          ),
-        ),
-      ),
+      list: activeInstances,
       primary: Effect.succeed(primary),
       register,
       unregister,
+      beginUpdateHandoff,
+      cancelUpdateHandoff,
     });
   }),
 );
 
 export const layerTest = (
   instances: readonly DesktopBackendInstance[],
+  handoff: Partial<
+    Pick<DesktopBackendPool["Service"], "beginUpdateHandoff" | "cancelUpdateHandoff">
+  > = {},
 ): Layer.Layer<DesktopBackendPool> =>
   Layer.effect(
     DesktopBackendPool,
@@ -510,6 +582,8 @@ export const layerTest = (
         unregister: Effect.fn("DesktopBackendPool.unregister")(function () {
           return Effect.die("DesktopBackendPool.layerTest does not support unregister");
         }),
+        beginUpdateHandoff: handoff.beginUpdateHandoff ?? Effect.void,
+        cancelUpdateHandoff: handoff.cancelUpdateHandoff ?? Effect.void,
       });
     }),
   );

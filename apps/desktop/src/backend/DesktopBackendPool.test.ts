@@ -13,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -161,6 +162,7 @@ function layerPool(
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly httpClient?: HttpClient.HttpClient;
     readonly onReady?: Effect.Effect<void>;
+    readonly wslEnvironment?: DesktopWslEnvironment.DesktopWslEnvironmentTestStub;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
     readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
     readonly onMessageBox?: ElectronDialog.ElectronDialog["Service"]["showMessageBox"];
@@ -242,7 +244,7 @@ function layerPool(
         } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"]),
         DesktopAppSettings.layerTest(),
         DesktopState.layer,
-        DesktopWslEnvironment.layerTest(),
+        DesktopWslEnvironment.layerTest(options.wslEnvironment),
         Layer.succeed(ElectronDialog.ElectronDialog, {
           pickFolder: () => Effect.die("unexpected folder picker"),
           pickFiles: () => Effect.die("unexpected file picker"),
@@ -290,14 +292,24 @@ function layerPool(
 const markerPath = "/test-home/runtime/desktop-update-in-progress";
 const runtimePath = "/test-home/userdata/server-runtime.json";
 
-const makeUpdateMarkerFixture = () =>
+const makeUpdateMarkerFixture = (
+  options: {
+    readonly marker?: boolean;
+    readonly wslRun?: Pick<DesktopBackendStartConfig, "runningDistro" | "wslT3Home">;
+  } = {},
+) =>
   Effect.gen(function* () {
     const allowReady = yield* Deferred.make<void>();
     const runtimeChecked = yield* Deferred.make<void>();
     const markerRemoved = yield* Deferred.make<void>();
     const readyRuns = yield* Queue.unbounded<void>();
     let nextPid = 123;
-    const files = new Map([[markerPath, JSON.stringify({ startedAt: 0, expiresAt: 60_000 })]]);
+    const wslMarkerActions = yield* Queue.unbounded<ReadonlyArray<string | null>>();
+    const files = new Map(
+      options.marker === false
+        ? []
+        : [[markerPath, JSON.stringify({ startedAt: 0, expiresAt: 60_000 })]],
+    );
     const removed: string[] = [];
     const config: DesktopBackendStartConfig = {
       executablePath: "/electron",
@@ -320,15 +332,30 @@ const makeUpdateMarkerFixture = () =>
       httpBaseUrl: new URL("http://127.0.0.1:3774"),
       captureOutput: false,
       preflightFailure: Option.none(),
+      ...options.wslRun,
     };
     const layer = layerPool(Ref.makeUnsafe("Local"), {
       config,
+      wslEnvironment: {
+        updateMarker: (distro, t3Home, action) =>
+          Queue.offer(wslMarkerActions, [distro, t3Home, action]).pipe(Effect.asVoid),
+      },
       fileSystem: {
         exists: (path) => Effect.succeed(files.has(path) || path === config.entryPath),
         readFileString: (path) =>
-          (path === runtimePath ? Deferred.succeed(runtimeChecked, undefined) : Effect.void).pipe(
-            Effect.andThen(Effect.sync(() => files.get(path) ?? "")),
-          ),
+          path === markerPath && !files.has(path)
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "FileSystem",
+                  method: "readFileString",
+                  pathOrDescriptor: path,
+                }),
+              )
+            : (path === runtimePath
+                ? Deferred.succeed(runtimeChecked, undefined)
+                : Effect.void
+              ).pipe(Effect.andThen(Effect.sync(() => files.get(path) ?? ""))),
         remove: (path) =>
           Effect.sync(() => {
             removed.push(path);
@@ -387,6 +414,7 @@ const makeUpdateMarkerFixture = () =>
       );
     return {
       layer,
+      config,
       files,
       removed,
       allowReady,
@@ -394,6 +422,7 @@ const makeUpdateMarkerFixture = () =>
       runtimeChecked,
       markerRemoved,
       publishRuntime,
+      wslMarkerActions,
     };
   });
 
@@ -428,6 +457,68 @@ describe("DesktopBackendPool", () => {
           assert.deepEqual(fixture.removed, [markerPath]);
         }).pipe(Effect.provide(fixture.layer));
       }),
+  );
+
+  // A mounted-fallback WSL backend has no staged runtime id; its handoff must end all the same.
+  const wslRun = { runningDistro: "Ubuntu", wslT3Home: "/home/me/.t3" };
+
+  it.effect("ends the update handoff in a ready WSL backend's own T3 home", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeUpdateMarkerFixture({ wslRun });
+      yield* Effect.gen(function* () {
+        yield* (yield* (yield* DesktopBackendPool.DesktopBackendPool).primary).start;
+        yield* Deferred.succeed(fixture.allowReady, undefined);
+        yield* Queue.take(fixture.readyRuns);
+        assert.deepEqual(yield* Queue.take(fixture.wslMarkerActions), [
+          "Ubuntu",
+          "/home/me/.t3",
+          "release",
+        ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("ends the update handoff for a WSL backend beside a Windows primary", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeUpdateMarkerFixture();
+      yield* Effect.gen(function* () {
+        const pool = yield* DesktopBackendPool.DesktopBackendPool;
+        const wsl = yield* pool.register({
+          id: DesktopBackendPool.BackendInstanceId("wsl:Ubuntu"),
+          label: Effect.succeed("WSL (Ubuntu)"),
+          configResolve: Effect.succeed({ ...fixture.config, ...wslRun }),
+        });
+        yield* wsl.start;
+        yield* (yield* pool.primary).start;
+        yield* Deferred.succeed(fixture.allowReady, undefined);
+        // Whichever backend is ready first, the distro's marker goes once both are.
+        assert.deepEqual(yield* Queue.take(fixture.wslMarkerActions), [
+          "Ubuntu",
+          "/home/me/.t3",
+          "release",
+        ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("marks an update in a running WSL backend's own T3 home and unmarks a failed one", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeUpdateMarkerFixture({ wslRun, marker: false });
+      yield* Effect.gen(function* () {
+        const pool = yield* DesktopBackendPool.DesktopBackendPool;
+        yield* (yield* pool.primary).start;
+        yield* Deferred.succeed(fixture.allowReady, undefined);
+        yield* Queue.take(fixture.readyRuns);
+        yield* pool.beginUpdateHandoff;
+        yield* pool.cancelUpdateHandoff;
+        yield* pool.cancelUpdateHandoff;
+        // A launch that follows no update ran nothing in the distro before the publish.
+        assert.deepEqual(yield* Queue.takeAll(fixture.wslMarkerActions), [
+          ["Ubuntu", "/home/me/.t3", "publish"],
+          ["Ubuntu", "/home/me/.t3", "release"],
+        ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
   );
 
   it.effect("names the WSL distro's T3 home when a WSL primary finds it owned", () =>

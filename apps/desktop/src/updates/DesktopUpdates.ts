@@ -1095,6 +1095,7 @@ export const make = Effect.gen(function* () {
       Ref.set(installRunningBackendsRef, []),
       removeUpdateRestartMarker,
       removeUpdateInProgressMarker,
+      pool.cancelUpdateHandoff,
       removeInstallRecord,
     ],
     { discard: true },
@@ -1113,6 +1114,7 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(desktopState.quitting, false);
     yield* removeUpdateRestartMarker;
     yield* removeUpdateInProgressMarker;
+    yield* pool.cancelUpdateHandoff;
     yield* removeInstallRecord;
     yield* Effect.gen(function* () {
       const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
@@ -1179,6 +1181,7 @@ export const make = Effect.gen(function* () {
         return yield* Effect.gen(function* () {
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
+          yield* pool.beginUpdateHandoff;
           const state = yield* Ref.get(updateStateRef);
           if (state.downloadedVersion !== null) {
             if (state.message !== null || state.errorContext !== null) {

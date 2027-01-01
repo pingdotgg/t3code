@@ -285,8 +285,12 @@ export interface BackendInstanceSpec {
   readonly label: Effect.Effect<string>;
   readonly configResolve: Effect.Effect<DesktopBackendStartConfig, PlatformError.PlatformError>;
   readonly trackProcess?: TrackBackendProcess;
-  /** Receives the ready run's URL and pid; reading current config could race a subsequent restart. */
-  readonly onReady?: (httpBaseUrl: URL, pid: number) => Effect.Effect<void>;
+  /** Receives the ready run's URL, pid and WSL fields; reading current config could race a subsequent restart. */
+  readonly onReady?: (
+    httpBaseUrl: URL,
+    pid: number,
+    run: Pick<DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
+  ) => Effect.Effect<void>;
   readonly onShutdown?: () => Effect.Effect<void>;
   readonly onPreflightFailed?: (failure: PreflightFailure) => Effect.Effect<boolean>;
   /** Receives the refused run's WSL fields: a WSL backend's home is the distro's, not the desktop's. */
@@ -1184,7 +1188,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
 
                   yield* Ref.set(migrationProgress, null);
                   yield* spec.onMigrationProgress?.(null) ?? Effect.void;
-                  yield* spec.onReady?.(config.value.httpBaseUrl, pid) ?? Effect.void;
+                  yield* spec.onReady?.(config.value.httpBaseUrl, pid, config.value) ?? Effect.void;
                   return true;
                 }),
               );

@@ -791,8 +791,10 @@ process.exit(0);
       using otherOwner = new NodeSqlite.DatabaseSync(ownerPath);
       otherOwner.exec("BEGIN EXCLUSIVE;");
       const refused = Promise.withResolvers<void>();
-      const owned = Promise.withResolvers<void>();
+      const owned = Promise.withResolvers<"claimed">();
+      const held = Promise.withResolvers<"held">();
       let spawnCount = 0;
+      let heldProbes: number | undefined;
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
@@ -803,7 +805,14 @@ process.exit(0);
           },
           onChildSpawn: (child) => {
             spawnCount += 1;
-            child.once("message", () => owned.resolve());
+            child.once("message", () => owned.resolve("claimed"));
+          },
+          // The first probe counted may have started while the other owner still held the lock;
+          // the two after it can only have been held by the marker.
+          onStateDirProbe: (probeOwned) => {
+            if (heldProbes === undefined || !probeOwned) return;
+            heldProbes += 1;
+            if (heldProbes === 3) held.resolve("held");
           },
         },
       );
@@ -816,16 +825,17 @@ process.exit(0);
       const running = launcher.run();
       yield* Effect.promise(() => refused.promise);
       otherOwner.close();
-      // Two free polls are enough to claim the home; waiting 50 leaves ample opportunity.
-      const claimed = yield* Effect.promise(() => owned.promise).pipe(
-        Effect.as(true),
-        Effect.timeoutOrElse({ duration: 500, orElse: () => Effect.succeed(false) }),
-        TestClock.withLive,
-      );
+      heldProbes = 0;
+      // Two free probes claim the home, so without the marker the claim wins this race.
+      const outcome = yield* Effect.promise(() => Promise.race([held.promise, owned.promise]));
+      assert.strictEqual(outcome, "held", "the service took the T3 home during a desktop update");
+      assert.strictEqual(spawnCount, 1);
+      // The update is over: the service takes the home again.
+      yield* fs.remove(markerPath);
+      yield* Effect.promise(() => owned.promise);
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
-      assert.isFalse(claimed, "the service took the T3 home during a desktop update");
-      assert.strictEqual(spawnCount, 1);
+      assert.strictEqual(spawnCount, 2);
     }),
   );
 
