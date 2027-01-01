@@ -221,7 +221,7 @@ export function resolveAddressBarInput(
         // Nothing is reachable in 0.0.0.0/8 except the wildcard, so 0.x versions still search.
         opensDirectly =
           isLoopbackHostname(hostname) ||
-          (version && !hostname.startsWith("0.") && isPrivateNetworkHost(hostname));
+          (version && !/^0(?:\.\d+){3}$/.test(hostname) && isPrivateNetworkHost(hostname));
       } catch {}
       if (!opensDirectly) return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
