@@ -798,7 +798,9 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
         hasIndependentLists
         // Tall enough for several models above the pinned options.
         ? .custom(identifier: .init("pickerMedium")) { context in
-          min(max(context.maximumDetentValue * 0.8, 620), context.maximumDetentValue)
+          let height = max(context.maximumDetentValue * 0.8, 620)
+          // A second detent a few points short of full hangs the unfolded iPhone Duo when search focuses.
+          return height >= context.maximumDetentValue * 0.9 ? nil : height
         }
         : .medium()
       sheet.detents = [initialDetent, .large()]
