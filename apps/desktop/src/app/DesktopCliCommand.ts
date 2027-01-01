@@ -300,19 +300,19 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const isOurLink = Effect.fn("DesktopCliCommand.isOurLink")(
+  const desktopLinkTarget = Effect.fn("DesktopCliCommand.desktopLinkTarget")(
     function* (link: string) {
-      yield* fs.readLink(link);
+      const target = yield* fs.readLink(link);
       // The launcher is a few KB; never read a large binary another `t3` links to.
       const info = yield* fs.stat(link);
-      if (info.type !== "File" || Number(info.size) > 16_384) return false;
+      if (info.type !== "File" || Number(info.size) > 16_384) return undefined;
       const content = yield* fs.readFileString(link);
-      return content.includes(DesktopCliShim.MARKER);
+      return content.includes(DesktopCliShim.MARKER) ? target : undefined;
     },
-    Effect.orElseSucceed(() => false),
+    Effect.orElseSucceed(() => undefined),
   );
 
-  // PATH can reach the regular launcher directly; removal still requires isOurLink.
+  // PATH can reach the regular launcher directly; removal still requires a symlink.
   const runsOurLauncher = Effect.fn("DesktopCliCommand.runsOurLauncher")(
     // Another T3 home's link is marked too, so compare where it leads, not the marker alone.
     function* (candidate: string) {
@@ -419,7 +419,7 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const installedAt = Effect.gen(function* () {
+  const findCommand = Effect.gen(function* () {
     if (windows) {
       if (!(yield* exists(ownedPathMarker))) return Option.none<string>();
       const entries = pathEntries(yield* readUserPath, ";");
@@ -427,11 +427,16 @@ export const make = Effect.gen(function* () {
         ? Option.some(launcher)
         : Option.none<string>();
     }
+    // Only explicit Install can take over another home's link. Keep it as a fallback
+    // while looking for this home's link in the remaining directories.
+    let otherHome: string | undefined;
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
       const link = path.join(directory, "t3");
-      if (yield* isOurLink(link)) return Option.some(link);
+      const target = yield* desktopLinkTarget(link);
+      if (target === launcher) return Option.some(link);
+      if (target !== undefined) otherHome ??= link;
     }
-    return Option.none<string>();
+    return Option.fromNullishOr(otherHome);
   });
 
   const startupLine = (installedPath: string) => {
@@ -535,7 +540,7 @@ export const make = Effect.gen(function* () {
         })),
       );
     }
-    const found = yield* installedAt;
+    const found = yield* findCommand;
     // Our link into another T3 home is not this app's command; Install updates it in place.
     const installed =
       windows || (Option.isSome(found) && (yield* leadsHere(found.value)))
@@ -643,11 +648,8 @@ export const make = Effect.gen(function* () {
       return yield* state;
     }
     const candidates = userCandidates(environment.homeDirectory);
-    const replaced = Option.getOrUndefined(yield* installedAt);
-    if (replaced !== undefined) {
-      const target = yield* fs.readLink(replaced).pipe(Effect.option);
-      if (Option.getOrUndefined(target) === launcher) return yield* state;
-    }
+    const replaced = Option.getOrUndefined(yield* findCommand);
+    if (replaced !== undefined && (yield* leadsHere(replaced))) return yield* state;
     const shadowedBy = yield* foreignFirstOnPath;
     // Our own link into another T3 home runs first too; it is the one this install updates.
     if (Option.isSome(shadowedBy) && shadowedBy.value !== replaced) {
@@ -717,7 +719,8 @@ export const make = Effect.gen(function* () {
     }
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
       const link = path.join(directory, "t3");
-      if (yield* isOurLink(link)) {
+      // Another install can swap the link while we read the marker.
+      if ((yield* desktopLinkTarget(link)) === launcher && (yield* leadsHere(link))) {
         yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
       }
     }
@@ -727,7 +730,7 @@ export const make = Effect.gen(function* () {
   // One at a time, so Settings and onboarding cannot both append the line.
   const addToPathPermit = yield* Semaphore.make(1);
   const addToPath: DesktopCliCommand["Service"]["addToPath"] = Effect.gen(function* () {
-    const installed = yield* installedAt;
+    const installed = yield* findCommand;
     if (Option.isNone(installed) || !(yield* leadsHere(installed.value))) {
       return yield* fail("Install the t3 command first.");
     }
@@ -759,14 +762,9 @@ export const make = Effect.gen(function* () {
         return yield* logInfo("left the t3 command to Settings on an existing install");
       }
       // Another T3 home's app owns the existing link; only Install in Settings may take it over.
-      const existing = Option.getOrUndefined(yield* installedAt);
-      if (existing !== undefined) {
-        const target = yield* fs.readLink(existing).pipe(Effect.option);
-        if (Option.getOrUndefined(target) !== launcher) {
-          return yield* logInfo("left another T3 Code app's t3 command in place", {
-            existing,
-          });
-        }
+      const existing = Option.getOrUndefined(yield* findCommand);
+      if (existing !== undefined && !(yield* leadsHere(existing))) {
+        return yield* logInfo("left another T3 Code app's t3 command in place", { existing });
       }
       // A t3 that is not ours in these folders, even off PATH, means the user has one already. On
       // Windows the app never writes there, so any t3 there is someone else's.
@@ -775,7 +773,7 @@ export const make = Effect.gen(function* () {
           const other = path.join(directory, name);
           const present =
             (yield* exists(other)) || Option.isSome(yield* fs.readLink(other).pipe(Effect.option));
-          if (present && (windows || !(yield* isOurLink(other)))) {
+          if (present && (windows || (yield* desktopLinkTarget(other)) !== launcher)) {
             return yield* logInfo("left the t3 command to Settings beside another t3", { other });
           }
         }
