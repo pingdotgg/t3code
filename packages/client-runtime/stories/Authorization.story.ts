@@ -403,9 +403,10 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     dpopEnabled: true,
     capabilities: { repositoryIdentity: true, connectSessionRenewal: true },
   });
-  const learnedLan = (name: string) =>
+  const learnedLan = (name: string, connection?: { readonly directWebSocketHeaders: "dpop" }) =>
     Story.make({
       name,
+      ...(connection === undefined ? {} : { connection }),
       initialCloudAccount: { accountId: "account-1" },
       hosts: [lanBox],
     });
@@ -480,6 +481,30 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Auth.expectCounts(box, { wsTicketFetchesDelta: 0, origin: lanEndpoint.httpBaseUrl }),
         Auth.expectDpopCache(box, { relaySameAs: "before-impostor" }),
         Auth.setIdentity(box, null, { origin: lanEndpoint.httpBaseUrl }),
+
+        // Without internet the tunnel never delivers the token, so the LAN still takes it.
+        Auth.setRelay(box, { connectFault: { kind: "unavailable" } }),
+        Story.Connection.setEndpoint(box, { httpNetworkError: true }),
+        Auth.authorize(box, { mode: "dpop", expectFailure: {} }),
+        Auth.authorize(box, {
+          mode: "dpop",
+          directEndpoint: lanEndpoint,
+          expectHttpBaseUrl: lanEndpoint.httpBaseUrl,
+        }),
+        Story.Connection.setEndpoint(box, { httpNetworkError: false }),
+
+        // One the host refused over the tunnel is not used again, over the LAN either.
+        Auth.setRelay(box, { connectFault: null }),
+        Auth.authorize(box, { mode: "dpop" }),
+        Auth.setRelay(box, { connectFault: { kind: "unavailable" } }),
+        Auth.setHostFault(box, {
+          wsTicket: { status: 401, credentialFailureReason: "session_expired", once: true },
+          tokenExchange: { networkError: true },
+        }),
+        Auth.rememberCounts(box, { origin: lanEndpoint.httpBaseUrl }),
+        Auth.authorize(box, { mode: "dpop", expectFailure: {} }),
+        Auth.authorize(box, { mode: "dpop", directEndpoint: lanEndpoint, expectFailure: {} }),
+        Auth.expectCounts(box, { wsTicketFetchesDelta: 0, origin: lanEndpoint.httpBaseUrl }),
       );
     },
   );
@@ -499,6 +524,15 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       }),
       ...expectLanMint(Auth.authorize(lanBox, { mode: "dpop", directEndpoint: lanEndpoint })),
       Auth.expectCounts(lanBox, { relayConnectsDelta: 2, tokenExchangesDelta: 2 }),
+    ),
+  );
+
+  it.effect("mints at the LAN address when the socket carries the token in headers", () =>
+    learnedLan("learned-lan-header-mint", { directWebSocketHeaders: "dpop" })(
+      ...uncachedRelay(),
+      Auth.rememberCounts(lanBox),
+      ...expectLanMint(Auth.authorize(lanBox, { mode: "dpop", directEndpoint: lanEndpoint })),
+      Auth.expectCounts(lanBox, { tokenExchangesDelta: 1, wsTicketFetchesDelta: 0 }),
     ),
   );
 
@@ -936,6 +970,25 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           mode: "dpop",
           expectHttpBaseUrl: "https://deep-relay-v2.example.test",
         }),
+        Auth.expectCounts(box, { relayConnectsDelta: 1 }),
+
+        // A tunnel that hangs is given up on even if another tab saved a newer token for it since.
+        Auth.rememberCounts(box),
+        Story.Connection.setEndpoint(box, {
+          origin: "https://deep-relay-v2.example.test",
+          httpSilent: true,
+        }),
+        Auth.setRelay(box, {
+          endpoint: {
+            httpBaseUrl: "https://deep-relay.example.test",
+            wsBaseUrl: "wss://deep-relay.example.test",
+          },
+        }),
+        Auth.startAttempt(box, { as: "moved", kind: "dpop" }),
+        Story.settle(),
+        Auth.setRelayDpop(box, { accessToken: "saved-by-another-tab" }),
+        Story.advance("3 seconds"),
+        Auth.expectAttempt("moved", { sharedToken: { count: 1 } }),
         Auth.expectCounts(box, { relayConnectsDelta: 1 }),
 
         // Wrong environmentId from relay /connect blocks with configuration without touching host.

@@ -27,6 +27,7 @@ const GENERATED_FILES = new Set([
   ".pnp.js",
   ".pnp.loader.mjs",
   ".terraform.lock.hcl",
+  "berksfile.lock",
   "buf.lock",
   "bun.lock",
   "bun.lockb",
@@ -35,8 +36,12 @@ const GENERATED_FILES = new Set([
   "chart.lock",
   "composer.lock",
   "conan.lock",
+  "conda-lock.yml",
   "deno.lock",
+  "devbox.lock",
+  "devenv.lock",
   "flake.lock",
+  "foundry.lock",
   "gemfile.lock",
   "gems.locked",
   "generated-uniwind-default-theme-variables.json",
@@ -47,6 +52,8 @@ const GENERATED_FILES = new Set([
   "gradle.lockfile",
   "gradlew",
   "gradlew.bat",
+  "jsonnetfile.lock.json",
+  "lake-manifest.json",
   "lint-baseline.xml",
   "mise.lock",
   "mix.lock",
@@ -57,6 +64,7 @@ const GENERATED_FILES = new Set([
   "npm-shrinkwrap.json",
   "package-lock.json",
   "package.resolved",
+  "packages-lock.json",
   "packages.lock.json",
   "paket.lock",
   "pdm.lock",
@@ -65,9 +73,12 @@ const GENERATED_FILES = new Set([
   "pnpm-lock.yaml",
   "podfile.lock",
   "poetry.lock",
+  "policyfile.lock.json",
   "pubspec.lock",
   "rebar.lock",
   "renv.lock",
+  "shard.lock",
+  "stack.yaml.lock",
   "symfony.lock",
   "uniwind-types.d.ts",
   "uv.lock",
@@ -81,6 +92,8 @@ const UNITY_META_PATH = /(^|\/)(Assets|Packages)\/.+\.meta$/;
 // people make.
 const YARN_DOWNLOAD_PATH = /(^|\/)\.yarn\/(?:(?:releases|plugins)\/.+\.[cm]?js|sdks\/.+)$/;
 const PYLOCK_NAME = /^pylock(?:\.[^.]+)?\.toml$/;
+// With gitBranchLockfile, pnpm writes e.g. pnpm-lock.fix!search.v2.yaml for fix/search.v2.
+const PNPM_BRANCH_LOCKFILE = /^pnpm-lock\..+\.yaml$/;
 const GENERATED_NAME =
   /(^zz_generated\.|^models_gen\.go$|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.(cs|vb)$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.tsbuildinfo$|\.min\.([cm]?js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
@@ -147,6 +160,8 @@ const INTEGRATION_TEST_PATH = /^(?:(?!generators\/)[^/]+\/)*(?:e2e-tests|integra
 // Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
 const SPEC_DIRS = new Set(["spec", "specs"]);
 const SPEC_DOC_NAME = /\.(mdx?|markdown|mdown|mkd|rst|adoc)$/i;
+// `spec/openapi.yaml` is an API contract, but `spec/dummy/spec/openapi.yaml` belongs to a test app.
+const OPENAPI_NAME = /(?:^|[._-])openapi\.(?:ya?ml|json)$/i;
 // Product code in Maven, Gradle and Kotlin Multiplatform projects, where `PodSpec.java` or a `spec`
 // package is a specification. Groovy and Scala test kits do keep `FooSpec` tests in `src/main`.
 const JVM_MAIN_SOURCE = /(^|\/)src\/(?:main|[a-z]\w*Main)\/(?:java|kotlin)\/.+\.(?:java|kts?)$/;
@@ -200,6 +215,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   if (
     GENERATED_FILES.has(name.toLowerCase()) ||
     PYLOCK_NAME.test(name) ||
+    PNPM_BRANCH_LOCKFILE.test(name) ||
     GENERATED_NAME.test(name) ||
     name === "wire_gen.go" ||
     YARN_DOWNLOAD_PATH.test(path) ||
@@ -223,7 +239,13 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     STANDALONE_JS_TEST.test(name) ||
     inDir(TEST_DIRS) ||
     (!JVM_MAIN_SOURCE.test(path) &&
-      (CLASS_SPEC_NAME.test(name) || (inDir(SPEC_DIRS) && !SPEC_DOC_NAME.test(name)))) ||
+      (CLASS_SPEC_NAME.test(name) ||
+        (inDir(SPEC_DIRS) &&
+          !SPEC_DOC_NAME.test(name) &&
+          !(
+            OPENAPI_NAME.test(name) &&
+            dirs.findIndex((dir) => SPEC_DIRS.has(dir)) === dirs.length - 1
+          )))) ||
     segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
     PERL_TEST_PATH.test(path) ||
     GRADLE_TEST_PATH.test(path) ||
