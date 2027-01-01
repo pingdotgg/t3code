@@ -2008,7 +2008,6 @@ async function stoppedByNotice(
   childId: string,
   childInbox: ReadonlyArray<ChildMessage>,
   stoppedAt: number | undefined,
-  knownStep?: TranscriptStep,
 ): Promise<boolean> {
   if (stoppedAt === undefined) return false;
   const stoppedSecond = Math.floor(stoppedAt / 1000) * 1000;
@@ -2019,8 +2018,7 @@ async function stoppedByNotice(
       messageTime(message, Number.POSITIVE_INFINITY) >= stoppedSecond,
   );
   if (wokenSince) return false;
-  const lastStep =
-    knownStep ?? (await readLastTranscriptLine(profileRoot, childId).catch(() => undefined));
+  const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
   const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
   if (lastStep === undefined || stepAt === undefined) return false;
   if (DateTime.toEpochMillis(stepAt) >= stoppedSecond) return false;
@@ -2037,20 +2035,19 @@ async function stoppedByNotice(
   );
 }
 
-// A restart can leave a canceled worker marked working. Board messages alone cannot
-// disprove that roster entry, so require a stop notice and check for a later wake.
+// A restart or force-stop can leave a swarm worker marked working whatever step it stopped
+// on. Board messages alone cannot disprove that roster entry, so require a stop notice and
+// check for a later wake.
 async function stoppedSwarmWorker(
   profileRoot: string,
   childId: string,
   getParent: () => Promise<ParentInbox | null>,
   childInbox?: ReadonlyArray<ChildMessage>,
 ) {
-  const step = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
-  if (step?.type !== "PLANNER_RESPONSE" || step.status !== "CANCELED") return false;
   const stoppedAt = (await getParent())?.stoppedAt;
   if (stoppedAt === undefined) return false;
   const messages = childInbox ?? (await readInbox(profileRoot, childId).catch(() => undefined));
-  return messages !== undefined && stoppedByNotice(profileRoot, childId, messages, stoppedAt, step);
+  return messages !== undefined && stoppedByNotice(profileRoot, childId, messages, stoppedAt);
 }
 
 /**
