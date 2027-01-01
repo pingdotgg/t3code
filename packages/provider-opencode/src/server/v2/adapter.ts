@@ -232,10 +232,8 @@ interface ActiveTurn {
   stopRequests: number;
   /** Set while a user's Stop ends this turn: the shells and scripts it already tried to stop. */
   stoppedJobs: Set<string> | undefined;
-  /** Subagent calls a user's Stop already tried to stop for this turn. */
-  stoppedCalls: Set<SubagentCall> | undefined;
-  /** In-flight background stops launched by Stop, awaited under the event lock before `turn.terminal`. */
-  backgroundStops: Array<Effect.Effect<void>> | undefined;
+  /** Settles each Stop's background work; run under the event lock before `turn.terminal`. */
+  backgroundStops: Array<Effect.Effect<void>>;
   /** Tools whose permission was still unanswered when Stop was pressed, so they never ran. */
   stoppedAwaitingApproval: Set<string> | undefined;
   unsent: boolean;
@@ -1440,9 +1438,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     >();
     type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
-    const inFlightShellStops = new Set<string>();
-    const inFlightScriptStops = new Set<string>();
-    const inFlightCallStops = new Set<SubagentCall>();
     /** Shells settled by a provisional report, until `shell.exited` confirms how they ended. */
     const settledShells = new Map<string, TrackedShell>();
     const rememberBounded = <V>(map: Map<string, V>, id: string, value: V) => {
@@ -2304,8 +2299,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       interruptConfirmed: false,
       stopRequests: 0,
       stoppedJobs: undefined,
-      stoppedCalls: undefined,
-      backgroundStops: undefined,
+      backgroundStops: [],
       stoppedAwaitingApproval: undefined,
       unsent: false,
       submitting: false,
@@ -3474,171 +3468,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     };
 
-    // Stop lists background work before its interrupt lands, and the turn can launch more until then.
-    // Every launch precedes the turn's end, so snapshotting here scopes cleanup strictly to this turn
-    // and lets a session-scoped fiber finish settling if Stop is cancelled while cleanup waits.
-    const startLateLaunchStop = Effect.fnUntraced(function* (
-      state: ThreadState,
-      stoppedJobs: Set<string>,
-      stoppedCalls?: Set<SubagentCall>,
-    ) {
-      const callers = sessionsOf(state);
-      const shellIds = [...shells].flatMap(([id, shell]) => {
-        if (
-          !shell.running ||
-          shell.stopping === true ||
-          stoppedJobs.has(id) ||
-          inFlightShellStops.has(id) ||
-          !callers.includes(shell.state)
-        ) {
-          return [];
-        }
-        inFlightShellStops.add(id);
-        stoppedJobs.add(id);
-        return [id];
-      });
-      const scripts = callers.flatMap((caller) =>
-        [...caller.scriptJobs].flatMap((id) => {
-          if (stoppedJobs.has(id) || inFlightScriptStops.has(id)) return [];
-          inFlightScriptStops.add(id);
-          stoppedJobs.add(id);
-          return [{ caller, id }];
-        }),
-      );
-      for (const caller of callers) {
-        for (const report of caller.reports.values()) caller.stoppedChildren.add(report.childId);
-      }
-      const calls = runningCalls(state).filter(
-        (call) =>
-          call.background &&
-          !call.stopped &&
-          !inFlightCallStops.has(call) &&
-          stoppedCalls?.has(call) !== true,
-      );
-      for (const call of calls) {
-        inFlightCallStops.add(call);
-        stoppedCalls?.add(call);
-        call.stopped = true;
-      }
-      if (shellIds.length === 0 && scripts.length === 0 && calls.length === 0) {
-        yield* syncRosterAncestors(state);
-        return undefined;
-      }
-      const shellResults: Array<ShellStopOutcome> = [];
-      const cancelledScripts = new Set<string>();
-      const unreached = new Set<string>();
-      let releasedInFlight = false;
-      const releaseInFlight = () => {
-        if (releasedInFlight) return;
-        releasedInFlight = true;
-        for (const id of shellIds) inFlightShellStops.delete(id);
-        for (const { id } of scripts) inFlightScriptStops.delete(id);
-        for (const call of calls) inFlightCallStops.delete(call);
-      };
-      const phase1 = yield* Effect.all(
-        [
-          Effect.forEach(
-            shellIds,
-            (id) =>
-              runStopShell(id).pipe(
-                Effect.tap((result) =>
-                  result === undefined
-                    ? Effect.void
-                    : Effect.sync(() => void shellResults.push(result)),
-                ),
-                Effect.ignore({ log: true }),
-              ),
-            { concurrency: "unbounded", discard: true },
-          ),
-          Effect.forEach(
-            scripts,
-            ({ id }) =>
-              connection.cancelScript(id).pipe(
-                Effect.timeout(INVENTORY_TIMEOUT),
-                Effect.tap(() => Effect.sync(() => void cancelledScripts.add(id))),
-                Effect.ignore({ log: true }),
-              ),
-            { concurrency: "unbounded", discard: true },
-          ),
-          Effect.forEach(
-            calls,
-            (call) =>
-              Effect.forEach(
-                childrenOf(call),
-                (childId) =>
-                  stopChild(call.state, childId).pipe(
-                    Effect.tap((reached) =>
-                      reached ? Effect.void : Effect.sync(() => void unreached.add(childId)),
-                    ),
-                  ),
-                { concurrency: "unbounded", discard: true },
-              ),
-            { concurrency: "unbounded", discard: true },
-          ),
-        ],
-        { concurrency: "unbounded", discard: true },
-      ).pipe(
-        Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            releaseInFlight();
-            for (const call of calls) call.stopped = false;
-          }),
-        ),
-        Effect.forkIn(sessionScope),
-      );
-      let appliedScriptsAndCalls = false;
-      const applyLocked = Effect.fnUntraced(function* (retained: boolean) {
-        releaseInFlight();
-        while (shellResults.length > 0) {
-          yield* applyStopShell(shellResults[0]!, retained);
-          shellResults.shift();
-        }
-        yield* Effect.uninterruptible(
-          Effect.gen(function* () {
-            if (appliedScriptsAndCalls) return;
-            appliedScriptsAndCalls = true;
-            for (const { caller, id } of scripts) {
-              if (!cancelledScripts.has(id)) continue;
-              caller.scriptJobs.delete(id);
-              caller.pendingScriptDiscovery?.add(id);
-              caller.stoppedChildren.add(id);
-            }
-            for (const call of calls) {
-              if (childrenOf(call).some((childId) => unreached.has(childId))) {
-                call.stopped = false;
-                continue;
-              }
-              yield* settleCall(call, "interrupted");
-            }
-            yield* syncRosterAncestors(state);
-          }),
-        );
-      });
-      let settled = false;
-      let finishFiber: Fiber.Fiber<void, never> | undefined;
-      const runFinish = Effect.gen(function* () {
-        if (settled) return;
-        yield* Fiber.await(phase1);
-        yield* lock.withPermit(applyLocked(true));
-        settled = true;
-      });
-      return {
-        finishLocked: Effect.gen(function* () {
-          if (settled) return;
-          yield* Fiber.await(phase1);
-          yield* applyLocked(false);
-          settled = true;
-        }),
-        retain: Effect.suspend(() => {
-          if (settled || finishFiber !== undefined) return Effect.void;
-          return Effect.forkIn(runFinish, sessionScope).pipe(
-            Effect.tap((fiber) => Effect.sync(() => void (finishFiber = fiber))),
-            Effect.asVoid,
-          );
-        }),
-      };
-    });
-
     const runFinishTurn = Effect.fnUntraced(function* (
       restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
       state: ThreadState,
@@ -3785,26 +3614,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emitProviderThread(state);
       // The turn's end is already recorded, so slow stops cannot extend it. The terminal waits for
       // them: once it is out, the server no longer reads how this turn's background work ended.
-      // Keep the wait interruptible while guaranteeing terminal emission and retained late cleanup.
-      const lateStop =
-        !endsBackground && turn.stoppedJobs !== undefined && state.publishedBackgroundWork
-          ? yield* startLateLaunchStop(state, turn.stoppedJobs, turn.stoppedCalls)
-          : undefined;
-      let cleanupExit: Exit.Exit<void, never> = Exit.void;
+      // A cancelled Stop ends only the wait: the terminal still goes out and the stops finish later.
+      let cleanupExit: Exit.Exit<void> = Exit.void;
       if (!endsBackground) {
-        cleanupExit = yield* Effect.exit(
-          restore(
-            Effect.gen(function* () {
-              for (const stop of turn.backgroundStops ?? []) {
-                yield* stop;
-              }
-              if (lateStop !== undefined) yield* lateStop.finishLocked;
-            }),
-          ),
-        );
-        if (Exit.isFailure(cleanupExit) && lateStop !== undefined) {
-          yield* lateStop.retain;
+        const stops = [...turn.backgroundStops];
+        // The turn can launch more work until its interrupt lands; all of it is known by now.
+        if (turn.stoppedJobs !== undefined && state.publishedBackgroundWork) {
+          stops.push((yield* startBackgroundStop(state, turn.stoppedJobs, true)).settleLocked);
         }
+        cleanupExit = yield* Effect.exit(
+          restore(Effect.forEach(stops, (settle) => settle, { discard: true })),
+        );
       }
       const anyActive = [...threads.values()].some(
         (candidate) => candidate.subagent === undefined && candidate.active !== undefined,
@@ -3845,8 +3665,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* startModelRefresh(directory);
       }
       if (Exit.isFailure(cleanupExit)) {
-        // When no continuing subagents keep run ingestion open, retained cleanup finishes after
-        // the run consumer closes and must persist settled rows and the empty roster session-scoped.
+        // Without continuing subagents the run's ingestion closes now, so later rows and rosters
+        // must be session-scoped to be stored.
         if (terminal.status === "interrupted" && !childTurnsContinue) {
           state.sessionScopedBackground = true;
         }
@@ -7237,7 +7057,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     };
 
-    // Stop strays serially outside lock; an unresponsive child must not block all events.
+    // Stop strays outside lock; an unresponsive child must not block all events.
     const stopStrays = (thread: ThreadState) =>
       Effect.forEach(
         [...strays].flatMap(([childId, caller]) => (rootOf(caller) === thread ? [childId] : [])),
@@ -7292,263 +7112,190 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
+    /**
+     * Stops background work without holding the event lock across requests, so a stalled command
+     * delays neither the session interrupt nor the others. It runs in the session's scope, so a
+     * cancelled Stop still settles. `late` covers only what the turn launched since its Stop.
+     */
     const startBackgroundStop = Effect.fnUntraced(function* (
       state: ThreadState,
       stoppedJobs: Set<string> | undefined,
-      stoppedCalls?: Set<SubagentCall>,
+      late = false,
     ) {
+      const requested = yield* Deferred.make<void>();
       const callers = sessionsOf(state);
-      const shellIds = [...shells].flatMap(([id, shell]) => {
-        if (
-          !shell.running ||
-          shell.stopping === true ||
-          inFlightShellStops.has(id) ||
-          !callers.includes(shell.state)
-        ) {
-          return [];
-        }
-        inFlightShellStops.add(id);
+      const isNew = (id: string) => !late || stoppedJobs?.has(id) !== true;
+      const shellIds = [...shells].flatMap(([id, shell]) =>
+        shell.running && isNew(id) && callers.includes(shell.state) ? [id] : [],
+      );
+      const scripts = callers.map((caller) => ({
+        caller,
+        discovery: late ? undefined : caller.pendingScriptDiscovery,
+        known: [...caller.scriptJobs].filter(isNew),
+      }));
+      for (const id of [...shellIds, ...scripts.flatMap(({ known }) => known)]) {
         stoppedJobs?.add(id);
-        return [id];
-      });
+      }
       // OpenCode can still be creating an unnamed call's child, so the marked turn's end stops it.
       const calls = runningCalls(state).filter(
         (call) =>
           call.background &&
-          !inFlightCallStops.has(call) &&
-          (call.child !== undefined || stoppedJobs === undefined),
+          (late ? !call.stopped : call.child !== undefined || stoppedJobs === undefined),
       );
-      for (const call of calls) {
-        inFlightCallStops.add(call);
-        stoppedCalls?.add(call);
-        call.stopped = true;
-      }
+      for (const call of calls) call.stopped = true;
       // Ended subagent calls can run again to answer their own background reports.
-      const followUps = callers.filter(
-        (caller) =>
-          caller.subagent !== undefined &&
-          busy.has(caller.sessionId) &&
-          !isOrchestrationV2WorkActive(caller.subagent.call.status),
-      );
+      const followUps = late
+        ? []
+        : callers.filter(
+            (caller) =>
+              caller.subagent !== undefined &&
+              busy.has(caller.sessionId) &&
+              !isOrchestrationV2WorkActive(caller.subagent.call.status),
+          );
       const children = new Map(
         calls.flatMap((call) => childrenOf(call).map((childId) => [childId, call.state] as const)),
       );
-      for (const [childId, caller] of children) caller.stoppedChildren.add(childId);
       const unreached = new Set<string>();
-      const shellResults: Array<ShellStopOutcome> = [];
-      const claimedScriptIds: Array<string> = [];
-      const scriptResults: Array<{
-        readonly caller: ThreadState;
-        readonly discovery: Set<string> | undefined;
-        readonly known: ReadonlyArray<string>;
-        readonly running: ReadonlySet<string> | undefined;
-        readonly cancelled: ReadonlySet<string>;
-      }> = [];
-      let releasedInFlight = false;
-      const releaseInFlight = () => {
-        if (releasedInFlight) return;
-        releasedInFlight = true;
-        for (const id of shellIds) inFlightShellStops.delete(id);
-        for (const id of claimedScriptIds) inFlightScriptStops.delete(id);
-        for (const call of calls) inFlightCallStops.delete(call);
-      };
-      // Stop all background work concurrently without holding the event lock across slow HTTP waits,
-      // so stalled commands neither serialize each other nor delay the session interrupt or event stream.
-      const phase1 = yield* Effect.all(
-        [
-          Effect.forEach(
-            shellIds,
+      const shellOutcomes: Array<ShellStopOutcome> = [];
+      // Local settlements that need no requests, so cancellation never splits one.
+      const settlements: Array<Effect.Effect<void>> = [];
+
+      const stopShells = Effect.forEach(
+        shellIds,
+        (id) =>
+          runStopShell(id).pipe(
+            Effect.tap((outcome) =>
+              Effect.sync(() => {
+                if (outcome !== undefined) shellOutcomes.push(outcome);
+              }),
+            ),
+            Effect.ignore({ log: true }),
+          ),
+        { concurrency: "unbounded", discard: true },
+      );
+      const stopScripts = Effect.forEach(
+        scripts,
+        Effect.fnUntraced(function* ({ caller, discovery, known }) {
+          const running =
+            discovery === undefined ? undefined : yield* fetchRunningScripts(caller.sessionId);
+          const ids =
+            running === undefined
+              ? known
+              : [...running].filter((id) => known.includes(id) || discovery?.has(id) !== true);
+          for (const id of ids) stoppedJobs?.add(id);
+          const cancelled = new Set<string>();
+          yield* Effect.forEach(
+            ids,
             (id) =>
-              runStopShell(id).pipe(
-                Effect.tap((result) =>
-                  result === undefined
-                    ? Effect.void
-                    : Effect.sync(() => void shellResults.push(result)),
-                ),
+              connection.cancelScript(id).pipe(
+                Effect.timeout(INVENTORY_TIMEOUT),
+                Effect.tap(() => Effect.sync(() => cancelled.add(id))),
                 Effect.ignore({ log: true }),
               ),
             { concurrency: "unbounded", discard: true },
-          ),
-          Effect.forEach(
-            callers,
-            Effect.fnUntraced(function* (caller) {
-              const discovery = caller.pendingScriptDiscovery;
-              const known = [...caller.scriptJobs];
-              const running =
-                discovery === undefined ? undefined : yield* fetchRunningScripts(caller.sessionId);
-              const toCancel = new Set<string>();
-              for (const id of known) {
-                if (!inFlightScriptStops.has(id)) toCancel.add(id);
+          );
+          settlements.push(
+            Effect.gen(function* () {
+              if (running !== undefined) applyRecoveredScripts(caller, discovery, known, running);
+              for (const id of cancelled) {
+                caller.scriptJobs.delete(id);
+                caller.pendingScriptDiscovery?.add(id);
+                caller.stoppedChildren.add(id);
               }
-              if (running !== undefined) {
-                for (const id of running) {
-                  if (
-                    !inFlightScriptStops.has(id) &&
-                    (discovery === undefined || !discovery.has(id))
-                  ) {
-                    toCancel.add(id);
-                  }
-                }
-              }
-              for (const id of toCancel) {
-                inFlightScriptStops.add(id);
-                claimedScriptIds.push(id);
-                stoppedJobs?.add(id);
-              }
-              const cancelled = new Set<string>();
-              yield* Effect.forEach(
-                toCancel,
-                (id) =>
-                  connection.cancelScript(id).pipe(
-                    Effect.timeout(INVENTORY_TIMEOUT),
-                    Effect.tap(() => Effect.sync(() => void cancelled.add(id))),
-                    Effect.ignore({ log: true }),
-                  ),
-                { concurrency: "unbounded", discard: true },
-              );
-              scriptResults.push({ caller, discovery, known, running, cancelled });
+              yield* syncRosterAncestors(caller);
             }),
-            { concurrency: "unbounded", discard: true },
-          ),
-          Effect.forEach(
-            children,
-            ([childId, caller]) =>
-              stopChild(caller, childId).pipe(
-                Effect.tap((reached) =>
-                  reached ? Effect.void : Effect.sync(() => void unreached.add(childId)),
-                ),
-              ),
-            { concurrency: "unbounded", discard: true },
-          ),
-          Effect.forEach(
-            followUps,
-            (followUp) =>
-              client.session
-                .interrupt({ sessionID: Session.ID.make(followUp.sessionId) })
-                .pipe(
-                  Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
-                  Effect.timeout(INTERRUPT_TIMEOUT),
-                  Effect.ignore({ log: true }),
-                ),
-            { concurrency: "unbounded", discard: true },
-          ),
-          stopStrays(state),
-        ],
+          );
+        }),
         { concurrency: "unbounded", discard: true },
-      ).pipe(
-        Effect.onInterrupt(() => Effect.sync(releaseInFlight)),
-        Effect.forkIn(sessionScope),
+      );
+      const stopChildren = Effect.forEach(
+        children,
+        ([childId, caller]) =>
+          stopChild(caller, childId).pipe(
+            Effect.tap((reached) =>
+              Effect.sync(() => {
+                if (!reached) unreached.add(childId);
+              }),
+            ),
+          ),
+        { concurrency: "unbounded", discard: true },
+      );
+      const stopFollowUps = Effect.forEach(
+        followUps,
+        (followUp) =>
+          client.session
+            .interrupt({ sessionID: Session.ID.make(followUp.sessionId) })
+            .pipe(
+              Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
+              Effect.timeout(INTERRUPT_TIMEOUT),
+              Effect.ignore({ log: true }),
+            ),
+        { concurrency: "unbounded", discard: true },
       );
 
-      let appliedScripts = false;
-      let appliedCallsAndWakes = false;
-      let wakeInterruptNeeded = false;
-      const applyLocked = Effect.fnUntraced(function* (retained: boolean) {
-        releaseInFlight();
-        while (shellResults.length > 0) {
-          yield* applyStopShell(shellResults[0]!, retained);
-          shellResults.shift();
+      let interruptWake = false;
+      let settledCalls = false;
+      const settleCalls = Effect.gen(function* () {
+        for (const call of calls) {
+          if (childrenOf(call).some((childId) => unreached.has(childId))) continue;
+          yield* settleCall(call, "interrupted");
+        }
+        for (const caller of callers) {
+          for (const report of caller.reports.values()) caller.stoppedChildren.add(report.childId);
+        }
+        if (!late) {
+          interruptWake = state.wakes.some((wake) => wake.running);
+          discardWakes(state, state.wakes.splice(0));
+        }
+        yield* syncRosterAncestors(state);
+        if (interruptWake) markUnsettled(state);
+      });
+      // The turn's end and the cleanup fiber both run this under the lock; the first one settles.
+      const settle = Effect.gen(function* () {
+        for (let outcome = shellOutcomes[0]; outcome !== undefined; outcome = shellOutcomes[0]) {
+          yield* applyStopShell(outcome, true);
+          shellOutcomes.shift();
         }
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
-            if (!appliedScripts) {
-              appliedScripts = true;
-              for (const { caller, discovery, known, running, cancelled } of scriptResults) {
-                if (running !== undefined) applyRecoveredScripts(caller, discovery, known, running);
-                for (const id of cancelled) {
-                  caller.scriptJobs.delete(id);
-                  caller.pendingScriptDiscovery?.add(id);
-                  caller.stoppedChildren.add(id);
-                }
-                if (running !== undefined || cancelled.size > 0) yield* syncRosterAncestors(caller);
-              }
-            }
-            if (!appliedCallsAndWakes) {
-              appliedCallsAndWakes = true;
-              for (const call of calls) {
-                if (childrenOf(call).some((childId) => unreached.has(childId))) {
-                  call.stopped = false;
-                  continue;
-                }
-                yield* settleCall(call, "interrupted");
-              }
-              for (const caller of callers) {
-                for (const report of caller.reports.values()) {
-                  caller.stoppedChildren.add(report.childId);
-                }
-              }
-              const running = state.wakes.some((wake) => wake.running);
-              discardWakes(state, state.wakes.splice(0));
-              yield* syncRosterAncestors(state);
-              if (running) {
-                markUnsettled(state);
-                wakeInterruptNeeded = true;
-              }
-            }
+            for (const settlement of settlements.splice(0)) yield* settlement;
+            if (settledCalls) return;
+            settledCalls = true;
+            yield* settleCalls;
           }),
         );
       });
 
-      let settled = false;
-      let finishFiber: Fiber.Fiber<void, never> | undefined;
-      const runFinish = Effect.gen(function* () {
-        if (settled) return;
-        yield* Fiber.await(phase1);
-        yield* lock.withPermit(applyLocked(true));
-        if (settled) return;
-        const interruptWake = wakeInterruptNeeded;
-        wakeInterruptNeeded = false;
-        yield* Effect.all(
-          [
+      const cleanup = yield* Effect.all(
+        [
+          stopShells,
+          stopScripts,
+          stopChildren,
+          stopFollowUps,
+          late ? Effect.void : stopStrays(state),
+        ],
+        { concurrency: "unbounded", discard: true },
+      ).pipe(
+        Effect.ensuring(Deferred.succeed(requested, undefined)),
+        Effect.andThen(lock.withPermit(settle)),
+        Effect.andThen(
+          Effect.suspend(() =>
             interruptWake
               ? client.session
                   .interrupt({ sessionID: Session.ID.make(state.sessionId) })
                   .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }))
               : Effect.void,
-            stopStrays(state),
-          ],
-          { concurrency: "unbounded", discard: true },
-        );
-        settled = true;
-      });
-
-      return {
-        finishLocked: Effect.gen(function* () {
-          if (settled) return;
-          yield* Fiber.await(phase1);
-          yield* applyLocked(false);
-          yield* stopStrays(state);
-          if (!wakeInterruptNeeded) settled = true;
-        }),
-        retain: Effect.suspend(() => {
-          if (settled || finishFiber !== undefined) return Effect.void;
-          return Effect.forkIn(runFinish, sessionScope).pipe(
-            Effect.tap((fiber) => Effect.sync(() => void (finishFiber = fiber))),
-            Effect.asVoid,
-          );
-        }),
-        finish: Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function* () {
-            if (settled) return;
-            finishFiber ??= yield* Effect.forkIn(runFinish, sessionScope);
-            return yield* restore(Fiber.await(finishFiber)).pipe(Effect.asVoid);
-          }),
+          ),
         ),
+        // Discarding wakes can orphan more children.
+        Effect.andThen(Effect.suspend(() => (late ? Effect.void : stopStrays(state)))),
+        Effect.forkIn(sessionScope),
+      );
+      return {
+        settleLocked: Deferred.await(requested).pipe(Effect.andThen(settle)),
+        done: Fiber.await(cleanup).pipe(Effect.asVoid),
       };
     });
-
-    const startRetainedBackgroundStop = (
-      state: ThreadState,
-      stoppedJobs: Set<string> | undefined,
-      stoppedCalls?: Set<SubagentCall>,
-    ) =>
-      Effect.uninterruptible(
-        Effect.gen(function* () {
-          const stop = yield* startBackgroundStop(state, stoppedJobs, stoppedCalls);
-          yield* Effect.addFinalizer(() => stop.retain);
-          return stop;
-        }),
-      );
 
     const listSkills = (location: { readonly directory: string }) =>
       client.skill.list({ location }).pipe(
@@ -8340,30 +8087,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const turn = state.active;
           const userStop = interruptInput.requestRuntimeRestart === true;
           if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
-            if (userStop) {
-              const backgroundStop = yield* startRetainedBackgroundStop(state, undefined);
-              yield* backgroundStop.finish;
-            }
+            if (userStop) yield* (yield* startBackgroundStop(state, undefined)).done;
             return;
           }
           // User Stop must end background children and their report execution; steering leaves them running.
-          // Start background cleanup concurrently so stalled commands do not delay interrupting the session.
-          let backgroundStop:
-            | {
-                readonly finish: Effect.Effect<void>;
-                readonly finishLocked: Effect.Effect<void>;
-                readonly retain: Effect.Effect<void>;
-              }
-            | undefined;
+          let backgroundDone: Effect.Effect<void> = Effect.void;
           if (userStop) {
-            turn.stoppedJobs ??= new Set();
-            turn.stoppedCalls ??= new Set();
-            backgroundStop = yield* startRetainedBackgroundStop(
-              state,
-              turn.stoppedJobs,
-              turn.stoppedCalls,
-            );
-            (turn.backgroundStops ??= []).push(backgroundStop.finishLocked);
+            const stop = yield* startBackgroundStop(state, (turn.stoppedJobs ??= new Set()));
+            turn.backgroundStops.push(stop.settleLocked);
+            backgroundDone = stop.done;
           }
           const runInterrupt = Effect.gen(function* () {
             turn.interruptAttempts += 1;
@@ -8379,7 +8111,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (!turn.interruptConfirmed && turn.interruptAttempts === 0) {
                 turn.interrupted = false;
                 turn.stoppedJobs = undefined;
-                turn.stoppedCalls = undefined;
                 turn.stoppedAwaitingApproval = undefined;
               }
             };
@@ -8465,16 +8196,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               });
             }
           });
-          if (backgroundStop === undefined) return yield* runInterrupt;
-          const bodyExit = yield* Effect.exit(runInterrupt);
-          // Await cleanup interruptibly outside the finalizer so caller timeouts still apply, while
-          // the scope finalizer retains settlement in `sessionScope` on interruption.
-          yield* backgroundStop.finish;
-          return yield* bodyExit;
+          const interruptExit = yield* Effect.exit(runInterrupt);
+          yield* backgroundDone;
+          return yield* interruptExit;
         },
         (effect, interruptInput) =>
           effect.pipe(
-            Effect.scoped,
             Effect.mapError((cause) =>
               isProviderAdapterError(cause)
                 ? cause

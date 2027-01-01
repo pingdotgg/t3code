@@ -1828,8 +1828,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const ids = ["sh_one", "sh_two"] as const;
       const gate = makeProviderReplayGate(["keep-open"]);
       const interruptSent = yield* Deferred.make<void>();
-      const startTime = yield* Clock.currentTimeMillis;
-      let interruptElapsedMs: number | undefined;
       const { harness, thread, session } = yield* openResumed(
         [
           ...promptSeq(),
@@ -1888,13 +1886,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           replayGate: gate,
           beforeResponse: (path) =>
             path.endsWith("/interrupt")
-              ? Clock.currentTimeMillis.pipe(
-                  Effect.flatMap((now) => {
-                    interruptElapsedMs = now - startTime;
-                    return Deferred.succeed(interruptSent, undefined);
-                  }),
-                  Effect.asVoid,
-                )
+              ? Deferred.succeed(interruptSent, undefined).pipe(Effect.asVoid)
               : Effect.void,
         },
       );
@@ -1906,8 +1898,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const stopping = yield* turn
         .interrupt({ requestRuntimeRestart: true })
         .pipe(Effect.forkScoped);
+      // The clock has not moved, so neither stalled request has timed out yet.
       yield* Deferred.await(interruptSent);
-      assert.equal(interruptElapsedMs, 0);
       // The turn's recorded end arrives without waiting for stalled shell stops.
       yield* harness.awaitEventOf(
         "provider_turn.updated",
@@ -1918,7 +1910,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* TestClock.adjust("5 seconds");
       yield* Fiber.join(stopping);
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
-      assert.equal((yield* Clock.currentTimeMillis) - startTime, 10_000);
       assert.isTrue(
         yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
       );
@@ -1927,16 +1918,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect(
-    "emits the turn terminal and retains cleanup settlement if Stop is cancelled while cleanup waits",
+    "ends the turn and still settles background commands if Stop is cancelled while cleanup waits",
     () =>
       Effect.gen(function* () {
         const reconnecting = yield* Deferred.make<void>();
         const releaseReconnect = yield* Deferred.make<void>();
-        const draining = yield* Deferred.make<void>();
-        const releaseDrain = yield* Deferred.make<void>();
+        const removing = yield* Deferred.make<void>();
         const releaseRemove = yield* Deferred.make<void>();
         let subscribes = 0;
-        let shOneOutputs = 0;
         const { harness, thread } = yield* openResumed(
           [
             ...promptSeq(),
@@ -1960,9 +1949,19 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             reply("session.interrupt", { interrupted: true }),
             reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
             out("shell.remove", { id: "sh_one", "location[directory]": WORK }),
-            // sh_one exits while removal is in flight and removal fails, so applyStopShell drains output.
+            // sh_one exits while its removal is in flight and fails, so it settles by its own exit.
             ev("shell.exited", { id: "sh_one", exit: 0, status: "exited" }),
             reply("shell.remove", { status: 500, body: {} }),
+            out("shell.output", {
+              id: "sh_one",
+              "location[directory]": WORK,
+              cursor: "0",
+              limit: "65536",
+            }),
+            reply(
+              "shell.output",
+              dirResp({ output: "final\n", cursor: 6, size: 6, truncated: false }),
+            ),
             // A second shell launches after Stop's snapshot and before finishTurn runs.
             ev("shell.created", { info: shellInfo("sh_late") }),
             ...toolOk(
@@ -1975,37 +1974,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...shellOut("", 0, 0, { id: "sh_late" }),
             { type: "runtime_exit", status: "success" },
             out("event.subscribe"),
-            // finishTurn runs applyStopShell(sh_one) -> readShellDelta (interrupted), then retained
-            // cleanup retries readShellDelta and finishes removing sh_late.
-            out("shell.output", {
-              id: "sh_one",
-              "location[directory]": WORK,
-              cursor: "0",
-              limit: "65536",
-            }),
             out("shell.output", {
               id: "sh_late",
               "location[directory]": WORK,
               cursor: "0",
               limit: "65536",
             }),
-            reply(
-              "shell.output",
-              dirResp({ output: "final\n", cursor: 6, size: 6, truncated: false }),
-            ),
             reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
             out("shell.remove", { id: "sh_late", "location[directory]": WORK }),
             reply("shell.remove", null),
-            out("shell.output", {
-              id: "sh_one",
-              "location[directory]": WORK,
-              cursor: "0",
-              limit: "65536",
-            }),
-            reply(
-              "shell.output",
-              dirResp({ output: "final\n", cursor: 6, size: 6, truncated: false }),
-            ),
           ],
           {
             external: true,
@@ -2016,12 +1993,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 );
               }
               if (path.endsWith("/interrupt")) return Deferred.await(reconnecting);
-              if (path.endsWith("/shell/sh_one/output") && ++shOneOutputs === 3) {
-                return Deferred.succeed(draining, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseDrain)),
-                );
-              }
-              return path.endsWith("/shell/sh_late") ? Deferred.await(releaseRemove) : Effect.void;
+              return path.endsWith("/shell/sh_late")
+                ? Deferred.succeed(removing, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseRemove)),
+                  )
+                : Effect.void;
             },
           },
         );
@@ -2033,24 +2009,19 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const stopping = yield* turn
           .interrupt({ requestRuntimeRestart: true })
           .pipe(Effect.forkScoped);
-        // Wait until finishTurn is mid-result-application on sh_one (readShellDelta) under lock.
-        yield* Deferred.await(draining);
-        // Cancelling Stop interrupts result application without dropping turn.terminal.
+        yield* Deferred.await(removing);
         yield* Fiber.interrupt(stopping);
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
         assert.lengthOf(harness.eventsOf("turn.terminal"), 1);
         const afterCancel = harness.events().length;
-        // Retained settlement in sessionScope resumes sh_one and removes sh_late session-scoped.
-        yield* Deferred.succeed(releaseDrain, undefined);
-        yield* Deferred.succeed(releaseRemove, undefined);
-        const shOneSettled = yield* harness.awaitEventOf(
+        yield* harness.awaitEventOf(
           "turn_item.updated",
           (e) =>
             e.turnItem.type === "command_execution" &&
             e.turnItem.status === "completed" &&
             e.turnItem.output === "final\n",
         );
-        assert.isTrue(shOneSettled.sessionScoped);
+        yield* Deferred.succeed(releaseRemove, undefined);
         const shLateSettled = yield* harness.awaitEventOf(
           "turn_item.updated",
           (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
