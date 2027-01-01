@@ -7580,7 +7580,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "Current branch has no upstream configured. Push with upstream first.",
       });
     }
-    const remote = yield* readConfigValue(cwd, `branch.${refName}.remote`);
+    const branchPattern = refName.replace(/[.+(){}|$]/g, "\\$&");
+    // `git config` alone reads only the file `GIT_CONFIG` names, and a pull reads all of them.
+    const branchConfig = yield* executeGit(
+      "GitVcsDriver.pullCurrentBranch.branchConfig",
+      cwd,
+      ["config", "--null", "--get-regexp", `^branch\\.${branchPattern}\\.(remote|mergeoptions)$`],
+      { allowNonZeroExit: true, env: { GIT_CONFIG: undefined } },
+    );
+    let remote = "";
+    let mergeOptions = "";
+    // One `key\nvalue` per record. As in Git, the last value of a key wins.
+    for (const record of branchConfig.stdout.split("\0")) {
+      const end = record.indexOf("\n");
+      if (end === -1) continue;
+      const value = trimAsciiWhitespace(record.slice(end + 1));
+      if (record.slice(0, end).endsWith(".remote")) remote = value;
+      else mergeOptions = value;
+    }
     // The upstream-only retry leaves other remote-tracking refs stale, so a claimed status
     // fetch must still run after it.
     let fetchedUpstreamOnly = false;
@@ -7613,6 +7630,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["rev-parse", "HEAD"],
       true,
     ).pipe(Effect.map((stdout) => stdout.trim()));
+    // Git overwrites an ignored file the new commits track, and no copy is left. Pull has no flag
+    // against that, but its merge reads these options. Only `-c` reaches Git before 2.31, and it
+    // splits at the first `=`, so a branch name with one needs the environment.
+    const mergeOptionsKey = `branch.${refName}.mergeOptions`;
+    const keepIgnored = `${mergeOptions} --no-overwrite-ignore`.trim();
+    const configInEnv = refName.includes("=");
+    const configArgs = configInEnv ? [] : ["-c", `${mergeOptionsKey}=${keepIgnored}`];
     // After a successful pull, HEAD before and after decides the result, so its output is not
     // needed. A large fast-forward's diffstat can exceed the output cap, which must not fail a
     // pull Git applied.
@@ -7621,12 +7645,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       timeoutMs: null,
       appendTruncationMarker: true,
       allowNonZeroExit: true,
+      env: configInEnv
+        ? gitConfigEnv(yield* HostProcess.Environment, mergeOptionsKey, keepIgnored, hostPlatform)
+        : {},
     };
     let args = ["pull", "--ff-only"];
     let result = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.pullCurrentBranch.pull",
       cwd,
-      args,
+      [...configArgs, ...args],
       options,
     );
     if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
@@ -7663,7 +7690,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         result = yield* executeGitWithStableDiagnostics(
           "GitVcsDriver.pullCurrentBranch.pull",
           cwd,
-          args,
+          [...configArgs, ...args],
           options,
         );
       }
