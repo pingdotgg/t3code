@@ -140,6 +140,7 @@ import {
 
 const NativeGoal = Schema.NullOr(
   Schema.Struct({
+    id: Schema.String,
     objective: Schema.NonEmptyString,
     status: Schema.Literals(["active", "paused", "complete"]),
     rounds: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -340,6 +341,8 @@ interface ThreadState {
       status: "running" | "completed" | "error" | "cancelled";
     }
   >;
+  /** OpenCode's id of the goal shown; undefined until this session reports one. */
+  goalId: string | undefined;
   goalRevision: number;
   goalFresh: boolean;
   goalRefreshing: boolean;
@@ -1292,6 +1295,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       awaitedShellReports: new Set(),
       lostTasks: [],
       imageJobs: new Map(),
+      goalId: undefined,
       goalRevision: 0,
       goalFresh: false,
       goalRefreshing: false,
@@ -1487,6 +1491,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.goalRevision += 1;
       state.goalFresh = true;
       state.goalRefreshing = false;
+      const now = yield* DateTime.now;
+      const previous = state.providerThread.goal;
+      // OpenCode reports no start, so the first sight of a goal counts as it. After a T3 restart
+      // only the wording tells whether the saved goal is this one.
+      const sameGoal =
+        state.goalId === undefined
+          ? previous?.objective === goal?.objective
+          : state.goalId === goal?.id;
+      state.goalId = goal?.id;
       state.providerThread = {
         ...state.providerThread,
         goal:
@@ -1495,10 +1508,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : {
                 objective: goal.objective,
                 status: goal.status,
+                startedAt: (sameGoal ? previous?.startedAt : undefined) ?? DateTime.formatIso(now),
                 checks: goal.rounds,
                 ...(goal.reason === undefined ? {} : { lastCheck: goal.reason }),
               },
-        updatedAt: yield* DateTime.now,
+        updatedAt: now,
       };
       yield* emitProviderThread(state);
     });
