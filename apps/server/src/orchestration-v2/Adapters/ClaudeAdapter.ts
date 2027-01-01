@@ -12175,11 +12175,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 driver: CLAUDE_PROVIDER,
                 node: artifacts.node,
               }),
-              emitProviderEvent({
-                type: "runtime_request.updated",
-                driver: CLAUDE_PROVIDER,
-                runtimeRequest: artifacts.request,
-              }),
+              emitRuntimeRequest(artifacts, artifacts.request),
               emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
@@ -17036,13 +17032,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : appCallTurn !== null
                 ? { context: appCallTurn }
                 : yield* askerOf(undefined, "turn", callbackOptions.signal);
+          // The SDK's requestId names this control request; T3 allocates its own
+          // runtime request id from it.
+          const nativeRequestId = `mcp-elicitation:${callbackOptions.requestId}`;
+          const serverLabel = request.displayName ?? request.title ?? request.serverName;
           if (asker !== undefined && askable) {
             const { context } = asker;
             if (context.heldRootFrames.length > 0) {
               yield* releaseHeldRootFrames(context);
             }
-            const nativeRequestId = `mcp-elicitation-form:${callbackOptions.requestId}`;
-            const serverLabel = request.displayName ?? request.title ?? request.serverName;
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               sessionOwned: appCallTurn !== null,
@@ -17104,9 +17102,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* releaseHeldRootFrames(context);
           }
 
-          // The SDK's requestId names this control request; T3 allocates its own
-          // runtime request id from it.
-          const nativeRequestId = `mcp-elicitation:${callbackOptions.requestId}`;
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             sessionOwned: appCallTurn !== null,
@@ -17116,7 +17111,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             prompt: request.message,
             // T3 Code asking is the app itself, so there is no other app to name.
             ...(ownRequest === undefined
-              ? { appName: request.displayName ?? request.title ?? request.serverName }
+              ? { appName: serverLabel }
               : { pushHooks: ownRequest.pushHooks }),
             options: sessionGrantOffered
               ? CLAUDE_MCP_ELICITATION_OPTIONS

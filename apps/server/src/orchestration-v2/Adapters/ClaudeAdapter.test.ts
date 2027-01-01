@@ -6577,6 +6577,48 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("names the thread of a value form an MCP App's tool call asks between turns", () =>
+    Effect.gen(function* () {
+      const calling = yield* Deferred.make<void>();
+      const { h } = yield* runMcpAppTurn({
+        callMcpTool: () => Deferred.succeed(calling, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      yield* h.runtime
+        .mcpApps!.callTool({
+          providerThread: h.providerThread,
+          server: "probe.server",
+          tool: "refresh_weather",
+          arguments: {},
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(calling);
+      const asked = yield* h.claude
+        .requestElicitation({
+          serverName: "probe.server",
+          message: "Refresh now?",
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            properties: { code: { type: "integer" } },
+            required: ["code"],
+          },
+        })
+        .pipe(Effect.forkScoped);
+      const event = yield* h.harness.awaitEventOf(
+        "runtime_request.updated",
+        (e) => e.runtimeRequest.kind === "user_input",
+      );
+      assert.isNull(event.runtimeRequest.providerTurnId);
+      // Without a turn, the request is stored only when the event names its thread.
+      assert.equal(event.threadId, h.providerThread.appThreadId);
+      yield* h.runtime.respondToRuntimeRequest({
+        requestId: event.runtimeRequest.id,
+        answers: { code: "713321" },
+      });
+      assert.deepEqual(yield* Fiber.join(asked), { action: "accept", content: { code: 713321 } });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps a plain MCP tool row on ui:// read failure, forged app output, or timeout", () =>
     Effect.gen(function* () {
       const failed = yield* Effect.scoped(

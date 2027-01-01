@@ -209,6 +209,21 @@ describe("parseElicitationForm", () => {
     );
   });
 
+  it.each([{ format: "email" }, { pattern: "^[A-Z]+$" }])(
+    "omits a skipped optional text field limited by %o",
+    (limit) => {
+      const form = parseElicitationForm(
+        {
+          type: "object",
+          properties: { code: { type: "string" }, extra: { type: "string", ...limit } },
+          required: ["code"],
+        },
+        "Confirm",
+      );
+      assert.deepStrictEqual(form?.content({ code: "1", extra: "" }), { code: "1" });
+    },
+  );
+
   it("rejects a form whose required key has no property", () => {
     assert.strictEqual(
       parseElicitationForm(
