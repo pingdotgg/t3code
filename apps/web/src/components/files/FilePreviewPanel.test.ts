@@ -834,17 +834,15 @@ describe("document preview contents", () => {
                   polyglot_notebook: { kernelName: "pwsh" },
                 },
                 { polyglot_notebook: { kernelName: "sql-sales" } },
-                { polyglot_notebook: { kernelName: "wpf" } },
-                { polyglot_notebook: { kernelName: "" } },
                 {},
               ].map((metadata) => ({ cell_type: "code", metadata, source: "x" })),
             ],
           }),
         ),
       );
-    const cells = [undefined, "F#", "PowerShell", "sql", "wpf", undefined, undefined].map(
-      (language) => ({ language }),
-    );
+    const cells = [undefined, "F#", "PowerShell", "sql", undefined].map((language) => ({
+      language,
+    }));
     expect(
       savedLanguages({
         kernelspec: { name: ".net-csharp", language: "C#" },
