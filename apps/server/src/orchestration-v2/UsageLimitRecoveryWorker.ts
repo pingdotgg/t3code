@@ -176,6 +176,19 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
+    waitingSince = waiting;
+    minIntervalMs = Duration.toMillis(
+      resolveServerBackgroundActivitySettings(preferences).providerHealthRefreshInterval,
+    );
+    if (waiting.size > 0) yield* followRefills;
+    let rereadDueAt = Infinity;
+    for (const [instanceId, attempt] of rereads)
+      if (!attempt.running && !waiting.has(instanceId)) rereads.delete(instanceId);
+    for (const [instanceId, sinceMs] of waiting) {
+      const at = rereadAt(instanceId, sinceMs, nowMs);
+      if (at <= nowMs) yield* reread(instanceId, nowMs);
+      else rereadDueAt = Math.min(rereadDueAt, at);
+    }
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
     refillsHandled = refill;
@@ -183,18 +196,7 @@ const makeSweep = Effect.gen(function* () {
     if (wakeAt !== null) yield* followRefills;
     // A thread that began waiting during this sweep keeps its readings.
     else if ((yield* due.version) === readVersion) refills = null;
-    waitingSince = waiting;
-    minIntervalMs = Duration.toMillis(
-      resolveServerBackgroundActivitySettings(preferences).providerHealthRefreshInterval,
-    );
-    nextAt = wakeAt ?? Infinity;
-    for (const [instanceId, attempt] of rereads)
-      if (!attempt.running && !waiting.has(instanceId)) rereads.delete(instanceId);
-    for (const [instanceId, sinceMs] of waiting) {
-      const at = rereadAt(instanceId, sinceMs, nowMs);
-      if (at <= nowMs) yield* reread(instanceId, nowMs);
-      else nextAt = Math.min(nextAt, at);
-    }
+    nextAt = Math.min(wakeAt ?? Infinity, rereadDueAt);
     yield* due.record(readVersion, nextAt, nowMs);
   });
 });

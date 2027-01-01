@@ -207,7 +207,8 @@ it.effect.each([
   },
   {
     name: "resumes early once a full read confirms a streamed refill",
-    readings: [[100]],
+    // The full reading predates the limit, which only streamed updates showed.
+    readings: [[50]],
     rereads: [[0]],
     streamed: true,
   },
@@ -380,18 +381,22 @@ it.effect.each([
       if (rereads) {
         assert.equal(reads, 0);
         if (streamed) {
-          const [provider] = yield* SubscriptionRef.get(usage);
-          const checkedAt = DateTime.formatIso(yield* DateTime.now);
-          yield* SubscriptionRef.set(usage, [
-            {
-              ...provider!,
-              usageLimits: applyUsageLimitsUpdate({
-                previous: provider!.usageLimits,
-                update: { windows: [{ ...provider!.usageLimits!.windows[0]!, usedPercent: 0 }] },
-                checkedAt,
-              })!,
-            },
-          ]);
+          for (const usedPercent of [100, 0]) {
+            const [provider] = yield* SubscriptionRef.get(usage);
+            yield* SubscriptionRef.set(usage, [
+              {
+                ...provider!,
+                usageLimits: applyUsageLimitsUpdate({
+                  previous: provider!.usageLimits,
+                  update: {
+                    windows: [{ ...provider!.usageLimits!.windows[0]!, usedPercent }],
+                  },
+                  checkedAt: DateTime.formatIso(yield* DateTime.now),
+                })!,
+              },
+            ]);
+            yield* TestClock.adjust("1 second");
+          }
           yield* TestClock.adjust("30 seconds");
           assert.lengthOf((yield* getThread).runs, 1);
         }

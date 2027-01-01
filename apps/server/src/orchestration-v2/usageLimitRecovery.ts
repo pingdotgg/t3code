@@ -4,7 +4,10 @@ import type {
   OrchestrationV2LimitRecovery,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { usageProbeTime, usageReports } from "@t3tools/provider-core/server/usageLimits";
 import {
@@ -38,6 +41,8 @@ export const makeRefillTracker = () => {
       provider: ServerProvider;
       /** A streamed update shows a refill that the last full reading does not. */
       unconfirmed: boolean;
+      /** The full reading in place when each used-up window was last seen so. */
+      readonly staleProbes: Map<string, ServerProviderUsageLimits["windows"] | undefined>;
       /** Last seen at the limit. One a later reading omits stays here: it has not cleared. */
       readonly usedUp: Map<string, ServerProviderUsageWindow>;
       readonly refilled: Map<
@@ -58,6 +63,7 @@ export const makeRefillTracker = () => {
         const seen = instances.get(provider.instanceId) ?? {
           provider,
           unconfirmed: false,
+          staleProbes: new Map(),
           usedUp: new Map(),
           refilled: new Map(),
         };
@@ -71,7 +77,10 @@ export const makeRefillTracker = () => {
         let unconfirmed = false;
         for (const window of provider.usageLimits?.windows ?? []) {
           if (window.usedPercent >= 100) {
-            if (!pastReset(window)) seen.usedUp.set(window.id, window);
+            if (!pastReset(window)) {
+              seen.usedUp.set(window.id, window);
+              seen.staleProbes.set(window.id, probe?.windows);
+            }
             seen.refilled.delete(window.id);
             continue;
           }
@@ -79,7 +88,11 @@ export const makeRefillTracker = () => {
           // Well below its limit: readings lag, and a refused try would start the next one.
           if (before === undefined || window.usedPercent >= 80) continue;
           // Only a full reading lifts a delegate's quota hold, so an early resume waits for one.
-          if ((probed.find(({ id }) => id === window.id)?.usedPercent ?? 0) >= 80) {
+          if (
+            probed.length > 0 &&
+            (probe?.windows === seen.staleProbes.get(window.id) ||
+              (probed.find(({ id }) => id === window.id)?.usedPercent ?? 0) >= 80)
+          ) {
             unconfirmed = true;
             continue;
           }
