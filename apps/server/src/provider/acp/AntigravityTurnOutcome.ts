@@ -704,9 +704,9 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
     if (failure !== undefined) return failure;
+    if (step?.blankReply === true && result.stopReason === "end_turn") return BLANK_REPLY;
     // The prompt finished but session/prompt never answered.
-    if (retired) return step?.promptFinished === true ? ("completed" as const) : undefined;
-    return step?.blankReply === true && result.stopReason === "end_turn" ? BLANK_REPLY : undefined;
+    return retired && step?.promptFinished === true ? ("completed" as const) : undefined;
   });
   promptBaselines.set(check, {
     root: before.root,
