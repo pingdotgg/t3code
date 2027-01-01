@@ -38,7 +38,11 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
+import {
+  cloneUrlForProtocol,
+  cloneUrlProtocol,
+  hasCustomClonePort,
+} from "@t3tools/shared/cloneUrl";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitCommandError = Schema.is(GitCommandError);
@@ -196,10 +200,14 @@ function fallbackClone(
   const protocol = cloneUrlProtocol(prepared.cloneUrl);
   if (protocol === "ssh") {
     if (input.protocol === "ssh") return null;
+    // An automatic retry must not guess the HTTPS address of a custom-port SSH remote;
+    // that rewrite is only offered as an explicit choice in the dialog.
     const url =
       prepared.repository?.sshUrl === prepared.cloneUrl
         ? prepared.repository.url
-        : cloneUrlForProtocol(prepared.cloneUrl, "https");
+        : hasCustomClonePort(prepared.cloneUrl)
+          ? null
+          : cloneUrlForProtocol(prepared.cloneUrl, "https");
     return url === null || url === prepared.cloneUrl ? null : { protocol: "https", url };
   }
   if (
