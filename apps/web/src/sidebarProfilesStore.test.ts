@@ -1,5 +1,6 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it, vi } from "vite-plus/test";
 import { resolveThreadStatusPill } from "./components/Sidebar.logic";
 import { resolveProfileBadges } from "./components/sidebar/SidebarProfileBar";
@@ -121,9 +122,25 @@ it("rolls up listed, awake threads and gives Needs you priority over failures, r
     startedAt: earlier,
     completedAt: now,
   };
+  const baseRuntime = {
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: null,
+    lastError: null,
+    lastErrorClass: null,
+    lastErrorCode: null,
+    usageLimitResetAt: null,
+    updatedAt: now,
+  };
   const working = makeThreadFixture({ remoteWorking: true });
-  const done = makeThreadFixture({ latestRun: { ...run, status: "completed" } });
-  const failed = makeThreadFixture({ latestRun: { ...run, status: "failed" } });
+  const done = makeThreadFixture({
+    latestRun: { ...run, status: "completed" },
+    runtime: { ...baseRuntime, status: "completed" },
+  });
+  const failed = makeThreadFixture({
+    latestRun: { ...run, status: "failed" },
+    runtime: { ...baseRuntime, status: "failed" },
+  });
   const question = makeThreadFixture({
     hasPendingUserInput: true,
     pendingBackgroundTasks: [
