@@ -819,10 +819,15 @@ export function IssueDetailPanel({
                 disabled={saving.title}
                 onChange={(event) => setTitleDraft(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key !== "Escape") return;
-                  event.stopPropagation();
-                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (
+                    event.key !== "Escape" ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229
+                  ) {
+                    return;
+                  }
                   event.preventDefault();
+                  event.stopPropagation();
                   cancelEditing("title");
                 }}
               />
