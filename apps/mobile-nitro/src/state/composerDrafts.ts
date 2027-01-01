@@ -148,8 +148,6 @@ const unsentMessages = new Set<{
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
-/** Edits made before the file was read. They run again on what it holds, so other fields stay. */
-const earlyEdits: Array<readonly [string, (draft: ComposerDraft) => ComposerDraft]> = [];
 let readFailed = false;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -218,15 +216,15 @@ function load() {
           };
         }
       }
+      // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
-      const drafts = { ...saved };
+      const drafts = { ...saved, ...current };
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
         const marker = key.indexOf(QUEUED_EDIT_MARKER);
-        if (marker === -1) continue;
+        if (marker === -1 || key in current) continue;
         delete drafts[key];
-        if (key in current) continue;
         const threadKey = key.slice(0, marker);
         // Attachment chips with no record are the queued message's own, which stay with it.
         const recordIds = new Set(draft.records.map((record) => record.contextId));
@@ -240,9 +238,6 @@ function load() {
         if (isEmptyComposerDraft(drafts[threadKey])) {
           drafts[threadKey] = { ...drafts[threadKey], ...draft, text };
         }
-      }
-      for (const [key, transform] of earlyEdits.splice(0)) {
-        drafts[key] = transform(drafts[key] ?? EMPTY_DRAFT);
       }
       appAtomRegistry.set(state, { drafts, ready: true });
       // Earlier builds left these files in the cache.
@@ -334,7 +329,6 @@ export function flushComposerDrafts(): Promise<void> {
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
   void load();
   const current = appAtomRegistry.get(state);
-  if (!current.ready) earlyEdits.push([key, transform]);
   appAtomRegistry.set(state, {
     ...current,
     drafts: { ...current.drafts, [key]: transform(current.drafts[key] ?? EMPTY_DRAFT) },
@@ -386,7 +380,8 @@ export function setComposerDraftFiles(
 }
 
 export function setComposerDraftModel(key: string, modelSelection?: ModelSelection): void {
-  update(key, (draft) => ({ ...draft, modelSelection }));
+  // After the read, so a pick alone never replaces the saved text and files.
+  void load().then(() => update(key, (draft) => ({ ...draft, modelSelection })));
 }
 
 export function forgetNewChatTarget(key: string): void {
