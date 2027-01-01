@@ -12,6 +12,7 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -20,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -667,20 +669,115 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
-const driverLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
-  Layer.provideMerge(AcpRegistryRuntimeCoordinator.layer),
-  Layer.provideMerge(IdAllocator.layer),
-  Layer.provideMerge(McpProviderSessions.layer),
-  Layer.provideMerge(
-    Layer.succeed(
-      ProviderEventLoggers.ProviderEventLoggers,
-      ProviderEventLoggers.NoOpProviderEventLoggers,
+const makeDriverLayer = (runBackgroundWork: boolean) =>
+  TestProviderHost.layer({ runBackgroundWork }).pipe(
+    Layer.provideMerge(AcpRegistryRuntimeCoordinator.layer),
+    Layer.provideMerge(IdAllocator.layer),
+    Layer.provideMerge(McpProviderSessions.layer),
+    Layer.provideMerge(
+      Layer.succeed(
+        ProviderEventLoggers.ProviderEventLoggers,
+        ProviderEventLoggers.NoOpProviderEventLoggers,
+      ),
     ),
-  ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
 
-it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) => {
+it.layer(makeDriverLayer(true))("ACP health checks", (it) => {
+  it.effect("backs off a signed-out agent and still finds a sign-in made elsewhere", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
+      const agentPath = path.join(directory, "agent.mjs");
+      const modelsPath = path.join(directory, "models.json");
+      yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
+      yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["model-a", "model-b"]));
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      let signedIn = false;
+      const instance = yield* AcpRegistryDriver.create({
+        instanceId: identity.instanceId,
+        displayName: identity.displayName,
+        enabled: true,
+        environment: [],
+        config: decodeSettings({ agentId: "test-agent" }),
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+          ...catalogWithInspection({
+            status: "ready",
+            agentId: "test-agent",
+            version: "1.0.0",
+            distribution: "npx",
+          }),
+          resolve: () =>
+            signedIn
+              ? Effect.succeed({
+                  distribution: "npx" as const,
+                  spawn: { command: process.execPath, args: [agentPath, modelsPath] },
+                })
+              : Effect.fail(
+                  new AcpRegistrySupport.AcpRegistryError({
+                    reason: "authentication_failed",
+                    detail: "Probe failed",
+                  }),
+                ),
+        }),
+      );
+      const { getSnapshot, streamChanges } = instance.snapshot;
+      const next = (matches: (snapshot: ServerProvider) => boolean) =>
+        streamChanges.pipe(
+          Stream.filter(matches),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      const isSignedOut = (snapshot: ServerProvider) => snapshot.auth.status === "unauthenticated";
+      const recheckAfter = Effect.fnUntraced(function* (duration: Duration.Input) {
+        const rechecked = yield* next(isSignedOut);
+        yield* TestClock.adjust(duration);
+        yield* Fiber.join(rechecked);
+      });
+      const expectNoCheckFor = Effect.fnUntraced(function* (duration: Duration.Input) {
+        const { checkedAt } = yield* getSnapshot;
+        yield* TestClock.adjust(duration);
+        expect((yield* getSnapshot).checkedAt).toBe(checkedAt);
+      });
+
+      const signedOut = yield* next(isSignedOut);
+      // The startup probe may have finished before this subscription.
+      if (!isSignedOut(yield* getSnapshot)) yield* Fiber.join(signedOut);
+      yield* recheckAfter("5 minutes");
+      yield* recheckAfter("5 minutes");
+      yield* expectNoCheckFor("5 minutes");
+
+      // Session activity ends the wait but does not clear the failed sign-in.
+      const sessionUpdated = yield* next((snapshot) => snapshot.status === "ready");
+      yield* coordinator.publishLiveConfiguration(
+        identity.instanceId,
+        normalizeAcpRegistryLiveConfiguration([], undefined, undefined),
+      );
+      expect(Option.getOrThrow(yield* Fiber.join(sessionUpdated)).auth.status).toBe(
+        "unauthenticated",
+      );
+      yield* recheckAfter("5 minutes");
+
+      yield* expectNoCheckFor("25 minutes");
+      // A manual check five minutes before the next tick must not postpone it.
+      const refreshed = yield* next(isSignedOut);
+      yield* instance.snapshot.refresh;
+      const { checkedAt } = Option.getOrThrow(yield* Fiber.join(refreshed));
+
+      signedIn = true;
+      const discovered = yield* next((snapshot) =>
+        snapshot.models.some((model) => model.slug === "model-b"),
+      );
+      yield* TestClock.adjust("5 minutes");
+      expect((yield* getSnapshot).checkedAt).not.toBe(checkedAt);
+      expect(Option.getOrThrow(yield* Fiber.join(discovered)).auth.status).toBe("unknown");
+    }),
+  );
+});
+
+it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriver", (it) => {
   it.effect("creates without inspecting the agent, which may fetch the registry", () =>
     Effect.gen(function* () {
       const instance = yield* AcpRegistryDriver.create({

@@ -77,7 +77,8 @@ export type Step =
       readonly _tag: "Reconcile";
       readonly trigger: "startup" | "shutdown";
       readonly abortInFlightCalls: boolean;
-    };
+    }
+  | { readonly _tag: "RestartWhileLocked"; readonly events: ReadonlyArray<ProviderEventBuilder> };
 
 /** Story steps may be grouped; the runner flattens groups so reports point at the inner step. */
 export type Steps = Step | ReadonlyArray<Step>;
@@ -188,6 +189,12 @@ export const reconcile = (
   _tag: "Reconcile",
   trigger,
   abortInFlightCalls: options.abortInFlightCalls === true,
+});
+
+/** Another transaction holds the database while `events` arrive and the server shuts down; then it starts again. */
+export const restartWhileLocked = (...events: ReadonlyArray<ProviderEventBuilder>): Step => ({
+  _tag: "RestartWhileLocked",
+  events,
 });
 
 /** The provider receives a turn on `threadId`, accepts it, and reports it running. */
