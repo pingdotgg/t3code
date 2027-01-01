@@ -414,7 +414,15 @@ describe("DesktopServerExposure", () => {
       proxyPort: 9000,
       removed: false,
     },
-  ])("retires the launch's Serve route: $name", ({ changes, proxyPort, removed }) => {
+    {
+      name: "local environment turned off",
+      changes: [],
+      localEnvironmentEnabled: false,
+      proxyPort: 4173,
+      removed: true,
+    },
+  ])("retires the launch's Serve route: $name", (testCase) => {
+    const { changes, localEnvironmentEnabled = true, proxyPort, removed } = testCase;
     const offCommands: Array<ReadonlyArray<string>> = [];
     // One reply answers both `tailscale status` and `tailscale serve status`.
     const status = JSON.stringify({
@@ -433,6 +441,7 @@ describe("DesktopServerExposure", () => {
         yield* settings.setTailscaleServe({ enabled: true, port: Option.some(443) });
         yield* serverExposure.configureFromSettings({ port: 4173 });
         yield* Effect.forEach(changes, (change) => serverExposure.setTailscaleServeEnabled(change));
+        yield* settings.setLocalEnvironmentEnabled(localEnvironmentEnabled);
 
         yield* serverExposure.disableRetiredTailscaleServe;
 
@@ -440,38 +449,6 @@ describe("DesktopServerExposure", () => {
           offCommands,
           removed ? [["serve", "--https=443", "--set-path=/", "off"]] : [],
         );
-      }),
-      {},
-      layerMockSpawner(status, (args) => {
-        if (args.includes("off")) offCommands.push(args);
-      }),
-    );
-  });
-
-  it.effect("retires the launch's Serve route when local environment is turned off", () => {
-    const offCommands: Array<ReadonlyArray<string>> = [];
-    const status = JSON.stringify({
-      Self: { DNSName: "desktop.tail.ts.net." },
-      Web: {
-        "desktop.tail.ts.net:443": {
-          Handlers: { "/": { Proxy: "http://127.0.0.1:4173" } },
-        },
-      },
-    });
-    return withHarness(
-      emptyNetworkInterfaces,
-      Effect.gen(function* () {
-        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* settings.setTailscaleServe({ enabled: true, port: Option.some(443) });
-        yield* serverExposure.configureFromSettings({ port: 4173 });
-
-        // This is the persisted setting changed by the local-environment IPC entry point before
-        // it requests a relaunch. The running exposure state still reflects the launch in flight.
-        yield* settings.setLocalEnvironmentEnabled(false);
-        yield* serverExposure.disableRetiredTailscaleServe;
-
-        assert.deepEqual(offCommands, [["serve", "--https=443", "--set-path=/", "off"]]);
       }),
       {},
       layerMockSpawner(status, (args) => {
