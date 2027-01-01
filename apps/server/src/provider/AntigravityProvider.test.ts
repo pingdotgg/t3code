@@ -599,6 +599,44 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("ignores a retry sign-in error only when a live session has restored models", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      let attempts = 0;
+      const harness = yield* makeHarness({
+        refreshModels: Effect.suspend((): Effect.Effect<void> => {
+          attempts++;
+          return Deferred.await(release).pipe(Effect.andThen(harness.provider.onAuthRequired));
+        }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("30 seconds");
+      expect(attempts).toBe(1);
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      const live = yield* harness.provider.snapshot.getSnapshot;
+      expect(live.models.length).toBeGreaterThan(0);
+      yield* Deferred.succeed(release, undefined);
+      yield* TestClock.adjust("1 second");
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: live.models,
+      });
+
+      yield* harness.provider.onSignedOut;
+      expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
+      yield* harness.provider.onSignedIn;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("30 seconds");
+      expect(attempts).toBe(2);
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        status: "warning",
+        auth: { status: "unauthenticated" },
+      });
+    }),
+  );
+
   it.effect("replaces live model choices and accepts an empty catalog", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

@@ -412,6 +412,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const usageRead = yield* FiberHandle.make();
   const catalogRetry = yield* FiberHandle.make();
   let liveCatalogRevision = 0;
+  const isStaleRetry = (revision: number | undefined) =>
+    revision !== undefined && revision !== liveCatalogRevision;
   // Manual refreshes and retries share only the running probe. Never reuse its result.
   const refreshModels = yield* Effect.cachedWithTTL(options.refreshModels, 0);
   const needsCatalog = SubscriptionRef.get(metadata).pipe(
@@ -656,7 +658,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     if (!settings.enabled) return;
     const retryRevision = yield* AntigravityCatalogRetry;
-    if (retryRevision !== undefined && retryRevision !== liveCatalogRevision) return;
+    if (isStaleRetry(retryRevision)) return;
     const fresh = session?.resumed !== true;
     const modelSlug = sessionModelSlug(started.sessionSetupResult);
     // A new chat can start at another level than the one the catalog probe recorded for the model.
@@ -676,7 +678,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
-        (retryRevision !== undefined && retryRevision !== liveCatalogRevision) ||
+        isStaleRetry(retryRevision) ||
         (state.authRevision !== before.authRevision &&
           state.draft.auth.status === "unauthenticated")
       ) {
@@ -798,8 +800,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const authoritative = update?.fromCatalogProbe === true;
     const retryRevision = yield* AntigravityCatalogRetry;
     yield* SubscriptionRef.updateSome(metadata, (state) => {
-      if (retryRevision !== undefined && retryRevision !== liveCatalogRevision)
-        return Option.none();
+      if (isStaleRetry(retryRevision)) return Option.none();
       if (state.draft.auth.status !== "authenticated") return Option.none();
       observeThinkingLevels(configOptions, authoritative);
       const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
@@ -850,13 +851,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     });
   });
 
-  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
+  const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* (
+    retryRevision?: number,
+  ) {
+    if (isStaleRetry(retryRevision)) return;
     yield* resetUsage;
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
-      state.draft.supportedRuntimeModes,
-      {
+    const previousModes = yield* SubscriptionRef.modifySome(metadata, (state) => {
+      // A live session can restore the catalog while the usage read is stopping.
+      if (isStaleRetry(retryRevision)) return [null, Option.none()] as const;
+      const cleared = {
         authRevision: state.authRevision + 1,
         supportsAudioInput: false,
         draft: {
@@ -876,8 +881,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           supportsTextGeneration: false,
           usageLimits: undefined,
         },
-      } satisfies AntigravityProviderState,
-    ]);
+      } satisfies AntigravityProviderState;
+      return [state.draft.supportedRuntimeModes, Option.some(cleared)] as const;
+    });
+    if (previousModes === null) return;
     yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
     // Enrichment keeps published limits, so only a health check removes the old account's.
     yield* Deferred.await(republish).pipe(
@@ -967,7 +974,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ),
     onSignedOut: FiberHandle.clear(catalogRetry).pipe(Effect.andThen(clearAccountMetadata())),
     // A retry can itself report an auth error. Let it exit after publishing the warning.
-    onAuthRequired: clearAccountMetadata(),
+    onAuthRequired: Effect.flatMap(AntigravityCatalogRetry, clearAccountMetadata),
     snapshotForCwd,
   };
 });
