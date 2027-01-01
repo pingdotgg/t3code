@@ -447,7 +447,7 @@ function listCapabilityModels(input: {
     ...providerText.split(/[^\p{L}\p{N}\p{M}]+/u),
   ]);
   const modelText = (model: ServerProviderModel) =>
-    foldSearchText(`${model.slug} ${model.name} ${model.subProvider ?? ""}`);
+    foldSearchText([model.slug, model.name, model.subProvider, ...(model.aliases ?? [])].join(" "));
   // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
   const modelTerms = input.searchTerms.filter(
     (term) =>

@@ -230,6 +230,52 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("recovers a run whose release write failed without launching it again", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    yield* TestClock.setTime(Date.parse(now));
+    yield* insertRow(
+      sql,
+      { id: "blocked", next: "2026-09-09T12:01:00.000Z", enabled: 1, status: "never" },
+      now,
+    );
+    yield* sql`CREATE TRIGGER fail_write BEFORE UPDATE OF last_run_status ON scheduled_tasks
+      WHEN OLD.last_run_status = 'running'
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`;
+    const read = sql<{ status: string; next: string | null; count: number }>`
+      SELECT last_run_status AS status, next_run_at AS next, run_count AS count
+      FROM scheduled_tasks WHERE task_id = 'blocked'
+    `;
+    let launches = 0;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.runNow({ id: ScheduledTaskId.make("blocked") }).pipe(Effect.exit);
+      assert.equal((yield* read)[0]?.status, "running");
+      yield* sql`DROP TRIGGER fail_write`;
+      yield* TestClock.adjust("10 seconds");
+      const [recovered] = yield* read;
+      assert.equal(recovered?.status, "failed");
+      assert.equal(recovered?.count, 1);
+      assert.isAbove(Date.parse(recovered?.next ?? ""), Date.parse(now));
+      assert.equal(launches, 1);
+    }).pipe(
+      Effect.provide(
+        makeScheduledTaskServiceLayer({
+          sql,
+          decorateLaunch: (real) => ({
+            ...real,
+            launch: () => {
+              launches += 1;
+              return Effect.die("launch failed");
+            },
+          }),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect(
   "releases interrupted runs on startup and still executes due tasks, skipping corrupt rows",
   () =>
@@ -477,6 +523,97 @@ it.effect("a server stop before a one-time run is dispatched still sends it afte
     );
     assert.deepEqual(yield* Ref.get(launches), ["Run task"]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+const createRecurringTask = (threadMode: "continue" | "fresh_session", enabled = true) =>
+  Effect.gen(function* () {
+    const projects = yield* ProjectService.ProjectService;
+    const service = yield* ScheduledTaskService.ScheduledTaskService;
+    const project = yield* projects.create({
+      commandId: CommandId.make("command:project"),
+      projectId: ProjectId.make("project:test"),
+      title: "Test",
+      workspaceRoot: import.meta.dirname,
+    });
+    const { task } = yield* service.upsert({
+      title: "Triage",
+      prompt: "Check issues",
+      enabled,
+      schedule: { type: "interval", everyMs: 60_000 },
+      projectId: project.id,
+      threadMode,
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    });
+    return { service, id: task.id };
+  });
+
+it.effect.each([
+  { threadMode: "continue", trigger: "scheduled", enabled: true },
+  { threadMode: "fresh_session", trigger: "manual", enabled: false },
+] as const)(
+  "a $trigger $threadMode run (enabled=$enabled) reuses its first thread when the first binding write fails",
+  ({ threadMode, trigger, enabled }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { service, id } = yield* createRecurringTask(threadMode, enabled);
+      // FAIL preserves the trigger's insert, so only the first write is rejected.
+      yield* sql`CREATE TEMP TABLE failed_binding (thread_id TEXT)`;
+      yield* sql`
+        CREATE TEMP TRIGGER fail_first_binding BEFORE UPDATE OF thread_id ON scheduled_tasks
+        WHEN NEW.thread_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM failed_binding)
+        BEGIN
+          INSERT INTO failed_binding VALUES (NEW.thread_id);
+          SELECT RAISE(FAIL, 'binding write failed');
+        END
+      `;
+
+      const run = (count: number) =>
+        Effect.gen(function* () {
+          if (trigger === "manual") {
+            yield* TestClock.adjust("1 second");
+            return (yield* service.runNow({ id })).task;
+          }
+          yield* TestClock.adjust("1 minute");
+          return yield* service.subscribeList().pipe(
+            Stream.map(({ tasks }) => tasks[0]),
+            Stream.filter((task) => task?.runCount === count),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+        });
+      const first = yield* run(1);
+      const second = yield* run(2);
+      const [failed] = yield* sql<{ thread_id: string }>`SELECT thread_id FROM failed_binding`;
+      assert.isDefined(failed);
+      assert.equal(first?.lastRunStatus, "succeeded");
+      assert.equal(first?.threadId, failed.thread_id);
+      assert.equal(second?.lastRunStatus, "succeeded");
+      assert.equal(second?.threadId, failed.thread_id);
+    }).pipe(Effect.provide(makeScheduledTaskServiceLayer())),
+);
+
+it.effect("completion respects an edit that cleared the first binding during dispatch", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { service, id } = yield* createRecurringTask("continue");
+    // Simulate clearing the thread after the binding landed but before completion.
+    yield* sql`
+      CREATE TEMP TRIGGER clear_binding AFTER UPDATE OF thread_id ON scheduled_tasks
+      WHEN NEW.thread_id IS NOT NULL AND NEW.updated_at = NEW.last_run_at
+      BEGIN
+        UPDATE scheduled_tasks SET thread_id = NULL, updated_at = '2026-09-09T12:00:01.000Z'
+        WHERE task_id = NEW.task_id;
+      END
+    `;
+    const { task, threadId } = yield* service.runNow({ id });
+    assert.isNotNull(threadId);
+    assert.equal(task.lastRunStatus, "succeeded");
+    assert.isNull(task.threadId);
+    assert.isNull((yield* service.list()).tasks[0]?.threadId);
+  }).pipe(Effect.provide(makeScheduledTaskServiceLayer())),
 );
 
 it.effect("a server stop after a continue task's first launch was accepted keeps its thread", () =>
