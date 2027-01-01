@@ -179,6 +179,7 @@ export function withPendingModelWrites<T extends SettingTarget>(
 function previewModelWrite(
   registry: AtomRegistry.AtomRegistry,
   settingsAtom: Atom.Atom<ServerSettings | null>,
+  sessionGeneration: Atom.Atom<number>,
   write: { readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch },
   plan: (settings: ServerSettings) => ServerSettingsPatch,
 ) {
@@ -230,15 +231,24 @@ function previewModelWrite(
     registry.update(pendingModelWritesAtom, (writes) =>
       writes.map((item) => (item === entry ? { ...entry, saved } : item)),
     );
+    // A reconnect starts with a snapshot, even when its model values are identical.
+    // A lazily mounted session counter first goes from zero to one on the current session.
+    const stopSession = registry.subscribe(sessionGeneration, (generation) => {
+      if (generation > 1) clear();
+    });
     const stop = registry.subscribe(selections, (current) => {
       const index = earlier.findIndex((previous) => Equal.equals(previous, current));
       if (index >= 0) {
         earlier.splice(0, index + 1);
         return;
       }
+      clear();
+    });
+    function clear() {
+      stopSession();
       stop();
       remove();
-    });
+    }
   };
 }
 
@@ -258,6 +268,7 @@ export function saveScopedWrites<
   queue: ReturnType<typeof createSettingsSaveQueue>,
   registry: AtomRegistry.AtomRegistry,
   settingsAtom: (id: EnvironmentId) => Atom.Atom<ServerSettings | null>,
+  sessionGenerationAtom: (id: EnvironmentId) => Atom.Atom<number>,
   persist: (
     environmentId: EnvironmentId,
     patch: ServerSettingsPatch,
@@ -273,7 +284,13 @@ export function saveScopedWrites<
   return writeToEnvironments(environments, async ({ environmentId, write }) => {
     const replan = (settings: ServerSettings | null) =>
       replanScopedWrite(targets, plan, write, settings);
-    const settle = previewModelWrite(registry, settingsAtom(environmentId), write, replan);
+    const settle = previewModelWrite(
+      registry,
+      settingsAtom(environmentId),
+      sessionGenerationAtom(environmentId),
+      write,
+      replan,
+    );
     let sent: { patch: ServerSettingsPatch; previous: ServerSettings } | null = null;
     const result = await queue(
       environmentId,

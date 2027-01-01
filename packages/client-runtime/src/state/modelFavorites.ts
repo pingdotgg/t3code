@@ -24,7 +24,8 @@ type Row = Favorites[number];
 interface PendingFavorite {
   readonly row: Row;
   readonly favorite: boolean;
-  confirmedGeneration?: number;
+  readonly echoes: { generation?: number; writes: { favorite: boolean }[] };
+  readonly sync: () => Promise<void>;
   readonly dispose: () => void;
 }
 
@@ -93,7 +94,10 @@ export async function togglePickerFavorite({
   const hasRow = (list: Favorites) => list.some((saved) => matches(providers, row, saved));
   const favorite = !(previous?.favorite ?? hasRow(favorites));
   const release = registry.mount(atom);
+  const echoes = previous?.echoes ?? { writes: [] };
   const choice: PendingFavorite = {
+    echoes,
+    sync: () => sync(),
     row,
     favorite,
     dispose: () => {
@@ -114,24 +118,28 @@ export async function togglePickerFavorite({
   };
 
   let attemptedGeneration: number | undefined;
+  let confirmed = false;
   let sending = false;
   const sync = async (): Promise<void> => {
-    if (sending) return;
     const state = AsyncResult.getOrElse(registry.get(connectionAtom), () => null);
     if (state?.phase === "blocked") return finish();
     if (state?.phase !== "connected") return;
     const current = registry.get(settingsAtom);
-    if (choice.confirmedGeneration !== undefined) {
-      // A new connection has an authoritative snapshot, even if we missed the echo.
-      if (state.generation !== choice.confirmedGeneration) return finish();
-      // Two quick presses can bring us back to the original value before either
-      // config echo arrives. That snapshot cannot confirm the second write.
-      if (
-        previous?.confirmedGeneration === state.generation &&
-        current?.favorites === settings.favorites
-      )
-        return;
-      if (current?.favorites && hasRow(current.favorites) === favorite) finish();
+    if (echoes.generation !== state.generation) {
+      // The new session will never deliver the old session's config updates.
+      if (confirmed) return finish();
+      echoes.generation = state.generation;
+      echoes.writes = [];
+    }
+    // Consume this row's changes in send order, even while a reply is in flight.
+    // In a star/unstar/star sequence the first star cannot confirm the last one.
+    if (current?.favorites && echoes.writes.length) {
+      const starred = hasRow(current.favorites);
+      while (echoes.writes[0]?.favorite === starred) echoes.writes.shift();
+    }
+    if (sending) return;
+    if (confirmed) {
+      if (echoes.writes.length === 0) finish();
       return;
     }
 
@@ -140,6 +148,8 @@ export async function togglePickerFavorite({
     if (!current || attemptedGeneration === state.generation) return;
     attemptedGeneration = state.generation;
     sending = true;
+    const request = { favorite };
+    echoes.writes.push(request);
     const result = await save(
       favoriteModelPatch(
         current,
@@ -151,19 +161,18 @@ export async function togglePickerFavorite({
       ),
     );
     sending = false;
-    if (
+    confirmed =
       result?._tag === "Success" &&
-      result.value.favorites &&
-      hasRow(result.value.favorites) === favorite
-    ) {
-      choice.confirmedGeneration = state.generation;
+      result.value.favorites !== null &&
+      hasRow(result.value.favorites) === favorite;
+    if (!confirmed) {
+      // A rejected write has no echo, even if another tap has replaced this one.
+      echoes.writes = echoes.writes.filter((write) => write !== request);
     }
-    if (!registry.get(atom).includes(choice)) return;
-    if (
-      !result ||
-      (choice.confirmedGeneration === undefined && !isFavoriteConnectionFailure(result))
-    )
-      return finish();
+    const active = registry.get(atom).find((item) => item.echoes === echoes);
+    if (active !== choice) return active?.sync();
+    if (!confirmed && (!result || !isFavoriteConnectionFailure(result))) return finish();
+    if (confirmed && state.generation !== echoes.generation) return finish();
     // Config or connection changes may have arrived while awaiting the reply.
     return sync();
   };

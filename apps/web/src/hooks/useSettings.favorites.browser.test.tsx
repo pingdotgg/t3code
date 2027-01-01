@@ -287,6 +287,27 @@ describe("environment favorite toggles", () => {
     expect(fixture.starred()).toBe(false);
   });
 
+  it("keeps the third tap selected through all three delayed echoes", async () => {
+    await using fixture = await setup();
+    const { registry, durable, writes, mount, click } = fixture;
+    await mount();
+    const saves = [click(), click(), click()];
+    await act(async () => {});
+    const echoes: ServerSettings[] = [];
+    for (const [index, save] of saves.entries()) {
+      writes[index]!.finish();
+      await save;
+      echoes.push(durable.get(primaryId)!);
+    }
+    for (const settings of echoes) {
+      await act(() => registry.set(settingsAtom(primaryId), settings));
+      expect(fixture.starred()).toBe(true);
+    }
+    // A later change from another client must be visible.
+    await act(() => registry.set(settingsAtom(primaryId), initialSettings));
+    expect(fixture.starred()).toBe(false);
+  });
+
   it.each([false, true])(
     "toggles twice before any server echo when initially favorited=%s",
     async (initiallyFavorited) => {
@@ -310,6 +331,12 @@ describe("environment favorite toggles", () => {
       writes[1]!.finish();
       await second;
       expect(durable.get(primaryId)!.favorites).toEqual(favorites);
+      await act(() =>
+        registry.set(settingsAtom(primaryId), {
+          ...settings,
+          favorites: [...favorites, { provider, model: "another" }],
+        }),
+      );
       await act(() => registry.set(settingsAtom(primaryId), stale));
       expect(fixture.starred()).toBe(initiallyFavorited);
       await act(() => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));

@@ -7,6 +7,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 
+import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
@@ -35,6 +36,7 @@ function useSaveWrites() {
       queueSettingsSave,
       appAtomRegistry,
       serverEnvironment.settingsValueAtom,
+      environmentCatalog.sessionGenerationAtom,
       (environmentId, patch) => updateSettings({ environmentId, input: { patch } }),
     );
 }
