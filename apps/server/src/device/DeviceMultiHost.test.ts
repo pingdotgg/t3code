@@ -21,21 +21,19 @@ it.effect("keeps hosts independent when serials collide and another host fails",
           Response.json(
             request.url.endsWith("/rpc")
               ? { result: { ok: true } }
-              : request.url.endsWith("/vendor/serve-sim/grid/api")
-                ? { devices: [] }
-                : {
-                    simulators: [],
-                    emulators: [
-                      {
-                        id: "emulator-5554",
-                        name: "Pixel",
-                        version: "36",
-                        platform: "android",
-                        booted: true,
-                        physical: false,
-                      },
-                    ],
-                  },
+              : {
+                  simulators: [],
+                  emulators: [
+                    {
+                      id: "emulator-5554",
+                      name: "Pixel",
+                      version: "36",
+                      platform: "android",
+                      booted: true,
+                      physical: false,
+                    },
+                  ],
+                },
           ),
         ),
       ),
@@ -43,12 +41,7 @@ it.effect("keeps hosts independent when serials collide and another host fails",
     const host = (id: string, failed = false): DeviceHost.DeviceHost["Service"] => {
       const run = (command: string) =>
         Effect.succeed({
-          stdout:
-            command === "emulator"
-              ? ""
-              : command === "xcrun"
-                ? '{"devices":{}}'
-                : " V....D libx264",
+          stdout: command === "emulator" ? "" : " V....D libx264",
           stderr: "",
           code: 0,
         });

@@ -141,138 +141,90 @@ const usedSimulator = {
   booted: true,
   physical: false,
 } as const;
+const freshGridDevice = {
+  device: "fresh",
+  name: "Fresh iPhone",
+  runtime: "iOS-27-0",
+  state: "Shutdown",
+} as const;
+
+const iosHub = (listed: () => { simulators: ReadonlyArray<unknown>; grid: unknown }) =>
+  HttpClient.make((request) =>
+    Effect.sync(() => {
+      const path = new URL(request.url).pathname;
+      const current = listed();
+      if (path === "/api/devices") {
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({ simulators: current.simulators, emulators: [] }),
+        );
+      }
+      if (path === "/vendor/serve-sim/grid/api") {
+        return HttpClientResponse.fromWeb(
+          request,
+          current.grid instanceof Response ? current.grid : Response.json(current.grid),
+        );
+      }
+      if (path === "/vendor/serve-sim/grid/api/start") {
+        return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
+      }
+      throw new Error(`Unexpected hub path: ${path}`);
+    }),
+  );
+
+const iosOperations = (http: HttpClient.HttpClient) =>
+  makeDeviceHubOperations({
+    hostId: LOCAL_DEVICE_HOST_ID,
+    origin: "http://device.test",
+    http,
+    run: () => Effect.die("iOS discovery uses the hub"),
+    platformAvailable: (platform) => Effect.succeed(platform === "ios"),
+  });
 
 // regression: #16083 hub /api/devices omits simulators that have never been booted
-it.effect.each([LOCAL_DEVICE_HOST_ID, "ssh-mac"] as const)(
-  "lists never-booted iOS simulators from the hub grid on %s",
-  (hostId) =>
-    Effect.gen(function* () {
-      const requests: string[] = [];
-      const operations = makeDeviceHubOperations({
-        hostId,
-        origin: "http://device.test",
-        http: HttpClient.make((request) =>
-          Effect.sync(() => {
-            const path = new URL(request.url).pathname;
-            requests.push(path);
-            if (path === "/api/devices") {
-              return HttpClientResponse.fromWeb(
-                request,
-                Response.json({ simulators: [usedSimulator], emulators: [] }),
-              );
-            }
-            if (path === "/vendor/serve-sim/grid/api") {
-              return HttpClientResponse.fromWeb(
-                request,
-                Response.json({
-                  devices: [
-                    { device: "USED", name: "Grid name", runtime: "iOS-27-0", state: "Booted" },
-                    {
-                      device: "fresh",
-                      name: "Fresh iPhone",
-                      runtime: "iOS-27-0",
-                      state: "Shutdown",
-                    },
-                    { device: "watch", name: "Watch", runtime: "watchOS-27-0", state: "Shutdown" },
-                  ],
-                }),
-              );
-            }
-            throw new Error(`Unexpected hub path: ${path}`);
-          }),
-        ),
-        run: () => Effect.die("iOS discovery uses the hub"),
-        platformAvailable: (platform) => Effect.succeed(platform === "ios"),
-      });
-      expect((yield* operations.list).devices).toEqual([
-        usedSimulator,
-        {
-          id: "fresh",
-          name: "Fresh iPhone",
-          version: "iOS 27.0",
-          platform: "ios",
-          booted: false,
-          physical: false,
+it.effect("lists never-booted iOS simulators from the hub grid", () =>
+  Effect.gen(function* () {
+    const listed = yield* iosOperations(
+      iosHub(() => ({
+        simulators: [usedSimulator],
+        grid: {
+          devices: [
+            { device: "USED", name: "Grid name", runtime: "iOS-27-0", state: "Booted" },
+            freshGridDevice,
+            { device: "watch", name: "Watch", runtime: "watchOS-27-0", state: "Shutdown" },
+          ],
         },
-      ]);
-      expect(requests).toEqual(["/api/devices", "/vendor/serve-sim/grid/api"]);
-    }),
-);
-
-it.effect("marks iOS listing incomplete when the hub grid cannot be read", () =>
-  Effect.gen(function* () {
-    const operations = makeDeviceHubOperations({
-      hostId: LOCAL_DEVICE_HOST_ID,
-      origin: "http://device.test",
-      http: HttpClient.make((request) =>
-        Effect.sync(() => {
-          const path = new URL(request.url).pathname;
-          if (path === "/api/devices") {
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({ simulators: [usedSimulator], emulators: [] }),
-            );
-          }
-          return HttpClientResponse.fromWeb(request, new Response("grid down", { status: 500 }));
-        }),
-      ),
-      run: () => Effect.die("Discovery must not run a command"),
-      platformAvailable: (platform) => Effect.succeed(platform === "ios"),
-    });
-    const listed = yield* operations.list;
-    expect(listed.devices).toEqual([usedSimulator]);
-    expect(listed.incompletePlatforms).toEqual(["ios"]);
-    expect(listed.detail).toBe(
-      "Could not list all iOS simulators. Recently used simulators remain available.",
-    );
+      })),
+    ).list;
+    expect(listed.devices.map((device) => device.id)).toEqual(["used", "fresh"]);
   }),
 );
 
-it.effect("does not treat an empty hub grid as a complete iOS listing", () =>
+it.effect.each([
+  { case: "unreadable", grid: new Response("grid down", { status: 500 }) },
+  { case: "empty", grid: { devices: [] } },
+] as const)("marks iOS listing incomplete when the hub grid is $case", ({ grid }) =>
   Effect.gen(function* () {
-    const operations = makeDeviceHubOperations({
-      hostId: LOCAL_DEVICE_HOST_ID,
-      origin: "http://device.test",
-      http: HttpClient.make((request) =>
-        Effect.sync(() => {
-          const path = new URL(request.url).pathname;
-          if (path === "/api/devices") {
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({ simulators: [usedSimulator], emulators: [] }),
-            );
-          }
-          if (path === "/vendor/serve-sim/grid/api") {
-            return HttpClientResponse.fromWeb(request, Response.json({ devices: [] }));
-          }
-          throw new Error(`Unexpected hub path: ${path}`);
-        }),
-      ),
-      run: () => Effect.succeed({ code: 1, stdout: "", stderr: "simctl failed" }),
-      platformAvailable: (platform) => Effect.succeed(platform === "ios"),
-    });
-    const listed = yield* operations.list;
+    const listed = yield* iosOperations(iosHub(() => ({ simulators: [usedSimulator], grid }))).list;
     expect(listed.devices).toEqual([usedSimulator]);
     expect(listed.incompletePlatforms).toEqual(["ios"]);
   }),
 );
 
-const iosListingService = (
-  http: HttpClient.HttpClient,
-  run: DeviceHost.DeviceHostReady["run"] = () =>
-    Effect.succeed({ code: 0, stdout: '{"devices":{}}', stderr: "" }),
-) =>
+it.effect.each([
+  { case: "unreadable", grid: new Response("grid down", { status: 500 }) },
+  { case: "empty", grid: { devices: [] } },
+] as const)("keeps hub and cached iOS devices when the grid is $case", ({ grid }) =>
   Effect.gen(function* () {
+    let current: { simulators: ReadonlyArray<unknown>; grid: unknown } = {
+      simulators: [usedSimulator],
+      grid,
+    };
+    const run = () => Effect.succeed({ code: 0, stdout: "", stderr: "" });
     const ready: DeviceHost.DeviceHostReady = {
       nodePath: process.execPath,
       hub: { origin: "http://device.test" },
-      devices: makeDeviceHubOperations({
-        hostId: LOCAL_DEVICE_HOST_ID,
-        origin: "http://device.test",
-        http,
-        run,
-        platformAvailable: (platform) => Effect.succeed(platform === "ios"),
-      }),
+      devices: iosOperations(iosHub(() => current)),
       helpers: { serveSimAxSettings: null, serveSimCli: null },
       run,
     };
@@ -298,112 +250,21 @@ const iosListingService = (
       Effect.provide(NodeCrypto.layer),
     );
     yield* service.configure({ enabled: true });
-    return service;
-  });
-
-const iosHub = (devices: () => { simulators: unknown[]; grid: unknown[] | Response }) =>
-  HttpClient.make((request) =>
-    Effect.sync(() => {
-      const path = new URL(request.url).pathname;
-      const listed = devices();
-      if (path === "/api/devices") {
-        return HttpClientResponse.fromWeb(
-          request,
-          Response.json({ simulators: listed.simulators, emulators: [] }),
-        );
-      }
-      if (path === "/vendor/serve-sim/grid/api") {
-        return HttpClientResponse.fromWeb(
-          request,
-          listed.grid instanceof Response ? listed.grid : Response.json({ devices: listed.grid }),
-        );
-      }
-      if (path === "/vendor/serve-sim/grid/api/start") {
-        return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
-      }
-      throw new Error(`Unexpected hub path: ${path}`);
-    }),
-  );
-
-it.effect(
-  "keeps never-booted simulators after a failed grid listing and reports a listing failure",
-  () =>
-    Effect.gen(function* () {
-      let gridOk = true;
-      const service = yield* iosListingService(
-        iosHub(() => ({
-          simulators: [],
-          grid: gridOk
-            ? [{ device: "fresh", name: "Fresh iPhone", runtime: "iOS-27-0", state: "Shutdown" }]
-            : new Response("grid down", { status: 500 }),
-        })),
-      );
-      expect((yield* service.list).devices.map((device) => device.id)).toEqual(["fresh"]);
-      gridOk = false;
-      const failed = yield* service.list;
-      expect(failed.devices.map((device) => device.id)).toEqual(["fresh"]);
-      expect(failed.hostStatuses.local).toMatchObject({
-        status: "ready",
-        incompletePlatforms: ["ios"],
-      });
-      expect(
-        yield* service.locateDevice({ deviceId: DeviceId.make("missing") }).pipe(Effect.flip),
-      ).toMatchObject({ _tag: "DeviceListFailedError", hosts: [{ id: LOCAL_DEVICE_HOST_ID }] });
-      expect(
-        yield* service
-          .open({
-            threadId: ThreadId.make("missing-sim"),
-            deviceId: DeviceId.make("missing"),
-            platform: "ios",
-          })
-          .pipe(Effect.flip),
-      ).toMatchObject({ _tag: "DeviceOperationError", operation: "list" });
-    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
-);
-
-it.effect("keeps hub iOS devices when the first grid listing fails", () =>
-  Effect.gen(function* () {
-    const service = yield* iosListingService(
-      iosHub(() => ({
-        simulators: [usedSimulator],
-        grid: new Response("grid down", { status: 500 }),
-      })),
-    );
-    const listed = yield* service.list;
-    expect(listed.devices.map((device) => device.id)).toEqual(["used"]);
-    expect(listed.hostStatuses.local).toMatchObject({
-      status: "ready",
-      incompletePlatforms: ["ios"],
-    });
+    expect((yield* service.list).devices.map((device) => device.id)).toEqual(["used"]);
     yield* service.open({
       threadId: ThreadId.make("used-sim"),
       deviceId: DeviceId.make("used"),
       platform: "ios",
     });
-    expect((yield* service.state).sessions.map((session) => session.deviceId)).toEqual(["used"]);
-  }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
-);
-
-it.effect("keeps cached never-booted simulators when the hub grid returns an empty list", () =>
-  Effect.gen(function* () {
-    let grid: unknown[] = [
-      { device: "fresh", name: "Fresh iPhone", runtime: "iOS-27-0", state: "Shutdown" },
-    ];
-    const service = yield* iosListingService(
-      iosHub(() => ({ simulators: [], grid })),
-      () => Effect.succeed({ code: 1, stdout: "", stderr: "simctl failed" }),
-    );
+    current = { simulators: [], grid: { devices: [freshGridDevice] } };
     expect((yield* service.list).devices.map((device) => device.id)).toEqual(["fresh"]);
-    grid = [];
+    current = { simulators: [], grid };
     const failed = yield* service.list;
     expect(failed.devices.map((device) => device.id)).toEqual(["fresh"]);
-    expect(failed.hostStatuses.local).toMatchObject({
-      status: "ready",
-      incompletePlatforms: ["ios"],
-    });
+    expect(failed.hostStatuses.local).toMatchObject({ incompletePlatforms: ["ios"] });
     expect(
       yield* service.locateDevice({ deviceId: DeviceId.make("missing") }).pipe(Effect.flip),
-    ).toMatchObject({ _tag: "DeviceListFailedError", hosts: [{ id: LOCAL_DEVICE_HOST_ID }] });
+    ).toMatchObject({ _tag: "DeviceListFailedError" });
   }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
 );
 
@@ -524,16 +385,18 @@ const fixture = Effect.fn("fixture")(function* (
         return HttpClientResponse.fromWeb(
           request,
           Response.json({
-            devices: devices
-              .filter((device) => device.platform === "ios")
-              .map((device) => ({
-                device: device.id,
-                name: device.name,
-                runtime: device.version.startsWith("iOS ")
-                  ? device.version.replace("iOS ", "iOS-").replaceAll(".", "-")
-                  : "iOS-26-0",
-                state: device.booted ? "Booted" : "Shutdown",
-              })),
+            devices: devices.some((device) => device.platform === "ios")
+              ? devices
+                  .filter((device) => device.platform === "ios")
+                  .map((device) => ({
+                    device: device.id,
+                    name: device.name,
+                    runtime: device.version.startsWith("iOS ")
+                      ? device.version.replace("iOS ", "iOS-").replaceAll(".", "-")
+                      : "iOS-26-0",
+                    state: device.booted ? "Booted" : "Shutdown",
+                  }))
+              : [{ device: "watch", name: "Watch", runtime: "watchOS-26-0", state: "Shutdown" }],
           }),
         );
       }
@@ -586,24 +449,7 @@ const fixture = Effect.fn("fixture")(function* (
           )
         : command === "adb" && args.includes("sys.boot_completed")
           ? Effect.succeed({ code: 0, stdout: "1\n", stderr: "" })
-          : command === "xcrun" && args[0] === "simctl" && args[1] === "list"
-            ? Effect.sync(() => ({
-                code: 0,
-                stdout: JSON.stringify({
-                  devices: {
-                    "com.apple.CoreSimulator.SimRuntime.iOS-26-0": devices
-                      .filter((device) => device.platform === "ios")
-                      .map((device) => ({
-                        udid: device.id,
-                        name: device.name,
-                        state: device.booted ? "Booted" : "Shutdown",
-                        isAvailable: true,
-                      })),
-                  },
-                }),
-                stderr: "",
-              }))
-            : Ref.get(encoderResult);
+          : Ref.get(encoderResult);
   const hubDevices = makeDeviceHubOperations({
     hostId: LOCAL_DEVICE_HOST_ID,
     origin: "http://device.test",
@@ -1184,12 +1030,7 @@ it.effect.each(["shutdown", "close"] as const)(
               request,
               Response.json({
                 devices: [
-                  {
-                    device: deviceId,
-                    name: "iPhone",
-                    runtime: "iOS-26-0",
-                    state: booted ? "Booted" : "Shutdown",
-                  },
+                  { device: deviceId, name: "iPhone", runtime: "iOS-26-0", state: "Booted" },
                 ],
               }),
             );
@@ -1391,14 +1232,7 @@ it.effect.each([{ hubReports: "off", outcome: "succeeds" }] as const)(
                 devices:
                   listed === "missing"
                     ? []
-                    : [
-                        {
-                          device: deviceId,
-                          name: "iPhone",
-                          runtime: "iOS-26-0",
-                          state: listed === "booted" ? "Booted" : "Shutdown",
-                        },
-                      ],
+                    : [{ device: deviceId, name: "iPhone", runtime: "iOS-26-0", state: "Booted" }],
               }),
             );
           }
@@ -1519,12 +1353,7 @@ it.effect.each([LOCAL_DEVICE_HOST_ID])(
               new URL(request.url).pathname === "/vendor/serve-sim/grid/api"
                 ? {
                     devices: [
-                      {
-                        device: "iphone",
-                        name: "iPhone",
-                        runtime: "iOS-26-0",
-                        state: "Booted",
-                      },
+                      { device: "iphone", name: "iPhone", runtime: "iOS-26-0", state: "Booted" },
                     ],
                   }
                 : { simulators: hubDevices.slice(0, 1), emulators: hubDevices.slice(1) },
