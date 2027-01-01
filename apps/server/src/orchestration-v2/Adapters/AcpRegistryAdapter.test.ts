@@ -1773,6 +1773,7 @@ describe("AcpRegistryAdapter", () => {
           .pendingBackgroundTasks?.length ?? 0) > 0,
       );
       assert.isTrue(yield* reg.harness.session.hasPendingBackgroundWork!);
+      const stored = reg.thread.currentProviderThread();
       yield* emit(
         reg.controller(),
         u.term("term-1", { exitStatus: { exitCode: 0 } }),
@@ -1785,6 +1786,44 @@ describe("AcpRegistryAdapter", () => {
       assert.isUndefined(cleared.sessionScoped);
       assert.equal(cleared.providerThread.status, "idle");
       assert.isFalse(yield* reg.harness.session.hasPendingBackgroundWork!);
+
+      // The next run can start before the server has stored the roster without the terminal.
+      const resumed = yield* reg.harness.session.resumeThread({ providerThread: stored });
+      assert.deepEqual(resumed.pendingBackgroundTasks, []);
+      const seen = new Set(reg.harness.events());
+      yield* reg.thread.startTurn("next prompt", { providerThread: stored });
+      const started = yield* reg.harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => !seen.has(e),
+      );
+      assert.deepEqual(started.providerThread.pendingBackgroundTasks, []);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("lists nothing after a Stop restarts the agent, whatever the server still lists", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/local-acp" },
+        runtime: {
+          onPrompt: emitPrompt(
+            ...claudeAccept(1),
+            u.term("term-1", { command: "sleep 60" }),
+            u.idle("end_turn", { background: [{ type: "terminal", terminalId: "term-1" }] }),
+          ),
+        },
+      });
+      const listed = [{ taskId: "ended", kind: "command" as const }];
+      const { turn } = yield* reg.thread.turn("test prompt", {
+        providerThread: { ...reg.thread.currentProviderThread(), pendingBackgroundTasks: listed },
+      });
+      const [started] = reg.harness.eventsOf("provider_thread.updated");
+      assert.deepEqual(started?.providerThread.pendingBackgroundTasks, []);
+
+      const stored = reg.thread.currentProviderThread();
+      assert.lengthOf(stored.pendingBackgroundTasks ?? [], 1);
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      const resumed = yield* reg.harness.session.resumeThread({ providerThread: stored });
+      assert.deepEqual(resumed.pendingBackgroundTasks, []);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -3013,6 +3052,25 @@ describe("AcpRegistryAdapter", () => {
           usageScope: "main_agent",
           usageStatus: "unavailable",
           hasSubagents: false,
+        });
+
+        yield* emit(
+          reg.controller(),
+          u.chunk("wake reply"),
+          u.idle("end_turn", { usage: secondUsage }),
+        );
+        yield* Queue.take(reg.offered);
+        const wake = yield* reg.thread.turn("v2 continuation", {
+          ...reg.continuation,
+          runOrdinal: 4,
+          providerTurnOrdinal: 4,
+        });
+        assert.deepEqual(readTurnUsage(yield* wake.turn.providerTurnId), {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 500,
+          outputTokens: 30,
         });
       }).pipe(Effect.provide(layerTest)),
   );

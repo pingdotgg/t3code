@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { copySorted } from "./Array.ts";
@@ -588,9 +589,32 @@ export function normalizeSelectionOptions(
   selection: ModelSelection,
   driver: string | undefined,
   capabilities: ModelCapabilities | null | undefined,
+  current?: ModelSelection | null,
 ): ModelSelection {
-  if (!capabilities || !selection.options?.length || driver === "antigravity") return selection;
+  if (!capabilities || driver === "antigravity") return selection;
   let selections = selection.options;
+  // An ACP provider choice can select the entire catalog. Restoring another model's saved
+  // provider would switch back before the agent can load the picked model.
+  if (
+    driver === "acpRegistry" &&
+    current?.instanceId === selection.instanceId &&
+    current.model !== selection.model
+  ) {
+    const provider = getModelSelectionStringOptionValue(current, "provider");
+    const selector = capabilities.optionDescriptors?.find(({ id }) => id === "provider");
+    if (selector?.type === "select") {
+      const withoutProvider = selections?.filter(({ id }) => id !== "provider");
+      selections =
+        provider && selector.options.some(({ id }) => id === provider)
+          ? [...(withoutProvider ?? []), { id: "provider", value: provider }]
+          : withoutProvider;
+    }
+  }
+  if (!selections?.length) {
+    return selection.options?.length
+      ? { instanceId: selection.instanceId, model: selection.model }
+      : selection;
+  }
   if (driver === "codex") {
     const saved = getModelSelectionStringOptionValue(selection, "serviceTier");
     const tier = capabilities.optionDescriptors?.find(({ id }) => id === "serviceTier");
@@ -619,15 +643,25 @@ export function normalizeSelectionOptions(
     : { instanceId: selection.instanceId, model: selection.model };
 }
 
-/** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
+/** A model picker's pick: re-picking the current model keeps its options, another model keeps only an ACP provider choice. */
 export function pickModelSelection(
   current: ModelSelection | null | undefined,
   instanceId: ProviderInstanceId,
   model: string,
+  entries: ReadonlyArray<{
+    readonly instanceId: ProviderInstanceId;
+    readonly driverKind: string;
+    readonly models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "capabilities">>;
+  }> = [],
 ): ModelSelection {
-  return current?.instanceId === instanceId && current.model === model
-    ? current
-    : createModelSelection(instanceId, model);
+  if (current?.instanceId === instanceId && current.model === model) return current;
+  const entry = entries.find((candidate) => candidate.instanceId === instanceId);
+  return normalizeSelectionOptions(
+    createModelSelection(instanceId, model),
+    entry?.driverKind,
+    entry?.models.find(({ slug }) => slug === model)?.capabilities,
+    current,
+  );
 }
 
 export function resolvePromptInjectedEffort(

@@ -149,8 +149,12 @@ function odfStyleMarks(
       "style:text-line-through-style",
       "style:text-position",
       "fo:text-transform",
+      "fo:font-variant",
     ])
       found[key] ??= properties[key]?.trim();
+    // Word turns a line off with its type alone, leaving out its style.
+    for (const line of ["style:text-underline", "style:text-line-through"])
+      found[`${line}-style`] ??= properties[`${line}-type`]?.trim();
     // style:font-name names a style:font-face declaration, which Writer may call "Symbol1".
     const face = properties["style:font-name"];
     found.font ??= (
@@ -187,6 +191,10 @@ function odfStyleMarks(
       found["fo:text-transform"] === undefined
         ? undefined
         : found["fo:text-transform"] === "uppercase",
+    smallCaps:
+      found["fo:font-variant"] === undefined
+        ? undefined
+        : found["fo:font-variant"] === "small-caps",
     off: (["u", "s"] as const).filter(
       (mark) =>
         found[mark === "u" ? "style:text-underline-style" : "style:text-line-through-style"] ===
@@ -229,12 +237,15 @@ async function odfHtml(
   symbol = false,
   caps = false,
   subLists = new Map<string, OdfSubEnds>(),
+  boxLists = new Map<string, OdfSubEnds>(),
+  smallCaps = false,
 ): Promise<string> {
+  // Symbol characters have no case in Writer, but the Greek letters they are mapped to do.
+  const caseMark = symbol ? "" : caps ? "data-odf-caps" : smallCaps ? "data-odf-small-caps" : "";
   const decorate = (value: string) =>
     decorations.reduceRight(
       (inner, mark) => `<${mark}>${inner}</${mark}>`,
-      // Symbol characters have no case in Writer, but the Greek letters they are mapped to do.
-      caps && !symbol ? `<span data-odf-caps>${value}</span>` : value,
+      caseMark ? `<span ${caseMark}>${value}</span>` : value,
     );
   // Impress saves slide fields as placeholders and shows an unnamed slide's "pageN" as "Slide N".
   const slideField = !odfSlide
@@ -311,7 +322,7 @@ async function odfHtml(
     const words = node.children.filter((child) => child.name.startsWith("text:"));
     if (!words.some((child) => text(child).trim())) return image;
     const box = { ...node, name: "draw:text-box", children: words };
-    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps, subLists)}`;
+    return `${image}${await odfHtml(box, archive, listStyles, "", false, list, undefined, listEnds, hidden, script, decorations, symbol, caps, subLists, boxLists, smallCaps)}`;
   }
   if (
     [
@@ -405,6 +416,7 @@ async function odfHtml(
   const inherited = drawing ? [] : decorations;
   const childSymbol = style?.symbol ?? (!drawing && symbol);
   const childCaps = style?.caps ?? (!drawing && caps);
+  const childSmallCaps = style?.smallCaps ?? (!drawing && smallCaps);
   const childDecorations = style
     ? (["u", "s"] as const).filter(
         (mark) =>
@@ -439,7 +451,10 @@ async function odfHtml(
       childDecorations,
       childSymbol,
       childCaps,
-      subLists,
+      // Writer counts the lists in text boxes and shapes apart from those in the body.
+      node.name.startsWith("draw:") ? boxLists : subLists,
+      boxLists,
+      childSmallCaps,
     );
     children += html;
     // A frame's paragraphs keep their own style, as in Writer: inside <strong> the browser would rebuild
@@ -501,14 +516,17 @@ async function odfHtml(
   const odpList = odfSlide > 0 && node.name === "text:list" && nextList[1] === 1;
   const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}\n${odfListStart(numberStyle) ?? 1}`;
   const continueNumbering = node.attrs["text:continue-numbering"];
+  // Word marks every sub-list as continued, so one counts on only from the lists under its own item.
+  const continuedSubList = continueNumbering === "true" && nextList[1] > 1;
   const continueKey =
     node.attrs["text:continue-list"] ??
-    (continueNumbering === "true"
+    (continueNumbering === "true" && !continuedSubList
       ? styleKey
       : odpList && continueNumbering === undefined
         ? odpKey
         : undefined);
-  const carried = continueNumbering === "false" ? undefined : list[3]?.[nextList[1]];
+  const carried =
+    continueNumbering === "false" ? undefined : list[continuedSubList ? 2 : 3]?.[nextList[1]];
   const subEnd = carried?.style === nextList[0] ? carried.last : undefined;
   const continuedFrom = numberingLevel && (continueKey ? listEnds.get(continueKey) : subEnd);
   let start =
@@ -546,6 +564,9 @@ async function odfHtml(
   if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
+  // Word's letters go aa, bb, cc after z; the browser's own go aa, ab, ac.
+  if (/^a$/i.test(format) && numberingLevel?.attrs["style:num-letter-sync"]?.trim() === "true")
+    attributes += ` data-odf-format="${format.repeat(2)}"`;
   // Writer draws a level's own prefix and suffix around each number, as in "(i)" or "1)".
   const [prefix = "", suffix] = ["style:num-prefix", "style:num-suffix"].map(
     (name) => orderedLevel?.attrs[name],
@@ -868,6 +889,14 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+    // fastai clears a finished progress bar by saving empty HTML, so there is nothing to show.
+    if (
+      trimmedPlain === "<IPython.core.display.HTML object>" &&
+      Object.keys(data).length === 2 &&
+      data["text/html"] != null &&
+      !notebookText(data["text/html"]).trim()
+    )
+      return "";
     if (trimmedPlain === "<IPython.display.GeoJSON object>") {
       return notebookJsonText(data["application/geo+json"], NOTEBOOK_TEXT_LIMIT) || plain;
     }
