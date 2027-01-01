@@ -31,6 +31,7 @@ import {
   type DeviceHardwareButton,
   type DeviceScreenSize,
 } from "@t3tools/client-runtime/device/stream";
+import { browserClientOs } from "~/connection/clientMetadata";
 import { observeResize } from "~/lib/observeResize";
 import { isPressMove } from "~/lib/pressPointer";
 
@@ -156,6 +157,13 @@ export function DeviceStreamView(props: {
     if (!node || !canvas) return;
     node.append(canvas);
     return () => canvas.remove();
+  };
+
+  const pasteCaret = useRef<HTMLDivElement | null>(null);
+  const parkPasteCaret = (screenElement: HTMLElement) => {
+    if (!pasteCaret.current) return;
+    pasteCaret.current.focus({ preventScroll: true });
+    screenElement.focus({ preventScroll: true });
   };
 
   const aspect = screenAspect(props.platform, screen);
@@ -360,6 +368,15 @@ export function DeviceStreamView(props: {
         aria-label={
           props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`
         }
+        onFocus={(event) => {
+          if (event.target === event.currentTarget && event.relatedTarget !== pasteCaret.current)
+            parkPasteCaret(event.currentTarget);
+        }}
+        // A tap moves the caret after it moves focus.
+        onClick={(event) => {
+          if (event.currentTarget.ownerDocument.activeElement === event.currentTarget)
+            parkPasteCaret(event.currentTarget);
+        }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget || !client || !inputState.connected) return;
           if (event.metaKey && !["r", "R"].includes(event.key)) return;
@@ -373,6 +390,19 @@ export function DeviceStreamView(props: {
           client?.sendKey(event.nativeEvent, "up");
         }}
       >
+        {browserClientOs(navigator) === "iOS" ? (
+          // Safari on iOS fires paste only while the caret is in editable content. Focusing the
+          // screen leaves the caret here, and keys still go to the screen.
+          <div
+            ref={pasteCaret}
+            contentEditable
+            suppressContentEditableWarning
+            inputMode="none"
+            tabIndex={-1}
+            aria-hidden
+            className="pointer-events-none absolute top-0 left-0 size-px overflow-hidden opacity-0"
+          />
+        ) : null}
         <div
           className={cn("relative select-none", showPhone && "invisible pointer-events-none")}
           style={{ width: frame.width, height: frame.height }}

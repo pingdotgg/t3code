@@ -1472,8 +1472,8 @@ export function createDeviceStreamClient(
       let dropping = pasteFailed;
       for (const payload of held) {
         if (payload[0] === IOS_MSG_PASTE) dropping = false;
-        // Keep releases so keys and touches active before the paste don't get stuck.
-        if (!dropping || isRelease(payload)) send(payload);
+        // Only key presses depend on the pasted text. Releases keep earlier keys from sticking.
+        if (!dropping || payload[0] !== IOS_MSG_KEY || isRelease(payload)) send(payload);
       }
     }, durationMs);
   };
@@ -1571,7 +1571,9 @@ export function createDeviceStreamClient(
       }
     },
     sendText: (text) => {
-      if (platform === "ios") return send(taggedJson(IOS_MSG_PASTE, { requestId: 1, text }));
+      // Simlock's input socket ignores pastes, so keys would wait for a reply that never comes.
+      if (platform === "ios" && !serveSimOnly)
+        return send(taggedJson(IOS_MSG_PASTE, { requestId: 1, text }));
       if (avcc) return;
       let chunk = "";
       let chunkBytes = 0;

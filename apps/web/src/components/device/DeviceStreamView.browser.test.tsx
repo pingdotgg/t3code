@@ -201,3 +201,15 @@ it("pastes only into the focused screen while text in an editor is selected", as
   await vi.waitFor(() => expect(input.pastes).toEqual([{ requestId: 1, text: "pasted text" }]));
   expect(onEditorPaste).not.toHaveBeenCalled();
 });
+
+it("keeps the caret in editable content on iOS, where Safari fires paste only there", async () => {
+  using input = setup();
+  const userAgent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("iPad");
+  using _ = { [Symbol.dispose]: () => userAgent.mockRestore() };
+  await using screen = await render(input.view(), options);
+  await act(async () => input.configure());
+  const device = screen.getByRole("application").element();
+  await act(() => device.focus());
+  expect(document.activeElement).toBe(device);
+  expect(getSelection()!.anchorNode).toHaveAttribute("contenteditable", "true");
+});

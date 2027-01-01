@@ -200,19 +200,32 @@ export function start(configuration: DeviceStreamConfiguration) {
   finishPaste = (text) => {
     const held = heldKeys ?? [];
     heldKeys = null;
-    if (text) client.sendText(text);
-    for (const [event, phase] of held) {
-      // With nothing pasted, Enter would submit the field unchanged. Releases keep keys from sticking.
-      if (text || phase === "up") client.sendKey(event, phase);
+    if (text) {
+      client.sendText(text);
+      // The text replaces the chord. Without text, the simulator pastes its own clipboard.
+      held.shift();
     }
+    for (const [event, phase] of held) client.sendKey(event, phase);
   };
+  // A copy inside the simulator stays there, so the next paste does too, until the user leaves the
+  // screen, where they could copy something newer.
+  let simulatorCopied = false;
+  const forgetSimulatorCopy = () => {
+    simulatorCopied = false;
+  };
+  frame.addEventListener("blur", forgetSimulatorCopy);
+  window.addEventListener("blur", forgetSimulatorCopy);
   frame.addEventListener("keydown", (event) => {
     if (!inputConnected) return;
     event.preventDefault();
-    if (!isDevicePasteChord(event)) return sendKey(event, "down");
+    if (platform === "ios" && event.metaKey && ["c", "x"].includes(event.key.toLowerCase()))
+      simulatorCopied = true;
+    // Simlock's input socket takes keys but no text.
+    if (!isDevicePasteChord(event) || simulatorCopied || configuration.serveSimOnly)
+      return sendKey(event, "down");
     if (heldKeys) return;
     // WebKit on iOS fires no paste event outside editable content, so the app reads the clipboard.
-    heldKeys = [];
+    heldKeys = [[event, "down"]];
     post({ type: "paste" });
   });
   frame.addEventListener("keyup", (event) => sendKey(event, "up"));

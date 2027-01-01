@@ -176,7 +176,7 @@ describe("native device stream transport", () => {
     }
   });
 
-  it("sends only key releases and the next paste after a paste the iOS simulator rejects", async () => {
+  it("drops only the key presses behind a paste the iOS simulator rejects", async () => {
     const { client, opened } = setup("ios");
     client.start();
     try {
@@ -190,6 +190,7 @@ describe("native device stream transport", () => {
       socket.onmessage?.({ data: Uint8Array.of(0x92, ...reply).buffer });
       client.sendKey({ code: "Enter" } as KeyboardEvent, "down");
       client.sendKey({ code: "Enter" } as KeyboardEvent, "up");
+      client.pressButton("home");
       client.sendText("retry");
       await vi.advanceTimersByTimeAsync(1_000);
 
@@ -199,6 +200,7 @@ describe("native device stream transport", () => {
       expect(sent).toEqual([
         { type: "up", usage: 0xe0 },
         { type: "up", usage: 0x28 },
+        { button: "home" },
         { requestId: 1, text: "retry" },
       ]);
     } finally {

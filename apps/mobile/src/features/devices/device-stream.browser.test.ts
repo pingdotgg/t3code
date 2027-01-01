@@ -136,43 +136,49 @@ describe("native iOS simulator viewer", () => {
     }
   });
 
+  const key = (type: "down" | "up", usage: number) => [0x06, { type, usage }];
   it.each([
     {
+      name: "pastes this device's clipboard before Enter",
+      copyFirst: false,
       clipboard: "https://t3.codes",
-      expected: [
-        [0x12, { requestId: 1, text: "https://t3.codes" }],
-        [0x06, { type: "down", usage: 0x28 }],
-        [0x06, { type: "up", usage: 0x28 }],
-      ],
+      expected: [[0x12, { requestId: 1, text: "https://t3.codes" }], key("down", 0x28)],
     },
-    { clipboard: null, expected: [[0x06, { type: "up", usage: 0x28 }]] },
-  ])(
-    "pastes this device's clipboard ($clipboard) before Enter",
-    async ({ clipboard, expected }) => {
-      try {
-        const { sockets, sent, posted } = viewerFixture(true);
-        await vi.advanceTimersByTimeAsync(0);
-        const receive = (tag: number) =>
-          sockets[0]!.onmessage?.({ data: Uint8Array.of(tag).buffer });
-        receive(0x83);
-        const screen = document.querySelector<HTMLElement>('[role="application"]')!;
-        const press = (type: "keydown" | "keyup", init: KeyboardEventInit) =>
-          screen.dispatchEvent(new KeyboardEvent(type, { ...init, cancelable: true }));
-        press("keydown", { key: "v", code: "KeyV", metaKey: true });
-        press("keydown", { key: "Enter", code: "Enter" });
-        press("keyup", { key: "Enter", code: "Enter" });
-        expect(posted).toContain("paste");
+    {
+      name: "lets the simulator paste its own clipboard when this device has no text",
+      copyFirst: false,
+      clipboard: null,
+      expected: [key("down", 0x19), key("down", 0x28)],
+    },
+    {
+      name: "lets the simulator paste what was just copied in it",
+      copyFirst: true,
+      clipboard: "https://t3.codes",
+      expected: [key("down", 0x06), key("down", 0x19), key("down", 0x28)],
+    },
+  ])("$name", async ({ copyFirst, clipboard, expected }) => {
+    try {
+      const { sockets, sent, posted } = viewerFixture(true);
+      await vi.advanceTimersByTimeAsync(0);
+      const receive = (tag: number) => sockets[0]!.onmessage?.({ data: Uint8Array.of(tag).buffer });
+      receive(0x83);
+      const screen = document.querySelector<HTMLElement>('[role="application"]')!;
+      const press = (init: KeyboardEventInit) =>
+        screen.dispatchEvent(new KeyboardEvent("keydown", { ...init, cancelable: true }));
+      if (copyFirst) press({ key: "c", code: "KeyC", metaKey: true });
+      press({ key: "v", code: "KeyV", metaKey: true });
+      press({ key: "Enter", code: "Enter" });
+      if (posted.includes("paste")) {
         expect(sent).toEqual([]);
-
         paste(clipboard);
         receive(0x92);
-        await vi.advanceTimersByTimeAsync(1_000);
-        expect(sent).toEqual(expected);
-      } finally {
-        stop();
-        vi.useRealTimers();
-        vi.unstubAllGlobals();
       }
-    },
-  );
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sent).toEqual(expected);
+    } finally {
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });
