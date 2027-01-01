@@ -1,4 +1,5 @@
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
+import { routineSpan } from "@t3tools/shared/observability";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -391,6 +392,7 @@ export const make = Effect.gen(function* () {
 
   const appCredential: GitHubRequestPolicy["Service"]["appCredential"] = Effect.fn(
     "GitHubRest.appCredential",
+    { attributes: routineSpan },
   )(function* (host) {
     const token = yield* appSignIn.token(normalizeHost(host));
     if (Option.isNone(token)) return Option.none();
@@ -401,7 +403,7 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const choose = Effect.fn("GitHubRest.credential")(function* (
+  const choose = Effect.fn("GitHubRest.credential", { attributes: routineSpan })(function* (
     host: string,
     personal: boolean,
     explicitRepository: string | null | undefined,

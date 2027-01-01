@@ -11,6 +11,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { routineSpan } from "@t3tools/shared/observability";
+
 import { withoutParentSpan } from "../serverActivation.ts";
 import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
 
@@ -397,7 +399,9 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         }
         return committed.length;
       }),
-    ).pipe(Effect.withSpan("orchestrationV2.ProviderCommitBatch.flush"));
+    ).pipe(
+      Effect.withSpan("orchestrationV2.ProviderCommitBatch.flush", { attributes: routineSpan }),
+    );
   if (enabled) {
     yield* Effect.forever(
       Effect.gen(function* () {

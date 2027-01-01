@@ -7,6 +7,8 @@ import {
 import type * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 
+import { routineSpan } from "@t3tools/shared/observability";
+
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
@@ -82,19 +84,19 @@ function collectSourceControlHostSecretReferences(
 }
 
 /** Replaces each secret provider reference in one host kind's credential fields with the secret it names. */
-export const resolveSourceControlHostSecrets = Effect.fn("SourceControlHost.resolveSecrets")(
-  function* (
-    resolver: SecretResolver.SecretResolver["Service"],
-    hosts: SourceControlHostsSettings,
-    kind: string,
-  ) {
-    const schema = hostSettingsSchemas.get(kind);
-    const fields = hosts[kind];
-    if (schema === undefined || fields === undefined) return hosts;
-    const resolved = yield* resolveSettingsSecrets(resolver, schema, fields);
-    return resolved === fields ? hosts : { ...hosts, [kind]: resolved };
-  },
-);
+export const resolveSourceControlHostSecrets = Effect.fn("SourceControlHost.resolveSecrets", {
+  attributes: routineSpan,
+})(function* (
+  resolver: SecretResolver.SecretResolver["Service"],
+  hosts: SourceControlHostsSettings,
+  kind: string,
+) {
+  const schema = hostSettingsSchemas.get(kind);
+  const fields = hosts[kind];
+  if (schema === undefined || fields === undefined) return hosts;
+  const resolved = yield* resolveSettingsSecrets(resolver, schema, fields);
+  return resolved === fields ? hosts : { ...hosts, [kind]: resolved };
+});
 
 const collectUsageLimitSecretReferences = (
   sources: ServerSettings["usageLimitSources"],
