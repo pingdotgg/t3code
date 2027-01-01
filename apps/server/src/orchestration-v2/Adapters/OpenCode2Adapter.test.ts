@@ -2039,6 +2039,115 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("does not restart the agent when a stopped job reports before Stop is done", () =>
+    Effect.gen(function* () {
+      const jobID = "cm_script";
+      const offered: Array<string | null> = [];
+      const cancelledReport = (inboxID: string, metadata: Record<string, string>) =>
+        ev("session.inbox.enqueued", {
+          sessionID: SESSION,
+          inboxID,
+          item: {
+            type: "synthetic",
+            delivery: "steer",
+            payload: { text: "Cancelled", metadata: { ...metadata, state: "cancelled" } },
+          },
+        });
+      const emptyOutput = dirResp({ output: "", cursor: 0, size: 0, truncated: false });
+      const { harness, thread, session } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...["sh_one", "sh_slow"].flatMap((id) => [
+          ...toolOk(
+            `call-${id}`,
+            "shell",
+            { command: "sleep 600", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID: id },
+          ),
+          ...shellOut("", 0, 0, { id }),
+        ]),
+        ...toolOk(
+          "call-script",
+          "execute",
+          { code: "work()" },
+          [{ type: "text", text: "Running" }],
+          { jobID },
+        ),
+        execOk(),
+        out("shell.output", "<any>"),
+        out("shell.output", "<any>"),
+        out("job.cancel", { id: jobID }),
+        reply("shell.output", emptyOutput),
+        reply("shell.output", emptyOutput),
+        reply("job.cancel", null),
+        out("shell.remove", { id: "sh_one", "location[directory]": WORK }),
+        out("shell.remove", { id: "sh_slow", "location[directory]": WORK }),
+        reply("shell.remove", null),
+        cancelledReport("msg_shell", { source: "shell", shellID: "sh_one" }),
+        cancelledReport("msg_script", { source: "codemode", jobID }),
+        execStart(),
+        ...interruptSeq(),
+        execInt(),
+        // Only now does the slow removal answer.
+        reply("shell.remove", null),
+      ]).pipe(offerLayer((request) => Effect.sync(() => void offered.push(request.detail))));
+      const { turn } = yield* thread.turn("hi");
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.deepEqual(offered, []);
+      assert.deepEqual(
+        harness.providerTurns().map((each) => each.status),
+        ["completed"],
+      );
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
+  );
+
+  it.effect("tries an unresponsive orphaned subagent once per Stop", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["keep-open"]);
+      const childInterrupts = yield* Queue.unbounded<void>();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          // OpenCode's own run starts a subagent, and Stop discards that run.
+          execStart(),
+          ev("session.created", childCreated(CHILD, { parentID: SESSION })),
+          ...instructionsPut(CHILD, "<any>"),
+          execOk(),
+          modelSel(SESSION, "buffered"),
+          ...interruptSeq(CHILD),
+          ...interruptSeq(CHILD),
+          ev("server.heartbeat", {}, "keep-open"),
+        ],
+        {
+          replayGate: gate,
+          beforeResponse: (path) =>
+            path.endsWith(`/${CHILD}/interrupt`)
+              ? Queue.offer(childInterrupts, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.void,
+        },
+      ).pipe(offerLayer(() => Effect.void));
+      const { turn } = yield* thread.turn("hi");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/buffered",
+      );
+      // The first Stop leaves the child behind; the second finds it before discarding anything.
+      for (let stop = 0; stop < 2; stop++) {
+        const stopping = yield* turn
+          .interrupt({ requestRuntimeRestart: true })
+          .pipe(Effect.forkScoped);
+        yield* Queue.take(childInterrupts);
+        yield* TestClock.adjust("10 seconds");
+        yield* Fiber.join(stopping);
+      }
+      gate.release("keep-open");
+    }),
+  );
+
   it.effect("updates a running background subagent's policy on mode change", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([

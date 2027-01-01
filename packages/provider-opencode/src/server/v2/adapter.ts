@@ -2725,6 +2725,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(state);
     });
 
+    /**
+     * Marks the job stopped before asking, as OpenCode can report its end and wake the session
+     * before it answers; an unmarked report would start the agent again.
+     */
+    const stopJob = <A, E>(caller: ThreadState, id: string, request: Effect.Effect<A, E>) =>
+      Effect.suspend(() => {
+        caller.stoppedChildren.add(id);
+        return request.pipe(
+          Effect.onError(() => Effect.sync(() => void caller.stoppedChildren.delete(id))),
+        );
+      });
+
     interface ShellStopOutcome {
       readonly id: string;
       readonly shell: TrackedShell;
@@ -2772,20 +2784,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       if (!isStoppable(shell)) return undefined;
       shell.stopping = true;
-      const removeExit = yield* client.shell
-        .remove({
-          id: Shell.ID.make(id),
-          location: { directory: shell.directory },
-        })
-        .pipe(
-          Effect.timeout(INVENTORY_TIMEOUT),
-          Effect.exit,
-          Effect.onInterrupt(() =>
-            Effect.sync(() => {
-              shell.stopping = false;
-            }),
-          ),
-        );
+      const removeExit = yield* stopJob(
+        shell.state,
+        id,
+        client.shell
+          .remove({
+            id: Shell.ID.make(id),
+            location: { directory: shell.directory },
+          })
+          .pipe(Effect.timeout(INVENTORY_TIMEOUT)),
+      ).pipe(
+        Effect.exit,
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            shell.stopping = false;
+          }),
+        ),
+      );
       return {
         id,
         shell,
@@ -2871,7 +2886,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           if (shells.get(id) !== shell || !shell.running) return;
           shell.running = false;
-          shell.state.stoppedChildren.add(id);
           yield* emitShell(id, "interrupted", undefined, target);
           shells.delete(id);
           shellInfo.delete(id);
@@ -7058,9 +7072,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
 
     // Stop strays outside lock; an unresponsive child must not block all events.
-    const stopStrays = (thread: ThreadState) =>
+    const stopStrays = (thread: ThreadState, tried?: ReadonlySet<string>) =>
       Effect.forEach(
-        [...strays].flatMap(([childId, caller]) => (rootOf(caller) === thread ? [childId] : [])),
+        [...strays].flatMap(([childId, caller]) =>
+          rootOf(caller) === thread && tried?.has(childId) !== true ? [childId] : [],
+        ),
         (childId) =>
           client.session.interrupt({ sessionID: Session.ID.make(childId) }).pipe(
             Effect.asVoid,
@@ -7187,8 +7203,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* Effect.forEach(
             ids,
             (id) =>
-              connection.cancelScript(id).pipe(
-                Effect.timeout(INVENTORY_TIMEOUT),
+              stopJob(
+                caller,
+                id,
+                connection.cancelScript(id).pipe(Effect.timeout(INVENTORY_TIMEOUT)),
+              ).pipe(
                 Effect.tap(() => Effect.sync(() => cancelled.add(id))),
                 Effect.ignore({ log: true }),
               ),
@@ -7200,7 +7219,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               for (const id of cancelled) {
                 caller.scriptJobs.delete(id);
                 caller.pendingScriptDiscovery?.add(id);
-                caller.stoppedChildren.add(id);
               }
               yield* syncRosterAncestors(caller);
             }),
@@ -7266,6 +7284,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       });
 
+      const triedStrays = new Set(strays.keys());
       const cleanup = yield* Effect.all(
         [
           stopShells,
@@ -7287,8 +7306,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : Effect.void,
           ),
         ),
-        // Discarding wakes can orphan more children.
-        Effect.andThen(Effect.suspend(() => (late ? Effect.void : stopStrays(state)))),
+        // Discarding wakes can orphan more children. Trying an unresponsive one twice would
+        // outlast the server's Stop timeout.
+        Effect.andThen(Effect.suspend(() => (late ? Effect.void : stopStrays(state, triedStrays)))),
         Effect.forkIn(sessionScope),
       );
       return {
