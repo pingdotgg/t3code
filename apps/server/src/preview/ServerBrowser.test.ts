@@ -1267,44 +1267,72 @@ it.effect.each([
     ).pipe(Effect.provide(layer)),
 );
 
-it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
+it.effect(
+  "a thread's next agent session starts afresh and can still act on the thread's tabs",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const now = vi.spyOn(Date, "now").mockReturnValue(0);
+        yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+        const { broker, tabId } = yield* ready;
+        const open = (session: typeof scope, reuseExistingTab: boolean) =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope: session,
+            operation: "open",
+            input: { reuseExistingTab, show: false },
+          });
+        // The ended session leaves as many tabs as one session may open.
+        for (let count = 1; count < 8; count++) yield* open(scope, false);
+        const next = asSession("agent-a-next-session");
+        const evaluate = (target?: PreviewTabId) =>
+          broker.invoke({
+            scope: next,
+            ...(target === undefined ? {} : { tabId: target }),
+            operation: "evaluate",
+            input: { expression: "location.href" },
+          });
+
+        // The earlier tabs neither use up its limit nor make its own tab ambiguous.
+        const own = yield* open(next, true);
+        expect(own.tabId).not.toBe(tabId);
+        expect(yield* evaluate()).toBe("evaluated");
+        expect((yield* open(next, true)).tabId).toBe(own.tabId);
+        expect(own.tabs?.every((tab) => tab.ownedByCaller)).toBe(true);
+
+        expect(yield* evaluate(tabId)).toBe("evaluated");
+        yield* broker.invoke({ scope: next, tabId, operation: "close", input: {} });
+        expect(contexts[0]!.page.isClosed()).toBe(true);
+
+        // Work in its own tab does not keep the abandoned ones running.
+        now.mockReturnValue(29 * 60 * 1000);
+        yield* evaluate(PreviewTabId.make(own.tabId!));
+        now.mockReturnValue(31 * 60 * 1000);
+        yield* TestClock.adjust("1 minute");
+        expect(contexts.map(({ page }) => page.isClosed())).toEqual([
+          ...Array.from({ length: 8 }, () => true),
+          false,
+        ]);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect("enforces thread ownership and explicit targets when a session has multiple tabs", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
       const foreign = yield* broker
         .invoke<void>({
-          scope: asSession("agent-b"),
+          scope: { ...scope, thread: { ...testThread, threadId: ThreadId.make("other-thread") } },
           tabId,
           operation: "navigate",
           input: { url: "http://localhost:5173/foreign" },
         })
         .pipe(Effect.flip);
-      expect(foreign).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "agentMismatch",
-      });
+      expect(foreign).toMatchObject({ _tag: "PreviewAutomationTabNotFoundError" });
       expect(contexts[0]!.page.goto).not.toHaveBeenCalledWith(
         "http://localhost:5173/foreign",
         expect.anything(),
       );
-      yield* broker.invoke<PreviewAutomationSnapshot>({
-        scope: asSession("agent-b"),
-        tabId,
-        operation: "snapshot",
-        input: {},
-      });
-      const foreignEvaluate = yield* broker
-        .invoke<void>({
-          scope: asSession("agent-b"),
-          tabId,
-          operation: "evaluate",
-          input: { expression: "read()" },
-        })
-        .pipe(Effect.flip);
-      expect(foreignEvaluate).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "agentMismatch",
-      });
       yield* broker.invoke({
         scope,
         operation: "open",
@@ -4326,7 +4354,7 @@ it.effect("a session's own tab stays its default while other sessions' tabs are 
       expect(status.tabs).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ tabId, owner: "agent", ownedByCaller: true }),
-          expect.objectContaining({ tabId: other.tabId, owner: "agent", ownedByCaller: false }),
+          expect.objectContaining({ tabId: other.tabId, owner: "agent", ownedByCaller: true }),
         ]),
       );
     }),

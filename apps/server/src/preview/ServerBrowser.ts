@@ -2561,7 +2561,7 @@ const make = Effect.gen(function* () {
       ...(loadError ? { loadError } : {}),
       control: {
         owner: tabOwner(tab),
-        ownedByCaller: tab.control.agentId === agentSessionId,
+        ownedByCaller: tab.control.isOwnedBy(agentSessionId),
         generation: tab.control.generation,
       },
       dialog: dialogStatus(tab),
@@ -2577,7 +2577,7 @@ const make = Effect.gen(function* () {
           url: statusUrlOf(candidate),
           ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
           owner: tabOwner(candidate),
-          ownedByCaller: candidate.control.agentId === agentSessionId,
+          ownedByCaller: candidate.control.isOwnedBy(agentSessionId),
           visible: candidate === tab ? visible : isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
