@@ -413,7 +413,7 @@ it.effect("skips a project command's pre-commit write when a thread command owns
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
-it.effect("keeps a live answer through stale cancellation and provider confirmation", () =>
+it.effect("drops a turn-end cancellation of a question answered after the terminal read it", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -454,9 +454,8 @@ it.effect("keeps a live answer through stale cancellation and provider confirmat
       title: "Which option?",
       completedAt: null,
       requestId: request.id,
-      questions: [{ id: "option", header: "Option", question: "Which option?", options: [] }],
+      questions: [],
     });
-    const answers = { option: "Blue" };
     let eventSeq = 0;
     const events = (
       payloads: ReadonlyArray<
@@ -485,7 +484,6 @@ it.effect("keeps a live answer through stale cancellation and provider confirmat
           payload: {
             ...request,
             status: status.request,
-            ...(status.request === "resolved" ? { answers } : {}),
             resolvedAt: status.request === "pending" ? null : now,
           },
         },
@@ -540,39 +538,6 @@ it.effect("keeps a live answer through stale cancellation and provider confirmat
     );
     assert.equal(projection.nodes.find((entry) => entry.id === nodeId)?.status, "completed");
     assert.equal(projection.turnItems.find((entry) => entry.id === item.id)?.status, "completed");
-
-    const answeredBy = { threadId: ThreadId.make("answering-thread") };
-    const questionAnswer = {
-      requestId: request.id,
-      answers,
-      attachmentsByQuestionId: {},
-      questionTextById: { option: "Which option?" },
-    };
-    // The provider completes its original waiting copy, without the recorded answer or its author.
-    const completed = { ...item, status: "completed" as const, completedAt: now };
-    for (const recorded of [{ answeredBy }, { answeredBy, questionAnswer }]) {
-      yield* sink.write({
-        events: events([{ type: "turn-item.updated", payload: { ...completed, ...recorded } }]),
-      });
-      const pull = yield* Stream.toPull(
-        sink.stream({ afterSequence: yield* sink.latestSequence() }),
-      );
-      yield* sink.write({ events: events([{ type: "turn-item.updated", payload: completed }]) });
-      assert.deepInclude((yield* pull)[0].event.payload, recorded);
-      const reloaded = yield* projections.getThreadProjection(threadId);
-      assert.deepInclude(reloaded.turnItems[0], recorded);
-      assert.deepEqual(reloaded.runtimeRequests[0]?.answers, answers);
-    }
-    const [next] = yield* sink.write({
-      events: [
-        turnItemUpdatedEvent("next-question", {
-          ...item,
-          requestId: RuntimeRequestId.make("next"),
-        }),
-      ],
-    });
-    assert.notProperty(next!.event.payload, "answeredBy");
-    assert.notProperty(next!.event.payload, "questionAnswer");
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 

@@ -679,18 +679,14 @@ const layerBase: Layer.Layer<
         });
         if (
           current?.type === "user_input_request" &&
-          current.requestId === event.payload.requestId
+          current.questionAnswer?.requestId === event.payload.requestId
         ) {
           return {
             ...event,
             payload: {
               ...event.payload,
-              ...(current.questionAnswer?.requestId === event.payload.requestId
-                ? { questionAnswer: current.questionAnswer }
-                : {}),
-              ...(current.answeredBy && !event.payload.answeredBy
-                ? { answeredBy: current.answeredBy }
-                : {}),
+              questionAnswer: current.questionAnswer,
+              ...(current.answeredBy === undefined ? {} : { answeredBy: current.answeredBy }),
             },
           };
         }
