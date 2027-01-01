@@ -49,7 +49,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type Ref, useRef, useState } from "react";
+import { type Ref, useCallback, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
@@ -106,6 +106,7 @@ function useEnvironmentFromParam(environmentId: EnvironmentId | undefined) {
 function Field(props: {
   readonly placeholder: string;
   readonly defaultValue: string;
+  readonly resolveEdit?: (previous: string, proposed: string) => string;
   readonly disabled?: boolean;
   readonly onChange: (text: string) => void;
   readonly inputRef?: Ref<TextInputRef>;
@@ -117,7 +118,14 @@ function Field(props: {
           {...(props.inputRef === undefined ? {} : { ref: props.inputRef })}
           defaultValue={props.defaultValue}
           placeholder={props.placeholder}
-          onBeforeTextChange={(edit) => (props.disabled === true ? edit.text : edit.proposedText)}
+          onBeforeTextChange={({ text, proposedText, replacement }) => {
+            if (props.disabled === true) return text;
+            if (!props.resolveEdit) return proposedText;
+            const next = props.resolveEdit(text, proposedText);
+            // Nitro skips onTextChanged when a paste resolves back to the displayed path.
+            if (next === text && (proposedText !== text || replacement)) props.onChange(next);
+            return next;
+          }}
           onTextChanged={(change) => props.onChange(change.text)}
           layout={{ height: 44 }}
         />
@@ -401,20 +409,40 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
     cloneDirectoryPath,
   );
   const [paths, setPaths] = useState<ReadonlyMap<EnvironmentId, string>>(new Map());
+  const latestPaths = useRef(paths);
+  const environmentId = environment?.environmentId;
   const path = (environment && paths.get(environment.environmentId)) ?? seed;
   const inputRef = useRef<TextInputRef>(null);
+
+  // A queued row can attach and submit before React renders the latest edit.
+  const readPath = useCallback(() => {
+    if (environmentId === undefined) return seed;
+    return latestPaths.current.get(environmentId) ?? seed;
+  }, [environmentId, seed]);
+
+  const attachInput = useCallback(
+    (input: TextInputRef | null) => {
+      inputRef.current = input;
+      input?.setText(readPath());
+    },
+    [readPath],
+  );
+
   const commit = (next: string) => {
-    if (environment === null) return;
-    setPaths((current) => new Map(current).set(environment.environmentId, next));
+    if (environmentId === undefined) return;
+    latestPaths.current = new Map(latestPaths.current).set(environmentId, next);
+    setPaths(latestPaths.current);
   };
   /** A folder picked in the browser, written into the field too. */
   const browseTo = (next: string) => {
     commit(next);
     inputRef.current?.setText(next);
   };
-  const onTextChanged = (text: string) => {
-    // The field echoes browseTo's own setText.
-    if (text !== path) commit(resolvePastedPath(path, text));
+  const fieldProps = {
+    inputRef: attachInput,
+    defaultValue: path,
+    resolveEdit: resolvePastedPath,
+    onChange: commit,
   };
   // Registered roots are absolute and `~` expands on the host, so ask the host for its home.
   const resolveHomePath = async (value: string): Promise<string> => {
@@ -431,7 +459,7 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
       ? `${home.value.parentPath.replace(/[\\/]+$/, "")}${value.slice(1)}`
       : value;
   };
-  return { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath };
+  return { path, readPath, fieldProps, browseTo, resolveHomePath };
 }
 
 function FolderBrowser(props: {
@@ -554,8 +582,7 @@ function LocalFolderScreen(props: {
     environment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
-  const { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath } =
-    usePathInput(environment);
+  const { path, readPath, fieldProps, browseTo, resolveHomePath } = usePathInput(environment);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -568,7 +595,7 @@ function LocalFolderScreen(props: {
     setError(null);
     const resolved = resolveAddProjectPath(
       {
-        rawPath: path,
+        rawPath: readPath(),
         currentProjectCwd: null,
         platform: environment.platform,
       },
@@ -666,12 +693,7 @@ function LocalFolderScreen(props: {
               {environment.label}
             </Text>
           ) : null}
-          <Field
-            inputRef={inputRef}
-            placeholder="~/projects/my-app"
-            defaultValue={seed}
-            onChange={onTextChanged}
-          />
+          <Field key={environment.environmentId} {...fieldProps} placeholder="~/projects/my-app" />
           <Button
             label={
               workspace !== undefined
@@ -735,7 +757,7 @@ export function AddProjectDestinationScreen() {
     ? getCloneDirectoryPath(remoteUrl, true, repositoryName)
     : null;
   const cloneDirectoryName = ghqDirectoryPath?.split("/").at(-1) ?? repositoryName;
-  const { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath } = usePathInput(
+  const { path, readPath, fieldProps, browseTo, resolveHomePath } = usePathInput(
     environment,
     ghqDirectoryPath ?? repositoryName,
   );
@@ -785,7 +807,7 @@ export function AddProjectDestinationScreen() {
     }
     const resolved = resolveAddProjectPath(
       {
-        rawPath: path,
+        rawPath: readPath(),
         currentProjectCwd: null,
         platform: environment.platform,
       },
@@ -889,11 +911,10 @@ export function AddProjectDestinationScreen() {
       ) : (
         <View key="form" layout={{ gap: 16 }}>
           <Field
-            inputRef={inputRef}
+            key={environment.environmentId}
+            {...fieldProps}
             placeholder="~/projects/my-app"
-            defaultValue={seed}
             disabled={submitting}
-            onChange={onTextChanged}
           />
           <Button
             label={submitting ? m(msg("Starting clone…")) : m(msg("Clone project"))}

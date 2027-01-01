@@ -3,7 +3,7 @@ import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveLiteralFilePath } from "@t3tools/shared/fileLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
@@ -272,6 +272,7 @@ import {
   extractFenceTitle,
   extractPreCodeMeta,
   isClosedCodeFence,
+  isPlainTextFence,
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
@@ -1330,7 +1331,7 @@ function useChatMarkdownState(
               : undefined
         }
         resolveDragPath={async () =>
-          resolvePathLinkTarget((await resolveHostPath()).absolutePath, cwd ?? "")
+          resolveLiteralFilePath((await resolveHostPath()).absolutePath, cwd ?? "")
         }
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
@@ -2318,9 +2319,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
       >
         <Suspense
           fallback={
-            <pre {...props} className="invisible" aria-hidden>
-              {children}
-            </pre>
+            // Plain text looks the same once highlighted. While streaming, the highlighted block
+            // fades in, so showing this first would flash.
+            !isStreaming && isPlainTextFence(language) ? (
+              <pre {...props}>{children}</pre>
+            ) : (
+              <pre {...props} className="invisible" aria-hidden>
+                {children}
+              </pre>
+            )
           }
         >
           <SuspenseShikiCodeBlock
