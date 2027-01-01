@@ -15,7 +15,7 @@ import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STATUS_CHECK_MAX_BYTES = 64 * 1024;
-const STDERR_TAIL_CHARS = 2000;
+const STDERR_CHARS = 2000;
 const encodeFolders = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const CREATION_LOCK_REASON =
   /^t3-create-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -188,9 +188,15 @@ const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function*
     [child.stderr.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
     { concurrency: 2 },
   );
-  return exitCode === 0
-    ? undefined
-    : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
+  if (exitCode === 0) return undefined;
+  // Node prints the message above its stack, so a tail alone can cut it off.
+  const message = /^\w*Error: .+/m.exec(stderr);
+  return (
+    (message
+      ? stderr.slice(message.index, message.index + STDERR_CHARS)
+      : stderr.slice(-STDERR_CHARS)
+    ).trim() || `exited with code ${exitCode}`
+  );
 }, Effect.scoped);
 
 export class RebuildableFoldersRemovalError extends Schema.TaggedError<RebuildableFoldersRemovalError>()(
@@ -431,18 +437,23 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       );
   }
 
-  const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
+  const failedToDelete = (cause: unknown, reason = "") =>
+    refuse(`failed to delete '${worktreePath}'${reason}`, cause);
   const folderFailure = yield* runRemovalWorker([
     "__remove-worktree-contents",
     worktreePath,
     path.join(adminDir, REMOVAL_MARK),
     String(process.pid),
   ]).pipe(
-    Effect.mapError(failedToDelete),
+    Effect.mapError((cause) => failedToDelete(cause)),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
   );
-  if (folderFailure !== undefined) return yield* failedToDelete(folderFailure);
+  if (folderFailure !== undefined) {
+    // A failed move also names where the files were headed, which is gone once they are back.
+    const reason = /^\w*Error: (.+?)(?: -> '.*)?$/m.exec(folderFailure)?.[1];
+    return yield* failedToDelete(folderFailure, reason && `: ${reason}`);
+  }
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly
   // because `safe.bareRepository=explicit` refuses to discover it.
