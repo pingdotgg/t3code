@@ -29,6 +29,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import type { CheckoutInvestigationRequest } from "./checkoutInvestigation.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { type CursorForkSource, prepareCursorFork } from "./cursorFork.ts";
 import { makeMcpLeaseCache } from "./mcpLeaseCache.ts";
@@ -258,6 +259,8 @@ export interface CursorAgentSdkTextGenerateInput {
   readonly cwd: string;
   readonly stateRoot: string;
   readonly env?: CursorWorkerEnvironment;
+  /** Lets the run read a checkout. `cwd` remains the empty folder the SDK works in. */
+  readonly investigation?: CheckoutInvestigationRequest;
 }
 
 export class CursorAgentSdkRunner extends Context.Service<

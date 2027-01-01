@@ -1257,6 +1257,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               model: input.model,
               cwd: input.cwd,
               stateRoot: input.stateRoot,
+              ...(input.investigation === undefined ? {} : { investigation: input.investigation }),
             },
             "textGenerate",
           )
