@@ -14,7 +14,7 @@ import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 
 // Chromium starts loading the voices when they are first asked for, and returns none until then.
 // A computer without voices never reports any, so the wait is bounded.
-async function loadSystemVoices() {
+export async function loadSystemVoices() {
   if (speechSynthesis.getVoices().length > 0) return;
   await new Promise<void>((resolve) => {
     const finish = () => {
@@ -120,6 +120,17 @@ function primeAudio() {
   if (audio.onended || canCapturePlayback(audio)) return;
   audio.src = SILENT_WAV;
   void audio.play().catch(() => {});
+}
+
+/** Called in the tap that will later lead to a reading, so Safari lets that reading play. */
+export function primeReadAloud() {
+  primeAudio();
+  if (!isAppleWebKit(navigator.userAgent) || !("speechSynthesis" in window)) return;
+  if (speechSynthesis.speaking) return;
+  // iPhone and iPad Safari drop speak() without any event until one call was made inside a tap.
+  // The cancel keeps the empty utterance from holding up the queue.
+  speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  speechSynthesis.cancel();
 }
 
 export const readAloudController = createReadAloudController(

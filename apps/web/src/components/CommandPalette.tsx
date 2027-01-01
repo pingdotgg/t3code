@@ -67,6 +67,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   AppWindowIcon,
+  AudioLinesIcon,
   ArrowLeftIcon,
   BotIcon,
   BugIcon,
@@ -106,6 +107,7 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type RefObject,
 } from "react";
@@ -318,6 +320,13 @@ import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import {
+  disableVoiceMode,
+  enableVoiceMode,
+  getVoiceModeView,
+  subscribeVoiceMode,
+  voiceModeHostAvailable,
+} from "../voice-mode/voiceModeStore";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
@@ -907,6 +916,12 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadKey = activeThread
     ? scopedThreadKey(scopeThreadRef(activeThread.environmentId, activeThread.id))
     : null;
+  const voiceModeView = useSyncExternalStore(subscribeVoiceMode, getVoiceModeView);
+  const voiceModeAvailable = useSyncExternalStore(subscribeVoiceMode, () =>
+    voiceModeHostAvailable(
+      activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
+    ),
+  );
   const previewPanelThreadRef = activeThread
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
     : activeDraftThread
@@ -1657,6 +1672,27 @@ function OpenCommandPaletteDialog(props: {
       shortcutCommand: "chat.find",
       run: async () => {
         openThreadFind(activeThreadKey);
+      },
+    });
+  }
+
+  const voiceModeThreadRef =
+    activeThread && voiceModeAvailable
+      ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+      : null;
+  if (voiceModeThreadRef) {
+    const voiceModeOn =
+      voiceModeView.phase !== "off" && voiceModeView.threadKey === activeThreadKey;
+    actionItems.push({
+      kind: "action",
+      value: "voice-mode",
+      title: voiceModeOn ? gt`End voice mode` : gt`Start voice mode`,
+      searchTerms: ["voice", "talk", "speak", "listen", "hands-free", "conversation"],
+      icon: <AudioLinesIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "composer.voiceMode",
+      run: async () => {
+        if (voiceModeOn) disableVoiceMode(voiceModeThreadRef);
+        else enableVoiceMode(voiceModeThreadRef);
       },
     });
   }
