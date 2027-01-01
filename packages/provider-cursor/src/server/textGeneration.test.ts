@@ -18,9 +18,11 @@ import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, vi } from "vite-plus/test";
 
+import { makeCheckoutInvestigation } from "./checkoutInvestigation.ts";
 import { makeCursorTextGeneration, runCursorTextGenerationInProcess } from "./textGeneration.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 
@@ -456,7 +458,8 @@ describe("CursorTextGeneration", () => {
       const actual = yield* Effect.promise(() =>
         vi.importActual<typeof import("./sdk.ts")>("./sdk.ts"),
       );
-      cursorSdkMock.fileSystems = actual.loadCursorSdk();
+      const sdk = actual.loadCursorSdk();
+      cursorSdkMock.fileSystems = sdk;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -495,7 +498,7 @@ describe("CursorTextGeneration", () => {
           settledReview: "",
           modelSelection: createModelSelection(ProviderInstanceId.make("cursor"), model),
         });
-      return { root, checkout, base, git, generate };
+      return { root, checkout, base, git, generate, sdk };
     });
 
     const layerInvestigation = Layer.merge(CursorSdk.layer, TestProviderHost.layer()).pipe(
@@ -559,6 +562,50 @@ describe("CursorTextGeneration", () => {
         expect(seen.refused).toEqual(Array(6).fill("refused"));
         expect(yield* fs.exists(canary)).toBe(false);
         expect(yield* fs.readFileString(path.join(checkout, "src", "a.ts"))).toBe("const a = 2;\n");
+      }).pipe(Effect.scoped, Effect.provide(layerInvestigation)),
+    );
+
+    it.live("searches with POSIX expressions when git has no PCRE", () =>
+      Effect.gen(function* () {
+        const { root, checkout, sdk } = yield* makeCheckout;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const withoutPcre = ChildProcessSpawner.make((command) =>
+          spawner.spawn(command).pipe(
+            Effect.map((child) =>
+              ChildProcess.isStandardCommand(command) && command.args.includes("--perl-regexp")
+                ? {
+                    ...child,
+                    stdout: Stream.empty,
+                    stderr: Stream.encodeText(
+                      Stream.make(
+                        "fatal: cannot use Perl-compatible regexes when not compiled with USE_LIBPCRE\n",
+                      ),
+                    ),
+                    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(128)),
+                  }
+                : child,
+            ),
+          ),
+        );
+        const { local } = yield* makeCheckoutInvestigation({
+          sdk,
+          scratch: root,
+          request: { checkout, outputSchema: {}, enforceOutputSchema: false },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, withoutPcre));
+        const count = (pattern: string) =>
+          Effect.promise(() =>
+            Array.fromAsync(local.fs.grep({ pattern })).then(
+              (matches) => matches.length,
+              () => "refused",
+            ),
+          );
+
+        expect(
+          yield* Effect.forEach(
+            ["const a", String.raw`\bconst\s+\w\s*=\s*[\d];?$`, "(?=a)a"],
+            count,
+          ),
+        ).toEqual([1, 1, "refused"]);
       }).pipe(Effect.scoped, Effect.provide(layerInvestigation)),
     );
 

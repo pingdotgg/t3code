@@ -307,6 +307,100 @@ function grepPathspecs(files: ReadonlyArray<string>) {
   return Array.from(extensions, (extension) => `:(top)${folder.slice(1)}*${extension}`);
 }
 
+const POSIX_SHORTHANDS = new Map([
+  ["d", "0-9"],
+  ["w", "[:alnum:]_"],
+  ["s", "[:space:]"],
+]);
+
+/** The POSIX form of a `[...]` class. POSIX reads `\` inside one as itself. */
+function posixClass(token: string) {
+  const negation = token[1] === "^" ? "^" : "";
+  let inner = "";
+  let moved = "";
+  for (const [item, escaped] of token.slice(1 + negation.length, -1).matchAll(/\\(.)|./gs)) {
+    const shorthand = POSIX_SHORTHANDS.get(escaped ?? "");
+    const char = escaped === "t" ? "\t" : (escaped ?? item);
+    if (shorthand !== undefined) inner += shorthand;
+    else if (escaped !== undefined && /[0-9A-Za-z]/.test(escaped)) return undefined;
+    else if ("][".includes(char) || escaped === "-") moved += char;
+    else inner += char;
+  }
+  // POSIX reads these as themselves only at the ends of a class.
+  if (moved.includes("]")) inner = `]${inner}`;
+  if (moved.includes("[")) inner += "[";
+  if (moved.includes("-") && !inner.endsWith("-")) inner += "-";
+  if (inner === "" || (negation === "" && inner.startsWith("^"))) return undefined;
+  return `[${negation}${inner}]`;
+}
+
+const isOpen = (token: string) => token === "(" || token === "(?:";
+const isQuantifier = (token: string) => /^(?:[*+?]|\{\d)/.test(token);
+const isWordLike = (token = "") => /^(?:\w|\\[dw]|\[(?:\w|\\[dw]))/.test(token);
+
+/**
+ * `git grep` arguments that run a Perl-style pattern on a git built without PCRE. Plain text is
+ * searched as a fixed string and the rest as a POSIX extended expression. Undefined when that
+ * dialect cannot express the pattern.
+ */
+function posixGrepArgs(input: string, ignoreCase: boolean, bsdWordEdges: boolean) {
+  const folded = input.startsWith("(?i)");
+  const pattern = folded ? input.slice(4) : input;
+  const flags = ignoreCase || folded ? ["--ignore-case"] : [];
+  if (/^(?:[^\\.^$[\]()|*+?{}]|\\[^0-9A-Za-z])*$/.test(pattern)) {
+    return [...flags, "--fixed-strings", "-e", pattern.replace(/\\(.)/gs, "$1")];
+  }
+
+  const tokens =
+    pattern.match(/\\.?|\[(?:\\.|[^\\\]])*\]|\(\?:?|(?:[*+?]|\{\d+(?:,\d*)?\})\??|./gs) ?? [];
+  let source = "";
+  let depth = 0;
+  for (const [index, token] of tokens.entries()) {
+    const escaped = token.startsWith("\\") ? token.slice(1) : undefined;
+    const shorthand = POSIX_SHORTHANDS.get(escaped?.toLowerCase() ?? "");
+    if (isOpen(token)) {
+      depth++;
+      source += "(";
+    } else if (token === ")") {
+      if (--depth < 0) return undefined;
+      source += token;
+    } else if (token === "[" || token === "(?") {
+      return undefined;
+    } else if (token.startsWith("[")) {
+      const rewritten = posixClass(token);
+      if (rewritten === undefined) return undefined;
+      source += rewritten;
+    } else if (isQuantifier(token)) {
+      // A lazy quantifier moves only the end of a match, and whole lines are returned.
+      source += token.length > 1 ? token.replace(/\?$/, "") : token;
+    } else if (escaped === undefined) {
+      source += "{}]".includes(token) ? `\\${token}` : token;
+    } else if (shorthand !== undefined) {
+      source += `[${escaped === escaped.toLowerCase() ? "" : "^"}${shorthand}]`;
+    } else if (escaped === "b") {
+      if (!bsdWordEdges) {
+        source += token;
+        continue;
+      }
+      // BSD engines, macOS among them, read `\b` as the letter b and name each edge of a word.
+      const after = tokens.slice(index + 1).find((next) => !isOpen(next));
+      const before = tokens
+        .slice(0, index)
+        .findLast((previous) => previous !== ")" && !isQuantifier(previous));
+      if (isWordLike(after)) source += "[[:<:]]";
+      else if (isWordLike(before)) source += "[[:>:]]";
+      else return undefined;
+    } else if (escaped === "t") {
+      source += "\t";
+    } else if (/^[0-9A-Za-z]?$/.test(escaped)) {
+      return undefined;
+    } else {
+      source += /[\\.^$[\]()|*+?{}]/.test(escaped) ? token : escaped;
+    }
+  }
+  return depth === 0 ? [...flags, "--extended-regexp", "-e", source] : undefined;
+}
+
 /**
  * Reads `git grep --line-number --column --null` output as it streams. Of a long line, such as
  * minified code, it keeps only the part around the match.
@@ -354,7 +448,13 @@ function grepOutputReader(
   return (chunk: Uint8Array) => {
     const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     for (let offset = 0; offset < bytes.length;) {
-      const newline = bytes.indexOf(10, offset);
+      // A file name can hold a newline, so a record ends at the first one after its header.
+      let content = offset;
+      for (let field = headerFields; field < 3 && content !== -1; field++) {
+        const separator = bytes.indexOf(0, content);
+        content = separator === -1 ? -1 : separator + 1;
+      }
+      const newline = content === -1 ? -1 : bytes.indexOf(10, content);
       if (newline === -1) {
         read(bytes.subarray(offset));
         break;
@@ -515,6 +615,8 @@ export const makeCheckoutInvestigation = Effect.fn("makeCheckoutInvestigation")(
     sdk.tempFs(Object.fromEntries(Array.from(blobs.keys(), (path) => [path, "x"]))),
   );
 
+  let hasPcre = true;
+  let bsdWordEdges: boolean | undefined;
   const grep = async (query: FSGrepQuery) => {
     const scope = query.path || "/";
     const invalid = (detail: string) =>
@@ -539,40 +641,65 @@ export const makeCheckoutInvestigation = Effect.fn("makeCheckoutInvestigation")(
 
     const limit = Math.min(query.maxResults ?? Infinity, MAX_GREP_RESULTS + 1);
     const matches: Array<FSGrepResult> = [];
-    const result = await run(
-      spawnGit(
-        [
-          "grep",
-          "--line-number",
-          "--column",
-          "--null",
-          "-I",
-          "--no-color",
-          "--no-textconv",
-          "--full-name",
+    const search = (patternArgs: ReadonlyArray<string>) =>
+      run(
+        spawnGit(
+          [
+            "grep",
+            "--line-number",
+            "--column",
+            "--null",
+            "-I",
+            "--no-color",
+            "--no-textconv",
+            "--full-name",
+            ...patternArgs,
+            head,
+            "--",
+            ...pathspecs,
+          ],
+          grepOutputReader(({ name, lineNumber, line }) => {
+            // `name` is `<commit>:<path>`.
+            const path = `/${name.slice(head.length + 1)}`;
+            if ((candidates ?? blobs).has(path)) matches.push({ path, lineNumber, line });
+            return matches.length < limit;
+          }),
+        ),
+      );
+    const ignoreCase = query.caseInsensitive === true;
+    let result = hasPcre
+      ? await search([
           "--perl-regexp",
-          ...(query.caseInsensitive ? ["--ignore-case"] : []),
+          ...(ignoreCase ? ["--ignore-case"] : []),
           "-e",
           query.pattern,
-          head,
-          "--",
-          ...pathspecs,
-        ],
-        grepOutputReader(({ name, lineNumber, line }) => {
-          // `name` is `<commit>:<path>`.
-          const path = `/${name.slice(head.length + 1)}`;
-          if ((candidates ?? blobs).has(path)) matches.push({ path, lineNumber, line });
-          return matches.length < limit;
-        }),
-      ),
-    );
-    if (result.exitCode > 1) {
-      // Git's other regex dialects silently miss escapes such as \d.
-      if (result.stderr.includes("LIBPCRE")) {
-        throw new sdk.PathError(scope, "Search is unavailable: this git has no regex support.");
+        ])
+      : undefined;
+    // Some builds of git, such as Apple's, have no PCRE.
+    if (
+      result === undefined ||
+      (result.exitCode > 1 && /USE_LIBPCRE|Perl-compatible/i.test(result.stderr))
+    ) {
+      hasPcre = false;
+      if (bsdWordEdges === undefined && query.pattern.includes("\\b")) {
+        // Other engines reject the BSD spelling of a word edge and understand `\b`.
+        const probe = await run(
+          spawnGit(
+            ["grep", "--extended-regexp", "-e", "[[:<:]]", head, "--", ":(exclude)*"],
+            () => false,
+          ),
+        );
+        bsdWordEdges = probe.exitCode <= 1;
       }
-      throw invalid(result.stderr);
+      const fallback = posixGrepArgs(query.pattern, ignoreCase, bsdWordEdges === true);
+      if (fallback === undefined) {
+        throw invalid(
+          "this git supports only simpler regex syntax, such as ., *, +, ?, |, [...], ^, $, \\d, \\w, \\s and \\b",
+        );
+      }
+      result = await search(fallback);
     }
+    if (result.exitCode > 1) throw invalid(result.stderr);
     if (matches.length > MAX_GREP_RESULTS) {
       throw new sdk.PathError(
         scope,
