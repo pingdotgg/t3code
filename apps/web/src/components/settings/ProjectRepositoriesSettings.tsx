@@ -105,9 +105,6 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
   const [isAddingFolder, setIsAddingFolder] = useState(false);
   // A save builds on the listed folders, so it waits for the list that follows the last one.
   const disabled = !canEdit || !isConnected || isSaving || listQuery.isPending;
-  const addDisabled =
-    disabled ||
-    folders.filter((folder) => folder.discovered !== true).length >= PROJECT_TRACKED_FOLDERS_MAX;
   const gt = useGT();
   const m = useMessages();
 
@@ -153,7 +150,11 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
           <Button
             size="xs"
             variant="outline"
-            disabled={addDisabled}
+            disabled={
+              disabled ||
+              folders.filter((folder) => folder.discovered !== true).length >=
+                PROJECT_TRACKED_FOLDERS_MAX
+            }
             onClick={() => setIsAddingFolder(true)}
           >
             <PlusIcon className="size-3.5" />
@@ -233,7 +234,7 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
             <Button
               size="xs"
               variant="ghost"
-              disabled={addDisabled}
+              disabled={disabled}
               aria-label={gt`Add ${{ name: folder.name }} to the project`}
               onClick={() => void save({ track: folder }, gt`Failed to add folder`)}
             >
