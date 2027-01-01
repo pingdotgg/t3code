@@ -1332,6 +1332,21 @@ const moveScratch = (format: "tar" | "gzip") =>
         "failed",
       );
       yield* fs.remove(link);
+      // A cloned repository stays behind, but never with work only this machine has.
+      const clone = path.join(folder, "wine");
+      yield* git(root, ["clone", "--quiet", checkout, clone]);
+      yield* fs.writeFileString(path.join(clone, ".git", "info", "exclude"), "tries");
+      const inner = path.join(clone, "tries", "demo");
+      yield* git(root, ["clone", "--quiet", checkout, inner]);
+      yield* fs.writeFileString(path.join(inner, "fix.txt"), "unsaved");
+      const ran = path.join(root, "monitor-ran");
+      yield* git(inner, ["config", "core.fsmonitor", `echo > '${ran}' #`]);
+      const unsaved = yield* Effect.flip(
+        a.handoff.start({ threadId, environmentId: box.environmentId }),
+      );
+      expect(unsaved.message).toContain('"wine/tries/demo" has uncommitted changes');
+      expect(yield* fs.exists(ran)).toBe(false);
+      yield* fs.remove(path.join(inner, "fix.txt"));
       const nativeFetch = yield* FetchHttpClient.Fetch;
       const uploads: number[][] = [];
       yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId })).pipe(
@@ -1360,6 +1375,9 @@ const moveScratch = (format: "tar" | "gzip") =>
       expect(yield* fs.readDirectory(destination)).toEqual([path.basename(cwd)]);
       expect(yield* fs.readFileString(path.join(cwd, "results", "notes.md"))).toBe(notes);
       expect(yield* fs.exists(path.join(cwd, "private.txt"))).toBe(false);
+      expect(yield* fs.exists(path.join(cwd, "wine"))).toBe(false);
+      const told = there.messages.find((message) => message.text.includes("did not move"))?.text;
+      expect(told).toMatch(/^- `wine` at commit [0-9a-f]{40}$/m);
       expect(yield* fs.exists(path.join(cwd, "other-thread.txt"))).toBe(false);
       expect(there.runs).toHaveLength(1);
     }),
@@ -1381,7 +1399,9 @@ it.live("rejects corrupt, nested and oversized No project archives before extrac
       yield* fs.makeDirectory(folder);
       yield* fs.makeDirectory(destination);
       yield* fs.writeFileString(path.join(folder, "note"), "hello");
-      const { bundlePath } = yield* HandoffScratch.pack(root, folder, root);
+      const { bundlePath } = yield* HandoffScratch.pack(root, folder, root, () =>
+        Effect.succeed({}),
+      );
       const tar = yield* fs.readFile(bundlePath);
       const gzip = NodeZlib.gzipSync(tar);
       // A valid tar with trailing padding would extract successfully without the size limit.

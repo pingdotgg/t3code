@@ -428,18 +428,21 @@ const make = Effect.gen(function* () {
   });
 
   /** A scratch folder that has become a Git checkout still moves with its history. */
+  const movesAsScratch = Effect.fnUntraced(function* (thread: OrchestrationV2AppThread) {
+    return (
+      thread.worktreePath !== null &&
+      (yield* managedFolders.isScratchProject(thread.projectId)) &&
+      !(yield* git.canPack(thread.worktreePath))
+    );
+  });
+
   const remoteProject = Effect.fn("ThreadHandoff.remoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
     thread: OrchestrationV2AppThread,
     requested: ProjectId | undefined,
   ) {
-    if (
-      thread.worktreePath !== null &&
-      (yield* managedFolders.isScratchProject(thread.projectId)) &&
-      !(yield* git.canPack(thread.worktreePath))
-    )
-      return undefined;
+    if (yield* movesAsScratch(thread)) return undefined;
     if (requested !== undefined) return requested;
     const match = yield* inspectRemoteProject(scope, environmentId, thread.projectId);
     if (match.projectId !== null) return match.projectId;
@@ -622,11 +625,11 @@ const make = Effect.gen(function* () {
   const conversation = (
     threadId: ThreadId,
     destination: MoveDestination,
-    reports: ReadonlyArray<string>,
+    reports: () => ReadonlyArray<string>,
   ) =>
     shownMessages(threadId, destination).pipe(
       Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean) => {
-        const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+        const chunks: Array<OrchestratorMcpImportedMessage> = reports().map((text) => ({
           role: "assistant",
           text,
           createdAt: DateTime.formatIso(now),
@@ -770,6 +773,8 @@ const make = Effect.gen(function* () {
       readonly extras: ReadonlyArray<HandoffGit.HandoffExtra>;
       readonly lfs: boolean;
     };
+    /** Found while packing. The clones can change afterwards, so a retry reports these. */
+    repositories?: ReadonlyArray<string>;
   }
   const recovering = new Map<ThreadId, Recovery>();
   /** The move itself, from `departing`: package, send, import, then mark departed. */
@@ -875,10 +880,12 @@ const make = Effect.gen(function* () {
           project.workspaceRoot,
           thread.worktreePath,
           tempDir,
+          git.inspectNested,
         ).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
+        recovery.repositories = archive.repositories;
         // Remember a replacement before POST. Shutdown can lose the reply to a stored archive.
         return yield* upload(
           scope,
@@ -962,11 +969,11 @@ const make = Effect.gen(function* () {
             : "";
       const promptWith = (notice: string) =>
         continuation.slice(0, 120_000 - notice.length) + notice;
-      const messagesToMove = yield* conversation(
-        threadId,
-        handoff,
-        subagentReports(subagents, extras),
-      );
+      // Clients hide the continuation prompt, so what stayed here is told in the conversation.
+      const messagesToMove = yield* conversation(threadId, handoff, () => [
+        ...(scratch === undefined ? [] : HandoffScratch.leftBehind(recovery.repositories)),
+        ...subagentReports(subagents, extras),
+      ]);
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -996,7 +1003,10 @@ const make = Effect.gen(function* () {
             scope,
             ProjectToolkit.tools.t3_thread_import,
             handoff.environmentId,
-            scratch === undefined ? args : { ...args, scratch },
+            // A replaced archive brings its own list of what stayed here.
+            scratch === undefined
+              ? args
+              : { ...args, scratch, messages: messagesToMove(args.messageContext === true) },
           ),
         );
       const sendImport = importWith({ ...importArgs, ...optional }).pipe(
@@ -1425,6 +1435,23 @@ const make = Effect.gen(function* () {
           reason: "refused",
           message: "Asking to move a thread requires an active run of that thread's own agent.",
         });
+      }
+      // Refuse now what the move would refuse once the user accepts, while the agent can fix it.
+      if (yield* movesAsScratch(thread)) {
+        const project = yield* projects.getById(thread.projectId).pipe(
+          Effect.map(Option.getOrUndefined),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (project !== undefined) {
+          yield* HandoffScratch.scan(
+            project.workspaceRoot,
+            thread.worktreePath,
+            git.inspectNested,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+        }
       }
       const suggested =
         input.environmentId === undefined
