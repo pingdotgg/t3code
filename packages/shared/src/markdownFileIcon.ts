@@ -1,3 +1,4 @@
+import { INLINE_CODE_POSITION_PATTERN } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 import { videoMimeType } from "./video.ts";
 
@@ -70,11 +71,6 @@ const MARKDOWN_FILE_ICONS = [
 ] as const;
 
 export type MarkdownFileIcon = (typeof MARKDOWN_FILE_ICONS)[number];
-
-const POSITION_SUFFIX_PATTERN = /(?::\d+(?::\d+|[-–]\d+)?|#L\d+(?:C\d+)?(?:[-–]L?\d+(?:C\d+)?)?)$/i;
-
-export const stripMarkdownFilePositionSuffix = (value: string) =>
-  value.replace(POSITION_SUFFIX_PATTERN, "");
 
 const FILE_ICON_BY_NAME: Readonly<Record<string, MarkdownFileIcon>> = {
   ".babelrc": "babel",
@@ -326,7 +322,7 @@ const FILE_ICON_BY_EXTENSION: Readonly<Record<string, MarkdownFileIcon>> = {
 
 /** The icon of a file link or path, by its name and then its longest known extension. */
 export function resolveMarkdownFileIcon(value: string): MarkdownFileIcon {
-  const basename = stripMarkdownFilePositionSuffix(fileBasename(value)).toLowerCase();
+  const basename = fileBasename(value).replace(INLINE_CODE_POSITION_PATTERN, "").toLowerCase();
   if (videoMimeType({ name: basename, mimeType: "" }) !== null) return "video";
   if (Object.hasOwn(FILE_ICON_BY_NAME, basename)) return FILE_ICON_BY_NAME[basename]!;
   if (basename.startsWith("tsconfig.") && basename.endsWith(".json")) {
