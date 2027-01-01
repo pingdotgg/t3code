@@ -239,6 +239,50 @@ it.effect.each(["detail", "checks"] as const)(
     }),
 );
 
+it.effect("does not join a read that started before the credentials changed", () =>
+  Effect.gen(function* () {
+    const pullRequest = Result.getOrThrow(
+      decodePullRequestJson(`{
+      "id": 1, "title": "Merged", "state": "MERGED",
+      "source": { "branch": { "name": "feature" } },
+      "destination": { "branch": { "name": "main" } },
+      "created_on": "2026-09-16T00:00:00Z", "updated_on": "2026-09-16T00:00:00Z",
+      "links": { "html": { "href": "https://bitbucket.org/acme/web/pull-requests/1" } }
+    }`),
+    );
+    let account = "first";
+    const answer = yield* Deferred.make<void>();
+    const provider = yield* make.pipe(
+      Effect.provide(
+        Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
+          getPullRequest: () => Effect.succeed(pullRequest),
+          // The request goes out with the credentials of the moment it starts.
+          listChecks: () => {
+            const name = account;
+            return Effect.as(Deferred.await(answer), [
+              { name, status: "success" as const, description: null, url: null },
+            ]);
+          },
+        }),
+      ),
+    );
+    const readChecks = provider.getChangeRequestChecks;
+    const forget = provider.forgetChangeRequestReads;
+    if (readChecks === undefined || forget === undefined) {
+      return yield* Effect.die("checks read or forget missing");
+    }
+    const input = { cwd: "/repo", repository: "acme/web", host: "bitbucket.org", number: 1 };
+    const before = yield* Effect.forkChild(readChecks(input), { startImmediately: true });
+    // A settings change makes the service forget every provider read.
+    account = "second";
+    yield* forget();
+    const after = yield* Effect.forkChild(readChecks(input), { startImmediately: true });
+    yield* Deferred.succeed(answer, undefined);
+    expect((yield* Fiber.join(before)).checks[0]?.name).toBe("first");
+    expect((yield* Fiber.join(after)).checks[0]?.name).toBe("second");
+  }),
+);
+
 it.effect("reads diffstat and conflicts once per commit pair and retries a failed read", () =>
   Effect.gen(function* () {
     const calls: string[] = [];

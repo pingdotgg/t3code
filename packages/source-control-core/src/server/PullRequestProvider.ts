@@ -428,6 +428,11 @@ export interface PullRequestProviderApi {
    * definition's `publicHost` can be read from a project with no checkout of its repository.
    */
   readonly readsPublicHostWithoutCheckout?: boolean;
+  /**
+   * The host allows no edit and no reopening of a merged or declined change request, so one
+   * whose checks all passed can be held until a refresh or a write through T3 Code.
+   */
+  readonly endedChangeRequestsAreFinal?: boolean;
   /** Concurrent summary reads share requests, so callers may keep many in flight. */
   readonly batchesReads?: boolean;
   /**

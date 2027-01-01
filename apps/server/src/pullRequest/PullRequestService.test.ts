@@ -233,8 +233,10 @@ function endedPullRequestHost(kind: "bitbucket" | "github") {
           state: host.state,
           mergedAt: host.state === "merged" ? "2026-07-03T00:00:00Z" : null,
           closedAt: host.state === "closed" ? "2026-07-03T00:00:00Z" : null,
-          // Like Bitbucket and Cursor Origin, whose detail answers a failed checks read with none.
-          checks: host.checksUnreadable ? [] : host.checks,
+          // Like Bitbucket: no checks and no `checksState` when the checks could not be read.
+          ...(host.checksUnreadable
+            ? { checks: [] }
+            : { checks: host.checks, checksState: host.checks.length === 0 ? null : "passing" }),
         };
       }),
     getChangeRequestChecks: () =>
@@ -246,11 +248,8 @@ function endedPullRequestHost(kind: "bitbucket" | "github") {
       }),
     updateChangeRequest: () => Effect.void,
   });
-  // Bitbucket cannot reopen a declined pull request; GitHub can reopen a closed one.
-  const provider =
-    kind === "github"
-      ? fake
-      : { ...fake, capabilities: { ...fake.capabilities, actions: ["merge", "close"] as const } };
+  // Bitbucket Cloud freezes a merged or declined pull request; GitHub lets both be edited.
+  const provider = kind === "github" ? fake : { ...fake, endedChangeRequestsAreFinal: true };
   return { host, provider };
 }
 
@@ -276,6 +275,7 @@ it.effect.each([
   { name: "merged", state: "merged" as const, noChecks: false },
   { name: "declined a minute ago", state: "closed" as const, noChecks: false },
   { name: "merged without checks", state: "merged" as const, noChecks: true },
+  { name: "declined without checks", state: "closed" as const, noChecks: true },
 ])(
   "reads a Bitbucket pull request that is $name once, whatever else happens on the server",
   (ended) =>
@@ -283,26 +283,21 @@ it.effect.each([
       const { host, service, endedRef } = yield* endedPullRequestService();
       host.state = ended.state;
       if (ended.noChecks) host.checks = [];
+      // The thread row asks for the checks once the detail has arrived.
       const show = Effect.andThen(service.detail(endedRef), service.checks(endedRef));
       const reads = () => ({ detailReads: host.detailReads, checksReads: host.checksReads });
-      // Passing checks that came with the detail are not asked for again; none could mean unread.
-      const checksReads = (times: number) => (ended.noChecks ? times : 0);
       for (const wait of ["16 seconds", "61 seconds", "11 minutes", "6 hours"] as const) {
         yield* show;
         yield* TestClock.adjust(wait);
       }
-      // A turn in another project cannot have touched it through this project's checkout.
-      yield* service.refreshAfterTurn("other" as ProjectId);
-      yield* TestClock.adjust("16 seconds");
-      yield* show;
-      assert.deepStrictEqual(reads(), { detailReads: 1, checksReads: checksReads(1) });
-      // A turn in its own project may have run the host's CLI on it.
-      yield* service.refreshAfterTurn(endedRef.projectId);
-      yield* TestClock.adjust("16 seconds");
-      yield* show;
-      yield* TestClock.adjust("6 hours");
-      yield* show;
-      assert.deepStrictEqual(reads(), { detailReads: 2, checksReads: checksReads(2) });
+      // No turn can change a pull request the host has frozen, in its own project or another.
+      for (const projectId of ["other", endedRef.projectId]) {
+        yield* service.refreshAfterTurn(projectId as ProjectId);
+        yield* TestClock.adjust("16 seconds");
+        yield* show;
+      }
+      // The checks came with the detail, a list the host answered empty included.
+      assert.deepStrictEqual(reads(), { detailReads: 1, checksReads: 0 });
     }),
 );
 
@@ -317,7 +312,6 @@ it.effect("keeps 200 merged pull requests shown together without reading any aga
     yield* show;
     yield* TestClock.adjust("11 minutes");
     yield* show;
-    // Passing checks that came with the detail are not asked for again.
     assert.deepStrictEqual(
       { detailReads: host.detailReads, checksReads: host.checksReads },
       { detailReads: 200, checksReads: 0 },
@@ -343,21 +337,6 @@ it.effect.each([
   }),
 );
 
-it.effect("shows a closed pull request reopened on a host that can reopen it", () =>
-  Effect.gen(function* () {
-    const { host, service, endedRef } = yield* endedPullRequestService("github");
-    host.state = "closed";
-    assert.equal((yield* service.detail(endedRef)).state, "closed");
-    assert.equal((yield* service.checks(endedRef))?.state, "closed");
-    host.state = "open";
-    host.body = "Reopened";
-    yield* TestClock.adjust("2 minutes");
-    const detail = yield* service.detail(endedRef);
-    assert.deepStrictEqual([detail.state, detail.body], ["open", "Reopened"]);
-    assert.equal((yield* service.checks(endedRef))?.state, "open");
-  }),
-);
-
 it.effect("does not hold a merged pull request whose checks the host could not list", () =>
   Effect.gen(function* () {
     const { host, service, endedRef } = yield* endedPullRequestService();
@@ -371,9 +350,9 @@ it.effect("does not hold a merged pull request whose checks the host could not l
   }),
 );
 
-it.effect("reads a held merged pull request again after its turn, a refresh or a write", () =>
+it.effect("reads a held pull request again after a refresh or a write", () =>
   Effect.gen(function* () {
-    const { host, service, endedRef } = yield* endedPullRequestService("github");
+    const { host, service, endedRef } = yield* endedPullRequestService();
     const read = Effect.gen(function* () {
       const detail = yield* service.detail(endedRef);
       const checks = yield* service.checks(endedRef);
@@ -384,22 +363,41 @@ it.effect("reads a held merged pull request again after its turn, a refresh or a
       host.checks = [{ name: "Test", status, description: null, url: null }];
     };
     assert.deepStrictEqual(yield* read, ["Body", "success", "success"]);
-    // An agent's `gh run rerun` and `gh pr edit`, or a project script that runs them.
-    change("After a turn", "failure");
-    yield* service.refreshAfterTurn(endedRef.projectId);
-    // A checks read from just before the turn ended is served for its 15 seconds, then dropped.
-    assert.deepStrictEqual(yield* read, ["After a turn", "failure", "success"]);
-    yield* TestClock.adjust("16 seconds");
-    assert.deepStrictEqual(yield* read, ["After a turn", "failure", "failure"]);
-    change("After a refresh", "success");
+    change("After a refresh", "failure");
     yield* service.invalidate({ reference: endedRef });
-    assert.deepStrictEqual(yield* read, ["After a refresh", "success", "success"]);
+    assert.deepStrictEqual(yield* read, ["After a refresh", "failure", "failure"]);
     change("After every refresh", "success");
     yield* service.invalidate({});
     assert.deepStrictEqual(yield* read, ["After every refresh", "success", "success"]);
     change("After a write", "success");
     yield* service.update({ ...endedRef, body: "After a write" });
     assert.deepStrictEqual(yield* read, ["After a write", "success", "success"]);
+  }),
+);
+
+it.effect("keeps reading an ended pull request on a host where it can still change", () =>
+  Effect.gen(function* () {
+    const { host, service, endedRef } = yield* endedPullRequestService("github");
+    const read = Effect.gen(function* () {
+      const detail = yield* service.detail(endedRef);
+      return [detail.state, detail.body, (yield* service.checks(endedRef))?.state];
+    });
+    assert.deepStrictEqual(yield* read, ["merged", "Body", "merged"]);
+    // The full pull request panel stays open while someone edits the description on the host.
+    host.body = "Edited on the host";
+    yield* TestClock.adjust("11 minutes");
+    assert.deepStrictEqual(yield* read, ["merged", "Edited on the host", "merged"]);
+    // An agent in another project edits it with the host's CLI, then its turn ends.
+    host.body = "Edited by an agent";
+    yield* service.refreshAfterTurn("other" as ProjectId);
+    assert.equal((yield* service.detail(endedRef)).body, "Edited by an agent");
+    // Closed is not final there either: someone reopens it.
+    yield* service.invalidate({ reference: endedRef });
+    host.state = "closed";
+    assert.deepStrictEqual(yield* read, ["closed", "Edited by an agent", "closed"]);
+    host.state = "open";
+    yield* TestClock.adjust("2 minutes");
+    assert.deepStrictEqual(yield* read, ["open", "Edited by an agent", "open"]);
   }),
 );
 
@@ -4708,6 +4706,97 @@ it.effect(
       assert.strictEqual((yield* service.summary(refP2)).title, "Fresh v3");
       assert.strictEqual(summaryReads, readsBeforeV3 + 1);
     }),
+);
+
+it.effect.each([
+  { name: "without CI", statuses: [] },
+  {
+    name: "with a passing build",
+    statuses: [{ key: "build", name: "build", state: "SUCCESSFUL", url: "https://ci/1" }],
+  },
+])("asks Bitbucket once for a merged pull request $name shown as detail, then checks", (ci) =>
+  Effect.gen(function* () {
+    const rateLimits = yield* SourceControlRateLimit.make;
+    const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+    yield* settings.update({
+      sourceControlHosts: { bitbucket: { accessToken: "saved-access-token" } },
+    });
+    const requests: Array<string> = [];
+    const { pullRequests } = yield* bitbucketDriver.make.pipe(
+      Effect.provideService(SourceControlRateLimit.SourceControlRateLimit, rateLimits),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request, url) =>
+          Effect.sync(() => {
+            const path = url.pathname.replace("/2.0/repositories/acme/web", "");
+            requests.push(path);
+            const response =
+              path === "/pullrequests/1"
+                ? Response.json({
+                    id: 1,
+                    title: "Merged",
+                    state: "MERGED",
+                    source: { branch: { name: "feature" } },
+                    destination: { branch: { name: "main" } },
+                    created_on: "2026-09-16T00:00:00Z",
+                    updated_on: "2026-09-16T00:00:00Z",
+                    links: { html: { href: "https://bitbucket.org/acme/web/pull-requests/1" } },
+                  })
+                : path.endsWith("/statuses")
+                  ? Response.json({ values: ci.statuses })
+                  : url.pathname.endsWith("/user")
+                    ? Response.json({ nickname: "bitbucket-user" })
+                    : Response.json({ values: [] });
+            return HttpClientResponse.fromWeb(request, response);
+          }),
+        ),
+      ),
+    );
+    assert.isNotNull(pullRequests);
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/repo",
+          repository: "acme/web",
+          provider: "bitbucket",
+          host: "bitbucket.org",
+        }),
+      ],
+      providers: [pullRequests],
+      rateLimits,
+    });
+    const ref = {
+      projectId: "p1" as ProjectId,
+      host: "bitbucket.org",
+      repository: "acme/web",
+      number: 1,
+      allowStale: false,
+    };
+    for (const wait of ["1 second", "11 minutes"] as const) {
+      assert.equal((yield* service.detail(ref)).state, "merged");
+      assert.equal((yield* service.checks(ref))?.checks.length, ci.statuses.length);
+      yield* service.refreshAfterTurn(ref.projectId);
+      yield* TestClock.adjust(wait);
+    }
+    const count = (path: string) => requests.filter((request) => request === path).length;
+    assert.deepStrictEqual(
+      [count("/pullrequests/1"), count("/pullrequests/1/statuses")],
+      [1, 1],
+      requests.join(" "),
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        TestSourceControlHost.layer(),
+        NodeServices.layer,
+        NodeCrypto.layer,
+        FeatureFlags.layerTest(),
+        ConfigProvider.layer(ConfigProvider.fromUnknown({})),
+      ),
+    ),
+  ),
 );
 
 it.effect("pauses anonymous Bitbucket reads and resumes background reads after connecting", () =>

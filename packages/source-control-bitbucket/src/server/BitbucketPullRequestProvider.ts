@@ -287,6 +287,18 @@ export const make = Effect.gen(function* () {
     servesHost,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
     readsPublicHostWithoutCheckout: true,
+    // Bitbucket Cloud refuses edits to a merged or declined pull request and cannot reopen one.
+    endedChangeRequestsAreFinal: true,
+    // Credentials are read per request and can change while one runs. Forgetting everything
+    // follows a settings change; a scoped forget precedes every detail read, and dropping the
+    // running reads there would stop a detail read from ever joining a checks read.
+    forgetChangeRequestReads: (scope) =>
+      scope === undefined
+        ? Effect.andThen(
+            Cache.invalidateAll(runningPullRequests),
+            Cache.invalidateAll(runningChecks),
+          )
+        : Effect.void,
 
     getViewer: () => api.getViewer().pipe(Effect.mapError(fail("getViewer"))),
 
