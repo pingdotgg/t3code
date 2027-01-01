@@ -463,6 +463,8 @@ describe("absoluteFilePathMatches", () => {
       ["/tmp/a.ts—it’s here", "/tmp/a.ts"],
       ["/tmp/a.md’s—it’s here", "/tmp/a.md"],
       ["'/tmp/a.ts'的内容", "/tmp/a.ts"],
+      ["‘/tmp/a.md’の設定.json", "/tmp/a.md"],
+      ["'/tmp/a.ts'与/tmp/b.ts", "/tmp/a.ts"],
       ["/home/pat.o'connor/app.ts", "/home/pat.o'connor/app.ts"],
       ["/tmp/O’Brien/a.ts，然后", "/tmp/O’Brien/a.ts"],
     ]) {

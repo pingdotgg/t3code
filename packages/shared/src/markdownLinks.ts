@@ -1467,7 +1467,9 @@ export function scriptPunctuationAfterAscii(text: string): number {
 // Curly quotes and guillemets wrap a path in prose like straight quotes do, as German writes ‚…‘.
 const TYPOGRAPHIC_QUOTES = `“”‘’‚‛«»„‟‹›`;
 const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
-const NAME_APOSTROPHE = /(?<=[\p{L}\p{M}])['’](?=\p{L})/u;
+// Chinese, Japanese and Korean names hold no apostrophes, so one before their text is a closing quote.
+const NAME_APOSTROPHE =
+  /(?<=[\p{L}\p{M}])['’](?![\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Hang}])(?=\p{L})/u;
 // A separator right before a root starts the next path, so `/a.md,/b.md` is two paths.
 const pathFrom = (root: string, nextRoot: string) =>
   `${root}(?:(?!(?:${PATH_SEPARATOR})(?:${nextRoot}))(?:${NAME_APOSTROPHE.source}|[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`]))+`;
@@ -1571,7 +1573,7 @@ function bareFilePathBeforeDash(source: string): string | null {
   return path;
 }
 
-// Text that is a file before an apostrophe in its name ends there (`a.ts’s`, `'/tmp/a.ts'的`).
+// Text that is a file before an apostrophe in its name ends there (`a.ts’s`).
 function bareFilePathInProse(text: string): string | null {
   const start = nameStart(text, isWindowsDrivePath(text));
   const apostrophes = [...text.slice(start).matchAll(/['’]/gu)].slice(0, 8);
