@@ -495,18 +495,24 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const completed = yield* Deferred.await(barrier.done).pipe(
         Effect.timeoutOption(ENRICHMENT_REFRESH_TIMEOUT),
       );
-      const current = yield* Ref.get(enrichmentBarrierRef);
       if (Option.isNone(completed)) {
+        const known = (yield* Ref.get(snapshotStateRef)).snapshot.versionAdvisory?.latestVersion;
+        const maintenanceCapabilities = known ? undefined : yield* input.resolveMaintenance();
         // Only publish if this exact generation is still active; if a newer refresh already
         // replaced it, wait on the replacement with its own deadline instead of flushing its probe.
-        if (current !== barrier) continue;
+        // Resolving can take a while, so look only after it, also for an answer that came meanwhile.
+        if (
+          (yield* Ref.get(enrichmentBarrierRef)) !== barrier ||
+          (yield* Deferred.isDone(barrier.done))
+        ) {
+          continue;
+        }
         // The version lookup has not answered; its own result replaces this flag if it still does.
-        const maintenanceCapabilities = yield* input.resolveMaintenance();
         yield* Ref.update(snapshotStateRef, (state) => {
           const { snapshot } = state;
           if (
             state.enrichmentGeneration !== barrier.generation ||
-            state.published ||
+            snapshot.versionAdvisory?.checkFailed ||
             !snapshot.installed
           ) {
             return state;
@@ -520,17 +526,19 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                     ? snapshot.installedVersion
                     : snapshot.version,
                 checkedAt: snapshot.checkedAt,
-                maintenanceCapabilities,
+                ...(maintenanceCapabilities ? { maintenanceCapabilities } : {}),
               });
           return {
             ...state,
+            // A background check publishes before its lookup answers, so this may publish again.
+            published: false,
             snapshot: { ...snapshot, versionAdvisory: { ...advisory, checkFailed: true } },
           };
         });
         yield* publishPendingSnapshot(barrier.generation);
         return;
       }
-      if (current === barrier) return;
+      if ((yield* Ref.get(enrichmentBarrierRef)) === barrier) return;
     }
   });
 
