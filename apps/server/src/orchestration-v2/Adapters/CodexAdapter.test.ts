@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Speaks the browser plugin's pipe protocol.
+import * as NodeCrypto from "node:crypto";
+import * as NodeNet from "node:net";
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
@@ -706,6 +709,7 @@ const deriveCodexTurnId = (nativeTurnId: string) =>
 const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(function* (
   options: {
     readonly scenario?: string;
+    readonly onEnvironment?: (environment: NodeJS.ProcessEnv) => void;
     readonly client?: FakeCodexClientOptions;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
@@ -736,12 +740,14 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     settings: DEFAULT_CODEX_SETTINGS,
     environment: {},
     clientFactory: {
-      open: () =>
-        Effect.succeed(
+      open: ({ environment }) => {
+        options.onEnvironment?.(environment);
+        return Effect.succeed(
           options.windowsShellThreads === undefined
             ? fake.client
             : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
-        ),
+        );
+      },
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
@@ -800,7 +806,79 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   };
 });
 
+const askBrowserAccess = (environment: NodeJS.ProcessEnv, turnId: string) =>
+  Effect.promise(async () => {
+    const request = {
+      executorId: environment.BROWSER_USE_ACCESS_EXECUTOR_ID,
+      sessionId: "session",
+      turnId,
+      nonce: "nonce",
+    };
+    const body = Buffer.from(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "browser/access",
+        params: { ...request, browserSessionId: "browser" },
+      }),
+    );
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE(body.length);
+    const socket = NodeNet.createConnection(environment.BROWSER_USE_ACCESS_PIPE_PATH!);
+    socket.write(Buffer.concat([header, body]));
+    const reply = Buffer.concat(await socket.toArray());
+    const { payload, signature } = JSON.parse(reply.toString("utf8", 4)).result;
+    const key = NodeCrypto.createPublicKey({
+      key: Buffer.from(environment.BROWSER_USE_ACCESS_VERIFYING_IDENTITY!, "base64"),
+      type: "spki",
+      format: "der",
+    });
+    assert.isTrue(
+      NodeCrypto.verify(null, Buffer.from(payload), key, Buffer.from(signature, "base64")),
+    );
+    const allowed = payload.endsWith('"allowed":true}');
+    assert.equal(payload, JSON.stringify({ domain: "codex.browserAccess.v1", request, allowed }));
+    return allowed;
+  });
+
 describe("CodexAdapter session lifecycle & initialize", () => {
+  it.effect("allows Codex's browser plugin only in a running turn while browser access is on", () =>
+    Effect.gen(function* () {
+      const scenario = "browser-access";
+      const allowed = yield* Ref.make(true);
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("test"),
+        threadId: ThreadId.make(`thread-${scenario}`),
+        providerSessionId: scenario,
+        providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: true,
+        browserAccessAllowed: Ref.get(allowed),
+      });
+      let environment: NodeJS.ProcessEnv = {};
+      const started = yield* Deferred.make<{ threadId: string; turnId: string }>();
+      const { thread, controller } = yield* openCodexHarness({
+        scenario,
+        onEnvironment: (value) => (environment = value),
+        client: {
+          onTurnStart: ({ threadId, turnId }) =>
+            Deferred.succeed(started, { threadId, turnId }).pipe(Effect.asVoid),
+        },
+      });
+      const turn = yield* thread.startTurn("Use Chrome");
+      const { threadId, turnId } = yield* Deferred.await(started);
+      assert.isTrue(yield* askBrowserAccess(environment, turnId));
+      assert.isFalse(yield* askBrowserAccess(environment, "unknown"));
+      yield* Ref.set(allowed, false);
+      assert.isFalse(yield* askBrowserAccess(environment, turnId));
+      yield* Ref.set(allowed, true);
+      yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+      yield* turn.awaitTerminal();
+      assert.isFalse(yield* askBrowserAccess(environment, turnId));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
     Effect.gen(function* () {
       const workers = yield* Ref.make<ReadonlyArray<string>>([]);

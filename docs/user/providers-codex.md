@@ -39,4 +39,4 @@ On web or desktop finish work before **Switch to Codex CLI → Switch**. Switchi
 
 ## OpenAI Chrome extension
 
-Using your signed-in Chrome profile via [OpenAI's Chrome extension](https://learn.chatgpt.com/docs/chrome-extension) requires a browser connection for the Codex thread. For remote environments, forward the remote page's port or use a reachable URL—T3 Code's built-in preview browser uses its own separate session.
+Using your signed-in Chrome profile via [OpenAI's Chrome extension](https://learn.chatgpt.com/docs/chrome-extension) works in Codex threads while agent browser access is on in **Settings → Browser**. Install the extension on the machine that runs Codex and connect it to the ChatGPT desktop app, or to OpenAI's native helper on Linux. For remote environments, forward the remote page's port or use a reachable URL—T3 Code's built-in preview browser uses its own separate session.
