@@ -2,6 +2,7 @@ import * as NodeZlib from "node:zlib";
 
 import { SOCKET_ZSTD_ACCEPTED } from "@t3tools/shared/socketFrameCodec";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
 
@@ -118,19 +119,28 @@ export function encodeSocketFrames(socket: Socket.Socket): Socket.Socket {
         });
 
       let accepted = false;
+      const writeCompressed = (bytes: Buffer) => {
+        zstdFrames.add(bytes);
+        if (accepted) return writer.write(bytes);
+        accepted = true;
+        return writer.writeAll([SOCKET_ZSTD_ACCEPTED, bytes]);
+      };
+      // Later frames depend on one that entered the context, so it is sent even if its caller is
+      // interrupted. The writer sends at once and then waits for a slow client to drain: the fiber
+      // keeps that wait interruptible, or a stalled client could hold a revoked session open.
+      const scope = yield* Effect.scope;
       const send = (frame: string | Uint8Array) =>
-        Effect.flatMap(compress(frame), (bytes) => {
-          zstdFrames.add(bytes);
-          if (accepted) return writer.write(bytes);
-          accepted = true;
-          return writer.writeAll([SOCKET_ZSTD_ACCEPTED, bytes]);
-        });
+        Effect.uninterruptibleMask((restore) =>
+          compress(frame).pipe(
+            Effect.flatMap((bytes) =>
+              Effect.forkIn(writeCompressed(bytes), scope, { startImmediately: true }),
+            ),
+            Effect.flatMap((sent) => restore(Fiber.join(sent))),
+          ),
+        );
 
-      // Frames must reach the socket in the order the context saw them, and one that entered the
-      // context must be sent even if its caller is interrupted: later frames depend on it.
-      const ordered = yield* Semaphore.make(1);
-      const inOrder = <E>(effect: Effect.Effect<void, E>) =>
-        Effect.uninterruptible(ordered.withPermits(1)(effect));
+      // Frames must reach the socket in the order the context saw them.
+      const inOrder = (yield* Semaphore.make(1)).withPermits(1);
       return {
         write: (chunk) => inOrder(Socket.isCloseEvent(chunk) ? writer.write(chunk) : send(chunk)),
         writeAll: (chunks) => inOrder(Effect.forEach(chunks, send, { discard: true })),

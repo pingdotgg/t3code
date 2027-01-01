@@ -97,6 +97,28 @@ describe("socketFrameCodec", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("a client that stops reading blocks no interrupt, and the stream stays decodable", () =>
+    Effect.gen(function* () {
+      let stalled = true;
+      const { socket, written } = makeSink((chunk) =>
+        stalled && typeof chunk !== "string" ? Effect.never : Effect.void,
+      );
+      const writer = yield* encodeSocketFrames(socket).writer;
+      const large = noisyText(SOCKET_FRAME_PART_BYTES / 2);
+      const sending = yield* Effect.forkChild(writer.writeAll([large, "never sent"]), {
+        startImmediately: true,
+      });
+      const queued = yield* Effect.forkChild(writer.write("never sent"), {
+        startImmediately: true,
+      });
+      // The large frame is still compressing, and has to reach the socket all the same.
+      yield* Fiber.interruptAll([queued, sending]);
+      stalled = false;
+      yield* writer.write("after");
+      assert.deepStrictEqual(yield* readBack(written), [large, "after"]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("frees the context with the socket and fails later writes instead of hanging", () =>
     Effect.gen(function* () {
       const failing = makeSink((chunk) =>
