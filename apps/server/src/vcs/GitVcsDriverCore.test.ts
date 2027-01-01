@@ -1524,7 +1524,7 @@ describe("pullCurrentBranch", () => {
           const handle = yield* delegate.spawn(command);
           const isPull =
             ChildProcess.isStandardCommand(command) &&
-            command.args[0] === "merge" &&
+            command.args.includes("pull") &&
             command.args.includes("--ff-only");
           if (isPull) onPull?.(command.args.map(String));
           return isPull
@@ -1802,12 +1802,13 @@ describe("pullCurrentBranch", () => {
           Effect.gen(function* () {
             if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
             const target = NodeFS.realpathSync.native(String(command.options.cwd)) === targetPath;
-            if (target && command.args[0] === "fetch") {
+            const statusFetch = command.args.includes("--no-write-fetch-head");
+            if (target && command.args.includes("fetch") && !statusFetch) {
               events.push("pull-spawn");
               yield* Deferred.succeed(pullStarted, undefined);
             }
             const handle = yield* delegate.spawn(command);
-            if (target && command.args.includes("--no-write-fetch-head")) {
+            if (target && statusFetch) {
               yield* Deferred.succeed(fetchStarted, undefined);
               yield* Deferred.await(releaseFetch);
               yield* handle.exitCode;
@@ -2040,7 +2041,12 @@ describe("pullCurrentBranch", () => {
           .pullCurrentBranch(cwd)
           .pipe(Effect.flip, Effect.provideService(HostProcess.Environment, environment));
 
-        assert.include(error.detail, "Untracked files would be overwritten by the pull.");
+        assert.include(
+          error.detail,
+          branch === "stays"
+            ? "Untracked files would be overwritten by the pull."
+            : "The branch was switched during the pull",
+        );
         assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "mine\n");
         assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
       }).pipe(Effect.provide(layerTest)),
@@ -2193,7 +2199,7 @@ describe("pullCurrentBranch", () => {
 
   // A slow smudge filter (LFS) can hold the checkout past 30 seconds; killing it there leaves a
   // half-updated working tree. The automatic pulls and pull request refresh use these defaults.
-  it.effect.each(["merge", "read-tree"] as const)(
+  it.effect.each(["pull", "read-tree"] as const)(
     "lets a slow %s checkout finish instead of killing it at 30 seconds",
     (subcommand) =>
       Effect.gen(function* () {
@@ -2220,7 +2226,7 @@ describe("pullCurrentBranch", () => {
         );
 
         const move =
-          subcommand === "merge"
+          subcommand === "pull"
             ? Effect.asVoid(driver.pullCurrentBranch(cwd))
             : Effect.asVoid(driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead }));
         const moving = yield* move.pipe(Effect.forkChild({ startImmediately: true }));
