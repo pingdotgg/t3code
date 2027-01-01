@@ -1247,9 +1247,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         const wanted = awaitsUpgrade(lease, yield* SubscriptionRef.get(state));
         const exit = dial.pollUnsafe();
         const connected = exit !== undefined && Exit.isSuccess(exit);
-        // A replacement that is still dialing gives way, since this route has connected.
+        // A replacement that has yet to connect gives way to the ready route.
         const pending = replacement;
-        if (wanted && connected && pending?.fiber.pollUnsafe() === undefined) {
+        const pendingExit = pending?.fiber.pollUnsafe();
+        if (wanted && connected && (pendingExit === undefined || Exit.isFailure(pendingExit))) {
           replacement = { fiber: dial, ...reports };
           if (pending !== undefined) {
             yield* closeReplacement(pending.fiber).pipe(
@@ -1467,7 +1468,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const frameArrives = Effect.sleep(FRAME_CHECK_EVERY).pipe(
       Effect.andThen(socketSilent),
       Effect.repeat({ while: (silent) => silent }),
-      Effect.as("alive" as const),
+      Effect.as({ _tag: "SocketAlive" as const }),
     );
     const hostAnswersWhileSilent = Effect.gen(function* () {
       // A radio still waking up or a stale pooled connection can fail one check.
@@ -1486,7 +1487,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         const remaining = silentAfter - (answeredAt - startedAt);
         if (remaining > 0n) yield* Effect.sleep(Duration.nanos(remaining));
       }
-      return (yield* socketSilent) ? ("silent" as const) : ("alive" as const);
+      return (yield* socketSilent)
+        ? { _tag: "SocketSilent" as const, framesBefore }
+        : { _tag: "SocketAlive" as const };
     });
     return yield* Effect.race(hostAnswersWhileSilent, frameArrives);
   });
@@ -1545,6 +1548,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (probeTimeout === undefined) {
         continue;
       }
+      const probeTimeoutNanos = Duration.toNanosUnsafe(probeTimeout);
       yield* Ref.set(probeUnanswered, true);
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
@@ -1553,7 +1557,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // healthy, so the first miss asks again and only the follow-up's miss
       // replaces the session.
       let toleratesMiss = isForegroundProbe(next);
-      let silentSocket: Fiber.Fiber<"silent" | "alive"> | undefined;
+      let silentSocket:
+        | Fiber.Fiber<Effect.Success<ReturnType<typeof awaitSilentSocket>>>
+        | undefined;
       // A signal during a running check, such as a network change that kills
       // the socket, needs a fresh check only if the running one sees a frame.
       let recheck = false;
@@ -1576,22 +1582,25 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* armSilentSocketCheck(next);
       let replacementDue: Fiber.Fiber<void> | undefined;
       let failedReplacements = 0;
-      let failedReplacement: PendingReplacement | undefined;
       let leftNetwork = false;
       const startReplacement = Effect.gen(function* () {
         if (replacementDue !== undefined) yield* Fiber.interrupt(replacementDue);
         replacementDue = undefined;
-        // A better route connected meanwhile and takes over instead.
         if (yield* restsWhileClosed) return;
+        // A ready route takes over. A failed resume dial can be replaced once silence is confirmed.
         const exit = replacement?.fiber.pollUnsafe();
         if (
           replacement !== undefined &&
           (silentAtFrames === undefined || exit === undefined || Exit.isSuccess(exit))
-        ) return;
+        ) {
+          return;
+        }
         const reports = yield* makeReplacementReports;
-        const fiber = yield* connectReplacement(lease, reports, !leftNetwork && silentAtFrames === undefined).pipe(
-          Effect.forkIn(supervisorScope),
-        );
+        const fiber = yield* connectReplacement(
+          lease,
+          reports,
+          !leftNetwork && silentAtFrames === undefined,
+        ).pipe(Effect.forkIn(supervisorScope));
         replacement = { fiber, ...reports };
       });
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
@@ -1609,7 +1618,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         silentSocket ? Fiber.interrupt(silentSocket) : Effect.void,
       );
       let longResumeStartedAt = yield* Clock.monotonicTimeNanos;
-      let deadline = longResumeStartedAt + Duration.toNanosUnsafe(probeTimeout);
+      let deadline = longResumeStartedAt + probeTimeoutNanos;
       for (;;) {
         const remaining = deadline - (yield* Clock.monotonicTimeNanos);
         const awaited = replacement;
@@ -1621,48 +1630,43 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           Effect.sleep(Duration.nanos(remaining > 0n ? remaining : 0n)).pipe(
             Effect.as({ _tag: "TimedOut" as const }),
           ),
-          (silentSocket ? Fiber.join(silentSocket) : Effect.never).pipe(
-            Effect.map((check) =>
-              check === "silent"
-                ? { _tag: "SocketSilent" as const }
-                : { _tag: "SocketAlive" as const },
-            ),
-          ),
+          silentSocket ? Fiber.join(silentSocket) : Effect.never,
           (replacementDue ? Fiber.join(replacementDue) : Effect.never).pipe(
             Effect.as({ _tag: "ReplacementDue" as const }),
           ),
-          (awaited !== undefined && awaited !== failedReplacement
-            ? Fiber.await(awaited.fiber)
-            : Effect.never
-          ).pipe(
-            Effect.map((exit) => ({ _tag: "ReplacementEnded" as const, exit })),
+          (awaited ? Fiber.await(awaited.fiber) : Effect.never).pipe(
+            Effect.flatMap((exit) =>
+              Exit.isFailure(exit) && silentAtFrames !== undefined && !leftNetwork
+                ? Effect.never
+                : Effect.succeed({ _tag: "ReplacementEnded" as const, exit }),
+            ),
           ),
         ]);
         if (probeEvent._tag === "ReplacementDue") {
           yield* startReplacement;
           continue;
         }
-        if (probeEvent._tag === "ReplacementEnded") {
-          // A better route took its place.
-          if (replacement !== awaited) continue;
-          if (
-            silentAtFrames !== undefined &&
-            silentAtFrames !== (yield* lease.session.inboundFrames) &&
-            !upgradeConnected()
-          ) {
-            silentAtFrames = undefined;
-            yield* cancelLosingReplacement;
-            continue;
+        if (probeEvent._tag === "ReplacementEnded" && replacement !== awaited) continue;
+        if (
+          (probeEvent._tag === "TimedOut" ||
+            (probeEvent._tag === "ReplacementEnded" && Exit.isSuccess(probeEvent.exit))) &&
+          !longResume &&
+          silentAtFrames !== undefined &&
+          silentAtFrames !== (yield* lease.session.inboundFrames) &&
+          !upgradeConnected()
+        ) {
+          silentAtFrames = undefined;
+          yield* cancelLosingReplacement;
+          if (probeEvent._tag === "TimedOut") {
+            deadline = (yield* Clock.monotonicTimeNanos) + probeTimeoutNanos;
           }
+          continue;
+        }
+        if (probeEvent._tag === "ReplacementEnded") {
           if (Exit.isSuccess(probeEvent.exit)) {
             yield* stopSilentSocketCheck;
             replacementReady = true;
             return true;
-          }
-          // A failed dial only matters once the incumbent also fails.
-          if (silentAtFrames !== undefined && !leftNetwork) {
-            failedReplacement = awaited;
-            continue;
           }
           replacement = undefined;
           const failure = probeEvent.exit.cause.reasons.find(Cause.isFailReason)?.error.error;
@@ -1697,7 +1701,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           // It may only be slow, so it stays until its replacement connects, and keeps the
           // session if it answers first.
           silentSocket = undefined;
-          silentAtFrames = yield* lease.session.inboundFrames;
+          silentAtFrames = probeEvent.framesBefore;
           // A resume's shorter deadline would end the session before either has answered.
           deadline =
             (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(CONNECTION_PROBE_TIMEOUT);
@@ -1709,7 +1713,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             toleratesMiss = false;
             yield* Fiber.interrupt(probe);
             probe = yield* Effect.forkScoped(lease.session.probe);
-            deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(probeTimeout);
+            deadline = (yield* Clock.monotonicTimeNanos) + probeTimeoutNanos;
             continue;
           }
           yield* stopSilentSocketCheck;

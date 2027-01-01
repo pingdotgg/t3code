@@ -1096,12 +1096,74 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Host.setProbeBehavior(box, { mode: "silent" }),
       Story.Network.setStatus("offline"),
       Story.advance("1 second"),
+      Story.settle(),
+      Connection.expectTransport(box, { socketCount: 2 }),
       Story.Client.expectConnected(box, { generation: 1 }),
       Story.Host.configure(box, "closes the silent socket", (host) =>
         host.sockets[0]?.serverClose(1012),
       ),
-      Connection.stepUntil(box, { step: "1 second", maxSteps: 10, connected: true }),
+      Story.advance("6 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
       Story.Client.expectConnected(box, { generation: 2 }),
+    );
+  });
+
+  it.effect.each([
+    {
+      name: "keeps a silent socket that delivers a frame before the probe deadline",
+      resume: false,
+    },
+    {
+      name: "replaces a silent socket when its last frame predates a long suspension",
+      resume: true,
+    },
+  ])("$name", ({ name, resume }) => {
+    const box = Story.Host.define("env-silent-frame", {
+      label: "Workstation",
+      httpBaseUrl: "http://192.168.1.20:3773",
+    });
+    return Story.make({ name, hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.setEndpoint(box, { suppressPong: true, socketOpenDelay: "20 seconds" }),
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Story.Client.retryNow(box),
+      Story.advance("1 second"),
+      Story.settle(),
+      Connection.expectTransport(box, { socketCount: 2 }),
+      Story.Client.expectConnected(box, { generation: 1 }),
+      Story.Host.configure(box, "sends a frame without completing the probe", (host) =>
+        host.sockets[0]?.sendPong(),
+      ),
+      ...(resume
+        ? [
+            Story.advance("1 second"),
+            Connection.setEndpoint(box, { httpSilent: true }),
+            Story.Network.wakeup("application-active-long"),
+            Story.advance("1600 millis"),
+            Connection.expectState(box, { phase: "connecting" }),
+          ]
+        : [Story.advance("14550 millis"), Story.Client.expectConnected(box, { generation: 1 })]),
+    );
+  });
+
+  it.effect("keeps a slow socket when the replacement fails before the probe answers", () => {
+    const box = Story.Host.define("env-silent-failed-replacement", {
+      label: "Workstation",
+      httpBaseUrl: "http://192.168.1.20:3773",
+    });
+    return Story.make({ name: "slow-socket-failed-replacement", hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.setEndpoint(box, { failSocketOpen: true }),
+      Story.Host.setProbeBehavior(box, { mode: "ok", delay: "4 seconds" }),
+      Story.Client.retryNow(box),
+      Story.advance("1 second"),
+      Story.settle(),
+      Connection.expectTransport(box, { socketCount: 2 }),
+      Story.Client.expectConnected(box, { generation: 1 }),
+      Story.advance("4 seconds"),
+      Story.Client.expectConnected(box, { generation: 1 }),
     );
   });
 
