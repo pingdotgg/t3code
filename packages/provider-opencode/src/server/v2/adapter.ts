@@ -6538,8 +6538,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const changed = yield* Deferred.make<void>();
           mcp.statusChanged = changed;
           const { data } = yield* client.mcp.list({ location });
+          // A status change or reconnect during the read can make this status stale.
+          if (yield* Deferred.isDone(changed)) continue;
           const status = data.find(({ name }) => name === mcp.name)?.status.status;
-          if (status === "connected") mcp.connected = !(yield* Deferred.isDone(changed));
+          if (status === "connected") mcp.connected = true;
           if (status !== "pending") return status;
           yield* Deferred.await(changed);
         }

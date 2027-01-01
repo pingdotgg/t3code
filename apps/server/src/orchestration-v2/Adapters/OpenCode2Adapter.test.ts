@@ -5966,6 +5966,70 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("re-reads T3 MCP status if the stream reconnects mid-read", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp);
+      const server = "t3-code-c26f2f1fb6fbbcc2";
+      const target = { server, "location[directory]": WORK };
+      const inventory = [
+        ...req("rpc.call", "<any>", { output: null }),
+        ...reqData("job.list", { kind: "shell" }, []),
+      ];
+      const gate = makeProviderReplayGate(["reconnected"]);
+      const reconnected = yield* Deferred.make<void>();
+      let intercept = false;
+      let held = false;
+      const { thread } = yield* openResumed(
+        [
+          ...req("mcp.add", { ...target, config: "<any>" }),
+          ...listMcp(server, "connected"),
+          ...promptSeq(),
+          ev("mcp.status.changed", { server }),
+          execOk(),
+          ...req("mcp.add", { ...target, config: "<any>" }),
+          // The stream drops and reconnects while the first mcp.list response is in flight.
+          ...listMcp(server, "connected"),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...inventory,
+          ev("server.heartbeat", {}, "reconnected"),
+          ...listMcp(server, "failed"),
+          ...req("mcp.connect", target),
+          ...listMcp(server, "failed"),
+          ...req("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
+          }),
+          ...promptSeq(),
+          execOk(),
+          ...req("mcp.remove", target),
+        ],
+        {
+          version: "2.2.6",
+          processExit: Effect.never,
+          replayGate: gate,
+          beforeResponse: (path) => {
+            if (intercept && path === "/api/mcp" && !held) {
+              held = true;
+              return Deferred.await(reconnected);
+            }
+            return Effect.void;
+          },
+        },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      intercept = true;
+      const turn2 = yield* thread.turn("hi").pipe(Effect.forkScoped);
+      yield* Effect.promise(() => gate.waitForReached("reconnected"));
+      gate.release("reconnected");
+      yield* Deferred.succeed(reconnected, undefined);
+      assert.equal((yield* Fiber.join(turn2)).terminal.status, "completed");
+    }),
+  );
+
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
