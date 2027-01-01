@@ -151,11 +151,8 @@ whenLaunchSplashHidden(() => {
   // In a turn of its own, so that the first frame is not behind the redraw. What the hosts sent
   // meanwhile goes first, and the one redraw then shows it.
   setTimeout(() => {
-    try {
-      openLaunchPaintGate();
-    } finally {
-      runWhenFibersWait(releaseUpdateGroups);
-    }
+    openLaunchPaintGate();
+    runWhenFibersWait(releaseUpdateGroups);
   }, 0);
 });
 

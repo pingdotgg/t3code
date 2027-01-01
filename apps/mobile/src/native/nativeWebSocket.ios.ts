@@ -4,6 +4,7 @@ import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
 import { holdMessagesForLaunch } from "../lib/launchPaintGate";
+import { runEach } from "../lib/runEach";
 
 type EventType = "open" | "message" | "error" | "close";
 
@@ -54,7 +55,7 @@ export class Connection implements Socket.WebSocketLike {
   readonly #sockets: Sockets;
   readonly #listeners = new Map<EventType, Array<Listener>>();
   readonly #messages = holdMessagesForLaunch((event: NativeEvents["message"]) => {
-    if (this.readyState !== Connection.OPEN) return;
+    if (this.readyState === Connection.CLOSED) return;
     this.#dispatch("message", { type: "message", data: event.text ?? event.data });
   });
 
@@ -128,6 +129,8 @@ export class Connection implements Socket.WebSocketLike {
   }
 
   handleMessage(event: NativeEvents["message"]): void {
+    // Checked as it arrives: one that was held since before a local close is still delivered.
+    if (this.readyState !== Connection.OPEN) return;
     this.#messages.receive(event);
   }
 
@@ -157,7 +160,7 @@ export class Connection implements Socket.WebSocketLike {
       type,
       entries.filter((entry) => !entry.once),
     );
-    for (const entry of entries) entry.listener(event);
+    runEach(entries, (entry) => entry.listener(event));
   }
 }
 

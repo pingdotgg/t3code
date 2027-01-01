@@ -108,6 +108,34 @@ describe("NativeWebSocket", () => {
     }
   });
 
+  it("delivers every held message when a listener throws or closes the socket", () => {
+    const { emit, socket, events, id } = setup();
+    const seen: Array<unknown> = [];
+    vi.useFakeTimers();
+    shutLaunchPaintGate();
+    try {
+      // Ahead of the listener that sees what is left.
+      for (const type of ["first", "second"]) {
+        socket.addEventListener("message", (event) => {
+          if (event.data !== type) return;
+          if (type === "second") throw new Error("unreadable");
+          socket.close();
+        });
+      }
+      socket.addEventListener("message", (event) => seen.push(event.data));
+      emit("open", { id });
+      for (const text of ["first", "second", "third"]) emit("message", { id, text });
+      openLaunchPaintGate();
+      emit("message", { id, text: "late" });
+      expect(seen).toEqual(["first", "second", "third"]);
+      expect(events.slice(1).map(({ data }) => data)).toEqual(seen);
+      expect(() => vi.runAllTimers()).toThrow("unreadable");
+    } finally {
+      openLaunchPaintGate();
+      vi.useRealTimers();
+    }
+  });
+
   it("closes open sockets and stops listening when disposed", () => {
     const { native, emit, socket, sockets, events, id } = setup();
     emit("open", { id });
