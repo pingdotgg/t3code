@@ -21,6 +21,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -311,7 +312,7 @@ const serve = Effect.gen(function* () {
 });
 
 const layerSessionStore = SessionStore.layer.pipe(
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -621,5 +622,24 @@ it.effect("ends a webhook subscription with terminated when the client's session
     expect(terminated.headers["webhook-id"]).toMatch(/^msg_terminated_/);
     expect(terminated.body).toMatchObject({ type: "terminated", error: { code: -32024 } });
     yield* answer(terminated, 200);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("keeps an event stream open through a failed read of its session", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const hub = yield* MilestoneHub.MilestoneHub;
+    const { poll, stream } = yield* serve;
+    yield* sql`ALTER TABLE auth_sessions RENAME TO auth_sessions_away`;
+    const live = yield* stream({ cursor: null });
+    expect((yield* Queue.take(live)).method).toBe("notifications/events/active");
+    // A full request round trip lets the stream's session read run and fail first.
+    yield* poll({ cursor: null });
+    yield* sql`ALTER TABLE auth_sessions_away RENAME TO auth_sessions`;
+    yield* hub.publish(settled("a"));
+    expect(yield* Queue.take(live)).toMatchObject({
+      method: "notifications/events/event",
+      params: { data: { id: "a" } },
+    });
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
