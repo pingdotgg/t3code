@@ -274,7 +274,10 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const home = yield* fs.makeTempDirectoryScoped();
       const link = path.join(home, ".local", "bin", "t3");
       const second = yield* commandIn({ home, baseDir: path.join(home, "second") });
-      const overlapping = { home, baseDir: path.join(home, ".local") };
+      const overlapping = {
+        home: path.join(home, "alternate"),
+        baseDir: path.join(home, ".local"),
+      };
       const refresh = DesktopCliShim.install.pipe(
         Effect.provideService(
           DesktopEnvironment.DesktopEnvironment,
@@ -294,7 +297,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
               // Force the takeover after the last ownership check, just before unlink.
               if (file === link) {
                 installed = yield* Effect.isSuccess(second.install);
-                // This home's launcher is the link itself, even on a startup refresh.
+                // A launcher can replace this link even when HOME points elsewhere.
                 expect(yield* refresh).toEqual(Option.none());
                 expect(yield* Effect.isSuccess(viaAlias.install)).toBe(false);
                 expect(yield* fs.readLink(link)).toBe(path.join(home, ".t3", "bin", "t3"));
