@@ -225,18 +225,25 @@ export function userTextOfExpandedCitations(prompt: string): string {
   });
 }
 
-/** Where an expanded prompt quotes the assistant: the JSON strings of its citations, in text order. */
-export function quotedRangesOfExpandedCitations(prompt: string) {
-  const ranges: Array<{ start: number; end: number }> = [];
-  if (!prompt.includes("<assistant_citations>")) return ranges;
+/**
+ * Where an expanded prompt carries its citations' text, as the offsets of each JSON string in text
+ * order. A field the user wrote has its decoded `comment`; the others quote the assistant.
+ */
+export function expandedCitationFields(prompt: string) {
+  const fields: Array<{ start: number; end: number; comment?: string }> = [];
+  if (!prompt.includes("<assistant_citations>")) return fields;
   for (const block of prompt.matchAll(EXPANDED_CITATIONS)) {
     for (const field of block[0].matchAll(CITATION_TEXT_FIELD)) {
-      if (field[1] === "comment") continue;
+      const literal = field[2] ?? "";
       const end = block.index + field.index + field[0].length;
-      ranges.push({ start: end - (field[2]?.length ?? 0), end });
+      fields.push({
+        start: end - literal.length,
+        end,
+        ...(field[1] === "comment" ? { comment: decodeCitationField(literal) ?? "" } : {}),
+      });
     }
   }
-  return ranges;
+  return fields;
 }
 
 /**

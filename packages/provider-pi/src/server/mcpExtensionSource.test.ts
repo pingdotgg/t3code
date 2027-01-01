@@ -1052,6 +1052,18 @@ describe("Pi skill references", () => {
       assert.notInclude(own?.text, "Instructions for skill:deploy");
       const later = await hook({ text: "$review ".padEnd(text.length, "a") }, ctx);
       assert.include(later?.text, "Instructions for skill:review");
+
+      // A quoted reply and the comment on it arrive as JSON: both are skipped, and T3 names the
+      // comment's skill.
+      const cited = 'Why?\n{ "text": "I ran $deploy for you.", "comment": "$review that" }';
+      const range = (json: string) => `${cited.indexOf(json)} ${cited.indexOf(json) + json.length}`;
+      const skipped = `0 ${cited.length} ${range('"I ran $deploy for you."')} ${range('"$review that"')}`;
+      await hook.setInlineContext(`${skipped} $review`);
+      const commented = await hook({ text: cited }, ctx);
+      assert.include(commented?.text, "Instructions for skill:review");
+      assert.notInclude(commented?.text, "Instructions for skill:deploy");
+      await hook.setInlineContext(skipped);
+      assert.isUndefined(await hook({ text: cited }, ctx));
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }

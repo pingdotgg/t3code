@@ -4,10 +4,10 @@ import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchem
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
+  expandedCitationFields,
   expandAssistantCitationsForProvider,
   formatAssistantCitationHref,
   parseAssistantCitationHref,
-  quotedRangesOfExpandedCitations,
   rewriteExpandedCitations,
   serializeAssistantCitation,
   userTextOfExpandedCitations,
@@ -174,10 +174,16 @@ describe("assistant citation references", () => {
       "notes",
     ]);
     expect(
-      quotedRangesOfExpandedCitations(prompt).map(({ start, end }) =>
+      expandedCitationFields(prompt).map(({ start, end, comment: own }) => [
         JSON.parse(prompt.slice(start, end)),
-      ),
-    ).toEqual([quoted.text, quoted.prefix, quoted.suffix]);
+        own,
+      ]),
+    ).toEqual([
+      [quoted.text, undefined],
+      [comment, comment],
+      [quoted.prefix, undefined],
+      [quoted.suffix, undefined],
+    ]);
 
     const seen: Array<readonly [string, number | undefined]> = [];
     const rewritten = rewriteExpandedCitations(prompt, {

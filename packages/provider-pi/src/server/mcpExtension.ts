@@ -352,14 +352,21 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Mentions in inline handoff history are history, not this turn's skill, and `$name` in code is a
-  // variable. T3 parses the code, as start and end offsets after the history. Both are for the next
-  // input only, and only if no other extension changed its length, or they could hide a skill.
-  let inlineContext: { length: number; promptLength: number; code: number[] } | undefined;
+  // variable. T3 parses the code, as start and end offsets after the history, and names as `$name`
+  // the skills it read where this scan cannot. All are for the next input only, and only if no
+  // other extension changed its length, or they could hide a skill.
+  let inlineContext:
+    | { length: number; promptLength: number; code: number[]; names: string[] }
+    | undefined;
   pi.registerCommand(piMcpConfig.INLINE_CONTEXT_COMMAND, {
     description: "Tell T3 Code's skill loader which parts of the next prompt name no skill",
     handler: async (args) => {
-      const [length = 0, promptLength = 0, ...code] = args.trim().split(" ").map(Number);
-      inlineContext = { length, promptLength, code };
+      const tokens = args.trim().split(" ");
+      const [length = 0, promptLength = 0, ...code] = tokens
+        .filter((token) => !token.startsWith("$"))
+        .map(Number);
+      const names = tokens.filter((token) => token.startsWith("$")).map((token) => token.slice(1));
+      inlineContext = { length, promptLength, code, names };
     },
   });
 
@@ -375,6 +382,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
+    const names: string[] = [];
     let passed = 0;
     for (const match of ownText.matchAll(PI_SKILL_MENTION_PATTERN)) {
       // Inside a range, an odd number of its sorted boundaries has passed.
@@ -385,7 +393,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       let end = token.length;
       while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
       const name = token.slice(0, end);
-      if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
+      if (name !== "" && !PI_CURRENCY_NAME_PATTERN.test(name)) names.push(name);
+    }
+    for (const name of [...names, ...(context?.names ?? [])]) {
+      if (seen.has(name)) continue;
       const command = commands.find((candidate) => candidate.name === "skill:" + name);
       if (command === undefined) continue;
       seen.add(name);

@@ -717,7 +717,6 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly attachmentsDir?: string;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly ensureThread?: boolean;
-    readonly skillNamesByCwd?: CodexAdapter.CodexAdapterOptions["skillNamesByCwd"];
   } = {},
 ) {
   const scenario = options.scenario ?? "codex-test";
@@ -747,7 +746,6 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
     ...(options.models === undefined ? {} : { models: options.models }),
-    ...(options.skillNamesByCwd === undefined ? {} : { skillNamesByCwd: options.skillNamesByCwd }),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
     idAllocator: yield* IdAllocator.IdAllocatorV2,
@@ -1683,30 +1681,25 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("turn/start keeps a skill named in code or a quoted reply from loading", () =>
+  it.effect("turn/start keeps a skill named in a quoted reply from loading", () =>
     Effect.gen(function* () {
-      const { thread, controller } = yield* openCodexHarness({
-        scenario: "literal-skill-name",
-        skillNamesByCwd: new Map([
-          [CODEX_TEST_RUNTIME_POLICY.cwd ?? "", new Set(["deploy", "review"])],
-        ]),
-      });
+      // No skill list: the folder's probe may not have finished when the message is sent.
+      const { thread, controller } = yield* openCodexHarness({ scenario: "quoted-skill-name" });
       const quote = serializeAssistantCitation({
         version: 1,
         environmentId: EnvironmentId.make("environment-1"),
         threadId: ThreadId.make("thread-1"),
         messageId: MessageId.make("message-1"),
-        text: "The build failed after $deploy ran.",
+        text: "I ran $deploy for you.",
         start: 0,
-        end: 35,
+        end: 22,
         prefix: "",
         suffix: " Try €deploy.",
         comment: "Explain `echo $deploy now`, then €review it",
       });
+      const code = "```php\n$plan = loadPlan();\necho $plan->name;\n```";
       const turn = yield* thread.startTurn(
-        expandAssistantCitationsForProvider(
-          `${quote} Keep $HOME.\n\n\`\`\`sh\necho $deploy now\n\`\`\``,
-        ),
+        expandAssistantCitationsForProvider(`${quote} Why?\n\n${code}`),
       );
       yield* turn.awaitTerminal();
 
@@ -1714,15 +1707,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const text = (
         start?.params as { readonly input: ReadonlyArray<{ readonly text?: string }> } | undefined
       )?.input[0]?.text;
-      // Codex reads `$name` anywhere in the prompt, so only the user's own mention stays whole.
-      assert.deepEqual(
-        [...(text ?? "").matchAll(/\$(?:deploy|review|HOME)/g)].map(([match]) => match),
-        ["$HOME", "$review"],
-      );
-      assert.include(text, "echo $\u2060deploy now\n```");
-      assert.include(text, "after $\u2060deploy ran.");
+      // Codex reads `$name` anywhere in the prompt. The quote is split; the user's text is as typed.
+      assert.include(text, "I ran $\u2060deploy for you.");
       assert.include(text, "Try €deploy.");
-      assert.include(text, "Explain `echo $\u2060deploy now`, then $review it");
+      assert.include(text, code);
+      assert.include(text, "Explain `echo $deploy now`, then $review it");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

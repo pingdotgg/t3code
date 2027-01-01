@@ -1224,11 +1224,10 @@ describe("PiAdapter", () => {
       );
       yield* thread.startTurn(text);
       const command = yield* fake.takeRequest("prompt");
-      const quoted = '"I ran `$deploy` for you."';
-      const start = text.indexOf(quoted);
+      const range = (json: string) => `${text.indexOf(json)} ${text.indexOf(json) + json.length}`;
       assert.equal(
         command["message"],
-        `/${PI_T3_INLINE_CONTEXT_COMMAND} 0 ${text.length} ${start} ${start + quoted.length}`,
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} 0 ${text.length} ${range('"I ran `$deploy` for you."')} ${range('"$review that"')} $review`,
       );
       assert.equal((yield* fake.takeRequest("prompt"))["message"], text);
     }),

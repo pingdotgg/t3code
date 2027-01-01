@@ -8,7 +8,8 @@ import {
   createScopeStopper,
   exitSignalFromCause,
 } from "@t3tools/shared/AgentScope";
-import { quotedRangesOfExpandedCitations } from "@t3tools/shared/assistantCitations";
+import { expandedCitationFields } from "@t3tools/shared/assistantCitations";
+import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
 import { markdownCodeRanges } from "@t3tools/shared/markdownLinks";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { commandDescription } from "@t3tools/shared/toolActivity";
@@ -811,19 +812,24 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const id = `t3-prompt-${nextPromptId++}`;
         const message = String(prompt.record["message"]);
         const ownText = message.slice(prompt.inlineContextLength ?? 0);
-        // A quoted reply names no skill either, so its ranges are skipped like code.
-        const quoted = /\p{Sc}/u.test(ownText) ? quotedRangesOfExpandedCitations(ownText) : [];
+        // A quoted reply names no skill, so its JSON is skipped like code. So is a comment's: the
+        // extension cannot read a skill through the JSON encoding, so the ones it names go by name.
+        const fields = /\p{Sc}/u.test(ownText) ? expandedCitationFields(ownText) : [];
         const code = /\p{Sc}/u.test(ownText)
-          ? (quoted.length === 0
+          ? (fields.length === 0
               ? markdownCodeRanges(ownText)
-              : mergeRanges([...markdownCodeRanges(ownText), ...quoted])
+              : mergeRanges([...markdownCodeRanges(ownText), ...fields])
             ).filter(({ start, end }) => /\p{Sc}/u.test(ownText.slice(start, end)))
           : [];
+        const commentSkills = fields.flatMap(({ comment }) =>
+          comment === undefined ? [] : matchSkillMentions(comment).map(({ name }) => `$${name}`),
+        );
         if (prompt.inlineContextLength !== undefined || code.length > 0) {
           const args = [
             prompt.inlineContextLength ?? 0,
             message.length,
             ...code.flatMap(({ start, end }) => [start, end]),
+            ...commentSkills,
           ];
           // Pi runs an extension command before it reads the next record, so no reply is awaited.
           yield* connection.send({
