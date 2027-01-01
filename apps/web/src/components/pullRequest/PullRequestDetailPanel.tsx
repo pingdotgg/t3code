@@ -89,6 +89,8 @@ import { PullRequestStackMenu } from "./PullRequestStackMenu";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import {
+  changeRequestMediaHost,
+  changeRequestSigil,
   pullRequestAuthenticationSettingsProvider,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
@@ -173,6 +175,7 @@ import {
   resolvePullRequestMergeMethod,
   pullRequestTabUsesActivity,
   type PullRequestChatSubject,
+  type PullRequestCodeReveal,
   type PullRequestFinding,
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivity,
@@ -364,13 +367,13 @@ function pullRequestMarkdownContext(
   threadRef: ScopedThreadRef | null,
   projectId: ProjectId,
 ) {
+  const changeRequest = provider === null || url === null ? null : { provider, url };
   return {
-    extensions: pullRequestMarkdownExtensions(
-      provider === null || url === null ? null : { provider, url },
-    ),
+    extensions: pullRequestMarkdownExtensions(changeRequest),
     lineBreaks: sourceControlClients.find(provider ?? "")?.hardLineBreaks ?? false,
     threadRef,
     repository,
+    host: changeRequestMediaHost(changeRequest),
     projectId,
   };
 }
@@ -399,6 +402,8 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
     case "checks":
     case "summary":
       return "summary";
+    case "artifacts":
+      return "artifacts";
     default:
       return null;
   }
@@ -507,7 +512,7 @@ export function PullRequestDetailPanel({
   const view = useOwnerWindow();
   const revealAnchor = parsePullRequestAnchor(revealUrl);
   const [selectedTab, setTab] = useState<PullRequestDetailTab>(
-    () => linkedTab(revealAnchor) ?? initialTab,
+    () => linkedTab(parsePullRequestAnchor(revealUrl, false)) ?? initialTab,
   );
   const reviewGuidesEnabled = useEnvironmentSettings(
     environmentId,
@@ -559,6 +564,8 @@ export function PullRequestDetailPanel({
     detail === null || isTabAvailable(effectiveTabBeforeDetail)
       ? effectiveTabBeforeDetail
       : "summary";
+  // Only the loaded details say whether there is an Artifacts tab to open.
+  const artifactsLinkPending = revealAnchor?.kind === "artifacts" && detail === null;
   const selectTab = (next: PullRequestDetailTab) => {
     if (tabOnPage) useGuideRunStore.getState().showPageDetailTab(guideKey, next);
     else setTab(next);
@@ -582,13 +589,10 @@ export function PullRequestDetailPanel({
     selectCodeCommit(oid);
     selectTab("code");
   };
-  const [codeRevealRequest, setCodeRevealRequest] = useState<{
-    readonly path: string;
-    readonly nonce: number;
-  } | null>(null);
-  const openFileInCode = (path: string) => {
+  const [codeRevealRequest, setCodeRevealRequest] = useState<PullRequestCodeReveal | null>(null);
+  const openFileInCode = (path: string, at?: PullRequestCodeReveal["at"]) => {
     selectCodeCommit(null);
-    setCodeRevealRequest((previous) => ({ path, nonce: (previous?.nonce ?? 0) + 1 }));
+    setCodeRevealRequest((previous) => ({ path, at, nonce: (previous?.nonce ?? 0) + 1 }));
     void loadCodeTab();
     selectTab("code");
   };
@@ -602,8 +606,9 @@ export function PullRequestDetailPanel({
     onRevealSettled?.(url);
   };
   const followLink = useEffectEvent(() => {
-    if (revealUrl === undefined) return;
-    const next = linkedTab(revealAnchor);
+    if (revealUrl === undefined || artifactsLinkPending) return;
+    const target = parsePullRequestAnchor(revealUrl, !!artifactsUrl);
+    const next = linkedTab(target);
     if (next === null) return settleReveal(revealUrl);
     if (next === "code") {
       selectCodeCommit(pullRequestLinkCommit(revealUrl));
@@ -611,14 +616,15 @@ export function PullRequestDetailPanel({
     }
     selectTab(next);
     // These name a tab, not a place in it.
-    if (revealAnchor?.kind === "code" || revealAnchor?.kind === "commits") settleReveal(revealUrl);
+    if (target?.kind === "code" || target?.kind === "commits" || target?.kind === "artifacts")
+      settleReveal(revealUrl);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a clicked link lives in the panel store and selects its tab even when the panel is already mounted
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- link navigation selects the PR tab and commit scope
     followLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each clicked link is a navigation request
-  }, [revealUrl]);
+  }, [revealUrl, artifactsLinkPending]);
   // Hidden Code tabs must not fetch later pull requests' diffs.
   const mountedTabs =
     tabMountState.key === tabScopeKey ? tabMountState.tabs : new Set<PullRequestDetailTab>([tab]);
@@ -699,9 +705,9 @@ export function PullRequestDetailPanel({
   const [handoff, setHandoff] = useState<string | null>(null);
   const turnRefresh = usePullRequestTurnRefresh(environmentId, reference);
   const handoffSummary = detail ?? sharedSummary;
-  const terminology = sourceControlClients.get(
-    handoffSummary?.provider ?? listEntry?.provider ?? referenceHost.provider,
-  ).changeRequest;
+  const changeRequestProvider =
+    handoffSummary?.provider ?? listEntry?.provider ?? referenceHost.provider;
+  const terminology = sourceControlClients.get(changeRequestProvider).changeRequest;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { copyToClipboard: copyReference } = useCopyToClipboard<string>({
     target: {
@@ -747,7 +753,7 @@ export function PullRequestDetailPanel({
     event.stopPropagation();
     if (!event.repeat)
       copyReference(
-        `#${reference.number}`,
+        `${changeRequestSigil(changeRequestProvider)}${reference.number}`,
         resolve(
           msg`Failed to copy ${select(
             { term: changeRequestTermKind(terminology) },
@@ -1114,6 +1120,7 @@ export function PullRequestDetailPanel({
   const canFixFindings = attachTarget !== null || canPrepareWorktree;
   const handoffLabels = pullRequestHandoffLabels(attachTarget !== null, resolve);
   const guideWriter = useReviewGuideWriter({
+    enabled: reviewGuidesEnabled,
     environmentId,
     reference,
     title: detail?.title ?? null,
@@ -1279,7 +1286,7 @@ export function PullRequestDetailPanel({
       acting?.projectId ?? handoffSummary.projectId,
     );
     // Checkout setup requires the thread to exist first.
-    const opened = await newThread(projectRef).then(
+    const opened = await newThread(projectRef, { environmentSelection: "manual" }).then(
       (session) => session,
       () => null,
     );
@@ -1755,12 +1762,16 @@ export function PullRequestDetailPanel({
     />
   );
 
-  // The summary renders every comment; these change with every query state, and a new handler
-  // would re-render that whole tree. They are only called from events.
+  // The tabs render every comment and diff file; these change with every query state or header
+  // fold, and a new handler would re-render those whole trees. They are only called after commit.
   const settleRevealStable = useStableCallback(settleReveal);
   const startFixFindingStable = useStableCallback(startFixFinding);
   const addCommentToChatStable = useStableCallback(addCommentToChat);
   const refreshFromHostStable = useStableCallback(refreshFromHost);
+  const openFileInCodeStable = useStableCallback(openFileInCode);
+  const openCommitStable = useStableCallback(openCommit);
+  const selectCodeCommitStable = useStableCallback(selectCodeCommit);
+  const addSelectionToAgentStable = useStableCallback(addSelectionToAgent);
 
   if (detailQuery.isPending && !detail) {
     return (
@@ -1926,7 +1937,7 @@ export function PullRequestDetailPanel({
                 canFixFindings={canFixFindings}
                 startFixFindings={startFixFindings}
                 handoffLabels={handoffLabels}
-                canWriteGuide={reviewGuidesEnabled && guideWriter.canWrite}
+                canWriteGuide={guideWriter.canWrite}
                 guideRunning={guideWriter.running}
                 guideWritten={guideWriter.data?.guide != null}
                 writeGuide={writeGuide}
@@ -2364,10 +2375,12 @@ export function PullRequestDetailPanel({
           if (event.target !== scroller || scroller === null || scroller === undefined) return;
           const top = scroller.scrollTop;
           const previous = condensedByTab[tab] ?? false;
+          // A condensed header only unfolds at the top, so measuring the fold can wait until there.
+          if (previous && top >= 4) return;
           const foldHeight = foldRef.current?.scrollHeight ?? 0;
           let next = previous;
           if (previous) {
-            if (top < 4 && foldHeight > 0) next = false;
+            if (foldHeight > 0) next = false;
           } else if (foldHeight > 0 && top > foldHeight + 32) {
             const chromeDelta = foldHeight - (condensedRowRef.current?.scrollHeight ?? 0);
             compensationRef.current = { tab, scroller, target: top - chromeDelta };
@@ -2454,6 +2467,7 @@ export function PullRequestDetailPanel({
                   fixCheckLabel={handoffLabels.fixCheck}
                   {...(canFixFindings ? { onFixFinding: startFixFindingStable } : {})}
                   {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
+                  {...(codeTabAvailable ? { onOpenFile: openFileInCodeStable } : {})}
                   onRefresh={refreshDetail}
                   onRefreshChecks={refreshFromHostStable}
                 />
@@ -2466,11 +2480,12 @@ export function PullRequestDetailPanel({
                 data-guide-shown={tab === "guide" ? guideKey : undefined}
               >
                 <PullRequestGuideTab
+                  key={guideKey}
                   environmentId={environmentId}
                   reference={reference}
                   active={tab === "guide"}
                   getShortcutContext={getShortcutContext}
-                  title={detail.title}
+                  writer={guideWriter}
                   workspaceRoot={detail.workspaceRoot}
                   canComment={
                     detail.capabilities.review.inlineComment && detail.viewerPermissions.comment
@@ -2509,14 +2524,14 @@ export function PullRequestDetailPanel({
                   <PullRequestTimelineTab
                     scrollerRef={scrollerRefs.timeline}
                     revealUrl={tab === "timeline" ? revealUrl : undefined}
-                    onRevealSettled={settleReveal}
+                    onRevealSettled={settleRevealStable}
                     detail={detail}
                     environmentId={environmentId}
                     threadRef={threadRef}
                     reference={reference}
                     order={timelineOrder}
-                    onOpenCommit={openCommit}
-                    {...(attachTarget === null ? {} : { onAddToChat: addCommentToChat })}
+                    onOpenCommit={openCommitStable}
+                    {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
                     onRefresh={refreshDetail}
                   />
                 )}
@@ -2543,23 +2558,23 @@ export function PullRequestDetailPanel({
                 >
                   <PullRequestCodeTab
                     scrollerRef={scrollerRefs.code}
-                    onAddToAgentSelection={addSelectionToAgent}
+                    onAddToAgentSelection={addSelectionToAgentStable}
                     environmentId={environmentId}
                     threadRef={threadRef}
                     reference={reference}
                     detail={detail}
                     selectedCommitOid={selectedCodeCommitOid}
-                    onSelectedCommitChange={selectCodeCommit}
+                    onSelectedCommitChange={selectCodeCommitStable}
                     pendingFinding={handoff}
                     fixFindingLabel={handoffLabels.fixFinding}
-                    {...(canFixFindings ? { onFixFinding: startFixFinding } : {})}
-                    {...(attachTarget === null ? {} : { onAddToChat: addCommentToChat })}
+                    {...(canFixFindings ? { onFixFinding: startFixFindingStable } : {})}
+                    {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
                     onRefresh={refreshDetail}
                     refreshToken={refreshToken}
                     backgroundRefreshToken={turnRefresh ?? 0}
                     revealRequest={codeRevealRequest}
                     revealUrl={tab === "code" ? revealUrl : undefined}
-                    onRevealSettled={settleReveal}
+                    onRevealSettled={settleRevealStable}
                   />
                 </Suspense>
               </div>

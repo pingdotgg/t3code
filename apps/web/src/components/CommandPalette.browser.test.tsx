@@ -9,7 +9,7 @@ import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
-import { CommandPalette } from "./CommandPalette";
+import { CommandPalette } from "./CommandPaletteHost";
 import { filterCommandPaletteGroups } from "./CommandPalette.logic";
 
 const entities = vi.hoisted(() => ({
@@ -55,7 +55,7 @@ vi.mock("../state/entities", async (original) => ({
   usePaletteThreadShells: () => entities.threads,
   readVisibleThreadShells: () => entities.threads,
   useServerConfigs: () =>
-    new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} } }]]),
+    new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} }, settings: {} }]]),
 }));
 
 function setup(state: Partial<typeof entities> = {}) {
@@ -305,4 +305,85 @@ describe("CommandPalette open intents", () => {
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/alpha-17"));
   });
+
+  it.each([
+    { name: "opens the typed thread", text: "alpha 7", opens: "/local/alpha-7" },
+    {
+      name: "keeps a mouse choice that still matches",
+      settled: "alpha",
+      text: "alpha 1",
+      hover: /alpha 12/,
+      opens: "/local/alpha-12",
+    },
+  ])("Enter before the rows follow the text $name", async (row) => {
+    const { settled = "", text, hover, opens } = row;
+    setup({ projects: [makeProject("server")], threads: makeSearchableThreads(20) });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: settled });
+    const oldRow = page.getByRole("option", { name: hover ?? /New thread in server/ });
+    await expect.element(oldRow).toBeVisible();
+    const oldRowElement = oldRow.element();
+
+    // One task: the browser gets no chance to render the deferred rows between the events.
+    const input = page.getByRole("combobox").element() as HTMLInputElement;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setValue.call(input, text);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    if (hover) oldRowElement.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+
+    await expect.element(oldRow).not.toBeInTheDocument();
+    expect(entities.handleNewThread).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(opens));
+  });
+
+  it.each([
+    ["MacIntel", "Meta"],
+    ["Linux x86_64", "Control"],
+  ])(
+    "%s copy prefers selected search text over the highlighted thread",
+    async (platform, modifier) => {
+      using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+      // Its linked PR must not replace the thread the user picked.
+      setupThreadWithLinkedPullRequest();
+      const others = makeSearchableThreads(2);
+      const picked = { ...entities.threads[0]!, title: "alpha linked" };
+      entities.threads = [...others, picked];
+      entities.activeThread = others[0];
+      using write = vi.spyOn(navigator.clipboard, "write").mockResolvedValue();
+      await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+      openCommandPalette({ query: "alpha" });
+      const linked = page.getByRole("option", { name: /alpha linked/ });
+      await linked.hover();
+      await expect.element(linked).toHaveAttribute("data-active");
+      await expect.element(page.getByText("Copy thread", { exact: true })).toBeVisible();
+      const input = page.getByRole("combobox").element() as HTMLInputElement;
+
+      input.setSelectionRange(1, 1);
+      await userEvent.keyboard("{Shift>}{ArrowRight>3/}{/Shift}");
+      await expect.element(page.getByText("Copy thread", { exact: true })).not.toBeInTheDocument();
+      const copy = new KeyboardEvent("keydown", {
+        key: "c",
+        metaKey: modifier === "Meta",
+        ctrlKey: modifier === "Control",
+        bubbles: true,
+        cancelable: true,
+      });
+      expect(input.dispatchEvent(copy)).toBe(true);
+      expect(window.getSelection()?.toString()).toBe("lph");
+      expect(write).not.toHaveBeenCalled();
+      expect(useCommandPaletteStore.getState().open).toBe(true);
+
+      await userEvent.keyboard("{ArrowRight}");
+      await expect.element(page.getByText("Copy thread", { exact: true })).toBeVisible();
+      await userEvent.keyboard(`{${modifier}>}c{/${modifier}}`);
+      await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+      const copied = await write.mock.calls[0]![0][0]!.getType("text/plain");
+      expect(await copied.text()).toContain(`/local/${picked.id}`);
+      expect(useCommandPaletteStore.getState().open).toBe(false);
+    },
+  );
 });

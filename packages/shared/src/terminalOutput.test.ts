@@ -5,6 +5,7 @@ import {
   EMPTY_TERMINAL_OUTPUT,
   normalizeTerminalOutput,
   TERMINAL_PALETTES,
+  TerminalOutputBuffer,
   terminalOutputPlainText,
   terminalOutputSpans,
   type TerminalOutputState,
@@ -32,9 +33,10 @@ describe("appendTerminalOutput", () => {
     ["trailing backspace", "[....]\b\nnext", "[....]\nnext"],
     ["bar that moves within its line", "[   ] 1/2\u001b[8D=\u001b[4C2\u001b[2G==", "[== ] 2/2"],
     ["right-aligned status", "test\u001b[8Gok\u001b[2Cend", "test   ok  end"],
+    ["tabbed status redraw", "lint:   FAIL\r\tPASS\tok", "lint:   PASS    ok"],
     ["spinner cleared at the end", "⠋ working\r\u001b[K", ""],
     ["spinner that backs up", "10%\b\b\b20%\b\b\b30%", "30%"],
-    ["CRLF", "one\r\ntwo\r\n", "one\ntwo\n"],
+    ["CRLF", "one\tfield\r\ntwo\tfield\r\r\n", "one\tfield\ntwo\tfield\n"],
     [
       "title, link and mode sequences",
       "a\u001b]0;title\u0007b\u001b]8;;http://x\u001b\\c\u001b[?25l\u001b(Bd",
@@ -83,6 +85,11 @@ describe("appendTerminalOutput", () => {
     expect(feed(["\u001b[31mred\n", "still red\n", "and here"], 10).text).toBe(
       "\u001b[0;31mand here",
     );
+    // Restoring the colour can add more characters than the cut removed.
+    const cropped = feed(["\u001b[31m!xxxxxxxx"], 8);
+    expect(cropped).toMatchObject({ text: "\u001b[0;31mxxxxxxxx", truncated: true });
+    expect(appendTerminalOutput(cropped, "\r\u001b[Kok", 8).truncated).toBe(true);
+    expect(feed(["\u001b[31mxxxxxxxx"], 8).truncated).toBe(false);
     for (let max = 1; max < 20; max += 1) {
       expect(
         spans(feed(["aaaa\u001b[31mbbbb\u001b[0mcccc"], max).text)
@@ -90,6 +97,47 @@ describe("appendTerminalOutput", () => {
           .join(""),
       ).toMatch(/^a*b*c+$/u);
     }
+  });
+
+  it("redraws in the kept line's own style after the tail drops every newline", () => {
+    const line = "a".repeat(20);
+    expect(feed([`\u001b[31mred\n${line}`, "\rOK"], 20).text).toBe(
+      `\u001b[0;31mOK${"a".repeat(18)}`,
+    );
+    expect(feed([`\u001b[31mred\n\u001b[0m${line}`, "\u001b[2K\r\tOK"], 20).text).toBe(
+      "        OK",
+    );
+  });
+});
+
+describe("TerminalOutputBuffer", () => {
+  it.each([
+    ["short lines", (i: number) => `line ${i}\n`],
+    ["a colour left open across lines", (i: number) => `\u001b[3${i % 8}mline ${i}\n`],
+    ["redraws and split escapes", (i: number) => ["10%", "\r\u001b[3", "1m20%", "\r\n"][i % 4]!],
+    ["lines longer than the tail", (i: number) => (i % 40 === 0 ? "z".repeat(300) : `${i}\n`)],
+    [
+      "redraws after the tail drops every newline",
+      (i: number) =>
+        [
+          `\u001b[31mred\n${"a".repeat(220)}`,
+          "\rOK",
+          `\u001b[0m${"b".repeat(220)}`,
+          "\u001b[2K\r\tPLAIN\n",
+        ][i % 4]!,
+    ],
+    ["one oversized write", (i: number) => (i === 100 ? "big\n".repeat(500) : `${i}\n`)],
+  ])("keeps what appending each chunk would: %s", (_name, chunk) => {
+    const buffer = new TerminalOutputBuffer(200);
+    let state = EMPTY_TERMINAL_OUTPUT;
+    for (let index = 0; index < 400; index += 1) {
+      buffer.append(chunk(index));
+      state = appendTerminalOutput(state, chunk(index), 200);
+      expect(buffer.truncated).toBe(state.truncated);
+      // Reading compacts the buffer, so most writes go unread.
+      if (index % 37 === 0) expect(buffer.read()).toEqual(state);
+    }
+    expect(buffer.read()).toEqual(state);
   });
 });
 

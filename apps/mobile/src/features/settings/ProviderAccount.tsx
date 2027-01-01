@@ -16,6 +16,7 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
   signsInOutsideApp,
@@ -37,6 +38,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { MenuAction } from "@react-native-menu/menu";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -116,6 +118,7 @@ export function ProviderAccount({
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState<string | null>(null);
   // The account chosen here, so the status can name it while OpenAI waits for it.
   const [requestedMethod, setRequestedMethod] = useState<string | null>(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
@@ -133,6 +136,8 @@ export function ProviderAccount({
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : state?.authorizationUrl;
+  const linkId = `${state?.flowId ?? ""}:${url ?? ""}`;
+  const copied = copiedLink === linkId;
   const disabled = pending || auth.error !== null || isDiscovering;
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
@@ -162,6 +167,19 @@ export function ProviderAccount({
       }),
     );
   }
+  async function withSignInUrl(use: (link: string) => Promise<boolean>, failure: string) {
+    if (!url) return false;
+    setError(null);
+    if (
+      interaction?.type === "browser" &&
+      interaction.requiresConsent &&
+      !(await send({ type: "browser", action: "accept" }))
+    )
+      return false;
+    const used = await use(url).catch(() => false);
+    if (!used) setError(failure);
+    return used;
+  }
   const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
   const changeValue = (name: string) => (value: string) =>
     setDraft({
@@ -190,6 +208,7 @@ export function ProviderAccount({
   const canSignOut =
     !active &&
     (signOutOfAgent || (signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate)));
+  const signOutBlocked = active ? null : providerSignOutBlocked(provider);
   const agentAction = active ? undefined : provider.auth.action;
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const showCallback =
@@ -238,6 +257,10 @@ export function ProviderAccount({
     void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
   }
   function signOut() {
+    if (signOutBlocked !== null) {
+      Dialog.alert(gt`Can't sign out`, m(signOutBlocked));
+      return;
+    }
     const warning = gt`Running threads sharing this sign-in on ${{ environment: environment.label }} will stop. Thread history is kept.`;
     const note = providerSignOutNote(provider, environment.label);
     Dialog.alert(gt`Sign out?`, note === null ? warning : `${warning}\n\n${m(note)}`, [
@@ -324,7 +347,7 @@ export function ProviderAccount({
           },
         ]
       : []),
-    ...(canSignOut
+    ...(canSignOut || signOutBlocked !== null
       ? [
           {
             id: "signOut",
@@ -527,16 +550,22 @@ export function ProviderAccount({
           label={gt`Open sign-in page`}
           disabled={disabled}
           onPress={() => {
-            void (async () => {
-              if (
-                interaction?.type === "browser" &&
-                interaction.requiresConsent &&
-                !(await send({ type: "browser", action: "accept" }))
-              )
-                return;
-              if (!(await tryOpenExternalUrl(url, "provider-auth")))
-                setError(gt`Could not open the sign-in page.`);
-            })().catch(() => setError(gt`Could not open the sign-in page.`));
+            void withSignInUrl(
+              (link) => tryOpenExternalUrl(link, "provider-auth"),
+              gt`Could not open the sign-in page.`,
+            );
+          }}
+        />
+      ) : null}
+      {url ? (
+        <SettingsActionRow
+          icon={copied ? "checkmark" : "doc.on.doc"}
+          label={copied ? gt`Copied` : gt`Copy link`}
+          disabled={disabled}
+          onPress={() => {
+            void withSignInUrl(tryCopyTextWithHaptic, gt`Could not copy`).then((done) => {
+              if (done) setCopiedLink(linkId);
+            });
           }}
         />
       ) : null}
