@@ -370,6 +370,10 @@ const openRequests = (
 ];
 const dirResp = (data: unknown) => ({ location: { directory: WORK }, data });
 const emptyShells = req("shell.list", "<any>", dirResp([]));
+const shellUnreported = (sessionID = SESSION) => [
+  ...req("message.list", "<any>", { data: [], cursor: {} }),
+  ...reqData("session.inbox.list", { sessionID }, []),
+];
 const shellOut = (output: string, cursor: number, size = cursor, q: unknown = "<any>") =>
   req("shell.output", q, dirResp({ output, cursor, size, truncated: false }));
 const shellInfo = (id: string, ov: Record<string, unknown> = {}) => ({
@@ -3897,6 +3901,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               { id },
               { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
             ),
+            ...shellUnreported(),
             ...(server === "exited" ? [...activeSeq(), ...dirModels(WORK)] : []),
             ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
             ...promptSeq(),
@@ -4000,7 +4005,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ],
             cursor: {},
           }),
-          ...activeSeq(),
+          ...reqData("session.inbox.list", { sessionID: SESSION }, []),
           ...dirModels(WORK),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...promptSeq(),
@@ -4042,6 +4047,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { id },
             { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
           ),
+          ...shellUnreported(),
           ...req("session.active", undefined, { status: 503, body: { message: "Recovering" } }),
           ...activeSeq(),
         ],
@@ -6873,12 +6879,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ),
         ...shellOut("", 0),
       ];
-      const shellGone = (id: string) =>
-        req(
+      const shellGone = (id: string, sid: string) => [
+        ...req(
           "shell.get",
           { id },
           { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
-        );
+        ),
+        ...shellUnreported(sid),
+      ];
       const { harness, thread } = yield* openResumed(
         [
           ...promptSeq("<any>", PROMPT_ID),
@@ -6891,7 +6899,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { content: [], finish: undefined },
             [],
             // One inventory for the thread, then one for its subagent.
-            [...emptyShells, ...shellGone("sh_root"), ...shellGone("sh_child"), ...emptyShells],
+            [
+              ...emptyShells,
+              ...shellGone("sh_root", SESSION),
+              ...shellGone("sh_child", CHILD),
+              ...emptyShells,
+            ],
           ),
           ...dirModels(WORK),
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
