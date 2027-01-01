@@ -13,6 +13,11 @@ import com.margelo.nitroui.runtime.NitroActivity
 import org.json.JSONObject
 
 class MainActivity : NitroActivity() {
+  private companion object {
+    // NitroActivity drops the saved state, and with it which request an open picker answers.
+    val openRequests = Bundle()
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // Preload libghostty-vt.so before NitroUIRuntime loads so Android's linker satisfies its SONAME.
     System.loadLibrary("ghostty-vt")
@@ -22,6 +27,7 @@ class MainActivity : NitroActivity() {
       clearNavigationIntent()
     }
     super.onCreate(savedInstanceState)
+    activityResultRegistry.onRestoreInstanceState(openRequests)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
       // Tab and back swaps toggle large subtrees GONE/VISIBLE; skip AiAi ContentCapture walks on traversal.
       window.decorView.importantForContentCapture =
@@ -32,6 +38,11 @@ class MainActivity : NitroActivity() {
     if (savedInstanceState == null && !launchedFromHistory) {
       forwardIntent(intent)
     }
+  }
+
+  override fun onDestroy() {
+    if (isChangingConfigurations) activityResultRegistry.onSaveInstanceState(openRequests)
+    super.onDestroy()
   }
 
   override fun onNewIntent(intent: Intent) {
