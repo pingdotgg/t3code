@@ -90,6 +90,14 @@ export function voiceInputBlocksSubmission(state: VoiceInputState): boolean {
   );
 }
 
+/** The mic retries the dictation kept for this draft; recording raw audio would discard it. */
+export function retriesKeptDictation(
+  voice: { readonly state: VoiceInputState; readonly ownerKey: string | null },
+  ownerKey: string | null,
+): boolean {
+  return voice.state.hasRetainedRetry === true && voice.ownerKey === ownerKey;
+}
+
 export type VoiceDraftSnapshot = {
   readonly ownerKey: string;
   readonly text: string;

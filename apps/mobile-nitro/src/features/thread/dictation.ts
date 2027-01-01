@@ -1,4 +1,5 @@
 import {
+  retriesKeptDictation,
   voiceInputBlocksSubmission,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
@@ -61,8 +62,7 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
 
   const isOwner = global.ownerKey === draft.ownerKey;
   const state = isOwner ? global.state : IDLE_STATE;
-  // The mic retries a kept dictation, which raw audio cannot do.
-  const recordsRawAudio = !!draft.recordingHandler && !state.hasRetainedRetry;
+  const recordsRawAudio = !!draft.recordingHandler && !retriesKeptDictation(global, draft.ownerKey);
   const isAvailable = global.isBusy
     ? isOwner
     : global.isAvailable || disconnectedDestination !== null || recordsRawAudio;
