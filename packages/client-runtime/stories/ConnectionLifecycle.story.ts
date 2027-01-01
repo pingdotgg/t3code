@@ -1255,6 +1255,53 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect(
+    "short outages close together reconnect soon, retry less often if they go on, and a host that drops every session backs off",
+    () => {
+      const box = Story.Host.define("env-short-sessions", {
+        label: "Flaky Box",
+        httpBaseUrl: "https://flaky.example.test",
+      });
+      let socketsBefore = 0;
+      return Story.make({ name: "short-sessions-backoff", hosts: [box] })(
+        Story.Client.registerBearer(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        // No session here lasts the 30 seconds that reset the delay.
+        ...Array.from({ length: 10 }, (_, outage) => [
+          Story.advance("15 seconds"),
+          Connection.setEndpoint(box, { failSocketOpen: true }),
+          Story.do("count the sockets before the outage", (state) => {
+            socketsBefore = state.host(box).sockets.length;
+          }),
+          Story.Host.dropSockets(box, { code: 1012 }),
+          ...Array.from({ length: 5 }, () => Story.advance("1 second")),
+          Story.do(
+            "the first outages retry twice within 5 seconds, the last only at once",
+            (state) => {
+              const retries = state.host(box).sockets.length - socketsBefore;
+              if (outage < 6) expect(retries).toBe(2);
+              if (outage > 7) expect(retries).toBe(1);
+            },
+          ),
+          ...Array.from({ length: 5 }, () => Story.advance("1 second")),
+          Connection.setEndpoint(box, { failSocketOpen: false }),
+          Connection.stepUntil(box, { step: "500 millis", maxSteps: 70, connected: true }),
+          Connection.expectState(box, { phase: "connected" }),
+        ]).flat(),
+        Story.do("count the sockets so far", (state) => {
+          socketsBefore = state.host(box).sockets.length;
+        }),
+        ...Array.from({ length: 120 }).flatMap(() => [
+          Story.Host.dropSockets(box, { code: 1012 }),
+          Story.advance("1 second"),
+        ]),
+        Story.do("the host was not asked every second", (state) => {
+          expect(state.host(box).sockets.length - socketsBefore).toBeLessThan(12);
+        }),
+      );
+    },
+  );
+
   it.effect("polls approval-pending at a fixed 4s cadence without advancing backoff", () => {
     const approvalBox = Story.Host.define("env-approval-poll", {
       label: "Approval Box",
