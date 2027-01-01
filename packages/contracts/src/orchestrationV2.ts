@@ -4433,6 +4433,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     environmentId: EnvironmentId,
     parentThreadId: ThreadId,
+    /** `environmentId` is this environment's own, which the orchestrator does not know. */
+    sameEnvironment: Schema.optional(Schema.Boolean),
   }),
   /**
    * Sets where a thread is in a move to a linked environment, or clears it

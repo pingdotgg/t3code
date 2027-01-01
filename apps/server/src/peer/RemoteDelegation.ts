@@ -1537,6 +1537,7 @@ const make = Effect.gen(function* () {
             commandId: CommandId.make(`command:delegation-recovery:${yield* random.uuidV4()}`),
             environmentId: parentEnvironmentId,
             ...claim,
+            sameEnvironment: parentEnvironmentId === hereId,
           })
           .pipe(Effect.provideService(DispatchModeLimit, limits), Effect.mapError(unavailable));
         if (released.storedEvents.length === 0) continue;

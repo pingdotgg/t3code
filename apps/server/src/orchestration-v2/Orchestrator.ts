@@ -13173,7 +13173,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }
             : launch?.senderThreadId !== undefined
               ? { threadId: launch.senderThreadId }
-              : delegatedFrom,
+              : command.sameEnvironment === true
+                ? { threadId: delegatedFrom.threadId, title: delegatedFrom.title }
+                : delegatedFrom,
       },
     });
   });
