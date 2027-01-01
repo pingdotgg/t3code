@@ -285,6 +285,7 @@ export function PullRequestThreadDialog({
                 aria-describedby={validationMessage !== null ? validationMessageId : undefined}
                 placeholder={gt`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} URL, checkout command, or #42`}
                 value={reference}
+                readOnly={preparePullRequestThreadAction.isPending}
                 onChange={(event) => {
                   setReferenceDirty(true);
                   setReference(event.target.value);
