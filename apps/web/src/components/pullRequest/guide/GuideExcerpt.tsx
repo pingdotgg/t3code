@@ -18,6 +18,7 @@ import {
   useDiffThemeName,
   resolveFileDiffPreviousPath,
 } from "~/lib/diffRendering";
+import { observeResize } from "~/lib/observeResize";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import {
   buildDiffReviewComment,
@@ -87,11 +88,7 @@ const unsentGuideComments: UnsentLineComments<{
 }> = new Map();
 
 /** The comment being written on one diff of the guide, as it was left when that diff reopens. */
-export function useGuideCommentDraft(
-  viewKey: string,
-  file: FileDiffMetadata | null,
-  isLineDrawn: (side: "additions" | "deletions", line: number) => boolean,
-) {
+export function useGuideCommentDraft(viewKey: string, file: FileDiffMetadata | null) {
   const [restored] = useState(() => unsentGuideComments.get(viewKey));
   const [isRestoring, setIsRestoring] = useState(restored !== undefined);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
@@ -102,16 +99,21 @@ export function useGuideCommentDraft(
       setDraft(restored.anchor.draft);
     }
   }
-  const anchor = draft && getReviewPositionAnchor(draft.position);
+  const [wasSeen, setWasSeen] = useState(false);
   return {
     viewKey,
     restored,
     draft,
     // A restored one can be on a line that folded again. Its box shows once that is unfolded, and
     // until then must not hold up other comments.
-    isOpen:
-      anchor !== null &&
-      (draft !== restored?.anchor.draft || isLineDrawn(toViewerSide(anchor.side), anchor.line)),
+    isOpen: draft !== null && (wasSeen || draft !== restored?.anchor.draft),
+    // Pierre keeps the box of a folded line mounted without a size.
+    watchBox: (box: HTMLElement | null) => {
+      if (!box) return;
+      return observeResize(box, () => {
+        if (box.offsetHeight > 0) setWasSeen(true);
+      });
+    },
     open: (next: CommentDraft) => {
       unsentGuideComments.delete(viewKey);
       setDraft(next);
@@ -166,7 +168,6 @@ export function GuideExcerpt({
   const commentDraft = useGuideCommentDraft(
     JSON.stringify([commenting?.draftKey, excerpt.path, excerpt.side, excerpt.start, excerpt.end]),
     file,
-    (side, line) => slice?.drawn[side].has(line) === true,
   );
 
   return (
@@ -425,41 +426,45 @@ export function GuideCommentDraft({
     if (comment !== null) onAskAgent(comment, request);
   };
   return (
-    <LineCommentDraft
-      unsent={unsentGuideComments}
-      viewKey={commentDraft.viewKey}
-      restored={commentDraft.restored}
-      anchor={{ draft, fileVersion: buildFileDiffContentVersion(file) }}
-      rangeLabel={`${path}:${getReviewPositionAnchor(draft.position).line}`}
-      completionScope={commenting.canComment ? commenting.completionScope : null}
-      placeholder={
-        commenting.canComment ? gt`Add a comment…` : gt`Ask the agent about these lines…`
-      }
-      submitLabel={commenting.canComment ? gt`Add to review` : gt`Ask agent`}
-      submitTarget={commenting.canComment ? "review" : "draft"}
-      {...(commenting.canComment && onAskAgent !== null
-        ? {
-            secondaryAction: {
-              label: gt`Ask agent`,
-              onAction: (text: string) => askAgent(text),
-            },
-          }
-        : {})}
-      onCancel={commentDraft.close}
-      onComment={(body) => {
-        if (!commenting.canComment) {
-          askAgent(body);
-          return;
+    <div ref={commentDraft.watchBox}>
+      <LineCommentDraft
+        // A new comment can replace a hidden one in the same place, and must not take its text.
+        key={JSON.stringify(draft)}
+        unsent={unsentGuideComments}
+        viewKey={commentDraft.viewKey}
+        restored={commentDraft.restored}
+        anchor={{ draft, fileVersion: buildFileDiffContentVersion(file) }}
+        rangeLabel={`${path}:${getReviewPositionAnchor(draft.position).line}`}
+        completionScope={commenting.canComment ? commenting.completionScope : null}
+        placeholder={
+          commenting.canComment ? gt`Add a comment…` : gt`Ask the agent about these lines…`
         }
-        commenting.onComment({
-          path,
-          oldPath: previousPathOf(file, path),
-          position: draft.position,
-          startPosition: draft.startPosition,
-          body,
-        });
-        commentDraft.close();
-      }}
-    />
+        submitLabel={commenting.canComment ? gt`Add to review` : gt`Ask agent`}
+        submitTarget={commenting.canComment ? "review" : "draft"}
+        {...(commenting.canComment && onAskAgent !== null
+          ? {
+              secondaryAction: {
+                label: gt`Ask agent`,
+                onAction: (text: string) => askAgent(text),
+              },
+            }
+          : {})}
+        onCancel={commentDraft.close}
+        onComment={(body) => {
+          if (!commenting.canComment) {
+            askAgent(body);
+            return;
+          }
+          commenting.onComment({
+            path,
+            oldPath: previousPathOf(file, path),
+            position: draft.position,
+            startPosition: draft.startPosition,
+            body,
+          });
+          commentDraft.close();
+        }}
+      />
+    </div>
   );
 }

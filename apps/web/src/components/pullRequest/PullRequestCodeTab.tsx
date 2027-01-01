@@ -1483,7 +1483,7 @@ function PullRequestCodeTab({
         ))}
         {draft && canSelectLines ? (
           <LineCommentDraft
-            key={scopeKey}
+            key={JSON.stringify([scopeKey, draft])}
             unsent={unsentReviewComments}
             viewKey={scopeKey}
             restored={restored}
