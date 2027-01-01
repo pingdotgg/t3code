@@ -3230,6 +3230,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  // The shell hides idle compactions, so a notice that ends with one would outlast the turn shown.
+  const withdrawnNoticeEnd = Effect.fn("Orchestrator.withdrawnNoticeEnd")(function* (
+    threadId: ThreadId,
+  ) {
+    const { runs } = yield* projectionStore
+      .getThreadRecords(threadId, ["runs"], {
+        runStatuses: [],
+        includeLatestExecutedRun: true,
+        latestExecutedRunSkipsIdleCompactions: true,
+      })
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    return latestExecutedRun(runs)?.completedAt;
+  });
+
   const cancelStaleQuestionWakes = Effect.fn("Orchestrator.cancelStaleQuestionWakes")(function* (
     projection: OrchestrationV2ThreadProjection,
   ) {
@@ -3262,7 +3276,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection,
         run,
         now: yield* DateTime.now,
-        endedAt: latestExecutedRun(projection.runs)?.completedAt,
+        endedAt: yield* withdrawnNoticeEnd(projection.thread.id),
       });
     }
     const cancellations = yield* Ref.get(events);
@@ -3401,7 +3415,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             projection,
             storedQueuedRun,
             yield* DateTime.now,
-            latestExecutedRun(projection.runs)?.completedAt,
+            yield* withdrawnNoticeEnd(threadId),
           ),
         );
         projection = yield* readCommandProjection(threadId, recentRuns);
@@ -13735,9 +13749,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (queuedQuestionRuns.length > 0) {
       const questionRecords = yield* projectionStore
-        .getThreadRecords(command.parentThreadId, ["runs", "nodes", "attempts"], {
-          runStatuses: [],
-          includeLatestExecutedRun: true,
+        .getThreadRecords(command.parentThreadId, ["nodes", "attempts"], {
           nodeIds: queuedQuestionRuns.flatMap((run) =>
             run.rootNodeId === null ? [] : [run.rootNodeId],
           ),
@@ -13750,6 +13762,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
           ),
         );
+      const endedAt = yield* withdrawnNoticeEnd(command.parentThreadId);
       for (const run of queuedQuestionRuns) {
         yield* emitQueuedRunCancellation({
           command,
@@ -13757,7 +13770,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projection: questionRecords,
           run,
           now,
-          endedAt: latestExecutedRun(questionRecords.runs)?.completedAt,
+          endedAt,
         });
       }
     }
@@ -15819,19 +15832,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const withdrawsQuestion =
       notification?.source.kind === "delegated_task" && notification.outcome === "updated";
     // Finding the last run scans the thread's history, so only a withdrawn question does it.
-    const executedRuns = withdrawsQuestion
-      ? (yield* loadProjectionForCommand(command, ["runs"], {
-          runStatuses: [],
-          includeLatestExecutedRun: true,
-        })).runs
-      : [];
+    const endedAt = withdrawsQuestion ? yield* withdrawnNoticeEnd(command.threadId) : undefined;
     yield* emitQueuedRunCancellation({
       command,
       events,
       projection,
       run: queuedRun,
       now,
-      endedAt: latestExecutedRun(executedRuns)?.completedAt,
+      endedAt,
     });
     const emitEvent = emit(events, command);
     const guest = queuedMessage?.context?.guest;
