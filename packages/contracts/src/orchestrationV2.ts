@@ -1413,6 +1413,11 @@ const PendingBackgroundTaskFields = {
   parentTaskId: Schema.optional(TrimmedNonEmptyString),
   /** Native id of the turn item that started this work, when it is not `taskId`. */
   nativeItemId: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * When the work launched. Clients may not hold its turn item: it can be a subagent's, or older
+   * than the loaded history.
+   */
+  startedAt: Schema.optional(IsoDateTime),
   /** The run that was executing when the work first appeared, stamped by the projection. */
   runId: Schema.optional(RunId),
   /**
@@ -1443,10 +1448,11 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("background_task") }),
   ],
   (kind) => Schema.Struct({ ...PendingBackgroundTaskFields, kind }),
-  ({ taskId, runId, description, parentTaskId }) => ({
+  ({ taskId, runId, description, parentTaskId, startedAt }) => ({
     taskId,
     ...(runId === undefined ? {} : { runId }),
     ...(description === undefined ? {} : { description }),
+    ...(startedAt === undefined ? {} : { startedAt }),
     ...(parentTaskId === undefined ? {} : { parentTaskId }),
     kind: "background_task",
   }),

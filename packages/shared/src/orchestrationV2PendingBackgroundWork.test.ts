@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
@@ -38,6 +39,32 @@ describe("derivePendingBackgroundWork", () => {
     expect(tasks).toEqual([
       { taskId: "owned-item", kind: "subagent", providerInstanceId: owner },
       { taskId: "unknown-item", kind: "subagent" },
+    ]);
+  });
+
+  it("gives work listed from its turn item that item's start time", () => {
+    // Codex sends no roster: the client lists this from the shell after the item left its history.
+    const startedAt = DateTime.makeUnsafe("2026-11-09T00:00:00.000Z");
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [],
+      turnItems: [
+        {
+          id: "dev",
+          type: "command_execution",
+          status: "running",
+          title: "npm run dev",
+          startedAt,
+        },
+      ],
+    });
+    expect(tasks).toEqual([
+      {
+        taskId: "dev",
+        kind: "command",
+        description: "npm run dev",
+        startedAt: "2026-11-09T00:00:00.000Z",
+      },
     ]);
   });
 

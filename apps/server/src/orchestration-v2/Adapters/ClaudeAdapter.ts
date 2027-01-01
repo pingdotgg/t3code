@@ -13915,6 +13915,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               nativeItemId: launch.nativeItemId,
             }),
             sourceThreadId: launch.threadId,
+            startedAt: DateTime.formatIso(launch.startedAt),
           };
         });
 

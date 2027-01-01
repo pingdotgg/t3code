@@ -4,6 +4,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   makeBackgroundWorkTurnItemsSelector,
+  pendingBackgroundTaskStartedAt,
   presentPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -226,8 +227,12 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 const title =
                   command && (!pending?.description || command === item.label) ? null : item.label;
                 const showHeader = !!title || item.needsUserAction;
-                const elapsed = execution?.startedAt ? (
-                  <AgentElapsed environmentId={target.environmentId} subagent={execution} />
+                const startedAt = pendingBackgroundTaskStartedAt(pending, turnItem);
+                const elapsed = startedAt ? (
+                  <AgentElapsed
+                    environmentId={target.environmentId}
+                    subagent={{ status: "running", startedAt, completedAt: null }}
+                  />
                 ) : null;
                 const actionLabel =
                   title ?? gt({ context: "noun, a running shell command" })`Command`;

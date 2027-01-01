@@ -1,3 +1,4 @@
+import type * as DateTime from "effect/DateTime";
 import * as EffectAcpSchema from "effect-acp/compat";
 import {
   deriveToolActivityPresentation,
@@ -45,6 +46,8 @@ export interface AcpToolCallState {
 }
 
 export interface AcpAgentTerminalState {
+  /** When the agent first reported this run of the terminal; ACP sends no launch time. */
+  readonly startedAt?: DateTime.Utc;
   readonly command?: string;
   readonly cwd?: string;
   readonly output: string;

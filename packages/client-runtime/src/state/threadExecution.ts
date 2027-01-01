@@ -45,6 +45,7 @@ import {
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
@@ -1022,6 +1023,19 @@ export function makeBackgroundWorkTurnItemsSelector(
     }
     return matches;
   };
+}
+
+/**
+ * When listed work began. Count from it to now whatever the item's status: Claude completes a
+ * background command's item at launch.
+ */
+export function pendingBackgroundTaskStartedAt(
+  task: Pick<OrchestrationV2PendingBackgroundTask, "startedAt"> | undefined,
+  item: Pick<ThreadStructureTurnItem, "startedAt"> | undefined,
+): DateTime.Utc | null {
+  return task?.startedAt === undefined
+    ? (item?.startedAt ?? null)
+    : Option.getOrNull(Option.map(DateTime.make(task.startedAt), DateTime.toUtc));
 }
 
 export function presentPendingBackgroundWork(

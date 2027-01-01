@@ -1440,6 +1440,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   taskId: id,
                   kind: "command",
                   description: info.command,
+                  startedAt: DateTime.formatIso(DateTime.makeUnsafe(info.time.started)),
                   ...(awaited ? { awaited: true } : {}),
                 },
               ],
@@ -2948,9 +2949,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const turn = yield* thread.startTurn("hi");
       yield* turn.steer("follow up");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks, [
-        { taskId: "sh_1", kind: "command", description: "sleep 90", awaited: true },
-      ]);
+      assert.deepEqual(
+        thread
+          .currentProviderThread()
+          .pendingBackgroundTasks?.map(({ taskId, awaited }) => ({ taskId, awaited })),
+        [{ taskId: "sh_1", awaited: true }],
+      );
     }),
   );
 
@@ -3151,9 +3155,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const turn = yield* thread.startTurn("hi");
       yield* turn.steer("follow up");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks, [
-        { taskId: "sh_1", kind: "command", description: "sleep 600", awaited: true },
-      ]);
+      assert.deepEqual(
+        thread
+          .currentProviderThread()
+          .pendingBackgroundTasks?.map(({ taskId, awaited }) => ({ taskId, awaited })),
+        [{ taskId: "sh_1", awaited: true }],
+      );
     }),
   );
 
@@ -7681,6 +7688,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
       assert.isTrue(listed.some((tasks) => tasks.length === 1));
       assert.lengthOf(listed.at(-1) ?? [], 0);
+      // The subagent's command is an item of its own thread, so the parent needs the start time.
+      const childItem = events.flatMap((e) =>
+        e.type === "turn_item.updated" && e.turnItem.nativeItemRef?.nativeId === "sh_child"
+          ? [e.turnItem]
+          : [],
+      )[0];
+      assert.notEqual(childItem?.threadId, threadId);
+      assert.equal(
+        listed.flat().find((task) => task.taskId === "sh_child")?.startedAt,
+        DateTime.formatIso(childItem!.startedAt!),
+      );
       const lost = events
         .slice(0, end)
         .flatMap((e) => (e.type === "subagent.updated" ? [e.subagent] : []))

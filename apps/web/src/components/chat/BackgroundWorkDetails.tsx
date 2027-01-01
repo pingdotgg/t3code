@@ -1,10 +1,14 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { pendingBackgroundTaskStartedAt } from "@t3tools/client-runtime/state/thread-execution";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2PendingBackgroundTask,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
@@ -322,6 +326,12 @@ function BackgroundWorkDetailsContent(
               {other.map(({ task, title, command, commandAsTitle, outputItemId, item }, index) => {
                 const isLast = index === other.length - 1 && watches.length === 0;
                 const waiting = item?.status === "waiting" || backgroundWorkHoldsCompletion([task]);
+                const startedAt = pendingBackgroundTaskStartedAt(task, item);
+                // Listed work is still going, even when its launch item already completed.
+                const itemStatus =
+                  item !== undefined && isOrchestrationV2WorkActive(item.status)
+                    ? item.status
+                    : "running";
                 const status = (
                   <BackgroundWorkStatus
                     environmentId={props.environmentId}
@@ -331,10 +341,10 @@ function BackgroundWorkDetailsContent(
                         : gt({ context: "status of background work" })`Running`
                     }
                     timing={
-                      item?.startedAt
+                      startedAt
                         ? {
-                            status: waiting && item.status === "running" ? "waiting" : item.status,
-                            startedAt: DateTime.formatIso(item.startedAt),
+                            status: waiting && itemStatus === "running" ? "waiting" : itemStatus,
+                            startedAt: DateTime.formatIso(startedAt),
                             completedAt: null,
                           }
                         : null
