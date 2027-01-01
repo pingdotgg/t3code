@@ -1788,6 +1788,20 @@ describe("composerDraftStore modelSelection", () => {
     ).toBe(true);
   });
 
+  it("does not carry the queued edit display flag when moving content to the thread", () => {
+    const store = useComposerDraftStore.getState();
+    const editKey = queuedRunEditDraftId(threadRef, "run:display-flag");
+    store.setPrompt(editKey, "Edited message");
+    store.setModelSelection(editKey, modelSelection(CODEX_DRIVER, "gpt-5.4"), {
+      forQueuedEditDisplay: true,
+    });
+    store.moveComposerContent(editKey, threadRef);
+
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.prompt).toBe("Edited message");
+    expect(draft?.modelSelectionForQueuedEditDisplay).toBeUndefined();
+  });
+
   it("retains a pick matching cached state until the live shell confirms it", () => {
     const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId, "cached");
     const pick = h.model();

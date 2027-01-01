@@ -1421,7 +1421,9 @@ export function ExistingThreadSettingsRouteScreen({
       usageLimitObserved,
       draftModelSelection: draftSettings.modelSelection,
       threadModelSelection:
-        structure?.projection.thread.modelSelection ?? selectedThread.modelSelection,
+        queuedRunEdit !== null
+          ? (structure?.projection.thread.modelSelection ?? selectedThread.modelSelection)
+          : selectedThread.modelSelection,
     }) ?? selectedThread.modelSelection;
   const lockedProviderInstanceId = threadAllowsProviderSwitch({
     thread: selectedThread,

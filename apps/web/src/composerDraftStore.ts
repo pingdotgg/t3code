@@ -939,6 +939,7 @@ interface ComposerDraftModelState {
   activeProvider: ProviderInstanceId | null;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   modelSelectionExplicit: boolean;
+  modelSelectionForQueuedEditDisplay: boolean;
 }
 
 function selectionsByInstance(
@@ -1044,6 +1045,7 @@ const EMPTY_COMPOSER_DRAFT_MODEL_STATE = Object.freeze<ComposerDraftModelState>(
   activeProvider: null,
   modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
   modelSelectionExplicit: false,
+  modelSelectionForQueuedEditDisplay: false,
 });
 
 const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
@@ -1089,6 +1091,7 @@ function composerDraftContent({
   modelSelectionByProvider: _modelSelectionByProvider,
   activeProvider: _activeProvider,
   modelSelectionExplicit: _modelSelectionExplicit,
+  modelSelectionForQueuedEditDisplay: _modelSelectionForQueuedEditDisplay,
   runtimeMode: _runtimeMode,
   interactionMode: _interactionMode,
   ...content
@@ -5324,6 +5327,7 @@ export function useComposerDraftModelState(
             activeProvider: draft.activeProvider,
             modelSelectionByProvider: draft.modelSelectionByProvider,
             modelSelectionExplicit: draft.modelSelectionExplicit === true,
+            modelSelectionForQueuedEditDisplay: draft.modelSelectionForQueuedEditDisplay === true,
           }
         : EMPTY_COMPOSER_DRAFT_MODEL_STATE;
     }),

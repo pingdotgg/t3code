@@ -463,7 +463,9 @@ export function recoverQueuedMessageEdit(input: {
     ? draft.modelSelectionByProvider[draft.activeProvider]
     : undefined;
   const modelChanged =
-    modelSelection !== undefined && !Equal.equals(modelSelection, input.originalModelSelection);
+    modelSelection !== undefined &&
+    (input.originalModelSelection === undefined ||
+      !modelSelectionsEqual(modelSelection, input.originalModelSelection));
   const editPreparingImages = countPreparingComposerImages(composerTargetKey(input.editTarget));
   const contextChanged =
     input.originalContextRecords !== undefined &&

@@ -215,6 +215,13 @@ describe("queued message file edits", () => {
       result: "clean",
     },
     {
+      edit: "unchanged model with empty options",
+      originalReplyTo: null,
+      replyTo: null,
+      modelSelection: { ...originalModelSelection, options: [] },
+      result: "clean",
+    },
+    {
       edit: "added reply",
       originalReplyTo: null,
       replyTo: reply,

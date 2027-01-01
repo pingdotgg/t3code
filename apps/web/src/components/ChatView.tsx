@@ -889,6 +889,10 @@ export default function ChatView(props: ChatViewProps) {
   const composerModelSelectionExplicit = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.modelSelectionExplicit === true,
   );
+  const composerModelSelectionForQueuedEditDisplay = useComposerDraftStore(
+    (store) =>
+      store.getComposerDraft(composerDraftTarget)?.modelSelectionForQueuedEditDisplay === true,
+  );
   const composerSelectedModelSelection = useComposerDraftStore((store) => {
     const draft = store.getComposerDraft(composerDraftTarget);
     return draft?.activeProvider
@@ -1561,7 +1565,10 @@ export default function ChatView(props: ChatViewProps) {
     gitCwd,
   );
   const composerModelSelectionApplies = draftModelSelectionApplies(
-    { modelSelectionExplicit: composerModelSelectionExplicit },
+    {
+      modelSelectionExplicit: composerModelSelectionExplicit,
+      modelSelectionForQueuedEditDisplay: composerModelSelectionForQueuedEditDisplay,
+    },
     threadHasStarted(activeThread),
   );
   const selectedProviderByThreadId = composerModelSelectionApplies ? composerActiveProvider : null;
