@@ -18,6 +18,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -104,6 +105,7 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
   readonly id: ThreadId;
   readonly providerThreadId?: ProviderThreadId;
   readonly providerSessionId?: ProviderSessionId;
+  readonly pendingBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
   readonly runningRun?: boolean;
 }) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -158,6 +160,7 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
         forkedFrom: null,
         createdAt: now,
         updatedAt: now,
+        pendingBackgroundTasks: options.pendingBackgroundTasks ?? [],
       },
     });
   }
@@ -215,13 +218,17 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
   }
 });
 
-/** A finished subagent of `threadId` whose provider thread can't be decoded. */
-const seedUnreadableSubagent = Effect.fn("seedUnreadableSubagent")(function* () {
+/** A finished subagent of `threadId`; `payloadJson` replaces its stored provider thread. */
+const seedSubagent = Effect.fn("seedSubagent")(function* (options: {
+  readonly providerSessionId?: ProviderSessionId;
+  readonly pendingBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
+  readonly payloadJson?: string;
+}) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const sql = yield* SqlClient.SqlClient;
   const childThreadId = ThreadId.make("thread-subagent");
   const childProviderThreadId = ProviderThreadId.make("provider-thread-subagent");
-  yield* seedThread({ id: childThreadId, providerThreadId: childProviderThreadId });
+  yield* seedThread({ ...options, id: childThreadId, providerThreadId: childProviderThreadId });
   yield* projections.apply({
     id: EventId.make("seed:subagent"),
     type: "subagent.updated",
@@ -249,11 +256,14 @@ const seedUnreadableSubagent = Effect.fn("seedUnreadableSubagent")(function* () 
       updatedAt: now,
     },
   });
+  if (options.payloadJson === undefined) return;
   yield* sql`UPDATE orchestration_v2_projection_provider_threads
-    SET payload_json = '{"pendingBackgroundTasks":[{}]}' WHERE provider_thread_id = ${childProviderThreadId}`;
+    SET payload_json = ${options.payloadJson} WHERE provider_thread_id = ${childProviderThreadId}`;
   // The thread does see it: reading all of its provider threads fails.
   yield* Effect.flip(projections.getThreadRecords(threadId, ["providerThreads"]));
 });
+
+const undecodableProviderThread = '{"pendingBackgroundTasks":[{}]}';
 
 const gatewayOffPolicy = {
   organization: "Acme",
@@ -282,6 +292,8 @@ const withHarness = <A, E>(
     readonly othersWorking?: boolean;
     /** The thread has a finished subagent whose provider thread can't be decoded. */
     readonly unreadableSubagent?: boolean;
+    /** The thread has a subagent on its own live provider session. */
+    readonly sessionSubagent?: Omit<Parameters<typeof seedSubagent>[0], "providerSessionId">;
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
@@ -446,7 +458,12 @@ const withHarness = <A, E>(
         ),
       });
     }
-    if (options.unreadableSubagent) yield* seedUnreadableSubagent();
+    if (options.unreadableSubagent) {
+      yield* seedSubagent({ payloadJson: undecodableProviderThread });
+    }
+    if (options.sessionSubagent) {
+      yield* seedSubagent({ ...options.sessionSubagent, providerSessionId });
+    }
     const service = yield* McpSignIn.McpSignIn;
     return yield* body({ service, calls });
   }).pipe(Effect.provide(layerAll));
@@ -600,12 +617,33 @@ it.effect("signs in reading only the card's provider thread, not those of other 
           yield* service.start(input);
           yield* service.complete({ ...input, callbackUrl });
           assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+          assert.strictEqual(calls.released(), 1);
         }),
       );
     }
     assert.notInclude(logs.flat(), "mcp-sign-in.reopen-failed");
   }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
 });
+
+it.effect("keeps a session whose own subagent has background tasks or can't be read", () =>
+  Effect.gen(function* () {
+    for (const sessionSubagent of [
+      { pendingBackgroundTasks: [{ taskId: "bg-1", kind: "background_task" as const }] },
+      { payloadJson: undecodableProviderThread },
+      // Not JSON at all: a SQL filter on pending tasks would skip this row.
+      { payloadJson: "{" },
+    ]) {
+      yield* withHarness({ enabled: true, sessionSubagent }, ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.start(input);
+          yield* service.complete({ ...input, callbackUrl });
+          assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+          assert.strictEqual(calls.released(), 0);
+        }),
+      );
+    }
+  }),
+);
 
 /** Settings → Tools: the environment's servers, with an OAuth double that remembers sign-ins. */
 const withToolsHarness = <A, E, R = never>(
