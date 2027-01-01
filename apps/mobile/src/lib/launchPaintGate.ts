@@ -1,6 +1,8 @@
 import type { BackgroundActivity } from "@t3tools/client-runtime/rpc";
 import * as Atom from "effect/reactivity/Atom";
 
+import { runEach, runIsolated } from "./runEach";
+
 /**
  * The longest a launch holds messages. The splash covers the app until the gate opens, so nobody
  * sees the wait, and the splash has its own limit of 1.5 s from when App mounts. This one is for a
@@ -13,19 +15,6 @@ let shutUntil: number | undefined;
 const waiting = new Set<() => void>();
 let rowsCommitted = false;
 const waitingForRows = new Set<() => void>();
-
-/** Runs all of them, and reports an error as an event handler would, without stopping the rest. */
-function runEach<A>(values: Iterable<A>, run: (value: A) => void): void {
-  for (const value of values) {
-    try {
-      run(value);
-    } catch (error) {
-      setTimeout(() => {
-        throw error;
-      }, 0);
-    }
-  }
-}
 
 /**
  * Holds what hosts send until the first frame is on its way to the screen. Handling the answers of
@@ -44,7 +33,8 @@ export function openLaunchPaintGate(): void {
   const ready = [...waiting];
   waiting.clear();
   // Each answer changes atoms while it is handled. What reads all machines is rebuilt once.
-  Atom.batch(() => runEach(ready, (run) => run()));
+  // Its readers run at its end, and an error there must not stop what opened the gate.
+  runIsolated(() => Atom.batch(() => runEach(ready, (run) => run())));
 }
 
 /** The first rows are in the native views, which now lay them out while the JS thread has little to do. */

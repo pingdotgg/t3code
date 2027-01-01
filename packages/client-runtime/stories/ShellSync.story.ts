@@ -1193,6 +1193,23 @@ describe("Spec: Environment Shell Synchronization", () => {
       );
     });
 
+    it.effect("saves as soon as the rest is in when the app was left before", () => {
+      const { box, start, read, expectSaves, story } = setup("shell-partial-left");
+      return story(
+        ...start,
+        Shell.push(box, Shell.threadRemoved(10_003, "removed"), Shell.synced()),
+        Shell.expectLive(box, { sequence: 10_003 }),
+        Activity.setAppState("background"),
+        Story.settle(),
+        expectSaves(0),
+        // No clock moves from here: Android stops its timers.
+        read(Option.some(full)),
+        Story.settle(),
+        expectSaves(1),
+        Shell.expectDiskCache(box, { sequence: 10_003, threadPullRequests: [TEST_PR_LINK] }),
+      );
+    });
+
     it.effect("does not save a shell again that nothing changed", () => {
       const { box, start, read, expectSaves, story } = setup("shell-partial-unchanged");
       return story(

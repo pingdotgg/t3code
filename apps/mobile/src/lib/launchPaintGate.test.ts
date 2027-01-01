@@ -158,3 +158,26 @@ it("rebuilds what reads every machine once for all held messages", () => {
   expect(registry.get(all)).toEqual([7, 7, 7]);
   expect(builds).toHaveBeenCalledOnce();
 });
+
+it("delivers the message that finds the gate past its limit, also when a reader throws", () => {
+  const registry = AtomRegistry.make();
+  const source = Atom.make(0);
+  registry.subscribe(source, () => {
+    throw new Error("reader");
+  });
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ["performance"] });
+  shutLaunchPaintGate();
+  const delivered: Array<number> = [];
+  const { receive } = holdMessagesForLaunch((value: number) => {
+    delivered.push(value);
+    if (value === 1) registry.set(source, value);
+  });
+  receive(1);
+  vi.advanceTimersByTime(LAUNCH_PAINT_LIMIT_MS);
+  const report = vi.spyOn(globalThis, "setTimeout").mockReturnValue(0 as never);
+  receive(2);
+  expect(delivered).toEqual([1, 2]);
+  expect(report).toHaveBeenCalledOnce();
+  report.mockRestore();
+});

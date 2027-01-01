@@ -334,6 +334,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // would lose what these rows leave out.
   let partialRowEvents: Array<ShellStreamEvent> | undefined =
     Option.isSome(cached) && cached.value.loadFull !== undefined ? [] : undefined;
+  const rowsComplete = Deferred.makeUnsafe<void>();
+  const completeRows = () => {
+    partialRowEvents = undefined;
+    Deferred.doneUnsafe(rowsComplete, Effect.void);
+  };
+  if (partialRowEvents === undefined) completeRows();
   // Rows still waiting for their deferred pull request links, which must not be saved:
   // the cache would keep them without links until the next server refresh.
   let pendingLinkRows: ReadonlySet<OrchestrationV2ThreadShell> = new Set();
@@ -374,7 +380,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       if (!flush) return;
     }
   }, persistenceLock.withPermit);
-  const persist = () => persistLatest(false);
+  // Waits for the full shell in place of giving up: the next turn comes 10 seconds later, and an app
+  // that was just left may not run that long.
+  const persist = () => Deferred.await(rowsComplete).pipe(Effect.andThen(persistLatest(false)));
   const flushLiveShellSnapshot = persistLatest(true);
 
   // Register before scoped worker fibers so reverse finalizer order interrupts
@@ -782,7 +790,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         Option.some({ snapshot: next.snapshot.value, origin: nextOrigin }),
       );
       // Only now: a scope that closed earlier would have saved the partial rows still held there.
-      if (receivedAuthoritativeSnapshot) partialRowEvents = undefined;
+      if (receivedAuthoritativeSnapshot) completeRows();
     }
     yield* SubscriptionRef.set(state, next);
     if (next.snapshot !== initial.snapshot && Option.isSome(next.snapshot)) {
@@ -932,8 +940,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       if (Option.isSome(live)) {
         yield* Ref.set(latestLive, Option.some({ snapshot, origin: live.value.origin }));
       }
-      // Only now: a scope that closed earlier would have saved the partial rows still held there.
-      partialRowEvents = undefined;
       if (
         full.threads === stored.value.threads &&
         full.archivedThreads === stored.value.archivedThreads &&
@@ -941,6 +947,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       ) {
         lastPersisted = { snapshot, origin: cachedOrigin };
       }
+      // Only now: a scope that closed earlier would have saved the partial rows still held there.
+      completeRows();
       yield* SubscriptionRef.update(state, (latest) => ({
         ...latest,
         snapshot: Option.some(snapshot),
