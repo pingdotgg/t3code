@@ -83,6 +83,8 @@ export interface DraftHydrationEdits<Field extends string = string> {
 
 export interface DraftHydrationTracker<Field extends string> {
   record(key: string, changes: ReadonlyArray<DraftHydrationFieldChange<Field>>): void;
+  /** Takes back edits that left nothing behind, so the fields' saved values stay. */
+  forget(key: string, fields: ReadonlyArray<Field>): void;
   clearDraft(key: string): void;
   snapshot(): ReadonlyMap<string, DraftHydrationEdits<Field>>;
   reset(): void;
@@ -90,8 +92,8 @@ export interface DraftHydrationTracker<Field extends string> {
 
 /**
  * Tracks per-key draft edits made before async hydration completes. `"replace"` dominates
- * `"merge"` (so clearing then adding never resurrects discarded saved data), and `clearDraft`
- * dominates all field edits until hydration commits or resets.
+ * `"merge"` until `forget`, and `clearDraft` dominates all field edits until hydration commits or
+ * resets.
  */
 export function createDraftHydrationTracker<Field extends string>(): DraftHydrationTracker<Field> {
   const entries = new Map<string, { cleared: boolean; fields: Map<Field, DraftFieldEditMode> }>();
@@ -110,6 +112,9 @@ export function createDraftHydrationTracker<Field extends string>(): DraftHydrat
           entry.fields.set(field, mode);
         }
       }
+    },
+    forget(key, fields) {
+      for (const field of fields) entries.get(key)?.fields.delete(field);
     },
     clearDraft(key) {
       entries.set(key, { cleared: true, fields: new Map() });

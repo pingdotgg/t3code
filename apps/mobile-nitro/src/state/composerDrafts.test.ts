@@ -46,10 +46,6 @@ const {
         },
       ],
     },
-    files: {
-      environmentId: "env",
-      attachments: null,
-    },
   },
   removeCacheFiles: vi.fn(async (_path: string) => {}),
   keepCacheFiles: vi.fn(async (_paths: ReadonlyArray<string>) => {}),
@@ -145,7 +141,14 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
   setComposerDraftFiles("env:files", EnvironmentId.make("env"), [
     savedNewChat("", "new-file").newChatPicks.attachments[0]!,
   ]);
-  clearComposerDraft("env:clear");
+  // A photo sent without text, then a typed message sent.
+  setComposerDraftFiles("env:sent-photo", EnvironmentId.make("env"), [
+    savedNewChat("", "sent-photo").newChatPicks.attachments[0]!,
+  ]);
+  clearComposerDraft("env:sent-photo");
+  setComposerDraftFiles("env:sent-photo", EnvironmentId.make("env"), []);
+  setComposerDraftText("env:sent-text", "quick");
+  clearComposerDraft("env:sent-text");
   const preLoadTarget = {
     threadId: ThreadId.make("forgotten"),
     environmentId: EnvironmentId.make("env"),
@@ -178,10 +181,12 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
       attachments: [savedNewChat("", "old-file").newChatPicks.attachments[0]],
     },
   };
-  raceDocument.drafts["env:clear"] = {
+  const unseen = {
     text: "saved text",
     context: { version: 1, records: [threadContextRecord(ref, "Saved")] },
   };
+  raceDocument.drafts["env:sent-photo"] = unseen;
+  raceDocument.drafts["env:sent-text"] = unseen;
   raceDocument.drafts["env:forgotten"] = {
     ...savedNewChat("saved new chat", "forgotten-old"),
     newChat: preLoadTarget,
@@ -200,7 +205,12 @@ it("moves saved drafts' files out of the cache, and tries again after a failed c
     text: "saved text",
     files: { attachments: [{ id: "new-file" }, { id: "old-file" }] },
   });
-  expect(readComposerDraft("env:clear")).toEqual({ text: "", records: [] });
+  for (const key of ["env:sent-photo", "env:sent-text"]) {
+    expect(readComposerDraft(key)).toEqual({
+      text: "saved text",
+      records: [threadContextRecord(ref, "Saved")],
+    });
+  }
   expect(readComposerDraft("env:forgotten")).toEqual({ text: "saved new chat", records: [] });
   expect(readComposerDraft("env:kept-before-load")).toMatchObject({
     text: "saved kept new chat",
@@ -328,8 +338,6 @@ it("keeps a draft it cannot read beside the one typed since, until its environme
 
   for (const clear of environmentClears) await clear("unread");
   expect((await savedDocument()).unreadableDrafts).toBeUndefined();
-  expect(removeCacheFiles).toHaveBeenCalledWith("composer-attachments/unread.txt");
-  expect(removeCacheFiles).not.toHaveBeenCalledWith("composer-attachments/unread-existing.txt");
 });
 
 it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {

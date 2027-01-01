@@ -778,26 +778,6 @@ function recordPreLoadDraftEdits(
   }
 }
 
-function recordPreLoadClearContent(
-  draftKey: string,
-  options?: {
-    readonly clearModelSelection?: boolean;
-    readonly clearWorkspaceSelection?: boolean;
-  },
-): void {
-  recordPreLoadDraftEdits(draftKey, [
-    "text",
-    "context",
-    // The composer cannot show saved files before they load, so a send leaves them in the draft.
-    ["attachments", "merge"],
-    "importedShareIds",
-    "project",
-    "group",
-    ...(options?.clearModelSelection ? (["modelSelection"] as const) : []),
-    ...(options?.clearWorkspaceSelection ? (["workspaceSelection"] as const) : []),
-  ]);
-}
-
 export function resetComposerDraftsLoadState(): void {
   loadPromise = null;
   if (persistTimer !== null) {
@@ -1417,16 +1397,14 @@ export function ensureComposerDraftsLoaded(): void {
   const loading = loadPersistedComposerState().then((persisted) => {
     appAtomRegistry.set(composerCloudDraftsAtom, persisted.cloudDrafts);
     const edits = preLoadDraftEdits.snapshot();
-    const droppedUnreadable: UnreadableSavedDraft[] = [];
-    const keptUnreadable: UnreadableSavedDraft[] = [];
-    for (const entry of persisted.unreadableDrafts) {
-      if (edits.get(entry.key)?.cleared) {
-        droppedUnreadable.push(entry);
-      } else {
-        keptUnreadable.push(entry);
-      }
-    }
-    unreadableDrafts = keptUnreadable;
+    const droppedUnreadable =
+      edits.size === 0
+        ? []
+        : persisted.unreadableDrafts.filter(({ key }) => edits.get(key)?.cleared);
+    unreadableDrafts =
+      droppedUnreadable.length === 0
+        ? persisted.unreadableDrafts
+        : persisted.unreadableDrafts.filter((entry) => !droppedUnreadable.includes(entry));
     if (unreadableDrafts.length > 0) {
       console.warn("[composer-drafts] kept drafts this build cannot read", unreadableDrafts.length);
     }
@@ -1452,20 +1430,12 @@ export function ensureComposerDraftsLoaded(): void {
           attachments: (savedAttachments, currentAttachments) =>
             mergeSavedDraftAttachments(currentAttachments, savedAttachments),
         },
-        finalize: (draft, { saved, current: live, edits: draftEdits }) => {
+        finalize: (draft, { saved, edits: draftEdits }) => {
           // Document files render only as inline chips; restore chips for saved documents kept
           // alongside text edited before hydration completed.
           const next =
             draftEdits?.fields.get("text") === "replace" && saved.attachments.length > 0
-              ? restoreMissingComposerFileReferences(
-                  draft,
-                  saved.attachments.filter(
-                    (savedAttachment) =>
-                      !(live?.attachments ?? []).some(
-                        (liveAttachment) => liveAttachment.id === savedAttachment.id,
-                      ),
-                  ),
-                )
+              ? restoreMissingComposerFileReferences(draft, saved.attachments)
               : draft;
           return isEmptyDraft(next) && next.project === undefined ? undefined : next;
         },
@@ -1753,7 +1723,9 @@ export function setComposerDraftText(draftKey: string, value: string): void {
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
-    if (existing.text !== value) {
+    if (value === "") {
+      preLoadDraftEdits.forget(draftKey, ["text", "context"]);
+    } else if (existing.text !== value) {
       recordPreLoadDraftEdits(draftKey, ["text", "context"]);
     }
     const context = referencedComposerContext(value, existing.context);
@@ -2469,7 +2441,16 @@ export function clearComposerDraftContent(
 ): void {
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   markComposerDraftReset(draftKey);
-  recordPreLoadClearContent(draftKey, options);
+  // A send takes what the composer showed. A saved draft still loading was not part of it.
+  preLoadDraftEdits.forget(draftKey, [
+    "text",
+    "context",
+    "attachments",
+    "project",
+    "group",
+    ...(options?.clearModelSelection ? (["modelSelection"] as const) : []),
+    ...(options?.clearWorkspaceSelection ? (["workspaceSelection"] as const) : []),
+  ]);
   updateComposerDrafts((current) => clearComposerDraftContentState(current, draftKey, options));
   if (!options?.deferAttachmentCleanup) {
     scheduleUnusedComposerAttachmentCleanup(previousAttachments);

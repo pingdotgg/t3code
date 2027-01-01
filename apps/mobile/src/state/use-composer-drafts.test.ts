@@ -1640,6 +1640,7 @@ describe("mobile composer drafts", () => {
           text: "saved text",
           attachments: [savedImage],
         },
+        "environment-1:sent-photo": { text: "saved text", attachments: [savedImage] },
         "environment-1:sent-content": {
           text: "saved text",
           attachments: [savedImage],
@@ -1671,7 +1672,9 @@ describe("mobile composer drafts", () => {
     // Attaching before load preserves saved text (both with and without inline chip insertion).
     appendComposerDraftAttachments("environment-1:attach-only", [newImage]);
     appendComposerDraftAttachments("environment-1:attach-ref", [newPdf], { appendReference: true });
-    // Sending before load drops the text it replaced and keeps saved files nobody has seen.
+    // A send before load takes only what the composer showed, not the saved draft nobody has seen.
+    appendComposerDraftAttachments("environment-1:sent-photo", [newImage]);
+    clearComposerDraftContent("environment-1:sent-photo", { deferAttachmentCleanup: true });
     setComposerDraftText("environment-1:sent-content", "quick");
     clearComposerDraftContent("environment-1:sent-content", { deferAttachmentCleanup: true });
     clearComposerDraftContent("environment-1:sent-then-edited", { deferAttachmentCleanup: true });
@@ -1711,8 +1714,12 @@ describe("mobile composer drafts", () => {
         records: [expect.objectContaining({ kind: "file", attachmentId: "new-pdf" })],
       },
     });
+    expect(getComposerDraftSnapshot("environment-1:sent-photo")).toEqual({
+      text: "saved text",
+      attachments: [savedImage],
+    });
     expect(getComposerDraftSnapshot("environment-1:sent-content")).toEqual({
-      text: "",
+      text: "saved text",
       attachments: [savedImage],
       runtimeMode: "full-access",
     });
@@ -1725,8 +1732,9 @@ describe("mobile composer drafts", () => {
     const written = JSON.parse(composerDraftFileMocks.getDocument());
     expect(written.drafts["environment-1:text-image"].attachments).toEqual([savedImage]);
     expect(written.drafts["environment-1:attach-only"].text).toBe("saved text");
+    expect(written.drafts["environment-1:sent-photo"].text).toBe("saved text");
     expect(written.drafts["environment-1:sent-content"]).toEqual({
-      text: "",
+      text: "saved text",
       attachments: [savedImage],
       runtimeMode: "full-access",
     });

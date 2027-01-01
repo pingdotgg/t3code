@@ -526,8 +526,10 @@ export function restoreDraftAttachments(
 ): void {
   // Hydration can race a send. A saved draft may still name an attachment after the send took it,
   // so never put an attachment held by an active send back into the live draft.
-  const sending = new Set((sendingFiles.get(key) ?? []).map((attachment) => attachment.id));
-  const restoring = attachments.filter((attachment) => !sending.has(attachment.id));
+  const sending = sendingFiles.get(key);
+  const restoring = sending
+    ? attachments.filter((attachment) => !sending.some((sent) => sent.id === attachment.id))
+    : attachments;
   if (restoring.length === 0) return;
   const ids = new Set(restoring.map((attachment) => attachment.id));
   setDraft(key, environmentId, [

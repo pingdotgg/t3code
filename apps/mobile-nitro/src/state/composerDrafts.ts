@@ -124,8 +124,10 @@ const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
 const decodeDocument = Schema.decodeUnknownOption(draftsDocument(Schema.Unknown));
 const decodeDraft = Schema.decodeUnknownOption(SavedDraft);
 const encodeDocument = Schema.encodeUnknownSync(draftsDocument(SavedDraft));
-const decodeUnreadableAttachmentGroup = Schema.decodeUnknownOption(
-  Schema.Struct({ attachments: ForwardCompatibleArray(SavedDraftAttachment) }),
+const decodeUnreadableFiles = Schema.decodeUnknownOption(
+  Schema.Struct({
+    newChatPicks: Schema.Struct({ attachments: ForwardCompatibleArray(SavedDraftAttachment) }),
+  }),
 );
 
 const state = Atom.make<{
@@ -165,13 +167,8 @@ function keepDraftFiles(drafts: ReadonlyArray<Pick<ComposerDraft, "files" | "new
 }
 
 function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
-  if (typeof draft !== "object" || draft === null) return [];
-  const groups = draft as Record<string, unknown>;
-  const decodeGroup = (key: "files" | "newChatPicks") => {
-    const group = decodeUnreadableAttachmentGroup(groups[key]);
-    return Option.isSome(group) ? group.value.attachments : [];
-  };
-  return [...decodeGroup("files"), ...decodeGroup("newChatPicks")];
+  const files = decodeUnreadableFiles(draft);
+  return Option.isSome(files) ? files.value.newChatPicks.attachments : [];
 }
 
 function load() {
@@ -208,6 +205,12 @@ function load() {
         edits: editedBeforeLoad.snapshot(),
         emptyDraft: EMPTY_DRAFT,
         mergeFields: {
+          // An empty composer, such as after a send, is no edit of saved text nobody has seen.
+          text: (savedText, currentText) => (currentText === "" ? savedText : currentText),
+          records: (savedRecords, currentRecords, { current: live }) =>
+            live.text === ""
+              ? putAhead({ text: "", records: currentRecords }, "", savedRecords).records
+              : currentRecords,
           // The composer cannot show saved files until hydration finishes, so an empty live list
           // before then is not an instruction to discard files the user has not seen.
           files: (savedFiles, currentFiles) =>
@@ -401,7 +404,7 @@ export function forgetNewChatTarget(key: string): void {
 
 export function setComposerDraftText(key: string, text: string): void {
   if (readComposerDraft(key).text === text) return;
-  update(key, (draft) => ({ ...draft, text }), ["text"]);
+  update(key, (draft) => ({ ...draft, text }), [["text", "merge"]]);
 }
 
 /**
@@ -422,7 +425,7 @@ export function addComposerDraftRecord(key: string, record: ComposerContextRecor
           )
         : [...draft.records, record],
     }),
-    ["records"],
+    [["records", "merge"]],
   );
   return true;
 }
@@ -438,12 +441,14 @@ export function composerDraftContext(
 
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
-  // Before the saved drafts load, an empty draft may still have saved text to clear.
-  if (appAtomRegistry.get(state).ready && draft.text === "" && draft.records.length === 0) return;
+  if (draft.text === "" && draft.records.length === 0) return;
   update(
     key,
     ({ text: _text, records: _records, ...newChat }) => ({ ...EMPTY_DRAFT, ...newChat }),
-    ["text", "records"],
+    [
+      ["text", "merge"],
+      ["records", "merge"],
+    ],
   );
 }
 
@@ -465,8 +470,8 @@ export function keepUnsentMessage(
 export function moveComposerDraft(from: string, to: string): void {
   const draft = readComposerDraft(from);
   update(to, () => draft, [
-    "text",
-    "records",
+    ["text", "merge"],
+    ["records", "merge"],
     ["files", "merge"],
     "newChat",
     "newChatFromCache",
@@ -526,7 +531,10 @@ export function restoreComposerDraft(
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
-  update(key, (draft) => putAhead(draft, text, records), ["text", "records"]);
+  update(key, (draft) => putAhead(draft, text, records), [
+    ["text", "merge"],
+    ["records", "merge"],
+  ]);
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));
