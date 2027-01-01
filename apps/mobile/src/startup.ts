@@ -8,6 +8,7 @@ import { createFirstListReadAtom } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as SplashScreen from "expo-splash-screen";
+import { setLocale } from "gt-react-native";
 import { AppState, Dimensions, Platform } from "react-native";
 
 import { appState } from "./connection/background-activity";
@@ -15,6 +16,7 @@ import { environmentCatalog } from "./connection/catalog";
 import { expectHomeShells, readHomeShells } from "./connection/environment-cache-store";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
 import { relaySessionRestore } from "./features/cloud/relaySessionRestore";
+import { savedLanguageLocales } from "./i18n/savedLanguage";
 import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
@@ -97,6 +99,26 @@ function startRememberedThreadPreopen(): () => void {
   return stop;
 }
 
+/** Loads the saved language while App loads, which draws nothing until it is there. */
+function startSavedLanguage(): () => void {
+  let unsubscribe: (() => void) | null = null;
+  const stop = () => {
+    unsubscribe?.();
+    unsubscribe = null;
+  };
+  const onPreferences = () => {
+    const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+    if (AsyncResult.isInitial(preferences)) return;
+    stop();
+    const language = AsyncResult.isSuccess(preferences) ? preferences.value.language : undefined;
+    // I18nProvider tries again, and falls back to English.
+    void setLocale(savedLanguageLocales(language).catalogLocale).catch(() => {});
+  };
+  unsubscribe = appAtomRegistry.subscribe(mobilePreferencesAtom, onPreferences);
+  onPreferences();
+  return stop;
+}
+
 /** Names the last signed-in account once the saved machines are known, before any answers. */
 function startRelaySessionRestore(): () => void {
   let unsubscribe: (() => void) | null = null;
@@ -135,6 +157,7 @@ const startupDisposers = [
   // and opening-session sync before App's UI module graph evaluates.
   appAtomRegistry.mount(shellCachesReadAtom),
   appAtomRegistry.mount(mobilePreferencesAtom),
+  startSavedLanguage(),
   startRelaySessionRestore(),
   startRememberedThreadPreopen(),
 ];

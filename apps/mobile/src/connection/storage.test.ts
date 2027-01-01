@@ -23,7 +23,10 @@ vi.mock("expo-secure-store", () => ({
   setItemAsync: vi.fn(),
 }));
 
-import { CONNECTION_CATALOG_KEY, LEGACY_CONNECTIONS_KEY, make } from "./catalog-store";
+import * as SecureStore from "expo-secure-store";
+
+import { CONNECTION_CATALOG_KEY, readSecureItem, startLaunchReads } from "../lib/launchReads";
+import { LEGACY_CONNECTIONS_KEY, make } from "./catalog-store";
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 
 function makeStorage(initial: Readonly<Record<string, string>>) {
@@ -43,6 +46,28 @@ function makeStorage(initial: Readonly<Record<string, string>>) {
   });
   return { deleted, storage, values };
 }
+
+describe("launch reads", () => {
+  const read = vi.mocked(SecureStore.getItemAsync);
+
+  it("answer the first read of a key, and none after it", async () => {
+    read.mockResolvedValue("at launch");
+    startLaunchReads();
+    read.mockResolvedValue("saved since");
+
+    expect(await readSecureItem(CONNECTION_CATALOG_KEY)).toBe("at launch");
+    expect(await readSecureItem(CONNECTION_CATALOG_KEY)).toBe("saved since");
+  });
+
+  it("do not count while the device is locked", async () => {
+    for (const locked of [() => Promise.reject(new Error("locked")), () => Promise.resolve(null)]) {
+      read.mockImplementation(locked);
+      startLaunchReads();
+      read.mockResolvedValue("unlocked");
+      expect(await readSecureItem(CONNECTION_CATALOG_KEY)).toBe("unlocked");
+    }
+  });
+});
 
 describe("mobile connection catalog storage", () => {
   it.effect("falls back to valid legacy data when the current catalog is corrupt", () =>

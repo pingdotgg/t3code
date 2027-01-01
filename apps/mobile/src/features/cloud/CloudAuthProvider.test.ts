@@ -38,6 +38,7 @@ vi.mock("expo-secure-store", () => ({
   deleteItemAsync: vi.fn(async () => undefined),
 }));
 
+vi.mock("../../lib/launchSettled", () => ({ whenLaunchSettledOrLeft: () => Promise.resolve() }));
 vi.mock("./cloud-drafts", () => ({ removeCloudEnvironments: {} }));
 vi.mock("./connectOnboarding", () => ({
   clearConnectOnboardingRequest: vi.fn(),

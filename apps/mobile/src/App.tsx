@@ -5,11 +5,11 @@ import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Platform, processColor, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { initialWindowMetrics, SafeAreaProvider } from "react-native-safe-area-context";
 import {
   CommonActions,
   createPathConfigForStaticNavigation,
@@ -126,6 +126,7 @@ import {
 } from "./features/settings/settings-navigation";
 import {
   hydrateWorkspaceSelections,
+  launchOpensOnList,
   launchWorkspaceURL,
   markWorkspaceThreadReopened,
   recordWorkspaceSelections,
@@ -145,7 +146,8 @@ import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRout
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
 import { openLaunchPaintGate } from "./lib/launchPaintGate";
-import { markLaunchSettled, whenLaunchSettled } from "./lib/launchSettled";
+import { knownLaunchURL } from "./lib/launchURL";
+import { markLaunchSettled, whenLaunchQuiet, whenLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
 // Bare, so that it loads now: it returns unsent answers to the draft when a request resolves, which
@@ -177,6 +179,21 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
+const launchOpensHome = (url: string | null) =>
+  url === null ? launchOpensOnList() : !shouldHandleAppLink(url, hasCloudPublicConfig());
+
+async function readInitialURL(): Promise<string | null> {
+  const url = await consumeInitialAppURL({
+    getInitialURL: () => Linking.getInitialURL(),
+    clearInitialURL: () => Linking.clearInitialURL(),
+    consumeNativeLaunchIntent: (launchURL) =>
+      Platform.OS === "ios" ? consumeIosLaunchURL(launchURL) : consumeAndroidLaunchIntent("url"),
+    cloudConfigured: hasCloudPublicConfig(),
+    isAndroid: Platform.OS === "android",
+  });
+  return url ?? (await launchWorkspaceURL());
+}
+
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
@@ -196,15 +213,16 @@ const appLinking = {
       return () => subscription.remove();
     },
   }),
-  getInitialURL: async () =>
-    (await consumeInitialAppURL({
-      getInitialURL: () => Linking.getInitialURL(),
-      clearInitialURL: () => Linking.clearInitialURL(),
-      consumeNativeLaunchIntent: (url) =>
-        Platform.OS === "ios" ? consumeIosLaunchURL(url) : consumeAndroidLaunchIntent("url"),
-      cloudConfigured: hasCloudPublicConfig(),
-      isAndroid: Platform.OS === "android",
-    })) ?? (await launchWorkspaceURL()),
+  // Not async: React Navigation renders nothing until a promise resolves.
+  getInitialURL: () => {
+    const launch = knownLaunchURL();
+    // A link that came after the launch URL was read shows up in the second one.
+    return launch !== undefined &&
+      launch.url === Linking.getLinkingURL() &&
+      launchOpensHome(launch.url)
+      ? launch.url
+      : readInitialURL();
+  },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],
@@ -420,6 +438,14 @@ function QuickActionsLanguage() {
   return null;
 }
 
+/** For what draws nothing and follows every machine: it mounts once they had time to connect. */
+function AfterLaunch(props: { readonly children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the launch ends outside React, with the native splash and a timer
+  useEffect(() => void whenLaunchQuiet().then(() => setReady(true)), []);
+  return ready ? props.children : null;
+}
+
 export default function App() {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -462,8 +488,10 @@ function AppContent() {
     <>
       {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
       <QuickActionsLanguage />
-      <SubscriptionUsageCoordinator />
-      <ConnectDeviceApprovalCoordinator />
+      <AfterLaunch>
+        <SubscriptionUsageCoordinator />
+        <ConnectDeviceApprovalCoordinator />
+      </AfterLaunch>
       <GestureHandlerRootView
         className="flex-1"
         style={
@@ -476,7 +504,7 @@ function AppContent() {
         onTouchCancelCapture={perfProbe?.touchEnd}
       >
         <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
-          <SafeAreaProvider>
+          <SafeAreaProvider initialMetrics={initialWindowMetrics}>
             <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />
             {/* native-stack needs the theme's dark flag to select dark native headers. */}
             <GlobalVoiceInputControl>
