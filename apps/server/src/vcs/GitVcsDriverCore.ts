@@ -1245,14 +1245,10 @@ const Trace2Record = Schema.Record(Schema.String, Schema.Unknown);
 const decodeTrace2Record = decodeJsonResult(Trace2Record);
 
 // A checkout runs these only once the files and the index are written.
-const HOOKS_AFTER_CHECKOUT_WRITES = new Set<unknown>([
-  "post-index-change",
-  "reference-transaction",
-  "post-checkout",
-]);
+const HOOKS_AFTER_CHECKOUT_WRITES = ["post-index-change", "reference-transaction", "post-checkout"];
 
 // A filter or hook can run its own Git, which traces to the same file under another session.
-function startedHookAfterCheckoutWrites(trace: string): boolean {
+function startedOwnHook(trace: string, hooks: ReadonlyArray<unknown>): boolean {
   const lines = trace.split("\n");
   const first = decodeTrace2Record(lines[0] ?? "");
   if (Result.isFailure(first)) return false;
@@ -1262,7 +1258,7 @@ function startedHookAfterCheckoutWrites(trace: string): boolean {
     return (
       Result.isSuccess(record) &&
       record.success.event === "child_start" &&
-      HOOKS_AFTER_CHECKOUT_WRITES.has(record.success.hook_name) &&
+      hooks.includes(record.success.hook_name) &&
       record.success.sid === first.success.sid
     );
   });
@@ -13136,7 +13132,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               options.abandoned.pipe(
                 Effect.andThen(
                   fileSystem.readFileString(traceFile).pipe(
-                    Effect.map(startedHookAfterCheckoutWrites),
+                    Effect.map((trace) => startedOwnHook(trace, HOOKS_AFTER_CHECKOUT_WRITES)),
                     Effect.orElseSucceed(() => false),
                     Effect.repeat({
                       until: (started) => started,
@@ -13148,14 +13144,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ),
             )
           : yield* checkout;
-      // Git was stopped in a hook, which can be before HEAD moved. The files and the index already
-      // match the target, so the same checkout without hooks only has to move HEAD.
-      const checkoutResult =
-        finished ??
-        (yield* checkout.pipe(
-          Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
+      // Git was stopped in a hook. Before post-checkout, HEAD may not have moved: the files and the
+      // index match the target, so the same checkout without hooks only has to move it. After that,
+      // running it again would take `-` back to the old branch.
+      const headMoved =
+        finished === null &&
+        traceFile !== null &&
+        (yield* fileSystem.readFileString(traceFile).pipe(
+          Effect.map((trace) => startedOwnHook(trace, ["post-checkout"])),
+          Effect.orElseSucceed(() => false),
         ));
-      if (checkoutResult.exitCode !== 0) {
+      const checkoutResult =
+        finished !== null || headMoved
+          ? finished
+          : yield* checkout.pipe(
+              Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
+            );
+      if (checkoutResult !== null && checkoutResult.exitCode !== 0) {
         const reason = classifyGitFailure(checkoutResult.stderr);
         // Git prints control characters in a folder name as `?`, so such a name proves nothing.
         const holder =

@@ -123,87 +123,88 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
   );
 
   it.effect.each([
-    { hook: "post-checkout", action: "switch" },
-    { hook: "post-index-change", action: "switch" },
-    { hook: "post-index-change", action: "create and switch" },
-  ])("an abandoned $action completes although its $hook hook is stuck", ({ hook, action }) =>
-    Effect.gen(function* () {
-      if (yield* HostProcess.isWindows) return;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const git = yield* GitVcsDriver.GitVcsDriver;
-      const workflow = yield* GitWorkflowService.GitWorkflowService;
-      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-      const cwd = path.join(root, "repo");
-      const run = (...args: string[]) => git.execute({ operation: "test.git", cwd, args });
-      const filtering = path.join(root, "filtering");
-      const resume = path.join(root, "resume");
-      const hooked = path.join(root, "hooked");
-      const stuck = path.join(root, "stuck");
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      yield* spawner.exitCode(ChildProcess.make("mkfifo", [filtering, resume, hooked, stuck]));
-      yield* fs.makeDirectory(cwd);
-      yield* run("init", "-b", "main");
-      yield* run("config", "user.email", "test@example.com");
-      yield* run("config", "user.name", "Test");
-      const commit = Effect.fnUntraced(function* (content: string) {
-        yield* fs.writeFileString(path.join(cwd, "z.slow"), content);
-        yield* fs.writeFileString(path.join(cwd, ".gitattributes"), "*.slow filter=slow\n");
-        yield* fs.writeFileString(path.join(cwd, "edited.txt"), "committed");
-        yield* run("add", ".");
-        yield* run("commit", "-m", content);
-      });
-      yield* commit("main");
-      yield* run("checkout", "-b", "topic");
-      yield* commit("topic");
-      yield* run("checkout", "main");
-      yield* fs.writeFileString(path.join(cwd, "edited.txt"), "local edit");
-      yield* run(
-        "config",
-        "filter.slow.smudge",
-        `echo started > '${filtering}'; cat '${resume}' > /dev/null; cat`,
-      );
-      const hookPath = path.join(cwd, ".git/hooks", hook);
-      yield* fs.writeFileString(
-        hookPath,
-        `#!/bin/sh\necho started > '${hooked}'\ncat '${stuck}'\n`,
-      );
-      yield* fs.chmod(hookPath, 0o755);
-
-      const refreshed = yield* Deferred.make<void>();
-      const options = {
-        afterCheckout: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),
-      };
-      if (action === "switch") {
-        const active = yield* Effect.forkChild(
-          workflow.switchRef({ cwd, refName: "topic" }, options),
+    // Git reads `-` as the previous branch, here topic.
+    { hook: "post-checkout", action: "switch", refName: "-" },
+    { hook: "post-index-change", action: "switch", refName: "topic" },
+    { hook: "post-index-change", action: "create and switch", refName: "created" },
+  ])(
+    "an abandoned $action completes although its $hook hook is stuck",
+    ({ hook, action, refName }) =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const workflow = yield* GitWorkflowService.GitWorkflowService;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const cwd = path.join(root, "repo");
+        const run = (...args: string[]) => git.execute({ operation: "test.git", cwd, args });
+        const filtering = path.join(root, "filtering");
+        const resume = path.join(root, "resume");
+        const hooked = path.join(root, "hooked");
+        const stuck = path.join(root, "stuck");
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        yield* spawner.exitCode(ChildProcess.make("mkfifo", [filtering, resume, hooked, stuck]));
+        yield* fs.makeDirectory(cwd);
+        yield* run("init", "-b", "main");
+        yield* run("config", "user.email", "test@example.com");
+        yield* run("config", "user.name", "Test");
+        const commit = Effect.fnUntraced(function* (content: string) {
+          yield* fs.writeFileString(path.join(cwd, "z.slow"), content);
+          yield* fs.writeFileString(path.join(cwd, ".gitattributes"), "*.slow filter=slow\n");
+          yield* fs.writeFileString(path.join(cwd, "edited.txt"), "committed");
+          yield* run("add", ".");
+          yield* run("commit", "-m", content);
+        });
+        yield* commit("main");
+        yield* run("checkout", "-b", "topic");
+        yield* commit("topic");
+        yield* run("checkout", "main");
+        yield* fs.writeFileString(path.join(cwd, "edited.txt"), "local edit");
+        yield* run(
+          "config",
+          "filter.slow.smudge",
+          `echo started > '${filtering}'; cat '${resume}' > /dev/null; cat`,
         );
-        yield* fs.readFileString(filtering);
-        yield* Fiber.interrupt(active);
-        yield* fs.writeFileString(resume, "go");
-        yield* fs.readFileString(hooked);
-      } else {
-        const active = yield* Effect.forkChild(
-          workflow.createRef({ cwd, refName: "created", switchRef: true }, options),
+        const hookPath = path.join(cwd, ".git/hooks", hook);
+        yield* fs.writeFileString(
+          hookPath,
+          `#!/bin/sh\necho started > '${hooked}'\ncat '${stuck}'\n`,
         );
-        yield* fs.readFileString(hooked);
-        yield* Fiber.interrupt(active);
-      }
+        yield* fs.chmod(hookPath, 0o755);
 
-      yield* withTurnStartLease(cwd, Effect.void);
-      yield* withGitCheckoutLease(cwd, Effect.void);
-      yield* Deferred.await(refreshed);
-      yield* fs.remove(hookPath);
-      const target = action === "switch" ? "topic" : "created";
-      assert.equal((yield* run("branch", "--show-current")).stdout.trim(), target);
-      assert.equal((yield* run("status", "--porcelain")).stdout, " M edited.txt\n");
-      assert.equal(
-        yield* fs.readFileString(path.join(cwd, "z.slow")),
-        action === "switch" ? "topic" : "main",
-      );
-      assert.equal(yield* fs.readFileString(path.join(cwd, "edited.txt")), "local edit");
-      assert.isFalse(yield* fs.exists(path.join(cwd, ".git/index.lock")));
-    }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow()), TestClock.withLive),
+        const refreshed = yield* Deferred.make<void>();
+        const options = {
+          afterCheckout: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),
+        };
+        if (action === "switch") {
+          const active = yield* Effect.forkChild(workflow.switchRef({ cwd, refName }, options));
+          yield* fs.readFileString(filtering);
+          yield* Fiber.interrupt(active);
+          yield* fs.writeFileString(resume, "go");
+          yield* fs.readFileString(hooked);
+        } else {
+          const active = yield* Effect.forkChild(
+            workflow.createRef({ cwd, refName, switchRef: true }, options),
+          );
+          yield* fs.readFileString(hooked);
+          yield* Fiber.interrupt(active);
+        }
+
+        yield* withTurnStartLease(cwd, Effect.void);
+        yield* withGitCheckoutLease(cwd, Effect.void);
+        yield* Deferred.await(refreshed);
+        yield* fs.remove(hookPath);
+        const target = action === "switch" ? "topic" : "created";
+        assert.equal((yield* run("branch", "--show-current")).stdout.trim(), target);
+        assert.equal((yield* run("status", "--porcelain")).stdout, " M edited.txt\n");
+        assert.equal(
+          yield* fs.readFileString(path.join(cwd, "z.slow")),
+          action === "switch" ? "topic" : "main",
+        );
+        assert.equal(yield* fs.readFileString(path.join(cwd, "edited.txt")), "local edit");
+        assert.isFalse(yield* fs.exists(path.join(cwd, ".git/index.lock")));
+      }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow()), TestClock.withLive),
   );
 
   it.effect("finds a name among the refs of every namespace", () =>
