@@ -9779,7 +9779,7 @@ describe("ClaudeAdapter rollback", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["before", "after", "result-only reply", "two wakes"] as const)(
+  it.effect.each(["before", "after", "result-only reply"] as const)(
     "checks the provider wake fork boundary (%s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -9838,55 +9838,75 @@ describe("ClaudeAdapter rollback", () => {
           reply?.message.text,
           scenario === "result-only reply" ? "Build succeeded." : undefined,
         );
-        const saved = (start: Pick<typeof wake.message, "createdBy" | "creationSource">) => [
-          { ...start, role: "user" as const },
-          ...(reply === undefined ? [] : [reply.message]),
-        ];
-        const wakes =
-          scenario === "two wakes"
-            ? [
-                // A stopped workflow leaves a wake like this.
-                {
-                  ...boundary,
-                  id: ProviderTurnId.make("earlier-wake"),
-                  turnTokenUsage: { ...boundary.turnTokenUsage!, hasSubagents: true },
-                },
-                { ...boundary, ordinal: 4 },
-              ]
-            : [boundary];
-        const fork: ProviderAdapter.ProviderAdapterForkThreadInput = {
-          readTurnMessages: () => Effect.succeed(saved(wake.message)),
+        const fork = {
+          sourceRunHasAssistantMessage: Effect.succeed(reply !== undefined),
           sourceProviderThread: h.providerThread,
-          sourceProviderTurns: [previous, ...wakes, { ...active, ordinal: 5 }],
+          sourceProviderTurns: [previous, boundary, active],
           providerTurnId: boundary.id,
           targetThreadId: ThreadId.make("thread-claude-fork-before-wake"),
         };
-        for (const prompt of [
-          { createdBy: "user", creationSource: "web" },
-          { createdBy: "agent", creationSource: "server" },
-        ] as const) {
-          const error = yield* side.runtime
-            .forkThread({
-              ...fork,
-              // With two wakes, the earlier one is the turn that sent a prompt.
-              readTurnMessages: (turn) =>
-                Effect.succeed(
-                  saved(
-                    scenario === "two wakes" && turn.id === boundary.id ? wake.message : prompt,
-                  ),
-                ),
-            })
-            .pipe(Effect.flip);
-          assert.instanceOf(error, ProviderAdapter.ProviderAdapterForkThreadError);
-        }
+        const message = { ...wake.message, role: "user" as const };
+        const userError = yield* side.runtime
+          .forkThread({
+            ...fork,
+            message: { ...message, createdBy: "user", creationSource: "web" },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(userError, ProviderAdapter.ProviderAdapterForkThreadError);
+        const serverError = yield* side.runtime
+          .forkThread({ ...fork, message: { ...message, creationSource: "server" } })
+          .pipe(Effect.flip);
+        assert.instanceOf(serverError, ProviderAdapter.ProviderAdapterForkThreadError);
         if (scenario === "result-only reply") {
-          const error = yield* side.runtime.forkThread(fork).pipe(Effect.flip);
+          const error = yield* side.runtime.forkThread({ ...fork, message }).pipe(Effect.flip);
           assert.instanceOf(error, ProviderAdapter.ProviderAdapterForkThreadError);
           assert.isEmpty(side.claude.forkCalls());
           return;
         }
-        yield* side.runtime.forkThread(fork);
+        yield* side.runtime.forkThread({ ...fork, message });
         assert.equal(side.claude.forkCalls()[0]?.options.upToMessageId, cursor);
+
+        const notice = (outcome: "cancelled" | "completed") => ({
+          ...message,
+          notification: {
+            source: { kind: "subagent" as const, childThreadId: ThreadId.make("thread-workflow") },
+            outcome,
+            summary: "Workflow ended",
+          },
+        });
+        const turnTokenUsage = { ...boundary.turnTokenUsage!, hasSubagents: true };
+        const earlier = { ...boundary, id: ProviderTurnId.make("earlier-wake"), turnTokenUsage };
+        const forkAfterTwoWakes = (outcome: "cancelled" | "completed") =>
+          side.runtime.forkThread({
+            ...fork,
+            message: notice("cancelled"),
+            sourceProviderTurns: [
+              earlier,
+              { ...boundary, ordinal: 4, turnTokenUsage },
+              { ...active, ordinal: 5 },
+            ],
+            readEarlierTurn: () =>
+              Effect.succeed({
+                messages: [
+                  {
+                    ...notice(outcome),
+                    id: wake.message.messageId,
+                    threadId: wake.threadId,
+                    runId: wake.runId,
+                    nodeId: null,
+                    streaming: false,
+                    createdAt: boundary.startedAt!,
+                    updatedAt: boundary.startedAt!,
+                  },
+                ],
+                previous,
+              }),
+          });
+        yield* forkAfterTwoWakes("cancelled");
+        assert.equal(side.claude.forkCalls()[1]?.options.upToMessageId, cursor);
+        // A finished subagent's report must not go missing from the fork.
+        const finished = yield* forkAfterTwoWakes("completed").pipe(Effect.flip);
+        assert.instanceOf(finished, ProviderAdapter.ProviderAdapterForkThreadError);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

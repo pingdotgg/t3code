@@ -3874,39 +3874,32 @@ const claudeCursorBeforeCompaction = (
   return earlierTurn === undefined ? null : claudeTurnCursor(earlierTurn);
 };
 
-const isEmptyClaudeWake = Effect.fnUntraced(function* (
+// Only buffered wakes use source "provider". Deliveries that send a prompt use "server".
+// If a restart prompt absorbs the wake, it settles without its own result or token counts.
+const isEmptyClaudeWake = (
   turn: OrchestrationV2ProviderTurn,
-  readTurnMessages: ProviderAdapter.ProviderAdapterForkThreadInput["readTurnMessages"],
-) {
+  message: ProviderAdapter.ProviderAdapterForkThreadInput["message"],
+): boolean => {
   const usage = turn.turnTokenUsage;
-  // If a restart prompt absorbs the wake, it settles without its own result or token counts.
-  if (
-    readTurnMessages === undefined ||
-    turn.nativeTurnRef?.nativeId == null ||
-    turn.status !== "completed" ||
-    usage === undefined ||
-    usage.models !== undefined ||
-    usage.localCommand ||
-    !(
-      usage.usageStatus === "unavailable" ||
-      (usage.usageStatus === "complete" && usage.inputTokens === 0 && usage.outputTokens === 0)
-    )
-  ) {
-    return false;
-  }
-  // Only buffered wakes use source "provider". Deliveries that send a prompt use "server".
-  // A result-only reply can have zero usage and no assistant snapshot.
-  const messages = yield* readTurnMessages(turn);
+  const notice = message?.notification;
   return (
-    messages.length > 0 &&
-    messages.every(
-      (message) =>
-        message.role === "user" &&
-        message.createdBy === "agent" &&
-        message.creationSource === "provider",
-    )
+    turn.nativeTurnRef?.nativeId != null &&
+    turn.status === "completed" &&
+    message?.createdBy === "agent" &&
+    message.creationSource === "provider" &&
+    usage !== undefined &&
+    // A subagent that finished has a report the fork would lose. Only a notice about one subagent
+    // or workflow names its thread; a combined one can hide a finished subagent.
+    (!usage.hasSubagents ||
+      (notice?.outcome === "cancelled" &&
+        notice.source.kind === "subagent" &&
+        notice.source.childThreadId !== undefined)) &&
+    usage.models === undefined &&
+    !usage.localCommand &&
+    (usage.usageStatus === "unavailable" ||
+      (usage.usageStatus === "complete" && usage.inputTokens === 0 && usage.outputTokens === 0))
   );
-});
+};
 
 const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToMessageId")(
   function* (input: ProviderAdapter.ProviderAdapterForkThreadInput) {
@@ -3942,12 +3935,22 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
       return yield* getNativeConversationHeadId(input.sourceProviderThread);
     }
 
-    // Background tasks that stop one by one can each leave an empty wake. A stopped workflow marks
-    // its wake as having subagents.
-    for (let index = boundaryIndex; index > 0; index -= 1) {
-      if (!(yield* isEmptyClaudeWake(sourceTurns[index]!, input.readTurnMessages))) break;
-      const cursor = claudeTurnCursor(sourceTurns[index - 1]!);
+    let turn = boundary;
+    let message = input.message;
+    let previous = sourceTurns[boundaryIndex - 1];
+    let hasReply = input.sourceRunHasAssistantMessage ?? Effect.succeed(true);
+    // Work stopped one by one can leave several empty wakes in a row.
+    for (let skipped = 0; skipped < 5 && previous !== undefined; skipped += 1) {
+      // A result-only reply can have zero usage and no assistant snapshot.
+      if (!isEmptyClaudeWake(turn, message) || (yield* hasReply)) break;
+      const cursor = claudeTurnCursor(previous);
       if (cursor !== null) return cursor;
+      if (input.readEarlierTurn === undefined) break;
+      const earlier = yield* input.readEarlierTurn(previous);
+      turn = previous;
+      message = earlier.messages.find(({ role }) => role === "user");
+      hasReply = Effect.succeed(earlier.messages.some(({ role }) => role === "assistant"));
+      previous = earlier.previous;
     }
 
     const compactionCursor = claudeCursorBeforeCompaction(sourceTurns, boundary, input.message);

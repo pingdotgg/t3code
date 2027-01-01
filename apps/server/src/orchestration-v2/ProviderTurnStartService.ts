@@ -3161,21 +3161,42 @@ export const layer: Layer.Layer<
               },
               session.forkThread({
                 sourceProviderThread,
-                readTurnMessages: Effect.fn("ProviderTurnStartService.readTurnMessages")(
-                  function* ({ runAttemptId }) {
-                    if (runAttemptId === null) return [];
+                sourceRunHasAssistantMessage: projectionStore
+                  .getThreadRecords(nativeForkTransfer.sourceThreadId, ["messages"], {
+                    messageRunIds: [sourceRun.id],
+                    messageRoles: ["assistant"],
+                    recentMessageLimit: 1,
+                  })
+                  .pipe(
+                    Effect.map(({ messages }) => messages.length > 0),
+                    Effect.orElseSucceed(() => true),
+                  ),
+                readEarlierTurn: Effect.fn("ProviderTurnStartService.readEarlierTurn")(
+                  function* (turn) {
                     const { attempts } = yield* projectionStore.getThreadRecords(
                       nativeForkTransfer.sourceThreadId,
                       ["attempts"],
-                      { attemptIds: [runAttemptId] },
+                      { attemptIds: turn.runAttemptId === null ? [] : [turn.runAttemptId] },
                     );
-                    return (yield* projectionStore.getThreadRecords(
+                    const earlierRunId = attempts[0]?.runId;
+                    if (earlierRunId === undefined) return { messages: [], previous: undefined };
+                    const { messages, providerTurns } = yield* projectionStore.getThreadRecords(
                       nativeForkTransfer.sourceThreadId,
-                      ["messages"],
-                      { messageRunIds: attempts.map((attempt) => attempt.runId) },
-                    )).messages;
+                      ["messages", "providerTurns"],
+                      {
+                        messageRunIds: [earlierRunId],
+                        forkSource: {
+                          point: { type: "run", runId: earlierRunId },
+                          withLaterWork: true,
+                        },
+                      },
+                    );
+                    return {
+                      messages,
+                      previous: providerTurns.findLast(({ ordinal }) => ordinal < turn.ordinal),
+                    };
                   },
-                  Effect.orElseSucceed(() => []),
+                  Effect.orElseSucceed(() => ({ messages: [], previous: undefined })),
                 ),
                 sourceProviderTurns: sourceProjection.providerTurns,
                 targetThreadId: projection.thread.id,
