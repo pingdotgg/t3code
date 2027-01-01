@@ -309,13 +309,13 @@ export function formatDateTimeShort(
 ): string {
   const date = new Date(instant);
   if (Number.isNaN(date.getTime())) return instant;
-  const dateHourFormat = dateTimeFormatter(formatLocale(locale), {
+  return dateTimeFormatter(formatLocale(locale), {
     ...(timeZone === undefined ? {} : { timeZone }),
     month: "short",
     day: "numeric",
     ...hourOptions(hour12),
-  });
-  return formatHour(dateHourFormat, date, hour12);
+    minute: "2-digit",
+  }).format(date);
 }
 
 export function formatRelativeHourShort(

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { UsageSource } from "@t3tools/contracts/usage";
 
 import {
+  formatDateTimeShort,
   formatRelativeHourShort,
   formatTokens,
   makeWindow,
@@ -96,5 +97,11 @@ describe("hourly usage formatting", () => {
     expect(window.resolution).toBe("hour");
     expect(window.sinceTime).toBe("2026-08-10T12:37:00.000Z");
     expect(window.untilTime).toBe("2026-08-11T12:37:00.000Z");
+  });
+
+  it("keeps minutes in dated usage labels in both clock formats", () => {
+    const instant = "2026-08-11T12:37:00Z";
+    expect(formatDateTimeShort(instant, "UTC", false)).toContain("12:37");
+    expect(formatDateTimeShort(instant, "UTC", true)).toContain("12:37 PM");
   });
 });
