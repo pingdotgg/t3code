@@ -1,4 +1,4 @@
-import { runWhenFibersWait } from "@t3tools/client-runtime/platform";
+import { runIsolated, runWhenFibersWait } from "@t3tools/client-runtime/platform";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import {
   holdUpdateGroupsForLaunch,
@@ -224,7 +224,8 @@ export function waitForEarlyStartup(): Promise<void> {
             // their first requests, and before App's UI graph holds the thread.
             const shells = readHomeShells(environmentIds);
             provideHomeShells(shells);
-            showStartupShells(shells);
+            // The limit has ended, so nothing else would load App after an error here.
+            runIsolated(() => showStartupShells(shells));
             done();
           }),
         CONNECTION_KICKOFF_YIELD_MS,
