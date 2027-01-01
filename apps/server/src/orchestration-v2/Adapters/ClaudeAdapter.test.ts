@@ -5738,6 +5738,36 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #70472 a refusal blamed the model when the selection had not changed
+  it.effect("says what changed when background work refuses a message", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const withLogin = (login: string) => ({
+        runtimePolicy: {
+          environment: { GH_TOKEN: Redacted.make(`${login}-token`, { label: login }) },
+        },
+      });
+      yield* h.startTurn("Request 1", withLogin("github.com/work"));
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      const refusal = (options: Parameters<typeof h.startTurn>[1]) =>
+        h.startTurn("Refused", options).pipe(
+          Effect.flip,
+          Effect.map(({ cause }) => {
+            assert.instanceOf(cause, ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError);
+            return cause.message;
+          }),
+        );
+      const modelChanged = yield* refusal({
+        ...withLogin("github.com/work"),
+        modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION,
+      });
+      const loginChanged = yield* refusal(withLogin("github.com/other"));
+      assert.notEqual(loginChanged, modelChanged);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   describe("reverting a refused message during background work", () => {
     const reply = "00000000-0000-4000-8000-00000000a001";
     const transcriptLine = (type: "user" | "assistant", uuid: string, text: string) =>
