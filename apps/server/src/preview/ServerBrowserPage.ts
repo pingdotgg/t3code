@@ -631,6 +631,9 @@ const openReaders = async (page: Page, cdp: CDPSession, state: PageRefs, observe
     changed: (frame: Frame) => !frames.includes(frame) || changed(frame),
     /** Whether any responsive session missed reading a frame whose own document is unchanged. */
     hasUnchangedMissingRead: async (last: ReadonlyArray<FrameValues | undefined>) => {
+      if (frames.some((frame) => ownerOf(frame) === "unreadable" && !frame.isDetached())) {
+        return true;
+      }
       const missing = await Promise.all(
         readers.map((reader, i) => {
           const values = last[i];

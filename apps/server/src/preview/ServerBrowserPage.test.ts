@@ -677,6 +677,21 @@ describe("server browser element refs", () => {
     await expect(takeSnapshot()).rejects.toThrow("couldn't be checked for hidden values");
   });
 
+  it("rejects a hidden cross-process iframe whose CDP session is refused", async () => {
+    await page.route("http://*.test/**", (route) => {
+      const { hostname } = new URL(route.request().url());
+      const body =
+        hostname === "parent.test"
+          ? `<p>Echo oopif-secret</p><iframe style="display:none" src="http://child.test/"></iframe>`
+          : '<input type="password" value="oopif-secret">';
+      return route.fulfill({ contentType: "text/html", body });
+    });
+    await page.goto("http://parent.test/");
+    await page.frameLocator("iframe").locator("input").waitFor({ state: "attached" });
+    vi.spyOn(context, "newCDPSession").mockRejectedValue(new Error("Target closed"));
+    await expect(takeSnapshot()).rejects.toThrow("couldn't be checked for hidden values");
+  });
+
   it("retries when a represented iframe reloads with identical text during the final reread", async () => {
     let loads = 0;
     await page.route("http://reread.test/**", (route) => {
