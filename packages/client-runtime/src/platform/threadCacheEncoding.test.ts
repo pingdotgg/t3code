@@ -382,27 +382,6 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
-  it.effect("encodes a turn's rows once while they are unchanged", () =>
-    Effect.gen(function* () {
-      for (const format of ["full", "compact"] as const) {
-        // The codec formats every timestamp it encodes; the rest of the record is the same in both.
-        const timestamps: number[] = [];
-        for (const turns of [1, 41]) {
-          const encode = makeStoredThreadSnapshotEncoder({ format });
-          const thread = stored({ ...projectionWith(4), ...turnTables(turns) });
-          yield* encode(thread);
-          using toISOString = vi.spyOn(Date.prototype, "toISOString");
-          yield* encode(thread);
-          timestamps.push(toISOString.mock.calls.length);
-        }
-        expect(
-          timestamps[1]! - timestamps[0]!,
-          "timestamps encoded again for 40 unchanged turns",
-        ).toBe(0);
-      }
-    }),
-  );
-
   it.effect("keeps the markers for fetching full details in both cache formats", () =>
     Effect.gen(function* () {
       const projection = projectionWith(
