@@ -22,6 +22,10 @@ final class HybridMenuButton: HybridMenuButtonSpec {
     didSet { view.showsMenuAsPrimaryAction = !opensOnLongPress }
   }
 
+  var disabled: Bool = false {
+    didSet { view.isEnabled = !disabled }
+  }
+
   func setOnSelect(listener: (any Callback<(String), Void>)?) throws {
     view.onSelect = listener
   }
@@ -49,6 +53,15 @@ final class MenuButtonView: UIButton {
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
+  }
+
+  /// A menu over a whole row belongs to the value at the row's end.
+  override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+    guard showsMenuAsPrimaryAction, let window, bounds.width > window.bounds.width / 2 else {
+      return super.menuAttachmentPoint(for: configuration)
+    }
+    let leftToRight = effectiveUserInterfaceLayoutDirection == .leftToRight
+    return CGPoint(x: leftToRight ? bounds.maxX - 18 : 18, y: bounds.maxY)
   }
 
   private func makeMenuSections() -> [UIMenuElement] {

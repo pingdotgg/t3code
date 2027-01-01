@@ -12,6 +12,7 @@ import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellSnapshot,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestSnapshot } from "@t3tools/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
@@ -55,7 +56,8 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS } from "./PullRequestSyncReactor.ts";
 
 type SettlementPullRequest = Pick<ThreadPullRequestSnapshot, "state" | "closedAt" | "mergedAt"> & {
-  readonly explicitlyLinkedKey?: string;
+  readonly key?: string;
+  readonly explicitlyLinked?: boolean;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -120,9 +122,11 @@ const branchSettlementResult = <E, R>(
   if (pullRequest === null || pullRequest.state === "open") return Effect.succeed(pullRequest);
   const key = branchPullRequestKey(pullRequest);
   if (key === null) return Effect.succeed(pullRequest);
-  return Effect.map(explicitlyLinked, (linked) =>
-    linked.has(key) ? { ...pullRequest, explicitlyLinkedKey: key } : pullRequest,
-  );
+  return Effect.map(explicitlyLinked, (linked) => ({
+    ...pullRequest,
+    key,
+    explicitlyLinked: linked.has(key),
+  }));
 };
 
 type SettlementPullRequestLink = NonNullable<
@@ -163,6 +167,8 @@ function threadOwnsPullRequest(
     link.source === "created" ||
     link.source === "manual" ||
     link.reviewTarget === true ||
+    (link.snapshot?.state === "merged" &&
+      thread.settleOnMerge?.[threadPullRequestKeyOf(link)] === true) ||
     (branch != null && threadPullRequestKeysEqual(link, branch));
 }
 
@@ -178,9 +184,10 @@ function latestOwnedPullRequest(
     : resolveThreadPullRequestChains(links).flatMap(({ layers }) =>
         layers.some(owns) ? layers : [],
       );
-  return candidates.reduce((current, candidate) =>
+  const latest = candidates.reduce((current, candidate) =>
     linkTerminalAtMs(candidate) > linkTerminalAtMs(current) ? candidate : current,
-  ).snapshot;
+  );
+  return latest.snapshot && { ...latest.snapshot, key: threadPullRequestKeyOf(latest) };
 }
 
 function needsPullRequestLookup(thread: ProjectionStore.ProjectionSettlementCandidate): boolean {
@@ -222,13 +229,16 @@ export function threadHasQueuedTurnStart(
 function pullRequestSettles(
   thread: Pick<
     ProjectionStore.ProjectionSettlementCandidate,
-    "createdAt" | "latestResumingMessageAt" | "settledOverride" | "snoozedAt"
+    "createdAt" | "latestResumingMessageAt" | "settledOverride" | "snoozedAt" | "settleOnMerge"
   >,
   pullRequest: SettlementPullRequest,
   autoSettleOnMerge: boolean,
 ): boolean {
-  if (pullRequest.state !== "closed" && (pullRequest.state !== "merged" || !autoSettleOnMerge)) {
-    return false;
+  if (pullRequest.state === "open") return false;
+  if (pullRequest.state === "merged") {
+    if (!autoSettleOnMerge) return false;
+    if (pullRequest.key !== undefined && thread.settleOnMerge?.[pullRequest.key] === false)
+      return false;
   }
   const terminalAt = pullRequest.state === "merged" ? pullRequest.mergedAt : pullRequest.closedAt;
   if (terminalAt == null) return false;
@@ -306,10 +316,10 @@ export function resolveAutoSettlementAt(input: {
   let pullRequest = input.pullRequest;
   let savedLinks = thread.pullRequests ?? [];
   let branchLink: SettlementPullRequestLink | undefined;
-  if (pullRequest?.explicitlyLinkedKey !== undefined) {
+  if (pullRequest?.explicitlyLinked) {
     // Threads share a branch lookup, not its ownership. Use the lookup's terminal
     // time before filtering late links: the saved snapshot may not have it yet.
-    const key = pullRequest.explicitlyLinkedKey;
+    const key = pullRequest.key;
     const index = savedLinks.findIndex((link) => threadPullRequestKeyOf(link) === key);
     const link = savedLinks[index];
     if (!link?.snapshot || link.snapshot.state === "open") return null;
@@ -729,6 +739,7 @@ export const make = Effect.gen(function* () {
           quietOpenReadAt.set(readKey, nowMs);
         }
         const terminal = {
+          key: threadPullRequestKeyOf(legacyThreadPullRequestKey(reference)),
           state: summary.state,
           closedAt: summary.closedAt ?? null,
           mergedAt: summary.mergedAt ?? null,
@@ -908,7 +919,11 @@ export const make = Effect.gen(function* () {
   // Scripts waiting for the last open thread in their worktree, bound to that worktree.
   const heldSettleScripts = new Map<
     ThreadId,
-    { readonly worktreePath: string; readonly settledAt: DateTime.Utc }
+    {
+      readonly worktreePath: string;
+      readonly settledAt: DateTime.Utc;
+      readonly damageLogged: boolean;
+    }
   >();
 
   // Skip settle scripts in shared checkouts where other threads may still work.
@@ -977,10 +992,28 @@ export const make = Effect.gen(function* () {
         );
         if (parent?.worktreePath === worktreePath) return yield* dequeue;
       }
-      const worktree = yield* projections.getShellSnapshot({ worktreePath });
+      const isUsed = (worktree: OrchestrationV2ThreadShellSnapshot) =>
+        worktreeUsedByOtherThread(threadId, worktree);
+      const { worktree, unknownThreadIds } = yield* projections.getWorktreeUse(
+        thread.projectId,
+        worktreePath,
+        isUsed,
+      );
+      // A thread whose damaged row hides its worktree may work in this one.
+      const damageLogged = heldIn !== undefined && held?.damageLogged === true;
+      if (unknownThreadIds.length > 0 && !damageLogged) {
+        yield* Effect.logWarning(
+          "settle script waits: a damaged thread may still use the worktree",
+          { threadId, worktreePath, damagedThreadIds: unknownThreadIds },
+        );
+      }
       // Stays queued: the last thread to leave the worktree retries it.
-      if (worktreeUsedByOtherThread(threadId, worktree)) {
-        heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
+      if (unknownThreadIds.length > 0 || isUsed(worktree)) {
+        heldSettleScripts.set(threadId, {
+          worktreePath,
+          settledAt: queuedAt,
+          damageLogged: damageLogged || unknownThreadIds.length > 0,
+        });
         return;
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };

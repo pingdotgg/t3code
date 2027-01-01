@@ -1,4 +1,4 @@
-import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   latestProviderTurnForAttempt,
   withMessageSenderNote,
@@ -9,10 +9,30 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 
+import { openQuestionsOpening } from "../peer/remoteQuestion.ts";
+
 export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
   return taskIds.length === 1
     ? `Delegated task finished. Read the result with task_status ${JSON.stringify({ taskId: taskIds[0] })}`
     : `Delegated tasks finished. Call task_status once per taskId in ${JSON.stringify(taskIds)}`;
+}
+
+/** Tells an agent that the provider refused its message to keep that thread's background work. */
+export function refusedMessageNotice(
+  target: { readonly threadId: ThreadId; readonly environmentId?: EnvironmentId },
+  text: string,
+) {
+  const where =
+    target.environmentId === undefined ? "" : ` in linked environment ${target.environmentId}`;
+  return {
+    text: `Your message to thread ${target.threadId}${where} was not delivered: that thread has background or scheduled work that starting this turn would have cancelled. T3 Code will not retry it. Sending it again now would likely fail the same way. Wait until that work ends, then send it again with t3_thread_send if it still matters: "${text}"`,
+    notification: {
+      source: { kind: "system" as const },
+      outcome: "failed" as const,
+      summary: "Message not delivered",
+      threads: [target],
+    },
+  };
 }
 
 type PromptMessage =
@@ -53,7 +73,12 @@ export function withMessageReferences<Message extends PromptMessage>(
 ): Message {
   if (session.prefersMessageReferences !== true) return message;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
-    return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
+    return {
+      ...message,
+      text:
+        openQuestionsOpening(message.text) +
+        delegatedCompletionText(message.delegatedCompletion.taskIds),
+    };
   }
   if (!isThreadMessage(message, opensThread)) return message;
   const text = threadMessageReference(message);
