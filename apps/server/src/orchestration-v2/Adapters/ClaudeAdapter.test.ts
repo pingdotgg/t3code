@@ -12877,6 +12877,68 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["dropped", "withdrawn", "stopped"] as const)(
+    "ends a wake run whose unread steer was %s and keeps its usage",
+    (how) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Run the build in the background.");
+        yield* h.claude.emitAll([
+          wakeTaskStarted,
+          F.result({ result: "Started.", userMessageUuid: h.claude.promptUuid(0) }),
+        ]);
+        yield* h.awaitTerminal(1);
+        yield* h.claude.emitAndWait(wakeNotification);
+        yield* h.claude.emitAndWait(wakeTurnInit);
+        yield* h.awaitContinuation(1);
+        const wake = yield* h.startWakeTurn("Background task completed.", {
+          providerTurnOrdinal: 2,
+        });
+        const notes = ["a", "b"].map((key) => ({ key, text: `note ${key}` }));
+        yield* h.steerTurn(wake, "And the tests?", { appContext: notes.slice(0, 1) });
+        yield* h.claude.emitAndWait(wakeAssistant);
+        yield* h.claude.emitAndWait(
+          F.result({
+            result: WAKE_ASSISTANT_TEXT,
+            origin: { kind: "task-notification" },
+            usage: { input_tokens: 40, output_tokens: 20 },
+          }),
+        );
+        yield* TestClock.adjust("1 minute");
+        yield* h.steerTurn(wake, "And the docs?", { appContext: notes });
+        yield* TestClock.adjust("1 minute");
+        // The later steer gets the full wait too.
+        assert.lengthOf(h.harness.terminals(), 1);
+
+        if (how === "dropped") yield* TestClock.adjust("2 minutes");
+        else if (how === "withdrawn") {
+          for (const { uuid } of h.claude.offers().slice(-2)) {
+            yield* h.claude.emitAndWait(F.commandLifecycle(uuid!, "cancelled"));
+          }
+        } else {
+          yield* h.runtime.interruptTurn({
+            providerThread: h.providerThread,
+            providerTurnId: h.lastProviderTurn().id,
+          });
+        }
+        assert.equal(
+          (yield* h.awaitTerminal(2)).status,
+          how === "stopped" ? "interrupted" : "completed",
+        );
+        assert.equal(h.lastProviderTurn().turnTokenUsage?.outputTokens, 20);
+        // Only a pending steer is sent again. Claude may still run one it gave no answer for.
+        assert.equal(
+          h.harness.eventsOf("steer.updated").at(-1)?.status,
+          { dropped: "completed", withdrawn: "pending", stopped: "cancelled" }[how],
+        );
+        if (how === "dropped") return;
+        yield* h.startTurn("And the tests?", { appContext: notes });
+        const sent = encodeJsonString(h.claude.offers().at(-1)?.message.content);
+        assert.include(sent, "note a");
+        assert.include(sent, "note b");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("ends a wake run once when Claude exits while its buffered result is replayed", () =>
     Effect.gen(function* () {
       const exits: Array<Effect.Effect<void>> = [];
