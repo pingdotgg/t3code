@@ -30,12 +30,14 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { ConnectionTarget } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { hasStoredServerConfigDigest } from "../platform/serverConfigDigest.ts";
 import { resolveProviderSkillSourceKind } from "../providerSkills.ts";
 import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
 import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
-import { runCachePersistence } from "./cachePersistence.ts";
+import { runCachePersistence, SAVE_AFTER_LAUNCH } from "./cachePersistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import { followStreamInEnvironment, removedEnvironmentIds } from "./environmentStreams.ts";
 import { persistQuery } from "./queryPersistence.ts";
@@ -155,6 +157,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
   ) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const cache = yield* Persistence.EnvironmentCacheStore;
+    const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
     const environmentId = supervisor.target.environmentId;
     const cachedConfig = yield* cache.loadServerConfig(environmentId).pipe(
       Effect.catch((error) =>
@@ -193,7 +196,11 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
         serverTime: _serverTime,
         ...cacheable
       } = config;
-      if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {
+      if (
+        lastPersisted !== undefined &&
+        hasStoredServerConfigDigest(lastPersisted) &&
+        sameCacheValue(lastPersisted, cacheable)
+      ) {
         return true;
       }
       // Hosts re-stamp every provider's `checkedAt` each status check, every few seconds across
@@ -247,7 +254,10 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ),
     );
 
-    yield* runCachePersistence(persistence, persistPending).pipe(Effect.forkScoped);
+    yield* runCachePersistence(persistence, persistPending, "10 seconds", {
+      after: SAVE_AFTER_LAUNCH,
+      orOnce: ConnectionWakeups.awaitAppClosed(Option.getOrUndefined(wakeups)?.appState),
+    }).pipe(Effect.forkScoped);
 
     type Update = (
       current: Option.Option<ServerConfigProjection>,
@@ -788,7 +798,9 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         Stream.map(([current, initial, snapshots]) =>
           resolve(Option.getOrNull(current), Option.getOrNull(initial), snapshots),
         ),
-        Stream.changes,
+        // The resolver returns the same object when nothing changed. A deep comparison of whole
+        // configs costs more than the updates it would drop.
+        Stream.changesWith((a, b) => a === b),
         Stream.runForEach((next) => SubscriptionRef.set(config, next)),
         Effect.forkScoped,
       );
