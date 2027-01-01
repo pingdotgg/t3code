@@ -8,7 +8,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
+import { acquireServiceSelectionLock, wallClockMillis } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { fileSystemBlockSize } from "./fileSystemBlockSize.ts";
@@ -1500,32 +1500,26 @@ export async function serviceLauncherIsRunning(lockPath: string): Promise<boolea
 const servingLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_SERVING_LOCK_FILE);
 
-const desktopUpdateMarkerPath = (baseDir: string) =>
-  NodePath.join(baseDir, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
-
 async function desktopUpdateInProgress(baseDir: string): Promise<boolean> {
+  const path = NodePath.join(baseDir, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
   let marker: unknown;
   try {
-    const markerPath = desktopUpdateMarkerPath(baseDir);
-    marker = JSON.parse(await NodeFSP.readFile(markerPath, "utf8"));
-    const stats = await NodeFSP.stat(markerPath);
-    if (!stats.isFile()) return false;
+    marker = JSON.parse(await NodeFSP.readFile(path, "utf8"));
   } catch {
     return false;
   }
-  const now = performance.timeOrigin + performance.now();
-  if (typeof marker !== "object" || marker === null) return false;
-  const startedAt =
-    "startedAt" in marker && typeof marker.startedAt === "number" ? marker.startedAt : NaN;
-  const expiresAt =
-    "expiresAt" in marker && typeof marker.expiresAt === "number" ? marker.expiresAt : NaN;
+  // The desktop writes wall-clock timestamps and may publish the marker during the read.
+  const now = wallClockMillis();
   return (
-    Number.isFinite(startedAt) &&
-    Number.isFinite(expiresAt) &&
-    startedAt <= now &&
-    expiresAt > now &&
-    expiresAt - startedAt <= DESKTOP_UPDATE_IN_PROGRESS_TTL_MS &&
-    expiresAt > startedAt
+    typeof marker === "object" &&
+    marker !== null &&
+    "startedAt" in marker &&
+    typeof marker.startedAt === "number" &&
+    "expiresAt" in marker &&
+    typeof marker.expiresAt === "number" &&
+    marker.startedAt <= now &&
+    now < marker.expiresAt &&
+    marker.expiresAt - marker.startedAt <= DESKTOP_UPDATE_IN_PROGRESS_TTL_MS
   );
 }
 
@@ -2318,18 +2312,10 @@ export class Launcher {
       return;
     }
     if (this.#timer === undefined || this.#child !== null) return;
-    if (await desktopUpdateInProgress(this.#baseDir)) {
-      this.#stateDirFreeProbes = 0;
-      return;
-    }
-    const owned = await stateDirOwned(this.#baseDir);
+    const owned =
+      (await stateDirOwned(this.#baseDir)) || (await desktopUpdateInProgress(this.#baseDir));
     // A stop during the probe clears the timer.
     if (this.#timer === undefined) return;
-    if (await desktopUpdateInProgress(this.#baseDir)) {
-      this.#stateDirFreeProbes = 0;
-      return;
-    }
-    if (this.#timer === undefined || this.#stopRequested) return;
     // A relaunching desktop app frees the home for a few seconds; leave it that gap.
     this.#stateDirFreeProbes = owned ? 0 : this.#stateDirFreeProbes + 1;
     if (this.#stateDirFreeProbes < 2) return;

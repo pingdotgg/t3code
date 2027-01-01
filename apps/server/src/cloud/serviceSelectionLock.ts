@@ -6,8 +6,10 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+export const wallClockMillis = () => Date.now();
+
 // Coarse boot time: a lease from an earlier boot is dead even when its PID is live again.
-const bootEpochSeconds = () => Math.round(Date.now() / 1000 - NodeOS.uptime());
+const bootEpochSeconds = () => Math.round(wallClockMillis() / 1000 - NodeOS.uptime());
 
 /** Serialize durable selection and unit writes, never manager stop/start commands. */
 export async function acquireServiceSelectionLock(
@@ -21,7 +23,7 @@ export async function acquireServiceSelectionLock(
   const lock = selectionPath + ".selection-lock";
   const owner = `${process.pid}.${bootEpochSeconds()}.${NodeCrypto.randomUUID()}`;
   const candidate = `${lock}.${owner}`;
-  const deadline = Date.now() + 30_000;
+  const deadline = wallClockMillis() + 30_000;
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const windows = NodeOS.platform() === "win32";
   const removeEmptyLock = () => {
@@ -92,7 +94,7 @@ export async function acquireServiceSelectionLock(
         }
       }
       removeEmptyLock();
-      if (Date.now() >= deadline)
+      if (wallClockMillis() >= deadline)
         throw new Error(
           `Service selection is locked at ${lock}. Retry when the other operation finishes.`,
         );

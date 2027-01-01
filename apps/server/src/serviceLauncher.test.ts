@@ -687,7 +687,7 @@ process.exit(0);
       }),
   );
 
-  it.effect("waits without exiting and restarts once the other owner releases the T3 home", () =>
+  it.effect("reclaims the T3 home only after the desktop update marker expires", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -736,100 +736,49 @@ process.exit(0);
       const running = launcher.run().finally(() => {
         completed = true;
       });
-      yield* Effect.promise(() => refused.promise);
-      assert.isFalse(completed);
-      // An idle launcher must not make an SSH launch wait for a server it is not starting.
-      assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
-      otherOwner.close();
-      yield* Effect.promise(() => owned.promise);
-      assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
-      yield* Effect.promise(() => launcher.stop("SIGTERM"));
-      yield* Effect.promise(() => running);
-      assert.strictEqual(spawnCount, 2);
-    }),
-  );
-
-  it.effect("does not reclaim the T3 home during a desktop update", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({
-        prefix: "t3-service-reclaim-update-marker-",
-      });
-      const statePath = path.join(root, "runtime", "service-state.json");
-      const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
-      const markerPath = path.join(root, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
-      yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
-      yield* writeFakeRuntime(
-        fs,
-        path,
-        path.join(root, "runtime", "versions", "1.0.0"),
-        [
-          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
-          `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
-          `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
-          "setInterval(() => {}, 1_000);",
-        ].join("\n"),
-      );
-      yield* Effect.promise(() =>
-        writeServiceState(statePath, {
-          protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "1.0.0",
-        }),
-      );
-      using otherOwner = new NodeSqlite.DatabaseSync(ownerPath);
-      otherOwner.exec("BEGIN EXCLUSIVE;");
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi.useFakeTimers({
-            toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"],
-          }),
-        ),
-        () => Effect.sync(() => vi.useRealTimers()),
-      );
-      const refused = Promise.withResolvers<void>();
-      const reclaimed = Promise.withResolvers<void>();
-      let spawnCount = 0;
-      const launcher = new Launcher(
-        root,
-        yield* Effect.promise(() => readServiceState(statePath)),
-        {
-          stateDirOwnerPollMs: 10,
-          writeLog: (line) => {
-            if (line.includes("owns this T3 home")) refused.resolve();
-          },
-          onChildSpawn: () => {
-            spawnCount += 1;
-            if (spawnCount === 2) reclaimed.resolve();
-          },
-        },
-      );
-      const running = launcher.run();
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
+          vi.useRealTimers();
           await launcher.stop("SIGTERM");
           await running;
         }),
       );
       yield* Effect.promise(() => refused.promise);
-      const startedAt = 1_700_000_000_000;
-      vi.setSystemTime(startedAt);
+      assert.isFalse(completed);
+      // An idle launcher must not make an SSH launch wait for a server it is not starting.
+      assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+
+      // Simulate a ten-minute suspend after the launcher started.
+      const startedAt = vi.getRealSystemTime() + 600_000;
+      const expiresAt = startedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS;
+      vi.useFakeTimers({ toFake: ["Date"], now: startedAt });
       yield* fs.writeFileString(
-        markerPath,
-        JSON.stringify({ startedAt, expiresAt: startedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS }),
-      );
-      yield* Effect.promise(() =>
-        NodeFSP.utimes(markerPath, startedAt / 1000 - 1, startedAt / 1000 - 1),
+        path.join(root, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
+        JSON.stringify({ startedAt, expiresAt }),
       );
       otherOwner.close();
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(20));
+
+      // The launcher serializes probes, so a third free lock means two polls finished.
+      const thirdProbe = Promise.withResolvers<void>();
+      let probes = 0;
+      const close = NodeSqlite.DatabaseSync.prototype.close;
+      using _spy = vi
+        .spyOn(NodeSqlite.DatabaseSync.prototype, "close")
+        .mockImplementation(function (this: NodeSqlite.DatabaseSync) {
+          if (
+            this.isTransaction &&
+            this.location()?.endsWith("server-owner.sqlite") &&
+            ++probes === 3
+          )
+            thirdProbe.resolve();
+          close.call(this);
+        });
+      yield* Effect.promise(() => Promise.race([thirdProbe.promise, owned.promise]));
       assert.strictEqual(spawnCount, 1);
-      yield* fs.remove(markerPath);
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(20));
-      yield* Effect.promise(() => reclaimed.promise);
+      vi.setSystemTime(expiresAt);
+      yield* Effect.promise(() => owned.promise);
+      assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
       assert.strictEqual(spawnCount, 2);
-      yield* Effect.promise(() => launcher.stop("SIGTERM"));
-      yield* Effect.promise(() => running);
     }),
   );
 
