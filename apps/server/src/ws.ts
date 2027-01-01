@@ -152,7 +152,6 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
@@ -164,7 +163,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -207,6 +205,7 @@ import {
   applyShellStreamWireOptions,
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
+  composeCurrentShellStream,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
   loadOlderSettledThreadsPage,
@@ -1849,13 +1848,6 @@ const ShellHost = Context.Reference<Effect.Effect<ShellHostIdentity> | undefined
   },
 );
 
-const SHELL_RECOVERY_MAX_DELAY = Duration.seconds(30);
-const shellRecoveryBackoff = Schedule.exponential("1 second").pipe(
-  Schedule.modifyDelay(({ duration }) =>
-    Effect.succeed(Duration.min(duration, SHELL_RECOVERY_MAX_DELAY)),
-  ),
-);
-
 export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subscribeShell")(
   function* (
     input: {
@@ -2118,54 +2110,24 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       );
     };
 
-    // A client at the head missed nothing, so it is answered before any other read. Repository
-    // identities change without an event; the ones it may lack follow the completion marker.
     const currentThenLive = (
       headSequence: number,
       bootstrap: ReadonlyArray<OrchestrationV2ShellBootstrap>,
-    ) => {
-      // The marker told the client it is synchronized, which resets its backoff: failing after it
-      // would have the client resubscribe several times a second. Live rows need neither read, so
-      // each retries here, and lands, on its own.
-      const warnOfFailure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        Effect.tapError(effect, (cause) =>
-          Effect.logWarning("Could not complete a shell that is already synchronized", { cause }),
-        );
-      const addActiveSubagents = threadManagement.listActiveSubagentThreadIds().pipe(
-        Effect.map((threadIds) => {
-          // Live events may have added subagents created meanwhile.
-          for (const threadId of threadIds) subagentThreadIds.add(threadId);
-        }),
-        warnOfFailure,
-      );
-      const identities = loadProjectMetadataSnapshot(headSequence).pipe(
-        Effect.map(resumedIdentityItems),
-        warnOfFailure,
-        // oxlint-disable-next-line t3code/no-unbounded-retry -- ends with the subscription, which cannot report the failure; the backoff is capped
-        Effect.retry(shellRecoveryBackoff),
-      );
-      return Stream.concat(
-        rpcInitialItems([...bootstrap, ...completionItems()]),
-        composeShellStreamWithEnrichment({
-          initial: Stream.empty,
-          tail: Stream.unwrap(
-            Effect.gen(function* () {
-              // Live rows wait for one try: without the ids, each transcript update rebuilds a row.
-              const tried = yield* Deferred.make<void>();
-              yield* addActiveSubagents.pipe(
-                Effect.ensuring(Deferred.succeed(tried, undefined)),
-                // oxlint-disable-next-line t3code/no-unbounded-retry -- ends with the subscription; the backoff is capped
-                Effect.retry(shellRecoveryBackoff),
-                Effect.forkScoped,
-              );
-              yield* Deferred.await(tried);
-              return liveFrom(headSequence);
-            }),
-          ),
-          enrichment: Stream.concat(Stream.unwrap(identities), enrichmentRefreshes),
-        }),
-      );
-    };
+    ) =>
+      composeCurrentShellStream({
+        answer: [...bootstrap, ...completionItems()],
+        addActiveSubagents: threadManagement.listActiveSubagentThreadIds().pipe(
+          Effect.map((threadIds) => {
+            // Live events may have added subagents created meanwhile.
+            for (const threadId of threadIds) subagentThreadIds.add(threadId);
+          }),
+        ),
+        loadIdentities: loadProjectMetadataSnapshot(headSequence).pipe(
+          Effect.map(resumedIdentityItems),
+        ),
+        live: liveFrom(headSequence),
+        enrichment: enrichmentRefreshes,
+      });
 
     const catchUpThenLive = Effect.fn("ws.orchestrationV2.shellCatchUpThenLive")(function* (
       headSequence: number,

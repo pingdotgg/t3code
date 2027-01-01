@@ -308,7 +308,10 @@ export function runStreamInSession<TTag extends EnvironmentStreamCommandRpcTag>(
   );
 }
 
-/** Whether `session` is the environment's live socket, or the one opening to become it. */
+/**
+ * Whether `session` is the environment's live socket, or the one opening to become it. Untraced:
+ * it runs for each batch of shell rows.
+ */
 export const isCurrentSession = Effect.fnUntraced(function* (
   supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
   session: RpcSession,

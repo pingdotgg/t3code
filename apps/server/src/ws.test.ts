@@ -1583,8 +1583,7 @@ it.effect("a thread subscription that reads a corrupt database reports the recov
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-// Refreshes batch through `Stream.groupedWithin`, whose window needs real time to close.
-it.live("shell enrichment loads only projects at refreshed workspace roots", () =>
+it.effect("shell enrichment loads only projects at refreshed workspace roots", () =>
   Effect.gen(function* () {
     const projects = yield* ProjectStore.make;
     const changes = yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
@@ -1642,21 +1641,20 @@ it.live("shell enrichment loads only projects at refreshed workspace roots", () 
         getAvailable: () => Effect.succeed(unresolved),
       }),
     );
-    const [refresh] = yield* stream.pipe(
-      Stream.tap((item) =>
-        item.kind === "synchronized"
-          ? PubSub.publish(changes, {
-              workspaceRoot,
-              repositoryIdentityResolved: true,
-              enrichment: { ...unresolved, repositoryIdentityResolved: true },
-            })
-          : Effect.void,
-      ),
-      Stream.filter((item) => item.kind === "snapshot"),
-      Stream.take(1),
-      Stream.runCollect,
+    const items = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+    yield* stream.pipe(
+      Stream.runForEach((item) => Queue.offer(items, item)),
+      Effect.forkScoped,
     );
-    assert.isDefined(refresh);
+    assert.equal((yield* Queue.take(items)).kind, "synchronized");
+    yield* PubSub.publish(changes, {
+      workspaceRoot,
+      repositoryIdentityResolved: true,
+      enrichment: { ...unresolved, repositoryIdentityResolved: true },
+    });
+    yield* TestClock.adjust("25 millis");
+    const refresh = yield* Queue.take(items);
+    if (refresh.kind !== "snapshot") return assert.fail("Expected the refreshed projects");
     assert.deepEqual(
       refresh.snapshot.projects.map((project) => project.id),
       ids.slice(0, 2),

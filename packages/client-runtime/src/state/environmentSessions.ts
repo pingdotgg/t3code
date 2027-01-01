@@ -108,7 +108,7 @@ const SESSION_BOOTSTRAP_TIMEOUT = "1 second";
  * The session state the host sent on this live socket, which costs no request. None when it sends
  * none, when no shell subscription asked, and once the connection uses another credential.
  */
-const bootstrapSessionState = Effect.fnUntraced(function* (
+const bootstrapSessionState = Effect.fn("EnvironmentSessions.bootstrapSessionState")(function* (
   prepared: PreparedConnection,
   { bootstrap }: RpcSession,
 ) {

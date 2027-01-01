@@ -1136,6 +1136,38 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             Stream.runHead,
             Effect.andThen(Effect.fail(undefined)),
           );
+          const verifyHost = Effect.fn("EnvironmentShellState.verifyHost")(function* (
+            answer: Effect.Success<ReturnType<typeof firstHostAnswer>>,
+          ) {
+            const sentBootstrap = "kind" in answer;
+            const host = sentBootstrap ? answer : answer.environment;
+            if (host.environmentId !== environmentId) {
+              yield* Deferred.succeed(currentVerification, { kind: "rejected" });
+              return;
+            }
+            const liveIdentity = sentBootstrap
+              ? shellIdentity(answer, {
+                  shellThreadFamilies: answer.omitIdleSubagents,
+                  shellOlderSettled: answer.omitOlderSettled,
+                })
+              : shellIdentity(answer.environment, answer);
+            verifiedConfigIdentity.set(session, liveIdentity);
+            if (sameShellIdentity(descriptorIdentity, liveIdentity)) {
+              yield* Deferred.succeed(currentVerification, {
+                kind: "matched",
+                identity: liveIdentity,
+              });
+              return;
+            }
+            yield* Deferred.succeed(currentVerification, {
+              kind: "mismatched",
+              identity: liveIdentity,
+            });
+            const active = yield* Ref.get(activeSubscription);
+            if (active?.session === session && active.verification === currentVerification) {
+              yield* queueMismatchReload;
+            }
+          });
           // Verify the host's identity and flags in parallel; applyItems buffers until settled.
           yield* Effect.raceFirst(
             firstHostAnswer(session),
@@ -1144,36 +1176,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             Effect.matchEffect({
               onFailure: () =>
                 Deferred.succeed(currentVerification, { kind: "rejected" }).pipe(Effect.asVoid),
-              onSuccess: Effect.fnUntraced(function* (answer) {
-                const sentBootstrap = "kind" in answer;
-                const host = sentBootstrap ? answer : answer.environment;
-                if (host.environmentId !== environmentId) {
-                  yield* Deferred.succeed(currentVerification, { kind: "rejected" });
-                  return;
-                }
-                const liveIdentity = sentBootstrap
-                  ? shellIdentity(answer, {
-                      shellThreadFamilies: answer.omitIdleSubagents,
-                      shellOlderSettled: answer.omitOlderSettled,
-                    })
-                  : shellIdentity(answer.environment, answer);
-                verifiedConfigIdentity.set(session, liveIdentity);
-                if (sameShellIdentity(descriptorIdentity, liveIdentity)) {
-                  yield* Deferred.succeed(currentVerification, {
-                    kind: "matched",
-                    identity: liveIdentity,
-                  });
-                  return;
-                }
-                yield* Deferred.succeed(currentVerification, {
-                  kind: "mismatched",
-                  identity: liveIdentity,
-                });
-                const active = yield* Ref.get(activeSubscription);
-                if (active?.session === session && active.verification === currentVerification) {
-                  yield* queueMismatchReload;
-                }
-              }),
+              onSuccess: verifyHost,
             }),
             Effect.ensuring(
               Deferred.succeed(currentVerification, { kind: "rejected" }).pipe(Effect.asVoid),

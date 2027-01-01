@@ -27,15 +27,18 @@ import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import type * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import { rpcInitialItems } from "../rpcInitialItems.ts";
 import { bufferLatestLiveStream } from "./LiveStreamBudget.ts";
 import type { ActiveShellIndexEntry } from "./ProjectionStore.ts";
 import type { ShellChanges } from "./ShellChangeLog.ts";
@@ -849,6 +852,79 @@ export function composeShellStreamWithEnrichment<A, E, R, A2, E2, R2, A3, E3, R3
   ).pipe(Stream.scoped);
   return Stream.concat(input.initial, merged);
 }
+
+const SHELL_RECOVERY_MAX_DELAY = Duration.seconds(30);
+const shellRecoveryBackoff = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, SHELL_RECOVERY_MAX_DELAY)),
+  ),
+);
+
+/**
+ * Retries a read for a client already told it is synchronized, which reset its backoff. Failing the
+ * stream then would have it resubscribe several times a second.
+ */
+const retryForSynchronizedShell = <A, E extends { readonly _tag: string }, R>(
+  name: string,
+  read: Effect.Effect<A, E, R>,
+) =>
+  read.pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Could not complete a synchronized shell", {
+        read: name,
+        errorTag: error._tag,
+      }),
+    ),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- ends with the subscription, which cannot report the failure; the backoff is capped
+    Effect.retry(shellRecoveryBackoff),
+  );
+
+/**
+ * The stream of a client at the head. It missed nothing, so `answer` goes out before any other
+ * read. Repository identities change without an event, so the ones it may lack follow. Live rows
+ * need neither read, so each retries and lands on its own.
+ */
+export const composeCurrentShellStream = <
+  E1 extends { readonly _tag: string },
+  R1,
+  A2,
+  E2 extends { readonly _tag: string },
+  R2,
+  A3,
+  E3,
+  R3,
+  A4,
+  E4,
+  R4,
+>(input: {
+  readonly answer: ReadonlyArray<OrchestrationV2ShellStreamItem>;
+  readonly addActiveSubagents: Effect.Effect<void, E1, R1>;
+  readonly loadIdentities: Effect.Effect<Stream.Stream<A2>, E2, R2>;
+  readonly live: Stream.Stream<A3, E3, R3>;
+  readonly enrichment: Stream.Stream<A4, E4, R4>;
+}) =>
+  Stream.concat(
+    rpcInitialItems(input.answer),
+    composeShellStreamWithEnrichment({
+      initial: Stream.empty,
+      tail: Stream.unwrap(
+        Effect.gen(function* () {
+          // Live rows wait for one try: without the ids, each transcript update rebuilds a row.
+          const tried = yield* Deferred.make<void>();
+          yield* retryForSynchronizedShell(
+            "active subagents",
+            Effect.ensuring(input.addActiveSubagents, Deferred.succeed(tried, undefined)),
+          ).pipe(Effect.forkScoped);
+          yield* Deferred.await(tried);
+          return input.live;
+        }),
+      ),
+      enrichment: Stream.concat(
+        Stream.unwrap(retryForSynchronizedShell("repository identities", input.loadIdentities)),
+        input.enrichment,
+      ),
+    }),
+  );
 
 const sameProjects = Schema.toEquivalence(Schema.Array(ProjectShellSchema));
 

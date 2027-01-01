@@ -317,7 +317,7 @@ export interface RpcSessionBootstrap {
 // still reads its cache, it asks just after the session is up.
 const BOOTSTRAP_REQUEST_GRACE = "250 millis";
 
-export const makeRpcSessionBootstrap = Effect.fnUntraced(function* ({
+export const makeRpcSessionBootstrap = Effect.fn("RpcSessionBootstrap.make")(function* ({
   environmentId,
   httpAuthorization,
 }: Pick<
@@ -341,7 +341,7 @@ export const makeRpcSessionBootstrap = Effect.fnUntraced(function* ({
       }
       return requestedAtMs !== undefined;
     }),
-    receive: Effect.fnUntraced(function* (bootstrap) {
+    receive: Effect.fn("RpcSessionBootstrap.receive")(function* (bootstrap) {
       if (bootstrap.environmentId !== environmentId) {
         yield* Deferred.fail(
           received,
