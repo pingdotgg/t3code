@@ -1594,16 +1594,27 @@ function deriveTurnFolds(input: {
     if (hiddenEntryIds.size === 0) {
       continue;
     }
-    const hidesNonCompactionWork = (entries: ReadonlyArray<TimelineEntry>) =>
-      entries.some(
+    const segmentMembers = (entries: ReadonlyArray<TimelineEntry>) => {
+      const hidesWork = entries.some(
         (entry) =>
           hiddenEntryIds.has(entry.id) &&
           !completedWakeIds.has(entry.id) &&
           !timelineEntryIsCompaction(entry),
       );
-    if (!hidesNonCompactionWork(group.entries)) {
-      continue;
-    }
+      if (!hidesWork) return null;
+      return {
+        entryIds: new Set(entries.map((entry) => entry.id)),
+        hiddenEntryIds:
+          entries === group.entries
+            ? hiddenEntryIds
+            : new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : []))),
+      };
+    };
+    const firstSteer = group.steerSegments[0];
+    const firstSegment = segmentMembers(
+      firstSteer ? group.entries.slice(0, firstSteer.startIndex) : group.entries,
+    );
+    if (!firstSegment && !firstSteer) continue;
 
     const firstEntry = group.entries[0];
     const lastEntry = group.entries.at(-1);
@@ -1674,21 +1685,20 @@ function deriveTurnFolds(input: {
     // The top row keeps the whole turn's time, steers included. Work after a
     // steer folds under its own row below that steer, keyed apart from the run
     // so each segment opens on its own.
-    const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
-      new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
-    const firstSegment = group.entries.slice(0, group.steerSegments[0]?.startIndex);
-    foldsByAnchorEntryId.set(group.anchorEntryId, {
-      runId,
-      anchorEntryId: group.anchorEntryId,
-      createdAt: group.startBoundary ?? firstEntry.createdAt,
-      hiddenEntryIds: segmentHiddenIds(firstSegment),
-      entryIds: new Set(firstSegment.map((entry) => entry.id)),
-      label,
-    });
+    if (firstSegment) {
+      foldsByAnchorEntryId.set(group.anchorEntryId, {
+        runId,
+        anchorEntryId: group.anchorEntryId,
+        createdAt: group.startBoundary ?? firstEntry.createdAt,
+        ...firstSegment,
+        label,
+      });
+    }
     for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
       const anchorEntry = entries[0];
-      if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
+      const segment = segmentMembers(entries);
+      if (anchorEntry === undefined || !segment) continue;
       const segmentMs = computeElapsedMs(
         steer.createdAt,
         entries
@@ -1703,8 +1713,7 @@ function deriveTurnFolds(input: {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
         anchorEntryId: anchorEntry.id,
         createdAt: steer.createdAt,
-        hiddenEntryIds: segmentHiddenIds(entries),
-        entryIds: new Set(entries.map((entry) => entry.id)),
+        ...segment,
         label:
           segmentMs !== null
             ? resolve(
