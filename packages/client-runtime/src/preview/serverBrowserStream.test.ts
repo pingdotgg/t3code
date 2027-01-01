@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t3tools/contracts/preview";
 
-import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
+import {
+  createPreviewStreamClient,
+  previewStreamShortcutEditsInput,
+  type PreviewStreamControl,
+} from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -262,5 +266,30 @@ describe("preview stream downloads", () => {
       sizeBytes: 3,
       url: "http://preview.test/api/preview-stream/download?threadId=thread&tabId=tab&id=d1&wsTicket=ticket",
     });
+  });
+});
+
+describe("previewStreamShortcutEditsInput", () => {
+  const modifiers = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
+
+  it("matches non-Latin and layout undo shortcuts without matching symbols mapped to KeyZ", () => {
+    expect(
+      previewStreamShortcutEditsInput({ ...modifiers, ctrlKey: true, key: "z", code: "KeyZ" }),
+    ).toBe(true);
+    expect(
+      previewStreamShortcutEditsInput({ ...modifiers, ctrlKey: true, key: "я", code: "KeyZ" }),
+    ).toBe(true);
+    expect(
+      previewStreamShortcutEditsInput({ ...modifiers, metaKey: true, key: "ζ", code: "KeyZ" }),
+    ).toBe(true);
+    expect(
+      previewStreamShortcutEditsInput({ ...modifiers, ctrlKey: true, key: "z", code: "Slash" }),
+    ).toBe(true);
+    expect(
+      previewStreamShortcutEditsInput({ ...modifiers, ctrlKey: true, key: ";", code: "KeyZ" }),
+    ).toBe(false);
+    expect(
+      previewStreamShortcutEditsInput({ ...modifiers, ctrlKey: true, key: "y", code: "KeyZ" }),
+    ).toBe(false);
   });
 });
