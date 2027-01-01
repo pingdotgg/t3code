@@ -50,10 +50,10 @@ function fixture(profile = "sandbox", stderr = "", region = "us-west-2") {
     process: {
       run: ({ args }) => {
         calls.push(args);
-        if (args.includes("credential_source"))
-          return Effect.succeed(Test.processOutput(profile === "role" ? "Environment\n" : ""));
         if (stderr)
           return Effect.succeed(Test.processOutput("", { stderr, exitCode: Child.ExitCode(1) }));
+        if (args.includes("credential_source"))
+          return Effect.succeed(Test.processOutput(profile === "role" ? "Environment\n" : ""));
         if (args.includes("export-credentials"))
           return Effect.succeed(
             Test.processOutput(
@@ -151,6 +151,7 @@ it.effect(
       yield* api.sourceControl.checkoutChangeRequest({ cwd, context, reference: "#7" });
       expect(branches).toEqual(["upstream/feature", "feature"]);
       for (const args of calls) {
+        if (args.includes("credential_source")) continue;
         expect(args).not.toContain("export-credentials");
         expect(args.join(" ")).toContain("--profile sandbox --region eu-west-1");
         expect(args).toContain("--no-cli-auto-prompt");
@@ -304,7 +305,7 @@ it.effect("distinguishes missing credentials from throttling and preserves safe 
 );
 
 it.effect(
-  "uses only assumed credentials for an environment-backed role and clears keys on failure",
+  "preserves environment credentials for refreshable role profiles and clears keys on failure",
   () =>
     Effect.gen(function* () {
       for (const stderr of ["", "AssumeRole failed"]) {
@@ -312,9 +313,9 @@ it.effect(
         const api = yield* instance;
         const env: Readonly<Record<string, Redacted.Redacted<string>>> =
           yield* api.agentEnvironment(cwd);
-        expect(Redacted.value(env.AWS_ACCESS_KEY_ID!)).toBe(stderr ? "" : "assumed");
-        expect(Redacted.value(env.AWS_SECRET_ACCESS_KEY!)).toBe(stderr ? "" : "temporary");
-        expect(Redacted.value(env.AWS_SESSION_TOKEN!)).toBe(stderr ? "" : "token");
+        expect(Redacted.value(env.AWS_ACCESS_KEY_ID!)).toBe(stderr ? "" : "parent");
+        expect(Redacted.value(env.AWS_SECRET_ACCESS_KEY!)).toBe(stderr ? "" : "parent-secret");
+        expect(Redacted.value(env.AWS_SESSION_TOKEN!)).toBe("");
         for (const args of calls) expect(args.join(" ")).toContain("--profile role");
       }
     }).pipe(

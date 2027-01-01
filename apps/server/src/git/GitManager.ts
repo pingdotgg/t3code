@@ -4218,7 +4218,7 @@ export const make = Effect.gen(function* () {
     }
     // A recent merge can hide an open PR into another base outside the status window.
     const open =
-      options.includeHeadRepository && cached.latest && cached.bounded
+      options.includeHeadRepository && cached.bounded
         ? yield* withBackgroundPermit(findOpenPr(cacheCwd, cached.headContext))
         : null;
     const latest =
