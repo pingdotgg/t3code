@@ -11802,7 +11802,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const sideChatDigest =
       !sideChatFork || sourceProjection === null
         ? []
-        : yield* readSideChatDigest(projectionStore, sourceProjection, sideChatParentRunIds).pipe(
+        : yield* readSideChatDigest(
+            projectionStore,
+            sourceProjection,
+            sideChatParentRunIds,
+            requiresPortableFork ? sourceRun?.id : undefined,
+          ).pipe(
             Effect.mapError(
               (cause) =>
                 new OrchestratorProjectionError({ threadId: sourceProjection.thread.id, cause }),
