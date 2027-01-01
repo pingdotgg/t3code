@@ -96,7 +96,8 @@ export const make = Effect.gen(function* () {
     const interval = Duration.toMillis(EXHAUSTED_LIMIT_REREAD_INTERVAL);
     let reread = limitRereads.get(instance.instanceId);
     // A failed read keeps the old checkedAt, so the last attempt limits retries too.
-    if (!reread || now - reread.startedAt >= interval) {
+    // A read still waiting for an update stays shared, or each interval would queue another.
+    if (!reread || (reread.fiber.pollUnsafe() && now - reread.startedAt >= interval)) {
       // The read can launch the CLI, which must not happen while an update replaces it.
       const fiber = yield* installationGate
         .execute(instance.instanceId, refreshUsage())

@@ -544,8 +544,9 @@ it.effect.each([
     });
     yield* TestClock.adjust(scenario === "recent" ? "1 minute" : "10 minutes");
 
+    const updated = yield* Deferred.make<void>();
     if (scenario === "CLI updating") {
-      yield* installationGate.update([primary], Effect.never).pipe(Effect.forkChild);
+      yield* installationGate.update([primary], Deferred.await(updated)).pipe(Effect.forkChild);
     }
 
     // Threads started together share one read.
@@ -557,5 +558,16 @@ it.effect.each([
     const used = scenario === "reset early" ? selection : threadDefault;
     expect(calls).toEqual([used, used, used]);
     expect(rereads).toBe(scenario === "recent" || scenario === "CLI updating" ? 0 : 1);
+
+    if (scenario === "CLI updating") {
+      // The waiting read is still shared after the retry interval.
+      yield* TestClock.adjust("5 minutes");
+      const later = yield* title.pipe(Effect.forkChild);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(later);
+      yield* Deferred.succeed(updated, undefined);
+      yield* TestClock.adjust("5 seconds");
+      expect(rereads).toBe(1);
+    }
   }),
 );
