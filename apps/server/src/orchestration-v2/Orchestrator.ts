@@ -13702,7 +13702,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (queuedQuestionRuns.length > 0) {
       const questionRecords = yield* projectionStore
-        .getThreadRecords(command.parentThreadId, ["nodes", "attempts"], {
+        .getThreadRecords(command.parentThreadId, ["runs", "nodes", "attempts"], {
+          runStatuses: [],
+          includeLatestExecutedRun: true,
           nodeIds: queuedQuestionRuns.flatMap((run) =>
             run.rootNodeId === null ? [] : [run.rootNodeId],
           ),
@@ -13722,6 +13724,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projection: questionRecords,
           run,
           now,
+          endedAt: latestExecutedRun(questionRecords.runs)?.completedAt,
         });
       }
     }
@@ -15779,7 +15782,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : {}),
       });
     }
-    yield* emitQueuedRunCancellation({ command, events, projection, run: queuedRun, now });
+    const notification = queuedMessage?.notification;
+    const withdrawsQuestion =
+      notification?.source.kind === "delegated_task" && notification.outcome === "updated";
+    // Finding the last run scans the thread's history, so only a withdrawn question does it.
+    const executedRuns = withdrawsQuestion
+      ? (yield* loadProjectionForCommand(command, ["runs"], {
+          runStatuses: [],
+          includeLatestExecutedRun: true,
+        })).runs
+      : [];
+    yield* emitQueuedRunCancellation({
+      command,
+      events,
+      projection,
+      run: queuedRun,
+      now,
+      endedAt: latestExecutedRun(executedRuns)?.completedAt,
+    });
     const emitEvent = emit(events, command);
     const guest = queuedMessage?.context?.guest;
     if (guest !== undefined) {
