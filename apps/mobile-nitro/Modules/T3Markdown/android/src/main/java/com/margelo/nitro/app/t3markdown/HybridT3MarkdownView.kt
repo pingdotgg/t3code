@@ -459,6 +459,7 @@ private constructor(
       val pill = obj.optJSONObject("pill")
       return LinkVariant(
         color = parseCssColor(obj.optString("color")),
+        appLink = obj.optBoolean("appLink"),
         icon = obj.optString("icon"),
         iconTint = parseCssColor(obj.optString("iconTint"))?.let {
           PorterDuffColorFilter(it, PorterDuff.Mode.SRC_IN)
@@ -844,6 +845,13 @@ private constructor(
       /** Changes when the same text would link elsewhere: other reference definitions, other variants. */
       val linkStamp = references.hashCode() * 31 + System.identityHashCode(links)
       val awaited = HashSet<String>()
+
+      // One wait per image and render, however often the document shows it.
+      fun image(url: String): Bitmap? {
+        val bitmap = shownImages[url] ?: requestImage(url, if (awaited.add(url)) onImageLoaded else null)
+        if (bitmap == null) missingImages = true else images[url] = bitmap
+        return bitmap
+      }
 
       fun dp(value: Float): Int = (value * density).roundToInt()
 
@@ -1635,7 +1643,7 @@ private constructor(
     /** A link as its variant draws it: a pill, its text behind an icon, or plain link text. */
     private fun appendLink(
       sb: SpannableStringBuilder,
-      label: String,
+      label: CharSequence,
       url: String,
       context: RenderContext,
       variant: LinkVariant? = context.variantFor(url),
@@ -1643,10 +1651,13 @@ private constructor(
       val style = context.style
       val start = sb.length
       val color = variant?.color ?: style.linkColor
-      val icon = loadIcon(variant?.icon)
+      val path = variant?.icon
+      val icon = if (path != null && (path.startsWith("https://") || path.startsWith("http://"))) {
+        context.image(path)
+      } else loadIcon(path)
       val pill = variant?.pill
       if (variant != null && pill != null) {
-        val shown = pill.label.ifEmpty { label }
+        val shown = pill.label.ifEmpty { label.toString() }
         sb.append(shown)
         sb.setSpan(
           MarkdownPillLinkSpan(
@@ -1664,16 +1675,17 @@ private constructor(
         return
       }
       sb.append(label)
-      val iconStart = label.indexOfFirst { !it.isWhitespace() }
+      val text = label.toString()
+      val iconStart = text.indexOfFirst { !it.isWhitespace() }
       // A replacement reads as a neutral character, so right-to-left text keeps its words in order without one.
-      val drawIcon = icon != null && iconStart >= 0 && !hasRightToLeft(label)
+      val drawIcon = icon != null && iconStart >= 0 && !hasRightToLeft(text)
       // Keep underline off only when an icon span provides the non-color cue (pills returned above).
       val underline = style.linkUnderline && !drawIcon
-      if (drawIcon && icon != null) {
+      if (drawIcon) {
         sb.setSpan(
           MarkdownLinkIconSpan(icon, variant?.iconTint, color, underline),
           start + iconStart,
-          start + iconRunEnd(label, iconStart, style.bodyFontSize * context.density),
+          start + iconRunEnd(text, iconStart, style.bodyFontSize * context.density),
           EXCLUSIVE,
         )
       }
@@ -1687,8 +1699,9 @@ private constructor(
       from: Int,
       to: Int,
       context: RenderContext,
+      inLinkLabel: Boolean,
     ) {
-      val pattern = context.links.textPattern
+      val pattern = if (inLinkLabel) null else context.links.textPattern
       if (pattern == null) {
         sb.append(input, from, to)
         return
@@ -1715,13 +1728,14 @@ private constructor(
       input: String,
       context: RenderContext,
       allowBlockImage: Boolean = true,
+      inLinkLabel: Boolean = false,
     ) {
       val style = context.style
       val density = context.density
-      val withReferences = context.references.isNotEmpty()
+      val withReferences = !inLinkLabel && context.references.isNotEmpty()
       var cursor = 0
       for (match in (if (withReferences) INLINE_REF_RE else INLINE_RE).findAll(input)) {
-        if (match.range.first > cursor) appendText(sb, input, cursor, match.range.first, context)
+        if (match.range.first > cursor) appendText(sb, input, cursor, match.range.first, context, inLinkLabel)
         val escaped = match.groups[1]?.value
         val codeText = match.groups[2]?.value
         var imgAlt = match.groups[3]?.value
@@ -1755,11 +1769,11 @@ private constructor(
         val start = sb.length
         when {
           // A label with no definition is the text it was written as.
-          unresolved -> appendText(sb, input, match.range.first, match.range.last + 1, context)
+          unresolved -> appendText(sb, input, match.range.first, match.range.last + 1, context, inLinkLabel)
           escaped != null -> sb.append(escaped)
           codeText != null -> {
-            val variant = context.links.byUrl[codeText]
-            if (variant?.pill != null) {
+            val variant = if (inLinkLabel) null else context.links.byUrl[codeText]
+            if (variant?.pill != null || variant?.appLink == true) {
               appendLink(sb, codeText, codeText, context, variant)
             } else {
               // A background needs room around the code; without one the code sits in the text.
@@ -1779,11 +1793,11 @@ private constructor(
               if (padded) sb.setSpan(BackgroundColorSpan(style.inlineCodeBg), start, end, EXCLUSIVE)
             }
           }
+          // Formatting inside a label must not create a second tap target.
+          inLinkLabel && (imgUrl != null || linkUrl != null || autolink != null ||
+            mailAutolink != null || bareUrl != null) -> sb.append(match.value)
           imgUrl != null -> {
-            // One wait per image and render, however often the document shows it.
-            val bitmap = context.shownImages[imgUrl]
-              ?: requestImage(imgUrl, if (context.awaited.add(imgUrl)) context.onImageLoaded else null)
-            if (bitmap == null) context.missingImages = true else context.images[imgUrl] = bitmap
+            val bitmap = context.image(imgUrl)
             sb.append("\uFFFC")
             sb.setSpan(
               MarkdownImageSpan(
@@ -1803,23 +1817,30 @@ private constructor(
             )
           }
           linkLabel != null && linkUrl != null -> {
-            val label = if (linkLabel.contains('\\')) linkLabel.replace(ESCAPE_RE, "\$1") else linkLabel
-            appendLink(sb, label, linkUrl, context)
+            val variant = context.variantFor(linkUrl)
+            val label = when {
+              variant?.appLink == true -> SpannableStringBuilder().also {
+                appendInline(it, linkLabel, context, allowBlockImage = false, inLinkLabel = true)
+              }
+              linkLabel.contains('\\') -> linkLabel.replace(ESCAPE_RE, "\$1")
+              else -> linkLabel
+            }
+            appendLink(sb, label, linkUrl, context, variant)
           }
           bold != null -> {
-            appendInline(sb, bold, context, false)
+            appendInline(sb, bold, context, false, inLinkLabel)
             val end = sb.length
             sb.setSpan(StyleSpan(Typeface.BOLD), start, end, EXCLUSIVE)
             setBaseColor(sb, start, end, style.strongColor)
           }
           strike != null -> {
-            appendInline(sb, strike, context, false)
+            appendInline(sb, strike, context, false, inLinkLabel)
             val end = sb.length
             sb.setSpan(StrikethroughSpan(), start, end, EXCLUSIVE)
             setBaseColor(sb, start, end, style.strikethroughColor)
           }
           italic != null -> {
-            appendInline(sb, italic, context, false)
+            appendInline(sb, italic, context, false, inLinkLabel)
             sb.setSpan(StyleSpan(Typeface.ITALIC), start, sb.length, EXCLUSIVE)
           }
           autolink != null -> appendLink(sb, autolink, autolink, context)
@@ -1834,7 +1855,7 @@ private constructor(
         }
         cursor = match.range.last + 1
       }
-      if (cursor < input.length) appendText(sb, input, cursor, input.length, context)
+      if (cursor < input.length) appendText(sb, input, cursor, input.length, context, inLinkLabel)
     }
 
     private fun applySyntaxHighlight(
@@ -2046,6 +2067,7 @@ internal data class LinkMenuItem(val id: String, val label: String, val disabled
 
 /** How a link is drawn: with a `pill` as one unbreakable box, else as its own text behind the icon. */
 internal class LinkVariant(
+  val appLink: Boolean,
   val color: Int?,
   val icon: String,
   val iconTint: ColorFilter?,
