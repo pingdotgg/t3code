@@ -179,6 +179,15 @@ describe("claudeUsageResponseToLimits", () => {
       monthlyWindow,
     ]);
   });
+
+  it("reports a plan whose probe returned no snapshot as having no readings, not a failed probe", () => {
+    expect(
+      claudeUsageResponseToLimits({
+        checkedAt,
+        response: { rate_limits_available: true, rate_limits: null },
+      }),
+    ).toEqual({ names: noNames, limits: { checkedAt, windows: [] } });
+  });
 });
 
 describe("claudeRateLimitEventToUpdate", () => {

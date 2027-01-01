@@ -180,12 +180,17 @@ export function claudeUsageResponseToLimits(input: {
   readonly checkedAt: string;
 }): { readonly limits: ServerProviderUsageLimits; readonly names: ClaudeScopedLimitNames } {
   const { response, checkedAt } = input;
-  if (!response.rate_limits_available || !response.rate_limits) {
+  if (!response.rate_limits_available) {
     return {
-      limits: makeUnavailableUsageLimits({
-        checkedAt,
-        reason: response.rate_limits_available ? "probeFailed" : "unsupported",
-      }),
+      limits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
+      names: { overageIncluded: undefined },
+    };
+  }
+  // Plan limits apply but the CLI returned no snapshot for them: an Enterprise
+  // seat reports no rolling windows at all. Nothing to show is not a failure.
+  if (!response.rate_limits) {
+    return {
+      limits: makeUsageLimits({ checkedAt, windows: [] }),
       names: { overageIncluded: undefined },
     };
   }
