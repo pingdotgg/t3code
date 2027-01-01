@@ -61,7 +61,8 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 4b    | The next 165, through `60863d9108` (`#62151`), and 12 older fixes                                           | Ported, 160 commits |
 | 4c    | The next 165, through `1485db88bf` (`#63769`), 17 commits missed by the first screening, and 5 older fixes  | Ported, 169 commits |
 | 4d    | The last 166, through `5c65240734` (`#65958`), 3 from earlier in the window, and 6 older fixes              | Ported, 155 commits |
-| 5     | Mobile fixes, and libghostty-vt 1.0.2 as a step of its own                                                  | Open                |
+| 5     | 74 mobile fixes                                                                                             | Ported, 57 commits  |
+| 5b    | libghostty-vt 1.0.2, and the two terminal fixes that wait for it                                            | Open                |
 | 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
 
 Some commits came forward because later fixes build on them: `#60345`, `#53260` and `#61030` in batch 1a, and `#59604`, `#63508` and `#63601` in batch 1b. Batch 1b also takes `#64395`, which adds migration `153_WorkflowStepMessage`. A commit that leaves out part of its upstream fix has a `Not ported:` line in its message.
@@ -203,6 +204,18 @@ Things to know about 4d:
 - Text selected in an HTML preview offers Cite (`#64466`). "Ask in side chat" is not in this fork.
 - Several commits are split. Their file dialog parts wait for `#63563` in batch 6: `36f5dfaf44`, `fbd4c2941c`, `6269920a6c`, and the dialog parts of `#64703` and `#65716`. `75f4e27f75` waits for `#62957`, and the file part of `#64792` for `#63576`. Batch 5 takes `02b094aeea` after `#63338` and `#65297`, and `ed6501b361` after `#43631`. Batch 7 takes `d6e549bf57`.
 - These do not apply because the code they fix is not here: `e9ca7fa5ca` (sidebar row layout), `a591d8d744` (send and go to the next thread), `5d027ae745` and `5adb1eeca3` (thread groups), `736afd1630`, `4e06270d48`, `438d68c65e`, `efc867469a` (machine load warnings), `ab6ef70322` (update refusal under an old launcher), `6f6029006e` (MCP server settings), `e629dbf184` (update track switching), `c7acc813c1` (GitHub Copilot) and `5c65240734` (Wrapped).
+
+Things to know about 5:
+
+- Upstream's mobile links start with `t3code://`. Here the app answers to `agentvela://` (`agentvela-dev://` and `agentvela-preview://` in the other builds), so every mobile port that adds a link needs the scheme changed, in tests too (`#60011`, `#65874`). Storage keys and the SQLite file keep their `t3code` names.
+- Thread rows are in `thread-list-v2-items.tsx` here and in `thread-list-items.tsx` upstream. There is no choice dialog here, so a screen reader that runs "Snooze" on a row gets the custom time sheet instead of a list of times (`#64814`).
+- `KeyboardScreenBody` does the job of upstream's `KeyboardPaddedBody` (`#61031`). It adds no padding inside an Android form sheet, because the sheet rises with the keyboard. A sheet that is already almost full height cannot rise, so its screen has to wrap the body in `<RoutedFormSheetContext value={false}>`, as Request review does.
+- Android startup crashes are parsed for Diagnostics now (`#63178`), but the page stays empty: it reads the log of `expo-updates`, which is off in every AgentVela build.
+- The mobile app reads its preferences once and keeps them in memory (`#62226`). Nothing outside `MobilePreferencesStore` may write those keys.
+- The shared parser refused a review comment stored as text when its file name came near 200 characters, and `#61450` brings that parser to mobile. `composerContextLegacy.ts` now shortens the label, which also fixes it on the web.
+- `#44708` changes the Legend List patch, so `pnpm-lock.yaml` has a new patch hash. Several fixes change Swift and Kotlin code, so a development client has to be rebuilt.
+- Waiting for later batches: the secret sheet half of `#61676` and `b002407c35` (`#63543`) for `#60929` in batch 6, and the provider half of `8430537c8e` (`#64390`) for the provider screens in batch 7.
+- These do not apply because the code they fix is not here: `f04f0d90b1` (grouped rows), `88314b2f63` and `0797977d0b` (row layout settings), `3f6a5ae1a3` (usage limits), `b6c202376d` (cache savings, which the usage page here does not show), `5b8ded7516` (Move to project), `1741338e68` and `a18bb574b5` (MCP servers and gateway), `c5a0f723eb` (suggested prompts), and `880f4ed84c`, `40c2f88e9d` and `2a616555ee` (`apps/mobile-nitro`). `687a77aa94` was here already. Two settings switches are features nobody asked for yet: `202d1247e8` (`#61215`, suggest the next prompt) and `53c00a40b5` (`#61216`, unload the speech model).
 
 Older commits that are not taken: `bb93db04cc` (`#56301`) needs the quota code this fork removed, `861a51a6c4` (`#26164`) is a feature this fork removed on purpose, `9c2f55756f` (`#51951`) belongs to Simlock, and `e1b810e48f` (`#48089`) saves little once `#47115` is in.
 
