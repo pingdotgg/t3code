@@ -49,13 +49,6 @@ th {
   padding: 6px 12px;
   text-align: left;
 }
-/* Bold widens a heading, which then splits mid-word as columns may be narrower than a word.
-   In a narrow preview or a wide table, whole words would push columns out of view instead. */
-@media (min-width: 640px) {
-  tr:not(:has(> td:nth-child(5))) > td[data-odf-header] {
-    overflow-wrap: break-word;
-  }
-}
 th,
 tr:nth-child(even) {
   background: var(--background);
