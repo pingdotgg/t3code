@@ -1,5 +1,5 @@
 import { T, useGT, Var } from "gt-react";
-import { useId, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { Button } from "../ui/button";
 
@@ -12,6 +12,7 @@ export function ThemeCssEditor({
 }) {
   const gt = useGT();
   const hintId = useId();
+  const editorRef = useRef<HTMLTextAreaElement>(null);
   const [position, setPosition] = useState({ line: 1, column: 1 });
   const [tabIndents, setTabIndents] = useState(true);
 
@@ -82,6 +83,7 @@ export function ThemeCssEditor({
     <div className="space-y-2">
       <div className="overflow-hidden rounded-lg border border-input bg-code text-foreground focus-within:border-ring focus-within:ring-3 focus-within:ring-inset focus-within:ring-ring/24">
         <textarea
+          ref={editorRef}
           aria-label={gt`Custom CSS`}
           aria-describedby={hintId}
           autoCapitalize="off"
@@ -119,8 +121,10 @@ export function ThemeCssEditor({
           variant="ghost"
           disabled={!value}
           onClick={() => {
-            onChange("");
-            setPosition({ line: 1, column: 1 });
+            const editor = editorRef.current;
+            if (!editor) return;
+            editor.select();
+            replaceSelection(editor, "");
           }}
         >
           <T>Clear CSS</T>
