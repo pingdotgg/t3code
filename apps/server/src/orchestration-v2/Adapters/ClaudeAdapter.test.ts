@@ -6660,6 +6660,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         { behavior: "deny", rule: "mcp__probe_server__delete_*" },
         { behavior: "deny", rule: "mcp__*__read_file" },
         { behavior: "deny", rule: "mcp__grafana__*" },
+        { behavior: "deny", rule: "mcp__reports_202601011200__*" },
       ],
       called: true,
       readOnly: true,
@@ -6746,6 +6747,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             tools: [PROBE_SERVER_STATUS.tools[1]!],
           },
           { name: "grafana", status: "connected" },
+          { name: "reports_202601011200", status: "connected" },
           { name: "probe_example_com", status: "connected" },
         ]),
         listPermissionRules:

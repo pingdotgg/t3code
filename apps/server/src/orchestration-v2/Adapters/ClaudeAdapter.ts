@@ -1292,17 +1292,17 @@ function claudeRulesMayCoverMcpTool(input: {
     config !== undefined && "url" in config && URL.canParse(config.url)
       ? claudeMcpToolNamePart(new URL(config.url).hostname.replace(/\.$/, ""))
       : undefined;
+  const listedPrefixes = new Set(input.statuses.map((status) => claudeMcpToolPrefix(status.name)));
   const isConnector = prefix.startsWith("mcp__claude_ai_");
   const mayBeConnectorAlias = (name: string) =>
-    name.startsWith("mcpsrv_") ||
+    /^(mcpsrv_|[0-9a-f]{8}(_[0-9a-f]{4}){3}_[0-9a-f]{12}$)/.test(name) ||
     (isConnector ? `mcp__claude_ai_${name}__` === prefix : name.startsWith("claude_ai_"));
   const mayBeAlias = (name: string) =>
     config === undefined ||
     `mcp__${name}__` === prefix ||
     name === hostAlias ||
-    /-[0-9a-f]{8,}$|_[0-9a-f]{12}$/.test(name) ||
-    (mayBeConnectorAlias(name) &&
-      !input.statuses.some((status) => claudeMcpToolPrefix(status.name) === `mcp__${name}__`));
+    /-[0-9a-f]{8,}$/.test(name) ||
+    (mayBeConnectorAlias(name) && !listedPrefixes.has(`mcp__${name}__`));
   const rules = input.rules
     .filter((entry) => input.behaviors.includes(entry.behavior) && entry.notInEffect !== true)
     .map((entry) => entry.rule.split("(", 1)[0] ?? entry.rule)
