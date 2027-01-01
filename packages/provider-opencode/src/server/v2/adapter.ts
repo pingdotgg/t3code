@@ -5710,9 +5710,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               for (const entry of waiting.unread) {
                 const { sessionId, state, turn } = entry;
                 if (state.active !== turn) continue;
+                const remaining = Math.max(0, deadline - (yield* Clock.currentTimeMillis));
                 const read = yield* backfill(sessionId, state).pipe(
-                  Effect.retry(OWNED_RECOVERY_RETRY),
-                  Effect.timeout(Math.max(0, deadline - (yield* Clock.currentTimeMillis))),
+                  // Evenly spaced, as a growing delay would leave the last half minute unread.
+                  Effect.retry({
+                    schedule: Schedule.spaced(RECONNECT_DELAY).pipe(
+                      Schedule.upTo({ duration: remaining }),
+                    ),
+                    while: (error) => !isPermanentRecoveryError(error),
+                  }),
+                  // The last read, or another session's when this one used up the time, can still answer.
+                  Effect.timeout(remaining + Duration.toMillis(INVENTORY_TIMEOUT)),
                   Effect.tapError((cause) =>
                     Effect.logWarning("Could not read an OpenCode thread's history.", cause),
                   ),
@@ -5729,21 +5737,30 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               }
               // Whatever went wrong above, the waiting events are still read.
             }).pipe(Effect.ignore({ log: true }));
+            const before = yield* lock.withPermit(
+              Effect.gen(function* () {
+                for (const { sessionId, state, turn } of unreadable) {
+                  if (state.active === turn && sessionId in active) yield* clearHeldEnd(turn);
+                }
+                return new Map(
+                  unreadable.map(({ state, turn }) => [
+                    turn,
+                    { starts: state.starts, heldEnd: turn.heldEnd },
+                  ]),
+                );
+              }),
+            );
+            let next = 0;
+            const receiveNext = Effect.suspend(() => receive(waiting.events[next++]!)).pipe(
+              Effect.ignore({ log: true }),
+            );
+            // One at a time, so other threads' events get the lock in between.
+            while (next < waiting.events.length) yield* lock.withPermit(receiveNext);
             yield* lock
               .withPermit(
                 Effect.gen(function* () {
+                  while (next < waiting.events.length) yield* receiveNext;
                   heldThreads.delete(root);
-                  const before = new Map(
-                    unreadable.map(({ state, turn }) => [
-                      turn,
-                      { starts: state.starts, heldEnd: turn.heldEnd },
-                    ]),
-                  );
-                  for (const { sessionId, state, turn } of unreadable) {
-                    if (state.active === turn && sessionId in active) yield* clearHeldEnd(turn);
-                  }
-                  for (const event of waiting.events)
-                    yield* receive(event).pipe(Effect.ignore({ log: true }));
                   for (const { sessionId, state, turn } of unreadable) {
                     const was = before.get(turn);
                     // A turn that still ran, or that the waiting events carried on, ends by its events.

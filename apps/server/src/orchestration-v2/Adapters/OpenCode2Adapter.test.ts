@@ -4731,6 +4731,61 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#70636] completes a turn whose history reads again after 35 seconds", () =>
+    Effect.gen(function* () {
+      let promptId = "";
+      let elapsed = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+        ],
+        {
+          processExit: Effect.never,
+          onPrompt: (input) => {
+            promptId = (input as { id: string }).id;
+          },
+          recovery: ({ type }) => {
+            if (type === "session.active") return { data: {} };
+            if (type !== "message.list") return undefined;
+            if (elapsed < 35)
+              return { status: 500, body: { _tag: "UnknownError", message: "failed" } };
+            return {
+              data: [
+                idleMsg("msg_idle_gap", "succeeded", 3),
+                {
+                  id: "msg_gap",
+                  time: { created: 2, streamed: 2, completed: 2 },
+                  type: "assistant",
+                  agent: "build",
+                  model: defaultModel,
+                  content: [{ type: "text", text: "MISSED" }],
+                  finish: "stop",
+                },
+                userMsg(promptId, "hi"),
+              ],
+              cursor: {},
+            };
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      // Stops short of the stream's own silence limit. Each step lets replayed responses land.
+      const waited = Effect.suspend(() => {
+        elapsed += 1;
+        return TestClock.adjust("1 second");
+      }).pipe(
+        Effect.andThen(Effect.yieldNow),
+        Effect.repeat({ times: 42 }),
+        Effect.as("still running"),
+      );
+      const ended = turn.awaitTerminal().pipe(Effect.map((terminal) => terminal.status));
+      assert.equal(yield* Effect.raceFirst(ended, waited), "completed");
+      assert.deepEqual(asstTexts(harness), ["MISSED"]);
+    }),
+  );
+
   it.effect.each([
     { name: "external 503s", external: true, status: 503, tries: 5 },
     { name: "owned 401", external: false, status: 401, tries: 1 },
