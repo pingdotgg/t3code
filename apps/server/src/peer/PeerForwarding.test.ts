@@ -947,7 +947,20 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
           ...args,
         });
 
-      const first = yield* launch("thread:laptop-plan");
+      // Only this server's own services may name a parent or a workflow run there.
+      const first = yield* launch("thread:laptop-plan", {
+        delegatedFrom: {
+          environmentId: laptop.environmentId,
+          threadId: "thread:laptop-plan",
+          title: "Laptop thread",
+        },
+        workflowRun: {
+          environmentId: laptop.environmentId,
+          runId: "run",
+          workflow: "fix",
+          step: "write",
+        },
+      });
       expect(first.isError).toBe(false);
       expect(first.structuredContent).toMatchObject({
         projectId: boxProject,
@@ -958,6 +971,8 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // The thread there runs with the caller's own modes here, below the
       // link's full access, and a retry asks for the same thread.
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
+      expect(launched?.delegatedFrom).toBeUndefined();
+      expect(launched?.workflowRun).toBeUndefined();
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
       expect(first.structuredContent).not.toHaveProperty("next");
@@ -977,8 +992,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(2);
 
-      // A run here names itself through the link, or through the argument older versions send. An
-      // agent that passes the argument is still the one who sent the message.
+      // A run here names itself through the link, or through the argument older versions send.
       const workflowRun = {
         environmentId: laptop.environmentId,
         runId: "run-1",
@@ -987,11 +1001,6 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
         step: "写".repeat(2000),
       };
       const recorded = { ...workflowRun, step: "写".repeat(100) };
-      const claimed = yield* launch("thread:laptop-plan", {
-        clientRequestId: "launch-3",
-        workflowRun,
-      });
-      expect(claimed.isError).toBe(false);
       for (const byHeader of [true, false]) {
         yield* a.peers.call({
           environmentId: box.environmentId,
@@ -1009,11 +1018,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
           success: Schema.Unknown,
         });
       }
-      const [byAgent, ...byWorkflow] = (yield* Ref.get(seen)).launches.slice(2);
-      expect(byAgent?.workflowRun).toBeUndefined();
-      expect(byAgent?.initialMessage?.linkedSender).toMatchObject({
-        threadId: "thread:laptop-plan",
-      });
+      const byWorkflow = (yield* Ref.get(seen)).launches.slice(2);
       expect(byWorkflow.map((launched) => launched.workflowRun)).toEqual([recorded, recorded]);
 
       // An outside client here has no thread to wake, so it is told how to follow the run there.

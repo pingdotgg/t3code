@@ -40,6 +40,9 @@ export interface McpThreadCaller {
   readonly subagent?: boolean;
 }
 
+/** The MCP client name the `t3` CLI connects with. */
+export const CLI_CLIENT_NAME = "t3-thread-cli";
+
 export interface McpClientCaller {
   readonly sessionId: string;
   readonly label: string;
