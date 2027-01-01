@@ -5,6 +5,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   applyClaudePromptEffortPrefix,
   buildExplicitProviderOptionSelectionsFromDescriptors,
+  compatibleProviderOptionSelections,
   createModelCapabilities,
   createModelSelection,
   getProviderOptionDescriptors,
@@ -51,6 +52,40 @@ describe("descriptor helpers", () => {
         { id: "fastMode", value: true },
       ]),
     ).toEqual([{ id: "fastMode", value: true }]);
+  });
+
+  it("moves an option that cannot run with the picked one to its nearest value", () => {
+    const thinkingOff = [{ id: "thinking", value: false }];
+    const descriptors = [
+      {
+        id: "effort",
+        label: "Effort",
+        type: "select" as const,
+        options: [
+          { id: "low", label: "Low", isDefault: true },
+          { id: "high", label: "High" },
+          { id: "xhigh", label: "Extra High", conflictsWith: thinkingOff },
+          { id: "max", label: "Max", conflictsWith: thinkingOff },
+        ],
+      },
+      { id: "thinking", label: "Thinking", type: "boolean" as const, currentValue: true },
+    ];
+    const max = { id: "effort", value: "max" };
+    const both = [max, ...thinkingOff];
+    expect(compatibleProviderOptionSelections(descriptors, both, [max])).toEqual([
+      max,
+      { id: "thinking", value: true },
+    ]);
+    expect(compatibleProviderOptionSelections(descriptors, both, thinkingOff)).toEqual([
+      { id: "effort", value: "high" },
+      ...thinkingOff,
+    ]);
+    expect(
+      getProviderOptionDescriptors({
+        caps: { optionDescriptors: descriptors },
+        selections: both,
+      }).map((descriptor) => descriptor.currentValue),
+    ).toEqual(["max", true]);
   });
 
   it("dispatches an old Ultracode effort as Extra High with the Ultracode toggle", () => {

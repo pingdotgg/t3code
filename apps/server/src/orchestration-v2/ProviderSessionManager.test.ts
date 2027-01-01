@@ -283,6 +283,24 @@ const layerGatedToolCallSweepProjectionStore = (sweeps: ToolCallSweepGate) =>
     }),
   ).pipe(Layer.provide(layerTestStores));
 
+const layerCountingProjectionStore = (reads: Ref.Ref<number>) =>
+  Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.gen(function* () {
+      const delegate = yield* ProjectionStore.ProjectionStoreV2;
+      return ProjectionStore.ProjectionStoreV2.of({
+        ...delegate,
+        getThreadRecords: (threadId, fields, filter) =>
+          (fields.length === 1 &&
+          ((fields[0] === "runs" && filter?.includeLatestRun === true) ||
+            (fields[0] === "subagents" && filter?.subagentIds !== undefined))
+            ? Ref.update(reads, (count) => count + 1)
+            : Effect.void
+          ).pipe(Effect.andThen(delegate.getThreadRecords(threadId, fields, filter))),
+      });
+    }),
+  ).pipe(Layer.provide(layerTestStores));
+
 const CodexCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilities;
 const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
   ...CodexCapabilities,
@@ -753,6 +771,7 @@ function layerTest(input: {
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
+  readonly projectionReadCount?: Ref.Ref<number>;
   readonly fileSystemLayer?: Layer.Layer<FileSystem.FileSystem>;
 }) {
   const layerConfiguredEventSink =
@@ -895,6 +914,9 @@ function layerTest(input: {
           ...(input.toolCallSweepGate === undefined
             ? []
             : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
+          ...(input.projectionReadCount === undefined
+            ? []
+            : [layerCountingProjectionStore(input.projectionReadCount)]),
           ...(input.fileSystemLayer === undefined ? [] : [input.fileSystemLayer]),
         ),
       ),
@@ -1420,6 +1442,52 @@ it.effect("an update waits for a busy shared runtime to close before replacing i
       ),
     );
   }).pipe(Effect.provide(ProviderInstallationGate.layer)),
+);
+
+it.effect("a late resume from a released runtime does not mark its replacement loaded", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const resumeStarted = yield* Deferred.make<void>();
+    const resumeRelease = yield* Deferred.make<void>();
+    const resumeCalls = yield* Ref.make(0);
+    const resume = (
+      threadInput: Parameters<ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]>[0],
+    ) =>
+      Effect.gen(function* () {
+        const call = yield* Ref.updateAndGet(resumeCalls, (count) => count + 1);
+        if (call === 1) {
+          yield* Deferred.succeed(resumeStarted, undefined);
+          yield* Deferred.await(resumeRelease);
+        }
+        return threadInput.providerThread;
+      });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-stale-load");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const runtime = yield* manager.open(input);
+      const oldResume = yield* runtime
+        .resumeThread({ providerThread })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(resumeStarted);
+      yield* manager.close(providerSessionId);
+      const replacement = yield* manager.open(input);
+      yield* Deferred.succeed(resumeRelease, undefined);
+      yield* Fiber.join(oldResume);
+      yield* replacement.resumeThread({ providerThread });
+      assert.equal(yield* Ref.get(resumeCalls), 2);
+    }).pipe(Effect.provide(layerTest({ state, runtime: { resumeThread: resume } })));
+  }),
 );
 
 it.effect(
@@ -3725,6 +3793,7 @@ it.effect(
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const unloads = yield* Queue.unbounded<string>();
+      const projectionReads = yield* Ref.make(0);
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -3802,6 +3871,7 @@ it.effect(
 
         // Each parent detach (settle, release, handoff) walks the parent's delegated children.
         const archivesOfChild = Effect.gen(function* () {
+          const readsBefore = yield* Ref.get(projectionReads);
           yield* manager.open({
             threadId: parentThreadId,
             providerSessionId,
@@ -3809,14 +3879,17 @@ it.effect(
             runtimePolicy,
           });
           yield* manager.detach({ providerSessionId, threadId: parentThreadId });
-          return (yield* Queue.clear(unloads)).filter(
-            (unload) => unload === "archive:native-archive-once-child",
-          ).length;
+          return [
+            (yield* Queue.clear(unloads)).filter(
+              (unload) => unload === "archive:native-archive-once-child",
+            ).length,
+            (yield* Ref.get(projectionReads)) - readsBefore,
+          ] as const;
         });
-        assert.equal(yield* archivesOfChild, 1);
+        assert.deepEqual(yield* archivesOfChild, [1, 2]);
         // Codex already moved the rollout to archived_sessions; a second
         // thread/archive fails with "no rollout found for thread id".
-        assert.equal(yield* archivesOfChild, 0);
+        assert.deepEqual(yield* archivesOfChild, [0, 0]);
 
         // A native fork of the archived child unarchives it; the next detach archives it again.
         const session = yield* manager.open({
@@ -3829,9 +3902,14 @@ it.effect(
           sourceProviderThread: childProviderThread,
           targetThreadId: forkThreadId,
         });
-        assert.equal(yield* archivesOfChild, 1);
-        assert.equal(yield* archivesOfChild, 0);
-      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
+        assert.deepEqual(yield* archivesOfChild, [1, 2]);
+        assert.deepEqual(yield* archivesOfChild, [0, 0]);
+      }).pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 1000, unloads, projectionReadCount: projectionReads }),
+        ),
+        Effect.scoped,
+      );
     }),
 );
 
