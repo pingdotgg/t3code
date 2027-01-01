@@ -20,6 +20,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -230,6 +231,27 @@ export function makeTurnItem(
     updatedAt: now,
     ...fields,
   };
+}
+
+/** A message a person steered into `runId` that its agent has not read yet. */
+export function makeUserSteer(
+  threadId: ThreadId,
+  runId: RunId,
+  now: DateTime.Utc,
+): TurnItemOf<"user_message"> {
+  const messageId = MessageId.make(`message:steer:${runId}`);
+  return makeTurnItem(threadId, IdAllocator.derive.userTurnItem({ messageId }), now, {
+    type: "user_message",
+    status: "pending",
+    completedAt: null,
+    runId,
+    createdBy: "user",
+    creationSource: "web",
+    messageId,
+    inputIntent: "steer",
+    text: "Stop waiting.",
+    attachments: [],
+  });
 }
 
 export function makeDynamicToolItem(

@@ -722,21 +722,26 @@ describe("watchAntigravityPromptOutcome", () => {
         );
 
         // agy writes the reply to field 1. Only whitespace there is blank; a missing field is not.
-        const outcomeOf = (payload: Uint8Array, steered = false) =>
+        const outcomeOf = (payload: Uint8Array, steered = false, retired = false) =>
           runRetired(
             [
               [USER_INPUT, 3, 0, Buffer.from("Continue")],
               [PLANNER_RESPONSE, 3, 0, payload],
             ],
             steered,
-            false,
+            retired,
           ).pipe(Effect.map(failureOf));
         const blank = protoField(1, Buffer.from("\n"));
         const thought = protoField(3, Buffer.from("Let me think."));
-        for (const steered of [false, true]) {
+        for (const [steered, retired] of [
+          [false, false],
+          [true, false],
+          [false, true],
+        ] as const) {
           const outcome = yield* outcomeOf(
             protoField(20, Buffer.concat([blank, thought])),
             steered,
+            retired,
           );
           assert.equal(outcome?.failure.code, "EMPTY_RESPONSE");
           assert.equal(outcome?.failure.retryable, true);
@@ -814,9 +819,17 @@ describe("readAntigravityTurnUsage", () => {
 
       insert.run(PLANNER_RESPONSE, bytesField(9, usage("third", { 2: 12, 3: 7 })));
       insert.run(PLANNER_RESPONSE, null);
+      insert.run(PLANNER_RESPONSE, bytesField(9, usage("fourth", { 2: 4, 3: 3 })));
       const continuation = yield* readAntigravityTurnUsage(turn!.end);
-      assert.equal(continuation?.usage.totalTokens, 19);
+      assert.equal(continuation?.usage.totalTokens, 26);
       assert.isTrue(continuation?.partial);
+
+      db.prepare("UPDATE steps SET metadata = ? WHERE step_type = ? AND metadata IS NULL").run(
+        bytesField(9, usage("late", { 2: 3, 3: 2 })),
+        PLANNER_RESPONSE,
+      );
+      const completed = yield* readAntigravityTurnUsage(continuation!.end);
+      assert.equal(completed?.usage.totalTokens, 5, "a step recorded late is counted once");
 
       insert.run(PLANNER_RESPONSE, Buffer.from([0x4a, 0xff]));
       assert.isUndefined(yield* readAntigravityTurnUsage(start));

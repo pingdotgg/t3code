@@ -31,6 +31,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["src\\main.ts", "src/main.ts"],
     ["allocator.cc:217", "allocator.cc:217"],
     ["src/http.ts:42-64", "src/http.ts:42-64"],
+    ["src/http.ts:42–64", "src/http.ts:42–64"],
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
     ["docker/Dockerfile", "docker/Dockerfile"],
@@ -54,6 +55,8 @@ describe("inlineCodeFilePathCandidate", () => {
     ["~\\@work\\notes.md", "~/@work/notes.md"],
     ["~\\$235/mo", null],
     ["\\$0.50", null],
+    ["\\w+\\.ts", null],
+    ["\\\\server\\share\\app.ts", "\\\\server\\share\\app.ts"],
     // resolvers cut a name at `#` or `?`, so such a path would open a cut-off file
     ["~/src/C#/Program.cs", null],
     ["/Users/me/What?.md", null],

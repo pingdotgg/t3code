@@ -96,6 +96,8 @@ import {
 } from "@t3tools/contracts/settings";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
+  compatibleProviderOptionSelections,
+  findProviderOptionConflict,
   getProviderOptionCurrentValue,
   selectableProviderOptionChoices,
   serviceTierSpeed,
@@ -104,7 +106,7 @@ import {
 import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
@@ -131,6 +133,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import { withVisibleDel } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
@@ -778,6 +781,11 @@ function invalidOptionSelections(
       problems.push(`Option ${selection.id} must be one of: ${choices}.`);
     }
   }
+  const conflict = findProviderOptionConflict(descriptors ?? [], selections);
+  if (conflict !== undefined) {
+    const [left, right] = conflict;
+    problems.push(`${left.id}=${left.value} cannot run with ${right.id}=${right.value}.`);
+  }
   return problems;
 }
 
@@ -1234,7 +1242,7 @@ function threadBackgroundWork(
       kind: task.kind,
       ...(task.description === undefined
         ? {}
-        : { description: backgroundTaskDescription(task.description) }),
+        : { description: backgroundTaskDescription(withVisibleDel(task.description)) }),
       ...(task.awaited === undefined ? {} : { awaited: task.awaited }),
       ...(task.needsUserAction === undefined ? {} : { needsUserAction: task.needsUserAction }),
       ...(task.kind === "subagent" && task.childThreadId !== undefined
@@ -1304,7 +1312,7 @@ function listItemFromShell(
   return {
     threadId: shell.id,
     projectId: shell.projectId,
-    title: shell.title,
+    title: withVisibleDel(shell.title),
     link: bareThreadLinkHref(
       { environmentId: scope.environmentId, threadId: shell.id },
       scope.client?.hostedAppUrl,
@@ -1482,11 +1490,12 @@ function threadDetail(
   const pendingQuestionRequestIds = liveQuestionRequestIds(projection);
   const backgroundWork = threadBackgroundWork(shell);
   const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
+  const title = withVisibleDel(projection.thread.title);
   return {
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
-    title: projection.thread.title,
-    link: threadLinkFor(scope, projection.thread.id, projection.thread.title),
+    title,
+    link: threadLinkFor(scope, projection.thread.id, title),
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
     status: threadStatus(shell),
@@ -1743,11 +1752,13 @@ function prepareTimelineItem(input: {
   const { item } = input.row;
   const itemText = turnItemText(item);
   const text =
-    itemText === null ? null : withoutWebhookUrlToken(itemText + input.pastedTextSources);
+    itemText === null
+      ? null
+      : withVisibleDel(withoutWebhookUrlToken(itemText + input.pastedTextSources));
   const offset = textPageStart(text, input.textOffset ?? 0);
   const description =
     offset === 0 && item.type === "command_execution" && item.description !== undefined
-      ? withoutWebhookUrlToken(item.description)
+      ? withVisibleDel(withoutWebhookUrlToken(item.description))
       : undefined;
   const command =
     item.type === "command_execution"
@@ -1757,7 +1768,8 @@ function prepareTimelineItem(input: {
           hasOutput: item.output !== undefined,
         }
       : undefined;
-  return { input, text, offset, description, command };
+  const title = item.title === null ? null : withVisibleDel(item.title);
+  return { input, title, text, offset, description, command };
 }
 
 function timelineItem(
@@ -1795,7 +1807,7 @@ function timelineItem(
     type: input.row.item.type,
     ...(operation === undefined ? {} : { fileOperation: operation }),
     status: input.row.item.status,
-    title: input.row.item.title,
+    title: source.title,
     ...(description === undefined
       ? {}
       : { commandDescription: description.slice(0, descriptionEnd) }),
@@ -1839,7 +1851,7 @@ function timelineItemWithin(
     const chars = longestFitting(2, input.maxChars - 1, (n) => itemBytes(withText(n)) <= maxBytes);
     return withText(Math.max(chars, 1));
   };
-  const item = longestText(input.row.item.title);
+  const item = longestText(source.title);
   const title = item.title;
   if (title === null || itemBytes(item) <= maxBytes) return item;
   // Half the budget for the title keeps `textOffset` pages of the text useful.
@@ -2227,7 +2239,7 @@ const make = Effect.gen(function* () {
   const scanWorkspace = (
     instanceId: ServerProvider["instanceId"],
     cwd: string,
-    options?: { readonly fresh?: boolean; readonly modelsOnly?: boolean },
+    options?: { readonly fresh?: boolean; readonly modelLookup?: "list" | "recheck" },
   ) =>
     projects
       .workspaceScanDirectory(cwd)
@@ -2275,7 +2287,7 @@ const make = Effect.gen(function* () {
         (error) =>
           cwd === undefined
             ? Effect.fail(error)
-            : scanWorkspace(instanceId, cwd, { modelsOnly: true }).pipe(
+            : scanWorkspace(instanceId, cwd, { modelLookup: "recheck" }).pipe(
                 Effect.flatMap((providers) =>
                   resolveTarget({ ...input, providers: withWorkspaceModels(providers, cwd) }),
                 ),
@@ -2489,7 +2501,12 @@ const make = Effect.gen(function* () {
       for (const selection of requestedOptions ?? []) {
         selections.set(selection.id, selection);
       }
-      options = [...selections.values()];
+      // The caller's picks win over inherited or saved options the model cannot run with them.
+      options = compatibleProviderOptionSelections(
+        descriptors ?? [],
+        [...selections.values()],
+        requestedOptions,
+      );
     }
     // A parent on this model without a saved tier runs on the configured one, and its child matches it.
     if (!selectsModel(inheritedSelection, provider, model) || requestedOptions?.length === 0) {
@@ -2867,7 +2884,13 @@ const make = Effect.gen(function* () {
     // The finalizer runs uninterruptibly, and only the wait and the fallback read are
     // restored, so a cancel just before or after the wait still upgrades without the read
     // acknowledging a result the caller never receives.
-    const waited = yield* restore(waitForTask(scope, taskId, timeoutMs)).pipe(
+    const waited = yield* restore(
+      waitForTask(scope, taskId, timeoutMs).pipe(
+        Effect.raceFirst(
+          Effect.as(threadManagement.awaitUserSteer(scope.thread.threadId), Option.none()),
+        ),
+      ),
+    ).pipe(
       Effect.onExit((exit) =>
         Exit.isSuccess(exit) && delivered(exit.value) ? Effect.void : upgradeWake,
       ),
@@ -3009,7 +3032,7 @@ const make = Effect.gen(function* () {
 
   const resolveScheduledTaskBaseRef = Effect.fn(
     "OrchestratorMcpService.resolveScheduledTaskBaseRef",
-  )(function* (cwd: string) {
+  )(function* (cwd: string, startFromOrigin: boolean) {
     const remoteName = yield* gitDriver
       .resolvePrimaryRemoteName(cwd)
       .pipe(Effect.orElseSucceed(() => null));
@@ -3024,6 +3047,8 @@ const make = Effect.gen(function* () {
         : [remoteDefault, ...conventional]) {
         // Launch resolves a bare name through a local branch's upstream, or else assumes `origin`.
         if (yield* refExists(cwd, `refs/remotes/${remoteName}/${branch}`)) {
+          // Without a fetch, the remote-tracking branch can be older than the local one.
+          if (!startFromOrigin && (yield* refExists(cwd, `refs/heads/${branch}`))) return branch;
           return `${remoteName}/${branch}`;
         }
       }
@@ -3040,10 +3065,15 @@ const make = Effect.gen(function* () {
   )(function* (boundToThread: boolean, projectId: ProjectId) {
     if (boundToThread) return { type: "root" as const };
     const { workspaceRoot } = yield* requireProject(projectId);
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
+    const startFromOrigin = resolveProjectSettings(settings, projectId).settings
+      .newWorktreesStartFromOrigin;
     return {
       type: "worktree" as const,
-      baseRef: yield* resolveScheduledTaskBaseRef(workspaceRoot),
-      startFromOrigin: true,
+      baseRef: yield* resolveScheduledTaskBaseRef(workspaceRoot, startFromOrigin),
+      startFromOrigin,
     };
   });
 
@@ -3484,6 +3514,13 @@ const make = Effect.gen(function* () {
               yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
             }
           }).pipe(
+            // A steer dismisses an open card. One the agent had not read yet came before the card.
+            // Closing leaves an answered card as it is, so the loop above still reads the answer.
+            Effect.raceFirst(
+              threadManagement
+                .awaitUserSteer(threadId)
+                .pipe(Effect.andThen(closeCard), Effect.andThen(Effect.never)),
+            ),
             Effect.timeoutOption(
               Duration.millis(
                 Math.min(
@@ -3627,7 +3664,7 @@ const make = Effect.gen(function* () {
         } else {
           yield* Effect.forEach(
             toScan,
-            (provider) => scanWorkspace(provider.instanceId, cwd, { modelsOnly: true }),
+            (provider) => scanWorkspace(provider.instanceId, cwd, { modelLookup: "list" }),
             {
               concurrency: "unbounded",
               discard: true,
@@ -4898,11 +4935,26 @@ const make = Effect.gen(function* () {
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           ...(scope.questionCursor !== undefined ? { questionCursor: scope.questionCursor } : {}),
           timeoutMs,
+          ...(scope.thread === undefined
+            ? {}
+            : { giveUp: threadManagement.awaitUserSteer(scope.thread.threadId) }),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })
         .pipe(Effect.mapError(threadManagementFailure));
       const status = result.run === null ? "idle" : runOutcome(result.run);
+      const failureCode =
+        scope.client?.linked === true && result.run?.status === "failed"
+          ? latestRootProviderFailure(
+              result.run,
+              (yield* threadManagement
+                .getThreadRecords(input.threadId, ["turnItems"], {
+                  turnItemTypes: ["error"],
+                  turnItemRunIds: [result.run.id],
+                })
+                .pipe(Effect.mapError(threadManagementFailure))).turnItems,
+            )?.code
+          : undefined;
       // A task's first run carries no task id; the child's untagged runs continue that task
       // until it has a result.
       const taskId =
@@ -4989,6 +5041,7 @@ const make = Effect.gen(function* () {
               resultRun: { runId: result.resultRun.id, status: runOutcome(result.resultRun) },
             }),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
+        ...(failureCode == null ? {} : { failureCode }),
       } satisfies OrchestratorMcpThreadWaitResult;
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {

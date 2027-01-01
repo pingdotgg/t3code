@@ -187,7 +187,7 @@ export function useComposerAttachmentIntake(input: {
     files: File[],
     options?: {
       readonly source?: ChatFileAttachment["source"];
-      readonly selection?: { start: number; end: number };
+      readonly selection?: { start: number; end: number } | undefined;
       readonly skipImageInlineChip?: boolean;
       readonly focus?: boolean;
       /** Opened by a caller whose own preparation (a recording, a file read) came first. */
@@ -697,16 +697,51 @@ export function useComposerAttachmentIntake(input: {
     return { inserted: insertedAny, staged: stagedCount };
   };
 
+  const pastedTextFile = (text: BlobPart) =>
+    new File(
+      [text],
+      // The store, unlike composerFilesRef, already holds a paste folded earlier in this tick.
+      nextPastedTextFileName([
+        ...(existingAttachmentNames ?? []),
+        ...(getComposerDraft(attachmentDraftTarget)?.files ?? []).map((file) => file.name),
+      ]),
+      { type: "text/plain;charset=utf-8" },
+    );
+
+  // A chip inserted into an open composition repeats its text. Images wait after compressing instead.
+  const stageAfterComposition: typeof stageAddition = async (addition, files, options) => {
+    const composed = files.some((file) => classifyComposerAttachmentFile(file) === "file")
+      ? composerEditorRef.current?.waitForComposition(
+          AbortSignal.timeout(10_000),
+          attachmentTargetKey,
+        )
+      : undefined;
+    if (!composed) return stageAddition(addition, files, options);
+    let result = { inserted: false, staged: 0 };
+    await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
+      await composed;
+      // Another large paste may have taken the name during the wait.
+      const named =
+        options?.source?._tag === "pasted-text" ? files.map((file) => pastedTextFile(file)) : files;
+      // The commit moved the text, so the chip goes to the caret instead of the paste-time range.
+      result = await stageAddition(addition, named, { ...options, selection: undefined });
+      return result.staged > 0;
+    });
+    return result;
+  };
+
   /** Resolves with whether inline references were inserted and how many attachments the draft took. */
   const stageComposerAttachments = (
     files: File[],
     options?: Parameters<typeof stageAddition>[2],
   ): ReturnType<typeof stageAddition> => {
-    if (options?.addition) return stageAddition(options.addition, files, options);
+    if (options?.addition) return stageAfterComposition(options.addition, files, options);
     // Opened in the tick the user added them, so whatever joins the draft while these compress
     // or are read goes behind them. A .finally() call: the React Compiler cannot compile try/finally.
     const addition = beginAttachmentAddition();
-    return stageAddition(addition, files, options).finally(() => endAttachmentAddition(addition));
+    return stageAfterComposition(addition, files, options).finally(() =>
+      endAttachmentAddition(addition),
+    );
   };
 
   const addComposerAttachments = async (
@@ -776,15 +811,7 @@ export function useComposerAttachmentIntake(input: {
       return true;
     }
 
-    // The store, unlike composerFilesRef, already holds a paste folded earlier in this tick.
-    const draftFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
-    const foldedFileName = nextPastedTextFileName([
-      ...(existingAttachmentNames ?? []),
-      ...draftFiles.map((file) => file.name),
-    ]);
-    const foldedFile = new File([plainText], foldedFileName, {
-      type: "text/plain;charset=utf-8",
-    });
+    const foldedFile = pastedTextFile(plainText);
     if (foldedFile.size > fileStagingLimit) {
       if (!wouldExceedInputLimit) return false;
       toastManager.add({

@@ -628,6 +628,10 @@ export function BranchPickerScreen(props: {
             <View className="items-center py-4">
               <AppActivityIndicator />
             </View>
+          ) : props.error ? (
+            <Text className="px-4 py-4 text-center text-sm text-foreground-muted">
+              {props.error}
+            </Text>
           ) : null
         }
         onEndReached={props.hasMore ? props.onLoadMore : undefined}
