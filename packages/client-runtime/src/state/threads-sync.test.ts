@@ -265,6 +265,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
             })
           : Option.none(),
       ),
+    hasThread: () => Effect.succeed(options?.cached !== undefined),
     saveThread: (environmentId, thread) =>
       Ref.update(savedThreads, (current) => [...current, thread]).pipe(
         Effect.andThen(options?.saveThread?.(environmentId, thread) ?? Effect.void),
@@ -2323,6 +2324,40 @@ describe("EnvironmentThreads", () => {
       const unpagedLoads = yield* Ref.get(unpaged.loaderCalls);
       yield* unpaged.saveLatestThreadPage(() => true);
       expect(yield* Ref.get(unpaged.loaderCalls)).toBe(unpagedLoads);
+    }),
+  );
+
+  it.effect("saves a missing page only once no open thread is still loading", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        socketSnapshots: true,
+        httpSnapshot: {
+          _tag: "present",
+          snapshot: { snapshotSequence: 11, projection: BASE_PROJECTION },
+          history: { historyCursor: null, hasMoreHistory: false },
+        },
+      });
+      yield* awaitSubscriptionCount(harness, 1);
+      const threads = yield* harness.threads;
+      const environmentId = TARGET.environmentId;
+
+      const save = yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* threads
+            .changes({ environmentId, threadId: ThreadId.make("opening-thread") })
+            .pipe(Stream.runDrain, Effect.forkScoped);
+          yield* awaitSubscriptionCount(harness, 2);
+          const loads = yield* Ref.get(harness.loaderCalls);
+          const saving = yield* threads
+            .saveMissingPage({ environmentId, threadId: THREAD_ID })
+            .pipe(Effect.forkDetach({ startImmediately: true }));
+          yield* TestClock.adjust("5 seconds");
+          expect(yield* Ref.get(harness.loaderCalls)).toBe(loads);
+          return saving;
+        }),
+      );
+      yield* Fiber.join(save);
+      expect(yield* Ref.get(harness.backgroundSaves)).toMatchObject([{ snapshotSequence: 11 }]);
     }),
   );
 

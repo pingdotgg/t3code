@@ -145,6 +145,11 @@ export class EnvironmentCacheStore extends Context.Service<
       Option.Option<OrchestrationV2ThreadDetailSnapshot>,
       ConnectionPersistenceError
     >;
+    /** Whether a copy is stored, without decoding it. */
+    readonly hasThread: (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+    ) => Effect.Effect<boolean, ConnectionPersistenceError>;
     readonly saveThread: (
       environmentId: EnvironmentId,
       snapshot: OrchestrationV2ThreadDetailSnapshot,

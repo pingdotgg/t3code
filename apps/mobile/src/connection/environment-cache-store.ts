@@ -400,6 +400,11 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
             : Option.none(),
       }),
     ),
+    hasThread: Effect.fn("MobileEnvironmentCache.hasThread")((environmentId, threadId) =>
+      database
+        .hasCache(environmentId, "thread", threadId)
+        .pipe(Effect.mapError(mapDatabaseError("load-thread"))),
+    ),
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
       yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>

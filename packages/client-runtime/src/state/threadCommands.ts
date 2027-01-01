@@ -240,6 +240,17 @@ export function createThreadEnvironmentAtoms<R, E>(
     });
   });
 
+  const saveMissingPage = Effect.fn("ThreadCommands.saveMissingPage")(function* (input: {
+    readonly threadId: ThreadId;
+  }) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const threads = yield* EnvironmentThreads.EnvironmentThreads;
+    yield* threads.saveMissingPage({
+      environmentId: supervisor.target.environmentId,
+      threadId: input.threadId,
+    });
+  });
+
   // Runs whether or not the server accepted the interrupt, so a stale cached item still
   // settles when Stop had nothing to interrupt; the interrupt's own failure still surfaces.
   // The repair is detached: its lookups must not hold the thread's serial command key, and
@@ -388,6 +399,15 @@ export function createThreadEnvironmentAtoms<R, E>(
     saveLatestPage: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:save-latest-page",
       execute: saveLatestPage,
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId }) => `latest-page:${environmentId}`,
+      },
+    }),
+    saveMissingPage: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:save-missing-page",
+      execute: saveMissingPage,
       scheduler,
       concurrency: {
         mode: "serial",

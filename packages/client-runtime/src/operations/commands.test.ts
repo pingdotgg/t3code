@@ -607,6 +607,7 @@ describe("V2 environment commands", () => {
               changes: () => updates,
               loadEarlier: () => Effect.die("unused"),
               saveLatestPage: () => Effect.void,
+              saveMissingPage: () => Effect.void,
               forget: () => Effect.void,
               reconcilePendingWork: () => Effect.void,
             }),

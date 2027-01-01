@@ -5,6 +5,7 @@ import {
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
   createThreadActiveAgentCountAtom,
+  createShownThreadPages,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
@@ -17,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
+import { useEffect } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -198,3 +200,26 @@ export const installIdleThreadPages = () =>
         { reportFailure: false },
       ),
   });
+
+/** Saves the page of each thread whose row stays on screen and that has no saved copy. */
+const shownThreadPages = createShownThreadPages(({ environmentId, threadId }) =>
+  runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.saveMissingPage,
+    { environmentId, input: { threadId } },
+    { reportFailure: false },
+  ),
+);
+
+/** For a thread list row. `wanted` is false for a working thread, whose page would be out of date. */
+export function useShownThreadPage(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  wanted: boolean,
+) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports which rows are mounted to the page saver
+  useEffect(
+    () => (wanted ? shownThreadPages.show({ environmentId, threadId }) : undefined),
+    [environmentId, threadId, wanted],
+  );
+}

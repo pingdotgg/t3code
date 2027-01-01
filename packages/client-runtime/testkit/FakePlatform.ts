@@ -459,6 +459,8 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               return Option.fromNullishOr(threadCache.get(threadKey(environmentId, threadId)));
             },
           ),
+          hasThread: (environmentId, threadId) =>
+            Effect.sync(() => threadCache.has(threadKey(environmentId, threadId))),
           saveThread: (environmentId, snapshot) =>
             Effect.sync(() => {
               counters.threadSaves += 1;

@@ -312,6 +312,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
             snapshotSequence: 10,
             projection: streamingProjection(options?.initialText ?? "Hel"),
           }),
+        hasThread: () => Effect.succeed(true),
         saveThread: () => Effect.void,
         saveThreadIfNewer: () => Effect.succeed(false),
         removeThread: () => Effect.void,

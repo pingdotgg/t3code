@@ -1,3 +1,4 @@
+import { isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   threadGroupRowLayout,
   type ThreadGroupDestination,
@@ -23,7 +24,11 @@ import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
-import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
+import {
+  staleThreadRowEnvironmentIdsAtom,
+  threadEnvironment,
+  useShownThreadPage,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
@@ -1605,6 +1610,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         showBadge: providerInstance.showBadge,
       })
     : null;
+  useShownThreadPage(
+    thread.environmentId,
+    thread.id,
+    !props.preview && !isThreadRunWorking(thread),
+  );
   const livePr = useThreadPr(props.preview ? null : thread);
   const pr = props.preview ? presentThreadLinkedPullRequests(thread.pullRequests, m) : livePr;
   const prBadgeLabel = pr ? resolveThreadPrBadgeAction(pr, m).accessibilityLabel : null;

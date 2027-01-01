@@ -1,3 +1,4 @@
+import { isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
@@ -82,7 +83,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
-import { environmentThreadShells, warmThread } from "../../state/threads.ts";
+import { environmentThreadShells, useShownThreadPage, warmThread } from "../../state/threads.ts";
 import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
@@ -1297,6 +1298,7 @@ function ThreadListRowView(props: ThreadRowData) {
   // Until the host answers, only settle, snooze and their undo are offered: they can queue.
   const triageOnly = !denied && !canOperate;
 
+  useShownThreadPage(thread.environmentId, thread.id, !isThreadRunWorking(thread));
   const regenerating = thread.titleRegeneration != null;
   const folderTitleParts = searchTitleParts(thread.title, context.titleQuery);
 

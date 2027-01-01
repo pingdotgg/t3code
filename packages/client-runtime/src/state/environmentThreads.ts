@@ -2048,6 +2048,11 @@ export class EnvironmentThreads extends Context.Service<
      */
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
+     * `saveLatestPage` for a thread without a saved copy. It gives the connection up to any thread
+     * that opens, and starts over once that one has loaded.
+     */
+    readonly saveMissingPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
+    /**
      * Removes the saved copy of a thread its environment deleted. A reader that leaves before its
      * own delete event arrives does not save the thread again.
      */
@@ -2068,6 +2073,8 @@ const make = Effect.gen(function* () {
   const activeSyncs = new Map<string, Set<Deferred.Deferred<void>>>();
   // Threads whose latest page is loading. A deletion takes its thread out, which drops the page.
   const loadingPages = new Set<string>();
+  // Open threads that have nothing to show yet.
+  const opening = yield* SubscriptionRef.make<ReadonlySet<object>>(new Set());
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2139,6 +2146,15 @@ const make = Effect.gen(function* () {
       );
       const started = yield* Deferred.make<void>();
       yield* Effect.addFinalizer(() => Deferred.succeed(started, undefined));
+      const opened = SubscriptionRef.update(opening, (current) =>
+        current.has(started) ? new Set([...current].filter((entry) => entry !== started)) : current,
+      );
+      if (resume.snapshot === undefined) {
+        yield* Effect.acquireRelease(
+          SubscriptionRef.update(opening, (current) => new Set([...current, started])),
+          () => opened,
+        );
+      }
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
@@ -2157,6 +2173,11 @@ const make = Effect.gen(function* () {
         Stream.runForEach((next) =>
           SubscriptionRef.set(state, next).pipe(
             Effect.andThen(Deferred.succeed(started, undefined)),
+            Effect.andThen(
+              Option.isSome(next.data) || Option.isSome(next.error) || next.status === "deleted"
+                ? opened
+                : Effect.void,
+            ),
           ),
         ),
         Effect.forkScoped,
@@ -2166,7 +2187,7 @@ const make = Effect.gen(function* () {
     // A thread's subscription and its large projection go when its last reader leaves.
     idleTimeToLive: 0,
   });
-  return EnvironmentThreads.of({
+  const service: EnvironmentThreads["Service"] = EnvironmentThreads.of({
     changes: (ref, options) => {
       const key = threadKey(ref);
       if (!options?.onlyIfOpen)
@@ -2254,6 +2275,31 @@ const make = Effect.gen(function* () {
           ),
         );
     }, Effect.scoped),
+    saveMissingPage: Effect.fn("EnvironmentThreads.saveMissingPage")(
+      function* (ref) {
+        const until = (isOpening: boolean) =>
+          SubscriptionRef.changes(opening).pipe(
+            Stream.filter((current) => current.size > 0 === isOpening),
+            Stream.runHead,
+          );
+        let done = false;
+        while (!done) {
+          yield* until(false);
+          if (yield* cache.hasThread(ref.environmentId, ref.threadId)) return;
+          done = yield* service
+            .saveLatestPage(ref)
+            .pipe(Effect.as(true), Effect.raceFirst(until(true).pipe(Effect.as(false))));
+        }
+      },
+      (effect, ref) =>
+        effect.pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not look for the thread's saved page.").pipe(
+              Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
+            ),
+          ),
+        ),
+    ),
     forget: Effect.fn("EnvironmentThreads.forget")(function* (ref, deletedAt) {
       const key = threadKey(ref);
       loadingPages.delete(key);
@@ -2270,6 +2316,7 @@ const make = Effect.gen(function* () {
         );
     }, Effect.scoped),
   });
+  return service;
 });
 
 export const layer = Layer.effect(EnvironmentThreads, make);

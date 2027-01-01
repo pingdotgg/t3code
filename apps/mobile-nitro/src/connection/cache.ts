@@ -400,6 +400,12 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
             : Option.none(),
       }),
     ),
+    hasThread: Effect.fn("NitroCache.hasThread")((environmentId, threadId) =>
+      Effect.tryPromise({
+        try: () => t3Platform().cacheFilesSize(paths.thread(environmentId, threadId)),
+        catch: persistenceError("load-thread"),
+      }).pipe(Effect.map((size) => size > 0)),
+    ),
     saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
       yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>

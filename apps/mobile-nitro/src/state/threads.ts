@@ -17,6 +17,7 @@ import {
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
   createThreadActiveAgentCountAtom,
+  createShownThreadPages,
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
   createProjectHasThreadsAtom,
@@ -42,6 +43,7 @@ import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shar
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useEffect } from "react";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -547,3 +549,25 @@ export const installIdleThreadPages = () =>
         { reportFailure: false },
       ),
   });
+
+/** Saves the page of each thread whose row stays on screen and that has no saved copy. */
+const shownThreadPages = createShownThreadPages(({ environmentId, threadId }) =>
+  runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.saveMissingPage,
+    { environmentId, input: { threadId } },
+    { reportFailure: false },
+  ),
+);
+
+/** For a thread list row. `wanted` is false for a working thread, whose page would be out of date. */
+export function useShownThreadPage(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  wanted: boolean,
+) {
+  useEffect(
+    () => (wanted ? shownThreadPages.show({ environmentId, threadId }) : undefined),
+    [environmentId, threadId, wanted],
+  );
+}

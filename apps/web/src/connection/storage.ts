@@ -495,6 +495,22 @@ function readDatabaseValue(database: DatabaseHandle, storeName: string, key: IDB
   return withDatabase(database, (opened) => readDatabaseValueOnConnection(opened, storeName, key));
 }
 
+function countDatabaseValues(database: DatabaseHandle, storeName: string, key: IDBValidKey) {
+  return withDatabase(database, (opened) =>
+    Effect.callback<number, ConnectionTransientError>((resume) => {
+      try {
+        const request = opened.transaction(storeName, "readonly").objectStore(storeName).count(key);
+        request.addEventListener("error", () => {
+          resume(catalogFailure("read", request.error, msg("Unknown IndexedDB read error")));
+        });
+        request.addEventListener("success", () => resume(Effect.succeed(request.result)));
+      } catch (cause) {
+        resume(Effect.fail(catalogError("read", cause)));
+      }
+    }),
+  );
+}
+
 function writeDatabaseValue(
   database: DatabaseHandle,
   storeName: string,
@@ -1100,6 +1116,13 @@ export const layer = Layer.effectContext(
             Effect.mapError((cause) => persistenceError("load-thread", cause)),
           );
         },
+      ),
+      hasThread: Effect.fn("storage.hasThread")(
+        function* (environmentId, threadId) {
+          const key = threadCacheKey(environmentId, threadId);
+          return (yield* countDatabaseValues(database, THREAD_STORE_NAME, key)) > 0;
+        },
+        Effect.mapError((cause) => persistenceError("load-thread", cause)),
       ),
       saveThread: Effect.fn("storage.saveThread")(
         function* (environmentId, snapshot) {

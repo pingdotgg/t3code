@@ -113,6 +113,11 @@ export class MobileDatabase extends Context.Service<
       kind: ClientCacheKind,
       cacheKey: string,
     ) => Effect.Effect<Option.Option<string>, MobileDatabaseError>;
+    readonly hasCache: (
+      environmentId: EnvironmentId,
+      kind: ClientCacheKind,
+      cacheKey: string,
+    ) => Effect.Effect<boolean, MobileDatabaseError>;
     readonly loadCacheRow: (
       environmentId: EnvironmentId,
       kind: ClientCacheKind,
@@ -517,6 +522,16 @@ const makeLazy = Effect.fnUntraced(function* (open: () => Promise<SQLiteDatabase
         loadCacheRow(environmentId, kind, cacheKey).pipe(
           Effect.map(Option.map(({ payload }) => payload)),
         ),
+      ),
+      hasCache: Effect.fn("MobileDatabase.hasCache")((environmentId, kind, cacheKey) =>
+        withDatabase("load-cache", (database) =>
+          database.getFirstAsync(
+            "SELECT 1 FROM client_cache WHERE environment_id = ? AND kind = ? AND cache_key = ?",
+            environmentId,
+            kind,
+            cacheKey,
+          ),
+        ).pipe(Effect.map((row) => row !== null)),
       ),
       listCache: Effect.fn("MobileDatabase.listCache")((kind) =>
         withDatabase("list-cache", (database) =>
