@@ -273,6 +273,25 @@ export function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
   });
 }
 
+/**
+ * A saved year with only its prompts' providers from a newer read, which lacks the turns and spend
+ * of threads deleted since. A prompt that read lacks keeps the family it has.
+ */
+function withProviderFamilies(saved: WrappedHistory, read: WrappedHistory): WrappedHistory {
+  if (read.providerFamilies !== 1) return saved;
+  const keyOf = ({ threads }: WrappedHistory, { t, at }: WrappedHistory["prompts"][number]) =>
+    `${threads[t]} ${at}`;
+  const families = new Map(read.prompts.map((prompt) => [keyOf(read, prompt), prompt.f]));
+  return {
+    ...saved,
+    prompts: saved.prompts.map((prompt) => ({
+      ...prompt,
+      f: families.get(keyOf(saved, prompt)) ?? prompt.f,
+    })),
+    providerFamilies: 1,
+  };
+}
+
 export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
   if (
     reply.notModified !== true ||
@@ -1970,13 +1989,17 @@ export function createServerEnvironmentAtoms<R, E>(
             spend?.byDay !== undefined &&
             spend.items.every(({ d }) => d !== undefined),
         );
-        return Option.isSome(complete) && complete.value.spend?.byQuarterHour !== undefined
-          ? Effect.succeed(complete.value)
+        const finished = Option.filter(complete, ({ spend }) => spend?.byQuarterHour !== undefined);
+        return Option.isSome(finished) && finished.value.providerFamilies === 1
+          ? Effect.succeed(finished.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
               // A server that cannot load prices now answers without spend. A year that only lacks
               // quarter hours has nothing else to gain from that answer.
               Effect.map((history) =>
-                history.spend === undefined ? Option.getOrElse(complete, () => history) : history,
+                Option.match(history.spend === undefined ? complete : finished, {
+                  onNone: () => history,
+                  onSome: (year) => withProviderFamilies(year, history),
+                }),
               ),
               Effect.catchCauseIf(
                 (cause) => isUnknownRequestTag(cause),
@@ -1994,10 +2017,14 @@ export function createServerEnvironmentAtoms<R, E>(
                   );
                   if (Option.isNone(saved)) return rebuilt;
                   const old = saved.value;
-                  if (old.fromThreads !== 1 || old.namesRetired === 1) return Effect.succeed(old);
+                  const isCurrent = old.namesRetired === 1 && old.providerFamilies === 1;
+                  if (old.fromThreads !== 1 || isCurrent) return Effect.succeed(old);
                   // Threads that cannot be read now may have been when this year was saved.
                   return rebuilt.pipe(
-                    Effect.map((history) => (history.namesRetired === 1 ? history : old)),
+                    Effect.map((history) => {
+                      if (old.namesRetired === 1) return withProviderFamilies(old, history);
+                      return history.namesRetired === 1 ? history : old;
+                    }),
                     Effect.catchCause(() => Effect.succeed(old)),
                   );
                 },
@@ -2006,6 +2033,9 @@ export function createServerEnvironmentAtoms<R, E>(
                 duration: "2 minutes",
                 orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
               }),
+              Effect.catch((error) =>
+                Effect.fromOption(finished).pipe(Effect.mapError(() => error)),
+              ),
             );
       },
     }),

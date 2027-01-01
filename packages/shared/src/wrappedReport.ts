@@ -44,13 +44,31 @@ export const WRAPPED_VENDOR_NAMES: Readonly<Record<string, string>> = {
 export const retiredVendorName = (driver: string | null) =>
   driver === "grok" ? WRAPPED_VENDOR_NAMES[driver] : undefined;
 
+const driverFamilyOf = (driver: string | null): WrappedFamily =>
+  driver !== null && Object.hasOwn(DRIVER_FAMILY, driver) ? DRIVER_FAMILY[driver]! : "other";
+
+/**
+ * The provider that ran a prompt, regardless of the model's vendor. Without a `driver`, nothing
+ * tells what a removed instance was unless its id is a driver's, so the model is the best guess.
+ */
+export function wrappedPromptFamilyOf(
+  driver: string | null | undefined,
+  instanceId: string | null,
+  modelFamily: WrappedFamily,
+): WrappedFamily {
+  if (driver) return driverFamilyOf(driver);
+  const family = driverFamilyOf(instanceId);
+  return family === "other" ? modelFamily : family;
+}
+
+/** The model's family for model rankings and handoffs. */
 export function wrappedFamilyOf(driver: string | null, model: string): WrappedFamily {
   if (/claude/i.test(model)) return "claude";
   if (/gemini/i.test(model)) return "gemini";
   if (/gpt|codex/i.test(model)) return "codex";
   if (/grok/i.test(model)) return "cursor";
   if (/muse/i.test(model)) return "muse";
-  return (driver !== null && DRIVER_FAMILY[driver]) || "other";
+  return driverFamilyOf(driver);
 }
 
 /**
@@ -787,7 +805,8 @@ function spendReport(
   // Only compare prompt leader vs spend leader inside the priced window.
   const windowPrompts = prompts.filter((prompt) => prompt.sentAt >= sinceAt);
   const [topPromptFamily] = Array.from(
-    Map.groupBy(windowPrompts, (prompt) => prompt.family),
+    // Spend goes by who made the model, so the prompts beside it do too.
+    Map.groupBy(windowPrompts, (prompt) => prompt.model?.family ?? "other"),
     ([family, list]) => ({ family, count: list.length }),
   ).sort((a, b) => b.count - a.count);
   const [topSpendFamily] = Array.from(byFamily, ([family, usd]) => ({ family, usd })).sort(
@@ -795,6 +814,8 @@ function spendReport(
   );
   const spendShare = topSpendFamily ? topSpendFamily.usd / totalUsd : 0;
   const contrast =
+    // A missing model leaves only the provider family, which cannot establish the model leader.
+    windowPrompts.every((prompt) => prompt.model !== undefined) &&
     topPromptFamily &&
     topSpendFamily &&
     topPromptFamily.family !== topSpendFamily.family &&

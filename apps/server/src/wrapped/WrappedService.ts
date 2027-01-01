@@ -6,7 +6,11 @@ import {
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { COMPARED_FROM, WRAPPED_FROM, WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
-import { QUARTER_HOUR_MS, wrappedFamilyOf } from "@t3tools/shared/wrappedReport";
+import {
+  QUARTER_HOUR_MS,
+  wrappedFamilyOf,
+  wrappedPromptFamilyOf,
+} from "@t3tools/shared/wrappedReport";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -42,7 +46,9 @@ interface PromptRow {
   readonly source: string | null;
   readonly opening: string | null;
   readonly runId: string | null;
-  readonly driver: string | null;
+  readonly instanceId: string | null;
+  /** Null for a prompt that reached no provider. */
+  readonly ranDriver: string | null;
   readonly model: string | null;
 }
 
@@ -88,12 +94,16 @@ const make = Effect.gen(function* () {
       -- Past the 255 bytes a file name can have, so a path always shows its second slash.
       substr(ltrim(json_extract(message.payload_json, '$.text')), 1, 300) AS "opening",
       run.run_id AS "runId",
-      COALESCE(run.provider, thread.default_provider) AS "driver",
+      COALESCE(run.provider, thread.default_provider) AS "instanceId",
+      ran.driver AS "ranDriver",
       json_extract(COALESCE(run.payload_json, thread.payload_json), '$.modelSelection.model')
         AS "model"
     FROM orchestration_v2_projection_messages AS message
     JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = message.thread_id
     LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+    -- An instance can be removed or given another driver later. This keeps the one that ran.
+    LEFT JOIN orchestration_v2_projection_provider_threads AS ran
+      ON ran.provider_thread_id = run.provider_thread_id
     WHERE message.role = 'user'
       AND message.created_at >= ${WRAPPED_FROM}
       AND message.created_at < ${WRAPPED_UNTIL}
@@ -171,7 +181,13 @@ const make = Effect.gen(function* () {
   const compute = Effect.fn("WrappedService.compute")(function* (
     aliases: ReadonlyMap<string, string>,
   ) {
-    const resolveModel = makeModelResolver(aliases, yield* providers.getProviders);
+    const providerList = yield* providers.getProviders;
+    const resolveModel = makeModelResolver(aliases, providerList);
+    const drivers = new Map<string, string>(
+      providerList.map(({ instanceId, driver }) => [instanceId, driver]),
+    );
+    const listedDriver = (instanceId: string | null) =>
+      instanceId === null ? undefined : drivers.get(instanceId);
     const [promptRows, settledRows, turnRows, taskRows, rateTable] = yield* Effect.all([
       readPrompts.pipe(readOnly, Effect.mapError(readFailed)),
       readSettledThreads.pipe(readOnly, Effect.mapError(readFailed)),
@@ -188,8 +204,8 @@ const make = Effect.gen(function* () {
     };
     const models: WrappedModel[] = [];
     const modelIndexes = new Map<string, number>();
-    const model = (driver: string | null, id: string | null) => {
-      const named = id === null ? null : resolveModel(id, driver);
+    const model = (ranBy: string | null, id: string | null, driver = ranBy) => {
+      const named = id === null ? null : resolveModel(id, ranBy);
       if (!named) return undefined;
       const known = modelIndexes.get(named.name);
       if (known !== undefined) return known;
@@ -297,7 +313,9 @@ const make = Effect.gen(function* () {
 
     const prompts = promptRows
       .map((row): WrappedHistory["prompts"][number] => {
-        const named = model(row.driver, row.model);
+        // A driver can share its name with an instance of another one, so only instances are looked up.
+        const driver = row.ranDriver ?? listedDriver(row.instanceId);
+        const named = model(row.instanceId, row.model, driver ?? row.instanceId);
         const typed =
           !isSlashCommand({ text: row.opening ?? "", attachments: [] }) &&
           !row.messageId.startsWith("async-answer:") &&
@@ -305,10 +323,13 @@ const make = Effect.gen(function* () {
         return {
           t: thread(row.threadId),
           at: Date.parse(row.sentAt),
-          f:
+          f: wrappedPromptFamilyOf(
+            driver,
+            row.instanceId,
             named === undefined
-              ? wrappedFamilyOf(row.driver, row.model ?? "")
+              ? wrappedFamilyOf(row.instanceId, row.model ?? "")
               : models[named]!.family,
+          ),
           // A thread without stored runs only knows the last model it used.
           ...(row.runId === null || named === undefined ? {} : { m: named }),
           ...(row.source === "mobile" ? { phone: 1 } : {}),
@@ -322,7 +343,11 @@ const make = Effect.gen(function* () {
       settled: settledRows.map((row) => [thread(row.threadId), Date.parse(row.settledAt)] as const),
       turns,
       tasks: taskRows.map((row) => {
-        const from = model(row.fromDriver, row.fromModel);
+        const from = model(
+          row.fromDriver,
+          row.fromModel,
+          listedDriver(row.fromDriver) ?? row.fromDriver,
+        );
         const to = model(row.toDriver, row.toModel);
         return {
           t: thread(row.threadId),
@@ -335,6 +360,7 @@ const make = Effect.gen(function* () {
       threads: Array.from(threads.keys()),
       models,
       namesRetired: 1,
+      providerFamilies: 1,
       countsPaths: 1,
     } satisfies WrappedHistory;
   });

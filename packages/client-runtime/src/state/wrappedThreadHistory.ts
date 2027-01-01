@@ -15,6 +15,7 @@ import {
   WRAPPED_VENDOR_NAMES,
   wrappedFamilyOf,
   wrappedModelName,
+  wrappedPromptFamilyOf,
 } from "@t3tools/shared/wrappedReport";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -68,7 +69,7 @@ const readShells = Effect.fnUntraced(function* () {
 const readThread = (threadId: OrchestrationV2ThreadShell["id"]) =>
   request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
     threadId,
-    fields: ["runs", "subagents"],
+    fields: ["runs", "subagents", "providerThreads"],
   }).pipe(
     Effect.retry({ times: 1 }),
     Effect.catchTags({ OrchestrationV2GetThreadProjectionError: () => Effect.succeed(null) }),
@@ -96,6 +97,7 @@ function makeModels(providers: ServerConfig["providers"]) {
   return {
     models,
     familyOf,
+    listedDriver: (instanceId: string) => drivers.get(instanceId),
     // A retired provider is only listed while its settings are, and by default its id is its driver.
     driverOf: (instanceId: string) => drivers.get(instanceId) ?? instanceId,
     indexOf: (driver: string, id: string) => {
@@ -119,7 +121,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
   const [{ providers }, shells] = yield* Effect.all([getInitialServerConfig(), readShells()], {
     concurrency: 2,
   });
-  const { models, driverOf, familyOf, indexOf } = makeModels(providers);
+  const { models, driverOf, familyOf, indexOf, listedDriver } = makeModels(providers);
   const threads = new Map<string, number>();
   const thread = (id: string) => {
     const index = threads.get(id) ?? threads.size;
@@ -158,16 +160,22 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     // A server that does not know `fields` sends the thread itself, which is far too much to read.
     if (projection.turnItems.length > 0 || projection.visibleTurnItems.length > 0) return false;
     const runs = new Map(projection.runs.map((run) => [run.id, run]));
+    // An instance can be removed or given another driver later. This keeps the one that ran.
+    const ranBy = new Map(projection.providerThreads.map(({ id, driver }) => [id, driver]));
     for (const run of projection.runs) {
       addTurn(id, run.startedAt, run.completedAt);
       const at = DateTime.toEpochMillis(run.requestedAt);
       if (!CLIENT_MESSAGE_ID.test(run.userMessageId) || !within(at, FROM)) continue;
-      const driver = driverOf(run.providerInstanceId);
-      const m = indexOf(driver, run.modelSelection.model);
+      const { providerInstanceId, providerThreadId } = run;
+      const { model } = run.modelSelection;
+      const driver =
+        (providerThreadId === null ? undefined : ranBy.get(providerThreadId)) ??
+        listedDriver(providerInstanceId);
+      const m = indexOf(driver ?? providerInstanceId, model);
       prompts.push({
         t: thread(id),
         at,
-        f: familyOf(driver, run.modelSelection.model),
+        f: wrappedPromptFamilyOf(driver, providerInstanceId, familyOf(providerInstanceId, model)),
         ...(m === undefined ? {} : { m }),
       });
     }
@@ -198,6 +206,6 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
-    ...(isComplete ? { namesRetired: 1 } : {}),
+    ...(isComplete ? { namesRetired: 1, providerFamilies: 1 } : {}),
   } satisfies WrappedHistory;
 });
