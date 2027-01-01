@@ -95,6 +95,7 @@ describe("Cursor skills", () => {
         const builtinRoot = path.join(userHome, ".cursor", "skills-cursor");
         yield* writeSkill(builtinRoot, "loop", "---\ndescription: builtin loop\n---\n");
         yield* writeSkill(builtinRoot, "review", "---\ndescription: builtin review\n---\n");
+        yield* writeSkill(builtinRoot, "goal", "---\ndescription: builtin goal\n---\n");
         yield* writeSkill(builtinRoot, "ide-only", "---\nmetadata:\n  surfaces:\n    - ide\n---\n");
         yield* fileSystem.makeDirectory(path.join(userHome, ".codex"), { recursive: true });
         yield* fileSystem.writeFileString(
