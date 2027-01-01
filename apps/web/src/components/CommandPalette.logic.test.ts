@@ -177,7 +177,9 @@ describe("buildThreadActionItems", () => {
         runThread: async () => undefined,
       })[0]?.threadSearch;
 
-    expect(build()).toBe(build());
+    const subject = build();
+    expect(subject?.title).toBe(threads[0]!.title);
+    expect(build()).toBe(subject);
   });
 
   it("hides subagent threads and delegated tasks but keeps forks", () => {
