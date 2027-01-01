@@ -5105,7 +5105,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     /** While reconnecting: the new stream is open, so nothing OpenCode does from here on is missed. */
     let resubscribed = false;
     let reconnected = yield* Deferred.make<void>();
-    /** A new turn needs the stream, so it ends the pause before a reconnect. */
+    /** Turns being set up fail without the stream, so none may meet a pause before a reconnect. */
+    const startingTurns = new Set<ProviderAdapter.ProviderAdapterTurnInput>();
+    /** Ends a pause already under way. */
     let turnWaiting = yield* Deferred.make<void>();
     const emitLost = Effect.fnUntraced(function* (state: ThreadState) {
       const lost = state.lostTasks.splice(0);
@@ -5783,7 +5785,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               : Duration.zero;
             // Failures may contain URLs or response text; annotate only the tag and keep details in cause.
             const next = yield* (
-              Duration.isZero(delay)
+              Duration.isZero(delay) || startingTurns.size > 0
                 ? reconnect
                 : Deferred.await(turnWaiting).pipe(
                     Effect.timeoutOption(delay),
@@ -7323,6 +7325,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
       startTurn: Effect.fn("OpenCode2Adapter.startTurn")(
         function* (turnInput) {
+          startingTurns.add(turnInput);
           // Waited out before the session's gate, so a rollback or fork is not
           // held behind a reconnect.
           if (streamFailure !== undefined) {
@@ -7455,6 +7458,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               return { state, sessionId, turn, promptId };
             }),
           );
+          startingTurns.delete(turnInput);
           if (started === undefined) return;
           const { state, sessionId, turn, promptId } = started;
           yield* submit(sessionId, turnInput, state, turn, promptId).pipe(
@@ -7497,6 +7501,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         },
         (effect, turnInput) =>
           effect.pipe(
+            Effect.ensuring(Effect.sync(() => startingTurns.delete(turnInput))),
             Effect.mapError((cause) =>
               isProviderAdapterError(cause)
                 ? cause
