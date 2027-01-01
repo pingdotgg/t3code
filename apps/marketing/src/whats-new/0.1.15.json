@@ -1,0 +1,30 @@
+{
+  "version": "0.1.15",
+  "date": "2026-12-08",
+  "headline": "Read aloud, a friendlier first run, and environments you can name",
+  "note": "This release is about getting started faster and keeping track of where your agents run. We made the Welcome page set up your agents for you, and we gave every environment a name you choose once. We hope it makes your first hour and your hundredth a little smoother.",
+  "highlights": [
+    {
+      "title": "Read aloud",
+      "body": "Turn it on in Settings, Voice, and assistant replies can be read to you, with the current word highlighted."
+    },
+    {
+      "title": "Set up agents from the Welcome page",
+      "body": "Install and sign in to Claude Code, Codex, and Antigravity in numbered steps, with no commands to type.",
+      "surfaces": ["web", "desktop"]
+    },
+    {
+      "title": "Name an environment once",
+      "body": "Rename an environment from Settings or with t3 environment name, and every device shows the new name."
+    },
+    {
+      "title": "Pin favorite environments",
+      "body": "Pinned environments stay at the top of Settings and every environment picker."
+    },
+    {
+      "title": "Send and go to the next thread",
+      "body": "Cmd+Enter or Ctrl+Enter in an existing thread sends your reply and opens the next thread in the sidebar.",
+      "surfaces": ["web", "desktop"]
+    }
+  ]
+}

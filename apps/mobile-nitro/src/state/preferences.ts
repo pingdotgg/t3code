@@ -39,6 +39,12 @@ function systemLocales(): ReadonlyArray<string> {
 
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
+let foundSavedFile = false;
+
+/** Whether the first load found a preferences file, which a fresh install has not written yet. */
+export function hadSavedPreferences(): boolean {
+  return foundSavedFile;
+}
 
 /**
  * Reads and applies the saved preferences, once. Launch waits for it before the app module loads, so
@@ -50,6 +56,7 @@ export function loadPreferences(): Promise<void> {
 }
 
 function applyPreferences(raw: string | undefined): void {
+  foundSavedFile = raw !== undefined;
   const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);

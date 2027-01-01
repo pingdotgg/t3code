@@ -39,6 +39,7 @@ import {
   pruneIncomingShareImports,
   startIncomingShareInbox,
 } from "./features/sharing/IncomingShareProvider";
+import { installWhatsNew, presentPendingWhatsNew } from "./features/updates/whatsNew";
 import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
@@ -258,6 +259,7 @@ const Navigation = createStaticNavigation(RootStack);
 function handleNavigationStateChange(state: NavigationState | undefined): void {
   recordWorkspaceSelections(state);
   presentPendingIncomingShare();
+  presentPendingWhatsNew();
   resolvePendingNewTaskPromptLink(state);
   resolvePendingThreadPromptLink(state);
   if (!state) return;
@@ -327,6 +329,7 @@ const appServiceDisposers = [
   installIdleThreadPages(),
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
+  installWhatsNew(),
   installAgentNotificationNavigation(linkToAppPath),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),

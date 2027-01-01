@@ -68,6 +68,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
+import { presentSheet } from "../../ui/uikit.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -448,7 +449,7 @@ export function openQueueSheet(target: QueueTarget): void {
       sheet,
     );
   }
-  uikit().presentSheet(
+  presentSheet(
     sheet,
     mNow(msg({ context: "title of the queued messages sheet" })`Queued`),
     "",

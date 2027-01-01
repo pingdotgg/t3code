@@ -11,6 +11,7 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { WHATS_NEW_URL } from "../../releaseConfig.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentCacheSize } from "../../connection/cache.ts";
@@ -28,13 +29,14 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { copyText, hitchRecorder, shareFile } from "../../ui/uikit.ts";
+import { alert, copyText, hitchRecorder, shareFile } from "../../ui/uikit.ts";
 import { WebView } from "../../ui/WebView.tsx";
 import { openStorePage, storePlatform, storeUpdateAtom } from "../appStore/storeUpdate.ts";
 import { ActionRow, ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts";
 import { filterNitroLicenses, findNitroLicense, NITRO_LICENSES } from "./licenses.ts";
+import { openLatestWhatsNew } from "./whatsNew.tsx";
 
 export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -127,6 +129,7 @@ export function AboutScreen() {
           onPress={() => navigation.push("Legal", undefined)}
         />
       </GroupedSection>
+      {WHATS_NEW_URL === null ? null : <WhatsNewSection />}
       {presentations.size === 0 ? null : (
         <GroupedSection title={m(msg("Environments"))}>
           {[...presentations.entries()].map(([environmentId, presentation]) => {
@@ -149,6 +152,34 @@ export function AboutScreen() {
         </GroupedSection>
       )}
     </SettingsPage>
+  );
+}
+
+function WhatsNewSection() {
+  const m = useMessages();
+  const afterUpdates = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.whatsNewAfterUpdates,
+  );
+  return (
+    <GroupedSection title={m(msg("What's new"))}>
+      <GroupedRow
+        icon="star"
+        title={m(msg("Latest release"))}
+        chevron
+        onPress={() => {
+          void openLatestWhatsNew().then((opened) => {
+            if (!opened) alert(mNow(msg("Could not load what's new")), "");
+          });
+        }}
+      />
+      <ToggleRow
+        title={m(msg("Show after updates"))}
+        description={m(msg("Highlights from the latest release, shown once after each update."))}
+        value={afterUpdates}
+        onChange={(value) => void savePreferences({ whatsNewAfterUpdates: value })}
+      />
+    </GroupedSection>
   );
 }
 

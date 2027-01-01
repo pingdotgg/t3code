@@ -50,6 +50,7 @@
     "./windowsSystem": "./src/windowsSystem.ts",
     "./envTrampoline": "./src/envTrampoline.ts",
     "./semver": "./src/semver.ts",
+    "./whatsNew": "./src/whatsNew.ts",
     "./Net": "./src/Net.ts",
     "./DrainableWorker": "./src/DrainableWorker.ts",
     "./KeyedCoalescingWorker": "./src/KeyedCoalescingWorker.ts",

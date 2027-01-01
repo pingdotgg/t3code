@@ -2,6 +2,7 @@ import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
 import { mSource, msg, type Msg } from "gt-react-native";
 
+import { WHATS_NEW_URL } from "../updates/releaseConfig";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -317,6 +318,12 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsAbout: [
     msg({ context: "settings search keyword" })`version`,
+    ...(WHATS_NEW_URL
+      ? [
+          msg({ context: "settings search keyword" })`what's new`,
+          msg({ context: "settings search keyword" })`release notes`,
+        ]
+      : []),
     msg({ context: "settings search keyword" })`diagnostics`,
     msg({ context: "settings search keyword" })`client storage`,
     msg({ context: "settings search keyword" })`cache`,

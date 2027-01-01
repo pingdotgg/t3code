@@ -129,6 +129,11 @@ jobs:
           restore-keys: |
             nitro-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-
 
+      - &release-config
+        name: Configure release notes
+        run: |
+          echo 'export const WHATS_NEW_URL = "https://t3.codes/whats-new.json";' > apps/mobile-nitro/src/releaseConfig.ts
+
       - name: Prepare native iOS project
         run: vp run --filter @t3tools/mobile-nitro prepare:native
 
@@ -355,6 +360,8 @@ jobs:
 
       - name: Drop checkout credentials
         uses: ./.github/actions/drop-checkout-credentials
+
+      - *release-config
 
       - name: Build Android release APK
         uses: ./.github/actions/build-nitro-android

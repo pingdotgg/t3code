@@ -95,6 +95,7 @@ import {
   withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "./ProviderIcon.tsx";
+import { presentSheet } from "../../ui/uikit.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 export type DraftModelPickerTarget = {
@@ -1282,7 +1283,7 @@ function presentModelSheet(target: PickerTarget): void {
       sheet,
     );
   }
-  uikit().presentSheet(
+  presentSheet(
     sheet,
     // iOS leads with the search field alone.
     Platform.OS === "android" ? mNow(msg("Model")) : "",

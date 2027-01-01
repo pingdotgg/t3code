@@ -14153,5 +14153,15 @@
   "b6a3887f9f88accc": ["Różnie · połączono na ", ["count"], " z ", ["total"]],
   "48f84d1e9a268072": ["Różnie · zalogowano na ", ["count"], " z ", ["total"]],
   "e093287cf174e3bb": "Brak uprawnień do zmiany",
-  "2b2a670d42a82cb0": "Wyłączone"
+  "2b2a670d42a82cb0": "Wyłączone",
+  "36982ef92d797e0a": ["Nowości w ", ["version"]],
+  "2236af9573418240": "Wcześniejsze wydania znajdziesz na stronie wydań.",
+  "1b53218ff4514f86": "Zobacz wszystkie wydania",
+  "a28dff6e4d10f8e1": "Rozumiem",
+  "54dbb5cd196c3ccd": "Nie udało się wczytać nowości",
+  "17242ba1118392cb": "Najważniejsze zmiany z najnowszego wydania, pokazywane raz po każdej aktualizacji.",
+  "31312970482a9f6a": "Pokazuj po aktualizacjach",
+  "a1852f3f79f996a0": "Zobacz",
+  "3921cceee05d5540": "Nowości",
+  "0058feed2286adbf": "informacje o wydaniu lista zmian changelog nowości aktualizacja nowe funkcje"
 }

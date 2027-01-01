@@ -100,6 +100,8 @@ jobs:
     env:
       APP_VARIANT: production
       NODE_OPTIONS: --max-old-space-size=8192
+      # Official builds only: forks and source builds leave the "what's new" sheet off.
+      EXPO_PUBLIC_WHATS_NEW_URL: https://t3.codes/whats-new.json
     steps:
       - name: Validate TestFlight inputs
         if: github.event_name == 'workflow_dispatch' && inputs.profile == 'testflight'

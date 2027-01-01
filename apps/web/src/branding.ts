@@ -31,6 +31,8 @@ export const APP_DISPLAY_NAME =
   injectedDesktopAppBranding?.displayName ??
   formatAppDisplayName({ baseName: APP_BASE_NAME, stageLabel: APP_STAGE_LABEL });
 export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
+/** Set only by the official release workflow, so forks and source builds never fetch it. */
+export const WHATS_NEW_URL = import.meta.env.VITE_WHATS_NEW_URL?.trim() || null;
 // PR previews can't mark themselves in APP_VERSION without breaking the version-skew check against the server.
 export const RELEASE_CHANNEL =
   import.meta.env.DEV || import.meta.env.VITE_RELEASE_CHANNEL === "dev"

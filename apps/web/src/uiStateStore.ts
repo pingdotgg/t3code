@@ -189,6 +189,17 @@ function readPersistedState(): UiState | null {
   }
 }
 
+/** Whether this browser ran T3 Code before this load. */
+export const hadPersistedUiState = (() => {
+  try {
+    return [PERSISTED_STATE_KEY, ...LEGACY_PERSISTED_STATE_KEYS].some(
+      (key) => window.localStorage.getItem(key) !== null,
+    );
+  } catch {
+    return false;
+  }
+})();
+
 function writeTabProjectScope(projectKeys: readonly string[]): void {
   try {
     window.sessionStorage.setItem(TAB_PROJECT_SCOPE_KEY, JSON.stringify(projectKeys));

@@ -52,6 +52,7 @@ import {
 } from "./components/RenderErrorBoundary";
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
+import { WhatsNewSheet } from "./features/updates/WhatsNewSheet";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
 import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
@@ -280,6 +281,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
+  WhatsNew: msg("What's new"),
   Connections: msg("Environments"),
   ConnectionsNew: msg("Add Environment"),
 };
@@ -1058,6 +1060,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
         detent: 0.6,
         androidMaxDetent: 0.95,
       }),
+    }),
+    WhatsNew: createNativeStackScreen({
+      screen: WhatsNewSheet,
+      options: sheetRoute({ header: "solid", detent: 0.85, androidMaxDetent: 0.95 }),
     }),
     Connections: createNativeStackScreen({
       screen: ConnectionsRouteScreen,
