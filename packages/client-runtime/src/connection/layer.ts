@@ -185,8 +185,9 @@ export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
     /**
-     * Leaves machines that connected out of the first T3 Connect status check. Only for a client
-     * that shows nothing about the tunnel of a machine it reaches directly.
+     * Leaves machines that are connected out of the T3 Connect status checks at launch, on a
+     * return to the app and after an outage. Only for a client that shows nothing about the tunnel
+     * of a machine it reaches directly.
      */
     readonly skipConnectedStatusChecks?: boolean;
   };

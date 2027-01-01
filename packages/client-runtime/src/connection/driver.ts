@@ -93,10 +93,14 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 const NEARBY_ROUTE_GRACE_MS = 100;
 
 const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
-// How long a socket with headers has to open, and then to become ready, before a socket with a
-// ticket opens beside it. This is the most that a host which cannot handle one adds to a connect.
+// How long a socket with headers has to open before a socket with a ticket opens beside it. This is
+// the most that a host which cannot handle one adds to a connect.
 const HEADER_SOCKET_PATIENCE = "1 second";
-// What a slow one gets once its host no longer answers, before the next route has its turn.
+// Once it opened, the headers have worked. Its first sync can still take seconds, because a launch
+// keeps the app too busy to read the answer. A host that refuses the token closes the socket, which
+// ends the wait at once.
+const HEADER_SYNC_PATIENCE = "5 seconds";
+// What one that has not opened gets once its host no longer answers, before the next route's turn.
 const HEADER_SOCKET_LAST_CHANCE = "5 seconds";
 // How long a check holds for the attempt that made it. This is what covers a move between networks
 // of one kind, such as from Wi-Fi to Wi-Fi: a client reports a new kind of network, and going
@@ -409,9 +413,9 @@ export const make = Effect.gen(function* () {
     Stream.runForEach(leaveNetwork),
     Effect.forkScoped,
   );
-  // Some connects go on while the device is offline, and it can come back on another network. Only
-  // the move back counts: mobile repeats "online" on every return to the app, and leaving ends the
-  // header sockets that are still opening.
+  // Going offline leaves the network, and so does coming back, perhaps on another one: some connects
+  // go on in between. A repeated "online" does not, which mobile reports on every return to the app.
+  // Leaving ends the header sockets that are still opening.
   let offline = false;
   yield* connectivity.changes.pipe(
     Stream.filter((status) => {
@@ -715,11 +719,12 @@ export const make = Effect.gen(function* () {
       Effect.forkIn(headerScope, { startImmediately: true }),
     );
 
-    const inTime = Effect.timeoutOption(HEADER_SOCKET_PATIENCE);
     const failedOrSlow = Fiber.join(headerSocket).pipe(
-      inTime,
+      Effect.timeoutOption(HEADER_SOCKET_PATIENCE),
       Effect.flatMap((opened) =>
-        Option.isNone(opened) ? Effect.succeedNone : opened.value.session.ready.pipe(inTime),
+        Option.isNone(opened)
+          ? Effect.succeedNone
+          : opened.value.session.ready.pipe(Effect.timeoutOption(HEADER_SYNC_PATIENCE)),
       ),
       Effect.catch(() => Effect.succeedNone),
       Effect.flatMap((ready) => (Option.isNone(ready) ? Clock.monotonicTimeNanos : Effect.never)),
@@ -735,14 +740,17 @@ export const make = Effect.gen(function* () {
     // The token leaves later than the check of its address.
     const lateTicket = failedOrSlow.pipe(
       Effect.andThen(checkAgain(headerRoute)),
-      // A socket that is only slow can still become ready, which ends the race below.
+      // A socket that is only slow to open can still become ready, which ends the race below. One
+      // that opened has had its time.
       Effect.tapError(() =>
-        Fiber.join(headerSocket).pipe(
-          Effect.andThen(({ session }) => session.ready),
-          Effect.timeout(HEADER_SOCKET_LAST_CHANCE),
-          Effect.andThen(Effect.never),
-          Effect.ignore,
-        ),
+        headerSocket.pollUnsafe() !== undefined
+          ? Effect.void
+          : Fiber.join(headerSocket).pipe(
+              Effect.andThen(({ session }) => session.ready),
+              Effect.timeout(HEADER_SOCKET_LAST_CHANCE),
+              Effect.andThen(Effect.never),
+              Effect.ignore,
+            ),
       ),
       Effect.andThen(requestTicket),
     );

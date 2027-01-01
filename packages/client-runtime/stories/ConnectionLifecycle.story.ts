@@ -214,8 +214,74 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  // Whatever a host does with header sockets, they may only cost a connect two seconds.
-  for (const headerSockets of ["ignored", "closed", "silent"] as const) {
+  // A launch can keep the app too busy to read the answer of a socket that opened long ago.
+  for (const provenBefore of [true, false]) {
+    it.effect(
+      `a header socket that syncs seconds after it opened is kept, ${provenBefore ? "also" : "even"} where headers ${provenBefore ? "worked before" : "are new"}`,
+      () => {
+        const address = "http://192.168.1.74:3773/";
+        const box = Story.Host.define(`env-busy-launch-${provenBefore}`, {
+          label: "Busy Launch",
+          httpBaseUrl: "http://192.168.1.74:3773",
+          dpopEnabled: true,
+        });
+        const answer = Deferred.makeUnsafe<void>();
+        const saved: Array<boolean> = [];
+        const counts = {
+          socketCount: 1,
+          httpRequests: {
+            pathname: "/api/auth/websocket-ticket/rpc",
+            count: provenBefore ? 0 : 1,
+          },
+        };
+        return Story.make({
+          name: `header-socket-slow-sync-${provenBefore}`,
+          connection: { directWebSocketHeaders: "dpop" },
+          hosts: [box],
+        })(
+          Story.do("the host's first answer stays unread", (state) => {
+            state.host(box).setDeferInitialConfig(answer);
+          }),
+          Story.Client.pair(box),
+          Story.Client.awaitPhase(box, "connecting"),
+          Story.advance("200 millis"),
+          Story.settle(12),
+          Story.do("the socket opened", (state) => {
+            expect(state.host(box).sockets.map(({ readyState }) => readyState)).toEqual([
+              WebSocket.OPEN,
+            ]);
+          }),
+          Story.advance("2 seconds"),
+          Story.settle(12),
+          Connection.expectTransport(box, counts),
+          Connection.expectState(box, { phase: "connecting" }),
+          Story.do("the app gets to it", () => Deferred.succeed(answer, undefined)),
+          Story.Client.awaitConnected(box, { minGeneration: 1 }),
+          Story.advance("10 seconds"),
+          Connection.expectTransport(box, counts),
+          Story.do("the address still counts as one that takes headers", () => {
+            expect(saved).toEqual(provenBefore ? [] : [true]);
+          }),
+        ).pipe(
+          Effect.provideService(HeaderAddressStore, {
+            load: Effect.succeed(provenBefore ? [address] : []),
+            set: (_environmentId, _httpBaseUrl, opens) =>
+              Effect.sync(() => {
+                saved.push(opens);
+              }),
+          }),
+        );
+      },
+    );
+  }
+
+  // What a host that cannot handle header sockets may cost a connect: nothing if it closes them, a
+  // second if they never open, and five for one that opens and then stays silent.
+  for (const [headerSockets, maxSteps] of [
+    ["ignored", 20],
+    ["closed", 10],
+    ["silent", 60],
+  ] as const) {
     it.effect(
       `a host with ${headerSockets} header sockets connects with a ticket soon after`,
       () => {
@@ -242,7 +308,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           Story.Client.pair(fresh),
           Story.advance("400 millis"),
           Connection.expectTransport(fresh, tickets(1)),
-          Connection.stepUntil(fresh, { step: "100 millis", maxSteps: 30, connected: true }),
+          Connection.stepUntil(fresh, { step: "100 millis", maxSteps, connected: true }),
           Connection.expectState(fresh, { phase: "connected" }),
 
           Story.Client.pair(box),
@@ -252,8 +318,9 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           Story.Host.dropSockets(box, { code: 1012 }),
           Story.Client.awaitPhase(box, "backoff"),
           Story.advance("400 millis"),
-          Connection.expectTransport(box, tickets(1)),
-          Connection.stepUntil(box, { step: "100 millis", maxSteps: 30, connected: true }),
+          Story.settle(12),
+          Connection.expectTransport(box, tickets(headerSockets === "closed" ? 2 : 1)),
+          Connection.stepUntil(box, { step: "100 millis", maxSteps, connected: true }),
           Connection.expectState(box, { phase: "connected" }),
           Connection.expectTransport(box, tickets(2)),
 
