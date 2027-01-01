@@ -4356,6 +4356,25 @@ it.effect("preview_open reports a tab it shows as visible once the client attach
   ).pipe(Effect.provide(layer)),
 );
 
+// regression: #70895 an open that had just asked for a reveal said that reopening would not show the tab
+it.effect.each([{ open: undefined }, { open: false }])(
+  "preview_open says a tab may still be opening only when it did not wait: $open",
+  ({ open }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker } = yield* ready;
+        const opened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, ...(open === undefined ? {} : { open }) },
+        });
+        expect(opened.visible).toBe(false);
+        expect(opened.notVisibleReason?.includes("may still be opening")).toBe(open === undefined);
+        expect(opened.notVisibleReason?.includes("will not show it")).toBe(open !== undefined);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.effect("browser automation stays available without an open tab", () =>
   Effect.scoped(
     Effect.gen(function* () {

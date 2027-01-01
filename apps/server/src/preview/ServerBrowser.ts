@@ -187,6 +187,10 @@ const REVEAL_DESKTOP_SHOWN_WAIT_MS = 3000;
 const NOT_VISIBLE_REASON =
   "No client has this tab on screen: the user is not looking at this thread, or its browser panel shows something else. The tab stays in this thread's browser panel. If the user should see it, tell them to open it there; opening it again will not show it.";
 
+// Without an explicit `open`, preview_open requests the reveal but does not wait for the client.
+const REVEAL_UNCONFIRMED_REASON =
+  "T3 Code asked the user's app to show this tab and did not wait for it, so it may still be opening. Read preview_status before you tell the user it is not on screen. If it stays hidden, call preview_open with this tabId and open true.";
+
 const DESKTOP_MISSED_WARNING =
   "The desktop app did not take this tab, usually because no T3 Code window is open. It runs in T3's separate headless browser, which does not share the desktop app's sign-ins or cookies, and some sites refuse to sign in there. If the page needs the user's accounts, ask them to open the T3 Code window, then open the page again in a new tab (reuseExistingTab false).";
 
@@ -2603,6 +2607,7 @@ const make = Effect.gen(function* () {
     tab: ServerTab | undefined,
     agentSessionId?: string,
     explicitReveal = false,
+    notVisibleReason = NOT_VISIBLE_REASON,
   ): Promise<PreviewAutomationStatus> => {
     if (!tab) {
       return {
@@ -2635,7 +2640,7 @@ const make = Effect.gen(function* () {
     return {
       available: true,
       visible,
-      ...(visible ? {} : { notVisibleReason: NOT_VISIBLE_REASON }),
+      ...(visible ? {} : { notVisibleReason }),
       ...(tab.desktopMissed ? { profileWarning: DESKTOP_MISSED_WARNING } : {}),
       tabId: tab.tabId,
       url: statusUrl,
@@ -3383,7 +3388,12 @@ const make = Effect.gen(function* () {
                 tab.onViewerActive = null;
               }
             }
-            return statusWithTitle(tab, request.agentSessionId, reveal === true);
+            return statusWithTitle(
+              tab,
+              request.agentSessionId,
+              reveal === true,
+              reveal === undefined ? REVEAL_UNCONFIRMED_REASON : undefined,
+            );
           },
           deadlineMs,
           Boolean(existing && url),
