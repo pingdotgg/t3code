@@ -98,6 +98,10 @@ const BARE_PACKAGE_VERSION_PATTERN =
 // 3.14, 1.2.3 or 1.2.3-beta and nothing else: URL parsing would expand 1.2.3 to the IPv4 address 1.2.0.3.
 // A port, path, query or fragment makes it an address, whose contents must not reach a search engine.
 const BARE_VERSION_PATTERN = /^(?:\d+\.){1,2}\d[^\s@:/?#\\.]*\.?$/;
+// v1.2.3-beta, python-3.12-rc1 or 1.2.3+build.abc can parse as hosts. Require a digit
+// after each prerelease dot so a domain like v1.2.3-beta.dev still opens directly.
+const TAGGED_VERSION_PATTERN =
+  /^(?:[a-z][a-z\d-]*-)?v?(?:\d+\.){1,2}\d+(?:-[a-z\d-]+(?:\.\d[a-z\d-]*)*)?(?:\+[a-z\d.-]+)?\.?$/i;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const PROTOCOL_RELATIVE_AUTHORITY_PATTERN = /^\/\/[^/?#\\\s]/;
@@ -206,7 +210,9 @@ export function resolveAddressBarInput(
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
     const version =
-      BARE_VERSION_PATTERN.test(address) || BARE_PACKAGE_VERSION_PATTERN.test(address);
+      BARE_VERSION_PATTERN.test(address) ||
+      TAGGED_VERSION_PATTERN.test(address) ||
+      BARE_PACKAGE_VERSION_PATTERN.test(address);
     if (!protocolRelative && (version || BARE_EMAIL_PATTERN.test(address))) {
       let opensDirectly = false;
       try {
