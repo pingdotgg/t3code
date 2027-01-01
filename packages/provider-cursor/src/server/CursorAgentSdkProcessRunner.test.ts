@@ -108,6 +108,7 @@ rl.on("line", (line) => {
     if (mode === "background-shell" && req.listenBackgroundShells) {
       send({ type: "backgroundShell", sessionId: req.sessionId, event: { type: "started", id: "sh-1", pid: 4101, command: "sleep 60" } });
       send({ type: "backgroundShell", sessionId: req.sessionId, event: { type: "started", id: "sh-2", pid: 4102, command: "tail -f" } });
+      send({ type: "backgroundShell", sessionId: req.sessionId, event: { type: "started", id: "sh-3", pid: 4103, command: "pnpm dev" } });
     }
     return;
   }
@@ -695,7 +696,7 @@ describe("CursorAgentSdkProcessRunner", () => {
   );
 
   it.live(
-    "forwards background shell events across IPC, routes stop(), and ends orphans on worker crash",
+    "forwards background shell events across IPC, routes stop(), and reports orphans as lost on worker crash",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -735,7 +736,7 @@ describe("CursorAgentSdkProcessRunner", () => {
           yield* run.wait;
 
           // Stopping sh-1 triggers a worker-side ended event, then the fake worker crashes to
-          // verify sh-2 gets a synthesized ended(stopped: true) event.
+          // verify the shells it took are reported together as lost.
           const stopFirst = yield* Deferred.await(startedFirst);
           stopFirst();
           yield* Deferred.await(bothEnded);
@@ -743,6 +744,7 @@ describe("CursorAgentSdkProcessRunner", () => {
           assert.deepEqual(events, [
             { type: "started", id: "sh-1", pid: 4101, command: "sleep 60" },
             { type: "started", id: "sh-2", pid: 4102, command: "tail -f" },
+            { type: "started", id: "sh-3", pid: 4103, command: "pnpm dev" },
             {
               type: "ended",
               id: "sh-1",
@@ -752,17 +754,47 @@ describe("CursorAgentSdkProcessRunner", () => {
               exitCode: undefined,
               outputPath: undefined,
             },
-            {
-              type: "ended",
-              id: "sh-2",
-              pid: 4102,
-              command: "tail -f",
-              stopped: true,
-              exitCode: undefined,
-              outputPath: undefined,
-            },
+            { type: "lost", ids: ["sh-2", "sh-3"] },
           ]);
           yield* session.close;
+
+          // Shutting the runner down on purpose ends shells as stopped.
+          const shutdownEvents: Array<string> = [];
+          const shutdownEnded = yield* Deferred.make<void>();
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const scopedRunner =
+                yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+                  resolveLaunch: Effect.succeed({
+                    command: executable,
+                    args: [scriptPath],
+                    env: { FAKE_WORKER_MODE: "background-shell" },
+                  }),
+                  protocolLoggerFor: () => undefined,
+                });
+              const started = yield* Deferred.make<void>();
+              const scopedSession = yield* scopedRunner.open(openInput);
+              yield* scopedSession.send({
+                message: "watch it",
+                onBackgroundShell: (event) =>
+                  Effect.gen(function* () {
+                    if (event.type === "started") {
+                      if (event.id === "sh-3") yield* Deferred.succeed(started, undefined);
+                      return;
+                    }
+                    shutdownEvents.push(
+                      event.type === "ended" && event.stopped ? "stopped" : event.type,
+                    );
+                    if (shutdownEvents.length === 3 || event.type === "lost") {
+                      yield* Deferred.succeed(shutdownEnded, undefined);
+                    }
+                  }),
+              });
+              yield* Deferred.await(started);
+            }),
+          );
+          yield* Deferred.await(shutdownEnded);
+          assert.deepEqual(shutdownEvents, ["stopped", "stopped", "stopped"]);
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );
