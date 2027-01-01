@@ -15749,6 +15749,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           for (const toolUse of toolUses) {
             if (message.type === "assistant" && parentToolUseIdFromSdkMessage(message) === null) {
               context.unresolvedToolUseBatches.set(toolUse.id, message.message.id);
+              // A reply that was not streamed has no message_stop to start it.
+              yield* startSteerGrace(context);
             }
             const nativeToolInput = claudeNativeToolInputFromUnknown(toolUse.input);
             if (toolUse.name === "Agent") {
