@@ -1,4 +1,3 @@
-import { parseUrl } from "@t3tools/shared/url";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as Clock from "effect/Clock";
@@ -33,6 +32,7 @@ import {
   connectionRoutes,
   routeEntry,
   routeHttpBaseUrl,
+  routeHttpProtocol,
   routeKeepsItsHost,
   sendsTokenInClear,
   usableRoutes,
@@ -586,7 +586,7 @@ export const make = Effect.gen(function* () {
     checkDescriptor(
       prepared.httpBaseUrl,
       prepared.environmentId,
-      parseUrl(prepared.httpBaseUrl)?.protocol === "https:",
+      routeHttpProtocol(prepared.httpBaseUrl) === "https:",
     ).pipe(
       Effect.withSpan("ConnectionDriver.checkHost", {
         attributes: { "connection.target.kind": prepared.target._tag },
@@ -726,10 +726,11 @@ export const make = Effect.gen(function* () {
     { withHeaders, withTicket }: RemoteEnvironmentAuthorization.HeadersOrTicket<PreparedConnection>,
   ) {
     const { target, address, network } = headerRoute;
+    const canonicalAddress = canonicalHttpOrigin(address);
     const scope = yield* Scope.Scope;
     const headerScope = yield* Scope.fork(scope);
     const ticketScope = yield* Scope.fork(scope);
-    const headersWork = (yield* headerAddresses).has(canonicalHttpOrigin(address));
+    const headersWork = (yield* headerAddresses).has(canonicalAddress);
     let first: RouteConnection | undefined;
     let ticketOpens = false;
     // "synchronizing" gives the attempt more time, once per route. It is reported when the ticket
@@ -794,8 +795,8 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((now) => {
         // Leaving the network says nothing about the headers.
         if (Deferred.isDoneUnsafe(network)) return Effect.void;
-        ticketAddresses.set(canonicalHttpOrigin(address), now);
-        return recordHeaderAddress(target, address, false);
+        ticketAddresses.set(canonicalAddress, now);
+        return recordHeaderAddress(target, canonicalAddress, false);
       }),
       // A closed Android app has no timers, so there the socket with the ticket does not wait.
       Effect.raceFirst(appClosed),
@@ -826,7 +827,7 @@ export const make = Effect.gen(function* () {
             }))[0];
       // A token that had to be replaced was the reason, not the headers.
       if (first !== undefined && dpopToken(prepared) !== dpopToken(first.prepared)) {
-        ticketAddresses.delete(canonicalHttpOrigin(address));
+        ticketAddresses.delete(canonicalAddress);
       }
       ticketOpens = true;
       const session = yield* sessions.connect(prepared);
@@ -848,8 +849,8 @@ export const make = Effect.gen(function* () {
     );
     yield* Scope.close(loser, Exit.void);
     if (loser === ticketScope) {
-      ticketAddresses.delete(canonicalHttpOrigin(address));
-      yield* recordHeaderAddress(target, address, true);
+      ticketAddresses.delete(canonicalAddress);
+      yield* recordHeaderAddress(target, canonicalAddress, true);
     }
     yield* opened.session.ready;
     return opened;

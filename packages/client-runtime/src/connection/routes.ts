@@ -127,8 +127,12 @@ export function canonicalHttpOrigin(httpBaseUrl: string): string {
   return httpBaseUrl.replace(/\/+$/, "");
 }
 
-function routeHttpProtocol(httpBaseUrl: string | null): "http:" | "https:" | null {
+export function routeHttpProtocol(httpBaseUrl: string | null): "http:" | "https:" | null {
   if (httpBaseUrl === null) return null;
+  const plain = readPlainHttpUrl(httpBaseUrl);
+  if (plain !== null) {
+    return plain.origin.startsWith("https://") ? "https:" : "http:";
+  }
   const protocol = parseUrl(httpBaseUrl)?.protocol;
   return protocol === "http:" || protocol === "https:" ? protocol : null;
 }
@@ -279,12 +283,19 @@ export function upsertRoute(
       insertRoute(routes, route, { aheadOfSameKind: true });
 }
 
+export function findRoutesToSameAddress(
+  routes: ReadonlyArray<ConnectionRoute>,
+  route: ConnectionRoute,
+): ReadonlyArray<ConnectionRoute> {
+  const key = routeAddressKey(route);
+  return key === null ? [] : routes.filter((existing) => routeAddressKey(existing) === key);
+}
+
 export function findRouteToSameAddress(
   routes: ReadonlyArray<ConnectionRoute>,
   route: ConnectionRoute,
 ): ConnectionRoute | undefined {
-  const key = routeAddressKey(route);
-  return key === null ? undefined : routes.find((existing) => routeAddressKey(existing) === key);
+  return findRoutesToSameAddress(routes, route)[0];
 }
 
 function routeAddressKey(route: ConnectionRoute): string | null {
