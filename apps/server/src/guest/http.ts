@@ -189,17 +189,24 @@ const submitRoute = HttpRouter.add(
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const guestShares = yield* GuestShareService;
-    // The session is checked before the body is read, so only a guest can make the server parse
-    // and store up to 10 MB.
+    // The session is checked before the body is read, so only a guest who may send can make the
+    // server parse and store up to 10 MB.
     const shareId = requestedShareId(request);
     const session = sessionFor(request, shareId);
-    yield* guestShares.check(session);
+    yield* guestShares.checkSubmit(session);
     const submission = yield* readSubmission;
     if (submission === null || submission.fields.shareId !== shareId) return yield* badRequest;
     yield* guestShares.submit(session, submission.fields, submission.uploads);
     return HttpServerResponse.empty({ status: 204, headers: NO_STORE });
   }).pipe(
-    Effect.catchTags({ GuestShareAccessError: errorResponse }),
+    Effect.catchTags({
+      GuestShareAccessError: errorResponse,
+      GuestShareReadOnlyError: ({ message }) =>
+        HttpServerResponse.json(
+          { reason: "read_only", message },
+          { status: 409, headers: NO_STORE },
+        ),
+    }),
     // The parser's temporary files are removed once the response is ready.
     Effect.scoped,
   ),

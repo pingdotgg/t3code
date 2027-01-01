@@ -40,8 +40,17 @@ export const ThreadGuestMessage = Schema.Struct({
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
+/**
+ * `view` only watches. `propose` lets the guest propose messages that wait for the owner to send
+ * or dismiss. Absent on older links and requests, which default to `propose`.
+ */
+export const GuestShareAccess = Schema.Literals(["view", "propose"]);
+export type GuestShareAccess = typeof GuestShareAccess.Type;
+
 export const ThreadGuestShare = Schema.Struct({
   id: GuestShareId,
+  /** Absent on links made before access levels, which work as `propose`. */
+  access: Schema.optional(GuestShareAccess),
   /** The T3 Connect tunnel hostname the link points at. Guest routes require it to still serve. */
   host: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
@@ -52,10 +61,20 @@ export const ThreadGuestShare = Schema.Struct({
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 
+export const guestShareAccess = (share: Pick<ThreadGuestShare, "access">): GuestShareAccess =>
+  share.access ?? "propose";
+
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  /**
+   * Absent from clients older than access levels, which get the `propose` link they describe. A
+   * server older than access levels ignores it and makes a `propose` link.
+   */
+  access: Schema.optional(GuestShareAccess),
+});
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
