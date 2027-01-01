@@ -868,7 +868,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ? [
           {
             id: "thread-agents",
-            title: m(msg("Agents")),
+            title: isLead ? m(msg("Threads")) : m(msg("Agents")),
             icon: "person.2",
             onPress: openAgents,
           },
@@ -1888,7 +1888,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         revealedMessageId,
         windowsHost,
         cutOffRun: cutOffRun(hasMoreHistory ? items[0]?.item : undefined, projection?.runs ?? []),
-        hasSubagents,
+        // The lead's status row opens its threads.
+        hasSubagents: hasSubagents && lead === null,
         activeAgentCount,
         workflowAgents,
         environmentId,

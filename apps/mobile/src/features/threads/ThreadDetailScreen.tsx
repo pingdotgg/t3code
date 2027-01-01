@@ -595,6 +595,7 @@ function ThreadTimelineFeed(
       // Its turns are hidden, so the line below stands in for the feed's own working row.
       activeWorkStartedAt={null}
       runlessWorkActive={false}
+      onOpenAgents={undefined}
       statusLines={[
         ...(status === null
           ? []
@@ -610,6 +611,7 @@ function ThreadTimelineFeed(
                 label: leadStatusText(status, resolve),
                 active: status.kind === "working",
                 attention: status.kind === "threads" && status.needsYou,
+                ...(feedProps.onOpenAgents ? { onOpen: feedProps.onOpenAgents } : {}),
               },
             ]),
         ...(feedProps.statusLines ?? []),

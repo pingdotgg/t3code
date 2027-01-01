@@ -2344,8 +2344,10 @@ export function LeadStatusRow(props: {
   readonly text: string;
 }) {
   const theme = useTheme();
+  const { openAgents } = useActions();
   return (
-    <View
+    <Pressable
+      onPress={openAgents}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -2370,7 +2372,7 @@ export function LeadStatusRow(props: {
       <Text fontSize={12} fontWeight="medium" color={theme.muted} numberOfLines={1}>
         {props.text}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 
