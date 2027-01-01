@@ -53,6 +53,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
+import type { ProviderDriverError } from "./Errors.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -282,7 +283,7 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
-  readonly retryEmptyCatalog?: Effect.Effect<void>;
+  readonly refreshModels: Effect.Effect<void, ProviderDriverError>;
   readonly probeUsage?: Effect.Effect<AntigravityUsageResult>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
@@ -404,6 +405,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
   const usageRead = yield* FiberHandle.make();
   const catalogRetry = yield* FiberHandle.make();
+  // Manual refreshes and retries share only the running probe. Never reuse its result.
+  const refreshModels = yield* Effect.cachedWithTTL(options.refreshModels, 0);
   const needsCatalog = SubscriptionRef.get(metadata).pipe(
     Effect.map(({ draft }) => draft.status === "ready" && draft.models.length === 0),
   );
@@ -751,15 +754,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     // ACP can authenticate before the network is ready and return no models. Health checks
     // never open a session. Keep the handle occupied during each retry so an empty result
     // from the fresh process cannot start another retry loop.
-    const retry = options.retryEmptyCatalog;
-    if (retry && session === undefined && cwd === undefined && (yield* needsCatalog)) {
+    if (session === undefined && cwd === undefined && (yield* needsCatalog)) {
       yield* FiberHandle.run(
         catalogRetry,
         Effect.gen(function* () {
           for (const delay of ["30 seconds", "2 minutes"] as const) {
             yield* Effect.sleep(delay);
             if (!(yield* needsCatalog)) return;
-            yield* retry;
+            yield* refreshModels.pipe(Effect.ignore({ log: true }));
             if (!(yield* needsCatalog)) return;
           }
         }),
@@ -920,12 +922,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
       }),
     } satisfies ManagedServerProvider,
+    refreshModels,
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,
     // The new sign-in may be another account. Clear and republish its limits so a failed read
     // cannot fall back to them; the session start then reads the new account's limits.
-    onSignedIn: resetUsage.pipe(
+    onSignedIn: FiberHandle.clear(catalogRetry).pipe(
+      Effect.andThen(resetUsage),
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
@@ -940,7 +944,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ),
       Effect.asVoid,
     ),
-    onSignedOut: clearAccountMetadata(),
+    onSignedOut: FiberHandle.clear(catalogRetry).pipe(Effect.andThen(clearAccountMetadata())),
+    // A retry can itself report an auth error. Let it exit after publishing the warning.
     onAuthRequired: clearAccountMetadata(),
     snapshotForCwd,
   };

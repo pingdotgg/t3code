@@ -1276,8 +1276,8 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
-      retryEmptyCatalog: Effect.suspend((): Effect.Effect<void> =>
-        refreshModels().pipe(Effect.ignore({ log: true })),
+      refreshModels: Effect.suspend((): Effect.Effect<void, ProviderDriverError> =>
+        refreshModels(),
       ),
       probeUsage: usage.probe,
       usageAccess,
@@ -1501,7 +1501,7 @@ export const AntigravityDriver: ProviderDriver<
       textGeneration,
       auth: authFlow.controller,
       invalidateCaches: installation.invalidateUpdateCheck,
-      refreshModels,
+      refreshModels: () => provider.refreshModels,
     } satisfies ProviderInstance;
   }),
 };

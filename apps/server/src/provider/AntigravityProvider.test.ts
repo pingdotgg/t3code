@@ -155,7 +155,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   options: {
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
-    readonly retryEmptyCatalog?: Effect.Effect<void>;
+    readonly refreshModels?: Effect.Effect<void>;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
@@ -175,7 +175,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
-      ...(options.retryEmptyCatalog ? { retryEmptyCatalog: options.retryEmptyCatalog } : {}),
+      refreshModels: options.refreshModels ?? Effect.void,
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
@@ -468,7 +468,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       Effect.gen(function* () {
         let retries = 0;
         const harness = yield* makeHarness({
-          retryEmptyCatalog: Effect.suspend((): Effect.Effect<void> => {
+          refreshModels: Effect.suspend((): Effect.Effect<void> => {
             retries++;
             return harness.provider.onSessionStarted(emptyCatalog);
           }),
@@ -488,7 +488,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     Effect.gen(function* () {
       let retries = 0;
       const harness = yield* makeHarness({
-        retryEmptyCatalog: Effect.suspend((): Effect.Effect<void> => {
+        refreshModels: Effect.suspend((): Effect.Effect<void> => {
           retries++;
           return harness.provider.onSessionStarted(started);
         }),
@@ -508,6 +508,65 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* harness.provider.onSignedOut;
       yield* TestClock.adjust("3 minutes");
       expect(retries).toBe(1);
+    }),
+  );
+
+  it.effect("restarts both timers on sign-in and stops an active retry on sign-out", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const stopped = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        refreshModels: Effect.suspend(() => {
+          attempts++;
+          return attempts < 3
+            ? Effect.void
+            : Effect.never.pipe(Effect.ensuring(Deferred.succeed(stopped, undefined)));
+        }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("30 seconds");
+      expect(attempts).toBe(1);
+      yield* harness.provider.onSignedOut;
+      yield* harness.provider.onSignedIn;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("30 seconds");
+      expect(attempts).toBe(2);
+      yield* TestClock.adjust("119 seconds");
+      expect(attempts).toBe(2);
+      yield* TestClock.adjust("1 second");
+      expect(attempts).toBe(3);
+      yield* harness.provider.onSignedOut;
+      expect(yield* Deferred.isDone(stopped)).toBe(true);
+    }),
+  );
+
+  it.effect("shares the final retry with a concurrent manual refresh", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const release = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        refreshModels: Effect.suspend((): Effect.Effect<void> => {
+          attempts++;
+          if (attempts === 1) return harness.provider.onSessionStarted(emptyCatalog);
+          return Deferred.await(release).pipe(
+            Effect.andThen(harness.provider.onSessionStarted(started)),
+          );
+        }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("150 seconds");
+      expect(attempts).toBe(2);
+      const manual = yield* harness.provider.refreshModels.pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      expect(attempts).toBe(2);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(manual);
+      expect((yield* harness.provider.snapshot.getSnapshot).models.length).toBeGreaterThan(0);
+      yield* harness.provider.refreshModels;
+      expect(attempts).toBe(3);
     }),
   );
 
