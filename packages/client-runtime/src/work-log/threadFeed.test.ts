@@ -940,7 +940,12 @@ describe("buildThreadFeed", () => {
             type: "user_input_request",
             requestId,
             questions: [],
-            questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} },
+            questionAnswer: {
+              requestId,
+              questionTextById: { color: "Which color?" },
+              answers: { color: "Blue" },
+              attachmentsByQuestionId: {},
+            },
           },
           "run-8",
           0,
@@ -950,16 +955,67 @@ describe("buildThreadFeed", () => {
       ];
       const rows = [
         ...settledPrefix,
-        inRun(message(answerMessageId, "user"), "run-10", 3),
+        inRun(
+          {
+            ...userMessage(),
+            messageId: MessageId.make(answerMessageId),
+            text: "Which color?\nBlue",
+            creationSource: "web",
+          },
+          "run-10",
+          3,
+        ),
         inRun(message("reply-10", "assistant"), "run-10", 4),
       ];
       const cache = cached ? createThreadFeedCache() : undefined;
       if (cache) buildThreadFeed(settledPrefix, { cache });
-      expect(
-        buildThreadFeed(rows, cache ? { cache } : {}).flatMap((entry) =>
-          entry.type === "message" ? [entry.id] : [],
-        ),
-      ).toEqual(["queued", "reply-9", answerMessageId, "reply-10"]);
+      const feed = buildThreadFeed(rows, cache ? { cache } : {});
+      expect(feed.map((entry) => entry.id)).toEqual([
+        "queued",
+        "reply-9",
+        answerMessageId,
+        "reply-10",
+      ]);
+      expect(feed[2]).toMatchObject({
+        type: "message",
+        answeredQuestion: {
+          runId: "run-10",
+          activities: [{ workEntry: { questionAnswer: { answers: { color: "Blue" } } } }],
+        },
+      });
+      expect(buildThreadFeed(rows.slice(1))[2]).not.toHaveProperty("answeredQuestion");
+      const file = {
+        type: "file",
+        id: "added",
+        name: "a.txt",
+        mimeType: "text/plain",
+        sizeBytes: 1,
+      };
+      for (const edit of [{ text: "Which color?\nGreen" }, { attachments: [file] }]) {
+        const edited = rows.map((row) =>
+          row.item.type === "user_message" && row.item.messageId === answerMessageId
+            ? ({ ...row, item: { ...row.item, ...edit } } as typeof row)
+            : row,
+        );
+        expect(buildThreadFeed(edited)[3]).not.toHaveProperty("answeredQuestion");
+      }
+      const withFile = rows.map((row) => {
+        const { item } = row;
+        if (item.type === "user_input_request" && item.questionAnswer) {
+          const questionAnswer = {
+            ...item.questionAnswer,
+            attachmentsByQuestionId: { color: [file] },
+          };
+          return { ...row, item: { ...item, questionAnswer } } as typeof row;
+        }
+        return item.type === "user_message" && item.messageId === answerMessageId
+          ? ({ ...row, item: { ...item, attachments: [file] } } as typeof row)
+          : row;
+      });
+      const fileFeed = buildThreadFeed(withFile);
+      expect(fileFeed).toHaveLength(feed.length + 1);
+      expect(fileFeed[3]).toMatchObject({ id: answerMessageId, message: { attachments: [file] } });
+      expect(fileFeed[3]).not.toHaveProperty("answeredQuestion");
     },
   );
 

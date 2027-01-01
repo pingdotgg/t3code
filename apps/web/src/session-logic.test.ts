@@ -1057,7 +1057,12 @@ describe("native provider presentation in the v2 timeline", () => {
       type: "user_input_request",
       requestId,
       questions: [],
-      questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} },
+      questionAnswer: {
+        requestId,
+        questionTextById: { color: "Which color?" },
+        answers: { color: "Blue" },
+        attachmentsByQuestionId: {},
+      },
     };
     const reply: OrchestrationV2TurnItem = {
       ...base,
@@ -1095,6 +1100,21 @@ describe("native provider presentation in the v2 timeline", () => {
       deriveTimelineEntriesFromVisibleTurnItems({ ...input, visibleTurnItems: [visible(reply)] })[0]
         ?.kind,
     ).toBe("message");
+
+    const runId = RunId.make("later");
+    const late = visible({ ...reply, runId });
+    const window = { ...input, visibleTurnItems: [late] };
+    const loaded = { ...input, visibleTurnItems: [visible(question), late] };
+    const restored = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      loaded,
+      deriveTimelineEntriesFromVisibleTurnItemsWithState(window),
+    );
+    expect(restored.entries).toMatchObject([
+      { id: reply.messageId, message: { runId, answeredQuestion: visible(question) } },
+    ]);
+    expect(deriveTimelineEntriesFromVisibleTurnItemsWithState(window, restored).entries).toEqual(
+      deriveTimelineEntriesFromVisibleTurnItems(window),
+    );
   });
 
   it("excludes checkpoint-only work from the timeline", () => {

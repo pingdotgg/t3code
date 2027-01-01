@@ -15,6 +15,7 @@ import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2PlanArtifact,
+  OrchestrationV2ProjectedTurnItem,
   OrchestrationV2UserMessageInputIntent,
   OrchestrationV2LinkedSender,
 } from "@t3tools/contracts/orchestrationV2";
@@ -76,6 +77,7 @@ export function isVideoAttachment(attachment: ChatFileAttachment): boolean {
 }
 
 export interface ChatMessage {
+  readonly answeredQuestion?: OrchestrationV2ProjectedTurnItem;
   readonly context?:
     | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
     | undefined;

@@ -108,3 +108,29 @@ export function questionAnswerEntries(
     };
   });
 }
+
+export interface QuestionReply {
+  readonly text: string;
+  readonly attachments: readonly unknown[];
+}
+
+/**
+ * Whether a late reply says exactly what its question card shows, so the card can replace it.
+ * A queued reply can be edited before it is sent, and only the message shows files in full.
+ */
+export function isUneditedQuestionReply(
+  reply: QuestionReply,
+  answer: UserInputAttachmentAnswerPayload,
+  questions: readonly OrchestrationV2UserInputQuestion[] | undefined,
+): boolean {
+  const entries = questionAnswerEntries(answer, questions);
+  const answers = entries.flatMap((entry) => {
+    const text = entry.noneSelected ? "None selected" : entry.text.trim();
+    return text ? [`${entry.question}\n${text}`] : [];
+  });
+  return (
+    reply.attachments.length === 0 &&
+    entries.every(({ attachments }) => attachments.length === 0) &&
+    composerContextProviderTextForDisplay(reply.text).trim() === answers.join("\n\n").trim()
+  );
+}

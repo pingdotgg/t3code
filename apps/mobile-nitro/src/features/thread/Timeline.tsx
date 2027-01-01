@@ -37,6 +37,7 @@ import {
   runFoldAgentsLink,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
+  type ThreadFeedMessage,
   type WorkRowCopyRequest,
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -630,27 +631,27 @@ function UserMessageBubbleContent(props: {
 
 /**
  * How a user message was sent and whether it arrived, drawn beside its time. As a `note` it is a
- * line of its own under an automation prompt, drawn only when there is a problem, as in apps/mobile.
+ * line of its own, as in apps/mobile: under an automation prompt only when there is a problem, and
+ * under an answered question until the agent has read the answer.
  */
 function DeliveryBadge(props: {
   readonly message: Extract<ThreadFeedEntry, { type: "message" }>["message"];
   readonly continuesSteer: boolean;
-  readonly note?: boolean;
+  readonly note?: "problem" | "undelivered";
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const badge = resolveUserMessageIntentBadge(
-    resolveUserMessageDelivery({
-      intent: props.message.inputIntent,
-      status: props.message.projectedItem?.item.status,
-      continuesSteer: props.continuesSteer,
-    }),
-    m,
-  );
+  const delivery = resolveUserMessageDelivery({
+    intent: props.message.inputIntent,
+    status: props.message.projectedItem?.item.status,
+    continuesSteer: props.continuesSteer,
+  });
+  const badge = resolveUserMessageIntentBadge(delivery, m);
   if (badge === null) return null;
-  if (props.note === true && badge.problemLabel === undefined) return null;
+  if (props.note === "problem" && badge.problemLabel === undefined) return null;
+  if (props.note === "undelivered" && delivery?.state === "delivered") return null;
   return (
-    <View layout={props.note === true ? DELIVERY_NOTE_LAYOUT : DELIVERY_BADGE_LAYOUT}>
+    <View layout={props.note !== undefined ? DELIVERY_NOTE_LAYOUT : DELIVERY_BADGE_LAYOUT}>
       {badge.label !== null ? (
         <Icon name="arrow.uturn.forward" size={12} color={theme.iconSubtle} />
       ) : null}
@@ -664,7 +665,7 @@ function DeliveryBadge(props: {
           {badge.problemLabel}
         </Text>
       ) : null}
-      {props.note === true ? null : (
+      {props.note !== undefined ? null : (
         <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
           ·
         </Text>
@@ -799,7 +800,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             </View>
           ) : null}
         </View>
-        <DeliveryBadge message={message} continuesSteer={props.continuesSteer} note />
+        <DeliveryBadge message={message} continuesSteer={props.continuesSteer} note="problem" />
         {modelSwitch ? (
           <ThreadModelSwitchNote
             environmentId={threadRef.environmentId}
@@ -839,6 +840,21 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   );
 });
 
+/** The model switch note below a message that is not drawn as a bubble. */
+function MessageModelSwitchNote(props: { readonly message: ThreadFeedMessage }) {
+  const { threadRef } = useActions();
+  const item = props.message.projectedItem?.item;
+  if (item?.type !== "user_message" || !item.modelSwitch) return null;
+  return (
+    <View layout={MOVED_NOTE_LAYOUT}>
+      <ThreadModelSwitchNote
+        environmentId={threadRef.environmentId}
+        modelSwitch={item.modelSwitch}
+      />
+    </View>
+  );
+}
+
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly continuesSteer: boolean;
@@ -863,14 +879,7 @@ const UserMessage = memo(function UserMessage(props: {
           fromEnvironmentId={message.linkedSender?.environmentId}
           toEnvironmentId={threadRef.environmentId}
         />
-        {modelSwitch ? (
-          <View layout={MOVED_NOTE_LAYOUT}>
-            <ThreadModelSwitchNote
-              environmentId={threadRef.environmentId}
-              modelSwitch={modelSwitch}
-            />
-          </View>
-        ) : null}
+        <MessageModelSwitchNote message={message} />
       </View>
     );
   }
@@ -2213,6 +2222,17 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
     case "message":
       if (entry.message.role !== "user") {
         return <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />;
+      }
+      if (entry.answeredQuestion) {
+        return (
+          <View>
+            <ActivityGroup row={props.row} entry={entry.answeredQuestion} />
+            <View layout={MOVED_NOTE_LAYOUT}>
+              <DeliveryBadge message={entry.message} continuesSteer={false} note="undelivered" />
+            </View>
+            <MessageModelSwitchNote message={entry.message} />
+          </View>
+        );
       }
       if (isAutomationMessage(entry.message)) {
         return (

@@ -305,6 +305,7 @@ import {
   type ThreadFeedDisplay,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
+  type ThreadFeedMessage,
   type WorkRowCopyCoordinator,
   type WorkRowCopyRequest,
   messageFoldRunId,
@@ -2327,6 +2328,66 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   return <FilePreviewGallery value={gallery}>{content}</FilePreviewGallery>;
 });
 
+function DeliveryBadge(props: {
+  readonly badge: NonNullable<ReturnType<typeof resolveUserMessageIntentBadge>>;
+  readonly iconColor: string | import("react-native").ColorValue;
+}) {
+  const { badge } = props;
+  return (
+    <View
+      accessible
+      accessibilityLabel={badge.accessibilityLabel}
+      className="flex-row items-center gap-1"
+    >
+      {badge.label ? (
+        <SymbolView name="arrow.uturn.forward" size={12} tintColor={props.iconColor} />
+      ) : null}
+      <Text className="font-t3-medium text-xs text-foreground-secondary">
+        {badge.label}
+        {badge.problemLabel ? (
+          <>
+            {badge.label ? " · " : null}
+            <Text className="font-t3-medium text-xs text-danger-foreground">
+              {badge.problemLabel}
+            </Text>
+          </>
+        ) : null}
+      </Text>
+    </View>
+  );
+}
+
+/** What an answered question keeps of the reply it stands in for. */
+function AnsweredQuestionNotes(props: {
+  readonly environmentId: EnvironmentId;
+  readonly message: ThreadFeedMessage;
+  readonly iconColor: string | import("react-native").ColorValue;
+}) {
+  const m = useMessages();
+  const item = props.message.projectedItem?.item;
+  const delivery = resolveUserMessageDelivery({
+    intent: props.message.inputIntent,
+    status: item?.status,
+    continuesSteer: false,
+  });
+  const badge =
+    delivery?.state === "delivered"
+      ? null
+      : resolveUserMessageIntentBadge(props.message.inputIntent, delivery, m);
+  return (
+    <View className="items-end">
+      {badge ? (
+        <View className="mt-1 pr-0.5">
+          <DeliveryBadge badge={badge} iconColor={props.iconColor} />
+        </View>
+      ) : null}
+      {item?.type === "user_message" && item.modelSwitch ? (
+        <ThreadModelSwitchNote environmentId={props.environmentId} modelSwitch={item.modelSwitch} />
+      ) : null}
+    </View>
+  );
+}
+
 function renderFeedEntry(
   info: { item: GroupedThreadFeedRow; index: number },
   props: Pick<
@@ -2390,7 +2451,10 @@ function renderFeedEntry(
     readonly m: ReturnType<typeof useMessages>;
   },
 ) {
-  const entry = info.item;
+  const entry =
+    info.item.type === "message" && info.item.answeredQuestion
+      ? info.item.answeredQuestion
+      : info.item;
   const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
 
   if (entry.type === "guest-pending") {
@@ -2786,26 +2850,7 @@ function renderFeedEntry(
       props.m,
     );
     const deliveryBadge = intentBadge ? (
-      <View
-        accessible
-        accessibilityLabel={intentBadge.accessibilityLabel}
-        className="flex-row items-center gap-1"
-      >
-        {intentBadge.label ? (
-          <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
-        ) : null}
-        <Text className="font-t3-medium text-xs text-foreground-secondary">
-          {intentBadge.label}
-          {intentBadge.problemLabel ? (
-            <>
-              {intentBadge.label ? " · " : null}
-              <Text className="font-t3-medium text-xs text-danger-foreground">
-                {intentBadge.problemLabel}
-              </Text>
-            </>
-          ) : null}
-        </Text>
-      </View>
+      <DeliveryBadge badge={intentBadge} iconColor={iconSubtleColor} />
     ) : null;
     const collapsedProblem = intentBadge?.problemLabel ? (
       <View className="mt-1 flex-row justify-end pr-0.5">{deliveryBadge}</View>
@@ -5503,6 +5548,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             workspaceRoot: props.workspaceRoot,
             workflowOpening,
           })}
+          {info.item.type === "message" && info.item.answeredQuestion ? (
+            <AnsweredQuestionNotes
+              environmentId={props.environmentId}
+              message={info.item.message}
+              iconColor={iconSubtleColor}
+            />
+          ) : null}
           {props.worktreeSetup && info.index === setupAnchorIndex ? (
             <WorktreeSetupCard
               key={props.threadId}
