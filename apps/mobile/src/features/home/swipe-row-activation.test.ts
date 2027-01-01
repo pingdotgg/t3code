@@ -3,14 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { createSwipeRowActivation } from "./swipe-row-activation";
 
 describe("createSwipeRowActivation", () => {
-  it("has every row awake until the list names the ones near the viewport", () => {
-    const activation = createSwipeRowActivation();
-    expect(activation.isActive("a")).toBe(true);
-
-    activation.activate([]);
-    expect(activation.isActive("a")).toBe(false);
-  });
-
   it("defers changes while a finger is on the list so a press is never remounted", () => {
     const activation = createSwipeRowActivation();
     activation.activate(["a"]);

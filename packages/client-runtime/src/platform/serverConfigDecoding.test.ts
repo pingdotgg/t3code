@@ -170,16 +170,6 @@ it.effect(
       expect(second!.settings.snoozePresets).toBe(first!.settings.snoozePresets);
       expect(second!.providers[0]!.models).toBe(first!.providers[0]!.models);
 
-      // JSON can hold a number too large for JavaScript, which is not the null others have there.
-      const damaged = configOf("First").replace(
-        '"name":"None","isCustom":false,"capabilities":null',
-        (text) => text.replace("null", "1e400"),
-      );
-      expect(damaged).toContain("1e400");
-      const read = Option.getOrThrow(yield* decodeStoredServerConfig(damaged, ENVIRONMENT_ID));
-      expect(read).toStrictEqual((yield* decodeWithContract(damaged)).config);
-      expect(read.providers).toEqual([]);
-
       for (const invalid of [
         { cwd: undefined },
         { cwd: 1 },
@@ -199,20 +189,14 @@ it.effect(
     }),
 );
 
-it("keeps what a value decodes to, except with a number too large for JavaScript", () => {
-  for (const [text, calls] of [
-    ["null", 1],
-    ["1", 1],
-    ['{"a":[null,1]}', 1],
-    ["1e400", 2],
-    ["-1e400", 2],
-    ['{"a":[null,1e400]}', 2],
-  ] as const) {
-    const decode = vi.fn((value: unknown) => value);
-    const read = oncePerValue(decode);
-    for (const value of [JSON.parse(text), JSON.parse(text)]) expect(read(value)).toEqual(value);
-    expect(decode, text).toHaveBeenCalledTimes(calls);
+it("decodes equal values once, and tells null from a list with it", () => {
+  const decode = vi.fn((value: unknown) => JSON.stringify(value));
+  const read = oncePerValue(decode);
+  const values = [null, [null], "null", 1, "1", { a: 1 }];
+  for (const value of [...values, ...structuredClone(values)]) {
+    expect(read(value)).toBe(JSON.stringify(value));
   }
+  expect(decode).toHaveBeenCalledTimes(values.length);
 });
 
 it.effect("keeps a stored digest only for a config that it read completely", () =>

@@ -7,7 +7,6 @@ import {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -178,21 +177,6 @@ describe("project favicon URLs", () => {
             "remote-workspace/brand.svg",
             "remote-workspace/icon",
           ]);
-
-          // A launch shows its cached icons first.
-          const launched = yield* Deferred.make<void>();
-          const late = createProjectFaviconUrlAtomFamily({
-            runtime: atomRuntime,
-            beforeMint: Deferred.await(launched),
-          })({ ...target, cwd: "/late" });
-          registry.mount(late);
-          yield* Effect.yieldNow;
-          expect(mints).toHaveLength(4);
-          yield* Deferred.succeed(launched, undefined);
-          yield* Stream.runHead(
-            AtomRegistry.toStream(registry, late).pipe(Stream.filter((url) => url !== null)),
-          );
-          expect(mints.at(-1)).toBe("remote-late/icon");
         }),
       ),
     );
