@@ -3061,14 +3061,23 @@ export const layer: Layer.Layer<
       let resumedHandoffContext: ReturnType<typeof handoffContextForThread> | undefined;
       let portableForkFallback: OrchestrationV2ContextHandoff | undefined;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
-      // A session no prompt reached has nothing to recover; its stopped messages still go along.
-      const hadConversation = Effect.map(
-        fullTurnRecords,
-        ({ providerTurns }) =>
+      // A session with no prompts, or only rewound ones, has nothing to recover; its stopped
+      // messages still go along.
+      const hadConversation = Effect.map(fullTurnRecords, (records) => {
+        const rewoundRunIds = new Set(
+          records.runs.filter((source) => source.status === "rolled_back").map(({ id }) => id),
+        );
+        const rewoundAttemptIds = new Set<RunAttemptId | null>(
+          records.attempts.filter(({ runId }) => rewoundRunIds.has(runId)).map(({ id }) => id),
+        );
+        return (
           providerThread.forkedFrom !== null ||
           projection.thread.historyOrigin === "v1_import" ||
-          providerTurns.some(deliveredHere),
-      );
+          records.providerTurns.some(
+            (turn) => deliveredHere(turn) && !rewoundAttemptIds.has(turn.runAttemptId),
+          )
+        );
+      });
       const recoveryDivider = Effect.fnUntraced(function* (
         handoff: OrchestrationV2ContextHandoff,
         source: OrchestrationV2Run | undefined,
