@@ -1018,7 +1018,13 @@ const make = Effect.gen(function* () {
                     baseRefName,
                     path: null,
                   },
-                  { progress, preparedCheckout, launchId: runId ?? threadId },
+                  {
+                    progress,
+                    preparedCheckout,
+                    launchId: runId ?? threadId,
+                    checkoutIsTaken: (root) =>
+                      worktreeIsShared(root, threadId).pipe(Effect.orElseSucceed(() => true)),
+                  },
                 )
                 .pipe(
                   Effect.catchIf(

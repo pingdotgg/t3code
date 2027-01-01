@@ -11600,6 +11600,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     failed: { path: string; branch: string; identity: string },
     resolveCommonDir: ReturnType<typeof readGitCommonDir>,
+    isTaken: GitVcsDriver.CreateWorktreeOptions["checkoutIsTaken"] = () => Effect.succeed(false),
   ) {
     return yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${failed.branch}`,
@@ -11607,8 +11608,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const { path: worktreePath, branch, identity } = failed;
         if ((yield* checkoutIdentity(cwd, worktreePath, branch)) !== identity) return false;
         const { commitSha } = yield* resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+        if (yield* isTaken(worktreePath)) return false;
         yield* runPostCheckoutHook(execute, { cwd, worktreePath, commit: commitSha });
-        return true;
+        // A hook can run for minutes, long enough for another thread to move in.
+        return !(yield* isTaken(worktreePath));
       }),
     );
   });
@@ -13412,7 +13415,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       let failed = failedCheckouts.get(launchId);
       failedCheckouts.delete(launchId);
       return yield* Effect.gen(function* () {
-        if (failed && !(yield* resumeFailedCheckout(input.cwd, failed, resolveCommonDir)))
+        const isTaken = options?.checkoutIsTaken;
+        if (failed && !(yield* resumeFailedCheckout(input.cwd, failed, resolveCommonDir, isTaken)))
           failed = undefined;
         const request = failed ? { ...input, newRefName: failed.branch } : input;
         return yield* createWorktree(request, options, resolveCommonDir, failed?.path);
