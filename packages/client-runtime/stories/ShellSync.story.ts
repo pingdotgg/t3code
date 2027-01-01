@@ -24,7 +24,8 @@ import * as ThreadCommandQueue from "../src/state/threadCommandQueue.ts";
 import { recordRpcStream } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
-const { Shell } = Story;
+const { Rpc, Shell } = Story;
+const { Activity } = Rpc;
 const {
   CACHED_SEQUENCE,
   CURRENT_ORIGIN,
@@ -164,7 +165,7 @@ describe("Spec: Environment Shell Synchronization", () => {
         Shell.acceptSub(box),
         Shell.push(box, Shell.snapshot(1), Shell.synced()),
         Shell.expectLive(box, { sequence: 1 }),
-        Story.advance("500 millis"),
+        Story.advance("4 seconds"),
         Shell.expectSaves(box, [[1, v2Project.title]]),
 
         // Cursor-only delta and repository-identity enrichment skip disk writes.
@@ -202,6 +203,22 @@ describe("Spec: Environment Shell Synchronization", () => {
       );
     },
   );
+
+  it.effect("saves at once when the app closes before the first save is due", () => {
+    const box = Shell.box("env-shell-quick-look");
+    return Story.make({ name: "shell-quick-look-save", hosts: [box] })(
+      Shell.open(box),
+      Shell.recordSaves(box),
+      Shell.acceptSub(box),
+      Shell.push(box, Shell.snapshot(1), Shell.synced()),
+      Shell.expectLive(box, { sequence: 1 }),
+      Story.advance("1 second"),
+      Shell.expectSaves(box, []),
+      Activity.setAppState("background"),
+      Story.settle(),
+      Shell.expectSaves(box, [[1, v2Project.title]]),
+    );
+  });
 
   it.effect("publishes only meaningful status transitions across reconnects", () => {
     const box = Shell.box("env-shell-status");
@@ -338,7 +355,7 @@ describe("Spec: Environment Shell Synchronization", () => {
             }),
             Shell.push(box, Shell.synced()),
             Shell.expectLive(box, { sequence: expectedSeq }),
-            Story.advance("500 millis"),
+            Story.advance("4 seconds"),
             Shell.expectCounts(box, { http: expectedHttpTotal }),
             !resumes &&
               Shell.expectDiskCache(box, { sequence: HTTP_SEQUENCE, origin: CURRENT_ORIGIN }),
@@ -438,7 +455,7 @@ describe("Spec: Environment Shell Synchronization", () => {
         }),
         Shell.push(relay, Shell.synced()),
         Shell.expectLive(relay, { sequence: HTTP_SEQUENCE + 1 }),
-        Story.advance("500 millis"),
+        Story.advance("4 seconds"),
         Shell.expectHttpQueries(relay, [
           { ...FAMILY_FLAGS, resumeFrom: undefined },
           { omitIdleSubagents: false, omitOlderSettled: false, resumeFrom: undefined },
@@ -478,7 +495,7 @@ describe("Spec: Environment Shell Synchronization", () => {
       ),
       Shell.expectLive(relay, { sequence: HTTP_SEQUENCE + 1 }),
       Story.advance("1 millis"),
-      Story.advance("500 millis"),
+      Story.advance("4 seconds"),
       Shell.expectSnapshot(relay, { threadPullRequests: [] }),
       Shell.expectDiskCache(relay, { threadPullRequests: [] }),
     );
