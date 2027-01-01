@@ -22,10 +22,9 @@ export function listToPaste(
   list: ProseMirrorNode,
   item: ProseMirrorNode,
 ): ListPaste | undefined {
-  const lineItem = (paragraph: JSONContent, index: number): JSONContent => ({
+  const lineItem = (paragraph: JSONContent): JSONContent => ({
     type: item.type.name,
-    attrs:
-      index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
+    attrs: item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
     content: [paragraph],
   });
   const indent = String(item.attrs.indent ?? "");
@@ -41,11 +40,8 @@ export function listToPaste(
   ) {
     items = [
       ...lists.flatMap((block) => moveListItems(block, indent).content ?? []),
-      ...lines.map((line, index) => lineItem(line, index + 1)),
+      ...lines.map(lineItem),
     ];
-    if (list.type.name === "taskList" && lines.length > 0) {
-      return { type: list.type.name, content: items, wholeTasks: true };
-    }
   } else if (blocks.every((block) => block.type === "paragraph")) {
     items = blocks.map(lineItem);
   } else {
@@ -53,6 +49,10 @@ export function listToPaste(
   }
   const [head, ...rest] = items;
   if (!head || (rest.length === 0 && (head.content?.length ?? 0) < 2)) return undefined;
+  const lastLine = lines.at(-1);
+  if (list.type.name === "taskList" && lastLine && !lastLine.content?.length) {
+    return { type: list.type.name, content: items, wholeTasks: true };
+  }
   if (list.type.name !== "orderedList") return { type: list.type.name, content: items };
   // The first item joins the caret's item; the paste numbers the rest and moves their nested items.
   const marker = String(item.attrs.marker ?? "");

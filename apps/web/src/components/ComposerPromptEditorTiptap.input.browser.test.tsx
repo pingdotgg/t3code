@@ -1232,6 +1232,7 @@ it.each([
 });
 
 it.each([
+  ["- [x] shipped", "shipped", "Ready\n", "- [ ] Ready\n- [x] shipped"],
   ["- [x] built", "built", "- [ ] test\n", "- [ ] test\n- [x] built"],
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
   ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
