@@ -27,7 +27,7 @@ type ChatRightPanelProps = Omit<
   readonly onCloseSheet: () => void;
 };
 
-const PANEL_TERMINAL = '[data-terminal-owner="right-panel"] [data-active-terminal]';
+const PANEL_TERMINAL_INPUT = '[data-terminal-owner="right-panel"] [data-active-terminal] textarea';
 
 /**
  * The right panel, inline beside the chat column or as a sheet on narrow
@@ -55,13 +55,14 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   // React has removed the inline panel and its terminal has lost focus.
   const [layout, setLayout] = useState({ sheet, terminalHadFocus: false });
   if (layout.sheet !== sheet) {
-    const terminalHadFocus = sheet && Boolean(document.activeElement?.closest(PANEL_TERMINAL));
+    const terminalHadFocus =
+      sheet && Boolean(document.activeElement?.matches(PANEL_TERMINAL_INPUT));
     setLayout({ sheet, terminalHadFocus });
   }
   // The sheet would focus its first control, Close Terminal.
   const returnFocusToTerminal = () => {
     setLayout({ sheet, terminalHadFocus: false });
-    requestWorkspaceFocus({ area: "panel", selector: `${PANEL_TERMINAL} textarea` }, document);
+    requestWorkspaceFocus({ area: "panel", selector: PANEL_TERMINAL_INPUT }, document);
     return false;
   };
   const previewState = useThreadPreviewState(threadRef);
