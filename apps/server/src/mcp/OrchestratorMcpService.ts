@@ -1290,7 +1290,7 @@ function threadPullRequests(
 // Awaited background work keeps a thread live after its turn ends, as auto-settle and the sidebar treat it.
 function threadStatus(shell: OrchestrationV2ThreadShell): OrchestratorMcpThreadListItem["status"] {
   if (shell.activityRunStatus != null) return shell.activityRunStatus;
-  if (shell.status === "failed") return shell.status;
+  if (shell.status === "failed" || shell.status === "queued") return shell.status;
   return backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? [])
     ? "waiting"
     : shell.status;

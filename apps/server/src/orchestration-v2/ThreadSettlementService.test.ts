@@ -120,6 +120,43 @@ describe("isAutoSettlementCandidate", () => {
     ).toBe(false);
   });
 
+  it("refuses auto-settlement when a visible pull request link has an active watch even without derived tasks", () => {
+    const watch = {
+      startedAt: DateTime.formatIso(at(-5 * 60_000)),
+      headSha: "abc123",
+      failedChecks: [],
+      passed: false,
+      passedChecks: [],
+      remarksThrough: DateTime.formatIso(at(-5 * 60_000)),
+      remarkIds: [],
+      conflicting: false,
+      wakes: 0,
+      until: "merged" as const,
+    };
+    expect(
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({
+          pendingBackgroundTasks: [],
+          pullRequests: [{ ...persistedLink("merged", at(-10 * 60_000)), watch }],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+    // Dismissed tombstones and unwatched links do not hold settlement.
+    expect(
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({
+          pendingBackgroundTasks: [],
+          pullRequests: [
+            { ...persistedLink("merged", at(-10 * 60_000)), source: "stack-dismissed", watch },
+            persistedLink("merged", at(-10 * 60_000)),
+          ],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(true);
+  });
+
   it("keeps snoozed threads snoozed until a fresh failure or timer wake", () => {
     const snoozed = shell({
       snoozedUntil: at(60 * 60 * 1_000),

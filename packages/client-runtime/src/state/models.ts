@@ -318,8 +318,9 @@ export function delegatedChildIsWorking(thread: OrchestrationV2ThreadShell): boo
 export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeSummary | null {
   const parkAtIdle =
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
-    // These need the user now, whatever still runs.
+    // These need the user now or are already queued to run, whatever still runs in the background.
     thread.status !== "failed" &&
+    thread.status !== "queued" &&
     !hasUnseenPermissionDenial({
       source: thread,
       latestRun: { completedAt: nullableIso(thread.latestRunCompletedAt ?? null) },

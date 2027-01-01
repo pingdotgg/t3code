@@ -908,3 +908,216 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
     );
   }).pipe(Effect.provide(layerSql)),
 );
+
+it.effect(
+  "sql: queued automatic runs do not blind auto-settlement or drop active pull request watches",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(now));
+      const swept = yield* Deferred.make<void>();
+      const mergedAt = DateTime.formatIso(DateTime.subtract(now, { hours: 2 }));
+      const watch = {
+        startedAt: DateTime.formatIso(old),
+        headSha: "abc123",
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: DateTime.formatIso(old),
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+        until: "merged" as const,
+      };
+      const watchedLink = {
+        ...pullRequestLink(42),
+        snapshot: {
+          state: "merged" as const,
+          title: "Merged watched PR",
+          headBranch: "feature",
+          baseBranch: "main",
+          isDraft: false,
+          updatedAt: mergedAt,
+          syncedAt: mergedAt,
+          mergedAt,
+        },
+        watch,
+      };
+      const dependencies = Layer.mergeAll(
+        PendingSettleScripts.layer,
+        pullRequestServiceTestLayer(),
+        gitManagerTestLayer({
+          branchPullRequest: () => Deferred.succeed(swept, undefined).pipe(Effect.as(null)),
+        }),
+      ).pipe(
+        Layer.provideMerge(
+          makeMcpTestBaseLayer({
+            settings: {
+              sidebarAutoSettleOnMerge: true,
+              sidebarAutoSettleAfterDays: 7,
+              sidebarAutoSettleKeepPullRequests: false,
+            },
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const fs = yield* FileSystem.FileSystem;
+        yield* projects.create({
+          projectId: ProjectId.make("project:settlement"),
+          commandId: CommandId.make("settlement:project:queued-watch"),
+          title: "Queued Watch",
+          workspaceRoot: yield* fs.makeTempDirectoryScoped(),
+        });
+
+        const makeWatchedQueuedThread = Effect.fn(function* (name: string, queueHeld: boolean) {
+          const threadId = yield* createThread(name, { pullRequests: [watchedLink] });
+          yield* createRun(threadId, "completed", 1);
+          const queuedRunId = yield* createRun(
+            threadId,
+            "queued",
+            2,
+            queueHeld ? { queueHeld: true } : {},
+          );
+          yield* store.apply({
+            id: EventId.make(`event:msg:${queuedRunId}`),
+            type: "message.updated",
+            threadId,
+            occurredAt: old,
+            payload: {
+              createdBy: "agent",
+              creationSource: "server",
+              id: MessageId.make(`message:${queuedRunId}`),
+              threadId,
+              runId: queuedRunId,
+              nodeId: null,
+              role: "user",
+              text: "Queued automatic wake",
+              attachments: [],
+              streaming: false,
+              scheduledTaskId: ScheduledTaskId.make(`task:${name}`),
+              createdAt: old,
+              updatedAt: old,
+            },
+          });
+          return { threadId, queuedRunId };
+        });
+
+        // A recent unlinked thread reaches the branch lookup phase so we can deterministically
+        // synchronize on the startup sweep completing without timers or sleeps.
+        const canary = yield* createThread("sweep-canary", {
+          createdAt: now,
+          updatedAt: now,
+          branch: "canary",
+        });
+        yield* createRun(canary, "completed", 1, {
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+        });
+        const held = yield* makeWatchedQueuedThread("watched-held-queued", true);
+        const unheld = yield* makeWatchedQueuedThread("watched-unheld-queued", false);
+        const dismissed = yield* createThread("dismissed-watch-queued", {
+          pullRequests: [{ ...watchedLink, source: "stack-dismissed" }],
+        });
+        yield* createRun(dismissed, "completed", 1);
+
+        const candidates = yield* store.getSettlementCandidates();
+        const shell = yield* store.getShellSnapshot({ location: "active" });
+
+        const service = yield* ThreadSettlementService.make;
+        yield* service.start();
+        yield* Deferred.await(swept);
+        yield* service.drain;
+
+        for (const { threadId, queuedRunId } of [held, unheld]) {
+          const projection = yield* store.getThreadProjection(threadId);
+          assert.isNull(projection.thread.settledAt);
+          assert.isNull(projection.thread.settledOverride);
+          assert.isDefined(projection.thread.pullRequests?.[0]?.watch);
+          assert.equal(projection.runs.find((run) => run.id === queuedRunId)?.status, "queued");
+
+          const candidate = candidates.find((thread) => thread.id === threadId)!;
+          const shellThread = shell.threads.find((thread) => thread.id === threadId)!;
+          assert.deepEqual(candidate.pendingBackgroundTasks, [
+            {
+              taskId: "pull-request-watch:github.com/owner/repository#42",
+              description: "Watching pull request #42",
+              kind: "monitor",
+              awaited: true,
+            },
+          ]);
+          assert.deepEqual(candidate.pendingBackgroundTasks, shellThread.pendingBackgroundTasks);
+          assert.isFalse(
+            ThreadSettlementService.isAutoSettlementCandidate(
+              candidate,
+              DateTime.toEpochMillis(now),
+            ),
+          );
+        }
+
+        // A stack-dismissed tombstone is not visible, so it does not block auto-settlement.
+        const dismissedThread = yield* store.getThread(dismissed);
+        assert.equal(dismissedThread.settledOverride, "settled");
+      }).pipe(Effect.provide(dependencies));
+    }),
+);
+
+it.effect("thread.auto-settle refuses to settle a thread with an active visible PR watch", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    const watch = {
+      startedAt: DateTime.formatIso(old),
+      headSha: "abc123",
+      failedChecks: [],
+      passed: false,
+      passedChecks: [],
+      remarksThrough: DateTime.formatIso(old),
+      remarkIds: [],
+      conflicting: false,
+      wakes: 0,
+      until: "merged" as const,
+    };
+    const dependencies = makeMcpTestBaseLayer();
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const watchedId = yield* createThread("direct-auto-settle-watched", {
+        pullRequests: [{ ...pullRequestLink(42), watch }],
+      });
+      yield* createRun(watchedId, "completed", 1);
+      const before = yield* store.getThread(watchedId);
+
+      const rejected = yield* orchestrator
+        .dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make("auto-settle:direct-watched"),
+          threadId: watchedId,
+          snapshotAt: before.updatedAt,
+          settledAt: old,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(rejected, Orchestrator.OrchestratorDispatchError);
+
+      const after = yield* store.getThread(watchedId);
+      assert.isNull(after.settledAt);
+      assert.isNull(after.settledOverride);
+      assert.isDefined(after.pullRequests?.[0]?.watch);
+
+      // A stack-dismissed link is not visible and does not block thread.auto-settle.
+      const dismissedId = yield* createThread("direct-auto-settle-dismissed", {
+        pullRequests: [{ ...pullRequestLink(43), source: "stack-dismissed", watch }],
+      });
+      yield* createRun(dismissedId, "completed", 1);
+      const dismissedBefore = yield* store.getThread(dismissedId);
+      yield* orchestrator.dispatch({
+        type: "thread.auto-settle",
+        commandId: CommandId.make("auto-settle:direct-dismissed"),
+        threadId: dismissedId,
+        snapshotAt: dismissedBefore.updatedAt,
+        settledAt: old,
+      });
+      assert.equal((yield* store.getThread(dismissedId)).settledOverride, "settled");
+    }).pipe(Effect.provide(dependencies));
+  }),
+);

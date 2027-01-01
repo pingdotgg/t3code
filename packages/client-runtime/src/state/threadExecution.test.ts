@@ -635,6 +635,42 @@ describe("deriveThreadPendingBackgroundTasks", () => {
       ),
     ).toEqual([{ taskId: "task-1", kind: "background_task" }]);
   });
+
+  it("keeps queued runtime status when an unheld queued run coexists with an awaited PR watch", () => {
+    const queuedRun = run("queued-wake", 2, "queued");
+    const runtime = deriveThreadRuntime({
+      ...v2Projection,
+      thread: {
+        ...v2Projection.thread,
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "acme/app",
+            number: 42,
+            url: "https://github.com/acme/app/pull/42",
+            source: "agent",
+            linkedAt: DateTime.formatIso(now),
+            snapshot: null,
+            stack: null,
+            watch: {
+              startedAt: DateTime.formatIso(now),
+              headSha: null,
+              failedChecks: [],
+              passed: false,
+              passedChecks: [],
+              remarksThrough: DateTime.formatIso(now),
+              remarkIds: [],
+              conflicting: false,
+              wakes: 0,
+              until: "merged",
+            },
+          },
+        ],
+      },
+      runs: [{ ...run("done", 1, "completed"), completedAt: now }, queuedRun],
+    });
+    expect(runtime?.status).toBe("queued");
+  });
 });
 
 describe("usageLimitNoticeResetAt", () => {

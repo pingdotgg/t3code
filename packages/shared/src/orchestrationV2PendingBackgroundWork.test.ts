@@ -475,6 +475,81 @@ describe("derivePendingBackgroundWork kinds", () => {
       });
       expect(backgroundWorkHoldsCompletion(untilMerged)).toBe(true);
     });
+
+    it("keeps visible pull request watches while a queued run has not started yet", () => {
+      const tasks = derivePendingBackgroundWork({
+        latestRun: { id: "run-2" as never, ordinal: 2, status: "queued" },
+        hasActiveRun: false,
+        providerThreads: [
+          {
+            id: "pt-1" as never,
+            pendingBackgroundTasks: [{ taskId: "bg-1", description: "sleep 20", kind: "command" }],
+          },
+        ],
+        turnItems: [
+          {
+            id: "item-1" as never,
+            type: "command_execution",
+            status: "running",
+            title: "npm test",
+            nativeItemRef: { nativeId: "cmd-1" },
+            input: "npm test",
+          },
+        ],
+        pullRequests: [
+          link(1, { state: "open" }),
+          {
+            ...link(2, { state: "open" }),
+            watch: { ...watch, passed: true, checksPending: false, until: "merged" as const },
+          },
+          {
+            ...link(3, { state: "open" }),
+            watch: { ...watch, passed: true, checksPending: false },
+          },
+          link(4, { source: "stack-dismissed" }),
+          link(5, { watched: false }),
+        ],
+      });
+      expect(tasks).toEqual([
+        {
+          taskId: "pull-request-watch:github.com/acme/app#1",
+          description: "Watching pull request #1",
+          kind: "monitor",
+          awaited: true,
+        },
+        {
+          taskId: "pull-request-watch:github.com/acme/app#2",
+          description: "Watching pull request #2",
+          kind: "monitor",
+          awaited: true,
+        },
+        {
+          taskId: "pull-request-watch:github.com/acme/app#3",
+          description: "Watching pull request #3",
+          kind: "monitor",
+        },
+      ]);
+      expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
+
+      // An active run still suppresses pending tasks even when another run is queued behind it.
+      expect(
+        derivePendingBackgroundWork({
+          latestRun: { id: "run-2" as never, ordinal: 2, status: "queued" },
+          hasActiveRun: true,
+          providerThreads: [],
+          turnItems: [],
+          pullRequests: [link(1, { state: "open" })],
+        }),
+      ).toEqual([]);
+      expect(
+        derivePendingBackgroundWork({
+          latestRun: { id: "run-2" as never, ordinal: 2, status: "running" },
+          providerThreads: [],
+          turnItems: [],
+          pullRequests: [link(1, { state: "open" })],
+        }),
+      ).toEqual([]);
+    });
   });
 });
 
