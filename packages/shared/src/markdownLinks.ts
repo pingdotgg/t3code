@@ -1314,6 +1314,14 @@ export function inlineCodeRanges(text: string): ReadonlyMap<number, number> {
   return ranges;
 }
 
+export function markdownImageDestinations(text: string) {
+  const images = new Map<number, string>();
+  visitLinkTails(normalizeLoneCarriageReturns(text), (href, _from, _to, start, image) => {
+    if (image) images.set(start, href);
+  });
+  return images;
+}
+
 /** Blank code blocks, code spans and HTML block comments, keeping every offset. */
 export function blankMarkdownCode(text: string): string {
   const source = linkScanSource(normalizeLoneCarriageReturns(text), true);

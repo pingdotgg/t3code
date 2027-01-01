@@ -16,10 +16,12 @@ import type {
 import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
+  parseComposerContextHref,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
+import { markdownImageDestinations } from "@t3tools/shared/markdownLinks";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -74,6 +76,13 @@ const BARE_MARKERS = /^(?:(?: {0,3}(?:[-+*]|>+|#{1,6}|\d{1,9}[.)]))?[ \t]*(?:\r?
 
 /** Markdown draws a message like "1." or "#" as an empty block, so its markers are escaped. */
 export function withLiteralBareMarkers(text: string): string {
+  if (text.includes("![") && text.includes("](t3-context:")) {
+    const images = markdownImageDestinations(text);
+    return text.replace(/!\[/g, (match, index) => {
+      const ref = parseComposerContextHref(images.get(index) ?? "");
+      return ref && ref.kind !== "image" ? "\\![" : match;
+    });
+  }
   return BARE_MARKERS.test(text) ? text.replace(/[-+*>#.)]+/g, "\\$&") : text;
 }
 
