@@ -284,7 +284,7 @@ export const layer = Layer.effect(
               .for("key share")
           : [];
       const problem = rule
-        ? await ruleProblem(tx, rule, issueId)
+        ? await ruleProblem(tx, rule, issueId, null)
         : "There is no such dispatch rule for this endpoint.";
       if (problem === undefined) return rule;
       // Whoever asked for an agent by name shall know that none starts, and files nothing.

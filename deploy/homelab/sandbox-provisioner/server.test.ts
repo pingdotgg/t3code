@@ -349,6 +349,55 @@ NodeTest.test("stop removes the container, keeps the volume, and is 404 afterwar
   );
 });
 
+NodeTest.test("a replayed create starts nothing once the sandbox was stopped", async (t) => {
+  let seconds = NOW;
+  const { send, post, runs, containers } = await setup(t, { now: () => seconds * 1_000 });
+  const body = JSON.stringify(createBody());
+  // From a clock that is ahead, so that it is good for longest.
+  const headers = signed(body, { timestamp: NOW + 300 });
+  NodeAssert.equal((await post(body, headers)).status, 200);
+  await send(stopBody);
+  for (const later of [0, 301, 600]) {
+    seconds = NOW + later;
+    NodeAssert.equal((await post(body, headers)).status, 409, `after ${later} seconds`);
+  }
+  seconds = NOW + 601;
+  NodeAssert.equal((await post(body, headers)).status, 401);
+
+  // One that arrives after its stop is late, and another sandbox is none of that.
+  seconds = NOW;
+  NodeAssert.equal((await send({ ...stopBody, instanceId: "sbx-2" })).status, 404);
+  NodeAssert.equal((await send(createBody({ instanceId: "sbx-2" }))).status, 409);
+  NodeAssert.equal(containers.size, 0);
+  NodeAssert.equal((await send(createBody({ instanceId: "sbx-3" }))).status, 200);
+  NodeAssert.equal(runs().length, 2);
+});
+
+NodeTest.test("a replayed create does not retry a start that failed", async (t) => {
+  let isBroken = true;
+  const { send, runs, containers } = await setup(t, {
+    respond: async (args) => (args[0] === "run" && isBroken ? failure("no space") : undefined),
+  });
+  NodeAssert.equal((await send(createBody())).status, 500);
+  isBroken = false;
+  NodeAssert.equal((await send(createBody())).status, 409);
+  NodeAssert.deepEqual([runs().length, containers.size], [1, 0]);
+});
+
+NodeTest.test("with SANDBOX_ORG_ID, only that org's requests are served", async (t) => {
+  const { send, calls, containers } = await setup(t, { orgId: "org_1" });
+  NodeAssert.equal((await send(createBody())).status, 200);
+  calls.length = 0;
+  for (const orgId of ["org_2", "ORG_1", "", undefined]) {
+    NodeAssert.equal((await send({ ...stopBody, orgId })).status, 403, `stop for ${orgId}`);
+    const create = createBody({ instanceId: "sbx-2", orgId });
+    NodeAssert.equal((await send(create)).status, 403, `create for ${orgId}`);
+  }
+  NodeAssert.deepEqual([calls, containers.size], [[], 1]);
+  NodeAssert.equal((await send(stopBody)).status, 200);
+  NodeAssert.throws(() => createProvisionerServer({ secret: SECRET, orgId: "org 1" }));
+});
+
 NodeTest.test("an outage of Docker is not taken for a sandbox that is gone", async (t) => {
   const { send } = await setup(t, {
     respond: async () => failure("Cannot connect to the Docker daemon"),

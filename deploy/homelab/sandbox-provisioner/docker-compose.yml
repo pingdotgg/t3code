@@ -13,6 +13,7 @@ services:
     security_opt: [no-new-privileges:true]
     environment:
       SANDBOX_WEBHOOK_SECRET: ${SANDBOX_WEBHOOK_SECRET:?Set it in .env}
+      SANDBOX_ORG_ID: ${SANDBOX_ORG_ID:-}
       SANDBOX_DEFAULT_IMAGE: ${SANDBOX_DEFAULT_IMAGE:-}
       SANDBOX_NETWORK: ${SANDBOX_NETWORK:-cabricode-sandboxes}
       PORT: "8787"

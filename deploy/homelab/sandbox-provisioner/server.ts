@@ -26,6 +26,8 @@ export type Runner = (
 
 export interface Options {
   readonly secret: string;
+  /** Requests for any other org are refused. */
+  readonly orgId?: string | undefined;
   readonly defaultImage?: string | undefined;
   readonly network?: string | undefined;
   readonly runner?: Runner;
@@ -270,6 +272,13 @@ const makeProvisioner = (options: Options) => {
     callbackRetryDelaysMs = [2_000, 15_000],
   } = options;
   const starting = new Map<string, Starting>();
+  /** When each sandbox that was asked for or stopped may be forgotten. A restart forgets them all. */
+  const handled = new Map<string, number>();
+  const remember = (instanceId: string) => {
+    for (const [id, until] of handled) if (until < now()) handled.delete(id);
+    // Twice, because CabriCode's clock may be that far ahead of this one.
+    handled.set(instanceId, now() + 2 * REPLAY_WINDOW_SECONDS * 1_000);
+  };
   const docker = (...args: ReadonlyArray<string>) => runner(args, { timeoutMs: DOCKER_TIMEOUT_MS });
 
   /** Throws when Docker cannot say, so that nobody takes an outage for a sandbox that is gone. */
@@ -366,6 +375,12 @@ const makeProvisioner = (options: Options) => {
     const { instanceId, callbackUrl } = request;
     const externalId = containerName(instanceId);
     if (starting.has(instanceId)) return { externalId, status: "provisioning" };
+    if ((handled.get(instanceId) ?? 0) >= now()) {
+      if (await exists(externalId)) return { externalId, status: "running" };
+      // A copy of the request must not start it again: nobody would ever stop it.
+      throw new Refusal(409, "This sandbox has ended already.");
+    }
+    remember(instanceId);
 
     const controller = new AbortController();
     const done = start(request, controller.signal).finally(() => starting.delete(instanceId));
@@ -391,6 +406,8 @@ const makeProvisioner = (options: Options) => {
     // `externalId` is not used: the name follows from the sandbox, and no other container may go.
     const instanceId = text(body, "instanceId", ID, 128);
     const name = containerName(instanceId);
+    // Before it waits for anything, so that no create slips in, nor one that arrives late.
+    remember(instanceId);
     const pending = starting.get(instanceId);
     pending?.controller.abort();
     await pending?.done;
@@ -405,6 +422,9 @@ const makeProvisioner = (options: Options) => {
 
   return async (body: unknown): Promise<object> => {
     if (!isObject(body)) throw new Refusal(400, "The body has to be a JSON object.");
+    if (options.orgId !== undefined && body["orgId"] !== options.orgId) {
+      throw new Refusal(403, "This provisioner serves another organization.");
+    }
     if (body["action"] === "create") return create(body);
     if (body["action"] === "stop") return stop(body);
     throw new Refusal(400, "action has to be create or stop.");
@@ -435,6 +455,9 @@ const parseJson = (body: Buffer): unknown => {
 
 export const createProvisionerServer = (options: Options): NodeHttp.Server => {
   if (!options.secret) throw new Error("SANDBOX_WEBHOOK_SECRET is not set.");
+  if (options.orgId !== undefined && !ID.test(options.orgId)) {
+    throw new Error("SANDBOX_ORG_ID is not the id of an organization.");
+  }
   if (options.defaultImage !== undefined && !IMAGE.test(options.defaultImage)) {
     throw new Error("SANDBOX_DEFAULT_IMAGE is not the name of an image.");
   }
@@ -471,7 +494,7 @@ export const createProvisionerServer = (options: Options): NodeHttp.Server => {
         (error: unknown) => {
           if (error instanceof Refusal) {
             // CabriCode may keep the reason from everyone, because the request held credentials.
-            if (error.status === 400) log(`Refused a request: ${error.message}`);
+            if ([400, 403, 409].includes(error.status)) log(`Refused a request: ${error.message}`);
             return send(error.status, { error: error.message });
           }
           if (request.destroyed && !request.complete) return undefined;
@@ -484,10 +507,12 @@ export const createProvisionerServer = (options: Options): NodeHttp.Server => {
 };
 
 if (import.meta.main) {
-  const { SANDBOX_WEBHOOK_SECRET, SANDBOX_DEFAULT_IMAGE, SANDBOX_NETWORK, PORT } = process.env;
+  const { SANDBOX_WEBHOOK_SECRET, SANDBOX_ORG_ID, SANDBOX_DEFAULT_IMAGE, SANDBOX_NETWORK, PORT } =
+    process.env;
   const port = Number(PORT || 8787);
   createProvisionerServer({
     secret: SANDBOX_WEBHOOK_SECRET ?? "",
+    orgId: SANDBOX_ORG_ID || undefined,
     defaultImage: SANDBOX_DEFAULT_IMAGE || undefined,
     network: SANDBOX_NETWORK || undefined,
   }).listen(port, () => console.log(`Listening on port ${port}`));

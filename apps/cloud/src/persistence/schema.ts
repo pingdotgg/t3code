@@ -1495,6 +1495,8 @@ export const sandboxInstances = pgTable(
     /** Once it is stopping, when that was asked for. */
     lastActivityAt: instant("last_activity_at").notNull(),
     errorMessage: text("error_message"),
+    /** Whether the provisioner got keys of whoever launched it, which its errors may quote. */
+    credentialsInjected: boolean("credentials_injected").notNull().default(false),
     stoppedAt: instant("stopped_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

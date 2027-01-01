@@ -34,7 +34,13 @@ import { encryptSecret } from "../auth/secretCrypto.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import { chatOpsSecretUse } from "../issues/ChatOps.ts";
-import { type DispatchRow, findTarget, mayRuleReach, toDispatch } from "../issues/dispatches.ts";
+import {
+  type DispatchRow,
+  findTarget,
+  isClosedToRules,
+  mayRuleReach,
+  toDispatch,
+} from "../issues/dispatches.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
 import { decodeCursor, encodeCursor, InstantCursor, Uuid } from "../persistence/paging.ts";
 import {
@@ -344,14 +350,14 @@ export const layer = Layer.effect(
       if (!enabled) return undefined;
       const target = await findTarget(tx, orgId, targetEnvironmentId);
       if (!target) return invalid("The machine is not linked to this organization.");
-      return (await mayRuleReach(tx, caller.principal.userId, target))
-        ? undefined
-        : new CabriCodeForbiddenError({
-            detail:
-              target.ownershipMode === "org"
-                ? "This machine is in the care of an owner of the organization. Ask an owner to set up the rule, or for operate access."
-                : "This is someone's own machine. Ask its owner for operate access, or to hand it to the organization.",
-          });
+      if (await mayRuleReach(tx, caller.principal.userId, target)) return undefined;
+      return new CabriCodeForbiddenError({
+        detail: (await isClosedToRules(tx, target))
+          ? "The organization shares sandboxes alone, so only whoever this machine belongs to can set up a rule for it."
+          : target.ownershipMode === "org"
+            ? "This machine is in the care of an owner of the organization. Ask an owner to set up the rule, or for operate access."
+            : "This is someone's own machine. Ask its owner for operate access, or to hand it to the organization.",
+      });
     };
 
     const toRuleColumns = (

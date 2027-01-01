@@ -361,12 +361,13 @@ export const layer = Layer.effect(
       );
       if (!template) return "The template of this sandbox is gone.";
       const { id: instanceId, externalId, orgId } = row;
-      return yield* drivers[template.driver].stop(template, {
+      const error = yield* drivers[template.driver].stop(template, {
         instanceId,
         externalId,
         orgId,
         reason,
       });
+      return error !== null && row.credentialsInjected ? withoutAnswer(error) : error;
     });
 
     /** Outside of any transaction: a slow provisioner must not hold a lock. */
@@ -632,6 +633,7 @@ export const layer = Layer.effect(
               repoUrl,
               branch: input.branch ?? null,
               status: "provisioning",
+              credentialsInjected: providerEnv !== undefined,
               idleExpiresAt: sql`now() + least(${lifetime}, ${inMinutes(config.idleTimeoutMinutes)})`,
               maxExpiresAt: sql`now() + ${lifetime}`,
               lastActivityAt: sql`now()`,
@@ -725,7 +727,15 @@ export const layer = Layer.effect(
           };
           if (report.status === "failed") {
             await setSandbox(tx, row.id, named);
-            await fail(tx, row, NOBODY, report.errorMessage ?? "");
+            await fail(
+              tx,
+              row,
+              NOBODY,
+              // It may quote a key in any form, which no pattern finds for sure.
+              row.credentialsInjected
+                ? "The provisioner reported a failure. See its log."
+                : (report.errorMessage ?? ""),
+            );
             return undefined;
           }
           if (report.status === "stopped") {

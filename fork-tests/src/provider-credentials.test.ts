@@ -2,7 +2,7 @@
  * AI provider keys that people keep in their account: who may manage them, that nobody reads one
  * back, and that a sandbox gets those of whoever launched it and no others.
  */
-import { type CloudUser, makeMachine } from "@cabricode/cloud/testkit/cloudServer";
+import { type CloudUser, epochSeconds, makeMachine } from "@cabricode/cloud/testkit/cloudServer";
 import {
   isSignedWith,
   type Received,
@@ -11,6 +11,7 @@ import {
 } from "@cabricode/cloud/testkit/webhookReceiver";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { signWebhook } from "../../apps/cloud/src/admin/webhookRequest.ts";
 import { reencryptSecrets } from "../../apps/cloud/src/reencryptSecrets.ts";
 import { createDatabase } from "../../apps/cloud/src/testkit/realPostgres.ts";
 import { done, type Instance, startInstance } from "./instance.ts";
@@ -308,6 +309,41 @@ describe("a sandbox", () => {
       expect(errorMessage).toMatch(status === 200 ? /not the JSON/ : new RegExp(`^HTTP ${status}`));
       expect(asOwner.text).not.toContain(SECRET);
     }
+    expect(await kept()).not.toContain(SECRET);
+  });
+
+  it("that reports a failure keeps its message only when it got no keys", async () => {
+    const template = await addTemplate();
+    const off = await addTemplate({ injectRequesterCredentials: false });
+    await done(save(mia, { provider: "custom", envVarName: "MODEL_ACCESS" }));
+    const reportFailure = async ({ id: templateId, secret }: typeof template, error: string) => {
+      const { id } = (await done(launch(mia, templateId))).json;
+      const body = JSON.stringify({ instanceId: id, status: "failed", errorMessage: error });
+      const at = epochSeconds();
+      const reply = await instance.cloud.client({
+        "content-type": "application/json",
+        "x-cabricode-timestamp": String(at),
+        "x-cabricode-signature-256": signWebhook(secret, at, body),
+      })("POST", `/v1/sandboxes/${id}/callback`, body);
+      expect(reply.status).toBe(204);
+      const asOwner = await done(owner.api("GET", `/v1/orgs/${owner.orgId}/sandboxes?all=true`));
+      expect(asOwner.text).not.toContain(SECRET);
+      const logged = await instance.rows(
+        `select metadata_json from cabricode_audit_logs where action = 'sandbox.failed' and target_id = '${id}'`,
+      );
+      const { status, errorMessage } = asOwner.json.sandboxes.find(
+        (sandbox: { id: string }) => sandbox.id === id,
+      );
+      expect(status).toBe("failed");
+      expect(logged.map(({ metadata_json }) => metadata_json.error)).toEqual([errorMessage]);
+      return errorMessage as string;
+    };
+    expect(await reportFailure(template, `docker run -e MODEL_ACCESS=${SECRET} failed`)).toBe(
+      "The provisioner reported a failure. See its log.",
+    );
+    const plain = await reportFailure(off, "disk full, API_KEY=sk-ant-REDACTED");
+    expect(plain).toMatch(/^disk full/);
+    expect(plain).not.toContain("sk-ant-REDACTED");
     expect(await kept()).not.toContain(SECRET);
   });
 

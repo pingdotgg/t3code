@@ -8,6 +8,7 @@ import { and, asc, eq, inArray, lt, or, type SQL, sql } from "drizzle-orm";
 
 import { type AuditEvent, type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import { highestOrgRole, holdsRole, isActiveUser } from "../auth/organizations.ts";
+import { loadOrgSettings } from "../auth/orgSettings.ts";
 import type { CloudDatabase } from "../db.ts";
 import { findEnvironmentAccess } from "../environments/EnvironmentGrants.ts";
 import { selectActiveLinks } from "../environments/EnvironmentLinks.ts";
@@ -96,6 +97,14 @@ const standingIn = async (tx: CloudDatabase, userId: string | null, orgId: strin
 };
 
 /**
+ * Whether the org's own machine is for whoever it belongs to alone, because the org shares only
+ * sandboxes. Rules then open it to nobody else.
+ */
+export const isClosedToRules = async (tx: CloudDatabase, target: Target) =>
+  target.ownershipMode === "org" &&
+  (await loadOrgSettings(tx, target.orgId)).enforceSandboxOnlySharing;
+
+/**
  * Whether a rule may send work to a machine, by what its last author may do now. The org's own
  * machines take it from everyone who manages the org, except an owner's, which are for owners.
  */
@@ -103,7 +112,7 @@ export const mayRuleReach = async (tx: CloudDatabase, authorId: string | null, t
   const author = await standingIn(tx, authorId, target.orgId);
   const isOwner = author?.isSuperadmin || author?.role === "owner";
   if (!isOwner && author?.role !== "admin") return false;
-  if (target.ownershipMode === "org") {
+  if (target.ownershipMode === "org" && !(await isClosedToRules(tx, target))) {
     if (isOwner) return true;
     const holder = await standingIn(tx, target.ownerUserId, target.orgId);
     if (holder?.role !== "owner") return true;
@@ -120,7 +129,9 @@ export const mayStart = async (
 ) => {
   const role = (await standingIn(tx, userId, target.orgId))?.role;
   if (role === undefined || role === "viewer") return false;
-  return (viaRule && target.ownershipMode === "org") || (await mayOperate(tx, userId, target));
+  if (viaRule && target.ownershipMode === "org" && !(await isClosedToRules(tx, target)))
+    return true;
+  return mayOperate(tx, userId, target);
 };
 
 /** Why nobody stands behind work that is still queued any more, or undefined. */
@@ -144,7 +155,8 @@ export const dispatchProblem = async (
   if (rule ? !(await mayRuleReach(tx, rule.authorId, target)) : !isManual) {
     return "The rule was deleted, or whoever set it up may not use this machine any more.";
   }
-  return !isManual || (await mayStart(tx, row.requestedByUserId, target, rule !== undefined))
+  const needsRequester = isManual || (await isClosedToRules(tx, target));
+  return !needsRequester || (await mayStart(tx, row.requestedByUserId, target, rule !== undefined))
     ? undefined
     : "Whoever asked for this may not use this machine any more.";
 };
@@ -309,12 +321,20 @@ export const ruleProblem = async (
   tx: CloudDatabase,
   rule: DispatchRule,
   issueId: string,
+  requestedByUserId: string | null,
 ): Promise<string | undefined> => {
   if (!rule.enabled) return "The rule is turned off.";
   const target = await findTarget(tx, rule.orgId, rule.targetEnvironmentId);
   if (!target) return "The rule's machine is not linked to the organization.";
   if (!(await mayRuleReach(tx, rule.createdByUserId, target))) {
     return "Whoever set up the rule may not use its machine any more.";
+  }
+  // Else anyone who files or labels an issue would start an agent there.
+  if (
+    (await isClosedToRules(tx, target)) &&
+    !(await mayStart(tx, requestedByUserId, target, true))
+  ) {
+    return "The organization shares sandboxes alone, so only whoever the rule's machine belongs to can start it.";
   }
   const [active] = await tx
     .select({ id: issueDispatches.id })
@@ -367,7 +387,8 @@ export const queueTriggered = async (
   const queued: Array<DispatchRow> = [];
   for (const rule of rules) {
     // The issue is saved either way: a rule that cannot run must not stop people from filing one.
-    if ((await ruleProblem(tx, rule, dispatched.issue.id)) !== undefined) continue;
+    if ((await ruleProblem(tx, rule, dispatched.issue.id, requestedByUserId)) !== undefined)
+      continue;
     queued.push(
       await queueDispatch(tx, {
         dispatched,

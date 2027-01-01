@@ -4317,6 +4317,8 @@
   "41bbc658cf19dbe0": ["'", ["name"], "' exceeds the ", ["limit"], " MB attachment limit on this connection. Connect over LAN or Tailscale to attach files up to ", ["directLimit"], " GB."],
   "fde507a5c1f1f4fc": "Enter a label of at most 80 characters.",
   "d1fd6afdd24c2729": "Enter an environment variable name of 2 to 64 letters, digits and underscores that starts with a letter.",
+  "a0067693f38833ac": "This environment variable name is reserved. Enter a different one.",
+  "86c65cd700569c47": "Enter the key on a single line.",
   "bcbe952bb293e94b": "Enter a key of at most 4,096 characters.",
   "239fa3eb8eeec449": "Monthly budget reached",
   "e06d546485beb244": [["percent"], "% of the monthly budget used"],

@@ -333,12 +333,19 @@ export const CabriCodeAccountProviderCredential = Schema.Struct({
 });
 export type CabriCodeAccountProviderCredential = typeof CabriCodeAccountProviderCredential.Type;
 
-/** Replaces the caller's credential of the same `envVarName`, if there is one. */
+/** Names that change how a shell, linker, runtime, or sandbox runs rather than naming an API key. */
+export const RESERVED_PROVIDER_ENV_VAR =
+  /^(?:PATH|HOME|USER|SHELL|ENV|IFS|BASH_ENV|BASH_FUNC.*|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|PS4|LD_.*|DYLD_.*|GCONV_PATH|DOCKER_.*|NODE_(?:OPTIONS|PATH|EXTRA_CA_CERTS|TLS_REJECT_UNAUTHORIZED)|PYTHON(?:PATH|HOME|STARTUP)|PERL5?(?:OPT|LIB)|RUBY(?:OPT|LIB)|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|GIT_(?:SSH|SSH_COMMAND|ASKPASS|EXEC_PATH|EXTERNAL_DIFF|CONFIG.*)|CABRICODE_SANDBOX_.*|BETTER_AUTH_.*)$/;
+
+/**
+ * Replaces the caller's credential of the same `envVarName`, if there is one. The cloud refuses a
+ * name that `RESERVED_PROVIDER_ENV_VAR` matches.
+ */
 export const CabriCodeAccountProviderCredentialUpsertInput = Schema.Struct({
   provider: CabriCodeAccountProviderKind,
   label: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^\P{Cc}*$/u)),
   envVarName: Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]{1,63}$/)),
-  /** Never trimmed. It may have several lines, but no environment variable can hold a NUL. */
+  /** Never trimmed. A single line: the cloud refuses any `\r`, `\n`, or `\0` in it. */
   secret: Schema.RedactedFromValue(
     Schema.String.check(
       Schema.isMinLength(1),

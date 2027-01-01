@@ -70,7 +70,9 @@ Only a superadmin can create organizations, under **Organizations**. Nobody gets
 
 Belonging to an organization gives nobody access to another person's machine. [Give access to one machine](./remote-access.md#give-other-people-access) instead. That access can end by itself after a time you choose.
 
-Owners and admins can set limits for their organization under **Organizations > Settings**: whether shared conversations may have public links and for how long, how long access to a machine may last, and whether members and viewers may use API keys.
+Owners and admins can set limits for their organization under **Organizations > Settings**: whether shared conversations may have public links and for how long, how long access to a machine may last, whether members and viewers may use API keys, and **Enforce sandbox-only sharing**.
+
+With **Enforce sandbox-only sharing**, people run agents only on machines they own, such as a sandbox they launched. Operate and Admin access is refused on every machine, sandboxes included, and access of that kind that you gave earlier stops working until you turn the setting off. [Rules that hand issues to agents](#hand-issues-to-agents) reach an org-owned machine only when whoever it belongs to made the rule and starts it. **Connect**, which is read-only, can still be given. Turning the setting on disconnects everyone with Operate or Admin access and cancels what they had waiting.
 
 **Guest sharing** on the same page is about [guest links](./remote-access.md#guest-links), which let someone without an account follow one conversation. You can turn them off, make them read-only, and limit how many are open on a machine and for how long. The machines linked to your organization enforce this. Links that are already open can still be read until they expire, at most 24 hours after they were made. While a machine cannot reach the cloud, it keeps to the last limits it received.
 
@@ -261,6 +263,8 @@ Members then find **Cloud sandboxes** in the web and desktop app under **Setting
 - When someone is removed from the organization or banned, their sandboxes stop within a minute or so.
 - Both limits count a person's or the organization's sandboxes from every template.
 - With **Allowed repositories**, members can only start from repositories at or under those addresses.
+- **Keep each person's files from one sandbox to the next** asks the provisioner to give each person a home that outlasts their sandboxes, logins included. It is on by default.
+- **Give it the provider keys of whoever launches it** sends the AI provider keys that the person saved in their account to the provisioner. It is on by default. Turn it off for a provisioner that you don't trust with your team's keys.
 - **Active instances** lists every sandbox of the organization. **Force stop** ends one that isn't yours.
 - Starting a sandbox gives nobody access to it. To use it in CabriCode, link the machine like [any other](#6-link-your-machines), for example from its image, and share it under **Environments**.
 
@@ -285,23 +289,33 @@ CabriCode sends `POST` requests with JSON to the template's address. Answer with
     "image": "node:24",
     "cpuCores": 4,
     "idleTimeoutMinutes": 60,
-    "maxLifetimeMinutes": 480
+    "maxLifetimeMinutes": 480,
+    "persistentUserVolume": true,
+    "injectRequesterCredentials": true
   },
+  "providerEnv": { "ANTHROPIC_API_KEY": "sk-ant-…" },
   "callbackUrl": "https://cloud.example.com/v1/sandboxes/0f8c…/callback"
 }
 ```
 
-`repoUrl` and `branch` can be `null`, and `config` only has what the template sets. Answer `200` with your own name for the machine. Leave out `status`, or send `provisioning`, if it isn't up yet:
+`repoUrl` and `branch` can be `null`, and `config` only has what the template sets.
+
+- `config.persistentUserVolume` says whether to keep the person's home for their next sandbox. Treat it as `true` when it is missing. Key the volume by `orgId` and `requestedByUserId`, and never give it to anyone else.
+- `providerEnv` holds the AI provider keys of the person who launches, by environment variable, for you to set in their machine alone. It is missing when they saved none, or when the template has `config.injectRequesterCredentials` set to `false`.
+
+> **Warning:** `providerEnv` holds your team's API keys in plain text. Never log or store it, or the request's body, and never put it on a command line, in an answer, or in `errorMessage`. To receive no keys at all, turn off **Give it the provider keys of whoever launches it** in the template.
+
+Answer `200` with your own name for the machine. Leave out `status`, or send `provisioning`, if it isn't up yet:
 
 ```json
 { "externalId": "vm-42", "status": "running", "environmentId": "optional" }
 ```
 
-Any other status counts as a refusal. The member sees only that status, and your organization's owners and admins also see the start of your answer as the reason. If no answer arrives, or CabriCode can't read it, it asks you to `stop` the machine in case it exists.
+Any other status counts as a refusal. The member sees only that status, and your organization's owners and admins also see the start of your answer as the reason, unless the request had `providerEnv`. If no answer arrives, or CabriCode can't read it, it asks you to `stop` the machine in case it exists.
 
 **`stop`** asks you to remove it: `{ "action": "stop", "instanceId", "externalId", "orgId", "templateSlug", "reason" }`. Answer any `2xx` once it is gone or sure to go, and `404` if you don't know it. `externalId` is `null` when CabriCode never got your answer to `create`, so find the machine by `instanceId` too. Without a confirmation, CabriCode asks again every minute for a day.
 
-**To report back**, send `POST` to `callbackUrl` with the `instanceId` from `create` and `status` set to `running`, `stopped`, or `failed`. `externalId`, `environmentId`, and `errorMessage`, which the member sees, are optional. The answer is `204`, or `400` without the right `instanceId`. On `409` the sandbox has already ended, so remove the machine.
+**To report back**, send `POST` to `callbackUrl` with the `instanceId` from `create` and `status` set to `running`, `stopped`, or `failed`. `externalId`, `environmentId`, and `errorMessage`, which the member sees, are optional. If `create` had `providerEnv`, CabriCode shows a fixed message instead of your `errorMessage`, so look in the provisioner's log. The answer is `204`, or `400` without the right `instanceId`. On `409` the sandbox has already ended, so remove the machine.
 
 Requests are signed in both directions, and you should check each one before you trust it. `X-CabriCode-Timestamp` is the time in seconds. `X-CabriCode-Signature-256` is `sha256=` and the hex HMAC-SHA256 of that timestamp, a dot, and the unchanged body. The key is the whole secret, `sbxsec_` included.
 
@@ -379,7 +393,7 @@ A dispatch rule gives an issue to an agent on one of your machines. Owners and a
 
 The agent works in a new worktree, and its thread is linked to the issue. **Recent dispatches** shows what was handed over and why something failed. You can cancel work that no machine has taken yet; after that, stop the thread on the machine.
 
-- For a machine that belongs to one person, only they and people with operate access can make or start a rule. To let everyone's rules use it, make it [org-owned](#keep-shared-machines-when-people-leave).
+- For a machine that belongs to one person, only they and people with operate access can make or start a rule. To let everyone's rules use it, make it [org-owned](#keep-shared-machines-when-people-leave). **Enforce sandbox-only sharing** undoes that: then only whoever the machine belongs to can make and start a rule for it, and messages from Slack or a script start none.
 - The issue's text becomes part of the prompt. Be careful with rules that run on every new issue if people you don't trust can file them.
 - A rule starts at most 60 agents an hour, and one at a time on the same issue.
 

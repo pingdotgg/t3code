@@ -238,6 +238,44 @@ describe("provider credentials", () => {
     }
   });
 
+  it("refuses reserved variables and keys of several lines, as the cloud does", () => {
+    const draft = { provider: "custom", label: "Mistral", envVarName: "KEY", secret: "k" } as const;
+    for (const envVarName of [
+      "PATH",
+      "BASH_FUNC_X",
+      "LD_PRELOAD",
+      "DOCKER_HOST",
+      "NODE_OPTIONS",
+      "PYTHONPATH",
+      "PERL5LIB",
+      "RUBYOPT",
+      "JAVA_TOOL_OPTIONS",
+      "GIT_SSH_COMMAND",
+      "GIT_CONFIG_COUNT",
+      "CABRICODE_SANDBOX_ID",
+      "BETTER_AUTH_SECRET",
+      " path ",
+    ]) {
+      expect(() => readProviderCredentialDraft({ ...draft, envVarName }, mSource)).toThrow(
+        /reserved/,
+      );
+    }
+    // Refused for how it starts, before the reserved names are looked at.
+    expect(() =>
+      readProviderCredentialDraft({ ...draft, envVarName: "_JAVA_OPTIONS" }, mSource),
+    ).toThrow(/starts with a letter/);
+    for (const envVarName of ["GITHUB_TOKEN", "NODE_AUTH_TOKEN", "PATH_KEY", "MY_PATH"]) {
+      expect(readProviderCredentialDraft({ ...draft, envVarName }, mSource)).toMatchObject({
+        envVarName,
+      });
+    }
+    for (const secret of ["a\nb", "a\rb", "a\r\nb", "key\n", "a\0b"]) {
+      expect(() => readProviderCredentialDraft({ ...draft, secret }, mSource)).toThrow(
+        /single line/,
+      );
+    }
+  });
+
   it.effect("are read again once one was saved or deleted", () =>
     Effect.gen(function* () {
       let credentials: ReadonlyArray<CabriCodeAccountProviderCredential> = [];

@@ -1,0 +1,42 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "8b812220-dea3-48c2-9a4f-c724a41e7249",
+  "prevIds": ["afad220e-60c2-4c2c-8e14-5bf88d525027"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "cabricode_sandbox_instances",
+        "credentials_injected"
+      ],
+      "writes": [
+        "s|col|public.cabricode_sandbox_instances.credentials_injected",
+        "n|col|public.cabricode_sandbox_instances.credentials_injected",
+        "e|col|public.cabricode_sandbox_instances.credentials_injected"
+      ],
+      "reads": ["n|tbl|public.cabricode_sandbox_instances", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_sandbox_instances",
+        "name": "credentials_injected",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

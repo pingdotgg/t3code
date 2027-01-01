@@ -1,11 +1,12 @@
 // oxlint-disable effecttsgo/node-builtin-import -- makes ids inside database transactions, which run outside Effect.
 import * as NodeCrypto from "node:crypto";
 
-import type {
-  CabriCodeAccountProviderCredential,
-  CabriCodeAccountProviderCredentialUpsertInput,
-  CabriCodeNotFoundError,
-  CabriCodeValidationError,
+import {
+  type CabriCodeAccountProviderCredential,
+  type CabriCodeAccountProviderCredentialUpsertInput,
+  type CabriCodeNotFoundError,
+  type CabriCodeValidationError,
+  RESERVED_PROVIDER_ENV_VAR,
 } from "@t3tools/contracts/cabricodeCloud";
 import { and, asc, eq, sql } from "drizzle-orm";
 import * as Context from "effect/Context";
@@ -23,10 +24,6 @@ import { recordAudit } from "./audit.ts";
 import { decryptSecretWithFallback, encryptSecret } from "./secretCrypto.ts";
 
 const MAX_CREDENTIALS = 32;
-
-/** Names that change how a shell, linker, runtime, or sandbox runs rather than naming an API key. */
-const REFUSED_ENV_VAR =
-  /^(?:PATH|HOME|USER|SHELL|ENV|IFS|BASH_ENV|BASH_FUNC.*|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|PS4|LD_.*|DYLD_.*|GCONV_PATH|DOCKER_.*|NODE_(?:OPTIONS|PATH|EXTRA_CA_CERTS|TLS_REJECT_UNAUTHORIZED)|PYTHON(?:PATH|HOME|STARTUP)|PERL5?(?:OPT|LIB)|RUBY(?:OPT|LIB)|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|GIT_(?:SSH|SSH_COMMAND|ASKPASS|EXEC_PATH|EXTERNAL_DIFF|CONFIG.*)|CABRICODE_SANDBOX_.*|BETTER_AUTH_.*)$/;
 
 /** Bound to its row: a secret copied to another person's row does not decrypt. */
 export const providerCredentialUse = (id: string) => ({
@@ -139,7 +136,7 @@ export const layer = Layer.effect(
 
       save: Effect.fn("AccountProviderCredentials.save")(function* (caller, input) {
         const { provider, label, envVarName, secret } = input;
-        if (REFUSED_ENV_VAR.test(envVarName)) {
+        if (RESERVED_PROVIDER_ENV_VAR.test(envVarName)) {
           return yield* invalid(`${envVarName} is reserved and cannot be used for a provider key.`);
         }
         if (/[\r\n\0]/.test(Redacted.value(secret))) {

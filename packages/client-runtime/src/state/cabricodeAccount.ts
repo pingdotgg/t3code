@@ -9,6 +9,7 @@ import {
   type CabriCodeAccountProviderKind,
   type CabriCodeOrgId,
   CabriCodeValidationError,
+  RESERVED_PROVIDER_ENV_VAR,
 } from "@t3tools/contracts/cabricodeCloud";
 import { CabriCodeMfaChallenge } from "@t3tools/contracts/cabricodeSignIn";
 import { pkceChallenge } from "@t3tools/shared/cabricodePkce";
@@ -300,9 +301,13 @@ export function readProviderCredentialDraft(
       ? msg(
           "Enter an environment variable name of 2 to 64 letters, digits and underscores that starts with a letter.",
         )
-      : !isSecret(secret)
-        ? msg("Enter a key of at most 4,096 characters.")
-        : null;
+      : RESERVED_PROVIDER_ENV_VAR.test(envVarName)
+        ? msg("This environment variable name is reserved. Enter a different one.")
+        : /[\r\n\0]/.test(draft.secret)
+          ? msg("Enter the key on a single line.")
+          : !isSecret(secret)
+            ? msg("Enter a key of at most 4,096 characters.")
+            : null;
   if (problem !== null) throw new CabriCodeValidationError({ detail: m(problem) });
   return { provider: draft.provider, label, envVarName, secret };
 }

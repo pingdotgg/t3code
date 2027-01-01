@@ -735,9 +735,10 @@ describe("the machine", () => {
       done(owner.api("PATCH", admin(owner, "settings"), { enforceSandboxOnlySharing }));
     await enforce(true);
     try {
-      expect((await instance.audit("issue.dispatch_cancelled"))[0]).toMatchObject({
+      // Earlier tests leave work behind that the setting cancels as well.
+      const cancelled = await instance.audit("issue.dispatch_cancelled");
+      expect(cancelled.find(({ metadata }) => metadata.dispatchId === theirs)).toMatchObject({
         actorUserId: owner.id,
-        metadata: { dispatchId: theirs },
       });
       expect((await machine.claim(theirs)).status).toBe(409);
       expect((await start(who, issueKey, direct)).status).toBe(403);
@@ -745,6 +746,70 @@ describe("the machine", () => {
     } finally {
       await enforce(false);
     }
+  });
+
+  it("takes work through a rule from its owner alone once the org shares sandboxes alone", async () => {
+    const machine = await linkMachine(owner);
+    await shareWithOrg(machine);
+    const manager = await newColleague("admin");
+    const machineOfManager = await linkMachine(manager);
+    await shareWithOrg(machineOfManager, owner);
+    const [scopeKey, autoScope] = [await newScope(), await newScope()];
+    const { id: ruleId } = await newRule(scopeKey, machine);
+    const { id: foreignRule } = await newRule(scopeKey, machineOfManager);
+    await newRule(autoScope, machine, { triggerType: "issue_created" });
+    const issueKey = await newIssue(scopeKey);
+    const startRule = (by: CloudUser, rule = ruleId) => start(by, issueKey, { ruleId: rule });
+    const theirs = (await done(startRule(member))).json.id;
+    const owners = (await done(startRule(owner))).json.id;
+    await newIssue(autoScope, {}, member);
+    const [automatic] = (await dispatchesOf(autoScope)) as [Record<string, any>];
+    expect(automatic).toMatchObject({ status: "queued", requestedByUserId: member.id });
+
+    const enforce = (enforceSandboxOnlySharing: boolean) =>
+      done(owner.api("PATCH", admin(owner, "settings"), { enforceSandboxOnlySharing }));
+    await enforce(true);
+    try {
+      const statuses = Object.fromEntries(
+        [...(await dispatchesOf(scopeKey)), ...(await dispatchesOf(autoScope))].map(
+          ({ id, status }) => [id, status],
+        ),
+      );
+      expect(statuses).toEqual({
+        [theirs]: "cancelled",
+        [automatic.id]: "cancelled",
+        [owners]: "queued",
+      });
+      expect((await machine.claim(theirs)).status).toBe(409);
+      await done(machine.claim(owners));
+
+      expect((await startRule(member)).status).toBe(403);
+      expect((await startRule(manager)).status).toBe(403);
+      // Nor does managing the org open a machine that belongs to someone else.
+      expect((await startRule(owner, foreignRule)).status).toBe(403);
+      const rule = { scopeKey, name: "x", triggerType: "manual", promptTemplate: "Go" };
+      const makeFor = (targetEnvironmentId: string) =>
+        owner.api("POST", admin(owner, "dispatch-rules"), { ...rule, targetEnvironmentId });
+      expect((await makeFor(machineOfManager.environmentId)).status).toBe(403);
+      await done(makeFor(machine.environmentId));
+      const again = (await done(startRule(owner))).json.id;
+      await done(machine.claim(again));
+
+      // An issue is filed all the same, and starts an agent only for the machine's owner.
+      await newIssue(autoScope, {}, member);
+      expect(await dispatchesOf(autoScope)).toHaveLength(1);
+      await newIssue(autoScope);
+      expect(await dispatchesOf(autoScope)).toHaveLength(2);
+
+      // What was queued before, by any way around the above, is refused when it is claimed.
+      await instance.rows(
+        `update cabricode_issue_dispatches set status = 'queued' where id = '${automatic.id}'`,
+      );
+      expect((await machine.claim(automatic.id)).status).toBe(409);
+    } finally {
+      await enforce(false);
+    }
+    await done(startRule(member));
   });
 
   it("gets nothing that was cancelled, and what it has cannot be cancelled", async () => {

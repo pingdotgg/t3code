@@ -1,0 +1,1 @@
+ALTER TABLE "cabricode_sandbox_instances" ADD COLUMN "credentials_injected" boolean DEFAULT false NOT NULL;

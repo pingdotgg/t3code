@@ -19,6 +19,8 @@ It needs Docker with Compose, and a public `https://` address that leads to it. 
 3. Lead the address to `http://127.0.0.1:8787`, for example with a `cloudflared` tunnel that runs on this host. CabriCode refuses addresses in a private network. Don't put a login in front: every request is signed, and the provisioner checks it.
 4. [Close off your home network](#close-off-your-home-network), and then launch a sandbox from **Settings → Access → Cloud sandboxes**.
 
+To tie the provisioner to one organization, set `SANDBOX_ORG_ID` in `.env` to the organization's id. It then answers `403` to every request for another one. If sandboxes run already, `docker inspect -f '{{index .Config.Labels "cabricode.sandbox.org_id"}}' cabricode-sbx-<id>` prints the id. Left empty, the signature alone decides.
+
 Every template has its own secret, and a provisioner knows one. For a second template, copy this folder, give its `.env` another `PORT`, and start it with `docker compose -p <name> up -d`. Before that, delete `driver_opts` and add `external: true` under `networks.sandboxes` in the copy, so that both share the network.
 
 ## The image
@@ -44,7 +46,7 @@ A sandbox appears under **Environments** once it is linked, like any other machi
 
 - **Logins.** `/home/sandbox` is a Docker volume, `cabricode-sbx-user-<hash>`, whose name follows from the organization and the person. Claude, Codex, Antigravity, and git logins made in one sandbox are there in the next, and no other person's sandbox gets that volume. Stopping a sandbox never deletes it.
 - **API keys.** CabriCode sends the keys from a member's account with the signed launch request. They reach Docker in a file that only the provisioner can read and that is deleted as soon as the container starts, never on a command line or in a log.
-- **To keep neither,** set `persistentUserVolume` or `injectRequesterCredentials` to `false` in the template.
+- **To keep neither,** turn off **Keep each person's files from one sandbox to the next** (`persistentUserVolume`) or **Give it the provider keys of whoever launches it** (`injectRequesterCredentials`) in the template. Both are on by default.
 - **To erase someone's home,** find it with `docker volume ls --filter name=cabricode-sbx-user-` and, while none of their sandboxes runs, `docker volume rm` it. `docker inspect -f '{{json .Mounts}}' cabricode-sbx-<id>` shows whose is whose while one does.
 
 Sandboxes of one person share a home, `cabricode`'s own data included, so set the template's limit per person to 1.
@@ -53,8 +55,8 @@ Sandboxes of one person share a home, `cabricode`'s own data included, so set th
 
 Someone with **Operate** or **Admin** access to the host itself works as your user there, with your files and logins. To share only the hardware:
 
-1. Turn on the organization's `enforceSandboxOnlySharing` setting in `admin.<domain>`. CabriCode then refuses Operate and Admin access to machines that aren't sandboxes. View-only access stays possible.
-2. Have people launch from your template instead. Each one works in their own container, on their own logins and keys.
+1. In `admin.<domain>`, turn on **Enforce sandbox-only sharing** under **Organizations → Settings**. CabriCode then refuses Operate and Admin grants on **every** machine, sandboxes included, and those that exist stop working. Dispatch rules reach an org-owned machine only for whoever it belongs to. **Connect**, which is read-only, can still be granted.
+2. Have people launch from your template instead. Each one works in their own container, on their own logins and keys, and links it to their own account. Nobody can be given Operate or Admin access to someone else's sandbox either.
 
 ## Close off your home network
 
@@ -81,6 +83,7 @@ Save them with `iptables-persistent` or the like, or they are gone after a resta
 - Each container has all capabilities dropped, no way to gain privileges, at most 256 processes, and the template's CPU cores and memory, or else 2 cores and 4 GB. **Disk size and region are ignored.**
 - An API key with a line break can't be passed on, and neither can one under a name such as `PATH`, `LD_PRELOAD`, or `NODE_OPTIONS`. The launch then fails, and `docker compose logs provisioner` names the variable.
 - If a container ends by itself, CabriCode shows it as running until it is stopped or times out.
+- A sandbox that was stopped or failed can't be started again by a copy of its request: the provisioner answers `409`. It keeps that in memory for 10 minutes, and forgets it when it restarts.
 - After **Rotate secret**, change `.env` and run `docker compose up -d`.
 
 ## Test it

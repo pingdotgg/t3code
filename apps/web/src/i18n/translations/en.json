@@ -10725,6 +10725,8 @@
   "7d8ffe2859155d11": "Custom",
   "fde507a5c1f1f4fc": "Enter a label of at most 80 characters.",
   "d1fd6afdd24c2729": "Enter an environment variable name of 2 to 64 letters, digits and underscores that starts with a letter.",
+  "a0067693f38833ac": "This environment variable name is reserved. Enter a different one.",
+  "86c65cd700569c47": "Enter the key on a single line.",
   "bcbe952bb293e94b": "Enter a key of at most 4,096 characters.",
   "152b32038c047f5d": "Delete worktrees with deleted threads",
   "b56e53355a6f79d5": "Remove unused worktrees when active or archived threads are deleted. Worktrees with local changes are kept.",
