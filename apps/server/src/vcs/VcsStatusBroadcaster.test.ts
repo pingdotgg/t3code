@@ -1074,8 +1074,10 @@ describe("VcsStatusBroadcaster", () => {
 
       state.currentLocalStatus = { ...baseLocalStatus, refName: "feature/next" };
       state.currentRemoteStatus = baseRemoteStatus;
+      // The turn's branch is no longer checked out, which a sidebar row alone also notices.
+      yield* broadcaster.refreshBranchStatus({ cwd: "/repo" });
+      assert.isNull(yield* broadcaster.refreshPullRequestStatus("/repo", baseLocalStatus.refName));
       yield* broadcaster.refreshLocalStatus("/repo");
-      // The turn's branch is no longer checked out.
       assert.isNull(yield* broadcaster.refreshPullRequestStatus("/repo", baseLocalStatus.refName));
       assert.equal(state.remoteStatusCalls, 2);
       const refreshedBranch = yield* broadcaster.refreshPullRequestStatus("/repo", "feature/next");

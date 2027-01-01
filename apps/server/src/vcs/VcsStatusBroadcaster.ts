@@ -1077,7 +1077,8 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const cached = yield* getCachedStatus(cwd);
           if (!cached || cached.remote?.value === null) return null;
-          if (cached.local && cached.local.value.refName !== refName) return null;
+          const branch = branches.get(cwd);
+          if (branch && branch.refName !== refName) return null;
           // Turn completion must update divergence even when background polling is paused.
           return yield* publishRemoteWithoutFetch(cwd, { refreshMissingPullRequest: true });
         }),
