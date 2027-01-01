@@ -169,6 +169,16 @@ it.effect(
       expect(second!.settings.snoozePresets).toBe(first!.settings.snoozePresets);
       expect(second!.providers[0]!.models).toBe(first!.providers[0]!.models);
 
+      // JSON can hold a number too large for JavaScript, which is not the null others have there.
+      const damaged = configOf("First").replace(
+        '"name":"None","isCustom":false,"capabilities":null',
+        (text) => text.replace("null", "1e400"),
+      );
+      expect(damaged).toContain("1e400");
+      const read = Option.getOrThrow(yield* decodeStoredServerConfig(damaged, ENVIRONMENT_ID));
+      expect(read).toStrictEqual((yield* decodeWithContract(damaged)).config);
+      expect(read.providers).toEqual([]);
+
       for (const invalid of [
         { cwd: undefined },
         { cwd: 1 },

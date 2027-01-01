@@ -194,6 +194,12 @@ function buildReader(ast: SchemaAST.AST): Read | undefined {
 /** Far more than one launch reads, and a bound on what the values of old rows take. */
 const MAX_KEPT_VALUES = 1_024;
 
+/** `JSON.stringify` writes a number too large for JavaScript, such as `1e400`, as `null`. */
+const hasInfinity = (value: unknown): boolean =>
+  typeof value === "number"
+    ? !Number.isFinite(value)
+    : typeof value === "object" && value !== null && Object.values(value).some(hasInfinity);
+
 /** Calls `decode` once for each distinct JSON value, and gives equal ones the same result. */
 export function oncePerValue<A>(decode: (value: unknown) => A): (value: unknown) => A {
   const kept = new Map<unknown, A>();
@@ -205,6 +211,7 @@ export function oncePerValue<A>(decode: (value: unknown) => A): (value: unknown)
           ? "[]"
           : JSON.stringify(value)
         : value;
+    if (typeof key === "string" && key.includes("null") && hasInfinity(value)) return decode(value);
     const held = kept.get(key);
     if (held !== undefined || kept.has(key)) return held as A;
     const decoded = decode(value);
