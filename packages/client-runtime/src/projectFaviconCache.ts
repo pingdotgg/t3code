@@ -178,12 +178,13 @@ export function createProjectFaviconCache(input: {
     url: string | null,
     signal: AbortSignal,
   ): Promise<string | null> => {
-    while (clearing) await clearing;
+    // From before the wait: another clear can come during it, and holds for this icon too.
     const startGeneration = generation;
     const startRevision = environmentRevisions.get(target.environmentId) ?? 0;
     const isCleared = () =>
       startGeneration !== generation ||
       startRevision !== (environmentRevisions.get(target.environmentId) ?? 0);
+    while (clearing) await clearing;
     await hydrate();
     if (isCleared()) {
       // The clear waits for the same read, and only then removes what it brought.
