@@ -66,6 +66,7 @@ import { buildMessageContext } from "~/lib/composerContextRecords";
 import {
   forgetVoiceRecording,
   readVoiceRecording,
+  recoverVoiceRecordings,
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -1499,6 +1500,65 @@ it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", a
     expect(recovered?.uploadedAttachmentId).toBe("upload-1");
   });
   await expect.element(page.getByText("Attach again")).not.toBeInTheDocument();
+});
+
+// regression: #70509 a crash before the browser saved the draft orphaned its recordings
+it("puts a recording back only into a draft that still held it", async () => {
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("thread-voice-crash"));
+  const recording = new File([new Uint8Array(4)], "recording-1700000070509.wav", {
+    type: "audio/wav",
+  });
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("t3code:voice-recordings", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("recordings");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      db.close();
+      useComposerDraftStore.getState().clearComposerContent(threadRef);
+      forgetVoiceRecording(recording.name);
+    },
+  };
+  const links = (mode: IDBTransactionMode) =>
+    db.transaction("recordings", mode).objectStore("recordings");
+  const linkKey = `draft:${recording.name}`;
+  const readLink = () =>
+    new Promise<unknown>((resolve) => {
+      const request = links("readonly").get(linkKey);
+      request.onsuccess = () => resolve(request.result);
+    });
+  const draftFiles = () =>
+    useComposerDraftStore.getState().getComposerDraft(threadRef)?.files ?? [];
+
+  useComposerDraftStore.getState().addFiles(threadRef, [
+    {
+      type: "file",
+      id: "voice-crash-1",
+      name: recording.name,
+      mimeType: recording.type,
+      sizeBytes: recording.size,
+      file: recording,
+    },
+  ]);
+  saveVoiceRecording(recording);
+  const link = await vi.waitFor(async () => {
+    const saved = await readLink();
+    expect(saved).toBeDefined();
+    return saved;
+  });
+
+  // Sending or discarding empties the draft, so nothing comes back.
+  useComposerDraftStore.getState().clearComposerContent(threadRef);
+  await vi.waitFor(async () => expect(await readLink()).toBeUndefined());
+  await recoverVoiceRecordings();
+  expect(draftFiles()).toEqual([]);
+
+  // A crash leaves the link behind while the restored draft lacks the recording.
+  links("readwrite").put(link, linkKey);
+  await recoverVoiceRecordings();
+  expect(draftFiles().map((file) => file.id)).toEqual(["voice-crash-1"]);
 });
 
 // regression: #57058 clicking the open thread's sidebar row again left focus on the row

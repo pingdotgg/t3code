@@ -63,6 +63,7 @@ import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom";
+import { recoverVoiceRecordings } from "./lib/voiceRecordingStore";
 import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
@@ -363,6 +364,7 @@ export function startAppServices(): AppRouter {
   startBrowserProfileReporting();
   registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
+  void recoverVoiceRecordings();
   // Drafts promote as their server threads arrive, wherever the user is.
   subscribeDraftThreadPromotion({
     registry: appAtomRegistry,

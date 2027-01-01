@@ -1,4 +1,11 @@
-import { readStoredComposerDrafts, useComposerDraftStore } from "../composerDraftStore";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+
+import {
+  DraftId,
+  type DraftThreadState,
+  readStoredComposerDrafts,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { usePromptStashStore } from "../promptStashStore";
 
 // The server deletes pending uploads after a day, and an in-app recording has no original file
@@ -13,6 +20,27 @@ interface StoredRecording {
   readonly file: File;
   readonly savedAt: number;
 }
+
+// Browsers write localStorage to disk up to a minute late, so a crash can lose the draft that names
+// a recording. This record, kept beside the bytes while a draft holds them, puts it back.
+const DRAFT_LINK_PREFIX = "draft:";
+
+interface RecordingDraftLink {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+  readonly threadKey: string;
+  /** A new thread's draft can be lost along with its content. */
+  readonly draftThread: DraftThreadState | undefined;
+  readonly savedAt: number;
+}
+
+/** This page's recordings. An unsaved link left its draft, and a failed send can put it back. */
+const draftLinks = new Map<string, { link: RecordingDraftLink; saved: boolean }>();
+let watchingDrafts = false;
+
+type DraftState = ReturnType<typeof useComposerDraftStore.getState>;
 
 let database: Promise<IDBDatabase> | undefined;
 
@@ -68,6 +96,103 @@ function referencedRecordingNames(): Set<string> {
   return names;
 }
 
+function draftFile(state: DraftState, threadKey: string, name: string) {
+  return (
+    state.draftsByThreadKey[threadKey]?.files.find((file) => file.name === name) ??
+    state.sendingDraftsByThreadKey[threadKey]?.files.find((file) => file.name === name)
+  );
+}
+
+function findDraftLink(state: DraftState, name: string): RecordingDraftLink | undefined {
+  const threadKeys = [
+    ...Object.keys(state.draftsByThreadKey),
+    ...Object.keys(state.sendingDraftsByThreadKey),
+  ];
+  for (const threadKey of threadKeys) {
+    const file = draftFile(state, threadKey, name);
+    if (!file) continue;
+    return {
+      id: file.id,
+      name,
+      mimeType: file.mimeType,
+      sizeBytes: file.sizeBytes,
+      threadKey,
+      draftThread: state.draftThreadsByThreadKey[threadKey],
+      savedAt: Date.now(),
+    };
+  }
+  return undefined;
+}
+
+function updateDraftLinks(state: DraftState): void {
+  for (const [name, { link, saved }] of draftLinks) {
+    const held = draftFile(state, link.threadKey, name) !== undefined;
+    if (held === saved) continue;
+    // Only a link that just lost its draft searches the others, so typing never walks every draft.
+    const next = held ? link : findDraftLink(state, name);
+    draftLinks.set(name, { link: next ?? link, saved: next !== undefined });
+    void withStore("readwrite", (store) => {
+      if (next) store.put(next, DRAFT_LINK_PREFIX + name);
+      else store.delete(DRAFT_LINK_PREFIX + name);
+    }).catch(() => undefined);
+  }
+}
+
+function watchDraftLink(link: RecordingDraftLink): void {
+  draftLinks.set(link.name, { link, saved: true });
+  if (watchingDrafts) return;
+  watchingDrafts = true;
+  useComposerDraftStore.subscribe((state, previous) => {
+    if (
+      state.draftsByThreadKey !== previous.draftsByThreadKey ||
+      state.sendingDraftsByThreadKey !== previous.sendingDraftsByThreadKey
+    ) {
+      updateDraftLinks(state);
+    }
+  });
+}
+
+/** Puts recordings back into the drafts that held them when the browser died before saving. */
+export async function recoverVoiceRecordings(): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  const range = IDBKeyRange.bound(DRAFT_LINK_PREFIX, `${DRAFT_LINK_PREFIX}\uffff`);
+  const links = (await withStore("readonly", (store) => store.getAll(range)).catch(
+    () => undefined,
+  )) as ReadonlyArray<RecordingDraftLink> | undefined;
+  if (!links?.length) return;
+  const named = referencedRecordingNames();
+  for (const link of links) {
+    // Recorded on this page while the links were being read.
+    if (draftLinks.get(link.name)?.saved) continue;
+    if (!named.has(link.name)) restoreToDraft(link);
+    watchDraftLink(link);
+  }
+  updateDraftLinks(useComposerDraftStore.getState());
+}
+
+function restoreToDraft({
+  id,
+  name,
+  mimeType,
+  sizeBytes,
+  threadKey,
+  draftThread,
+}: RecordingDraftLink) {
+  if (draftThread && !useComposerDraftStore.getState().draftThreadsByThreadKey[threadKey]) {
+    useComposerDraftStore.setState((state) => ({
+      draftThreadsByThreadKey: { ...state.draftThreadsByThreadKey, [threadKey]: draftThread },
+    }));
+  }
+  // Without bytes, like any reloaded draft: the composer reads them when it shows the file.
+  useComposerDraftStore
+    .getState()
+    .addFiles(
+      parseScopedThreadKey(threadKey) ?? DraftId.make(threadKey),
+      [{ type: "file", id, name, mimeType, sizeBytes, file: null }],
+      { appendReference: true },
+    );
+}
+
 async function pruneRecordings(now: number): Promise<void> {
   const keep = referencedRecordingNames();
   await withStore("readwrite", (store) => {
@@ -75,8 +200,9 @@ async function pruneRecordings(now: number): Promise<void> {
     request.addEventListener("success", () => {
       const cursor = request.result;
       if (!cursor) return;
-      const entry = cursor.value as StoredRecording;
-      if (!keep.has(String(cursor.key)) && now - entry.savedAt > PRUNE_MIN_AGE_MS) {
+      const entry = cursor.value as StoredRecording | RecordingDraftLink;
+      const name = String(cursor.key).replace(DRAFT_LINK_PREFIX, "");
+      if (!keep.has(name) && now - entry.savedAt > PRUNE_MIN_AGE_MS) {
         cursor.delete();
       }
       cursor.continue();
@@ -89,7 +215,12 @@ export function saveVoiceRecording(file: File): void {
   if (typeof indexedDB === "undefined") return;
   const now = Date.now();
   const entry: StoredRecording = { file, savedAt: now };
-  void withStore("readwrite", (store) => store.put(entry, file.name))
+  const link = findDraftLink(useComposerDraftStore.getState(), file.name);
+  if (link) watchDraftLink(link);
+  void withStore("readwrite", (store) => {
+    store.put(entry, file.name);
+    if (link) store.put(link, DRAFT_LINK_PREFIX + file.name);
+  })
     .then(() => pruneRecordings(now))
     .catch(() => undefined);
 }
@@ -111,5 +242,9 @@ export async function readVoiceRecording(file: {
 
 export function forgetVoiceRecording(name: string): void {
   if (typeof indexedDB === "undefined") return;
-  void withStore("readwrite", (store) => store.delete(name)).catch(() => undefined);
+  draftLinks.delete(name);
+  void withStore("readwrite", (store) => {
+    store.delete(name);
+    store.delete(DRAFT_LINK_PREFIX + name);
+  }).catch(() => undefined);
 }
