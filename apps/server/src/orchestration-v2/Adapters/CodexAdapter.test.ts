@@ -3263,6 +3263,72 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #70962 a reply a Stop hook rejected stayed visible beside its correction
+  it.effect("does not keep a reply a Stop hook blocked as a final answer", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "codex-stop-hook-blocked-final",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const [id, text, status] of [
+                ["rejected", "The sky is blue.", "blocked"],
+                ["accepted", "The sky is blue. CHECKED", "completed"],
+              ] as const) {
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "agentMessage",
+                    id,
+                    text,
+                    phase: "final_answer",
+                    memoryCitation: null,
+                  },
+                });
+                yield* controller.emitNotification("hook/completed", {
+                  threadId,
+                  turnId,
+                  run: {
+                    id: "stop:0:/workspace/.codex/hooks.json",
+                    eventName: "stop",
+                    handlerType: "command",
+                    executionMode: "sync",
+                    scope: "turn",
+                    sourcePath: "/workspace/.codex/hooks.json",
+                    source: "user",
+                    displayOrder: 0,
+                    status,
+                    statusMessage: null,
+                    startedAt: 1_782_622_440,
+                    completedAt: 1_782_622_440,
+                    durationMs: 28,
+                    entries:
+                      status === "blocked"
+                        ? [{ kind: "feedback", text: "End the reply with CHECKED." }]
+                        : [],
+                  },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("work");
+      const phases = new Map(
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "assistant_message" ? [[item.text, item.phase] as const] : [],
+          ),
+      );
+      assert.isTrue(phases.has("The sky is blue."));
+      assert.notEqual(phases.get("The sky is blue."), "final_answer");
+      assert.equal(phases.get("The sky is blue. CHECKED"), "final_answer");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #55308 a hook warning's terminal colour codes reached the work row label verbatim
   it.effect("strips terminal escapes from a completed hook's warning", () =>
     Effect.gen(function* () {
