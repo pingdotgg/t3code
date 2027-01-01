@@ -832,6 +832,7 @@ export const make = Effect.gen(function* () {
     let paths: Array<string> = [];
     let truncated = false;
     let pending = Buffer.alloc(0);
+    let ignoredFolder: string | null = null;
     const keepSmallest = () => {
       paths = paths.toSorted();
       if (paths.length > IGNORED_FILES_LIMIT) {
@@ -845,15 +846,19 @@ export const make = Effect.gen(function* () {
       for (let end = buffer.indexOf(0); end !== -1; end = buffer.indexOf(0, start)) {
         const entry = buffer.toString("utf8", start, end);
         start = end + 1;
-        if (entry.length > 0 && !entry.endsWith("/") && entry.toLowerCase().includes(query)) {
+        if (ignoredFolder !== null && entry.startsWith(ignoredFolder)) continue;
+        if (entry.endsWith("/")) {
+          ignoredFolder = entry;
+        } else if (entry.length > 0 && entry.toLowerCase().includes(query)) {
           paths.push(entry);
           if (paths.length > IGNORED_FILES_LIMIT * 4) keepSmallest();
         }
       }
       pending = buffer.subarray(start);
     };
-    // `--directory` reports a folder holding nothing but ignored files as one
-    // `name/` entry, which is how `node_modules` and build output drop out.
+    // `--directory` reports a folder holding nothing but ignored files as a `name/` entry
+    // ahead of its files, which is how `node_modules` and build output drop out.
+    // `--no-empty-directory` would also hide ignored files in untracked folders.
     const result = yield* vcsProcess
       .run({
         operation: "WorkspaceEntries.listIgnoredFiles",

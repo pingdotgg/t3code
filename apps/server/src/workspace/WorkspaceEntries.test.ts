@@ -248,7 +248,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
     it.effect("lists ignored files with sizes and skips wholly ignored folders", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ git: true });
-        yield* writeTextFile(cwd, ".gitignore", "node_modules/\n.env*\n");
+        yield* writeTextFile(cwd, ".gitignore", "node_modules/\ndist/*\n*.o\n.env*\n");
         yield* writeTextFile(cwd, ".env", "A=1");
         yield* writeTextFile(cwd, "apps/web/index.ts", "y");
         yield* git(cwd, ["add", "apps/web/index.ts"]);
@@ -257,6 +257,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
 
         yield* writeTextFile(cwd, "apps/api/index.ts", "z");
         yield* writeTextFile(cwd, "apps/api/.env", "C=333");
+        // Git lists these folders and then the files in them.
+        yield* writeTextFile(cwd, "dist/app.js", "x");
+        yield* writeTextFile(cwd, "apps/api/build/deep/main.o", "x");
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         expect(yield* workspaceEntries.listIgnoredFiles({ cwd })).toEqual({
           files: [
