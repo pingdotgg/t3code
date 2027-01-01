@@ -624,6 +624,9 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   note: (left, right) => left.data.message === right.data.message,
   guideNotice: (left, right) =>
     left.data.notice.kind === right.data.notice.kind &&
+    left.data.notice.title === right.data.notice.title &&
+    left.data.notice.description === right.data.notice.description &&
+    left.data.notice.action === right.data.notice.action &&
     left.data.compact === right.data.compact &&
     left.data.canWrite === right.data.canWrite &&
     left.data.startedAt === right.data.startedAt,

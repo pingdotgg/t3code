@@ -7343,7 +7343,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
                       }),
                       ...(existing.endedWatch?.checksExpected && { checksExpected: true }),
-                      remarksThrough: startedAt,
+                      // Hosts can stamp remarks to the second, so one made just after the start can
+                      // carry an earlier time than the start itself.
+                      remarksThrough: DateTime.formatIso(DateTime.startOf(now, "second")),
                       remarkIds: [],
                       wakes: 0,
                     },
@@ -11800,7 +11802,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const sideChatDigest =
       !sideChatFork || sourceProjection === null
         ? []
-        : yield* readSideChatDigest(projectionStore, sourceProjection, sideChatParentRunIds).pipe(
+        : yield* readSideChatDigest(
+            projectionStore,
+            sourceProjection,
+            sideChatParentRunIds,
+            requiresPortableFork ? sourceRun?.id : undefined,
+          ).pipe(
             Effect.mapError(
               (cause) =>
                 new OrchestratorProjectionError({ threadId: sourceProjection.thread.id, cause }),

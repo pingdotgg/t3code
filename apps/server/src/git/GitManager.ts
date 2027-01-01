@@ -4811,12 +4811,7 @@ export const make = Effect.gen(function* () {
         ) {
           return false;
         }
-        yield* gitCore.execute({
-          operation: "GitManager.preparePullRequestThread.releaseWorktree",
-          cwd: input.cwd,
-          args: ["worktree", "remove", "--", reservedPath],
-          timeoutMs: 15_000,
-        });
+        yield* gitCore.pruneWorktrees({ cwd: input.cwd, path: reservedPath });
         return true;
       });
 
