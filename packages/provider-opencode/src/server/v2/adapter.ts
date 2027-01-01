@@ -7179,6 +7179,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
       retireProcess: Effect.suspend(() => connection.retire ?? Effect.void),
+      // A reconnect can move the session to a new owned process; an external server outlives T3.
+      ...(connection.processExit === undefined
+        ? {}
+        : { processExit: Effect.suspend(() => connection.processExit ?? Effect.never) }),
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
