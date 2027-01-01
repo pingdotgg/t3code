@@ -29,6 +29,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -1116,6 +1117,25 @@ it.effect("serves the shared thread's files to its guest, never another thread's
       createdBy: "user",
       creationSource: "web",
     });
+
+    // Finding a file must not decode the rest of the thread: this row fails if it is decoded.
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("owner-unrelated"),
+      threadId,
+      messageId: MessageId.make("message:owner-unrelated"),
+      text: "Unrelated",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      UPDATE orchestration_v2_projection_messages
+      SET payload_json = json_remove(payload_json, '$.role')
+      WHERE message_id = 'message:owner-unrelated'
+    `;
 
     // The guest sees the thread as the owner does, files included.
     assert.equal(

@@ -64,7 +64,7 @@ import { accessSettingTarget, tunnelOffQuestion } from "@t3tools/client-runtime/
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useAccessSettingsEnvironment } from "./AccessSettingsSection";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
-import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
+import { useCloudLinkStatePoll, usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { t3ConnectMcpUrl } from "@t3tools/client-runtime/t3-connect-state";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
@@ -749,20 +749,18 @@ function ConfiguredCloudLinkRow({
       <T>Sign in</T>
     </Button>
   );
-  const refreshLinkState = useEffectEvent(cloudLinkState.refresh);
   // The onboarding dialog keeps this atom mounted from app start, so its revalidate-on-mount never
   // fires for this row. Refresh on open, but leave a read that is still running to answer.
   const refreshOnOpen = useEffectEvent(() => {
     if (!cloudLinkState.isPending) cloudLinkState.refresh();
   });
-  // The server rechecks reachability when the tunnel's 30 s readiness poll changes.
-  // Poll while mounted, so a failed read does not stop later ones.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the cloud link state on open and every 30 s while mounted
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the cloud link state once when this row opens
   useEffect(() => {
     refreshOnOpen();
-    const interval = window.setInterval(() => refreshLinkState(), 30_000);
-    return () => window.clearInterval(interval);
   }, []);
+  // The server rechecks reachability when the tunnel's 30 s readiness poll changes.
+  // Poll while mounted and visible, so a failed read does not stop later ones.
+  useCloudLinkStatePoll(cloudLinkState.refresh, 30_000);
   const reachability = managedTunnelActive ? cloudLinkState.data?.reachability : undefined;
   const reachabilityStatus =
     reachability?.status === "reachable" ? (

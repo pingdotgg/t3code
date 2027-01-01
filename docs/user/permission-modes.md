@@ -34,7 +34,7 @@ Providers enforce permissions differently, and some read-only actions proceed ev
 - **Auto mode**: Supported by Codex, Claude, Grok Build, Antigravity (account-dependent; falls back to Supervised if unavailable), Muse Code, fx, and GitHub Copilot. Providers without an equivalent (including OpenCode) fall back to asking.
 - **Claude** can block dangerous commands or ask even in Full access. Replying during an approval declines it with your feedback. Check **Needs you** for blocked work.
 - **Codex** follows managed sandbox restrictions. If Full access becomes unavailable an existing thread can run Supervised instead. Network restrictions can still prompt.
-- **Grok Build**: Restricted modes enable the SDK sandbox where supported. See the [Windows permission limits](./providers-grok.md#capabilities-and-limits).
+- **Grok Build**: **Supervised** works like **Auto**, using Auto-review and the SDK sandbox. Restricted modes run workspace edits and sandboxed commands without asking. Replying during an approval declines it with your feedback. See [Grok Build permission modes](./providers-grok.md#permission-modes) for details and Windows limits.
 - **fx**: No **Auto-accept edits**; **Full access** requires fx 0.0.14+ (otherwise falls back to Supervised).
 - **Muse Code**: No **Auto-accept edits** (falls back to Supervised).
 - **Kiro**: Only **Supervised** and **Full access** (other modes fall back to Supervised). In Supervised, Kiro also asks you to review turn file changes; see [Kiro](./providers-kiro.md#permission-modes).
