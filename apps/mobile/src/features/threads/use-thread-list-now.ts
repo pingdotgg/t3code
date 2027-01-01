@@ -1,5 +1,5 @@
 import { nextSnoozeWakeAfter } from "@t3tools/client-runtime/state/thread-list";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
 
@@ -17,7 +17,14 @@ export function useThreadListNow(
   // the floored minute, so a second snooze expiring later in the same minute
   // arms its own wake instead of waiting for the next minute tick.
   const [latestMs, setLatestMs] = useState(minuteMs);
-  const afterWakeMs = useNowAfter(nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)));
+  const thresholdMs = Math.max(minuteMs, latestMs);
+  // The list renders often (selection, streaming snapshots, navigation); scanning every thread's
+  // snooze deadline belongs to a change of threads or time, not to each of those renders.
+  const nextWakeMs = useMemo(
+    () => nextSnoozeWakeAfter(threads, thresholdMs),
+    [threads, thresholdMs],
+  );
+  const afterWakeMs = useNowAfter(nextWakeMs);
   const nowMs = Math.max(minuteMs, afterWakeMs, latestMs);
   if (nowMs !== latestMs) setLatestMs(nowMs);
   return new Date(nowMs).toISOString();

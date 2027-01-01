@@ -46,6 +46,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { useBarInset } from "../../components/ui/useBarInset";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { useProjects } from "../../state/entities";
 import {
   searchThreadShellsAtom,
@@ -337,7 +338,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleProjectFolder,
   } = useThreadListShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
-  const listedThreadGroups = readListedThreadGroups(launchingThreads);
+  const listedThreadGroups = useMemo(
+    () => readListedThreadGroups(launchingThreads),
+    [launchingThreads, readListedThreadGroups],
+  );
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -365,25 +369,34 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
-  const [readGroupDestinations] = useState(createThreadGroupDestinationsCache);
-  const groupDestinationsOf = readGroupDestinations({
-    threads: threads,
-    projectLabel: (projectRef) => {
-      const key = scopedProjectKey(projectRef.environmentId, projectRef.projectId);
-      const project = projectByKey.get(key);
-      return project &&
-        project.archivedAt == null &&
-        environments.some(
-          (environment) =>
-            environment.environmentId === projectRef.environmentId &&
-            environment.connectionState === "connected",
-        ) &&
-        rowPermissionsByEnvironmentId.get(projectRef.environmentId)?.canGroupThreads === true
-        ? (projectDisplayNameByKey.get(key) ?? project.title)
-        : null;
-    },
-    environmentLabel: (environmentId) => environmentLabelsById.get(environmentId) ?? null,
-  });
+  const groupDestinationsOf = useMemo(() => {
+    const readGroupDestinations = createThreadGroupDestinationsCache();
+    return readGroupDestinations({
+      threads: threads,
+      projectLabel: (projectRef) => {
+        const key = scopedProjectKey(projectRef.environmentId, projectRef.projectId);
+        const project = projectByKey.get(key);
+        return project &&
+          project.archivedAt == null &&
+          environments.some(
+            (environment) =>
+              environment.environmentId === projectRef.environmentId &&
+              environment.connectionState === "connected",
+          ) &&
+          rowPermissionsByEnvironmentId.get(projectRef.environmentId)?.canGroupThreads === true
+          ? (projectDisplayNameByKey.get(key) ?? project.title)
+          : null;
+      },
+      environmentLabel: (environmentId) => environmentLabelsById.get(environmentId) ?? null,
+    });
+  }, [
+    threads,
+    projectByKey,
+    environments,
+    rowPermissionsByEnvironmentId,
+    projectDisplayNameByKey,
+    environmentLabelsById,
+  ]);
   const {
     locale: snoozeMenuLocale,
     minute: snoozePresetMinute,
@@ -424,8 +437,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     selectedThreadKey,
     toggledGroupKeys,
   });
-  const visibleThreads = threadListItems.flatMap((item) =>
-    item.type === "list-thread" ? [item.item.thread] : [],
+  const visibleThreads = useMemo(
+    () =>
+      threadListItems.flatMap((item) => (item.type === "list-thread" ? [item.item.thread] : [])),
+    [threadListItems],
   );
   const { selectionMode, selectedThreadKeys, startSelection, toggleSelection, selectionBar } =
     useThreadListSelection({
@@ -488,22 +503,22 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     () => listRef.current?.getState(),
   );
 
-  const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
+  const handleSwipeableWillOpen = useStableCallback((methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
       openSwipeableRef.current?.close();
       openSwipeableRef.current = methods;
     }
-  };
-  const handleSwipeableClose = (methods: SwipeableMethods) => {
+  });
+  const handleSwipeableClose = useStableCallback((methods: SwipeableMethods) => {
     if (openSwipeableRef.current === methods) {
       openSwipeableRef.current = null;
     }
-  };
+  });
   // Destructure callback props; capturing all props would invalidate these row-closing handlers on unrelated changes.
   const { onSelectThread, onOpenThreadPullRequests, onNewThreadInProject, searchQuery } = props;
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
-  const handleSelectThread = (thread: EnvironmentThreadShell) => {
+  const handleSelectThread = useStableCallback((thread: EnvironmentThreadShell) => {
     const key = threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
     const messageId = contentOnlyThreadKeys.has(key)
       ? threadSearchMatchByKey.get(key)?.messageId
@@ -514,17 +529,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     rememberSearch(searchQuery);
     onSelectThread(thread);
     openSwipeableRef.current?.close();
-  };
-  const handleOpenThreadPullRequests = (
-    thread: EnvironmentThreadShell,
-    pr: ThreadPrPresentation,
-  ) => {
-    onOpenThreadPullRequests(thread, pr);
+  });
+  const handleOpenThreadPullRequests = useStableCallback(
+    (thread: EnvironmentThreadShell, pr: ThreadPrPresentation) => {
+      onOpenThreadPullRequests(thread, pr);
+      openSwipeableRef.current?.close();
+    },
+  );
+  const handleScrollBeginDrag = useStableCallback(() => {
     openSwipeableRef.current?.close();
-  };
-  const handleScrollBeginDrag = () => {
-    openSwipeableRef.current?.close();
-  };
+  });
   const onFabScroll = useFabScroll();
   const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
     onScroll: onFabScroll,
@@ -537,33 +551,62 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     props.onOpenPendingTask,
   );
   // Recycle equality needs project/search data for titles and favicons; keep reorder support on items and the snooze minute in rows to limit updates.
-  const listExtraData = {
-    jumpHintByKey,
-    snoozeMenuLocale,
-    activeNewTask,
-    selectedThreadKey: selectedThreadKey ?? "",
-    selectionMode,
-    selectedThreadKeys,
-    preferredFolderProjectKey,
-    folderScopeByKey,
-    projectByKey,
-    projectIconFallbacksByKey,
-    projectDisplayNameByKey,
-    environmentLabelsById,
-    providersByEnvironmentId,
-    machineByEnvironmentId,
-    settlementEnvironmentIds,
-    snoozeEnvironmentIds,
-    pinningEnvironmentIds,
-    autoSettleOptOutEnvironmentIds,
-    titleRegenerationEnvironmentIds,
-    snoozePresetsByEnvironmentId,
-    rowPermissionsByEnvironmentId,
-    threadSearchMatchByKey,
-    rowLayout,
-    threadSwipes,
-    listedThreadGroups,
-  };
+  const listExtraData = useMemo(
+    () => ({
+      jumpHintByKey,
+      snoozeMenuLocale,
+      activeNewTask,
+      selectedThreadKey: selectedThreadKey ?? "",
+      selectionMode,
+      selectedThreadKeys,
+      preferredFolderProjectKey,
+      folderScopeByKey,
+      projectByKey,
+      projectIconFallbacksByKey,
+      projectDisplayNameByKey,
+      environmentLabelsById,
+      providersByEnvironmentId,
+      machineByEnvironmentId,
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      pinningEnvironmentIds,
+      autoSettleOptOutEnvironmentIds,
+      titleRegenerationEnvironmentIds,
+      snoozePresetsByEnvironmentId,
+      rowPermissionsByEnvironmentId,
+      threadSearchMatchByKey,
+      rowLayout,
+      threadSwipes,
+      listedThreadGroups,
+    }),
+    [
+      jumpHintByKey,
+      snoozeMenuLocale,
+      activeNewTask,
+      selectedThreadKey,
+      selectionMode,
+      selectedThreadKeys,
+      preferredFolderProjectKey,
+      folderScopeByKey,
+      projectByKey,
+      projectIconFallbacksByKey,
+      projectDisplayNameByKey,
+      environmentLabelsById,
+      providersByEnvironmentId,
+      machineByEnvironmentId,
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      pinningEnvironmentIds,
+      autoSettleOptOutEnvironmentIds,
+      titleRegenerationEnvironmentIds,
+      snoozePresetsByEnvironmentId,
+      rowPermissionsByEnvironmentId,
+      threadSearchMatchByKey,
+      rowLayout,
+      threadSwipes,
+      listedThreadGroups,
+    ],
+  );
   const sidebarItemsAreEqual = (previous: SidebarListItem, item: SidebarListItem): boolean => {
     if (previous.type === "list-shelf-spacer" && item.type === "list-shelf-spacer") {
       return true;

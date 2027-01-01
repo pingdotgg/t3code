@@ -23,7 +23,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import * as Haptics from "expo-haptics";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -105,11 +105,17 @@ export function useThreadListSelection(input: {
   const m = useMessages();
 
   const { active, selection, onSelectionChange } = input;
-  const visibleKeys = input.visibleThreads.map(threadSelectionKey);
-  const visibleKeySet = new Set(visibleKeys);
+  // Multi-select is off in the common case; keying and hashing every visible row on each render
+  // is pure overhead, and with a large sidebar it was paid on every selection-shaped render.
+  const selectionActive = selection.active;
+  const visibleKeys = useMemo(
+    () => (selectionActive ? input.visibleThreads.map(threadSelectionKey) : EMPTY_VISIBLE_KEYS),
+    [input.visibleThreads, selectionActive],
+  );
+  const visibleKeySet = useMemo(() => new Set(visibleKeys), [visibleKeys]);
   const effectiveSelection = active
     ? pruneThreadSelection(selection, visibleKeySet)
-    : selection.active
+    : selectionActive
       ? exitThreadSelection()
       : selection;
   const selectionMode = effectiveSelection.active;
@@ -294,6 +300,7 @@ export function useThreadListSelection(input: {
 }
 
 const EMPTY_KEY_SET: ReadonlySet<string> = new Set();
+const EMPTY_VISIBLE_KEYS: ReadonlyArray<string> = [];
 const EMPTY_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_PRESETS: ReadonlyArray<SnoozePreset> = [];
 const SELECTION_DISMISS_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
