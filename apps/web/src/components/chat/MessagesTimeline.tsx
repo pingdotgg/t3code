@@ -125,6 +125,7 @@ import {
   timelineRowSpanIndices,
   liveAnswerPreview,
   type MessagesTimelineRow,
+  type MessagesTimelineRowsInput,
   type TimelineLatestRun,
   timelineEntryRunId,
 } from "./MessagesTimeline.logic";
@@ -329,6 +330,7 @@ interface MessagesTimelineProps {
   announceTurnStatus?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
   subagentRequests?: TimelineRowSharedState["subagentRequests"];
+  workflowAgents?: MessagesTimelineRowsInput["workflowAgents"];
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
     environmentId?: EnvironmentId,
@@ -473,6 +475,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onOpenToolDiff,
   onOpenThread,
   subagentRequests,
+  workflowAgents,
   renderHtmlRender,
   turnItemSource,
   parentThreadLink = null,
@@ -788,6 +791,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runningRunId,
     expandedRunIds,
     subagentRequests,
+    workflowAgents,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
     isWorking,
