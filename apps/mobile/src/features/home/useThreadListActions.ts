@@ -891,6 +891,7 @@ export function useThreadListActions(): {
     });
     const assignments = createThreadMovePlanner({
       allThreads: shells,
+      scope: options?.scope,
       ordered,
       section,
       reorderableEnvironmentIds: new Set(
@@ -919,8 +920,6 @@ export function useThreadListActions(): {
             scope: options?.scope,
             section,
             ordered,
-            movedId: scopedThreadKey(thread.environmentId, thread.id),
-            direction,
             assignments,
           }),
         );

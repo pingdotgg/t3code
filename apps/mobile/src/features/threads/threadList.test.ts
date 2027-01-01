@@ -870,8 +870,6 @@ describe("pending mobile thread moves", () => {
     const pending = createPendingThreadOrder({
       section,
       ordered,
-      movedId,
-      direction: "up",
       assignments,
     });
     const update = (current: EnvironmentThreadShell[], assignment: (typeof assignments)[number]) =>
@@ -906,7 +904,7 @@ describe("pending mobile thread moves", () => {
       const { rows, assignments, pending, update } = fixture(section);
       let current = rows;
       let hold: PendingThreadOrder | null = pending;
-      const desired = pending.orderedIds.map((id) => id.split(":")[1]);
+      const desired = ["a", "c", "b"];
       expect(layout(current, hold)).toEqual(desired);
       for (const assignment of assignments) {
         current = update(current, assignment);
@@ -939,6 +937,74 @@ describe("pending mobile thread moves", () => {
     expect(layout(settled, pending)).toEqual(layout(settled, null));
   });
 
+  it("keeps other rows in place when the filter clears before a filtered move is saved", () => {
+    const other = EnvironmentId.make("other");
+    const rows = (["h", "a", "x", "b"] as const).map((id, index) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: id,
+        environmentId: id === "h" || id === "x" ? other : environmentId,
+        pinnedAt: NOW,
+        pinOrderKey: "cfim"[index]!,
+      }),
+    );
+    const scope = { environmentId };
+    const ordered = getThreadListOrderedSection({
+      ...scope,
+      threads: rows,
+      section: "pinned",
+      now: NOW,
+    });
+    const pending = createPendingThreadOrder({
+      scope,
+      section: "pinned",
+      ordered,
+      assignments: [{ id: `${environmentId}:b`, orderKey: "d" }],
+    });
+    expect(layout(rows, pending)).toEqual(["h", "b", "a", "x"]);
+  });
+
+  it("plans a filtered move past a group whose first member the filter hides", () => {
+    const group = { id: "g", name: "Group" };
+    const scope = { environmentId };
+    const member = (id: string, hour: number, input: Partial<EnvironmentThreadShell> = {}) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: id,
+        group,
+        createdAt: `2026-06-01T0${hour}:00:00.000Z`,
+        ...input,
+      });
+    const rows = [
+      member("a", 1, { environmentId: EnvironmentId.make("other"), activeOrderKey: "n" }),
+      member("b", 2),
+      member("c", 3),
+    ];
+    const ordered = getThreadListOrderedSection({
+      ...scope,
+      threads: rows,
+      section: "active",
+      now: NOW,
+    });
+    expect(ordered.map((row) => row.id)).toEqual(["b", "c"]);
+    const assignments = createThreadMovePlanner({
+      ordered,
+      allThreads: rows,
+      scope,
+      section: "active",
+      reorderableEnvironmentIds: new Set([environmentId]),
+    })(`${environmentId}:c`, "up")!;
+    const saved = rows.map((row) => {
+      const moved = assignments.find((a) => a.id === `${row.environmentId}:${row.id}`);
+      return moved ? { ...row, activeOrderKey: moved.orderKey, activeOrderAt: NOW } : row;
+    });
+    expect(
+      getThreadListOrderedSection({ ...scope, threads: saved, section: "active", now: NOW }).map(
+        (row) => row.id,
+      ),
+    ).toEqual(["c", "b"]);
+  });
+
   it("moves a pinned group member up past the visible row above it", () => {
     const group = { id: "g", name: "Group" };
     const modelSelection = makeRawThreadShell({}).modelSelection;
@@ -959,8 +1025,6 @@ describe("pending mobile thread moves", () => {
     const pending = createPendingThreadOrder({
       section: "pinned",
       ordered,
-      movedId,
-      direction: "up",
       assignments,
     });
     const saved = rows.map((row) => ({
@@ -1067,11 +1131,8 @@ describe("thread drag destinations", () => {
       const pending = createPendingThreadOrder({
         section,
         ordered,
-        movedId: ids[3]!,
-        direction,
         assignments,
       });
-      expect(pending.orderedIds).toEqual([ids[3], ids[0], ids[1], ids[2]]);
       const field = section === "pinned" ? "pinOrderKey" : "activeOrderKey";
       const confirmed = ordered.map((row) => ({
         ...row,
@@ -1083,7 +1144,7 @@ describe("thread drag destinations", () => {
         getThreadListOrderedSection({ threads: confirmed, section, now: NOW }).map(
           (row) => `${row.environmentId}:${row.id}`,
         ),
-      ).toEqual(pending.orderedIds);
+      ).toEqual([ids[3], ids[0], ids[1], ids[2]]);
       expect(
         reconcilePendingThreadOrder({ ...pending, commandsComplete: true }, confirmed),
       ).toBeNull();

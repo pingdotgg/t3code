@@ -139,7 +139,7 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
     const rows = [makeRow("t0", "env-w", "a", true), makeRow("t1", "env-w", "c", true)];
     const pending = {
       section: "pinned" as const,
-      orderedIds: ["env-w:t1", "env-w:t0"],
+      movedAt: "2026-06-02T00:00:00.000Z",
       before: new Map(),
       assignments: new Map(),
       confirmed: new Set<string>(),

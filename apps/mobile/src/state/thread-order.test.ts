@@ -45,8 +45,6 @@ function fixture() {
   const pending = createPendingThreadOrder({
     section: "active",
     ordered: rows,
-    movedId: "env:b",
-    direction: "up",
     assignments: [
       { id: "env:b", orderKey: "aa" },
       { id: "env:a", orderKey: "bb" },
@@ -113,8 +111,6 @@ describe("shared mobile pending move", () => {
         scope,
         section: "active",
         ordered,
-        movedId: "env:b",
-        direction: "up",
         assignments: [{ id: "env:b", orderKey: "aa" }],
       }),
     );

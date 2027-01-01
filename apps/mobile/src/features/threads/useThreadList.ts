@@ -258,6 +258,7 @@ export function useThreadList(input: {
         ? []
         : computeThreadMoveAvailability({
             allThreads: threads,
+            scope: { environmentId: input.environmentId, projectRefs: input.projectRefs },
             section,
             pendingOrder: input.pendingOrder,
             reorderableEnvironmentIds: reorderableEnvironmentIdsForMask(ordered, reorderMask),
@@ -271,6 +272,8 @@ export function useThreadList(input: {
     ]);
   }, [
     threads,
+    input.environmentId,
+    input.projectRefs,
     input.pendingOrder,
     orderedReorderSections,
     pinnedReorderMask,

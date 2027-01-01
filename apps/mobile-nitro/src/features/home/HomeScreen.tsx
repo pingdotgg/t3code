@@ -961,6 +961,7 @@ function ChatsContent() {
       sections.flatMap((section) => [
         ...computeThreadMoveAvailability({
           allThreads: threads,
+          scope: listScope,
           section,
           reorderableEnvironmentIds:
             section === "pinned" ? pinReorderEnvironmentIds : activeReorderEnvironmentIds,

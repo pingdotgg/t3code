@@ -821,6 +821,7 @@ export async function moveThread(
   });
   const assignments = createThreadMovePlanner({
     allThreads: shells,
+    scope,
     ordered,
     section,
     reorderableEnvironmentIds: new Set(
@@ -846,8 +847,6 @@ export async function moveThread(
           scope,
           section,
           ordered,
-          movedId: threadKey(thread),
-          direction,
           assignments,
         }),
       );

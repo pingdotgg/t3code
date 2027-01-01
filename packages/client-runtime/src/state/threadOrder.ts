@@ -65,7 +65,7 @@ export type OrderRow = Pick<
 > &
   // A group member's move is dated, so it does not drag members created before it.
   Partial<Pick<EnvironmentThreadShell, "activeOrderAt">> &
-  Partial<Pick<EnvironmentThreadShell, "group">>;
+  Partial<Pick<EnvironmentThreadShell, "group" | "projectId">>;
 
 /**
  * The list keeps a group's members together at its first member's place, so
@@ -126,11 +126,17 @@ export interface ThreadListScope {
     | undefined;
 }
 
+export function scopedProjectKeysOf(projectRefs: ThreadListScope["projectRefs"]) {
+  return projectRefs
+    ? new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
+    : null;
+}
+
 export interface PendingThreadOrder {
   /** The filter the move was planned under. */
   readonly scope?: ThreadListScope | undefined;
   readonly section: "pinned" | "active";
-  readonly orderedIds: readonly string[];
+  readonly movedAt: string;
   readonly before: ReadonlyMap<string, ReturnType<typeof savedOrder>>;
   readonly assignments: ReadonlyMap<string, string>;
   readonly confirmed: ReadonlySet<string>;
@@ -154,20 +160,31 @@ function savedOrder(row: OrderRow, section: PendingThreadOrder["section"]) {
   };
 }
 
-/** Each row's sort key. Active keys depend on the row's group, hence the whole list. */
-function sortKeys(
-  rows: readonly OrderRow[],
-  section: PendingThreadOrder["section"],
-  context: readonly OrderRow[] = rows,
-): ReadonlyMap<OrderRow, string | null> {
-  return section === "active"
-    ? activeSortKeys(rows, undefined, context)
-    : new Map(rows.map((row) => [row, storedKey(row, section)]));
+/**
+ * Each row's sort key. Active keys depend on the row's group, hence the whole list. Members the
+ * filter hides do not place a group in the list, so they must not place it in the plan.
+ */
+function sortKeys(input: {
+  readonly ordered: readonly OrderRow[];
+  readonly allThreads?: readonly OrderRow[];
+  readonly scope?: ThreadListScope | undefined;
+  readonly section: PendingThreadOrder["section"];
+}): ReadonlyMap<OrderRow, string | null> {
+  const { ordered, allThreads = ordered, scope, section } = input;
+  if (section === "pinned") return new Map(ordered.map((row) => [row, storedKey(row, section)]));
+  const projectKeys = scopedProjectKeysOf(scope?.projectRefs);
+  const context = allThreads.filter(
+    (row) =>
+      (scope?.environmentId == null || row.environmentId === scope.environmentId) &&
+      (projectKeys === null || projectKeys.has(`${row.environmentId}:${row.projectId}`)),
+  );
+  return activeSortKeys(ordered, undefined, context);
 }
 
 export function createThreadMovePlanner(input: {
   readonly ordered: readonly OrderRow[];
   readonly allThreads?: readonly OrderRow[];
+  readonly scope?: ThreadListScope | undefined;
   readonly section: PendingThreadOrder["section"];
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
 }) {
@@ -177,9 +194,7 @@ export function createThreadMovePlanner(input: {
     ...(input.allThreads ?? input.ordered).map(
       (row) => [rowId(row), storedKey(row, input.section)] as const,
     ),
-    ...[...sortKeys(input.ordered, input.section, input.allThreads)].map(
-      ([row, key]) => [rowId(row), key] as const,
-    ),
+    ...[...sortKeys(input)].map(([row, key]) => [rowId(row), key] as const),
   ]);
   const writableIds = new Set(
     (input.allThreads ?? input.ordered)
@@ -216,6 +231,7 @@ export interface ThreadMoveAvailability {
 export function computeThreadMoveAvailability(input: {
   readonly ordered: readonly OrderRow[];
   readonly allThreads?: readonly OrderRow[];
+  readonly scope?: ThreadListScope | undefined;
   readonly section: PendingThreadOrder["section"];
   readonly reorderableEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pendingOrder?: PendingThreadOrder | null;
@@ -241,7 +257,7 @@ export function computeThreadMoveAvailability(input: {
     keysById.set(id, storedKey(row, input.section));
     if (input.reorderableEnvironmentIds.has(row.environmentId)) writableIds.add(id);
   }
-  for (const [row, key] of sortKeys(rows, input.section, input.allThreads)) {
+  for (const [row, key] of sortKeys(input)) {
     keysById.set(rowId(row), key);
   }
   const reservedKeys = new Set<string>();
@@ -418,22 +434,14 @@ export function createPendingThreadOrder(input: {
   readonly scope?: ThreadListScope | undefined;
   readonly section: PendingThreadOrder["section"];
   readonly ordered: readonly OrderRow[];
-  readonly movedId: string;
-  readonly direction: ThreadMoveDestination;
   readonly assignments: readonly { readonly id: string; readonly orderKey: string }[];
 }): PendingThreadOrder {
-  const step = resolveStep(input.ordered, input.movedId, input.direction);
-  const orderedIds =
-    step && threadOrderAfterMove(input.ordered.map(rowId), step.movedId, step.destination);
-  if (!orderedIds) throw new Error("Cannot begin an invalid thread move");
   const assignments = new Map(input.assignments.map(({ id, orderKey }) => [id, orderKey]));
   return {
     scope: input.scope,
     section: input.section,
-    orderedIds:
-      input.section === "pinned"
-        ? orderPinsAfterMove(input.ordered, assignments).map(rowId)
-        : orderedIds,
+    // oxlint-disable-next-line effecttsgo/global-date -- The server stamps a move with its own wall clock.
+    movedAt: new Date().toISOString(),
     // Grouped rows' sort keys move when another member saves, so the hold tracks saved keys.
     before: new Map(input.ordered.map((row) => [rowId(row), savedOrder(row, input.section)])),
     assignments,
@@ -464,16 +472,18 @@ export function reconcilePendingThreadOrder(
   return confirmed.size === pending.confirmed.size ? pending : { ...pending, confirmed };
 }
 
-export function applyPendingThreadOrder<T extends OrderRow>(
-  rows: readonly T[],
-  section: PendingThreadOrder["section"],
-  pending: PendingThreadOrder | null | undefined,
-): T[] {
-  if (pending == null || pending.section !== section) return [...rows];
-  const rank = new Map(pending.orderedIds.map((id, index) => [id, index]));
-  return [...rows].sort(
-    (left, right) => (rank.get(rowId(left)) ?? Infinity) - (rank.get(rowId(right)) ?? Infinity),
-  );
+/** Shows the keys a move is saving, so a list with another filter also places its rows right. */
+export function applyPendingThreadOrder(
+  threads: readonly EnvironmentThreadShell[],
+  pending: PendingThreadOrder,
+): EnvironmentThreadShell[] {
+  return threads.map((thread) => {
+    const key = pending.assignments.get(rowId(thread));
+    if (key === undefined || storedKey(thread, pending.section) === key) return thread;
+    return pending.section === "pinned"
+      ? { ...thread, pinOrderKey: key }
+      : { ...thread, activeOrderKey: key, activeOrderAt: pending.movedAt };
+  });
 }
 
 export function threadDropLifecycle(

@@ -45,6 +45,7 @@ import {
 import {
   applyPendingThreadOrder,
   reconcilePendingThreadOrder,
+  scopedProjectKeysOf,
   type PendingThreadOrder,
   type ThreadListScope,
   type ThreadMoveAvailability,
@@ -445,24 +446,36 @@ let sortSectionsReusingLast:
   | ReturnType<typeof createMemoizedSectionThreadSorters<EnvironmentThreadShell>>
   | undefined;
 
-function scopedProjectKeysOf(projectRefs: ThreadListScope["projectRefs"]) {
-  return projectRefs
-    ? new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
-    : null;
+interface PendingOrderInput {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly pendingOrder?: PendingThreadOrder | null;
+  readonly now: string;
+  readonly delegatedUnderParent?: ReadonlySet<string>;
+  readonly queuedThreadKeys?: ReadonlySet<string>;
+}
+
+function threadsWithPendingOrder(input: PendingOrderInput) {
+  const { pendingOrder, threads } = input;
+  if (pendingOrder == null) return threads;
+  const pending = reconcilePendingThreadOrder(
+    pendingOrder,
+    getThreadListOrderedSection({
+      ...input,
+      // The move's own filter: this list can show other rows than the one it was made in.
+      environmentId: pendingOrder.scope?.environmentId,
+      projectRefs: pendingOrder.scope?.projectRefs,
+      section: pendingOrder.section,
+      pendingOrder: null,
+    }),
+  );
+  return pending === null ? threads : applyPendingThreadOrder(threads, pending);
 }
 
 export function getThreadListOrderedSection(
-  input: ThreadListScope & {
-    readonly threads: readonly EnvironmentThreadShell[];
-    readonly section: "pinned" | "active";
-    readonly pendingOrder?: PendingThreadOrder | null;
-    readonly now: string;
-    readonly delegatedUnderParent?: ReadonlySet<string>;
-    readonly queuedThreadKeys?: ReadonlySet<string>;
-  },
+  input: ThreadListScope & PendingOrderInput & { readonly section: "pinned" | "active" },
 ): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const visible = filterVisibleThreadListThreads(input.threads, {
+  const visible = filterVisibleThreadListThreads(threadsWithPendingOrder(input), {
     environmentId: input.environmentId,
     scopedProjectKeys: scopedProjectKeysOf(input.projectRefs),
     delegatedUnderParent: input.delegatedUnderParent,
@@ -486,17 +499,8 @@ export function getThreadListOrderedSection(
     input.section === "pinned"
       ? sortSectionsReusingLast.pinned(threads)
       : sortSectionsReusingLast.active(threads, visible);
-  const pending =
-    input.pendingOrder?.section === input.section
-      ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
-      : null;
   // Moves plan against the visible order, which keeps group members together.
-  return [
-    ...adjacentGroupMembers(
-      applyPendingThreadOrder(ordered, input.section, pending),
-      input.section !== "pinned",
-    ),
-  ];
+  return [...adjacentGroupMembers(ordered, input.section !== "pinned")];
 }
 
 export type ThreadListVariant = "card" | "slim" | "folder";
@@ -1317,27 +1321,14 @@ export function buildThreadListItems(input: {
   readonly toggledGroupKeys?: ReadonlySet<string>;
 }): ThreadListLayout {
   const now = input.now;
-  const pending =
-    input.pendingOrder == null
-      ? null
-      : reconcilePendingThreadOrder(
-          input.pendingOrder,
-          getThreadListOrderedSection({
-            ...input,
-            // The move's own filter: the Arrange sheet moves rows this list hides.
-            environmentId: input.pendingOrder.scope?.environmentId,
-            projectRefs: input.pendingOrder.scope?.projectRefs,
-            section: input.pendingOrder.section,
-            pendingOrder: null,
-          }),
-        );
+  const threads = threadsWithPendingOrder(input);
   const scopedProjectKeys = scopedProjectKeysOf(input.projectRefs);
   const projectFolders = input.projectFolders ?? null;
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
   sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
   const partition = partitionThreadList({
-    threads: input.threads,
+    threads,
     now,
     environmentId: input.environmentId,
     scopedProjectKeys,
@@ -1406,17 +1397,6 @@ export function buildThreadListItems(input: {
     };
   }
 
-  // A pending reorder can split a group, so its members are put back together.
-  const orderedPinned = adjacentGroupMembers(
-    applyPendingThreadOrder(partition.pinnedThreads, "pinned", pending),
-  );
-  const orderedActive =
-    projectFolders !== null || workingShelfEnabled
-      ? partition.activeThreads
-      : adjacentGroupMembers(
-          applyPendingThreadOrder(partition.activeThreads, "active", pending),
-          true,
-        );
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const shelves = deriveThreadListShelves({
     workingThreads: partition.workingThreads,
@@ -1469,19 +1449,19 @@ export function buildThreadListItems(input: {
       });
     }
   };
-  push("pinned", orderedPinned, { variant: "card", snoozed: false, pinned: true });
+  push("pinned", partition.pinnedThreads, { variant: "card", snoozed: false, pinned: true });
   let folders: ThreadListProjectFolder[] | null = null;
   if (projectFolders !== null) {
     const built = buildProjectFolderSections({
       projectFolders,
-      activeThreads: orderedActive,
+      activeThreads: partition.activeThreads,
       startIndex: items.length,
       selectedThreadKey,
     });
     folders = built.folders;
     push("active", built.visibleThreads, { variant: "folder", snoozed: false, pinned: false });
   } else {
-    push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
+    push("active", partition.activeThreads, { variant: "card", snoozed: false, pinned: false });
   }
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
   push(
