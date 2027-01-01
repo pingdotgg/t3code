@@ -1159,11 +1159,12 @@ export interface ProjectionStoreV2Shape {
   /**
    * The worktree's threads, and open threads whose damaged row does not say which worktree they
    * use. Any of those may use any worktree of the project. A thread whose project is unknown too
-   * counts for every project.
+   * counts for every project. They are not looked up when `isUsed` already holds for the worktree.
    */
   readonly getWorktreeUse: (
     projectId: ProjectId,
     worktreePath: string,
+    isUsed: (worktree: OrchestrationV2ThreadShellSnapshot) => boolean,
   ) => Effect.Effect<
     {
       readonly worktree: OrchestrationV2ThreadShellSnapshot;
@@ -15142,44 +15143,43 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         .withTransaction(readShellSnapshotRows(options))
         .pipe(Effect.mapError(shellSnapshotReadError), Effect.flatMap(decodeShellSnapshot));
 
-    const getWorktreeUse: ProjectionStoreV2Shape["getWorktreeUse"] = (projectId, worktreePath) =>
-      // One transaction: a row repaired between two reads would be missing from both.
-      sql
-        .withTransaction(
-          Effect.all({
-            snapshot: readShellSnapshotRows({ worktreePath }),
-            unknown: sql<{ readonly thread_id: string }>`
-              SELECT thread_id
-              FROM orchestration_v2_projection_threads
-              WHERE deleted_at IS NULL AND archived_at IS NULL
-                AND (
-                  project_id = ${projectId}
-                  OR project_id NOT IN (SELECT project_id FROM projection_projects)
-                )
-                AND NOT COALESCE(
-                  CASE WHEN json_valid(payload_json) THEN
-                    CASE json_type(payload_json, '$.worktreePath')
-                      WHEN 'null' THEN 1
-                      WHEN 'text' THEN
-                        trim(json_extract(payload_json, '$.worktreePath'), ${trimWhitespace}) <> ''
-                    END
-                  END,
-                  0
-                )
-            `,
-          }),
-        )
-        .pipe(
-          Effect.mapError(shellSnapshotReadError),
-          Effect.flatMap(({ snapshot, unknown }) =>
-            decodeShellSnapshot(snapshot).pipe(
-              Effect.map((worktree) => ({
-                worktree,
-                unknownThreadIds: unknown.map((row) => ThreadId.make(row.thread_id)),
-              })),
-            ),
-          ),
+    // One transaction: a row repaired between two reads would be missing from both.
+    const getWorktreeUse: ProjectionStoreV2Shape["getWorktreeUse"] = Effect.fn(
+      "ProjectionStore.getWorktreeUse",
+    )(
+      function* (projectId, worktreePath, isUsed) {
+        const worktree = yield* readShellSnapshotRows({ worktreePath }).pipe(
+          Effect.flatMap(decodeShellSnapshot),
         );
+        if (isUsed(worktree)) return { worktree, unknownThreadIds: [] };
+        const path = indexedField("$.worktreePath");
+        // The index answers for absolute paths, so only the other rows are parsed.
+        const unknown = yield* sql<{ readonly thread_id: string }>`
+          SELECT t.thread_id
+          FROM orchestration_v2_projection_threads t
+            INDEXED BY orchestration_v2_projection_threads_worktree_path_idx
+          WHERE (${path} GLOB '/*' OR ${path} GLOB '?:*') IS NOT 1
+            AND t.deleted_at IS NULL AND t.archived_at IS NULL
+            AND (
+              t.project_id = ${projectId}
+              OR t.project_id NOT IN (SELECT project_id FROM projection_projects)
+            )
+            AND NOT COALESCE(
+              CASE WHEN json_valid(t.payload_json) THEN
+                CASE json_type(t.payload_json, '$.worktreePath')
+                  WHEN 'null' THEN 1
+                  WHEN 'text' THEN
+                    trim(json_extract(t.payload_json, '$.worktreePath'), ${trimWhitespace}) <> ''
+                END
+              END,
+              0
+            )
+        `;
+        return { worktree, unknownThreadIds: unknown.map((row) => ThreadId.make(row.thread_id)) };
+      },
+      sql.withTransaction,
+      Effect.mapError(shellSnapshotReadError),
+    );
 
     const latestThreadSequence = sql<{ readonly sequence: number | null }>`
       SELECT MAX(sequence) AS sequence FROM orchestration_events

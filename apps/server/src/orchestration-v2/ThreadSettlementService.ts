@@ -12,6 +12,7 @@ import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellSnapshot,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestSnapshot } from "@t3tools/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
@@ -987,9 +988,12 @@ export const make = Effect.gen(function* () {
         );
         if (parent?.worktreePath === worktreePath) return yield* dequeue;
       }
+      const isUsed = (worktree: OrchestrationV2ThreadShellSnapshot) =>
+        worktreeUsedByOtherThread(threadId, worktree);
       const { worktree, unknownThreadIds } = yield* projections.getWorktreeUse(
         thread.projectId,
         worktreePath,
+        isUsed,
       );
       // A thread whose damaged row hides its worktree may work in this one.
       if (unknownThreadIds.length > 0 && heldIn === undefined) {
@@ -999,7 +1003,7 @@ export const make = Effect.gen(function* () {
         );
       }
       // Stays queued: the last thread to leave the worktree retries it.
-      if (unknownThreadIds.length > 0 || worktreeUsedByOtherThread(threadId, worktree)) {
+      if (unknownThreadIds.length > 0 || isUsed(worktree)) {
         heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
         return;
       }

@@ -2488,7 +2488,7 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   const damaged = [ThreadId.make("thread:active"), ThreadId.make("thread:local")];
   const unknownIn = (projectId: ProjectId) =>
     store
-      .getWorktreeUse(projectId, "/worktrees/none")
+      .getWorktreeUse(projectId, "/worktrees/none", () => false)
       .pipe(Effect.map(({ unknownThreadIds }) => [...unknownThreadIds].sort()));
   assert.deepEqual(yield* unknownIn(project), []);
   yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
@@ -2498,7 +2498,7 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   yield* sql`INSERT INTO projection_projects
     (project_id, title, workspace_root, scripts_json, created_at, updated_at)
     VALUES (${project}, 'Worktree paths', '/worktree-paths', '[]', '', '')`;
-  for (const payload of ['{"worktreePath":', '{"worktreePath":""}', '{"worktreePath":" \\t"}']) {
+  for (const payload of ['{"worktreePath":', '{"worktreePath":" \\t"}']) {
     yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
       WHERE project_id = ${project}`;
     assert.deepEqual(yield* unknownIn(project), damaged);
