@@ -308,40 +308,33 @@ interface Wake {
   readonly ended: Map<string, EndedShell>;
 }
 
-interface Replay {
-  /** Recovered text the new stream may still repeat. */
-  gap: string;
-  /** Deltas held back because they all lie within `gap`. */
-  pending: string;
-}
-
-/**
- * The new stream opens before history is read, so its first deltas can repeat the end of the
- * recovered text. Deltas carry no offset, so the longest repeat wins; `text.ended` corrects a reply
- * that really did repeat itself. Returns the text past the repeat, or undefined while inside it.
- */
-const pastReplay = (replay: Replay, delta: string) => {
-  replay.pending += delta;
-  const { gap, pending } = replay;
-  const inside = gap.indexOf(pending);
-  if (inside !== -1) {
-    replay.gap = gap.slice(inside);
-    return undefined;
-  }
-  let start = Math.max(0, gap.length - pending.length + 1);
-  while (!pending.startsWith(gap.slice(start))) start++;
-  return pending.slice(gap.length - start);
-};
+/** Bounds the overlap search. A longer replay shows twice until the block ends. */
+const REPLAY_WINDOW = 4096;
 
 interface OpenBlock {
   readonly block: { readonly assistantMessageID: string; readonly ordinal: number };
   readonly kind: "text" | "reasoning";
   readonly startedAt: DateTime.Utc;
   text: string;
-  replay?: Replay | undefined;
+  /** The end of the recovered text, and the deltas held back because they may repeat it. */
+  replay?: { readonly gap: string; pending: string } | undefined;
   /** Who the block's node was last published for. A new call to a running child can move it. */
   publishedFor?: ThreadState["subagent"];
 }
+
+/**
+ * The new stream opens before history is read, so its first deltas can repeat the end of the
+ * recovered text. Deltas carry no offset, so the longest repeat wins; `text.ended` corrects a reply
+ * that really did repeat itself. Returns the block's text with what follows the repeat.
+ */
+const settleReplay = (entry: OpenBlock) => {
+  if (entry.replay === undefined) return entry.text;
+  const { gap, pending } = entry.replay;
+  entry.replay = undefined;
+  let start = Math.max(0, gap.length - pending.length);
+  while (!pending.startsWith(gap.slice(start))) start++;
+  return entry.text + pending.slice(gap.length - start);
+};
 
 interface ThreadState {
   readonly sessionId: string;
@@ -1686,8 +1679,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         entry.text.length > 0 &&
         entry.publishedFor === state.subagent;
       entry.text = update(entry.text, entry);
-      if (completed) turn.texts.delete(nativeId);
-      else turn.texts.set(nativeId, entry);
+      if (completed) {
+        entry.replay = undefined;
+        turn.texts.delete(nativeId);
+      } else turn.texts.set(nativeId, entry);
       if (entry.text.length === 0) return;
       // Reports match the verbatim answer, even whitespace. Replaying earlier text as final must preserve it.
       if (completed && kind === "text" && phase === undefined) turn.answer = entry.text;
@@ -3458,7 +3453,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const completedAt = yield* DateTime.now;
       for (const open of turn.texts.values()) {
-        yield* emitText(state, turn, open.block, open.kind, (text) => text, true);
+        yield* emitText(state, turn, open.block, open.kind, () => settleReplay(open), true);
       }
       for (const id of turn.tools.keys()) {
         if ([...state.imageJobs.values()].some((job) => job.turn === turn && job.toolId === id))
@@ -4107,10 +4102,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* emitText(state, turn, data, kind, (text, entry) => {
             if (!("delta" in data)) return "text" in data ? data.text : text;
             if (entry.replay === undefined) return text + data.delta;
-            const fresh = pastReplay(entry.replay, data.delta);
-            if (fresh === undefined) return text;
-            entry.replay = undefined;
-            return text + fresh;
+            entry.replay.pending += data.delta;
+            return entry.replay.gap.includes(entry.replay.pending) ? text : settleReplay(entry);
           });
         }
         case "session.tool.input.started":
@@ -5427,10 +5420,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   block,
                   part.type,
                   (text, entry) => {
-                    entry.replay = undefined;
-                    if (open && !part.text.startsWith(text)) return text;
-                    const gap = part.text.slice(text.length);
-                    if (open && gap !== "") entry.replay = { gap, pending: "" };
+                    if (open && !part.text.startsWith(text)) return settleReplay(entry);
+                    const gap = part.text.slice(
+                      Math.max(text.length, part.text.length - REPLAY_WINDOW),
+                    );
+                    entry.replay = gap === "" ? undefined : { gap, pending: "" };
                     return part.text;
                   },
                   !open,
