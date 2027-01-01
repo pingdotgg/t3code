@@ -25,7 +25,7 @@ import {
 import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Children, type CSSProperties, isValidElement, type ReactNode, useState } from "react";
 
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { useRegionalLocale } from "~/i18n/useRegionalLocale";
 import type { MessageResolver } from "~/i18n/messages";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
@@ -587,7 +587,7 @@ export function PullRequestDiffStat({
   className?: string;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const locale = useRegionalLocale();
   if (additions === 0 && deletions === 0) {
     return null;
   }

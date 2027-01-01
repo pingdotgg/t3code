@@ -4,44 +4,41 @@ import { resolveWebLocaleSelection } from "./locales";
 
 describe("resolveWebLocaleSelection", () => {
   it.each([
-    ["system", ["zh-TW", "en-GB"], "en", undefined],
-    ["de", ["en-US"], "de", "de"],
-  ] as const)("%s with browser languages %j", (language, browserLocales, catalog, formatting) => {
-    expect(resolveWebLocaleSelection(language, browserLocales)).toEqual({
-      catalogLocale: catalog,
-      formattingLocale: formatting,
-    });
-  });
+    ["system", ["zh-TW", "en-GB"], "zh-TW", "en", "en-TW"],
+    ["de", ["en-US"], "en-US", "de", "de-US"],
+    ["en", ["en-GB"], "en-GB", "en", "en-GB"],
+  ] as const)(
+    "%s with browser languages %j in region %s",
+    (language, browserLocales, region, catalogLocale, formattingLocale) => {
+      expect(resolveWebLocaleSelection(language, browserLocales, [], region)).toEqual({
+        catalogLocale,
+        formattingLocale,
+      });
+    },
+  );
 
   it("system follows the desktop OS languages over the pinned browser list", () => {
     const pinned = ["en-US", "fr-FR", "fr"];
-    expect(resolveWebLocaleSelection("system", pinned, ["fr-FR", "fr"])).toEqual({
-      catalogLocale: "fr",
-      formattingLocale: undefined,
-    });
-    expect(resolveWebLocaleSelection("system", pinned, [])).toEqual({
-      catalogLocale: "en",
-      formattingLocale: undefined,
-    });
-    expect(resolveWebLocaleSelection("de", pinned, ["fr-FR"])).toEqual({
-      catalogLocale: "de",
-      formattingLocale: "de",
-    });
+    expect(
+      resolveWebLocaleSelection("system", pinned, ["fr-FR", "fr"], "fr-FR").catalogLocale,
+    ).toBe("fr");
+    expect(resolveWebLocaleSelection("system", pinned, [], "en-US").catalogLocale).toBe("en");
+    expect(resolveWebLocaleSelection("de", pinned, ["fr-FR"], "fr-FR").catalogLocale).toBe("de");
   });
 
-  it("desktop formats with the OS region instead of the pinned host locale", () => {
-    const pinned = ["en-US"];
-    // English keeps an English region and its clock, as it does in a regional English browser.
-    expect(resolveWebLocaleSelection("en", pinned, ["en-US"], "en-CZ-u-hc-h23")).toEqual({
-      catalogLocale: "en",
-      formattingLocale: "en-CZ-u-hc-h23",
-    });
-    expect(resolveWebLocaleSelection("system", pinned, ["fr-FR"], "fr-CH")).toEqual({
-      catalogLocale: "fr",
-      formattingLocale: "fr-CH",
-    });
-    // A chosen language still formats as itself when the OS region speaks another one.
-    expect(resolveWebLocaleSelection("en", pinned, ["fr-FR"], "fr-FR").formattingLocale).toBe("en");
-    expect(resolveWebLocaleSelection("de", pinned, ["en-US"], "en-CZ").formattingLocale).toBe("de");
-  });
+  it.each([
+    // macOS names the region in the language's own tag; Windows and Linux in the region's language.
+    ["en", ["en-US"], "en-CZ-u-hc-h23", "en-CZ-u-hc-h23"],
+    ["en", ["en-US"], "cs-CZ", "en-CZ"],
+    ["system", ["en-US"], "cs-CZ", "en-CZ"],
+    ["system", ["fi-FI"], "fi-FI", "en-FI"],
+    ["de", ["de-DE"], "de-CH", "de-CH"],
+  ] as const)(
+    "desktop %s with OS languages %j and region %s formats as %s",
+    (language, systemLocales, region, formattingLocale) => {
+      expect(
+        resolveWebLocaleSelection(language, ["en-US"], systemLocales, region).formattingLocale,
+      ).toBe(formattingLocale);
+    },
+  );
 });

@@ -2,7 +2,7 @@ import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { PullRequestChangeBreakdown } from "@t3tools/contracts/pullRequest";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { useRegionalLocale } from "~/i18n/useRegionalLocale";
 
 const KIND_LABELS = {
   code: msg({ context: "kind of changed file" })`Code`,
@@ -52,7 +52,7 @@ export function ChangeBreakdownGrid({
 
 function BreakdownRow({ label, additions, deletions }: DiffTotals & { label: string }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
+  const locale = useRegionalLocale();
   return (
     <>
       <span className="font-sans">

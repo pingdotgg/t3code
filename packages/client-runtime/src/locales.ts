@@ -55,17 +55,39 @@ export function resolveLocale(
   return resolveLocaleSelection(language, systemLocales, supported, fallback).catalogLocale;
 }
 
-/** Keep the matching system tag for regional formats while loading a supported catalog. */
+/**
+ * `language` with the region and `-u-` preferences (such as the clock) of `regionTag`, so dates and
+ * numbers follow the device while words stay in `language`: "en" with "cs-CZ-u-hc-h23" is
+ * "en-CZ-u-hc-h23".
+ */
+export function localeWithRegion(language: string, regionTag: string | undefined): string {
+  const tag = regionTag?.trim().replaceAll("_", "-");
+  if (!tag) return language;
+  const extensionStart = tag.search(/-u(?=-)/i);
+  const extension = extensionStart < 0 ? "" : tag.slice(extensionStart);
+  const [tagLanguage, ...subtags] = (extensionStart < 0 ? tag : tag.slice(0, extensionStart)).split(
+    "-",
+  );
+  // A catalog that names its own region keeps it, and a TW, HK or MO region would make `zh` Traditional.
+  if (language.includes("-") || language === "zh") return `${language}${extension}`;
+  if (tagLanguage?.toLowerCase() === language.toLowerCase()) return tag;
+  const region = subtags.find((subtag) => /^(?:[a-z]{2}|\d{3})$/i.test(subtag));
+  return region ? `${language}-${region.toUpperCase()}${extension}` : `${language}${extension}`;
+}
+
+/** The catalog to load, and that language with the device's region for dates and numbers. */
 export function resolveLocaleSelection(
   language: string,
   systemLocales: ReadonlyArray<string>,
   supported: ReadonlyArray<string>,
   fallback: string,
+  // The device's regional locale where it is not the first system language, as on desktop.
+  regionLocale: string | undefined = systemLocales[0],
 ): { readonly catalogLocale: string; readonly formattingLocale: string } {
-  if (supported.includes(language)) return { catalogLocale: language, formattingLocale: language };
-  for (const tag of systemLocales) {
-    const match = matchSupportedLocale(tag, supported);
-    if (match) return { catalogLocale: match, formattingLocale: tag.trim().replaceAll("_", "-") };
-  }
-  return { catalogLocale: fallback, formattingLocale: fallback };
+  const catalogLocale = supported.includes(language)
+    ? language
+    : (systemLocales
+        .map((tag) => matchSupportedLocale(tag, supported))
+        .find((match) => match !== undefined) ?? fallback);
+  return { catalogLocale, formattingLocale: localeWithRegion(catalogLocale, regionLocale) };
 }

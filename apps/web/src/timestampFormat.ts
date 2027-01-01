@@ -1,7 +1,7 @@
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, getLocale, msg } from "gt-react";
 
-import { DEFAULT_LOCALE } from "./i18n/locales";
+import { DEFAULT_LOCALE, hostSystemLocale } from "./i18n/locales";
 import type { MessageResolver } from "./i18n/messages";
 
 function getTimestampFormatOptions(
@@ -24,26 +24,6 @@ function getTimestampFormatOptions(
   };
 }
 
-function resolveTimestampLocale(systemLocale: string | null | undefined): string | undefined {
-  const tag = systemLocale?.trim();
-  if (!tag) return undefined;
-
-  try {
-    // Reject structurally invalid tags; let ICU fall back for valid tags it lacks data for.
-    Intl.DateTimeFormat.supportedLocalesOf([tag]);
-    return tag;
-  } catch {
-    return undefined;
-  }
-}
-
-function readHostSystemLocale(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.desktopBridge?.getSystemLocale?.() ?? null;
-}
-
-/** The OS regional locale on desktop, where Intl's own default is pinned to en-US; else undefined. */
-export const hostSystemLocale = resolveTimestampLocale(readHostSystemLocale());
 const timestampLocale = hostSystemLocale;
 
 const WEEKDAY_INDEXES = [0, 1, 2, 3, 4, 5, 6] as const;

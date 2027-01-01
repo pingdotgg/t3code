@@ -1,7 +1,8 @@
 /* oxlint-disable shadcn/no-unknown-classes -- the story's own stylesheet is in styles.ts */
 
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
-import { part, plural, T, useGT, useLocale } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
+import { useRegionalLocale } from "../../i18n/useRegionalLocale";
 import { ChevronLeftIcon, ChevronRightIcon, PauseIcon, PlayIcon, RotateCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -68,7 +69,7 @@ const slideVars = (look: SlideLook, vp: Vp) =>
 
 function useShareCopy(report: WrappedReport): ShareCardCopy {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const days = report.mainModel?.ranking[0]?.days ?? 0;
   const place = report.rankings.find(({ stat }) => stat === "agentsAtOnce");
   const agents = Math.max(1, report.peakAgents);
@@ -123,7 +124,7 @@ export function WrappedStory({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const canvasRef = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState(() => metrics(window.innerWidth, window.innerHeight));
   const [at, setAt] = useState(() => ({ index: 0, run: 1 }));

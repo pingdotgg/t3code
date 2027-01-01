@@ -1,8 +1,7 @@
 import { onLocaleChange, setLocale } from "gt-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
-import { hostSystemLocale } from "../timestampFormat";
-import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
+import { DEFAULT_LOCALE, regionalLocale, resolveWebLocaleSelection } from "./locales";
 
 const listeners = new Set<() => void>();
 let formattingLocale: string | undefined;
@@ -20,7 +19,7 @@ async function activate(selection: ReturnType<typeof resolveWebLocaleSelection>)
     // A failed switch keeps the working catalog. On startup a stale cookie isn't a loaded catalog.
     if (started) return;
     await setLocale(DEFAULT_LOCALE);
-    next = hostSystemLocale;
+    next = regionalLocale(DEFAULT_LOCALE);
   }
   if (requested !== selection) return;
   started = true;
@@ -39,13 +38,8 @@ function applyLanguageSetting(): void {
     getClientSettings().language,
     navigator.languages,
     window.desktopBridge?.getPreferredSystemLanguages(),
-    hostSystemLocale,
   );
-  if (
-    requested?.catalogLocale === selection.catalogLocale &&
-    requested.formattingLocale === selection.formattingLocale
-  )
-    return;
+  if (requested?.catalogLocale === selection.catalogLocale) return;
   requested = selection;
   pending = activate(selection);
 }

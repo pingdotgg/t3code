@@ -3,7 +3,8 @@
 import type { WrappedFamily } from "@t3tools/contracts/wrapped";
 import type { WrappedMachine } from "@t3tools/shared/wrappedMachines";
 import { startedCurve, type WrappedReport, type WrappedTrend } from "@t3tools/shared/wrappedReport";
-import { Num, part, Plural, plural, T, useGT, useLocale, Var } from "gt-react";
+import { Num, part, Plural, plural, T, useGT, Var } from "gt-react";
+import { useRegionalLocale } from "../../i18n/useRegionalLocale";
 import {
   type CSSProperties,
   type ReactNode,
@@ -309,7 +310,7 @@ function Count({
 
 /** A total that counts up inside a sentence. The final number holds the width. */
 function Total({ value }: { readonly value: number }) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const shown = Math.round(value);
   return (
     <span
@@ -347,7 +348,7 @@ function Passed({
   readonly delay: number;
   readonly duration: number;
 }) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const ref = useRef<HTMLSpanElement>(null);
   const zerosRef = useRef<HTMLSpanElement>(null);
   const sorted = [...marks].sort((a, b) => a - b).join(" ");
@@ -419,7 +420,7 @@ function Slide({
   readonly bleed?: boolean;
   readonly children: ReactNode;
 }) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const { h, m, portrait } = vp;
   return (
     <div
@@ -624,7 +625,7 @@ const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 
 function FirstPromptsSlide({ report, vp }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const since = report.since!;
   const last = Date.parse(report.daily.at(-1)!.day);
   // A line for each day of a week at least, so one or two days are not giant blocks.
@@ -732,7 +733,7 @@ const MILESTONES = [0.01, 0.1, 0.25, 0.5];
 const joinedHeight = (share: number) => Math.sqrt(share) * 86;
 
 function StartedSlide({ report, vp }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const since = report.since!;
   const jan1 = Date.parse(`${report.year}-01-01`);
   const mine = Math.round((Date.parse(since) - jan1) / DAY_MS);
@@ -915,7 +916,7 @@ function familyStory(families: NonNullable<WrappedReport["families"]>) {
 }
 
 export function FamiliesSlide({ report, vp }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const families = report.families!;
   const { first, switches, leaders } = familyStory(families)!;
   const name = (family: WrappedFamily) => (
@@ -1054,7 +1055,7 @@ const SWEEP = 2300;
 const modelColumn = (vp: Vp) => clamp(176, vp.w * 0.2, 320);
 
 export function MainModelSlide({ report, vp }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const { days, ranking } = report.mainModel!;
   const [top, second] = ranking;
   const rows = ranking.slice(0, vp.h < 620 ? 4 : vp.portrait ? 6 : 5);
@@ -1521,7 +1522,7 @@ function CashStack({
 
 export function SpendSlide({ report, vp }: SlideProps) {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const spend = report.spend!;
   const columns = [
     ...spend.models.map(({ model, usd }) => ({
@@ -1800,7 +1801,7 @@ const LEAST_SCALE = 0.55;
 const LEAST_ROW = 62;
 
 export function MachinesSlide({ report, vp }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const machines = report.machines!;
   const spend = report.spend!;
   const story = machinesStory(report);
@@ -2042,7 +2043,7 @@ const LAUNCH_TICKS = [
 /** Every new model leaves the launch line at once and stops where the person first tried it. */
 export function LaunchesSlide({ report, vp }: SlideProps) {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const [pointed, setPointed] = useState<number | null>(null);
   const { h, portrait } = vp;
   const rows = report
@@ -2239,7 +2240,7 @@ interface FlowNode {
 }
 
 export function HandoffsSlide({ report, vp }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const gt = useGT();
   const pairs = report.handoffs!;
   const [most] = pairs;
@@ -2450,7 +2451,7 @@ const SUNSET = [
 ] as const;
 
 export function HoursSlide({ report, vp }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const { prompts, busiest, quiet } = report.hours!;
   const most = Math.max(...prompts);
   const hour = (at: number) => formatHourLabel(at % 24, locale);
@@ -2621,7 +2622,7 @@ function PromptStacks({
   readonly vp: Vp;
   readonly marked: ReadonlySet<number>;
 }) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const most = Math.max(1, Math.round(trend.bars[trend.peak]!.value!));
   // Thinner blocks than this read as a solid bar, so a block stands for more prompts.
   const room = Math.max(8, Math.floor((vp.h * 0.42) / (vp.portrait ? 8 : 8.4)));
@@ -2719,7 +2720,7 @@ function PromptStacks({
 }
 
 export function PromptsPerDaySlide({ report, vp }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const trend = report.promptsPerDay!;
   const value = (index: number) => Math.max(1, Math.round(trend.bars[index]!.value!));
   const { changedFrom, latest, peak } = trend;
@@ -2790,7 +2791,7 @@ const bestRanking = (report: WrappedReport) =>
   report.rankings.slice(1).find(({ stat }) => stat !== "agentsAtOnce");
 
 export function RankingSlide({ report, vp }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const gt = useGT();
   const best = bestRanking(report)!;
   const share = (value: number) => format.percent(value, locale);
@@ -2958,7 +2959,7 @@ export function RankingSlide({ report, vp }: SlideProps) {
 }
 
 function ComparedDays({ report, vp }: Pick<SlideProps, "report" | "vp">) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   return (
     <Label vp={vp}>
       <T>
@@ -2973,7 +2974,7 @@ function ComparedDays({ report, vp }: Pick<SlideProps, "report" | "vp">) {
 
 /** The minutes up to the peak play out: agents start one by one until all of them run. */
 export function AgentsSlide({ report, vp }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const { at, spans } = report.peak!;
   const place = report.rankings.find(({ stat }) => stat === "agentsAtOnce");
   const [pointed, setPointed] = useState<number | null>(null);
@@ -3171,7 +3172,7 @@ const THREAD_COLORS = ["#06281D", "#0B6B4B", "#12A572", "#57D3A0"] as const;
 
 /** The break in which agents worked the most. A pointer reads any moment of it. */
 export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const [pointed, setPointed] = useState<number | null>(null);
   const [thread, setThread] = useState<string | undefined>();
   const { startedAt, endedAt, agentHours, spans } = report.away!;
@@ -3358,7 +3359,7 @@ const THREAD_TIME = 2300;
 /** The thread itself, a block for every prompt, folded until it fits. A new day changes color. */
 export function LongestThreadSlide({ report, vp, threadTitle }: SlideProps) {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const { threadId, prompts, days } = report.longestThread!;
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -3512,7 +3513,7 @@ const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2
 
 /** A clock that keeps going round: one lap is all the hours a day has. */
 export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const { w, h, m, portrait } = vp;
   const workday = report.workday!;
   const { agentHours, threads } = workday;
@@ -3736,7 +3737,7 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
 /** Why the person earned the title, as one complete sentence. */
 function useQualification(report: WrappedReport): string {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const best = report.rankings[0];
   if (!best) {
     return gt`${{ prompts: format.count(report.prompts, locale) }} prompts this year.`;
@@ -3774,7 +3775,7 @@ const tagSize = (vp: Vp) => (vp.portrait ? 24 : clamp(24, vp.w * 0.026, 46));
 /** The person's title over their year as a city. The day that earned it goes up last. */
 export function TitleSlide({ report, vp }: SlideProps) {
   const gt = useGT();
-  const locale = useLocale();
+  const locale = useRegionalLocale();
   const name = useWrappedTitle(report.title);
   const qualification = useQualification(report);
   const { w, h, m, portrait } = vp;

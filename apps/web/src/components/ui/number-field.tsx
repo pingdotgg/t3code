@@ -1,7 +1,7 @@
 import { NumberField as NumberFieldPrimitive } from "@base-ui/react/number-field";
 import { MinusIcon, PlusIcon } from "lucide-react";
 import * as React from "react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { useRegionalLocale } from "~/i18n/useRegionalLocale";
 import { cn } from "~/lib/utils";
 
 export function NumberField({
@@ -14,16 +14,16 @@ export function NumberField({
 }): React.ReactElement {
   const generatedId = React.useId();
   const fieldId = id ?? generatedId;
-  const locale = useFormattingLocale();
+  const locale = useRegionalLocale();
   return (
     <NumberFieldPrimitive.Root
       // The field formats its value once per mount, so a new locale needs a new field.
-      key={locale ?? "host"}
+      key={locale}
       className={cn("flex w-full flex-col items-start gap-2", className)}
       data-size={size}
       data-slot="number-field"
       id={fieldId}
-      {...(locale === undefined ? {} : { locale })}
+      locale={locale}
       {...props}
     />
   );
