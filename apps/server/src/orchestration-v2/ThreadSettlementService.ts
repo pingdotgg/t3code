@@ -13,7 +13,10 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
-import type { ThreadPullRequestSnapshot } from "@t3tools/contracts/threadPullRequest";
+import type {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestSnapshot,
+} from "@t3tools/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -45,7 +48,6 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import {
   legacyThreadPullRequestKey,
   resolveThreadPullRequestChains,
-  threadPullRequestKeysEqual,
   threadPullRequestKeyOf,
 } from "../sourceControl/threadPullRequests.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
@@ -117,6 +119,15 @@ function branchPullRequestProjectKey(pullRequest: GitManager.GitBranchPullReques
   });
 }
 
+/** A saved pull request's keys under its URL's repository name and, after a move, the project's. */
+function savedPullRequestKeys(reference: ThreadLinkedPullRequest): ReadonlyArray<string> {
+  const urlKey = legacyThreadPullRequestKey(reference);
+  return [
+    threadPullRequestKeyOf(urlKey),
+    threadPullRequestKeyOf({ ...urlKey, repository: reference.repository }),
+  ];
+}
+
 const branchSettlementResult = <E, R>(
   pullRequest: GitManager.GitBranchPullRequest | null,
   explicitlyLinked: Effect.Effect<ReadonlySet<string>, E, R>,
@@ -129,7 +140,7 @@ const branchSettlementResult = <E, R>(
     ...pullRequest,
     key,
     ...(projectKey === null ? {} : { projectKey }),
-    explicitlyLinked: linked.has(key),
+    explicitlyLinked: linked.has(key) || (projectKey !== null && linked.has(projectKey)),
   }));
 };
 
@@ -165,7 +176,7 @@ function threadOwnsPullRequest(
   thread: ProjectionStore.ProjectionSettlementCandidate,
   branchLink?: SettlementPullRequestLink,
 ) {
-  const branch = thread.branchPullRequest && legacyThreadPullRequestKey(thread.branchPullRequest);
+  const branchKeys = thread.branchPullRequest ? savedPullRequestKeys(thread.branchPullRequest) : [];
   return (link: SettlementPullRequestLink) =>
     link === branchLink ||
     link.source === "created" ||
@@ -173,7 +184,7 @@ function threadOwnsPullRequest(
     link.reviewTarget === true ||
     (link.snapshot?.state === "merged" &&
       thread.settleOnMerge?.[threadPullRequestKeyOf(link)] === true) ||
-    (branch != null && threadPullRequestKeysEqual(link, branch));
+    branchKeys.includes(threadPullRequestKeyOf(link));
 }
 
 function latestOwnedPullRequest(
@@ -249,11 +260,9 @@ function keepsOpenAfterMerge(
     pullRequestKey.slice(0, pullRequestKey.lastIndexOf("#"));
   const repository = repositoryOf(key);
   const number = key.slice(repository.length);
-  const names = [thread.branchPullRequest, thread.linkedPullRequest].flatMap((reference) => {
-    if (reference == null) return [];
-    const urlKey = legacyThreadPullRequestKey(reference);
-    return [[urlKey, { ...urlKey, repository: reference.repository }].map(threadPullRequestKeyOf)];
-  });
+  const names = [thread.branchPullRequest, thread.linkedPullRequest].flatMap((reference) =>
+    reference == null ? [] : [savedPullRequestKeys(reference)],
+  );
   if (lookup?.key !== undefined && lookup.projectKey !== undefined) {
     names.push([lookup.key, lookup.projectKey]);
   }
@@ -366,8 +375,11 @@ export function resolveAutoSettlementAt(input: {
   if (pullRequest?.explicitlyLinked) {
     // Threads share a branch lookup, not its ownership. Use the lookup's terminal
     // time before filtering late links: the saved snapshot may not have it yet.
-    const key = pullRequest.key;
-    const index = savedLinks.findIndex((link) => threadPullRequestKeyOf(link) === key);
+    const { key, projectKey } = pullRequest;
+    const index = savedLinks.findIndex((link) => {
+      const linkKey = threadPullRequestKeyOf(link);
+      return linkKey === key || linkKey === projectKey;
+    });
     const link = savedLinks[index];
     if (!link?.snapshot || link.snapshot.state === "open") return null;
     // Either read can predate a reopen. A merge is final; otherwise use the latest close.
@@ -742,12 +754,9 @@ export const make = Effect.gen(function* () {
     ) {
       const thread = group[0]!;
       const reference = thread.linkedPullRequest ?? thread.branchPullRequest;
-      if (
-        thread.linkedPullRequest == null &&
-        reference != null &&
-        (yield* explicitlyLinked).has(threadPullRequestKeyOf(legacyThreadPullRequestKey(reference)))
-      ) {
-        return undefined;
+      if (thread.linkedPullRequest == null && reference != null) {
+        const linked = yield* explicitlyLinked;
+        if (savedPullRequestKeys(reference).some((key) => linked.has(key))) return undefined;
       }
       if (reference != null) {
         // Only matching PR links settle from this merge event; unrelated links require fresh lookup.

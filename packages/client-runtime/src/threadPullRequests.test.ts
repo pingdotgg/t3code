@@ -278,10 +278,13 @@ describe("threadSearchPullRequests", () => {
     url: "https://github.com/pingdotgg/t3code/pull/42",
   };
 
-  it("drops a branch PR that duplicates a titled link", () => {
+  it.each([
+    ["", branchPullRequest.repository],
+    [" after its repository moved", "old-owner/t3code"],
+  ])("drops a branch PR that duplicates a titled link%s", (_, repository) => {
     expect(
       threadSearchPullRequests({
-        branchPullRequest,
+        branchPullRequest: { ...branchPullRequest, repository },
         pullRequests: [
           link(42, {
             source: "created",
