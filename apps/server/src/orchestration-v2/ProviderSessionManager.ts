@@ -446,6 +446,7 @@ interface IdleThreadUnload {
 interface SessionSubscriber {
   readonly queue: Queue.Queue<ProviderSessionEventSignal, Cause.Done>;
   readonly accept: ((event: ProviderAdapter.ProviderAdapterEvent) => boolean) | undefined;
+  readonly hasOpenTurnIn: ((threadId: ThreadId) => boolean) | undefined;
 }
 
 type ProviderSessionEventSignal =
@@ -3159,12 +3160,13 @@ export const layerWithOptions = (
         function* (
           subscribers: LiveSessionEntry["eventSubscribers"],
           accept?: SessionSubscriber["accept"],
+          hasOpenTurnIn?: SessionSubscriber["hasOpenTurnIn"],
         ): Effect.fn.Return<ProviderAdapter.ProviderAdapterEventSubscription> {
           const queue = yield* Queue.unbounded<ProviderSessionEventSignal, Cause.Done>();
           const subscriberId = yield* Ref.getAndUpdate(nextSubscriberId, (value) => value + 1);
           yield* Ref.update(subscribers, (current) => {
             const updated = new Map(current);
-            updated.set(subscriberId, { queue, accept });
+            updated.set(subscriberId, { queue, accept, hasOpenTurnIn });
             return updated;
           });
           const close = Ref.modify(subscribers, (current) => {
@@ -3219,8 +3221,10 @@ export const layerWithOptions = (
             next.delete(prepared.nativeThreadId);
             return next;
           });
-        const subscribeEvents = (accept?: SessionSubscriber["accept"]) =>
-          makeEventSubscription(eventSubscribers, accept);
+        const subscribeEvents = (
+          accept?: SessionSubscriber["accept"],
+          hasOpenTurnIn?: SessionSubscriber["hasOpenTurnIn"],
+        ) => makeEventSubscription(eventSubscribers, accept, hasOpenTurnIn);
         const turnMetrics = (operation: string, model?: string) =>
           withMetrics({
             counter: providerTurnsTotal,
@@ -3862,6 +3866,46 @@ export const layerWithOptions = (
         return { persist, cancel };
       };
 
+      // A failed write for one thread must not end a session other threads are working in.
+      const storeForThread = <E>(
+        entry: LiveSessionEntry,
+        threadId: ThreadId,
+        write: Effect.Effect<void, E>,
+      ) => {
+        const shared = entry.supportsMultipleProviderThreads;
+        const stored = write.pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderAdapter.ProviderAdapterEventStreamError({
+                driver: entry.runtime.driver,
+                providerSessionId: entry.runtime.providerSessionId,
+                raisedByT3: true,
+                ...(shared ? { sessionOpen: true } : {}),
+                cause,
+              }),
+          ),
+        );
+        if (!shared) return stored;
+        return stored.pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.gen(function* () {
+                yield* Effect.logWarning("orchestration-v2.provider-session-thread-write-failed", {
+                  providerSessionId: entry.runtime.providerSessionId,
+                  threadId,
+                  cause,
+                });
+                const subscribers = yield* Ref.get(entry.eventSubscribers);
+                for (const { queue, hasOpenTurnIn } of subscribers.values()) {
+                  if (hasOpenTurnIn?.(threadId) === true)
+                    yield* Queue.offer(queue, { type: "failure", cause });
+                }
+              }),
+          ),
+        );
+      };
+
       const startEventPump = (
         entry: LiveSessionEntry,
         sessionClosed: Deferred.Deferred<void>,
@@ -3884,25 +3928,19 @@ export const layerWithOptions = (
             }
             // A query process can exit under a live session, after the run's last event.
             if (nativeEvent.type === "background_work.lost") {
-              return writeReleasedWorkNote(
-                {
-                  threadId: nativeEvent.threadId,
-                  providerSessionId: entry.runtime.providerSessionId,
-                  providerThreadId: nativeEvent.providerThreadId,
-                  lostTasks: nativeEvent.tasks,
-                  lostItems: [],
-                },
-                (taskId) =>
-                  entry.backgroundTaskRuns.ordinalOf(nativeEvent.providerThreadId, taskId),
-              ).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterEventStreamError({
-                      driver: entry.runtime.driver,
-                      providerSessionId: entry.runtime.providerSessionId,
-                      raisedByT3: true,
-                      cause,
-                    }),
+              return storeForThread(
+                entry,
+                nativeEvent.threadId,
+                writeReleasedWorkNote(
+                  {
+                    threadId: nativeEvent.threadId,
+                    providerSessionId: entry.runtime.providerSessionId,
+                    providerThreadId: nativeEvent.providerThreadId,
+                    lostTasks: nativeEvent.tasks,
+                    lostItems: [],
+                  },
+                  (taskId) =>
+                    entry.backgroundTaskRuns.ordinalOf(nativeEvent.providerThreadId, taskId),
                 ),
               );
             }
@@ -3987,24 +4025,18 @@ export const layerWithOptions = (
                           !current.attachedThreadIds.has(threadId))
                       )
                         return;
-                      yield* providerEventIngestor
-                        .ingestNormalized({
-                          providerSessionId: entry.runtime.providerSessionId,
-                          providerInstanceId: entry.runtime.instanceId,
-                          threadId,
-                          event,
-                        })
-                        .pipe(
-                          Effect.mapError(
-                            (cause) =>
-                              new ProviderAdapter.ProviderAdapterEventStreamError({
-                                driver: entry.runtime.driver,
-                                providerSessionId: entry.runtime.providerSessionId,
-                                raisedByT3: true,
-                                cause,
-                              }),
-                          ),
-                        );
+                      yield* storeForThread(
+                        entry,
+                        threadId,
+                        providerEventIngestor
+                          .ingestNormalized({
+                            providerSessionId: entry.runtime.providerSessionId,
+                            providerInstanceId: entry.runtime.instanceId,
+                            threadId,
+                            event,
+                          })
+                          .pipe(Effect.asVoid),
+                      );
                     }).pipe(entry.requestEventPermit.withPermits(1));
                   } else {
                     yield* publishToSubscribers(entry.eventSubscribers, event);
