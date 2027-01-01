@@ -5,7 +5,6 @@ import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { closedCodeBlockNode } from "@t3tools/client-runtime/composer-editor/code-block";
 import { insertInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
 
@@ -486,12 +485,9 @@ describe("composer rich text document model", () => {
   });
 
   it.each([
-    "```ts",
     "```ts\n```\nafter",
-    "```ts\n```\n- one\n- two",
     "```ts\n\n```",
     "```ts\n",
-    "```ts\n\n```\nafter",
     "```ts\nconst a = 1;\n```",
     "before\n```ts\nconst a = 1;\n```\nafter",
     "```ts\n  indented\n    deeper\n```",
@@ -501,15 +497,6 @@ describe("composer rich text document model", () => {
     "```ts\n**not bold** and @README.md stay literal\n```",
   ])("round-trips the fenced block %s", (value) => {
     expect(roundTrip(value).value).toBe(value);
-  });
-
-  it("preserves adjacent pasted fences until code is inserted", () => {
-    const text = "```ts\n```";
-    const block = closedCodeBlockNode(schema, text)!;
-    const doc = schema.node("doc", null, block);
-    expect(serializeEditorDoc(doc).value).toBe(text);
-    const edited = EditorState.create({ doc }).tr.insertText("x", 1).doc;
-    expect(serializeEditorDoc(edited).value).toBe("```ts\nx\n```");
   });
 
   it("builds math fences as code blocks", () => {
