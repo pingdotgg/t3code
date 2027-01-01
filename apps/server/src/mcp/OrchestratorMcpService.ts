@@ -2884,7 +2884,13 @@ const make = Effect.gen(function* () {
     // The finalizer runs uninterruptibly, and only the wait and the fallback read are
     // restored, so a cancel just before or after the wait still upgrades without the read
     // acknowledging a result the caller never receives.
-    const waited = yield* restore(waitForTask(scope, taskId, timeoutMs)).pipe(
+    const waited = yield* restore(
+      waitForTask(scope, taskId, timeoutMs).pipe(
+        Effect.raceFirst(
+          Effect.as(threadManagement.awaitUserSteer(scope.thread.threadId), Option.none()),
+        ),
+      ),
+    ).pipe(
       Effect.onExit((exit) =>
         Exit.isSuccess(exit) && delivered(exit.value) ? Effect.void : upgradeWake,
       ),
@@ -3508,6 +3514,15 @@ const make = Effect.gen(function* () {
               yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
             }
           }).pipe(
+            // A steer dismisses an open card. One the agent had not read yet came before the card.
+            Effect.raceFirst(
+              threadManagement
+                .awaitUserSteer(threadId)
+                .pipe(
+                  Effect.andThen(record("cancelled")),
+                  Effect.as({ kind: "cancelled" as const }),
+                ),
+            ),
             Effect.timeoutOption(
               Duration.millis(
                 Math.min(
@@ -4922,6 +4937,9 @@ const make = Effect.gen(function* () {
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           ...(scope.questionCursor !== undefined ? { questionCursor: scope.questionCursor } : {}),
           timeoutMs,
+          ...(scope.thread === undefined
+            ? {}
+            : { giveUp: threadManagement.awaitUserSteer(scope.thread.threadId) }),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })

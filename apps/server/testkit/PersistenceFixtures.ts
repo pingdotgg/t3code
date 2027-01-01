@@ -232,6 +232,26 @@ export function makeTurnItem(
   };
 }
 
+/** A message a person steered into `runId` that its agent has not read yet. */
+export function makeUserSteer(
+  threadId: ThreadId,
+  runId: RunId,
+  now: DateTime.Utc,
+): TurnItemOf<"user_message"> {
+  return makeTurnItem(threadId, TurnItemId.make(`item:steer:${runId}`), now, {
+    type: "user_message",
+    status: "pending",
+    completedAt: null,
+    runId,
+    createdBy: "user",
+    creationSource: "web",
+    messageId: MessageId.make(`message:steer:${runId}`),
+    inputIntent: "steer",
+    text: "Stop waiting.",
+    attachments: [],
+  });
+}
+
 export function makeDynamicToolItem(
   threadId: ThreadId,
   itemId: TurnItemId,

@@ -5395,40 +5395,100 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   );
 
   // regression: #60307 Claude Code starts the next call of a batch as soon as one moves to the background
-  it.effect("keeps a foreground command in place while later calls in its batch wait on it", () =>
-    Effect.gen(function* () {
-      const moves: Array<string> = [];
-      const h = yield* makeClaudeHarness({
-        query: { onBackgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)) },
-      });
-      const turn = yield* h.startTurn("Write result.txt, then read it.");
-      const messageId = "msg-write-read";
-      yield* h.claude.emitAndWait(
-        F.streamDelta({ type: "message_start", message: { id: messageId } }),
-      );
-      yield* h.claude.emitAndWait(
-        F.assistantToolUse(
-          {
-            id: "toolu-batch-write",
-            name: "Bash",
-            input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
-          },
-          { messageId, userMessageUuids: [h.claude.promptUuid(0)] },
-        ),
-      );
-      yield* h.steerTurn(turn, "hi");
-      yield* TestClock.adjust(0);
-      assert.deepEqual(moves, []);
-      yield* h.claude.emitAndWait(
-        F.assistantToolUse(
-          { id: "toolu-batch-read", name: "Read", input: { file_path: "result.txt" } },
-          { messageId },
-        ),
-      );
-      yield* h.claude.emitAndWait(F.streamDelta({ type: "message_stop" }));
-      yield* TestClock.adjust("10 seconds");
-      assert.deepEqual(moves, []);
-    }).pipe(Effect.provide(layerAdapterTest)),
+  it.effect.each([
+    { from: "an agent", during: "Bash", creationSource: "mcp", moves: [], next: "allow" },
+    { from: "a person", during: "Bash", creationSource: "web", moves: ["slow"], next: "deny" },
+    // Nothing moves an MCP call, so the calls behind it stop once the message has waited.
+    { from: "a person", during: "mcp__x__y", creationSource: "web", moves: [], next: "deny" },
+  ] as const)(
+    "a steer from $from during $during: moves $moves, and the next call gets $next",
+    ({ during, creationSource, moves: expectedMoves, next }) =>
+      Effect.gen(function* () {
+        const moves: Array<string> = [];
+        const h = yield* makeClaudeHarness({
+          query: { onBackgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)) },
+        });
+        const turn = yield* h.startTurn("Write result.txt, then read it.");
+        // Claude asks before each call starts, and calls that wait on each other start in turn.
+        const start = (toolUseId: string, agentId?: string) =>
+          Effect.promise((signal) =>
+            h.claude.latestOptions()!.hooks!.PreToolUse![0]!.hooks[0]!(
+              {
+                hook_event_name: "PreToolUse",
+                session_id: NATIVE_SESSION,
+                transcript_path: "/tmp/transcript.jsonl",
+                cwd: "/tmp",
+                tool_name: "Bash",
+                tool_input: {},
+                tool_use_id: toolUseId,
+                ...(agentId === undefined ? {} : { agent_id: agentId }),
+              },
+              toolUseId,
+              { signal },
+            ),
+          ).pipe(
+            Effect.map((output) =>
+              "hookSpecificOutput" in output &&
+              output.hookSpecificOutput?.hookEventName === "PreToolUse"
+                ? output.hookSpecificOutput.permissionDecision
+                : "allow",
+            ),
+          );
+        const messageId = "msg-write-read";
+        yield* h.claude.emitAndWait(
+          F.streamDelta({ type: "message_start", message: { id: messageId } }),
+        );
+        yield* h.claude.emitAndWait(
+          F.assistantToolUse(
+            {
+              id: "slow",
+              name: during,
+              input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
+            },
+            { messageId, userMessageUuids: [h.claude.promptUuid(0)] },
+          ),
+        );
+        assert.equal(yield* start("slow"), "allow");
+        yield* h.steerTurn(turn, "hi", { creationSource });
+        yield* h.claude.emitAndWait(
+          F.assistantToolUse(
+            { id: "toolu-batch-read", name: "Read", input: { file_path: "result.txt" } },
+            { messageId },
+          ),
+        );
+        yield* TestClock.adjust("10 seconds");
+        assert.equal(yield* start("toolu-while-writing"), "allow");
+        yield* h.claude.emitAndWait(F.streamDelta({ type: "message_stop" }));
+        yield* TestClock.adjust("2 seconds");
+        assert.equal(yield* start("toolu-quick"), expectedMoves.length === 0 ? "allow" : "deny");
+        yield* TestClock.adjust("10 seconds");
+        assert.deepEqual(moves, [...expectedMoves]);
+        assert.equal(yield* start("toolu-subagent", "agent-1"), "allow");
+        assert.equal(yield* start("toolu-batch-read"), next);
+        yield* h.claude.emitAndWait(
+          F.toolResult({
+            toolUseId: "toolu-batch-read",
+            content: "Result",
+            isError: next === "deny",
+          }),
+        );
+        yield* h.harness.awaitMatchingEvent(() =>
+          h.harness
+            .events()
+            .some(
+              (e) =>
+                e.type === "turn_item.updated" &&
+                e.turnItem.nativeItemRef?.nativeId === "toolu-batch-read" &&
+                e.turnItem.status === (next === "deny" ? "cancelled" : "completed"),
+            ),
+        );
+        // A CLI that never says it read the steer must not lose its tools for good.
+        yield* h.claude.emitAndWait(
+          F.streamDelta({ type: "message_start", message: { id: "msg-next" } }),
+        );
+        yield* TestClock.adjust("10 seconds");
+        assert.equal(yield* start("toolu-next"), "allow");
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   // regression: #23948 steers stay pending until command_lifecycle: started and keep the turn open
