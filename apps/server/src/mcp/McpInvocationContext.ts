@@ -197,6 +197,8 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
+  /** Bunny role resolved for this thread caller (`chief` = pure coordinator, `worker` = Depth-1). */
+  readonly bunnyRole?: "chief" | "worker" | undefined;
 }
 
 /** The thread whose agent is calling: one here, or a linked environment's calling through its link. */
@@ -230,14 +232,18 @@ export class McpInvocationContext extends Context.Service<
 export const pendingUploadOwner = (scope: McpInvocationScope): string =>
   scope.thread?.threadId ?? scope.requestNamespace;
 
-/**
- * `McpSchema.EnabledWhen` for tools a delegated child must not see or call.
- * EnabledWhen only receives the MCP client profile, so read the T3 caller from the request fiber.
- */
+/** `McpSchema.EnabledWhen` for tools a delegated child must not see or call. */
 export const hiddenFromSubagents = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.thread?.subagent !== true;
+  return scope?.thread?.subagent !== true && scope?.bunnyRole !== "worker";
+};
+
+/** `McpSchema.EnabledWhen` for Bunny Chief-only coordinator tools. */
+export const bunnyChiefOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.bunnyRole === "chief";
 };
 
 /**

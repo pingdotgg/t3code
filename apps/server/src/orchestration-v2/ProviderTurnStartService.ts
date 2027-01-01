@@ -118,6 +118,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as BunnyService from "../bunny/BunnyService.ts";
 import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
@@ -4105,7 +4106,18 @@ export const layer: Layer.Layer<
           const ownText = turnInput.resume ? userText : turnInput.message.text;
           const requestText =
             turnInput.resume && prompted && ownText === "" ? RESUME_PROMPT : ownText;
-          const text = slashCommand ? ownText : withInlineContext(context, requestText);
+          const baseText = slashCommand ? ownText : withInlineContext(context, requestText);
+          const bunnyReminder =
+            !slashCommand && !baseText.includes("<bunny_working_state_reminder>")
+              ? yield* Effect.serviceOption(BunnyService.BunnyService).pipe(
+                  Effect.flatMap((bunny) =>
+                    Option.isSome(bunny)
+                      ? bunny.value.buildChiefTurnReminder(threadId)
+                      : Effect.undefined,
+                  ),
+                )
+              : undefined;
+          const text = bunnyReminder ? `${bunnyReminder}\n\n${baseText}` : baseText;
           let ranBareCommand = false;
           // A command may ignore its arguments, so anything added to the user's words (a file, a
           // joined steer, context) needs the full prompt.

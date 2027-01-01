@@ -8,7 +8,9 @@ import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2"
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as BunnyService from "../bunny/BunnyService.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
@@ -309,6 +311,17 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
         : {}),
     })
     .pipe(
+      Effect.tap(() =>
+        command.type === "message.dispatch" && command.createdBy === "user"
+          ? Effect.serviceOption(BunnyService.BunnyService).pipe(
+              Effect.flatMap((bunny) =>
+                Option.isSome(bunny)
+                  ? bunny.value.recordUserVerbatim(command.threadId, command.text)
+                  : Effect.void,
+              ),
+            )
+          : Effect.void,
+      ),
       Effect.tap((result) =>
         releaseUnusedClaims(
           claimed.claimedPaths,

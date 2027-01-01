@@ -107,6 +107,9 @@ import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
+import { BunnyToolkit } from "./toolkits/bunny/tools.ts";
+import * as BunnyHandlers from "./toolkits/bunny/handlers.ts";
+import * as BunnyService from "../bunny/BunnyService.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
@@ -569,6 +572,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     const forge =
       limited.thread === undefined ? undefined : yield* lookupForge(limited.thread.threadId);
+    const maybeBunny = yield* Effect.serviceOption(BunnyService.BunnyService);
+    const bunnyRole =
+      limited.thread === undefined || Option.isNone(maybeBunny)
+        ? undefined
+        : yield* maybeBunny.value.roleOfThread(limited.thread.threadId);
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
@@ -583,6 +591,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
+      ...(bunnyRole === "chief" || bunnyRole === "worker" ? { bunnyRole } : {}),
     };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
@@ -1859,6 +1868,8 @@ const layerHomeWidgetToolkit = Layer.unwrap(
   ),
 );
 
+const layerBunnyToolkit = servedToolkitRegistration(BunnyToolkit, BunnyHandlers.layer);
+
 export const layerProjectRegistration = servedToolkitRegistration(
   ProjectToolkit,
   ProjectHandlers.layer,
@@ -1971,6 +1982,7 @@ export const layerTools = Layer.mergeAll(
   layerEnvironmentToolkit,
   layerThemeToolkit,
   layerHomeWidgetToolkit,
+  layerBunnyToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
@@ -2194,7 +2206,31 @@ const layerDeferredListing = McpServer.visibility(
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
+      const invocation = Option.getOrUndefined(scope);
+      const bunnyRole = invocation?.bunnyRole;
+      if (bunnyRole === "chief") {
+        // Bunny Chief always lists bunny_* directly and never raw delegation tools.
+        if (
+          target === "delegate_task" ||
+          target === "create_threads" ||
+          target === "t3_thread_launch"
+        ) {
+          return false;
+        }
+        if (target.startsWith("bunny_")) return true;
+      }
+      if (bunnyRole === "worker") {
+        // Depth-1 cap: Bunny workers cannot delegate or spawn further tasks.
+        if (
+          target === "delegate_task" ||
+          target === "create_threads" ||
+          target === "t3_thread_launch" ||
+          target.startsWith("bunny_")
+        ) {
+          return false;
+        }
+      }
+      const providerSessionId = invocation?.thread?.providerSessionId;
       if (
         providerSessionId !== undefined &&
         headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1" &&

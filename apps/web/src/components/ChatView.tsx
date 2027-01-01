@@ -400,6 +400,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
+import { BunnyWorkspaceBar } from "./bunny/BunnyWorkspaceBar";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -4291,6 +4292,7 @@ export default function ChatView(props: ChatViewProps) {
             />
           </header>
         )}
+        <BunnyWorkspaceBar environmentId={activeThread.environmentId} threadId={activeThread.id} />
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas

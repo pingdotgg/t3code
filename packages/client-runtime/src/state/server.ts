@@ -1885,6 +1885,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:home-widgets:live",
       tag: WS_METHODS.homeWidgetsSubscribe,
     }),
+    bunnyLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bunny:live",
+      tag: WS_METHODS.bunnySubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2308,6 +2312,54 @@ export function createServerEnvironmentAtoms<R, E>(
     deleteHomeWidget: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:home-widget:delete",
       tag: WS_METHODS.homeWidgetsDelete,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    bunnyInitialize: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bunny:initialize",
+      tag: WS_METHODS.bunnyInitialize,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    bunnyUpdateRouting: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bunny:update-routing",
+      tag: WS_METHODS.bunnyUpdateRouting,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    bunnyUpsertSpace: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bunny:upsert-space",
+      tag: WS_METHODS.bunnyUpsertSpace,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    bunnyArchiveSpace: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bunny:archive-space",
+      tag: WS_METHODS.bunnyArchiveSpace,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    bunnyUpsertWorkingState: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bunny:upsert-working-state",
+      tag: WS_METHODS.bunnyUpsertWorkingState,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    bunnyResolveWorkingState: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bunny:resolve-working-state",
+      tag: WS_METHODS.bunnyResolveWorkingState,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    bunnyDecideClaim: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bunny:decide-claim",
+      tag: WS_METHODS.bunnyDecideClaim,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    bunnyResolveInboxItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bunny:resolve-inbox-item",
+      tag: WS_METHODS.bunnyResolveInboxItem,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),

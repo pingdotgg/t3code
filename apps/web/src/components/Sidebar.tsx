@@ -16,6 +16,8 @@ import {
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
+import { BunnySidebarSection } from "./bunny/BunnySidebarSection";
+import { useBunnySnapshot } from "./bunny/bunnyHooks";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -1134,6 +1136,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const bunnySnapshot = useBunnySnapshot(primaryEnvironmentId);
+  const bunnyWorkerThreadIds = new Set(
+    (bunnySnapshot?.tasks ?? []).map((task) => task.workerThreadId),
+  );
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -3933,6 +3939,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
+            <BunnySidebarSection
+              environmentId={primaryEnvironmentId}
+              projects={projects
+                .filter((project) => project.environmentId === primaryEnvironmentId)
+                .map((project) => ({ id: project.id, title: project.title }))}
+            />
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
                 <SharedTooltipTrigger
@@ -4382,8 +4394,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
-                        if (!item.hidden)
-                          items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
+                        const listed = threadByKey.get(item.key)!;
+                        if (
+                          listed.environmentId === primaryEnvironmentId &&
+                          bunnyWorkerThreadIds.has(listed.id)
+                        ) {
+                          continue;
+                        }
+                        if (!item.hidden) items.push(renderThreadRow(listed, item.section));
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
@@ -4405,6 +4423,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           for (const thread of folder.threads) {
+                            if (
+                              thread.environmentId === primaryEnvironmentId &&
+                              bunnyWorkerThreadIds.has(thread.id)
+                            ) {
+                              continue;
+                            }
                             items.push(renderThreadRow(thread, "active", folderRow));
                           }
                           if (showMore || folder.canShowLess) {

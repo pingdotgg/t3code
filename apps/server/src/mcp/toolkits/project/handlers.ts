@@ -58,6 +58,7 @@ import {
 import * as LaunchNotices from "../../LaunchNotices.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { BUNNY_WORKER_DEPTH_REFUSAL } from "../../../bunny/bunnyPrompts.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -288,6 +289,19 @@ const launchesThread = McpToolAccess.startsThreads(
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const context = yield* readCaller();
       const { caller } = context;
+      if (scope.bunnyRole === "worker") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: BUNNY_WORKER_DEPTH_REFUSAL,
+        });
+      }
+      if (scope.bunnyRole === "chief") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "Bunny Chief must dispatch tasks via bunny_task_create so verbatim phrasing and ledger constraints are spliced automatically.",
+        });
+      }
       if (input.reviewPullRequest !== undefined && !scope.capabilities.has("pull-requests")) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",

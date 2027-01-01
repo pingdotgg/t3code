@@ -11,6 +11,19 @@ import {
   SpeechSynthesisTimings,
   SpeechSynthesisTimingsRequest,
 } from "./readAloud.ts";
+import {
+  BunnyClaim,
+  BunnyClaimId,
+  BunnyDecideClaimAction,
+  BunnyError,
+  BunnyInitializeInput,
+  BunnySnapshot,
+  BunnySpace,
+  BunnyUpdateRoutingInput,
+  BunnyUpsertSpaceInput,
+  BunnyUpsertWorkingStateInput,
+  BunnyWorkingStateEntry,
+} from "./bunny.ts";
 import { BrowserLinkTarget } from "./settings.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -1213,6 +1226,66 @@ class EnvironmentWebhooksHttpApi extends HttpApiGroup.make("webhooks")
   .add(HttpApiEndpoint.get("webhookGet", WEBHOOK_PATH, webhookEndpoint))
   .annotate(HttpApi.RedactedNames, { params: ["token"] }) {}
 
+const EnvironmentBunnyErrors = [
+  BunnyError,
+  EnvironmentRequestInvalidError,
+  EnvironmentScopeRequiredError,
+  EnvironmentInternalError,
+] as const;
+
+class EnvironmentBunnyHttpApi extends HttpApiGroup.make("bunny")
+  .add(
+    HttpApiEndpoint.get("snapshot", "/api/bunny/snapshot", {
+      headers: OptionalBearerHeaders,
+      success: BunnySnapshot,
+      error: EnvironmentBunnyErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("initialize", "/api/bunny/initialize", {
+      headers: OptionalBearerHeaders,
+      payload: BunnyInitializeInput,
+      success: BunnySnapshot,
+      error: EnvironmentBunnyErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("updateRouting", "/api/bunny/routing", {
+      headers: OptionalBearerHeaders,
+      payload: BunnyUpdateRoutingInput,
+      success: BunnySnapshot,
+      error: EnvironmentBunnyErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("upsertSpace", "/api/bunny/spaces", {
+      headers: OptionalBearerHeaders,
+      payload: BunnyUpsertSpaceInput,
+      success: BunnySpace,
+      error: EnvironmentBunnyErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("upsertWorkingState", "/api/bunny/working-state", {
+      headers: OptionalBearerHeaders,
+      payload: BunnyUpsertWorkingStateInput,
+      success: BunnyWorkingStateEntry,
+      error: EnvironmentBunnyErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("decideClaim", "/api/bunny/claims/:claimId/decide", {
+      headers: OptionalBearerHeaders,
+      params: Schema.Struct({ claimId: BunnyClaimId }),
+      payload: Schema.Struct({
+        action: BunnyDecideClaimAction,
+        feedback: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+      success: BunnyClaim,
+      error: EnvironmentBunnyErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
+
 export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentMetadataHttpApi)
   .add(EnvironmentAuthHttpApi)
@@ -1224,4 +1297,5 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentVoiceHttpApi)
   .add(EnvironmentConnectHttpApi)
   .add(EnvironmentWebhooksHttpApi)
-  .add(EnvironmentPeerLinkHttpApi) {}
+  .add(EnvironmentPeerLinkHttpApi)
+  .add(EnvironmentBunnyHttpApi) {}

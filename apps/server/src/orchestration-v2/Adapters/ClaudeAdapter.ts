@@ -2,6 +2,10 @@ import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server
 import * as Layer from "effect/Layer";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
+  BUNNY_CHIEF_EXECUTION_REFUSAL,
+  BUNNY_CHIEF_SYSTEM_PROMPT,
+} from "../../bunny/bunnyPrompts.ts";
+import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
   readToolOutputImage,
@@ -3164,6 +3168,7 @@ export function makeClaudeQueryOptions(input: {
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly homeWidgetsAvailable?: boolean;
+  readonly coordinatorOnly?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -3350,6 +3355,7 @@ export function makeClaudeQueryOptions(input: {
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
+        ...(input.coordinatorOnly === true ? [BUNNY_CHIEF_SYSTEM_PROMPT] : []),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
@@ -4636,6 +4642,13 @@ export function claudeRuntimeQueryPolicyForRuntimePolicy(
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   availability: ClaudeBypassAvailability = CLAUDE_BYPASS_FULLY_AVAILABLE,
 ): ClaudeRuntimeQueryPolicy {
+  if (runtimePolicy.coordinatorOnly === true) {
+    return {
+      permissionMode: "default",
+      tools: [],
+      installPermissionCallback: true,
+    };
+  }
   const requestedMode = permissionModeForClaudeRuntimePolicy(runtimePolicy);
   const downgraded = requestedMode === "bypassPermissions" && availability.bypassDisabled;
   const permissionMode = downgraded
@@ -16720,6 +16733,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             } satisfies PermissionResult;
           }
           const { context, subagent: background, name } = asker;
+          if (context.input.runtimePolicy.coordinatorOnly === true) {
+            const allowedCoordinatorTool =
+              toolName.startsWith("mcp__t3-code__bunny_") ||
+              toolName.startsWith("mcp__t3_code__bunny_") ||
+              toolName === "mcp__t3-code__tool_search" ||
+              toolName === "mcp__t3-code__tool_call";
+            if (!allowedCoordinatorTool) {
+              return {
+                behavior: "deny",
+                message: BUNNY_CHIEF_EXECUTION_REFUSAL,
+                toolUseID: callbackOptions.toolUseID,
+              } satisfies PermissionResult;
+            }
+          }
 
           const nativeRequestId = callbackOptions.toolUseID;
           const nativeToolInput = claudeNativeToolInputFromRecord(toolInput);
@@ -17836,6 +17863,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
               (flags) => flags.homeWidgets,
             ),
+            ...(turnInput.runtimePolicy.coordinatorOnly === true ? { coordinatorOnly: true } : {}),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

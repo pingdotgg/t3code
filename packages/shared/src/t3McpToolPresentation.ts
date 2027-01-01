@@ -97,7 +97,11 @@ export type T3McpToolSummaryAction =
   | "html-render"
   | "send-to-user"
   | "feedback"
-  | "tool-search";
+  | "tool-search"
+  | "bunny-space"
+  | "bunny-ledger"
+  | "bunny-task"
+  | "bunny-claim";
 
 export interface T3McpToolDefinition {
   readonly displayName: string;
@@ -492,6 +496,16 @@ const T3_MCP_TOOL_DEFINITIONS = {
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
+  bunny_space_upsert: tool(["Save", "Saving", "Saved", "a Bunny space"], "bunny-space"),
+  bunny_working_state_update: tool(
+    ["Update", "Updating", "Updated", "Bunny working state"],
+    "bunny-ledger",
+  ),
+  bunny_task_create: tool(["Dispatch", "Dispatching", "Dispatched", "a Bunny task"], "bunny-task"),
+  bunny_task_send: tool(["Message", "Messaging", "Messaged", "a Bunny task"], "bunny-task"),
+  bunny_task_stop: tool(["Stop", "Stopping", "Stopped", "a Bunny task"], "bunny-task"),
+  bunny_task_inspect: tool(["Inspect", "Inspecting", "Inspected", "a Bunny task"], "bunny-task"),
+  bunny_claim_submit: tool(["Submit", "Submitting", "Submitted", "a Bunny claim"], "bunny-claim"),
 } satisfies Record<string, T3McpToolDefinition>;
 
 /** Every T3 MCP tool with row and summary copy; the server type-checks its toolkits against it. */

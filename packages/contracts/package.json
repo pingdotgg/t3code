@@ -19,6 +19,7 @@
     "./baseSchemas": "./src/baseSchemas.ts",
     "./browserImport": "./src/browserImport.ts",
     "./browserProfile": "./src/browserProfile.ts",
+    "./bunny": "./src/bunny.ts",
     "./canonicalDigest": "./src/canonicalDigest.ts",
     "./chatAttachment": "./src/chatAttachment.ts",
     "./checkpointDiff": "./src/checkpointDiff.ts",

@@ -10,6 +10,7 @@ import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
 import { readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { BUNNY_WORKER_DEPTH_REFUSAL } from "../../../bunny/bunnyPrompts.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
@@ -34,6 +35,19 @@ const handlers = {
   delegate_task: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.bunnyRole === "worker") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: BUNNY_WORKER_DEPTH_REFUSAL,
+        });
+      }
+      if (scope.bunnyRole === "chief") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "Bunny Chief must dispatch tasks via bunny_task_create so verbatim phrasing and ledger constraints are spliced automatically.",
+        });
+      }
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.delegateTask(scope, input);
     }),
@@ -178,6 +192,19 @@ const handlers = {
   create_threads: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.bunnyRole === "worker") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: BUNNY_WORKER_DEPTH_REFUSAL,
+        });
+      }
+      if (scope.bunnyRole === "chief") {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "Bunny Chief must dispatch tasks via bunny_task_create so verbatim phrasing and ledger constraints are spliced automatically.",
+        });
+      }
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.createThreads(scope, input);
     }),

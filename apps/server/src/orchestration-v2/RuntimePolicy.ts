@@ -14,6 +14,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BunnyService from "../bunny/BunnyService.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -220,8 +221,18 @@ export const layerFromProjectStore: Layer.Layer<
         const [workspace, environment] = yield* Effect.all([readWorkspace, readEnvironment], {
           concurrency: 2,
         });
+        const maybeBunny = yield* Effect.serviceOption(BunnyService.BunnyService);
+        const isBunnyChief = Option.isSome(maybeBunny)
+          ? (yield* maybeBunny.value.roleOfThread(input.thread.id)) === "chief"
+          : false;
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
+          ...(isBunnyChief
+            ? {
+                coordinatorOnly: true,
+                sandboxPolicy: { type: "readOnly" as const },
+              }
+            : {}),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           ...(Object.keys(environment).length === 0 ? {} : { environment }),
         });

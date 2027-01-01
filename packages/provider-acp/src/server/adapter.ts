@@ -9782,6 +9782,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const guardClientTerminalCreate = clientPolicyContext.pipe(
           Effect.flatMap(({ policy, turnKey }) => {
+            if (policy.coordinatorOnly === true) {
+              return Effect.fail(
+                EffectAcpErrors.AcpRequestError.internalError(
+                  "Bunny Chief is a pure coordinator and cannot run terminals directly. Use bunny_task_create to dispatch a Depth-1 worker session.",
+                ),
+              );
+            }
             const disposition = acpClientExecuteDisposition(policy);
             if (
               disposition === "allow" ||
@@ -9867,7 +9874,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (writeTextFile !== undefined) {
               yield* targetRuntime.handleWriteTextFile((request) =>
                 clientPolicyContext.pipe(
-                  Effect.flatMap(({ policy }) => writeTextFile(request, policy.cwd)),
+                  Effect.flatMap(({ policy }) =>
+                    policy.coordinatorOnly === true
+                      ? Effect.fail(
+                          EffectAcpErrors.AcpRequestError.internalError(
+                            "Bunny Chief is a pure coordinator and cannot edit files directly. Use bunny_task_create to dispatch a Depth-1 worker session.",
+                          ),
+                        )
+                      : writeTextFile(request, policy.cwd),
+                  ),
                 ),
               );
             }
@@ -9927,7 +9942,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const dispositionFor = (
                 policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
                 request: EffectAcpSchema.RequestPermissionRequest,
-              ) => (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+              ) => {
+                if (policy.coordinatorOnly === true) {
+                  const title = (request.toolCall.title ?? "").toLowerCase();
+                  const isBunnyMcp =
+                    title.includes("bunny_") ||
+                    title.includes("tool_search") ||
+                    title.includes("tool_call");
+                  if (!isBunnyMcp) return "deny" as const;
+                }
+                return (flavor.permissionDisposition ?? acpPermissionDisposition)(policy, request);
+              };
               // Kiro leaves the kind off the permission request for a `tool_call` it already
               // sent, so policy takes it and the call's changed paths from that tool. Tool ids
               // are only unique within a session and these are the root session's tools, so

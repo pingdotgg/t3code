@@ -1,4 +1,20 @@
 import {
+  BunnyArchiveSpaceInput,
+  BunnyClaim,
+  BunnyDecideClaimInput,
+  BunnyError,
+  BunnyInitializeInput,
+  BunnyResolveInboxItemInput,
+  BunnyResolveWorkingStateInput,
+  BunnySnapshot,
+  BunnySnapshotInput,
+  BunnySpace,
+  BunnyUpdateRoutingInput,
+  BunnyUpsertSpaceInput,
+  BunnyUpsertWorkingStateInput,
+  BunnyWorkingStateEntry,
+} from "./bunny.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -728,6 +744,16 @@ export const WS_METHODS = {
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
+  bunnyGetSnapshot: "bunny.getSnapshot",
+  bunnySubscribe: "bunny.subscribe",
+  bunnyInitialize: "bunny.initialize",
+  bunnyUpdateRouting: "bunny.updateRouting",
+  bunnyUpsertSpace: "bunny.upsertSpace",
+  bunnyArchiveSpace: "bunny.archiveSpace",
+  bunnyUpsertWorkingState: "bunny.upsertWorkingState",
+  bunnyResolveWorkingState: "bunny.resolveWorkingState",
+  bunnyDecideClaim: "bunny.decideClaim",
+  bunnyResolveInboxItem: "bunny.resolveInboxItem",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2747,6 +2773,67 @@ const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
 });
 
+const WsBunnyGetSnapshotRpc = Rpc.make(WS_METHODS.bunnyGetSnapshot, {
+  payload: BunnySnapshotInput,
+  success: BunnySnapshot,
+  error: Schema.Union([BunnyError, EnvironmentAuthorizationError]),
+});
+
+const WsBunnySubscribeRpc = Rpc.make(WS_METHODS.bunnySubscribe, {
+  payload: BunnySnapshotInput,
+  success: BunnySnapshot,
+  error: Schema.Union([BunnyError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBunnyInitializeRpc = Rpc.make(WS_METHODS.bunnyInitialize, {
+  payload: BunnyInitializeInput,
+  success: BunnySnapshot,
+  error: Schema.Union([BunnyError, EnvironmentAuthorizationError]),
+});
+
+const WsBunnyUpdateRoutingRpc = Rpc.make(WS_METHODS.bunnyUpdateRouting, {
+  payload: BunnyUpdateRoutingInput,
+  success: BunnySnapshot,
+  error: Schema.Union([BunnyError, EnvironmentAuthorizationError]),
+});
+
+const WsBunnyUpsertSpaceRpc = Rpc.make(WS_METHODS.bunnyUpsertSpace, {
+  payload: BunnyUpsertSpaceInput,
+  success: BunnySpace,
+  error: Schema.Union([BunnyError, EnvironmentAuthorizationError]),
+});
+
+const WsBunnyArchiveSpaceRpc = Rpc.make(WS_METHODS.bunnyArchiveSpace, {
+  payload: BunnyArchiveSpaceInput,
+  success: BunnySpace,
+  error: Schema.Union([BunnyError, EnvironmentAuthorizationError]),
+});
+
+const WsBunnyUpsertWorkingStateRpc = Rpc.make(WS_METHODS.bunnyUpsertWorkingState, {
+  payload: BunnyUpsertWorkingStateInput,
+  success: BunnyWorkingStateEntry,
+  error: Schema.Union([BunnyError, EnvironmentAuthorizationError]),
+});
+
+const WsBunnyResolveWorkingStateRpc = Rpc.make(WS_METHODS.bunnyResolveWorkingState, {
+  payload: BunnyResolveWorkingStateInput,
+  success: BunnyWorkingStateEntry,
+  error: Schema.Union([BunnyError, EnvironmentAuthorizationError]),
+});
+
+const WsBunnyDecideClaimRpc = Rpc.make(WS_METHODS.bunnyDecideClaim, {
+  payload: BunnyDecideClaimInput,
+  success: BunnyClaim,
+  error: Schema.Union([BunnyError, EnvironmentAuthorizationError]),
+});
+
+const WsBunnyResolveInboxItemRpc = Rpc.make(WS_METHODS.bunnyResolveInboxItem, {
+  payload: BunnyResolveInboxItemInput,
+  success: BunnySnapshot,
+  error: Schema.Union([BunnyError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2920,6 +3007,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
+  WsBunnyGetSnapshotRpc,
+  WsBunnySubscribeRpc,
+  WsBunnyInitializeRpc,
+  WsBunnyUpdateRoutingRpc,
+  WsBunnyUpsertSpaceRpc,
+  WsBunnyArchiveSpaceRpc,
+  WsBunnyUpsertWorkingStateRpc,
+  WsBunnyResolveWorkingStateRpc,
+  WsBunnyDecideClaimRpc,
+  WsBunnyResolveInboxItemRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,
