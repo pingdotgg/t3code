@@ -141,7 +141,13 @@ it("reopens and clears recent searches", async () => {
   await expect.element(recent).not.toBeInTheDocument();
   await expect.element(page.getByTestId("sidebar-row-card")).toHaveLength(2);
   await search.click();
-  await clearHistory.click();
+  await userEvent.keyboard("{Tab}{Tab}{Tab}");
+  await expect.element(clearHistory).toHaveFocus();
+  await userEvent.tab();
+  await expect.element(page.getByTestId("sidebar-row-card").first()).toHaveFocus();
+  await expect.element(recent).not.toBeInTheDocument();
+  await search.click();
+  await userEvent.keyboard("{Tab}{Tab}{Tab}{Enter}");
   await expect.element(search).toHaveFocus();
   await expect.element(search).toHaveValue("");
   await expect.element(recent).not.toBeInTheDocument();

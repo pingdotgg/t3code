@@ -1,5 +1,4 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
-import { recentSearchesDismissed } from "@t3tools/client-runtime/search-query-history";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
@@ -703,7 +702,6 @@ function ChatsContent() {
   }, []);
   const searchField = useSearchField();
   const [searchOpen, setSearchOpen] = useState(false);
-  const [wereRecentsDismissed, setRecentsDismissed] = useState(false);
 
   // apps/mobile's list chips: one machine or all, one project group or all, saved across launches.
   const connectedEnvironments = environments.filter(
@@ -1732,13 +1730,6 @@ function ChatsContent() {
   };
   // Android keeps Environment and Project in this menu; iOS shows them as chips above the list.
   const headerFilterGroups = Platform.OS === "android" && environmentCount > 0 ? chipGroups : [];
-  const searchHistory = preferences.threadSearchHistory;
-  const recentsDismissed = recentSearchesDismissed(wereRecentsDismissed, {
-    active: searchOpen,
-    hasQuery: query !== "",
-  });
-  if (recentsDismissed !== wereRecentsDismissed) setRecentsDismissed(recentsDismissed);
-  const showSearchRecents = searchOpen && !recentsDismissed && searchHistory.length > 0;
   const openEnvironments = () =>
     openAppLink({ kind: "settings", screen: { name: "Environments" } });
   const openAddEnvironment = () =>
@@ -1935,19 +1926,14 @@ function ChatsContent() {
             : {})}
         />
       )}
-      {showSearchRecents ? (
-        <View
-          layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-          style={{ background: inSidebar ? theme.drawer : theme.screen }}
-        >
-          <ThreadSearchRecents
-            searches={searchHistory}
-            sidebarPane={inSidebar}
-            onSelect={searchField.setText}
-            onClear={() => void savePreferences({ threadSearchHistory: [] })}
-          />
-        </View>
-      ) : null}
+      <ThreadSearchRecents
+        active={searchOpen}
+        hasQuery={query !== ""}
+        searches={preferences.threadSearchHistory}
+        sidebarPane={inSidebar}
+        onSelect={searchField.setText}
+        onClear={() => void savePreferences({ threadSearchHistory: [] })}
+      />
       {selectionMode ? (
         <ThreadListSelectionBar
           plan={bulkPlan}
