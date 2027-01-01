@@ -32,10 +32,13 @@ import { previewFailureText } from "./previewFailureMessages";
 type Book = Extract<OfficeWorkerResult, { type: "epub" }>;
 type PageResponse = Extract<OfficeWorkerResult, { type: "epub-page" }>;
 
-function goToAnchor(doc: Document, anchor: string | undefined) {
+function goToAnchor(doc: Document, anchor: string | undefined, fixedContainer: HTMLElement | null) {
   const target = anchor && (doc.getElementById(anchor) ?? doc.getElementsByName(anchor)[0]);
   if (target) target.scrollIntoView();
-  else if (!anchor || anchor.toLowerCase() === "top") doc.defaultView?.scrollTo(0, 0);
+  else if (!anchor || anchor.toLowerCase() === "top") {
+    doc.defaultView?.scrollTo(0, 0);
+    fixedContainer?.scrollTo(0, 0);
+  }
 }
 
 function ReadingFrame(props: {
@@ -77,8 +80,8 @@ function ReadingFrame(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A table-of-contents entry can change the anchor within the current document.
   useEffect(() => {
     const doc = frame.current?.contentDocument;
-    if (doc?.body) goToAnchor(doc, anchor);
-  }, [anchor]);
+    if (doc?.body) goToAnchor(doc, anchor, fixed ? container.current : null);
+  }, [anchor, fixed]);
   const darkPage = resolvedTheme === "dark" && !props.page.styles?.length && !fixed;
   const srcDoc = epubSource(props.page, darkPage);
   return (
@@ -145,7 +148,8 @@ function ReadingFrame(props: {
               }
               if (!fixed)
                 doc.documentElement.style.setProperty("zoom", String(props.zoom), "important");
-              goToAnchor(doc, props.location.anchor);
+              const fixedContainer = fixed ? container.current : null;
+              goToAnchor(doc, props.location.anchor, fixedContainer);
               doc.onclick = (click) => {
                 const target = click.target;
                 if (!(target instanceof doc.defaultView!.Element)) return;
@@ -162,7 +166,7 @@ function ReadingFrame(props: {
                 if (linkIndex === null) return;
                 const index = Number(linkIndex);
                 const anchor = link.getAttribute("data-epub-anchor") ?? undefined;
-                if (index === props.location.index) goToAnchor(doc, anchor);
+                if (index === props.location.index) goToAnchor(doc, anchor, fixedContainer);
                 props.navigate({ index, ...(anchor ? { anchor } : {}) });
               };
             }}
