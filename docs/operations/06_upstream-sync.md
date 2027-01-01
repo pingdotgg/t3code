@@ -58,6 +58,7 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 3e    | The next sixth, through `fa61b8afa6` (`#64497`), and four older Git and Forgejo fixes                       | Ported, 162 commits |
 | 3f    | The rest, through `137283e9ab` (`#65148`), and nine older server and provider fixes                         | Ported, 133 commits |
 | 4a    | The first 171 of 667 web, desktop and shared fixes, through `c809266607` (`#60922`), and 35 older fixes     | Ported, 167 commits |
+| 4b    | So far: seven older fixes that the audits of batches 3 and 4a found missing                                 | Ported, 7 commits   |
 | 4b–5  | The other web, desktop and shared fixes, then mobile                                                        | Open                |
 | 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
 
@@ -143,7 +144,6 @@ Things to know about 3f:
 - An OpenCode 2 turn fails when its provider keeps refusing for ten minutes (`#65865`).
 - After the data folder moves, "No project" and its threads point at the new scratch folder from the next start (`#65789`).
 - ACP threads keep this fork's own record of delivered instructions (`promptDelivery.ts`) instead of the one in `#64752`. A prompt that carries new instructions, runtime notes or app context withdraws the old entries until its turn completes, so a stopped Plan turn no longer leaves the agent in Plan mode.
-- Remote browser streams send one frame at a time here, so `#64906` is fitted to that; the frame window of `#47794` is not in the tree.
 - `7debdbe4ef` (`#65121`) waits for batch 4, after `#61668` and `#64478`.
 - Left out with `#64448`: `5f4eec1f22`, `99bce18418` and `f73cd94147`, which change release and CI workflows. Development tooling that differs here is left out too: `951100c766`, `d0fb04dff0` and `00a009fd55`.
 - These do not apply because the feature they fix is not here: `80bbf33c22` (T3 Connect), `10f00c468b` and `52ce638787` (moving threads between computers), `3e3f3a2012` (automatic provider updates), `9e8ba4b833` (VS Code syntax colors) and `9cfde2bd42` (machine load).
@@ -159,10 +159,21 @@ Things to know about 4a:
 - Upstream deleted many web tests in `#49319`; this fork kept most of them. A fix that swaps a hook or memoizes a component breaks the mocks of kept tests without changing them, so run every test that mocks a changed module, not only the changed tests.
 - These do not apply because the code they fix is not here: `b8fdd10445` and `5e4f37aa06` (T3 Connect), `c5be61f0bb` and `ceac7e8b3d` (whole threads in their own window), `3d0b48f773` (moving threads between computers), `87f00c7485` (read-aloud), `c2ef796cdb`, `3cdce8764b` and `0093be2397` (recordings in the app), `2e3ea8fef5` (tool argument rows), `e16894503f` (text in image annotations), `ac0acadd7f`, `26f4cad545`, `2f108d1b30`, `d71edb43df` and `c809266607`.
 
+Things to know about the seven older fixes at the start of 4b:
+
+- Sending a message and starting a queued one now read records only for the live, latest and named runs, on every thread and not only on compacted ones (`#47115`). They still read the whole history for a provider switch, a pending fork or merge-back, and a steer that changes the model; those conditions come from `#56485` and `#60257`.
+- A queued start here reads the whole history in two more cases than upstream: the latest run was on another provider, or a queued pull request update outlived its watch. In the second case upstream `v0.1.18` cancels the update when the watch's final notice is no longer among the recent runs.
+- An ACP option can reveal a model the published list lacks (`#48076`). An agent that lists no models is left out of that here, because its session checks no model and would run its default instead.
+- Only two parts of `#47191` are in: workflow steps stay out of thread search, and project search ignores the home folder's name. The archive lists use the same path rule, as upstream does. Pasting a full path into the archive search therefore finds nothing.
+- The model-facing device instructions and the eval changes of `#46221` are not ported.
+
+Older commits that are not taken: `bb93db04cc` (`#56301`) needs the quota code this fork removed, `861a51a6c4` (`#26164`) is a feature this fork removed on purpose, `9c2f55756f` (`#51951`) belongs to Simlock, and `e1b810e48f` (`#48089`) saves little once `#47115` is in.
+
+After all batches, audit the other older gaps: 2,427 upstream commits from 2026-11-29 through `v0.1.17` are not in the tree, 2,022 of them fixes. Some were left out on purpose or do not apply; nobody has gone through them yet. To list them again, compare the `(#number)` in the upstream titles with the titles on `main`. One is known to matter: `c62790181d` (`#47089`), without which a failed browser stream that reports a long setup command throws, because a WebSocket close reason holds 123 bytes.
+
 Still open after batch 3:
 
 - `62adefa2c3` (`#45719`), a time limit on the Windows installer's PowerShell check, belongs to batch 4.
-- These commits from before the window are in `v0.1.17` but not in the tree, and nobody has decided on them yet: `7183ecbaaa` (`#47191`), `e1b810e48f` (`#48089`), `bb93db04cc` (`#56301`), `02fe7262e0` (`#47115`), `9c2f55756f` (`#51951`), `772bc61c01` (`#46221`), `c5ad70ec33` (`#47794`), `ddc72ec5c9` (`#48076`) and the feature `861a51a6c4` (`#26164`).
 - Cancelling one of two workflow steps in the same thread can miss its rerun after a restart, and on macOS a slow `xcode-select -p` can make Git look missing for up to 30 seconds. Both are the same in `v0.1.18`.
 
 Three gaps in the client fixes are the same in `v0.1.18` and stay open here:
