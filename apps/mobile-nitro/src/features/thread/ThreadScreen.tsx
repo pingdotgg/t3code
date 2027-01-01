@@ -551,6 +551,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       showBackgroundWork();
       return;
     }
+    // The composer already says that this connection cannot control the task.
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
     void showAlert(
       m(msg("Could not resume thread")),
       errorDisplayMessage(error, m) ?? m(msg("Try again.")),
