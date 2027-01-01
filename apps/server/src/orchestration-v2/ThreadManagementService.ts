@@ -2072,19 +2072,21 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.awaitUserSteer",
   )(
     function* (threadId) {
-      const isUserSteer = (
-        item: OrchestrationV2TurnItem,
-      ): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
-        item.type === "user_message" &&
-        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
-        // The record of an answer that already reached the agent.
-        !item.messageId.startsWith("async-answer:") &&
-        isDirectUserMessage(item);
       // Taken before the read, so a steer sent in between still arrives below.
       const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
       const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
         runStatuses: ACTIVE_RUN_STATUSES,
       });
+      const isUserSteer = (
+        item: OrchestrationV2TurnItem,
+      ): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+        item.type === "user_message" &&
+        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+        isDirectUserMessage(item) &&
+        // A live question got its answer directly, and the record of it sits under the question. An
+        // answer sent as a message steers the turn like any other.
+        (!item.messageId.startsWith("async-answer:") ||
+          runs.some((run) => run.rootNodeId === item.nodeId));
       const { turnItems } = yield* orchestrator.getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["user_message"],
         turnItemRunIds: runs.map((run) => run.id),

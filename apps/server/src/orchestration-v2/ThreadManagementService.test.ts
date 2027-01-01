@@ -838,10 +838,22 @@ it.effect.each([
   // Its agent reading it at last is no new message either.
   { steer: "stays unread for long", unread: true, age: 60_000, from: {}, gaveUpAt: 45_000 },
   {
-    steer: "only records an answer",
+    steer: "only records a live question's answer",
     unread: false,
-    from: { messageId: MessageId.make("async-answer:request") },
+    from: {
+      messageId: MessageId.make("async-answer:live"),
+      nodeId: NodeId.make("node:question"),
+    },
     gaveUpAt: 45_000,
+  },
+  {
+    steer: "answers an earlier question",
+    unread: false,
+    from: {
+      messageId: MessageId.make("async-answer:earlier"),
+      nodeId: NodeId.make("node:caller-root"),
+    },
+    gaveUpAt: 1_000,
   },
 ] as const)("a wait on another thread gives up at $gaveUpAt ms when a steer $steer", (scenario) =>
   Effect.gen(function* () {
@@ -850,7 +862,10 @@ it.effect.each([
     const now = yield* DateTime.now;
     const caller = makeThread(ThreadId.make("thread:steered-caller"), now);
     const child = makeThread(ThreadId.make("thread:waited-on"), now);
-    const run = makeRun(caller.id, RunId.make("caller-run"), now, { status: "running" });
+    const run = makeRun(caller.id, RunId.make("caller-run"), now, {
+      status: "running",
+      rootNodeId: NodeId.make("node:caller-root"),
+    });
     const steer = turnItemUpdatedEvent("user-steer", {
       ...makeUserSteer(caller.id, run.id, now),
       ...scenario.from,
