@@ -142,6 +142,13 @@ function parseSkillFrontmatter(
   };
 }
 
+function pluginSkillName(name: string) {
+  return name
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9.-]/g, "");
+}
+
 const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (input: {
   readonly directory: string;
   readonly scope: "user" | "project" | "system";
@@ -225,12 +232,7 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
         }
       }
       const folder = pluginRoot ? plugin.name : path.basename(directory).trim();
-      const name = plugin
-        ? (frontmatter?.displayName ?? folder)
-            .toLowerCase()
-            .replace(/\s+/g, "-")
-            .replace(/[^a-z0-9.-]/g, "")
-        : folder;
+      const name = plugin ? pluginSkillName(frontmatter?.displayName ?? folder) : folder;
       if (frontmatter?.cliVisible && name) {
         skills.push({
           name,
@@ -459,6 +461,8 @@ const inspectCursorSkills = Effect.fn("inspectCursorSkills")(function* (
     if (budget.exhausted) break;
     const skills = yield* discoverSkillsInRoot({ ...root, budget, scannedRoots });
     for (const skill of skills) {
+      // `/goal` is T3's own goal command, which replaces the built-in skill of that name.
+      if (skill.name === "goal" && skill.scope === "system") continue;
       if (!skillsByName.has(skill.name)) skillsByName.set(skill.name, skill);
     }
   }
@@ -494,6 +498,19 @@ export const probeCursorSkills = Effect.fn("probeCursorSkills")(function* (
   }
   return inspection.skills;
 });
+
+/**
+ * Names a plugin's skill as `discoverCursorSkills` does: by its frontmatter `name`, which often
+ * differs from its folder. Other skills go by their folder.
+ */
+export async function loadCursorPluginSkillNamer() {
+  const { parse } = await import("yaml");
+  return (folder: string, contents: string) => {
+    const match = FRONTMATTER_PATTERN.exec(contents);
+    const declared = match ? parseSkillFrontmatter(match[1] ?? "", parse)?.displayName : undefined;
+    return pluginSkillName(declared ?? folder);
+  };
+}
 
 /** Cursor invokes Agent Skills with `/name`; T3 composers insert `$name`. */
 export function hasCursorSkillMention(prompt: string): boolean {
