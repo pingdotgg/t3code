@@ -17,6 +17,9 @@ import {
 } from "vite-plus/test";
 
 import * as NodeEvents from "node:events";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A real browser loads its page from this server, outside the Effect runtime.
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 import * as NodeVM from "node:vm";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -60,6 +63,7 @@ describe("snapshot deadline diagnostics", () => {
         page,
         cdp,
         renderScale: options.stalled === "metrics" ? "display" : 1,
+        zoomFactor: 1,
         consoleEntries: [],
         networkEntries: [],
         actionTimeline: [],
@@ -154,6 +158,7 @@ describe("server browser element refs", () => {
       page,
       cdp,
       renderScale: 1,
+      zoomFactor: 1,
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
@@ -191,6 +196,48 @@ describe("server browser element refs", () => {
     ]);
   });
 
+  it("fills a large page's tree with the same lines a full read has", async () => {
+    const secret = "s3cret".repeat(40);
+    const rows = Array.from({ length: 1_500 }, (_, i) => `<li><button>Row ${i}</button></li>`);
+    const nativeRefs = (tree: unknown) => String(tree).replace(/\[ref=t3-\S+-(\w+)\]/g, "[ref=$1]");
+    await page.setContent(`<ul>${rows.join("")}</ul>`);
+    const full = await page.ariaSnapshot({ mode: "ai", boxes: true });
+    expect(full.length).toBeGreaterThan(100_000);
+    expect(nativeRefs((await takeSnapshot()).accessibilityTree)).toBe(full.slice(0, 20_000));
+
+    // Hiding the password shortens the first read below the limit, so the rest is read too.
+    const leaks = `<p>${secret}</p>`.repeat(300);
+    await page.setContent(
+      `<input type="password" value="${secret}">${leaks}<ul>${rows.join("")}</ul>`,
+    );
+    const masked = nativeRefs((await takeSnapshot()).accessibilityTree);
+    expect(masked).toHaveLength(20_000);
+    expect(masked).toContain('button "Row 1"');
+    expect(masked).not.toContain("s3cret");
+  });
+
+  it("captures only pixels without revoking the refs the agent holds", async () => {
+    await page.setContent("<button onclick=\"this.textContent='clicked'\">original</button>");
+    const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "original");
+    const ariaSnapshot = vi.spyOn(page, "ariaSnapshot");
+    const pixels = await ServerBrowserPage.snapshotPixels({
+      page,
+      cdp,
+      renderScale: 1,
+      zoomFactor: 1,
+      consoleEntries: [],
+      networkEntries: [],
+      actionTimeline: [],
+    });
+    expect(pixels).toEqual({
+      url: "about:blank",
+      screenshot: { mimeType: "image/png", data: expect.any(String), width: 1280, height: 720 },
+    });
+    expect(ariaSnapshot).not.toHaveBeenCalled();
+    await ServerBrowserPage.click(page, { locator, timeoutMs: 1_000 });
+    expect(await page.locator("button").textContent()).toBe("clicked");
+  });
+
   it("returns from a click once it opens a dialog", async () => {
     await page.setContent(
       `<button onclick="document.body.dataset.answer = String(confirm('sure?'))">Confirm</button>`,
@@ -204,6 +251,31 @@ describe("server browser element refs", () => {
     });
     await (await dialog).accept();
     await expect.poll(() => page.locator("body").getAttribute("data-answer")).toBe("true");
+  });
+
+  it("returns from a key press once it opens a dialog and releases its modifiers before the next key", async () => {
+    await page.setContent(`
+      <input>
+      <script>
+        const keys = [];
+        document.querySelector("input").addEventListener("keydown", (event) => {
+          keys.push([event.key, event.ctrlKey]);
+          if (event.key === "Enter") confirm("sure?");
+        });
+      </script>
+    `);
+    await page.locator("input").focus();
+    const dialog = new Promise<import("playwright-core").Dialog>((resolve) =>
+      page.once("dialog", resolve),
+    );
+    await ServerBrowserPage.press(page, { modifiers: ["Control"], key: "Enter" }, 1_000);
+    await (await dialog).accept();
+    await ServerBrowserPage.press(page, { key: "a" }, 1_000);
+    expect(await page.evaluate("keys")).toEqual([
+      ["Control", true],
+      ["Enter", true],
+      ["a", false],
+    ]);
   });
 
   it("rejects ambiguous CSS controls without clicking any row", async () => {
@@ -593,6 +665,7 @@ describe("server browser snapshot screenshot", () => {
       page,
       cdp: await context.newCDPSession(page),
       renderScale: 2,
+      zoomFactor: 1,
       fullScreenshot: true,
       consoleEntries: [],
       networkEntries: [],
@@ -669,7 +742,11 @@ describe("server browser drag", () => {
     process.on("unhandledRejection", onUnhandled);
     try {
       let finished = false;
-      const settled = ServerBrowserPage.drag(page, { source: "#card", target: "#lane" }).then(
+      const settled = ServerBrowserPage.drag(
+        page,
+        { source: "#card", target: "#lane" },
+        async () => {},
+      ).then(
         () => null,
         (error: unknown) => error,
       );
@@ -712,10 +789,9 @@ describe("server browser click", () => {
       off: () => {},
     } as unknown as Page;
 
-    await expect(ServerBrowserPage.click(page, { selector: "#save" })).resolves.toEqual({
-      x: 10,
-      y: 10,
-    });
+    const pointer = vi.fn(async () => {});
+    await ServerBrowserPage.click(page, { selector: "#save" }, pointer);
+    expect(pointer).toHaveBeenCalledWith({ x: 10, y: 10 }, "click");
     expect(clicks).toHaveLength(1);
   });
 });
@@ -789,4 +865,63 @@ describe("recording encoder cursor", () => {
     expect(at(now, "cursor")).toBe(80);
     expect(at(now, "ring")).toBe(80);
   });
+});
+
+it("earlier requests leave out recorded ones and name each failure", async () => {
+  const server = NodeHttp.createServer((request, response) => {
+    const send = () => {
+      response.statusCode = request.url === "/bad.js" ? 404 : 200;
+      response.end();
+    };
+    if (request.url === "/slow") slow.resolve(send);
+    else send();
+  });
+  const slow = Promise.withResolvers<() => void>();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { port } = server.address() as NodeNet.AddressInfo;
+    const [origin, other] = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+    const page = await browser.newPage();
+    await page.goto(`${origin}/`);
+    await page.evaluate(`Promise.all([
+      ...["/twice", "${other}/blocked"].map((url) => fetch(url).catch(() => {})),
+      new Promise((resolve) => {
+        const script = document.createElement("script");
+        script.src = "${other}/bad.js";
+        script.onerror = resolve;
+        document.head.append(script);
+      }),
+    ]).then(() => fetch("/twice")).then(() => void fetch("/slow"))`);
+    const timed = (count: number) =>
+      page.evaluate(`new Promise((resolve) => {
+        new PerformanceObserver((_, observer) => {
+          if (performance.getEntriesByType("resource").length < ${count}) return;
+          observer.disconnect();
+          resolve();
+        }).observe({ type: "resource", buffered: true });
+      })`);
+    const recorded = { url: `${origin}/twice`, method: "GET", status: 200, failed: false };
+    const read = async () =>
+      (await ServerBrowserPage.earlierRequests(page, [{ ...recorded, timestamp: "" }]))?.map(
+        (entry) => [entry.url, entry.status, entry.errorText],
+      );
+    const ended = [
+      [`${origin}/`, 200, undefined],
+      [`${origin}/twice`, 200, undefined],
+      [`${other}/blocked`, null, "net::ERR_FAILED"],
+      [`${other}/bad.js`, 404, undefined],
+    ];
+    await timed(4);
+    const first = await read();
+    expect(first).toHaveLength(ended.length);
+    expect(first).toEqual(expect.arrayContaining(ended));
+    const slowTimed = timed(5);
+    (await slow.promise)();
+    await slowTimed;
+    expect(await read()).toContainEqual([`${origin}/slow`, 200, undefined]);
+  } finally {
+    await browser.close();
+    server.close();
+  }
 });

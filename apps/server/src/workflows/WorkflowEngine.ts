@@ -130,8 +130,17 @@ const encodeTurnEnd = Schema.encodeEffect(Schema.toCodecJson(TurnEnd));
 // Times of day are the server's own, as they are for scheduled tasks.
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
+const latestVersions = (definitions: ReadonlyArray<WorkflowDefinition>) => [
+  ...new Map(
+    definitions
+      .toSorted((left, right) => left.version - right.version)
+      .map((definition) => [definition.name, definition]),
+  ).values(),
+];
+
 const make = Effect.fn("WorkflowEngine.make")(function* (
   registered: ReadonlyArray<readonly [WorkflowDefinition, EngineWorkflow]>,
+  before: ReadonlyArray<WorkflowDefinition> | undefined,
 ) {
   const store = yield* WorkflowStore.WorkflowStore;
   const keyValues = yield* KeyValues;
@@ -234,7 +243,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   // The engine would replay a paused run for the wake and run its failed step again unasked. The
   // claim keeps the value, and the resume sends it.
   const wake = Effect.fnUntraced(function* (wait: WorkflowStore.WaitRow, value: typeof Woke.Type) {
-    if (resuming.has(wait.run_id) || (yield* store.run(wait.run_id))?.status === "paused") return;
+    if (resuming.has(wait.run_id)) return;
+    const run = yield* store.run(wait.run_id);
+    if (run?.status === "paused") return;
+    // A retired run has no engine to wake, and trying would fail the whole sweep. The claim keeps
+    // the value, and the sweep sends it once the run's version is restored.
+    if (run !== undefined && !byTag.has(run.engine_tag)) return;
     // Resumed, but held back until it has its places again: the resume sends the wake.
     if (yield* store.placesReturning(wait.run_id)) return;
     yield* send(wait, value);
@@ -427,14 +441,21 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       .toSorted();
     return earlier[0] ?? id;
   };
-  // A schedule taken out and put back is new again: its first run is one interval away.
-  yield* store.triggersKeep(
-    latestDefinitions.flatMap((definition) =>
+  const stateIds = (definitions: ReadonlyArray<WorkflowDefinition>) =>
+    definitions.flatMap((definition) =>
       definition.triggers.flatMap((trigger) =>
         trigger.kind === "webhook" ? [] : [stateId(definition, trigger)],
       ),
-    ),
-  );
+    );
+  // A schedule taken out and put back is new again: its first run is one interval away. While a
+  // file is missing, a saved trigger may be its own, so only what ran before is known to be out.
+  if (before === undefined) {
+    yield* store.triggersKeep(new Set(stateIds(latestDefinitions)));
+  } else if (before.length > 0) {
+    const out = new Set(stateIds(latestVersions(before)));
+    for (const id of stateIds(latestDefinitions)) out.delete(id);
+    if (out.size > 0) yield* store.triggersKeep(new Set(savedIds.filter((id) => !out.has(id))));
+  }
   const unrepresentableSchedules = new Set<string>();
   const slotCorrections = makeSlotCorrections();
   let schedulesSweptAt: DateTime.DateTime | undefined;
@@ -474,7 +495,20 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           if (DateTime.isLessThan(now, dueAt)) continue;
           const missed = isMissedFixedTimeRun(trigger.schedule, dueAt, now);
           // A missed daily time does not skip a later one the server is back in time for.
-          const slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
+          let slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
+          if (missed && slot !== null) {
+            // A time saved in another zone can be this same slot, and a crash can leave it saved
+            // after its run started. `rezoned` is null once the slot has passed, so look from dueAt.
+            const localDue = DateTime.setZone(dueAt, now.zone);
+            const moved = rezonedFixedTimeSlot(trigger.schedule, dueAt, localDue);
+            if (
+              moved !== null &&
+              DateTime.Equivalence(moved, slot) &&
+              (yield* store.runSeen(definition.name, `trigger:${id}:${due}`))
+            ) {
+              slot = null;
+            }
+          }
           if (slot !== null) {
             const scheduledAt = missed ? DateTime.formatIso(slot) : due;
             // The key is the time it was due, so a crash before the next line starts no second run.
@@ -1266,84 +1300,111 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     new WorkflowInputError({
       problem: `${name} waits for a place in a pool, and only the pool lets it in.`,
     });
-  /** With `grant`, the pool letting a queued step in; nothing else wakes one. */
+  /**
+   * With `grant`, the pool letting a queued step in; nothing else wakes one. Any `source` but
+   * `signal` is the engine's own signal, under an id it made.
+   */
   const signalWait = Effect.fn("WorkflowEngine.signalWait")(function* (
     address: Parameters<Workflows["Service"]["signal"]>[0],
     value: Parameters<Workflows["Service"]["signal"]>[1],
     options: Parameters<Workflows["Service"]["signal"]>[2],
-    source: "signal" | "grant" | { readonly questionToken: string } = "signal",
+    source: "signal" | "grant" | "ended" | { readonly questionToken: string } = "signal",
   ): Effect.fn.Return<"delivered" | "buffered" | "already_delivered", WorkflowInputError> {
     // A sender's retry of a signal that already woke a wait is not a second signal.
     if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
     const valueJson = WorkflowStore.jsonText(value);
     const woke = { expired: false, value };
     // Who sent it and when it came, said once here and by no one else, however it is delivered.
-    // A retry of a signal that is still kept is that signal: its first arrival says both.
-    const arrived: WorkflowStore.SignalSender = {
+    const sender: WorkflowStore.SignalSender = {
       answeredBy: options.answeredBy,
       answeredBySession: options.answeredBySession,
       answeredAt: DateTime.formatIso(yield* DateTime.now),
     };
-    let sender = (yield* store.mailSender(options.id)) ?? arrived;
-    // One signal per wait: a wait another signal took first sends this one to the next.
+    // A retry of a signal that is still kept is that signal: it goes where its first arrival
+    // said, with the value and the sender that came then. An id the engine makes names its own
+    // signal, though, whatever a sender kept under the same id.
+    const keptCopy = source === "signal" ? store.mailKept(options.id) : Effect.undefined;
+    let kept = yield* keptCopy;
+    let own = false;
     while (true) {
-      const wait = yield* store.waitAt(address);
-      // An answer belongs to one asking. If it closed, never keep the answer for another.
-      if (typeof source === "object" && wait?.token !== source.questionToken) {
-        return "already_delivered" as const;
+      // One signal per wait: a wait another signal took first sends this one to the next.
+      while (kept === undefined) {
+        const wait = yield* store.waitAt(address);
+        // An answer belongs to one asking. If it closed, never keep the answer for another.
+        if (typeof source === "object" && wait?.token !== source.questionToken) {
+          return "already_delivered" as const;
+        }
+        if (wait === undefined) break;
+        // Looked at on the wait itself: a queue step is written before its wait opens, so one
+        // that opened since the sender was checked is still seen here.
+        if (source !== "grant" && (yield* store.queuesForPlace(wait.run_id, wait.name))) {
+          return yield* notForQueue(wait.name);
+        }
+        const answered = yield* answerOf(wait, value, sender);
+        const schema = WorkflowStore.jsonValue(wait.schema_json) as Record<string, Schema.Json>;
+        const checked = yield* checkOutput(
+          schema,
+          answered === undefined ? valueJson : WorkflowStore.jsonText(answered.value),
+        );
+        if (Result.isFailure(checked)) {
+          return yield* new WorkflowInputError({
+            problem: `The value does not fit what ${wait.name} waits for. ${rejectionText(checked.failure)}`,
+          });
+        }
+        const claim = { id: options.id, unlessKept: source === "signal" };
+        if (yield* store.waitSignalled(wait.run_id, wait.name, answered ?? woke, claim)) {
+          yield* wake(wait, answered ?? woke);
+          return "delivered" as const;
+        }
+        // Refused for its id: the same signal, sent again at once, woke a wait.
+        if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
+        // Or kept a copy, which is then the one to deliver.
+        kept = yield* keptCopy;
       }
-      if (wait === undefined) break;
-      // Looked at on the wait itself: a queue step is written before its wait opens, so one
-      // that opened since the sender was checked is still seen here.
-      if (source !== "grant" && (yield* store.queuesForPlace(wait.run_id, wait.name))) {
-        return yield* notForQueue(wait.name);
+      if (kept === undefined) {
+        const ttl = Duration.fromInputUnsafe(options.ttl ?? DEFAULT_SIGNAL_TTL);
+        const now = yield* DateTime.now;
+        // Expiries compare as ISO text; an infinite ttl keeps the signal until the end of year 9999.
+        const expiresAt = Duration.isFinite(ttl)
+          ? DateTime.formatIso(DateTime.addDuration(now, ttl))
+          : Duration.isNegative(ttl)
+            ? DateTime.formatIso(now)
+            : "9999-12-31T23:59:59.999Z";
+        if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
+        const mine = { signalId: options.id, address, valueJson, expiresAt, sender };
+        // A copy the same signal kept first, while this one looked for a wait, is the one that stays.
+        own = yield* store.mailPut(mine);
+        kept = own ? mine : yield* keptCopy;
       }
-      const answered = yield* answerOf(wait, value, sender);
-      const schema = WorkflowStore.jsonValue(wait.schema_json) as Record<string, Schema.Json>;
-      const checked = yield* checkOutput(
-        schema,
-        answered === undefined ? valueJson : WorkflowStore.jsonText(answered.value),
-      );
-      if (Result.isFailure(checked)) {
-        return yield* new WorkflowInputError({
-          problem: `The value does not fit what ${wait.name} waits for. ${rejectionText(checked.failure)}`,
-        });
+      if (kept !== undefined) break;
+      // The id is held by a copy that is not this signal, or that went in the meantime. Sent
+      // again from the start, unless that would only find the id held again.
+      if (source !== "signal" && (yield* store.waitAt(address)) === undefined) {
+        return "buffered" as const;
       }
-      if (yield* store.waitSignalled(wait.run_id, wait.name, answered ?? woke, options.id)) {
-        yield* wake(wait, answered ?? woke);
-        return "delivered" as const;
-      }
-      // Refused for its id: the same signal, sent again at once, woke a wait.
       if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
     }
-    const ttl = Duration.fromInputUnsafe(options.ttl ?? DEFAULT_SIGNAL_TTL);
-    const now = yield* DateTime.now;
-    // Expiries compare as ISO text; an infinite ttl keeps the signal until the end of year 9999.
-    const expiresAt = Duration.isFinite(ttl)
-      ? DateTime.formatIso(DateTime.addDuration(now, ttl))
-      : Duration.isNegative(ttl)
-        ? DateTime.formatIso(now)
-        : "9999-12-31T23:59:59.999Z";
-    if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
-    yield* store.mailPut({ signalId: options.id, address, valueJson, expiresAt, sender });
-    // A copy the same signal kept first, while this one looked for a wait, is the one that stays.
-    sender = (yield* store.mailSender(options.id)) ?? sender;
-    // The wait may have opened and looked for mail between the look above and this write.
+    // Only a copy an earlier send kept is read back: this call's own says what it was given.
+    const keptValue = own ? value : WorkflowStore.jsonValue(kept.valueJson);
+    // The wait may have opened and looked for mail between the look above and the write.
     while (true) {
-      const late = yield* store.waitAt(address);
+      const late = yield* store.waitAt(kept.address);
       if (late === undefined) return "buffered" as const;
       // A queue that opened while this was being kept: the signal is dropped, not left for it.
       if (yield* store.queuesForPlace(late.run_id, late.name)) {
-        yield* store.mailDelete(options.id);
+        yield* store.mailDelete(kept);
         return yield* notForQueue(late.name);
       }
       const schema = WorkflowStore.jsonValue(late.schema_json) as Record<string, Schema.Json>;
       // Kept for a wait it fits; this one, the oldest on the channel, is not it.
-      const answered = stamped(late, value, sender) ?? woke;
+      const answered = stamped(late, keptValue, kept.sender ?? sender) ?? {
+        expired: false,
+        value: keptValue,
+      };
       if (Result.isFailure(yield* checkOutput(schema, WorkflowStore.jsonText(answered.value)))) {
         return "buffered" as const;
       }
-      const outcome = yield* store.mailDeliver(options.id, late.run_id, late.name, answered);
+      const outcome = yield* store.mailDeliver(kept, late.run_id, late.name, answered);
       if (outcome === "delivered") {
         yield* wake(late, answered);
         return "delivered" as const;
@@ -1421,7 +1482,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     const row = yield* store.run(runId);
     if (row === undefined || row.parent_run_id === null || row.parent_wait === null) return;
     if (row.ended_at === null) return;
-    yield* signal(
+    yield* signalWait(
       { runId: row.parent_run_id, wait: row.parent_wait },
       {
         outcome: row.status,
@@ -1429,6 +1490,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         ...(row.detail === null ? {} : { reason: row.detail }),
       },
       { id: `${runId}/ended` },
+      "ended",
     ).pipe(Effect.ignore);
   });
 
@@ -1727,11 +1789,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
 /**
  * The workflow service with these definitions registered, on the SQLite database provided to it.
- * Only one process may run this layer against a database.
+ * Only one process may run this layer against a database. `before` is given when a definitions
+ * file could not be taken in: the definitions that ran last, whose triggers are the only ones
+ * known to be taken out when they are missing here.
  */
 export const layer = (
   definitions: ReadonlyArray<WorkflowDefinition>,
   store: typeof WorkflowStore.layer = WorkflowStore.layer,
+  before?: ReadonlyArray<WorkflowDefinition>,
 ) => {
   const registered = definitions.map(
     (definition) => [definition, engineWorkflow(definition)] as const,
@@ -1740,7 +1805,7 @@ export const layer = (
     Layer.empty,
     ...registered.map(([definition, engine]) => layerDefinition(definition, engine)),
   );
-  return Layer.effect(Workflows, make(registered)).pipe(
+  return Layer.effect(Workflows, make(registered, before)).pipe(
     Layer.provide(layerDefinitions),
     Layer.provide(store),
     Layer.provide(Layer.merge(layerKeyValues, layerEngineLink)),

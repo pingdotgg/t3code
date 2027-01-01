@@ -1,4 +1,5 @@
 import { resolveEpubLocation } from "@t3tools/client-runtime/preview/epub-location";
+import { tryParseXmlFast } from "@t3tools/client-runtime/xml-document";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { sha1 } from "@noble/hashes/legacy";
@@ -37,7 +38,7 @@ const formTags = new Set(
 const staticControls = new Set(["button", "input", "select", "textarea"]);
 const svgTags = new Set(
   (
-    "svg g a defs desc title path rect circle ellipse line polyline polygon text tspan image use symbol switch textPath clipPath mask pattern marker linearGradient radialGradient stop " +
+    "svg g a defs desc title path rect circle ellipse line polyline polygon text tspan image use symbol switch foreignObject textPath clipPath mask pattern marker linearGradient radialGradient stop " +
     "filter feGaussianBlur feColorMatrix feSpecularLighting feDiffuseLighting feDistantLight fePointLight feSpotLight feComposite feOffset feComponentTransfer feFuncA feFuncR feFuncG feFuncB feFlood feBlend feMerge feMergeNode feDropShadow " +
     "feMorphology feTurbulence feDisplacementMap feConvolveMatrix feTile"
   ).split(" "),
@@ -74,6 +75,10 @@ const commonAttrs = [
   "aria-hidden",
   "epub:type",
   "hidden",
+  // Book styles read these: Mermaid 12 for box colours, Pandoc 2.0 to 2.3 for code line numbers.
+  "data-look",
+  "data-color-id",
+  "data-line-number",
 ];
 const commonAttrSet = new Set(commonAttrs);
 const htmlAttrs = [
@@ -120,9 +125,9 @@ const formAttrs = [
   "step",
 ];
 const svgAttrs = (
-  "x y x1 x2 y1 y2 cx cy r rx ry dx dy width height viewBox preserveAspectRatio transform d points " +
+  "x y x1 x2 y1 y2 cx cy r rx ry dx dy width height viewBox preserveAspectRatio requiredExtensions transform d points " +
   "fill fill-rule fill-opacity paint-order stroke stroke-width stroke-opacity stroke-dasharray stroke-dashoffset " +
-  "stroke-linecap stroke-linejoin stroke-miterlimit opacity display visibility overflow color font-size " +
+  "stroke-linecap stroke-linejoin stroke-miterlimit vector-effect opacity display visibility overflow color font-size " +
   "font-family font-weight font-style font-variant text-anchor textLength lengthAdjust dominant-baseline baseline-shift writing-mode letter-spacing word-spacing text-decoration rotate " +
   "gradientUnits gradientTransform spreadMethod fx fy fr offset stop-color stop-opacity clip-path " +
   "clip-rule clipPathUnits mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform startOffset " +
@@ -1171,7 +1176,9 @@ export async function openEpub(archive: JSZip) {
     ): Promise<string> {
       if (node.name === "#text") return bounded(escape(node.text));
       const tag = tagName(node);
-      if (omitted.has(tag)) return "";
+      // Mermaid and draw.io write their labels as HTML in a <foreignObject>.
+      const svgLabel = mode === "svg" && tag === "foreignObject";
+      if (omitted.has(tag) && !svgLabel) return "";
       const namespace = tag === "svg" ? "svg" : tag === "math" ? "math" : mode;
       if (namespace === undefined && node.name === "epub:switch") {
         let children = "";
@@ -1233,6 +1240,7 @@ export async function openEpub(archive: JSZip) {
           (svgDepth ? ' xmlns:epub="http://www.idpf.org/2007/ops"' : "");
       // Inkscape preserves spaces on each text element rather than on the drawing.
       if (namespace === "svg" && allowed) props += attr("xml:space", node.attrs["xml:space"]);
+      if (svgDepth && namespace === undefined) props += ' xmlns="http://www.w3.org/1999/xhtml"';
       if (tag === "math") props += ' xmlns="http://www.w3.org/1998/Math/MathML"';
       if (tag === "table" && node.children.some((child) => tagName(child) === "tr"))
         props += ' data-epub-direct-rows=""';
@@ -1303,16 +1311,24 @@ export async function openEpub(archive: JSZip) {
         else if (href && (/^ftp:\/\//i.test(href) || !/^(?:[a-z][a-z\d+.-]*:|[/\\])/i.test(href)))
           props += ' href="#" aria-disabled="true" tabindex="-1"';
       }
-      if (namespace === undefined && voidTags.has(tag)) return bounded(`<${tag}${props}>`);
+      if (namespace === undefined && voidTags.has(tag))
+        return bounded(`<${tag}${props}${svgDepth ? "/" : ""}>`);
       const htmlLink = namespace === undefined && tag === "a";
+      const childMode = svgLabel ? undefined : namespace;
       let children = "";
       for (const child of node.children)
-        children += await render(child, base, namespace, insideLink || htmlLink);
+        children += await render(child, base, childMode, insideLink || htmlLink);
       if (!allowed) return children;
+      // An SVG picture is parsed as XML, where one label with a bare attribute or a forbidden
+      // character would lose it all. The fast parser lets U+FFFE and U+FFFF through.
+      if (svgLabel && svgDepth) {
+        const label = `<${tag}${props}>${children}</${tag}>`;
+        if (/[\ufffe\uffff]/.test(label) || !tryParseXmlFast(label)) return "";
+      }
       const element = htmlLink && insideLink ? "epub-nested-link" : tag;
       // The HTML parser removes a leading line break that XHTML keeps.
       const lineBreak =
-        (tag === "pre" || tag === "textarea") && /^[\r\n]/.test(children) ? "\n" : "";
+        !svgDepth && (tag === "pre" || tag === "textarea") && /^[\r\n]/.test(children) ? "\n" : "";
       bounded(`<${element}${props}>${lineBreak}</${element}>`);
       return `<${element}${props}>${lineBreak}${children}</${element}>`;
     }
