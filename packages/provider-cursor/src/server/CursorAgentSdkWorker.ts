@@ -1,4 +1,3 @@
-import type { ToolApprovalDecision, ToolApprovalRequest } from "@cursor/sdk";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -9,6 +8,7 @@ import * as Fiber from "effect/Fiber";
 import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
@@ -16,6 +16,8 @@ import * as Stream from "effect/Stream";
 
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import {
+  type CursorRunReply,
+  type CursorRunRequest,
   type CursorWorkerMessage,
   type CursorWorkerRequest,
   type CursorWorkerResponsePayload,
@@ -26,6 +28,7 @@ import {
   serializeWorkerError,
 } from "./CursorAgentSdkWorkerProtocol.ts";
 import * as CursorSdk from "./CursorSdk.ts";
+import { CURSOR_QUESTION_UNANSWERED } from "./questions.ts";
 import { runCursorTextGenerationInProcess } from "./textGeneration.ts";
 import { CURSOR_STORE_HOME_ENV } from "./workerEnvironment.ts";
 
@@ -59,6 +62,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
 }) {
   const stdio = yield* Stdio.Stdio;
   const cursorSdk = yield* CursorSdk.CursorSdk;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const workerScope = yield* Effect.scope;
   const shutdownSignal = options?.shutdownSignal ?? (yield* Deferred.make<void>());
   const outgoing = yield* Queue.unbounded<string, Cause.Done>();
@@ -99,7 +103,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     }
   >();
   // Keyed by send and approval, so an answer reaches only the run that asked.
-  const pendingApprovals = new Map<string, Deferred.Deferred<ToolApprovalDecision>>();
+  const pendingApprovals = new Map<string, Deferred.Deferred<CursorRunReply>>();
   let nextApprovalId = 0;
   const sessionIdByOptions = new WeakMap<object, number>();
   let shuttingDown = false;
@@ -279,6 +283,25 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           controller: start,
           promptConfirmed,
         });
+        const askHost = (request: CursorRunRequest) =>
+          Effect.suspend(() => {
+            if (!sessions.has(req.sessionId) || start.signal.aborted) {
+              return Effect.undefined;
+            }
+            const approvalId = ++nextApprovalId;
+            const key = `${req.id}:${approvalId}`;
+            const answer = Deferred.makeUnsafe<CursorRunReply>();
+            pendingApprovals.set(key, answer);
+            writeMessage({ type: "toolApproval", sendId: req.id, approvalId, request });
+            return Deferred.await(answer).pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() =>
+                  writeMessage({ type: "withdrawToolApproval", sendId: req.id, approvalId }),
+                ),
+              ),
+              Effect.ensuring(Effect.sync(() => pendingApprovals.delete(key))),
+            );
+          });
         const exit = yield* Effect.exit(
           session.send({
             message: req.message,
@@ -295,20 +318,24 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
               }),
             ...(req.toolApproval === true
               ? {
-                  onToolApproval: (request: ToolApprovalRequest) =>
-                    Effect.suspend(() => {
-                      if (!sessions.has(req.sessionId) || start.signal.aborted) {
-                        return Effect.succeed(CursorAgentSdk.CURSOR_TOOL_APPROVAL_UNAVAILABLE);
-                      }
-                      const approvalId = ++nextApprovalId;
-                      const key = `${req.id}:${approvalId}`;
-                      const answer = Deferred.makeUnsafe<ToolApprovalDecision>();
-                      pendingApprovals.set(key, answer);
-                      writeMessage({ type: "toolApproval", sendId: req.id, approvalId, request });
-                      return Deferred.await(answer).pipe(
-                        Effect.ensuring(Effect.sync(() => pendingApprovals.delete(key))),
-                      );
-                    }),
+                  onToolApproval: (request) =>
+                    askHost(request).pipe(
+                      Effect.map((reply) =>
+                        reply === undefined || reply.kind === "question"
+                          ? CursorAgentSdk.CURSOR_TOOL_APPROVAL_UNAVAILABLE
+                          : reply,
+                      ),
+                    ),
+                }
+              : {}),
+            ...(req.questions === true
+              ? {
+                  onQuestion: (request) =>
+                    askHost(request).pipe(
+                      Effect.map((reply) =>
+                        reply?.kind === "question" ? reply : CURSOR_QUESTION_UNANSWERED,
+                      ),
+                    ),
                 }
               : {}),
             onStartupPhase: (phase) =>
@@ -481,7 +508,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           });
           return;
         }
-        const exit = yield* Effect.exit(entry.run.steer(req.text));
+        const exit = yield* Effect.exit(entry.run.steer(req.text, req.images));
         if (Exit.isFailure(exit)) {
           writeMessage({
             type: "response",
@@ -608,6 +635,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
         const fiber = yield* Effect.forkIn(
           runCursorTextGenerationInProcess(req).pipe(
             Effect.provideService(CursorSdk.CursorSdk, cursorSdk),
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           ),
           workerScope,
         );
@@ -729,7 +757,9 @@ function scrubCursorWorkerEnvironment(env: NodeJS.ProcessEnv): void {
 }
 
 export async function runCursorSdkWorker(
-  platformLayer: Layer.Layer<FileSystem.FileSystem | Path.Path | Stdio.Stdio>,
+  platformLayer: Layer.Layer<
+    FileSystem.FileSystem | Path.Path | Stdio.Stdio | ChildProcessSpawner.ChildProcessSpawner
+  >,
 ): Promise<void> {
   scrubCursorWorkerEnvironment(process.env);
   const storeHome = process.env[CURSOR_STORE_HOME_ENV];
