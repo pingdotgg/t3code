@@ -1027,6 +1027,12 @@ export const layer = Layer.effect(
     `;
     const recoveredWebhookThread = recoveredThread([]);
 
+    // Releases whose write failed, retried on each poll. Keyed by run, not task: a later run
+    // that fails before it marks the row must not replace the release the row still needs.
+    const failedReleases = new Map<string, Effect.Effect<boolean>>();
+    const releaseKey = (taskId: ScheduledTaskId, startedAtIso: string) =>
+      `${taskId}:${startedAtIso}`;
+
     // A failure between markRunning and markCompleted must still write a terminal record:
     // runDueTasks skips 'running' rows forever, and the dispatch may already have gone out,
     // so next_run_at must advance. Pending webhook attempts count only with their completion.
@@ -1036,7 +1042,7 @@ export const layer = Layer.effect(
         startedAtIso: string,
         message: string,
         keepCadence: boolean,
-        pendingDeliveryId?: string,
+        persistedWebhook: boolean,
       ) {
         const now = yield* localNow;
         const runCommandIds = directRunCommandIds(task.id, DateTime.makeUnsafe(startedAtIso));
@@ -1056,24 +1062,22 @@ export const layer = Layer.effect(
                   thread_id = ${recoveredThread(runCommandIds)},
                   next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
                   updated_at = ${iso(now)},
-                  run_count = run_count + CASE WHEN EXISTS (
-                    SELECT 1 FROM scheduled_task_webhook_pending
-                    WHERE delivery_id = ${pendingDeliveryId ?? null} AND state = 'running'
-                  ) THEN 0 ELSE 1 END
-              WHERE task_id = ${task.id} AND last_run_status = 'running'
+                  run_count = run_count + ${persistedWebhook ? 0 : 1}
+              WHERE task_id = ${task.id} AND last_run_status = 'running' AND last_run_at = ${startedAtIso}
             `;
           }),
         );
         yield* notifyChanged;
       },
-      (effect, task, _startedAtIso, _message, _keepCadence, _pendingDeliveryId) =>
+      (effect, task, startedAtIso, _message, _keepCadence, _persistedWebhook) =>
         effect.pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Could not release stuck schedule task run", {
+          Effect.catch((cause) => {
+            failedReleases.set(releaseKey(task.id, startedAtIso), Effect.isSuccess(effect));
+            return Effect.logWarning("Could not release stuck schedule task run", {
               taskId: task.id,
               cause,
-            }),
-          ),
+            });
+          }),
         ),
     );
 
@@ -1835,6 +1839,8 @@ export const layer = Layer.effect(
               ),
             );
 
+        // A clock step can give two runs the same timestamp. The new run now owns the row.
+        failedReleases.delete(releaseKey(active.id, startedAtIso));
         yield* notifyChanged;
 
         const fireKey =
@@ -2060,7 +2066,7 @@ export const layer = Layer.effect(
                 startedAtIso,
                 errorMessage(cause),
                 trigger === "scheduled",
-                webhook?.deliveryId,
+                persistedWebhook,
               ),
         ),
       );
@@ -2180,6 +2186,9 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
+        for (const [key, release] of failedReleases) {
+          if (yield* release) failedReleases.delete(key);
+        }
         const nowMs = yield* Clock.currentTimeMillis;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
         const zone = DateTime.zoneToString(now.zone);
