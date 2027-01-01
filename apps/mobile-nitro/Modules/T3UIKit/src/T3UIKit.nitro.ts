@@ -112,11 +112,13 @@ export declare class T3UIKit extends HybridObject {
    * close button. iOS can still use the bar for search. An empty placeholder hides search.
    * With a title, `onConfirm` adds a checkmark that calls it and closes the sheet. Close
    * then cancels. A sheet over another stacks on iOS and replaces it on Android.
+   * `fitsContent` makes it as tall as the page it scrolls on Android; iOS keeps its page sheet.
    */
   presentSheet(
     content: ViewController,
     title: string,
     searchPlaceholder: string,
+    fitsContent: boolean,
     onSearchTextChanged: (text: string) => void,
     onDismiss: () => void,
     onConfirm?: () => void,
@@ -338,6 +340,9 @@ export declare class T3UIKit extends HybridObject {
    */
   setFocusedTextSelection(start: number, end: number): void;
 
+  /** Whether the system asks for less motion: Reduce Motion on iOS, no animations on Android. */
+  reducesMotion(): boolean;
+
   /** Whether any native List is currently being dragged or decelerating. */
   isListScrolling(): boolean;
 
@@ -346,7 +351,7 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Configures global hardware keyboard shortcuts (`commandPalette`, `newTask`, `focusSearch`,
-   * `back`, `files`, `terminal`, `review`, `copyThreadReference`, `toggleSidebar`, `toggleInspector`, `cycleHost`,
+   * `back`, `files`, `terminal`, `review`, `copyThreadReference`, `toggleSidebar`, `toggleInspector`, `cycleHost`, `arrangeThreads`,
    * `paletteNext`, `palettePrevious`, `paletteDismiss`, `thread.jump.1`..`thread.jump.9`).
    */
   setHardwareKeyboardCommands(

@@ -44,6 +44,19 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it.each([
+    "```sh\necho $deploy now\n```",
+    "Why does `echo $deploy now` fail?",
+    ">     echo $deploy now",
+  ])("takes no variable in code for a skill, only one in prose: %s", (code) => {
+    expect(collectComposerInlineTokens(code)).toEqual([]);
+    expect(
+      collectComposerInlineTokens(`Use $review here\n\n${code}\n\nthen $ship it`).map(
+        (token) => token.value,
+      ),
+    ).toEqual(["review", "ship"]);
+  });
+
   it("leaves digits-only dollar amounts and compact monetary expressions as text", () => {
     expect(collectComposerInlineTokens("I'll pay $20 tomorrow")).toEqual([]);
     expect(collectComposerInlineTokens("Budget is $1_000 total")).toEqual([]);
@@ -252,6 +265,65 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("finds the file link that closes an unfinished one without a space between them", () => {
+    for (const before of [
+      "（[note](一）",
+      "（[a.md](还没写完，",
+      "[a.md](wip,",
+      "（[b.md](说明）",
+      "[b.md](draft,",
+      "（[a](一，[c](二，",
+    ]) {
+      expect(collectComposerInlineTokens(`${before}[b.md](src/b.md)）`)).toEqual([
+        {
+          type: "mention",
+          value: "src/b.md",
+          source: "[b.md](src/b.md)",
+          start: before.length,
+          end: before.length + 16,
+        },
+      ]);
+    }
+    const unclosed = "（[a.md](aaaaaaaa".repeat(30_000);
+    expect(collectComposerInlineTokens(`${unclosed}（[b.md](b.md)）`)).toEqual([
+      {
+        type: "mention",
+        value: "b.md",
+        source: "[b.md](b.md)",
+        start: unclosed.length + 1,
+        end: unclosed.length + 13,
+      },
+    ]);
+  });
+
+  it("finds a file link whose label has a space after a comma in an unfinished one", () => {
+    for (const before of ["[a.md](wip,", "[a.md](wip,x,", "（[a.md](一,[b.md](二,("]) {
+      const text = `${before}${serializeComposerFileLink("src/my file.md")} `;
+      expect(collectComposerInlineTokens(text)).toEqual([
+        {
+          type: "mention",
+          value: "src/my file.md",
+          source: "[my file.md](src/my%20file.md)",
+          start: before.length,
+          end: text.length - 1,
+        },
+      ]);
+      expect(composerFileLinksToPlainText(text)).toBe(`${before}my file.md `);
+    }
+  });
+
+  it("keeps a pasted path that holds a literal `](` as one file link", () => {
+    for (const [source, value] of [
+      ["[b.md](src/reports[2026](draft%29/b.md)", "src/reports[2026](draft)/b.md"],
+      ["[b.md](src/一、[x](y/b.md)", "src/一、[x](y/b.md"],
+      ["[b.md](src/a(b/b.md)", "src/a(b/b.md"],
+    ] as const) {
+      expect(collectComposerInlineTokens(`${source} `)).toEqual([
+        { type: "mention", value, source, start: 0, end: source.length },
+      ]);
+    }
+  });
+
   it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
     expect(collectComposerInlineTokens("Look **at [a.md](a.md)** now")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 10, end: 22 },
@@ -426,6 +498,9 @@ describe("composerFileLinksToPlainText", () => {
     expect(composerFileLinksToPlainText(links)).toBe(links);
     expect(composerFileLinksToPlainText("See [WIP and [app.ts](src/app.ts) please")).toBe(
       "See [WIP and app.ts please",
+    );
+    expect(composerFileLinksToPlainText("（[b.md](说明）[b.md](src/b.md)）")).toBe(
+      "（[b.md](说明）b.md）",
     );
   });
 });

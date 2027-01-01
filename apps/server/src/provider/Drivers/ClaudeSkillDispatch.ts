@@ -3,7 +3,7 @@ import {
   expandedCitationBlocks,
   userTextOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -12,7 +12,7 @@ import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
  */
 
 export function hasClaudeSkillMention(text: string): boolean {
-  return !userTextOfExpandedCitations(text).matchAll(SKILL_MENTION_PATTERN).next().done;
+  return matchSkillMentions(userTextOfExpandedCitations(text)).length > 0;
 }
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
@@ -32,13 +32,11 @@ export function planClaudeSkillDispatch(
 ): ClaudeSkillDispatch | undefined {
   // A quoted reply is not a request, so only the text around it and its comments can name a skill.
   const quotes = expandedCitationBlocks(prompt);
-  const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
-    const name = match[2] ?? "";
-    const skill = skills.get(name);
-    const start = (match.index ?? 0) + (match[1]?.length ?? 0);
-    if (!skill || start < mentionsFrom) return [];
-    if (quotes.some((quote) => start >= quote.start && start < quote.end)) return [];
-    return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
+  const mentions = matchSkillMentions(prompt.slice(mentionsFrom)).flatMap((match) => {
+    const skill = skills.get(match.name);
+    const start = match.start + mentionsFrom;
+    if (!skill || quotes.some((quote) => start >= quote.start && start < quote.end)) return [];
+    return [{ name: match.name, skill, start, end: match.end + mentionsFrom }];
   });
   const last = mentions.at(-1);
   if (!last) {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
@@ -7,6 +7,13 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
+import {
+  groupUpdates,
+  groupUpdatesIn,
+  MAX_GROUP_MS,
+  pauseUpdateGroups,
+  publishWaitingUpdates,
+} from "./groupedUpdates.ts";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
@@ -94,6 +101,64 @@ describe("environment summary subscriptions", () => {
       stop();
       h.registry.dispose();
     }
+  });
+});
+
+describe("grouped environment updates", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("updates a list of every environment once when they change together", () => {
+    vi.useFakeTimers();
+    const registry = AtomRegistry.make();
+    groupUpdatesIn(registry);
+    const sources = Array.from({ length: 24 }, () => Atom.make(0));
+    const grouped = sources.map((source) => groupUpdates(source));
+    const total = Atom.make((get) => grouped.reduce((sum, atom) => sum + get(atom), 0));
+    const seen: Array<number> = [];
+    registry.subscribe(total, (value) => seen.push(value));
+    registry.get(total);
+
+    // A value that changes alone waits only for its turn.
+    registry.set(sources[0]!, 1);
+    vi.advanceTimersByTime(1);
+    expect(seen).toEqual([1]);
+
+    for (const value of [1, 2, 3]) for (const source of sources) registry.set(source, value);
+    // The device clock can move back while a group waits.
+    vi.setSystemTime(0);
+    vi.advanceTimersByTime(MAX_GROUP_MS);
+    expect(seen).toEqual([1, 72]);
+
+    // A reader that throws does not stop the groups after it.
+    const stop = registry.subscribe(grouped[1]!, () => {
+      throw new Error("reader");
+    });
+    registry.set(sources[1]!, 4);
+    expect(() => vi.advanceTimersByTime(MAX_GROUP_MS)).toThrow("reader");
+    stop();
+    registry.set(sources[1]!, 3);
+    vi.advanceTimersByTime(MAX_GROUP_MS);
+    expect(registry.get(total)).toBe(72);
+    seen.length = 0;
+
+    // An action that decides from these values reads the latest ones.
+    registry.set(sources[0]!, 4);
+    publishWaitingUpdates();
+    expect(registry.get(grouped[0]!)).toBe(4);
+    registry.set(sources[0]!, 3);
+    vi.advanceTimersByTime(MAX_GROUP_MS);
+    seen.length = 0;
+
+    // Android stops timers in the background: what waits publishes, and later changes do not wait.
+    registry.set(sources[0]!, 4);
+    pauseUpdateGroups(true);
+    expect(seen).toEqual([73]);
+    registry.set(sources[0]!, 5);
+    expect(seen).toEqual([73, 74]);
+    pauseUpdateGroups(false);
+    registry.dispose();
   });
 });
 
