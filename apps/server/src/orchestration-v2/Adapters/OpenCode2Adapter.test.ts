@@ -1576,16 +1576,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const recovery = yield* openResumed(
           [
             ...bgLaunch(CHILD),
-            ...zOut(ids[0]),
-            ...req(
-              "shell.remove",
-              { id: ids[0] },
-              failure === "remove" ? { status: 500, body: {} } : null,
-            ),
-            ...zOut(ids[1]),
-            ...req("shell.remove", { id: ids[1] }),
-            ...interruptSeq(CHILD),
-            ...interruptSeq(SESSION),
+            out("session.interrupt", { sessionID: SESSION }),
+            out("shell.output", { id: ids[0] }),
+            out("shell.output", { id: ids[1] }),
+            out("session.interrupt", { sessionID: CHILD }),
+            reply("session.interrupt", { interrupted: true }),
+            reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
+            reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
+            reply("session.interrupt", { interrupted: true }),
+            out("shell.remove", { id: ids[0] }),
+            out("shell.remove", { id: ids[1] }),
+            reply("shell.remove", failure === "remove" ? { status: 500, body: {} } : null),
+            reply("shell.remove", null),
             execInt(),
             ...(failure === "remove"
               ? [...zOut(ids[0]), ...req("shell.remove", { id: ids[0] })]
@@ -1666,8 +1668,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const { harness, thread, session } = yield* openResumed([
           ...bgLaunch(CHILD),
-          ...(userStop ? interruptSeq(CHILD) : []),
-          ...interruptSeq(SESSION),
+          out("session.interrupt", { sessionID: SESSION }),
+          ...(userStop
+            ? [
+                out("session.interrupt", { sessionID: CHILD }),
+                reply("session.interrupt", { interrupted: true }),
+                reply("session.interrupt", { interrupted: true }),
+              ]
+            : [reply("session.interrupt", { interrupted: true })]),
           execInt(),
         ]);
         const mcp = yield* McpProviderSessions.McpProviderSessions;
@@ -1812,6 +1820,110 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
         assert.deepEqual(offered, []);
       }),
+  );
+
+  // regression: #70643
+  it.effect("interrupts the agent at once when background commands stall on Stop", () =>
+    Effect.gen(function* () {
+      const ids = ["sh_one", "sh_two"] as const;
+      const gate = makeProviderReplayGate(["keep-open"]);
+      const interruptSent = yield* Deferred.make<void>();
+      const startTime = yield* Clock.currentTimeMillis;
+      let interruptElapsedMs: number | undefined;
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...ids.flatMap((id) => [
+            ev("shell.created", { info: shellInfo(id) }),
+            ...toolOk(
+              `call-${id}`,
+              "shell",
+              { command: "sleep 600", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: id },
+            ),
+            ...shellOut("", 0, 0, { id }),
+          ]),
+          // Stop interrupts the session immediately while both stalled shell stops run concurrently.
+          out("session.interrupt", { sessionID: SESSION }),
+          out("shell.output", {
+            id: ids[0],
+            "location[directory]": WORK,
+            cursor: "0",
+            limit: "65536",
+          }),
+          out("shell.output", {
+            id: ids[1],
+            "location[directory]": WORK,
+            cursor: "0",
+            limit: "65536",
+          }),
+          reply("session.interrupt", { interrupted: true }),
+          reply("shell.output", "<hang>"),
+          reply("shell.output", "<hang>"),
+          execInt(),
+          out("shell.remove", { id: ids[0], "location[directory]": WORK }),
+          out("shell.remove", { id: ids[1], "location[directory]": WORK }),
+          reply("shell.remove", "<hang>"),
+          reply("shell.remove", "<hang>"),
+          // Both stalled shells stay running after timeout, so the deferred 2 s output poll runs once Stop releases the lock.
+          out("shell.output", {
+            id: ids[0],
+            "location[directory]": WORK,
+            cursor: "0",
+            limit: "65536",
+          }),
+          out("shell.output", {
+            id: ids[1],
+            "location[directory]": WORK,
+            cursor: "0",
+            limit: "65536",
+          }),
+          reply("shell.output", "<hang>"),
+          reply("shell.output", "<hang>"),
+          ev("server.heartbeat", {}, "keep-open"),
+        ],
+        {
+          replayGate: gate,
+          beforeResponse: (path) =>
+            path.endsWith("/interrupt")
+              ? Clock.currentTimeMillis.pipe(
+                  Effect.flatMap((now) => {
+                    interruptElapsedMs = now - startTime;
+                    return Deferred.succeed(interruptSent, undefined);
+                  }),
+                  Effect.asVoid,
+                )
+              : Effect.void,
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 2,
+      );
+      const stopping = yield* turn
+        .interrupt({ requestRuntimeRestart: true })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(interruptSent);
+      assert.equal(interruptElapsedMs, 0);
+      // The turn's recorded end arrives without waiting for stalled shell stops.
+      yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.runAttemptId !== null && e.providerTurn.status === "interrupted",
+      );
+      // Both stalled shells time out together (5 s output + 5 s remove = 10 s, not 20 s).
+      yield* TestClock.adjust("5 seconds");
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(stopping);
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.equal((yield* Clock.currentTimeMillis) - startTime, 10_000);
+      assert.isTrue(
+        yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
+      );
+      gate.release("keep-open");
+    }),
   );
 
   it.effect("updates a running background subagent's policy on mode change", () =>
@@ -2201,10 +2313,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const offered = yield* Deferred.make<string | null>();
       const { harness, thread, session } = yield* openResumed([
         ...launchedAndRunning,
-        ...interruptSeq(CHILD),
+        out("session.interrupt", { sessionID: SESSION }),
+        out("session.interrupt", { sessionID: CHILD }),
+        reply("session.interrupt", { interrupted: true }),
+        reply("session.interrupt", { interrupted: true }),
         // Interrupting the agent also drops the wake this report asked for.
         ...row.afterStop,
-        ...interruptSeq(),
         execInt(),
         ...promptSeq(),
         execStart(),
