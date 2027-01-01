@@ -34,6 +34,7 @@ import {
   shouldFollowWorkGroupAppend,
   timelineRowSpanIndices,
   workEntryIsVisibleInGroup,
+  workGroupDetailsId,
   type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -699,6 +700,7 @@ export function LiveWorkEntryTimelineRow({
 }: {
   row: Extract<TimelineRow, { kind: "work-live" }>;
 }) {
+  const thoughtRef = useRef<HTMLDivElement>(null);
   const ctx = use(TimelineRowCtx);
   const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
@@ -721,7 +723,7 @@ export function LiveWorkEntryTimelineRow({
     row.thought && !row.expanded
       ? liveThoughtLine(row.thought.detail ?? "", sliceThoughtPreviewSource)
       : "";
-  const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
+  const thoughtIsStatus = row.entry === row.thought && (row.expanded || thoughtLine !== "");
   const thoughtPreview =
     !thoughtIsStatus && row.entry.itemType === "reasoning"
       ? sliceThoughtPreviewSource(row.entry.detail ?? label)
@@ -740,10 +742,26 @@ export function LiveWorkEntryTimelineRow({
           : undefined
       }
       aria-expanded={row.expanded}
-      onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+      onClick={(event) => {
+        const opensThought =
+          thoughtIsStatus ||
+          thoughtRef.current?.contains(event.target as Node) ||
+          (event.detail === 0 && thoughtLine !== "");
+        if (!row.expanded && row.thought && opensThought) {
+          // Mixed groups mount a virtual list of collapsed rows. Reveal the selected
+          // thought in that list, even if the group was previously scrolled elsewhere.
+          ctx.workGroupViewState.expandedEntries.add(row.thought.id);
+          ctx.workGroupViewState.scrollPositions.set(workGroupDetailsId(row.groupId), {
+            entryId: row.thought.id,
+            offset: 0,
+          });
+        }
+        ctx.onToggleWorkGroup(row.groupId, row.id);
+      }}
     >
       {thoughtLine ? (
         <WorkLogRow
+          ref={thoughtRef}
           icon={
             <span className="flex size-4 items-center justify-center text-icon-muted">
               <ToolActivityIconView

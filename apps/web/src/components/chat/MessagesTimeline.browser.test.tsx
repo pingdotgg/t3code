@@ -476,6 +476,41 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
+  it("opens the live thought that was clicked in a mixed tool group", async () => {
+    const runId = RunId.make("live-run");
+    const props = { ...baseProps(), isWorking: true, runningRunId: runId };
+    const commands = Array.from({ length: 40 }, (_, i) =>
+      work(`read-${i}`, {
+        runId,
+        label: `Read file ${i}`,
+        tone: "tool",
+        itemType: "command_execution",
+        toolLifecycleStatus: "completed",
+      }),
+    );
+    const timeline = (body: string) => (
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[
+          ...commands,
+          work("thought", {
+            runId,
+            label: "Thinking",
+            tone: "thinking",
+            itemType: "reasoning",
+            toolLifecycleStatus: "inProgress",
+            detail: `**Checking offline edits**\n\n${body}`,
+          }),
+        ]}
+      />
+    );
+    await using screen = await renderElement(timeline("The queue survives a reload."));
+    await screen.getByText("Checking offline edits").click();
+    await expect.element(screen.getByText("The queue survives a reload.")).toBeInViewport();
+    await screen.rerender(timeline("Retries are bounded."));
+    await expect.element(screen.getByText("Retries are bounded.")).toBeInViewport();
+  });
+
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
