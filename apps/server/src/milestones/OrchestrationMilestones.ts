@@ -12,8 +12,10 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -21,6 +23,12 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
+
+const resubscribeBackoff = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+  ),
+);
 
 const inputKind = (kind: OrchestrationV2RuntimeRequest["kind"]): MilestoneInputKind | null => {
   switch (kind) {
@@ -252,12 +260,21 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-    if (snapshot) guestPending = snapshot.pending;
+    // A retry replays from the snapshot, so it needs the requests that were waiting then. The hub
+    // drops the milestones it has already told.
     const events = snapshot
-      ? engine.streamDomainEventsFrom(snapshot.snapshotSequence)
+      ? Stream.suspend(() => {
+          guestPending = new Map(snapshot.pending);
+          return engine.streamDomainEventsFrom(snapshot.snapshotSequence);
+        })
       : engine.streamDomainEvents;
     yield* forkParked(
       Stream.runForEach(events, handle).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("orchestration milestone stream failed, subscribing again", { cause }),
+        ),
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- the only source of these milestones: it must come back whenever the database does, at most one read every 30 seconds until the server stops
+        Effect.retry(resubscribeBackoff),
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestration milestone stream failed", { cause }),
         ),
