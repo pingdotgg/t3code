@@ -245,6 +245,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     // A change notification invalidates the previous request until Claude asks again.
     const pending = new Map<string, Message | undefined>();
     let calls = 0;
+    let discoveryOnly = server.transport.releaseAfterDiscovery === true;
     let closed = false;
     const writes = yield* Semaphore.make(1);
     let learning = save;
@@ -315,6 +316,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     };
     const push = (event: Message) => {
       if (closed) return;
+      if (event.id !== undefined) discoveryOnly = false;
       const list =
         event.method?.startsWith("notifications/") && event.method.endsWith("/list_changed")
           ? event.method.slice("notifications/".length, -"_changed".length)
@@ -552,6 +554,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
           ),
         );
       }
+      if (!message.method || !lists.has(message.method)) discoveryOnly = false;
       const page = latest?.pages[pageKey(message)];
       if (page && (!live || live.closed)) {
         if (refresh && learning) pending.set(message.method, message);
@@ -602,6 +605,14 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         Effect.ensuring(
           Effect.sync(() => {
             calls--;
+            if (
+              discoveryOnly &&
+              calls === 0 &&
+              !pending.size &&
+              latest?.pages[pageKey({ method: "tools/list" })]?.result
+            ) {
+              live?.close();
+            }
             if (waiting.get(message.id) === message) waiting.delete(message.id);
           }),
         ),

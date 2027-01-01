@@ -53,6 +53,7 @@ export interface McpServerDraft {
   readonly savedArgs?: ReadonlyArray<string>;
   /** Starts with every session, not on first use. Command servers only. */
   readonly eager: boolean;
+  readonly releaseAfterDiscovery: boolean;
   /** `eager` as an edit opened. A save sends it only when changed, so newer choices stay. */
   readonly openedEager?: boolean;
   readonly url: string;
@@ -124,10 +125,38 @@ export const transportHasStoredSecrets = (transport: McpServerTransport): boolea
   ) ||
   (transport.type === "http" && transport.oauth?.clientSecret?.valueRedacted === true);
 
-export const STARTUP_LABEL = msg("Start with every session");
-export const STARTUP_HINT = msg(
-  "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
-);
+export const STARTUP_LABEL = msg("Startup behavior");
+export const STARTUP_OPTIONS = [
+  {
+    id: "eager",
+    title: msg("Start with every session"),
+    description: msg("Use for servers that watch files or open a port."),
+  },
+  {
+    id: "lazy",
+    title: msg("On demand (default)"),
+    description: msg("Start when an agent needs the tool list or calls a tool."),
+  },
+  {
+    id: "release",
+    title: msg("Save memory"),
+    description: msg(
+      "Stop after saving the tool list. The first tool call restarts the server and may take longer.",
+    ),
+  },
+] as const;
+
+export const startupOption = (draft: McpServerDraft) =>
+  draft.eager
+    ? STARTUP_OPTIONS[0]
+    : draft.releaseAfterDiscovery
+      ? STARTUP_OPTIONS[2]
+      : STARTUP_OPTIONS[1];
+
+export const startupPatch = (id: (typeof STARTUP_OPTIONS)[number]["id"]) => ({
+  eager: id === "eager",
+  releaseAfterDiscovery: id === "release",
+});
 
 /** The names a draft can't take: every server's on the environment, except the one being edited. */
 export function takenServerNames(
@@ -154,6 +183,7 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     args: transport?.type === "stdio" ? transport.args.map((arg) => newArgumentRow(arg)) : [],
     ...(transport?.type === "stdio" ? { savedArgs: transport.args } : {}),
     eager: false,
+    releaseAfterDiscovery: transport?.type === "stdio" && transport.releaseAfterDiscovery === true,
     url: transport?.type === "http" ? transport.url : "",
     variables,
     oauth: oauthDraftOf(transport?.type === "http" ? transport.oauth : undefined),
@@ -361,6 +391,7 @@ export function draftConfig(
           type: "stdio",
           command: draft.command.trim(),
           args: argumentsOf(draft),
+          ...(draft.releaseAfterDiscovery ? { releaseAfterDiscovery: true } : {}),
           env: variables,
         }
       : {

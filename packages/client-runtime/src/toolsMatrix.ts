@@ -616,7 +616,12 @@ const definitionKey = (transport: McpServerTransport) => {
       .sort(([left], [right]) => left.localeCompare(right));
   return JSON.stringify(
     transport.type === "stdio"
-      ? [transport.command, transport.args, variables(transport.env)]
+      ? [
+          transport.command,
+          transport.args,
+          variables(transport.env),
+          transport.releaseAfterDiscovery === true,
+        ]
       : [
           transport.url,
           variables(transport.headers),
@@ -1140,6 +1145,7 @@ export type ToolFormChoice = EnvironmentFormChoice<ToolsEnvironment, McpServerDr
 /** Whether two drafts save the same server. */
 export const sameServerDraft = (left: McpServerDraft, right: McpServerDraft) =>
   left.name.trim() === right.name.trim() &&
+  left.eager === right.eager &&
   JSON.stringify(draftConfig(left)) === JSON.stringify(draftConfig(right));
 
 /**

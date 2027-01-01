@@ -8,7 +8,9 @@ import {
   PROJECT_AGENTS_NOTE,
   saveServerDraft,
   siblingServers,
-  STARTUP_HINT,
+  STARTUP_OPTIONS,
+  startupOption,
+  startupPatch,
   STARTUP_LABEL,
   takenServerNames,
   type McpServerDraft,
@@ -42,7 +44,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Switch } from "../ui/switch";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { ArgumentRows } from "./ArgumentRows";
@@ -165,6 +167,7 @@ function McpServerForm({
   };
 
   const http = draft.kind === "http";
+  const startup = startupOption(draft);
   return (
     <>
       <DialogHeader>
@@ -301,17 +304,28 @@ function McpServerForm({
             </p>
           </div>
           {http ? null : (
-            <label className="flex items-start justify-between gap-6 text-sm">
-              <span className="grid gap-0.5">
-                <span className="font-medium">{m(STARTUP_LABEL)}</span>
-                <span className="text-xs text-muted-foreground">{m(STARTUP_HINT)}</span>
-              </span>
-              <Switch
-                checked={draft.eager}
+            <div className="grid gap-1.5">
+              <Label render={<span />}>{m(STARTUP_LABEL)}</Label>
+              <Select
+                value={startup.id}
                 disabled={saving || !canSetStartup}
-                onCheckedChange={(eager) => update({ eager })}
-              />
-            </label>
+                onValueChange={(id) => {
+                  if (id) update(startupPatch(id));
+                }}
+              >
+                <SelectTrigger aria-label={m(STARTUP_LABEL)} className="w-full">
+                  <SelectValue>{m(startup.title)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup alignItemWithTrigger={false}>
+                  {STARTUP_OPTIONS.map(({ id, title }) => (
+                    <SelectItem key={id} value={id}>
+                      {m(title)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <p className="text-xs text-muted-foreground">{m(startup.description)}</p>
+            </div>
           )}
           {http ? (
             <div className="grid gap-3">

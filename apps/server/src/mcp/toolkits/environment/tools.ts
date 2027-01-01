@@ -112,6 +112,10 @@ const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
     command: Schema.optionalKey(TrimmedNonEmptyString),
     args: Schema.optionalKey(Schema.Array(Schema.String)),
     eager: Schema.optionalKey(Schema.Boolean),
+    releaseAfterDiscovery: Schema.optionalKey(Schema.Boolean).annotate({
+      description:
+        "Stop an on-demand command after saving its tool list until the first tool call.",
+    }),
     env: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, value)),
     url: Schema.optionalKey(TrimmedNonEmptyString),
     headers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, value)),

@@ -314,7 +314,11 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
     const settings = yield* Settings.ServerSettingsService;
     const update = Effect.fnUntraced(function* (input: {
       readonly projectId?: typeof projectId;
-      readonly server: { readonly command: string; readonly eager?: boolean };
+      readonly server: {
+        readonly command: string;
+        readonly eager?: boolean;
+        readonly releaseAfterDiscovery?: boolean;
+      };
     }) {
       const result = yield* toolkit
         .handle("t3_mcp_server_update", { name: "watcher", ...input })
@@ -324,13 +328,16 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
     expect(yield* update({ server: { command: "watch", eager: true } })).toMatchObject({
       servers: { watcher: { command: "watch", eager: true } },
     });
-    yield* update({ projectId, server: { command: "own", eager: false } });
+    yield* update({
+      projectId,
+      server: { command: "own", releaseAfterDiscovery: true },
+    });
     // Left out, the project's choice stays.
     yield* update({ projectId, server: { command: "own-2" } });
     const saved = yield* settings.getSettings;
     expect(saved.eagerMcpServers).toEqual(["watcher"]);
     expect(saved.projectSettingsOverrides[projectId]?.mcpServers?.watcher).toMatchObject({
-      transport: { command: "own-2" },
+      transport: { command: "own-2", releaseAfterDiscovery: true },
       eager: false,
     });
   }).pipe(Effect.provide(layerEnvironment())),

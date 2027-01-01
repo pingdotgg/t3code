@@ -145,6 +145,79 @@ it.live("starts a server on each client's first call, once a thread has saved it
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("releases only unused command servers with a saved tool list when requested", () =>
+  Effect.gen(function* () {
+    for (const mode of ["default", "release", "failed", "busy"] as const) {
+      let starts = 0;
+      let stops = 0;
+      const listing = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      const route = yield* makeStdioRoute(
+        {
+          name: "notes",
+          transport: {
+            type: "stdio",
+            command: "notes",
+            args: [],
+            env: [],
+            releaseAfterDiscovery: mode !== "default",
+          },
+        },
+        () => {
+          starts++;
+          let closed = false;
+          return {
+            get closed() {
+              return closed;
+            },
+            close: () => {
+              closed = true;
+              stops++;
+            },
+            send: () => {},
+            initialize: async () => ({ capabilities: { tools: {} } }),
+            ask: async ({ method }) => {
+              if (method === "initialize") return { result: { capabilities: { tools: {} } } };
+              if (method === "tools/list") {
+                listing.resolve();
+                await finish.promise;
+                return { result: { tools: [{ name: "read" }] } };
+              }
+              return { result: { content: [] } };
+            },
+          };
+        },
+        undefined,
+        () => "session",
+        Effect.void,
+        undefined,
+        () => (mode === "failed" ? Effect.fail("write failed") : Effect.void),
+      );
+      yield* route.handle("POST", undefined, rpc("initialize"));
+      const list = route.handle("POST", "session", rpc("tools/list"));
+      const call = route
+        .handle(
+          "POST",
+          "session",
+          new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call" })),
+        )
+        .pipe(Effect.flatMap(text));
+      const discovery = yield* list.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.promise(() => listing.promise);
+      if (mode === "busy") assert.include(yield* call, "content");
+      finish.resolve();
+      yield* Fiber.join(discovery);
+      assert.equal(stops, mode === "release" ? 1 : 0);
+      if (mode === "release") assert.include(yield* text(yield* list), "read");
+      assert.include(yield* call, "content");
+      yield* list;
+      assert.include(yield* call, "content");
+      assert.equal(starts, mode === "release" ? 2 : 1);
+      route.close();
+    }
+  }),
+);
+
 it.effect("stops the server of a client that left without ending its session", () =>
   Effect.gen(function* () {
     const running = new Set<number>();

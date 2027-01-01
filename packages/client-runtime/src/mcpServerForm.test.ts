@@ -12,6 +12,8 @@ import {
   draftProblem,
   initialDraft,
   saveServerDraft,
+  startupOption,
+  startupPatch,
 } from "./mcpServerForm.ts";
 
 const saved: McpServerConfig = {
@@ -42,6 +44,18 @@ describe("MCP server form", () => {
         },
       ],
     });
+  });
+
+  it("saves memory only for commands that opt in and clears it on switching back", () => {
+    const draft = draftOf("notes", { type: "stdio", command: "notes-mcp", args: [], env: [] });
+    expect(startupOption(draft).id).toBe("lazy");
+    const config = draftConfig({ ...draft, ...startupPatch("release") });
+    const edited = draftOf("notes", config.transport);
+    expect(startupOption(edited).id).toBe("release");
+    expect(draftConfig({ ...edited, ...startupPatch("lazy") })).toEqual(draftConfig(draft));
+    expect(draftConfig({ ...edited, ...startupPatch("eager") }).transport).not.toHaveProperty(
+      "releaseAfterDiscovery",
+    );
   });
 
   it("keeps arguments exactly unless they're edited", () => {
