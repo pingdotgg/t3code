@@ -30,7 +30,7 @@ import {
   resolveSelectionToolbarPosition,
   selectionClipRects,
 } from "~/lib/selectionActions";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { AssistantSelectionMenu } from "./AssistantSelectionMenu";
 import { usePortalContainer } from "../ui/portal-container";
@@ -62,7 +62,7 @@ export function AssistantSelectionToolbar({
     citation: AssistantCitation;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft" | "releaseX"
+      "bounds" | "selection" | "anchorLeft" | "releaseX" | "touchClearance"
     >;
     sourceAnchor: AssistantCitationSourceAnchor & { range: Range };
   } | null>(null);
@@ -132,14 +132,14 @@ export function AssistantSelectionToolbar({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the working row can move the selection without a scroll or selectionchange
   useEffect(() => {
-    if (!isWorking && toolbarRef.current) actionsRef.current?.selectionChanged();
+    if (!isWorking && toolbarRef.current) actionsRef.current?.refresh();
   }, [isWorking]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = (releaseX: number | null) => {
+    const update = (releaseX: number | null, touchClearance: number) => {
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -207,6 +207,7 @@ export function AssistantSelectionToolbar({
           // The message's own edge, so selections without a release point share one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
           releaseX,
+          touchClearance,
         },
       });
     };
@@ -215,6 +216,12 @@ export function AssistantSelectionToolbar({
       getActionElement: () => toolbarRef.current,
       restoreAfterScroll: true,
       immediateMultiClick: true,
+      canHandleTouchSelection: (target) =>
+        isElementOfAnyWindow(target) &&
+        !target.closest("a, button, img, [role=button]") &&
+        !isEditableFocused(target) &&
+        captureAssistantTextSelection(viewport, view.getSelection())?.source.contains(target) ===
+          true,
       onSelection: update,
       onDismiss: clear,
     });
