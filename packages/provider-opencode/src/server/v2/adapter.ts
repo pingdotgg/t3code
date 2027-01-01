@@ -6340,7 +6340,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return fiber;
     });
 
-    /** `wanted` is asked once earlier changes to the server are done. */
+    /** `wanted` is asked once earlier changes to the server are done; false interrupts the caller. */
     const addMcp = (
       mcp: McpTarget,
       config: Mcp.LocalConfig | Mcp.RemoteConfig,
@@ -6351,7 +6351,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.suspend(() =>
           wanted()
             ? client.mcp.add({ server: mcp.name, location: { directory: mcp.directory }, config })
-            : Effect.void,
+            : Effect.interrupt,
         ).pipe(Effect.timeout(MCP_WRITE_TIMEOUT)),
       ).pipe(Effect.flatMap(Fiber.join));
 
@@ -6461,13 +6461,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   });
             const target = { server: mcp.name, location: { directory } };
             const reconnecting = yield* Deferred.make<void>();
-            // With a shared server a start can outlive its session, so its retry may come after the
-            // last user removed the server and must not add it back.
-            const fiber = yield* addMcp(mcp, config, () => mcpUsers.has(mcpKey(mcp))).pipe(
+            // With a shared server a start can outlive its session. It must not add the server back
+            // after the last user removed it, or touch the one a newer session added since.
+            const stillUsed = () => mcpUsers.get(mcpKey(mcp))?.has(state) === true;
+            const fiber = yield* addMcp(mcp, config, stillUsed).pipe(
               Effect.andThen(client.mcp.list({ location: { directory } })),
               // The answer can get lost, and asking again changes nothing.
               Effect.retry({ times: 2 }),
               Effect.flatMap(({ data }) => {
+                if (!stillUsed()) return Effect.void;
                 // Re-adding an unchanged config keeps its connection, or its failure.
                 const status = data.find(({ name }) => name === mcp.name)?.status.status;
                 if (status === "disabled") return client.mcp.connect(target);

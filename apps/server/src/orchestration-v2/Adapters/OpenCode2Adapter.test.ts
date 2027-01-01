@@ -5744,16 +5744,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      yield* setMcpSession(mcp, {
-        servers: [
-          {
-            name: "docs",
-            transport: { type: "http" as const, url: "https://docs.example/mcp", headers: [] },
-          },
-        ],
-        disabledSkills: [],
-        fingerprint: "docs",
-      });
+      const setDocs = (url: string) =>
+        setMcpSession(mcp, {
+          servers: [{ name: "docs", transport: { type: "http" as const, url, headers: [] } }],
+          disabledSkills: [],
+          fingerprint: url,
+        });
+      yield* setDocs("https://docs.example/mcp");
       const t3 = { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK };
       const docs = { server: "t3u-c26f2f1f-docs", "location[directory]": WORK };
       const freshSession = "ses_fresh_context";
@@ -5796,8 +5793,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...turnOf(freshSession),
           ...req("mcp.remove", t3),
           ...req("mcp.remove", docs),
-          // The old session's late retry looks, but does not add the server back.
-          ...listMcp("other", "connected"),
+          ...turnOf(freshSession),
+          // The old session's late retry sends nothing before these, at shutdown.
+          ...req("mcp.remove", t3),
+          ...req("mcp.remove", docs),
         ],
         {
           version: "2.2.6",
@@ -5815,7 +5814,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const retry = yield* Deferred.await(retrying);
       yield* TestClock.adjust("6 seconds");
       assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
-      const fresh = yield* harness.ensureThread({
+      const openFresh = harness.ensureThread({
         threadId,
         existingProviderThread: baseProviderThread(now, {
           id: ProviderThreadId.make("provider-thread:fresh-context"),
@@ -5826,15 +5825,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           },
         }),
       });
+      const fresh = yield* openFresh;
       assert.equal((yield* fresh.turn("hi")).terminal.status, "completed");
       requested.length = 0;
       yield* harness.session.unloadThread!({ providerThread: old.currentProviderThread() });
       assert.deepEqual(requested, []);
       yield* harness.session.unloadThread!({ providerThread: fresh.currentProviderThread() });
       assert.lengthOf(requested, 2);
+      yield* setDocs("https://docs.example/edited");
+      assert.equal((yield* (yield* openFresh).turn("hi")).terminal.status, "completed");
       yield* Deferred.succeed(resume, undefined);
       yield* Fiber.await(retry);
-      assert.lengthOf(requested, 3);
     }),
   );
 
