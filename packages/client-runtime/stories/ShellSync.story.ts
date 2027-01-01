@@ -498,6 +498,38 @@ describe("Spec: Environment Shell Synchronization", () => {
     },
   );
 
+  it.effect("saves rows that replaced ones whose links are still being read", () => {
+    const box = Shell.familyBox("env-pr-replaced");
+    return Story.make({
+      name: "shell-pr-links-replaced",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+      seedStorage: (storage) =>
+        storage.shellCache.set(box.environmentId, {
+          ...v2ShellSnapshot,
+          snapshotSequence: 10_000,
+          threads: [v2ThreadShell],
+          origin: FAMILY_ORIGIN,
+          loadPullRequests: Effect.never,
+        }),
+    })(
+      Shell.setClock(NOW),
+      Shell.open(box, { transport: "relay", http: "resumable" }),
+      Shell.acceptSub(box, { match: { afterSequence: 10_000 } }),
+      Shell.push(box, Shell.synced()),
+      Story.advance("20 seconds"),
+      Shell.expectSaves(box, []),
+      Shell.push(
+        box,
+        Shell.snapshot(10_100, { threads: [{ ...v2ThreadShell, pullRequests: [TEST_PR_LINK] }] }),
+        Shell.synced(),
+      ),
+      Shell.expectLive(box, { sequence: 10_100 }),
+      Story.advance("20 seconds"),
+      Shell.expectDiskCache(box, { sequence: 10_100, threadPullRequests: [TEST_PR_LINK] }),
+    );
+  });
+
   it.effect("guards socket-confirmed rows from late deferred HTTP PR link fills", () => {
     const relay = Shell.familyBox("env-pr-race");
     return Story.make({
@@ -1217,7 +1249,11 @@ describe("Spec: Environment Shell Synchronization", () => {
             const stored = state.storage.shellCache.get(box.environmentId);
             // Either the untouched cache or all that the server sent.
             if (state.storage.counters.shellSaves === 0) expect(stored?.loadFull).toBeDefined();
-            else expect(stored?.snapshotSequence).toBe(10_100);
+            else {
+              expect(stored).toMatchObject({ snapshotSequence: 10_100, threads: [row("patched")] });
+              expect(stored?.threads).toHaveLength(1);
+              expect(stored?.archivedThreads).toEqual([]);
+            }
           }),
         ),
       );

@@ -784,6 +784,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         pendingLinkIds.size === 0
           ? new Set()
           : new Set(next.snapshot.value.threads.filter((thread) => pendingLinkIds.has(thread.id)));
+    } else if (pendingLinkRows.size > 0 && Option.isSome(next.snapshot)) {
+      // A row that was replaced no longer waits for links, so saving does not wait for them either.
+      pendingLinkRows = new Set(
+        next.snapshot.value.threads.filter((thread) => pendingLinkRows.has(thread)),
+      );
     }
     if (Option.isSome(next.snapshot)) {
       yield* Ref.set(

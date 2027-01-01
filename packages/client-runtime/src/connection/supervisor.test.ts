@@ -335,6 +335,7 @@ it.effect("checks the old host before a replacement only while the network is th
   Effect.gen(function* () {
     const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
     const dialed = yield* Queue.unbounded<number>();
+    const probed = yield* Queue.unbounded<void>();
     let dials = 0;
     let hostChecks = 0;
     const dependencies = Layer.mergeAll(
@@ -366,7 +367,7 @@ it.effect("checks the old host before a replacement only while the network is th
                   initialConfig: Effect.never,
                   subscribeServerConfig: () => Stream.never,
                   ready: Effect.void,
-                  probe: Effect.never,
+                  probe: Queue.offer(probed, undefined).pipe(Effect.andThen(Effect.never)),
                   socketOpened: Effect.void,
                   inboundFrames: Effect.succeed(0),
                   awaitingReply: Effect.succeed(false),
@@ -401,9 +402,13 @@ it.effect("checks the old host before a replacement only while the network is th
     expect(hostChecks).toBe(0);
     yield* connected(2);
 
+    yield* Queue.clear(probed);
     yield* Queue.offer(wakeups, "application-active-probe");
-    for (let step = 0; step < 30 && dials < 3; step += 1) yield* TestClock.adjust("50 millis");
-    expect(dials).toBe(3);
+    yield* Queue.take(probed);
+    // The live socket gets 150 ms to answer, and its host then a second.
+    yield* TestClock.adjust("150 millis");
+    yield* TestClock.adjust("1 second");
+    expect(yield* Queue.take(dialed)).toBe(3);
     expect(hostChecks).toBe(3);
   }),
 );

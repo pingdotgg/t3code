@@ -85,6 +85,23 @@ export const relayTunnelStatus = (
 ): RelayEnvironmentStatusResponse["status"] | null =>
   Option.getOrNull(state.environments.get(environmentId)?.status ?? Option.none())?.status ?? null;
 
+const sameEndpoint = (
+  left: RelayClientEnvironmentRecord["endpoint"],
+  right: RelayClientEnvironmentRecord["endpoint"],
+) =>
+  left.httpBaseUrl === right.httpBaseUrl &&
+  left.wsBaseUrl === right.wsBaseUrl &&
+  left.providerKind === right.providerKind;
+
+/** T3 Connect keeps the name from the last link; the host's signed answer has its current one. */
+const withSignedLabel = (
+  environment: RelayClientEnvironmentRecord,
+  status: RelayEnvironmentStatusResponse | undefined,
+): RelayClientEnvironmentRecord =>
+  status?.descriptor === undefined
+    ? environment
+    : { ...environment, label: status.descriptor.label };
+
 function validateStatus(
   environment: RelayClientEnvironmentRecord,
   status: RelayEnvironmentStatusResponse,
@@ -97,11 +114,7 @@ function validateStatus(
       }),
     );
   }
-  if (
-    status.endpoint.httpBaseUrl !== environment.endpoint.httpBaseUrl ||
-    status.endpoint.wsBaseUrl !== environment.endpoint.wsBaseUrl ||
-    status.endpoint.providerKind !== environment.endpoint.providerKind
-  ) {
+  if (!sameEndpoint(status.endpoint, environment.endpoint)) {
     return Effect.fail(
       new ConnectionBlockedError({
         reason: "configuration",
@@ -234,11 +247,9 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
       } else {
         yield* clearOfflineReport(environment.environmentId);
       }
-      const live = result.success.descriptor;
       yield* updateEnvironment(generation, environment.environmentId, (current) => ({
         ...current,
-        // T3 Connect keeps the name from the last link; the host's signed answer has its current one.
-        environment: live === undefined ? environment : { ...environment, label: live.label },
+        environment: withSignedLabel(environment, result.success),
         availability: result.success.status,
         status: Option.some(result.success),
         error: Option.none(),
@@ -293,6 +304,11 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         }
         yield* updateEnvironment(generation, environmentId, (current) => ({
           ...current,
+          environment: withSignedLabel(environment, Option.getOrUndefined(current.status)),
+          // An answer about the old address says nothing about a new one.
+          status: sameEndpoint(current.environment.endpoint, environment.endpoint)
+            ? current.status
+            : Option.none(),
           availability: "online",
           error: Option.none(),
         }));

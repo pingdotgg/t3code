@@ -70,6 +70,7 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
   const listCalls = yield* Ref.make(0);
   const listCallCount = yield* SubscriptionRef.make(0);
   const statusCalls = yield* Ref.make(0);
+  const statusCallCount = yield* SubscriptionRef.make(0);
   const listedEnvironments =
     yield* Ref.make<ReadonlyArray<RelayClientEnvironmentRecord>>(environments);
   const listFailure = yield* Ref.make<ManagedRelay.ManagedRelayClientError | null>(null);
@@ -119,7 +120,8 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
         return listed;
       }),
     getEnvironmentStatus: ({ environmentId }) =>
-      Ref.update(statusCalls, (current) => current + 1).pipe(
+      Ref.updateAndGet(statusCalls, (current) => current + 1).pipe(
+        Effect.tap((count) => SubscriptionRef.set(statusCallCount, count)),
         Effect.andThen(Ref.get(statusRequests)),
         Effect.flatMap((requests) => Deferred.await(requests.get(environmentId)!)),
       ),
@@ -192,6 +194,11 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* (
     listCalls,
     awaitListCalls: (count: number) =>
       SubscriptionRef.changes(listCallCount).pipe(
+        Stream.filter((current) => current >= count),
+        Stream.runHead,
+      ),
+    awaitStatusCalls: (count: number) =>
+      SubscriptionRef.changes(statusCallCount).pipe(
         Stream.filter((current) => current >= count),
         Stream.runHead,
       ),
@@ -345,12 +352,18 @@ describe("RelayEnvironmentDiscovery", () => {
         /** Lists the account again, and ends once every machine of that list has its answer. */
         const relists = Effect.fnUntraced(function* (count: number) {
           yield* harness.awaitListCalls(count);
-          yield* TestClock.adjust("1 second");
-          const { environments: listed, refreshing } = yield* SubscriptionRef.get(discovery.state);
-          expect(refreshing).toBe(false);
+          // Each list asks about one machine only.
+          yield* harness.awaitStatusCalls(count);
+          const { environments: listed } = yield* SubscriptionRef.changes(discovery.state).pipe(
+            Stream.filter(({ refreshing }) => !refreshing),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
           expect(listed.get(connected!.environmentId)?.availability).toBe("online");
           expect(listed.get(other!.environmentId)?.availability).toBe("offline");
         });
+        // Let the scoped wakeup subscription start before the first wakeup.
+        yield* TestClock.adjust(0);
         yield* discovery.relist;
         yield* relists(1);
         expect(yield* Ref.get(harness.statusCalls)).toBe(1);
@@ -361,7 +374,10 @@ describe("RelayEnvironmentDiscovery", () => {
 
         // As Android reports a network it had blocked in the background.
         yield* SubscriptionRef.set(harness.networkStatus, "offline");
-        yield* TestClock.adjust("1 second");
+        yield* SubscriptionRef.changes(discovery.state).pipe(
+          Stream.filter(({ offline }) => offline),
+          Stream.runHead,
+        );
         yield* SubscriptionRef.set(harness.networkStatus, "online");
         yield* relists(3);
         expect(yield* Ref.get(harness.statusCalls)).toBe(3);
@@ -404,6 +420,53 @@ describe("RelayEnvironmentDiscovery", () => {
         expect(yield* Ref.get(harness.listCalls)).toBe(1);
         expect(yield* tunnel(shown!)).toBe("offline");
         expect(yield* tunnel(other!)).toBeNull();
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("a connected machine that is not asked about still gets what the account lists", () =>
+    Effect.gen(function* () {
+      const [host] = environments;
+      const harness = yield* makeHarness(true, { isConnected: () => Effect.succeed(true) });
+      yield* Ref.set(harness.listedEnvironments, [host!]);
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const held = (yield* Ref.get(harness.statusRequests)).get(host!.environmentId)!;
+        yield* Deferred.succeed(held, {
+          ...status(host!, "offline"),
+          descriptor: {
+            environmentId: host!.environmentId,
+            label: "Signed name",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "1.0.0",
+            capabilities: { repositoryIdentity: true },
+          },
+        });
+        yield* TestClock.adjust(0);
+        yield* discovery.refresh;
+        /** What a return to the app finds listed, once `linkedAt` shows that it was taken over. */
+        const relisted = Effect.fnUntraced(function* (
+          change: Partial<RelayClientEnvironmentRecord> & { readonly linkedAt: string },
+        ) {
+          yield* Ref.set(harness.listedEnvironments, [{ ...host!, ...change }]);
+          yield* harness.wake("application-active-long");
+          return yield* SubscriptionRef.changes(discovery.state).pipe(
+            Stream.map((state) => state.environments.get(host!.environmentId)!),
+            Stream.filter(({ environment }) => environment.linkedAt === change.linkedAt),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+        });
+        const renamed = yield* relisted({ linkedAt: "2026-06-02T00:00:00.000Z", label: "Linked" });
+        expect(renamed.environment.label).toBe("Signed name");
+        expect(Option.getOrThrow(renamed.status).status).toBe("offline");
+
+        const endpoint = { ...host!.endpoint, httpBaseUrl: "https://moved.example.test" };
+        const moved = yield* relisted({ linkedAt: "2026-06-03T00:00:00.000Z", endpoint });
+        expect(moved.environment.endpoint).toEqual(endpoint);
+        expect(moved.status).toEqual(Option.none());
+        expect(moved.availability).toBe("online");
+        expect(yield* Ref.get(harness.statusCalls)).toBe(1);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
