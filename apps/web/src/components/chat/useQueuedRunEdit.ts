@@ -1,17 +1,30 @@
 import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import {
+  buildCancelQueuedRunCommand,
+  withQueuedEditHold,
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
-import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type EnvironmentId,
+  type MessageId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { randomUUID } from "~/lib/utils";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
@@ -39,6 +52,7 @@ import {
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -67,7 +81,7 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useSendQueuedRun } from "./useSendQueuedRun";
+import { queueBusyRunAtom, useSendQueuedRun } from "./useSendQueuedRun";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
@@ -87,8 +101,12 @@ import {
   queuedRunEdits,
   type EditingQueuedRun,
 } from "./queuedMessageEdit";
-import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 import type { QueuedMessageStashMove } from "./useComposerStash";
+
+// An empty edit can still own a server hold. Its revision isn't sendable content.
+function hasSavedEdit(draft: ComposerThreadDraftState | null | undefined) {
+  return draft?.queuedSteerRevision !== undefined || composerDraftHasUserContent(draft);
+}
 
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;
@@ -124,6 +142,7 @@ const isOwnedByEditDraft = (
 };
 
 async function submitQueuedRunEdit(input: {
+  readonly commandId?: CommandId;
   readonly environmentId: EnvironmentId;
   readonly draftTarget: ComposerThreadTarget;
   readonly editing: EditingQueuedRun;
@@ -205,8 +224,12 @@ async function submitQueuedRunEdit(input: {
     const result = await input.editQueuedRun({
       environmentId,
       input: {
+        ...(input.commandId ? { commandId: input.commandId } : {}),
         threadId: editing.threadId,
         runId: editing.runId,
+        ...(editing.expectedSteerRevision !== undefined
+          ? { expectedSteerRevision: editing.expectedSteerRevision }
+          : {}),
         text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         edit: {
@@ -225,7 +248,10 @@ async function submitQueuedRunEdit(input: {
         },
       },
     });
-    return result._tag === "Failure" ? m(msg("Could not save the edited queued message.")) : null;
+    return result._tag === "Failure"
+      ? (errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          m(msg("Could not save the edited queued message.")))
+      : null;
   } catch (error) {
     return thrownErrorMessage(error, m) ?? m(msg("Could not save the edited queued message."));
   }
@@ -261,7 +287,12 @@ export function useQueuedRunEdit(input: {
   } = input;
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const sendQueuedRun = useSendQueuedRun();
-  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun, {
+    reportFailure: false,
+  });
+  const holdQueuedSteer = useAtomCommand(threadEnvironment.holdQueuedSteer, {
+    reportFailure: false,
+  });
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
@@ -341,34 +372,44 @@ export function useQueuedRunEdit(input: {
   const isSaveInFlight = () => editKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
 
   // `resume` reopens an edit whose draft outlived it, keeping what the draft holds.
-  const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
-    if (activeThreadId === null || isSaveInFlight()) return;
-    const target = queuedRunEditDraftId(routeThreadRef, request.runId);
+  const openEdit = (
+    runId: RunId,
+    resume: boolean,
+    projection = serverProjection,
+    acquiredRevision?: CommandId,
+  ) => {
+    if (activeThreadId === null || isSaveInFlight() || !projection) return;
+    const run = projection.runs.find((candidate) => candidate.id === runId);
+    if (!run || (!resume && run.status !== "queued")) return;
+    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    if (!message || message.context?.guest !== undefined) return;
+    const target = queuedRunEditDraftId(routeThreadRef, runId);
     const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     // Another mount of the thread, or a StrictMode replay, may have reopened or settled it already.
-    if (
-      resume &&
-      (queuedRunEdits.get(editKey) !== null || !composerDraftHasUserContent(savedDraft))
-    )
-      return;
+    if (resume && (queuedRunEdits.get(editKey) !== null || !hasSavedEdit(savedDraft))) return;
     // Only Save or Cancel ends an edit; opening another would drop what was typed.
-    if (editing !== null && editing.runId !== request.runId) return;
-    const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
-    const message = serverProjection?.messages.find((message) => message.id === request.messageId);
-    const context = message?.context;
+    if (editing !== null && editing.runId !== runId) return;
+    const expectedSteerRevision = resume
+      ? savedDraft?.queuedSteerRevision
+      : (acquiredRevision ?? run.pendingSteer?.revision);
+    const sentText = stripAttachmentOnlyBootstrapPrompt(message.text);
+    const context = message.context;
     const referenced = new Set(collectInlineContextIds(sentText));
     const hydrated = hydrateQueuedEditContext({ threadId: activeThreadId, sentText, context });
-    const run = serverProjection?.runs.find((run) => run.id === request.runId);
-    const followsThreadSelection = message?.followsThreadSelection === true;
+    const followsThreadSelection = message.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection
-      ? serverProjection?.thread.modelSelection
-      : run?.modelSelection;
+      ? projection.thread.modelSelection
+      : run.modelSelection;
     if (!resume) {
       const store = useComposerDraftStore.getState();
       store.clearComposerContent(target);
       store.clearDraftThread(target);
-      store.setPrompt(target, hydrated.text);
-      if (run && !followsThreadSelection)
+      store.setPrompt(
+        target,
+        hydrated.text,
+        expectedSteerRevision ? { queuedSteerRevision: expectedSteerRevision } : undefined,
+      );
+      if (!followsThreadSelection)
         store.setModelSelection(target, run.modelSelection, {
           explicit: true,
           replaceOptions: true,
@@ -390,8 +431,8 @@ export function useQueuedRunEdit(input: {
     const savedChipIds = resume ? new Set(collectInlineContextIds(savedDraft?.prompt ?? "")) : null;
     const existingAttachments =
       savedChipIds === null
-        ? request.attachments
-        : request.attachments.filter((attachment) => {
+        ? message.attachments
+        : message.attachments.filter((attachment) => {
             if (!isQueuedFileAttachment(attachment)) return true;
             const chips = attachmentContextIdsForRecord(context, attachment).filter((contextId) =>
               referenced.has(contextId),
@@ -403,12 +444,13 @@ export function useQueuedRunEdit(input: {
       editKey,
       {
         threadId: activeThreadId,
-        runId: request.runId,
-        messageId: request.messageId,
+        runId,
+        messageId: message.id,
+        ...(expectedSteerRevision ? { expectedSteerRevision } : {}),
         originalText,
         followsThreadSelection,
         ...(originalModelSelection ? { originalModelSelection } : {}),
-        originalAttachments: request.attachments,
+        originalAttachments: message.attachments,
         existingAttachments,
         context,
         originalReplyContextId: hydrated.reply?.contextId,
@@ -471,8 +513,58 @@ export function useQueuedRunEdit(input: {
     );
     if (!resume) focusComposerSoon();
   };
-  const beginEdit = useStableCallback((request: EditQueuedRunRequest) => openEdit(request, false));
-  const resumeEdit = useStableCallback((request: EditQueuedRunRequest) => openEdit(request, true));
+  const reportHoldFailure = (result: Awaited<ReturnType<typeof holdQueuedSteer>>) => {
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title:
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
+      });
+    }
+  };
+  const openHeldEdit = useStableCallback(
+    (runId: RunId, revision: CommandId, acquired: CommandId) => {
+      // Another client may have removed or saved the message while the hold was in flight.
+      const latest = appAtomRegistry.get(
+        environmentThreadDetails.quietThreadAtom(routeThreadRef),
+      )?.projection;
+      const run = latest?.runs.find((candidate) => candidate.id === runId);
+      if (
+        run?.status === "queued" &&
+        (run.pendingSteer?.revision === revision || run.pendingSteer?.revision === acquired) &&
+        openQuestionCount === 0 &&
+        editing === null
+      )
+        openEdit(runId, false, latest, acquired);
+    },
+  );
+  const beginEdit = useStableCallback(async (runId: RunId) => {
+    const run = serverProjection?.runs.find((candidate) => candidate.id === runId);
+    if (
+      !serverProjection ||
+      run?.status !== "queued" ||
+      !serverProjection.messages.some((message) => message.id === run.userMessageId)
+    )
+      return;
+    if (editing !== null) return;
+    if (!run.pendingSteer) {
+      openEdit(runId, false);
+      return;
+    }
+    // An unread provider receipt alone never grants an edit. The server has to stop delivery first.
+    const busy = queueBusyRunAtom(editKey);
+    if (appAtomRegistry.get(busy) !== null) return;
+    appAtomRegistry.set(busy, run.id);
+    const result = await withQueuedEditHold(routeThreadRef, run, holdQueuedSteer, (acquired) => {
+      if (!acquired || !run.pendingSteer || currentRouteThreadKeyRef.current !== editKey)
+        return false;
+      openHeldEdit(runId, run.pendingSteer.revision, acquired);
+      return queuedRunEdits.get(editKey)?.expectedSteerRevision === acquired;
+    });
+    appAtomRegistry.set(busy, null);
+    if (result) reportHoldFailure(result);
+  });
+  const resumeEdit = useStableCallback((runId: RunId) => openEdit(runId, true));
 
   // The open edit lives in memory but its draft is saved, so after a reload or crash only the
   // draft is left. Reopen its edit; a run that left the queue meanwhile settles it as usual.
@@ -483,9 +575,8 @@ export function useQueuedRunEdit(input: {
     storedEdit === null
       ? serverProjection?.runs.find(
           (run) =>
-            composerDraftHasUserContent(
-              store.draftsByThreadKey[queuedRunEditDraftId(routeThreadRef, run.id)],
-            ) && findMessage(run) !== undefined,
+            hasSavedEdit(store.draftsByThreadKey[queuedRunEditDraftId(routeThreadRef, run.id)]) &&
+            findMessage(run) !== undefined,
         )
       : undefined,
   );
@@ -499,18 +590,28 @@ export function useQueuedRunEdit(input: {
   useEffect(() => {
     if (savedEditRun === undefined || savedEditMessage === undefined) return;
     if (activeThreadId === null || resumeBlocked) return;
-    resumeEdit({
-      runId: savedEditRun.id,
-      messageId: savedEditMessage.id,
-      text: savedEditMessage.text,
-      attachments: savedEditMessage.attachments,
-    });
+    resumeEdit(savedEditRun.id);
   }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
 
-  const cancelEdit = useStableCallback(() => {
+  const cancelEdit = useStableCallback(async () => {
     if (editing === null || isSaveInFlight()) return;
-    clearEditDraft(editing.runId);
-    queuedRunEdits.end(editKey);
+    const { runId, threadId, expectedSteerRevision: revision } = editing;
+    if (revision !== undefined) {
+      const finish = queuedRunEdits.startSave(editKey);
+      if (finish === null) return;
+      const result = await holdQueuedSteer({
+        environmentId,
+        input: { threadId, runId, revision, release: true },
+      });
+      if (!finish(result._tag === "Success")) return;
+      if (result._tag === "Failure") {
+        reportHoldFailure(result);
+        return;
+      }
+    } else {
+      queuedRunEdits.end(editKey);
+    }
+    clearEditDraft(runId);
     focusComposerSoon();
   });
   /** Cancels the queued run of an edit already written to the stash. */
@@ -521,16 +622,22 @@ export function useQueuedRunEdit(input: {
       move.unstash();
       return false;
     }
-    const { threadId, runId } = editing;
+    const { threadId, runId, expectedSteerRevision } = editing;
     const draftBeforeCancel = useComposerDraftStore.getState().getComposerDraft(draftTarget);
-    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const result = await cancelQueuedRun(
+      buildCancelQueuedRunCommand({ environmentId, threadId }, runId, expectedSteerRevision),
+    );
     if (result._tag !== "Success") {
       move.unstash();
       finishRemoval(false);
       toastManager.add({
         type: "error",
         title: m(msg("Could not move the queued message to the stash")),
-        description: m(msg("The message is still queued.")),
+        description:
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          (expectedSteerRevision
+            ? m(msg("An error occurred."))
+            : m(msg("The message is still queued."))),
       });
       return false;
     }
@@ -654,7 +761,9 @@ export function useQueuedRunEdit(input: {
         draftBeforeSave,
         useComposerDraftStore.getState().getComposerDraft(draftTarget),
       );
+    const savedRevision = editing.expectedSteerRevision ? CommandId.make(randomUUID()) : undefined;
     const error = await submitQueuedRunEdit({
+      ...(savedRevision ? { commandId: savedRevision } : {}),
       environmentId,
       draftTarget,
       editing,
@@ -666,6 +775,14 @@ export function useQueuedRunEdit(input: {
       draftChanged,
     });
     const changedAfterSave = error === null && draftChanged();
+    // Keep the save lock until the server holds our own revision. Never adopt another client's edit.
+    const held =
+      changedAfterSave && savedRevision
+        ? await holdQueuedSteer({
+            environmentId,
+            input: { threadId: editing.threadId, runId: editing.runId, revision: savedRevision },
+          })
+        : undefined;
     const current = finishSave(error === null && !changedAfterSave);
     const activeEdit = appAtomRegistry.get(queuedRunEdits.atom)[editKey];
     const replacedByAnotherEdit = activeEdit !== undefined && activeEdit !== editing;
@@ -701,7 +818,19 @@ export function useQueuedRunEdit(input: {
       return;
     }
     if (error !== null) return;
-    if (changedAfterSave) return;
+    if (changedAfterSave) {
+      if (savedRevision && held?._tag === "Success" && !replacedByAnotherEdit) {
+        queuedRunEdits.update(editKey, (edit) => ({
+          ...edit,
+          expectedSteerRevision: savedRevision,
+        }));
+        const store = useComposerDraftStore.getState();
+        const draft = store.getComposerDraft(draftTarget);
+        if (draft)
+          store.setPrompt(draftTarget, draft.prompt, { queuedSteerRevision: savedRevision });
+      }
+      return;
+    }
     releaseDraftAttachments(newAttachments);
     clearEditDraft(editing.runId);
     if (currentRouteThreadKeyRef.current === editKey) {

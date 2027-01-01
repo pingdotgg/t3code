@@ -1,5 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  CommandId,
+  type ThreadId,
   EnvironmentId,
   RunAttemptId,
   RuntimeRequestId,
@@ -8,11 +10,255 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 
 describe("Spec: Steering & Completion Races", () => {
   const story = Story.make({ name: "steering-completion" });
+
+  const composerSteer = (threadId: ThreadId, text: string) =>
+    Thread.send(threadId, text, { deliveryIntent: "steer", stageSteer: true });
+
+  const picked = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+  const changeModel = (thread: ThreadId) => [
+    Story.when(Thread.setModel(thread, picked)),
+    Story.call(Provider.applyModelSelection, { threadId: thread, model: picked.model }),
+    Story.succeed(Provider.applyModelSelection),
+  ];
+  const editingSteer = (thread: ThreadId, text = "original") => [
+    Story.runningTurn(thread, "first"),
+    Story.when(composerSteer(thread, text)),
+    Story.when(Thread.holdLatestSteer(thread)),
+  ];
+
+  it.effect("holds a pending steer past its deadline and hands off only the saved text", () => {
+    const thread = Thread.ref("edit-steer");
+    const queuedId = derive.run({ threadId: thread, ordinal: 2 });
+    return story(
+      ...editingSteer(thread),
+      Story.advance("10 seconds"),
+      Story.runs(thread, ["running", "queued:held"]),
+      Story.when(Thread.editQueued(thread, 0, { text: "edited" })),
+      Story.advance("5 seconds"),
+      Story.call(Provider.steerTurn, { threadId: thread, text: "edited" }),
+      // A pending provider receipt is already too late, even while steerTurn is in flight.
+      Story.when(Thread.holdLatestSteer(thread)),
+      Story.rejected("OrchestratorDispatchError", /no longer waiting to steer/),
+      Story.when(Thread.cancelQueued(thread, queuedId)),
+      Story.rejected("OrchestratorDispatchError", /is not queued/),
+      Story.when(Thread.editQueued(thread, queuedId, { text: "too late" })),
+      Story.rejected("OrchestratorCommandRejectedError", /is not queued/),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(thread)),
+    );
+  });
+
+  it.effect("canceling an edit restores the original steer once, even on receipt replay", () => {
+    const thread = Thread.ref("discard-edit");
+    const revision = CommandId.make("original-steer");
+    const original = Thread.send(thread, "original", {
+      commandId: revision,
+      deliveryIntent: "steer",
+      stageSteer: true,
+    });
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(original),
+      Story.when(Thread.holdLatestSteer(thread)),
+      Story.advance("6 seconds"),
+      Story.when(Thread.holdLatestSteer(thread, revision, true)),
+      Story.advance("3 seconds"),
+      Story.when(original),
+      Story.advance("2 seconds"),
+      Story.call(Provider.steerTurn, { threadId: thread, text: "original" }),
+      Story.succeed(Provider.steerTurn),
+      Story.advance("6 seconds"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "cancelled"]),
+    );
+  });
+
+  it.effect("stale edits, removals and delayed Cancel cannot change a newer draft", () => {
+    const thread = Thread.ref("stale-cancel");
+    const revision = CommandId.make("first-revision");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(
+        Thread.send(thread, "old", {
+          commandId: revision,
+          deliveryIntent: "auto",
+          stageSteer: true,
+        }),
+      ),
+      Story.advance("4 seconds"),
+      Story.when(Thread.holdLatestSteer(thread, revision)),
+      Story.when(Thread.holdLatestSteer(thread, revision, false, { takeover: true })),
+      Story.when(Thread.holdLatestSteer(thread, revision, true)),
+      Story.runs(thread, ["running", "queued:held"]),
+      Story.when(Thread.editQueued(thread, 0, { text: "stale", expectedSteerRevision: revision })),
+      Story.rejected("OrchestratorCommandRejectedError", /has changed/),
+      Story.when(Thread.editQueued(thread, 0, { text: "saved" })),
+      Story.when(Thread.holdLatestSteer(thread, revision)),
+      Story.rejected("OrchestratorDispatchError", /no longer waiting to steer/),
+      Story.when(Thread.cancelQueued(thread, 0, revision)),
+      Story.rejected("OrchestratorDispatchError", /has changed/),
+      // The old deadline must not promote the revision saved four seconds later.
+      Story.advance("2 seconds"),
+      Story.runs(thread, ["running", "queued"]),
+      Story.when(Thread.holdLatestSteer(thread)),
+      Story.advance("6 seconds"),
+      Story.runs(thread, ["running", "queued:held"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "queued:held"]),
+      Story.when(Thread.holdLatestSteer(thread, undefined, true)),
+      Story.turnStarts(thread, "saved"),
+    );
+  });
+
+  it.effect("saving a different model releases the edited message for the next turn", () => {
+    const thread = Thread.ref("edit-steer-model");
+    return story(
+      ...editingSteer(thread),
+      Story.when(Thread.editQueued(thread, 0, { text: "edited", modelSelection: picked })),
+      Story.runs(thread, ["running", "queued"]),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "edited"),
+    );
+  });
+
+  it.effect("starting a later message keeps a reordered command ahead of an open edit", () => {
+    const thread = Thread.ref("start-around-edit");
+    const id = (ordinal: number) => derive.run({ threadId: thread, ordinal });
+    return story(
+      ...editingSteer(thread, "A"),
+      Story.when(Thread.queue(thread, "/review")),
+      Story.when(Thread.queue(thread, "C")),
+      // Move the two front messages into adjacent positions, with the newer one first.
+      Story.when(Thread.promoteQueued(thread, id(3))),
+      Story.when(Thread.reorderQueued(thread, id(2), id(3))),
+      Story.when(Thread.reorderQueued(thread, id(3), id(2))),
+      Story.when(Thread.stop(thread)),
+      Story.turnInterrupts(thread),
+      Story.when(Thread.startQueued(thread, id(4))),
+      Story.turnStarts(thread, "C"),
+      Story.when(Thread.editQueued(thread, id(2), { text: "A saved" })),
+      Story.when(Thread.resumeQueue(thread)),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "/review"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "A saved"),
+    );
+  });
+
+  it.effect("promoting a pending steer preserves a newer model pick", () => {
+    const thread = Thread.ref("steer-model");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(composerSteer(thread, "update")),
+      ...changeModel(thread),
+      Story.advance("5 seconds"),
+      Story.call(Provider.steerTurn, { threadId: thread, text: "update" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.projection(thread, (projection) => {
+        assert.deepEqual(projection.thread.modelSelection, picked);
+      }),
+    );
+  });
+
+  it.effect("Stop then Resume keeps a pending steer held until the edit is saved", () => {
+    const thread = Thread.ref("resume-before-save");
+    return story(
+      ...editingSteer(thread),
+      Story.when(Thread.stop(thread)),
+      Story.turnInterrupts(thread),
+      Story.when(Thread.resumeQueue(thread)),
+      Story.advance("6 seconds"),
+      Story.runs(thread, ["interrupted", "queued:held"]),
+      Story.when(Thread.editQueued(thread, 0, { text: "edited" })),
+      Story.when(Thread.resumeQueue(thread)),
+      Story.turnStarts(thread, "edited"),
+    );
+  });
+
+  for (const action of ["save", "cancel"] as const) {
+    it.effect(`Stop on a later turn keeps an earlier edit paused after ${action}`, () => {
+      const thread = Thread.ref("hold-only-steer-" + action);
+      const held = derive.run({ threadId: thread, ordinal: 2 });
+      return story(
+        ...editingSteer(thread),
+        Story.when(Thread.queue(thread, "independent")),
+        Story.when(Thread.resumeQueue(thread)),
+        Story.runs(thread, ["running", "queued:held", "queued"]),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "independent"),
+        Story.advance("6 seconds"),
+        Story.runs(thread, ["completed", "queued:held", "running"]),
+        Story.when(Thread.stop(thread)),
+        Story.turnInterrupts(thread),
+        Story.when(
+          action === "save"
+            ? Thread.editQueued(thread, held, { text: "edited" })
+            : Thread.holdLatestSteer(thread, undefined, true, { runId: held }),
+        ),
+        Story.advance("6 seconds"),
+        Story.runs(thread, ["completed", "queued:held", "interrupted"]),
+        Story.when(Thread.resumeQueue(thread)),
+        Story.turnStarts(thread, action === "save" ? "edited" : "original"),
+      );
+    });
+  }
+
+  it.effect("Remove withdraws one steer and Send now delivers the other once", () => {
+    const thread = Thread.ref("send-steer-now");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(composerSteer(thread, "withdraw")),
+      Story.when(Thread.cancelQueued(thread)),
+      Story.when(composerSteer(thread, "go")),
+      Story.when(Thread.promoteQueued(thread, 0)),
+      Story.call(Provider.steerTurn, { threadId: thread, text: "go" }),
+      Story.succeed(Provider.steerTurn),
+      Story.advance("6 seconds"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "cancelled", "cancelled"]),
+    );
+  });
+
+  it.effect("a pending steer becomes one follow-up if the target finishes first", () => {
+    const thread = Thread.ref("finish-before-steer");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(composerSteer(thread, "follow up")),
+      ...changeModel(thread),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.turnStarts(thread, "follow up"),
+      Story.projection(thread, ({ runs, thread }) => {
+        assert.deepEqual(thread.modelSelection, picked);
+        assert.deepEqual(runs[1]?.modelSelection, picked);
+      }),
+      Story.advance("6 seconds"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "completed"]),
+    );
+  });
+
+  it.effect("a save racing Stop leaves the pending steer on hold", () => {
+    const thread = Thread.ref("stop-edit");
+    return story(
+      ...editingSteer(thread),
+      Story.when(Thread.stop(thread)),
+      Story.call(Provider.interruptTurn, { threadId: thread }),
+      Story.when(Thread.editQueued(thread, 0, { text: "edited" })),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.advance("6 seconds"),
+      Story.runs(thread, ["interrupted", "queued:held"]),
+      Story.when(Thread.resumeQueue(thread)),
+      Story.turnStarts(thread, "edited"),
+    );
+  });
 
   const askQuestion = (thread: Parameters<typeof Provider.userInputRequest>[0]) =>
     Story.emit(
@@ -22,6 +268,21 @@ describe("Spec: Steering & Completion Races", () => {
         questions: [{ id: "q", header: "Confirm", question: "Continue?", options: [] }],
       }),
     );
+
+  it.effect("a question arriving during a pending steer leaves it in the ordinary queue", () => {
+    const thread = Thread.ref("question-before-steer");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(composerSteer(thread, "later")),
+      askQuestion(thread),
+      Story.advance("6 seconds"),
+      Story.runs(thread, ["running", "queued"]),
+      Story.projection(thread, (projection) => {
+        assert.isUndefined(projection.runs.at(-1)?.pendingSteer);
+      }),
+      Story.when(Thread.cancelQueued(thread)),
+    );
+  });
 
   const caller = Thread.ref("launcher");
   const launchNotice = (outcome: "completed" | "failed" | "cancelled") =>

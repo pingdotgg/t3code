@@ -314,7 +314,15 @@ export interface PromoteQueuedRunInput extends ThreadCommandInput {
   readonly targetRunId: RunId;
 }
 
+export interface HoldQueuedSteerInput extends ThreadCommandInput {
+  readonly takeover?: boolean;
+  readonly release?: boolean;
+  readonly runId: RunId;
+  readonly revision: CommandId;
+}
+
 export interface CancelQueuedRunInput extends ThreadCommandInput {
+  readonly expectedSteerRevision?: CommandId;
   readonly runId: RunId;
 }
 
@@ -328,6 +336,7 @@ export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
 }
 
 export interface EditQueuedRunInput extends ThreadCommandInput {
+  readonly expectedSteerRevision?: CommandId;
   readonly modelSelection?: ModelSelection;
   readonly runId: RunId;
   readonly text: string;
@@ -1125,6 +1134,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
+      ...(requestedMode === "steer" || requestedMode === "auto" ? { stageSteer: true } : {}),
       dispatchMode,
     },
     resend,
@@ -1417,11 +1427,32 @@ export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun"
   );
 });
 
+export const holdQueuedSteer = Effect.fn("EnvironmentCommands.holdQueuedSteer")(function* (
+  input: HoldQueuedSteerInput,
+) {
+  const commandId = yield* allocateCommandId(input);
+  const receipt = yield* resendAfterSocketLoss(
+    dispatch({
+      type: "queued-run.hold-steer",
+      ...(input.release ? { release: true } : {}),
+      ...(input.takeover ? { takeover: true } : {}),
+      revision: input.revision,
+      commandId,
+      threadId: input.threadId,
+      runId: input.runId,
+    }),
+  );
+  return { ...receipt, revision: input.takeover ? commandId : input.revision };
+});
+
 export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(function* (
   input: CancelQueuedRunInput,
 ) {
   return yield* dispatch({
     type: "queued-run.cancel",
+    ...(input.expectedSteerRevision === undefined
+      ? {}
+      : { expectedSteerRevision: input.expectedSteerRevision }),
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     runId: input.runId,
@@ -1460,6 +1491,9 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
       : yield* persistAttachments(input.threadId, input.edit.messageId, input.edit.attachments);
   return yield* dispatch({
     type: "queued-run.edit",
+    ...(input.expectedSteerRevision === undefined
+      ? {}
+      : { expectedSteerRevision: input.expectedSteerRevision }),
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     runId: input.runId,

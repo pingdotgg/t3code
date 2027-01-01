@@ -2,6 +2,7 @@ import { CommandId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas"
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  holdsFollowingMessages,
   type OrchestrationV2Command,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ProviderGoalStatus,
@@ -212,7 +213,7 @@ export function providerTurnCapabilities(
 }
 
 /**
- * Whether a scheduled task's automatic send may join the target turn right now. It joins only a
+ * Whether an automatic send may join the target turn right now. It joins only a
  * turn that takes it as is: never one that waits on a request, compacts, would restart or
  * interrupt tools for it (attachments included), would switch model, or runs while the user
  * holds the queue.
@@ -242,7 +243,7 @@ export function unattendedSteerAllowed(
       (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
     ) &&
     !projection.runtimeRequests.some((request) => request.status === "pending") &&
-    !projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) &&
+    !projection.runs.some(holdsFollowingMessages) &&
     turns?.supportsActiveSteering === true &&
     turns.activeSteeringInterruptsTools !== true &&
     !(hasAttachments && turns.activeSteeringAcceptsAttachments === false) &&

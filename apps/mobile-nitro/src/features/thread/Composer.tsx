@@ -2088,7 +2088,9 @@ export const Composer = memo(function Composer(props: {
             onPress={() => {
               if (savingEdit) return;
               dictation.cancel();
-              endQueuedRunEdit(props.threadRef);
+              void endQueuedRunEdit(props.threadRef).then((failure) => {
+                if (failure !== null) setError(failure);
+              });
             }}
             layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}
           >

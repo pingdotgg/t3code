@@ -1,4 +1,5 @@
 import {
+  CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -432,11 +433,12 @@ it("moves the unsent review note with the draft to the other machine", async () 
 
 const threadModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 const pickedModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
-const beginModelEdit = (threadId: string) => {
+const beginModelEdit = (threadId: string, expectedSteerRevision?: CommandId) => {
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "queued" }] } });
   const target = { environmentId: ref.environmentId, threadId: ThreadId.make(threadId) };
   beginQueuedRunEdit(target, {
     runId,
+    ...(expectedSteerRevision === undefined ? {} : { expectedSteerRevision }),
     messageId: MessageId.make("message"),
     originalText: "original",
     existingAttachments: [],
@@ -468,12 +470,27 @@ it("saves a model picked in a queued edit on the message, not the thread", async
   const target = beginModelEdit("model-save");
   expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
   expect(savedEditInput.current).not.toHaveProperty("modelSelection");
+  expect(savedEditInput.current).not.toHaveProperty("expectedSteerRevision");
 
   beginModelEdit("model-save");
   selectComposerModel(target, pickedModel);
   expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
   expect(savedEditInput.current).toMatchObject({ modelSelection: pickedModel });
   expect(selectThreadModel).not.toHaveBeenCalled();
+});
+
+it("saves against the steer revision opened before another device changed the queue", async () => {
+  const expectedSteerRevision = CommandId.make("initial-steer");
+  const target = beginModelEdit("steer-save", expectedSteerRevision);
+  const updated = {
+    id: runId,
+    status: "queued",
+    pendingSteer: { revision: CommandId.make("other-device") },
+  };
+  appAtomRegistry.set(detail, { projection: { runs: [updated] } });
+
+  expect(await saveQueuedRunEdit(target, "changed", [], [])).toBeNull();
+  expect(savedEditInput.current).toMatchObject({ runId, expectedSteerRevision });
 });
 
 it("returns the picked model with the edit's text when the run starts", () => {

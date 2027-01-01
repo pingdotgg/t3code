@@ -1,5 +1,5 @@
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
-import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { CommandId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -43,6 +43,7 @@ import {
 } from "./use-composer-drafts";
 
 export interface QueuedRunEdit {
+  readonly expectedSteerRevision?: CommandId;
   readonly modelSelection?: ModelSelection;
   readonly followsThreadSelection?: boolean;
   readonly runId: RunId;

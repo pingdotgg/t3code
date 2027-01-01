@@ -2301,6 +2301,9 @@ const make = Effect.gen(function* () {
     if (explicitRun?.status === "queued") {
       return yield* requestStop(explicitRun, {
         type: "queued-run.cancel",
+        ...(explicitRun.pendingSteer
+          ? { expectedSteerRevision: explicitRun.pendingSteer.revision }
+          : {}),
         commandId: input.commandId,
         threadId: input.threadId,
         runId: explicitRun.id,

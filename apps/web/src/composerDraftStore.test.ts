@@ -24,7 +24,13 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
@@ -82,6 +88,7 @@ import {
   subscribeMovedComposerDrafts,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  composerDraftHasUserContent,
   composerFileNeedsReattach,
   hydrateImagesFromPersisted,
   partializeComposerDraftStoreState,
@@ -1100,6 +1107,23 @@ describe("composerDraftStore project draft thread mapping", () => {
 
   beforeEach(() => {
     resetComposerDraftStore();
+  });
+
+  it("keeps a cleared steer edit through reload without making it sendable or moving its revision", () => {
+    const store = useComposerDraftStore.getState();
+    const thread = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+    const target = queuedRunEditDraftId(thread, "run:edit");
+    const revision = CommandId.make("steer:original");
+    store.setPrompt(target, "first", { queuedSteerRevision: revision });
+    store.setPrompt(target, "");
+    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    const hydrated = useComposerDraftStore.persist.getOptions().merge!(persisted, store);
+    expect(hydrated.draftsByThreadKey[target]?.queuedSteerRevision).toBe(revision);
+    expect(composerDraftHasUserContent(hydrated.draftsByThreadKey[target])).toBe(false);
+    store.setPrompt(target, "rewritten");
+    store.moveComposerContent(target, thread);
+    expect(store.getComposerDraft(thread)?.prompt).toBe("rewritten");
+    expect(store.getComposerDraft(thread)?.queuedSteerRevision).toBeUndefined();
   });
 
   it("clears composer data for one environment without touching another", () => {

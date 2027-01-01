@@ -2,7 +2,13 @@ import {
   makeQueuedRunEditStore,
   resolveQueuedEditExit,
 } from "@t3tools/client-runtime/queued-run-edit";
-import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type {
   ChatAttachment,
   ChatFileAttachment,
@@ -75,6 +81,7 @@ export interface EditingQueuedRun {
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly messageId: MessageId;
+  readonly expectedSteerRevision?: CommandId;
   readonly originalText: string;
   readonly originalModelSelection?: ModelSelection;
   readonly followsThreadSelection: boolean;

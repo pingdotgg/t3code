@@ -5,6 +5,7 @@ import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchest
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
+  isPendingSteer,
   resolveLatestMergeBackRun,
   queuedRunMoves,
   threadCanSteer,
@@ -296,6 +297,25 @@ describe("thread workflows", () => {
     } as never);
 
     expect(state.canSendNow).toBe(false);
+  });
+
+  it("only offers a pending steer for the same live attempt before handoff", () => {
+    const { runs } = {
+      runs: [
+        { id: "active", status: "running", activeAttemptId: "first" },
+        {
+          id: "queued",
+          status: "queued",
+          pendingSteer: { targetRunId: "active", targetAttemptId: "first", revision: "send" },
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const [active, queued] = [runs[0]!, runs[1]!] as const;
+    expect(isPendingSteer(queued, active)).toBe(true);
+    expect(isPendingSteer(queued, null)).toBe(false);
+    expect(isPendingSteer(queued, { ...active, activeAttemptId: null })).toBe(false);
+    expect(isPendingSteer({ ...queued, queueHeld: true }, active)).toBe(false);
+    expect(isPendingSteer({ ...queued, status: "cancelled" }, active)).toBe(false);
   });
 
   it("keeps held messages visible and clears the hold when they leave the queue", () => {

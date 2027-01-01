@@ -3,14 +3,19 @@ import {
   collectComposerModelMentions,
   composerModelMentionsToPlainText,
 } from "@t3tools/client-runtime/composer-model-mentions";
-import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import {
+  readQueuedEdit,
+  withQueuedEditHold,
+  queuedRunEditBlockedReason,
+} from "@t3tools/client-runtime/queued-run-edit";
 import { queuedSkillRestart } from "@t3tools/client-runtime/state/thread-execution";
 import {
   atomCommandFailureMessage,
+  isAtomCommandInterrupted,
   squashAtomCommandFailure,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import { isPendingSteer, queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -154,41 +159,59 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   }, [queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
-    if (resuming || busyRunId !== null) return;
+    if (!canOperate || resuming || busyRunId !== null) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
-    const entry = queuedRuns[index];
-    if (entry === undefined) return;
+    const row = queuedRuns[index];
+    if (row === undefined) return;
     if (action === "edit") {
       // The row already being edited still leads back to the composer.
       const blocked = editing?.runId === runId ? openQuestionCount > 0 : editBlockedReason !== null;
       if (blocked || savingEdit || isQueuedRunEditSaving(target)) return;
-      const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
-      const followsThreadSelection = entry.message?.followsThreadSelection === true;
-      const originalText = restoreTrailingTokenSpace(
-        withoutVoiceReferences(
-          stripAttachmentOnlyBootstrapPrompt(entry.text),
-          entry.context,
-          entry.attachments,
-        ),
-        (text) => [
-          ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
-          ...collectComposerModelMentions(text).filter((mention) =>
-            /\s/u.test(text[mention.end] ?? ""),
-          ),
-        ],
+      if (editing?.runId === runId) {
+        uikit().dismissSheet();
+        return;
+      }
+      if (row.message === undefined || row.context?.guest !== undefined) return;
+
+      setBusyRunId(runId);
+      const result = await withQueuedEditHold(
+        target,
+        row.run,
+        (request) => runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedSteer, request),
+        (expectedSteerRevision) => {
+          const edit = readQueuedEdit(
+            appAtomRegistry,
+            environmentThreadDetails,
+            target,
+            row.run,
+            expectedSteerRevision,
+          );
+          if (!edit || appAtomRegistry.get(targetAtom) !== target) return false;
+          const originalText = restoreTrailingTokenSpace(
+            withoutVoiceReferences(
+              stripAttachmentOnlyBootstrapPrompt(edit.originalText),
+              edit.context,
+              edit.existingAttachments,
+            ),
+            (text) => [
+              ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+              ...collectComposerModelMentions(text).filter((mention) =>
+                /\s/u.test(text[mention.end] ?? ""),
+              ),
+            ],
+          );
+          beginQueuedRunEdit(target, { ...edit, originalText });
+          uikit().dismissSheet();
+          return true;
+        },
       );
-      beginQueuedRunEdit(target, {
-        runId,
-        messageId: entry.messageId,
-        originalText,
-        existingAttachments: entry.attachments,
-        context: entry.context,
-        followsThreadSelection,
-        modelSelection: followsThreadSelection
-          ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
-          : entry.run.modelSelection,
-      });
-      uikit().dismissSheet();
+      setBusyRunId(null);
+      if (result && !isAtomCommandInterrupted(result)) {
+        void showAlert(
+          mNow(msg("Could not edit message")),
+          atomCommandFailureMessage(result, mNow),
+        );
+      }
       return;
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
@@ -200,10 +223,17 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       beforeRunId !== undefined
         ? await reorderQueuedRun(target, runId, beforeRunId)
         : action === "remove"
-          ? await removeQueuedRun(target, runId)
+          ? await removeQueuedRun(target, runId, row.run.pendingSteer?.revision)
           : await sendQueuedRunNow(target, runId);
     setBusyRunId(null);
-    if (action !== "remove" && result?._tag === "Failure") {
+    if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      if (action === "remove") {
+        void showAlert(
+          mNow(msg("Could not update thread")),
+          atomCommandFailureMessage(result, mNow),
+        );
+        return;
+      }
       const restart = queuedSkillRestart(
         squashAtomCommandFailure(result),
         workflow?.activeRun,
@@ -282,11 +312,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message, stopBlocksPromotion, startsOwnTurn } =
+          entry;
         const isEditing = editing?.runId === run.id;
-        const busy = resuming || busyRunId !== null;
+        const busy = !canOperate || resuming || busyRunId !== null;
+        const pendingSteer =
+          !stopBlocksPromotion && isPendingSteer(run, workflow?.activeRun ?? null);
         const canSteer =
           !workspaceMissing &&
+          !stopBlocksPromotion &&
           (workflow?.canPromoteToSteer ?? false) &&
           (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
         const canSend =
@@ -295,6 +330,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           !busy &&
           !savingEdit &&
           !isEditing &&
+          message !== undefined &&
           context?.guest === undefined &&
           editBlockedReason === null;
         const presentation = message ? resolveUserMessagePresentation(message) : null;
@@ -324,7 +360,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "automation" ? (
+                  {pendingSteer || (run.pendingSteer?.editing && run.queueHeld && !isEditing) ? (
+                    <Text fontSize={11} color={theme.primaryText} numberOfLines={1}>
+                      {m(msg({ context: "badge, message sent into the running turn" })`Steer`)}
+                      {!pendingSteer
+                        ? ` · ${m(msg("Paused"))}`
+                        : canEdit
+                          ? ` · ${m(msg("Tap to edit"))}`
+                          : ""}
+                    </Text>
+                  ) : attribution === "automation" ? (
                     <QueuedAutomationSender
                       environmentId={target.environmentId}
                       scheduledTaskId={presentation?.scheduledTaskId}
@@ -394,6 +439,21 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   onPress={() => void act(run.id, "edit")}
                 />
               </Pressable>
+              {pendingSteer && canOperate ? (
+                <Pressable
+                  accessibilityTitle={m(msg("Remove queued message"))}
+                  disabled={busy}
+                  onPress={() => void act(run.id, "remove")}
+                  layout={{
+                    width: 44,
+                    alignSelf: "stretch",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Icon name="trash" size={16} color={theme.muted} />
+                </Pressable>
+              ) : null}
               {offersSend ? (
                 <Pressable
                   onPress={() => {

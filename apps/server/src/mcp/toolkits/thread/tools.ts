@@ -1,4 +1,5 @@
 import {
+  CommandId,
   ScheduledTaskId,
   TrimmedNonEmptyString,
   RuntimeRequestId,
@@ -114,6 +115,7 @@ const ThreadGroupTool = Tool.make("t3_thread_group", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileThreadGroupsOff);
 
 const queueEntry = Schema.Struct({
+  expectedSteerRevision: Schema.optional(CommandId),
   queuedRunId: RunId,
   text: Schema.String,
   truncated: Schema.Boolean,
@@ -122,7 +124,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Queued messages (default: this thread). list: send order (cursor, limit). read: 16,000 chars max. edit: text only. reorder: beforeRunId (null for last). promote_to_steer: steer now. Only if asked to interrupt for a skill, pass list's targetRunId and restartForSkillAttemptId.",
+    "Queued messages (default: this thread). list: send order (cursor, limit). read: 16,000 chars max. edit: text only. For edit or cancel, pass expectedSteerRevision when listed. reorder: beforeRunId (null for last). promote_to_steer: steer now. Only if asked to interrupt for a skill, pass list's targetRunId and restartForSkillAttemptId.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -134,6 +136,7 @@ const QueueTool = Tool.make("t3_queue", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     queuedRunId: Schema.optional(RunId),
+    expectedSteerRevision: Schema.optional(CommandId),
     text: Schema.optional(Schema.String.check(Schema.isMaxLength(100000))),
     beforeRunId: Schema.optional(Schema.NullOr(RunId)).annotateKey({ advertiseNull: true }),
     targetRunId: Schema.optional(RunId),
