@@ -183,7 +183,9 @@ function fleetOf(initial: { readonly local: TelemetryChoice; readonly hosts: Tel
   const listeners = new Set<() => void>();
   const writes: Array<readonly [string, ServerSetTelemetryTierInput]> = [];
   const state = {
-    saved: (input: ServerSetTelemetryTierInput): TelemetryTier | undefined => input.tier,
+    saved: (
+      input: ServerSetTelemetryTierInput,
+    ): TelemetryTier | undefined | Promise<TelemetryTier | undefined> => input.tier,
     localSaves: true,
     /** Refuses the next save that is asked for, once. */
     failNextSave: false,
@@ -459,6 +461,22 @@ describe("createTelemetryFleet", () => {
     expect(seen.at(-1)).toBe(false);
     expect(fleet.view()).toBe(fleet.view());
     unsubscribe();
+  });
+
+  it("says an explicit choice is running until its host writes answer", async () => {
+    // This device is at Full and the host still differs, so Apply everywhere is on screen.
+    const studio = host("studio", "minimal");
+    const { fleet, state, writes } = fleetOf({ local: { tier: "full" }, hosts: [studio] });
+    let answer = (_tier: TelemetryTier) => {};
+    state.saved = () => new Promise((resolve) => (answer = resolve));
+    const running = fleet.apply("full", { selectedRaises: new Set([studio.environmentId]) });
+    expect(fleet.view().applying).toBe(true);
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    // The host has not answered: the button stays disabled, so no second write goes out.
+    expect([writes.length, fleet.view().applying]).toEqual([1, true]);
+    answer("full");
+    await running;
+    expect(fleet.view().applying).toBe(false);
   });
 
   it("keeps a failed local reduction in force and reports it", async () => {

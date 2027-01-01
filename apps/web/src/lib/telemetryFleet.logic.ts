@@ -325,6 +325,8 @@ export interface TelemetryFleetView {
   readonly tier: TelemetryTier | null;
   /** A reduction did not save, so choosing the level shown again saves it. */
   readonly retry: boolean;
+  /** An explicit choice is running, so another one would write the same hosts twice. */
+  readonly applying: boolean;
   /**
    * The hosts an explicit choice is still bringing to this device's level. Each reports its old
    * level until its write lands, so it is not yet a host that differs.
@@ -496,13 +498,18 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
     return ceiling !== undefined && (local === null || isTelemetryTierBelow(ceiling, local.tier));
   };
   // One value for a view to subscribe to, the same object until a part of it changes.
-  let view: TelemetryFleetView = { tier: null, retry: false, settling };
+  let view: TelemetryFleetView = { tier: null, retry: false, applying: false, settling };
   const readView = (): TelemetryFleetView => {
     const tier = localTier();
     // A save that is still running has not failed, so it is not offered again yet.
     const retry = localSaves === 0 && saving === undefined && hasUnsavedReduction();
-    if (view.tier !== tier || view.retry !== retry || view.settling !== settling) {
-      view = { tier, retry, settling };
+    if (
+      view.tier !== tier ||
+      view.retry !== retry ||
+      view.applying !== applying > 0 ||
+      view.settling !== settling
+    ) {
+      view = { tier, retry, applying: applying > 0, settling };
     }
     return view;
   };
@@ -525,6 +532,7 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
       } = {},
     ): Promise<TelemetryChangeResult> {
       applying += 1;
+      notifyView();
       const choice = ++applied;
       // The explicit choice is the newest one here, so a synced choice still waiting gives way
       // to it. It comes back when the explicit choice cannot be saved.
@@ -616,6 +624,7 @@ export function createTelemetryFleet(platform: TelemetryFleetPlatform) {
         };
       } finally {
         applying -= 1;
+        notifyView();
         sync();
       }
     },

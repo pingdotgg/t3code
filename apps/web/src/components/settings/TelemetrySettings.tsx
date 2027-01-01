@@ -207,7 +207,12 @@ function TelemetryChangeDialog({
   );
 }
 
-const NO_VIEW: TelemetryFleetView = { tier: null, retry: false, settling: new Map() };
+const NO_VIEW: TelemetryFleetView = {
+  tier: null,
+  retry: false,
+  applying: false,
+  settling: new Map(),
+};
 
 /** The telemetry level of this device and the hosts it reaches. */
 export function TelemetrySettings() {
@@ -219,6 +224,7 @@ export function TelemetrySettings() {
   const {
     tier: loaded,
     retry,
+    applying,
     settling,
   } = useSyncExternalStore(telemetryFleet.subscribeLocalTier, telemetryFleet.view, () => NO_VIEW);
   // Settings that cannot be read send nothing. The control shows Off and stays usable, so the
@@ -315,7 +321,7 @@ export function TelemetrySettings() {
           ) : null}
           {differing.length > 0 ? <HostList hosts={differing} /> : null}
           {canApplyAgain ? (
-            <Button variant="outline" size="xs" onClick={() => choose(tier)}>
+            <Button variant="outline" size="xs" disabled={applying} onClick={() => choose(tier)}>
               <T>Apply everywhere</T>
             </Button>
           ) : null}
