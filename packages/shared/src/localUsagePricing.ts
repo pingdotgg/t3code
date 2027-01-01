@@ -353,7 +353,7 @@ export function estimateLocalUsage(table: RateTable, record: LocalUsageRecord): 
     [record.totals.outputTokens, rate.outputCostPerToken],
     [record.totals.cachedInputTokens, rate.cacheReadCostPerToken],
     [record.totals.cacheCreationTokens - oneHour, rate.cacheCreationCostPerToken],
-    [oneHour, rate.cacheCreation1hCostPerToken],
+    [oneHour, rate.cacheCreation1hCostPerToken ?? rate.cacheCreationCostPerToken],
   ] as const;
   let cost = 0;
   for (const [tokens, price] of channels) {

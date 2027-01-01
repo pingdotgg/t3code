@@ -42,6 +42,19 @@ it("keeps missing cache or speed prices unpriced instead of assuming zero or sta
   expect(estimateLocalUsage(rates, { ...plain, speed: "fast" })).toBeNull();
 });
 
+it("prices one-hour cache writes at the five-minute rate when no one-hour rate is listed", () => {
+  const entry = {
+    input_cost_per_token: 1,
+    output_cost_per_token: 2,
+    cache_read_input_token_cost: 0.1,
+    cache_creation_input_token_cost: 3,
+  };
+  const oneHour = { ...record, cacheCreation1hTokens: 10 };
+  expect(estimateLocalUsage(parseRateTable({ "test-model": entry }), oneHour)).toBe(182);
+  const listed = { ...entry, cache_creation_input_token_cost_above_1hr: 6 };
+  expect(estimateLocalUsage(parseRateTable({ "test-model": listed }), oneHour)).toBe(212);
+});
+
 it("uses explicit long-context and priority prices and refuses ambiguous reseller aliases", () => {
   const rates = parseRateTable({
     "openai/test-model": {

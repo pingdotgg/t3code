@@ -14,6 +14,22 @@ const object = (value: unknown): Record<string, unknown> =>
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
+// LiteLLM lists NVIDIA's vendor-namespaced IDs (z-ai/glm-5.3-flash) unpriced, so they take the
+// model maker's own rate; bare names are ambiguous across resellers.
+const NVIDIA_MAKER_PREFIXES = new Map([
+  ["minimaxai", "minimax"],
+  ["moonshotai", "moonshot"],
+  ["z-ai", "zai"],
+]);
+
+function rateModelOf(provider: string, model: string): string | undefined {
+  const slash = model.indexOf("/");
+  if (provider === "opencode-go") return slash === -1 ? `opencode_go/${model}` : undefined;
+  const maker =
+    provider === "nvidia" ? NVIDIA_MAKER_PREFIXES.get(model.slice(0, slash)) : undefined;
+  return slash === -1 || maker === undefined ? undefined : `${maker}${model.slice(slash)}`;
+}
+
 export function parseOpenCodeMessage(
   value: unknown,
   fallback: { id?: string; sessionId?: string; timestampMs?: number } = {},
@@ -43,6 +59,7 @@ export function parseOpenCodeMessage(
   };
   if (totalTokens(totals) === 0) return null;
   const id = fallback.id || text(message.id);
+  const rateModel = rateModelOf(provider, model);
   return {
     provider: "opencode",
     timestampMs,
@@ -51,9 +68,7 @@ export function parseOpenCodeMessage(
     totals,
     speed: "standard",
     dedupeKey: id.trim() ? `opencode:${id}` : null,
-    ...(provider === "opencode-go" && !model.includes("/")
-      ? { rateModel: `opencode_go/${model}` }
-      : {}),
+    ...(rateModel ? { rateModel } : {}),
   };
 }
 

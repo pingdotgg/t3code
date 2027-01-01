@@ -7,12 +7,17 @@ import {
   type UsageRecord,
   type TranscriptUsageFormat,
 } from "../usageRecord.ts";
+
+/** pi-ai's scripted provider for tests and demos: its usage is made up and never billed. */
+const PI_FAUX_PROVIDER = "faux";
+
 const PiScanState = Schema.Struct({ sessionId: Schema.mutableKey(Schema.String) });
 const Usage = Schema.Struct({
   input: Schema.optional(Schema.Unknown),
   output: Schema.optional(Schema.Unknown),
   cacheRead: Schema.optional(Schema.Unknown),
   cacheWrite: Schema.optional(Schema.Unknown),
+  cacheWrite1h: Schema.optional(Schema.Unknown),
   reasoning: Schema.optional(Schema.Unknown),
 });
 const Identity = {
@@ -54,6 +59,7 @@ function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly 
   }
   const timestampMs = parseTimestampMs(entry.timestamp);
   const source = entry.type === "message" ? entry.message : entry;
+  if ("provider" in source && source.provider === PI_FAUX_PROVIDER) return [];
   const usage = source.usage;
   const rateModel =
     "model" in source
@@ -71,6 +77,10 @@ function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly 
     reasoningTokens: Math.min(outputTokens, tokenCount(usage.reasoning)),
   };
   if (totalTokens(totals) === 0) return [];
+  const cacheCreation1hTokens = Math.min(
+    totals.cacheCreationTokens,
+    tokenCount(usage.cacheWrite1h),
+  );
   return [
     {
       provider: "pi",
@@ -79,6 +89,7 @@ function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly 
       ...(rateModel === undefined ? {} : { rateModel }),
       sessionId: state.sessionId,
       totals,
+      ...(cacheCreation1hTokens > 0 ? { cacheCreation1hTokens } : {}),
       speed: "standard",
       dedupeKey:
         entry.id?.trim() && timestampMs !== null

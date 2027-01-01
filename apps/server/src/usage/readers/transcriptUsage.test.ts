@@ -3,6 +3,7 @@ import { initialCodexScanState } from "./codexState.ts";
 import { expect, it } from "@effect/vitest";
 import { claudeUsageFormat } from "./claudeUsage.ts";
 import { grokUsageFormat } from "./grokUsage.ts";
+import { parseOpenCodeMessage } from "./openCodeUsage.ts";
 import { piUsageFormat } from "./piUsage.ts";
 
 it("keeps usage with missing or empty identities as uncertain", () => {
@@ -109,7 +110,7 @@ it("reads Pi CLI usage and preserves identity across copied sessions", () => {
         role: "assistant",
         provider: "anthropic",
         model: "claude-sonnet-4",
-        usage: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40 },
+        usage: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, cacheWrite1h: 15 },
       },
     },
     state,
@@ -121,10 +122,35 @@ it("reads Pi CLI usage and preserves identity across copied sessions", () => {
     outputTokens: 20,
     reasoningTokens: 0,
   });
+  expect(records[0]?.cacheCreation1hTokens).toBe(15);
   expect(records[0]?.rateModel).toBe("claude-sonnet-4");
   expect(records[0]?.dedupeKey).toBe(
     JSON.stringify(["pi", "m", "2026-11-01T12:00:00Z", "anthropic/claude-sonnet-4"]),
   );
+});
+
+it("skips usage Pi attributes to its scripted test provider", () => {
+  const usage = { input: 10, output: 20 };
+  const identity = { id: "m", timestamp: "2026-11-01T12:00:00Z" };
+  const message = { role: "assistant", provider: "faux", model: "faux-1", usage };
+  const rows = [
+    { ...identity, type: "message", message },
+    { ...identity, type: "usage", provider: "faux", model: "faux-1", usage },
+    { ...identity, type: "compaction", usage },
+  ].flatMap((entry) => piUsageFormat.parseProjected(entry, { sessionId: "s" }));
+  expect(rows.map((row) => row.model)).toEqual(["Tools/summaries"]);
+});
+
+it.each([
+  ["nvidia", "z-ai/glm-5.3-flash", "zai/glm-5.3-flash"],
+  ["nvidia", "moonshotai/kimi-k3.1-pro", "moonshot/kimi-k3.1-pro"],
+  ["nvidia", "meta/llama-5", undefined],
+  ["nvidia", "glm-5.3-flash", undefined],
+  ["opencode-go", "glm-5.3-flash", "opencode_go/glm-5.3-flash"],
+  ["opencode-go", "z-ai/glm-5.3-flash", undefined],
+])("prices OpenCode's %s model %s as %s", (providerID, modelID, rateModel) => {
+  const tokens = { input: 100, output: 20 };
+  expect(parseOpenCodeMessage({ providerID, modelID, tokens })?.rateModel).toBe(rateModel);
 });
 
 it("marks an invalid Codex ledger as malformed", () => {
