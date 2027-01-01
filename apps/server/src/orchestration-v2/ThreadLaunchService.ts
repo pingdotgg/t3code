@@ -39,6 +39,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -780,6 +781,11 @@ const make = Effect.gen(function* () {
     const projectCommandsNow = projectCommandsFor(input, threadId);
     yield* Effect.gen(function* () {
       const initialMessage = input.initialMessage;
+      // Only a backup waits for checkout. The primary can still overlap fetching the base.
+      const branchCheckout =
+        input.workspaceStrategy.type === "worktree" && initialMessage
+          ? yield* Deferred.make<string>()
+          : undefined;
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
         function* (cwd: string, message: ThreadLaunchInitialMessage) {
           const settings = resolveProjectSettings(
@@ -827,6 +833,7 @@ const make = Effect.gen(function* () {
             modelSelection,
             projectId: input.projectId,
             resolveNamingBackup: () => Effect.succeed(input.modelSelection),
+            ...(branchCheckout ? { backupCwd: Deferred.await(branchCheckout) } : {}),
             responseTimeout: BRANCH_NAME_TIMEOUT,
           });
         },
@@ -1098,6 +1105,7 @@ const make = Effect.gen(function* () {
                 );
         yield* Scope.close(checkoutScope, Exit.void);
         worktreePath = worktree.path;
+        if (branchCheckout) yield* Deferred.succeed(branchCheckout, worktreePath);
         branch = worktree.refName;
         createdWorktreePath = worktreePath;
         createdBranch = branch;
