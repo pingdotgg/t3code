@@ -15,6 +15,7 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderThreadId,
   RunId,
@@ -780,6 +781,49 @@ it("a send leaves a queued message alone that was opened for an edit before it e
       expect.objectContaining({ type: "queued-run.edit", text: "Queued message" }),
     ),
   );
+});
+
+it("opening a thread with a finished subagent does not read its whole family", async () => {
+  const history = threadWithHistory("coordinator", 1);
+  const childThreadId = ThreadId.make("idle-child");
+  const thread = {
+    ...history,
+    subagents: [
+      {
+        id: NodeId.make("agent"),
+        threadId: history.id,
+        runId: history.runs[0]!.id,
+        parentNodeId: NodeId.make("parent"),
+        origin: "app_owned" as const,
+        createdBy: "agent" as const,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerThreadId: null,
+        childThreadId,
+        nativeTaskRef: null,
+        prompt: "Inspect the change",
+        title: "Idle child",
+        model: null,
+        status: "completed" as const,
+        result: null,
+        startedAt: null,
+        completedAt: history.runs[0]!.requestedAt,
+        updatedAt: history.runs[0]!.requestedAt,
+      },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread]);
+  const reads: Array<{ readonly relatedThreadIds?: ReadonlyArray<string> }> = [];
+  using _family = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+    (input: (typeof reads)[number]) => {
+      reads.push(input);
+      return Effect.succeed({ snapshotSequence: 1, threads: [] });
+    },
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await vi.waitFor(() => expect(reads.at(-1)?.relatedThreadIds).toContain(childThreadId));
+  expect(reads.filter((read) => read.relatedThreadIds === undefined)).toEqual([]);
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {

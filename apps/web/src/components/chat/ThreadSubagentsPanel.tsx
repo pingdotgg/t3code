@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { textDirection } from "~/textDirection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -77,7 +77,6 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
-import { useOpenThreadFamily } from "../ThreadRouteView";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
@@ -861,7 +860,7 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const navigate = useNavigate();
   const { environmentId, threadId } = threadRef;
 
-  useOpenThreadFamily(threadRef, true);
+  useAtomMount(threadFamilies.mountAtom(environmentId, threadId, "subagents-panel"));
   const familyReadState = threadFamilyRead(
     useAtomValue(threadFamilies.familyAtom(environmentId, threadId)),
   );

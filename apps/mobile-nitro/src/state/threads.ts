@@ -110,7 +110,10 @@ export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threa
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
-  (ref) => environmentThreadDetails.relatedThreadIdsAtom(ref),
+  {
+    relatedThreadIdsAtom: (ref) => environmentThreadDetails.relatedThreadIdsAtom(ref),
+    otherSubagentLimit: 1,
+  },
 );
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,

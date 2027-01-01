@@ -864,10 +864,11 @@ export interface ShellSnapshotOptions {
    */
   readonly familyOf?: ThreadId;
   /**
-   * Narrows `familyOf` to that thread, its ancestors, these members, and one more direct subagent,
-   * which tells whether the thread has any besides these.
+   * Narrows `familyOf` to that thread, its ancestors, these members, and its latest
+   * `otherSubagentLimit` direct subagents besides these.
    */
   readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
+  readonly otherSubagentLimit?: number;
   /** Leaves `issues` off the family's subagents, except `familyOf` itself. */
   readonly omitSubagentIssues?: boolean;
   readonly worktreePath?: string;
@@ -1092,6 +1093,11 @@ export interface ProjectionStoreV2Shape {
   >;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
+  /** A thread's active direct subagents besides these. */
+  readonly countOtherSubagents: (
+    threadId: ThreadId,
+    relatedThreadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly findWelcomeThreadId: (
     projectId: ProjectId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
@@ -13930,9 +13936,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND link.type = 'link_request' AND link.status = 'waiting'
     ) THEN ${latestUserAuthoredMessageAt} END`;
 
+    // Most threads are alone in their family, and the first read says so. The second scans active
+    // threads in an index that holds every field read, so thousands of siblings parse no payloads.
+    const otherSubagents = (threadId: ThreadId, related: string) => sql`
+      FROM (
+        SELECT COUNT(*) AS members FROM (
+          SELECT 1 FROM orchestration_v2_projection_threads t
+            INDEXED BY orchestration_v2_projection_threads_root_thread_idx
+          WHERE ${indexedField("$.lineage.rootThreadId")} = (
+            SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
+            FROM orchestration_v2_projection_threads member
+            WHERE member.thread_id = ${threadId}
+          )
+          LIMIT 2
+        )
+      ) family
+      CROSS JOIN orchestration_v2_projection_threads t
+        INDEXED BY orchestration_v2_projection_threads_active_shell_idx
+      WHERE family.members > 1
+        AND t.deleted_at IS NULL
+        AND t.archived_at IS NULL
+        AND ${indexedField("$.lineage.parentThreadId")} = ${threadId}
+        AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+        AND ${indexedField("$.lineage.sideChat")} IS NOT 1
+        AND t.thread_id NOT IN (SELECT value FROM json_each(${related}))
+    `;
+
     const relatedFamilyThreadIds = (
       familyOf: ThreadId,
       relatedThreadIds: ReadonlyArray<ThreadId>,
+      otherSubagentLimit: number,
     ) => {
       const related = encodeIdList(relatedThreadIds);
       return sql`
@@ -13949,17 +13982,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SELECT value FROM json_each(${related})
         UNION ALL
         SELECT thread_id FROM (
-          SELECT t.thread_id
-          FROM orchestration_v2_projection_threads t
-            -- Holds every field read here, so a subagent with many siblings parses no payloads.
-            INDEXED BY orchestration_v2_projection_threads_active_shell_idx
-          WHERE t.deleted_at IS NULL
-            AND t.archived_at IS NULL
-            AND ${indexedField("$.lineage.parentThreadId")} = ${familyOf}
-            AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
-            AND ${indexedField("$.lineage.sideChat")} IS NOT 1
-            AND t.thread_id NOT IN (SELECT value FROM json_each(${related}))
-          LIMIT 1
+          SELECT t.thread_id ${otherSubagents(familyOf, related)}
+          ORDER BY t.updated_at DESC, t.thread_id DESC
+          LIMIT ${otherSubagentLimit}
         )
       `;
     };
@@ -13973,6 +13998,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         activityCandidatesOnly = false,
         familyOf,
         relatedThreadIds,
+        otherSubagentLimit = 1,
         omitSubagentIssues = false,
         worktreePath,
         threadIds,
@@ -14185,7 +14211,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }${
               familyOf === undefined || relatedThreadIds === undefined
                 ? sql``
-                : sql` AND t.thread_id IN (${relatedFamilyThreadIds(familyOf, relatedThreadIds)})`
+                : sql` AND t.thread_id IN (${relatedFamilyThreadIds(familyOf, relatedThreadIds, otherSubagentLimit)})`
             }${
               worktreePath === undefined
                 ? sql``
@@ -15678,6 +15704,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0]?.count ?? 0;
     }, Effect.mapError(shellSnapshotReadError));
 
+    const countOtherSubagents = Effect.fn("ProjectionStore.countOtherSubagents")(function* (
+      threadId: ThreadId,
+      relatedThreadIds: ReadonlyArray<ThreadId>,
+    ) {
+      const rows = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count ${otherSubagents(threadId, encodeIdList(relatedThreadIds))}
+      `;
+      return rows[0]?.count ?? 0;
+    }, Effect.mapError(shellSnapshotReadError));
+
     const findWelcomeThreadId = Effect.fn("ProjectionStore.findWelcomeThreadId")(function* (
       projectId: ProjectId,
     ) {
@@ -16213,6 +16249,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPendingGuestSnapshot: readOnReader(getPendingGuestSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
+      countOtherSubagents: readOnReader(countOtherSubagents),
       findWelcomeThreadId: readOnReader(findWelcomeThreadId),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),

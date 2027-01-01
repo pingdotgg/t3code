@@ -167,6 +167,7 @@ import {
   useProjects,
   useServerConfigs,
   useThreadHasSubagents,
+  useThreadIssueLinks,
   waitForProject,
 } from "../state/entities";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
@@ -611,9 +612,11 @@ function OpenCommandPaletteDialog(props: {
       )
     : null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const activeThreadHasSubagents = useThreadHasSubagents(
-    activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
-  );
+  const activeThreadRef = activeThread
+    ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+    : null;
+  const activeThreadHasSubagents = useThreadHasSubagents(activeThreadRef);
+  const activeThreadIssues = useThreadIssueLinks(activeThreadRef);
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -1783,7 +1786,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt`Show linked items`,
       disabled:
         visibleThreadPullRequests(activeThread.pullRequests).length === 0 &&
-        !activeThread.issues?.length,
+        activeThreadIssues.length === 0,
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "pull-requests");

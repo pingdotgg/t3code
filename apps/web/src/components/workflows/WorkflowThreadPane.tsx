@@ -72,7 +72,7 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
   const missing = shellLive && shell === null;
   useOpenThreadFamily(threadRef, missing);
   const family = useEnvironmentQuery(
-    missing ? threadFamilies.familyAtom(threadRef.environmentId, threadRef.threadId) : null,
+    missing ? threadFamilies.openThreadAtom(threadRef.environmentId, threadRef.threadId) : null,
   );
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const openFull = () => openThreadPage(threadRef);

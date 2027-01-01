@@ -3843,6 +3843,9 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
       [...(yield* related(id("wide"), [id("wide-1"), id("wide-2"), id("other-child")]))],
       [id("wide"), id("wide-1"), id("wide-2"), id("wide-3")],
     );
+    assert.equal(yield* store.countOtherSubagents(id("wide"), [id("wide-1")]), 2);
+    assert.equal(yield* store.countOtherSubagents(id("wide-1"), []), 0);
+    assert.equal(yield* store.countOtherSubagents(id("cased"), []), 0);
   }).pipe(Effect.provide(layerTest)),
 );
 

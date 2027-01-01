@@ -41,6 +41,11 @@ import { environmentPresentations } from "./presentation";
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
+  {
+    relatedThreadIdsAtom: (ref) => environmentThreadDetails.relatedThreadIdsAtom(ref),
+    // Lineage counts and lists them.
+    otherSubagentLimit: 100,
+  },
 );
 export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
@@ -124,6 +129,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   snapshotAtom: threadEnvironment.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
+  openThreadAtom: threadFamilies.openThreadAtom,
   subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,

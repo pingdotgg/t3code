@@ -367,6 +367,7 @@ import {
   useDescendantSubagentShells,
   useWorkflowAgentCounts,
   useExcludedSubagentIds,
+  useThreadIssueLinks,
   useQuietThreadShell,
   useQuietThreadShellSelector,
   useReopenedRemoteTasks,
@@ -2417,9 +2418,8 @@ export default function ChatView(props: ChatViewProps) {
   const visiblePullRequestCount = visiblePullRequests.length;
   const pullRequestsSurfaceAvailable =
     isServerThread && supportsThreadPullRequests && visiblePullRequestCount > 0;
-  const linkedItemsSurfaceAvailable =
-    pullRequestsSurfaceAvailable ||
-    (isServerThread && (activeThreadShell?.issues?.length ?? 0) > 0);
+  const linkedIssues = useThreadIssueLinks(isServerThread ? activeThreadRef : null);
+  const linkedItemsSurfaceAvailable = pullRequestsSurfaceAvailable || linkedIssues.length > 0;
   const { eligible: projectedSubagents, rolledBackOnlyChildThreadIds } =
     partitionProjectionSubagents(serverProjection);
   const pendingSubagentTasks = (activeThreadShell?.pendingBackgroundTasks ?? []).flatMap((task) =>

@@ -277,16 +277,24 @@ const EMPTY_THREAD_ISSUES: ReadonlyArray<ThreadIssueLink> = Object.freeze([]);
 
 // Shell rebuilds can hand back an equal `issues` in a new array, so compare structurally.
 const threadIssueLinksAtom = Atom.family((key: string) =>
-  Atom.make(
-    (get) =>
-      get(environmentThreadShells.quietThreadShellAtom(parseThreadKey(key)))?.issues ??
-      EMPTY_THREAD_ISSUES,
-  ).pipe(Atom.withEquality(Equal.equals), Atom.withLabel(`web-thread-issue-links:${key}`)),
+  Atom.make((get) => {
+    const ref = parseThreadKey(key);
+    const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
+    if (shell?.issues?.length) return shell.issues;
+    // A family read leaves them off a subagent's row; its own detail has them.
+    if (shell?.lineage.relationshipToParent !== "subagent") return EMPTY_THREAD_ISSUES;
+    return (
+      get(environmentThreadDetails.threadOutlineAtom(ref))?.projection.thread.issues ??
+      EMPTY_THREAD_ISSUES
+    );
+  }).pipe(Atom.withEquality(Equal.equals), Atom.withLabel(`web-thread-issue-links:${key}`)),
 );
 
-/** The thread's linked issues, holding through shell changes that leave them alone. */
-export function useThreadIssueLinks(ref: ScopedThreadRef): ReadonlyArray<ThreadIssueLink> {
-  return useAtomValue(threadIssueLinksAtom(threadKey(ref)));
+const NO_THREAD_ISSUES_ATOM = Atom.make(EMPTY_THREAD_ISSUES);
+
+/** An open thread's linked issues, holding through shell changes that leave them alone. */
+export function useThreadIssueLinks(ref: ScopedThreadRef | null): ReadonlyArray<ThreadIssueLink> {
+  return useAtomValue(ref === null ? NO_THREAD_ISSUES_ATOM : threadIssueLinksAtom(threadKey(ref)));
 }
 
 /** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
@@ -766,12 +774,29 @@ export function useExcludedSubagentIds(ref: ScopedThreadRef | null) {
   useAtomMount(
     ref === null || !needsFamily
       ? NO_FAMILY_MOUNT_ATOM
-      : threadFamilies.mountAtom(ref.environmentId, ref.threadId, "subagents"),
+      : threadFamilies.openThreadMountAtom(ref.environmentId, ref.threadId),
   );
   return useAtomValue(
     ref === null || !needsFamily
       ? NO_EXCLUDED_CHILDREN
       : environmentThreadShells.excludedSubagentIdsAtom(ref),
+  );
+}
+
+const NO_OMITTED_SUBAGENTS_ATOM = Atom.make(0);
+
+/** Direct subagents no loaded row shows yet. `listAll` loads them. */
+export function useOmittedSubagentCount(ref: ScopedThreadRef, listAll: boolean): number {
+  const needsFamily = useAtomValue(threadNeedsFamilyAtomFamily(threadKey(ref)));
+  useAtomMount(
+    needsFamily && listAll
+      ? threadFamilies.mountAtom(ref.environmentId, ref.threadId, "lineage")
+      : NO_FAMILY_MOUNT_ATOM,
+  );
+  return useAtomValue(
+    needsFamily
+      ? threadFamilies.omittedSubagentCountAtom(ref.environmentId, ref.threadId)
+      : NO_OMITTED_SUBAGENTS_ATOM,
   );
 }
 

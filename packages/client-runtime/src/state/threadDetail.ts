@@ -703,34 +703,52 @@ export function makeSubagentsSourceSelector() {
   };
 }
 
+type RelatedThreadsSource = Pick<ThreadStructure, "subagents" | "messages" | "contextTransfers">;
+
 /**
- * The family threads the loaded turns name: their subagents, and the agents that sent messages.
- * Null until the thread loads.
+ * The threads the loaded turns name: their subagents, agents that sent messages, and context
+ * transfers. Null until the thread loads; only grows after that.
  */
 function makeRelatedThreadIdsSelector() {
-  let previous: Pick<ThreadStructure, "subagents" | "messages"> | null = null;
+  let previous: RelatedThreadsSource | null = null;
   let value: ReadonlyArray<ThreadId> | null = null;
-  return (
-    projection: Pick<ThreadStructure, "subagents" | "messages"> | null,
-  ): ReadonlyArray<ThreadId> | null => {
+  const ids = new Set<ThreadId>();
+  return (projection: RelatedThreadsSource | null): ReadonlyArray<ThreadId> | null => {
     if (projection === null) {
       previous = null;
       value = null;
-    } else if (
-      projection.subagents !== previous?.subagents ||
-      projection.messages !== previous?.messages
-    ) {
-      previous = { subagents: projection.subagents, messages: projection.messages };
-      const ids = new Set<ThreadId>();
-      for (const { childThreadId } of projection.subagents) {
+      ids.clear();
+      return value;
+    }
+    if (projection.subagents !== previous?.subagents) {
+      for (const { childThreadId, workflow } of projection.subagents) {
         if (childThreadId !== null) ids.add(childThreadId);
+        for (const agent of workflow?.agents ?? []) {
+          if (agent.childThreadId !== undefined) ids.add(agent.childThreadId as ThreadId);
+        }
       }
-      for (const { senderThreadId } of projection.messages) {
+    }
+    if (projection.contextTransfers !== previous?.contextTransfers) {
+      for (const { sourceThreadId, targetThreadId } of projection.contextTransfers) {
+        ids.add(sourceThreadId);
+        ids.add(targetThreadId);
+      }
+    }
+    const { messages } = projection;
+    if (messages !== previous?.messages) {
+      // A message's sender never changes, so an append reads only the new messages.
+      const seen = previous?.messages ?? [];
+      const appended =
+        seen.length > 0 &&
+        messages[0]?.id === seen[0]!.id &&
+        messages[seen.length - 1]?.id === seen.at(-1)!.id;
+      for (let index = appended ? seen.length : 0; index < messages.length; index += 1) {
+        const { senderThreadId } = messages[index]!;
         if (senderThreadId !== undefined) ids.add(senderThreadId);
       }
-      const next = [...ids];
-      if (value === null || !arrayElementsEqual(value, next)) value = next;
     }
+    previous = projection;
+    if (value === null || value.length !== ids.size) value = [...ids];
     return value;
   };
 }

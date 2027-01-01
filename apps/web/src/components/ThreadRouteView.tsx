@@ -1,4 +1,4 @@
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -46,21 +46,11 @@ import {
 const NO_THREAD = Atom.make(undefined);
 
 /**
- * Keeps the family of an open thread the shell leaves out (an older settled thread) in the shell
- * rows until the route leaves it, so every reader of its shell row finds it.
+ * Keeps an open thread the shell leaves out (an idle subagent, an older settled thread) and its
+ * ancestors in the shell rows until the route leaves it, so every reader of its shell row finds it.
  */
 export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: boolean) {
   const key = threadRef === null ? null : scopedThreadKey(threadRef);
-  // Another thread's family has a subagent's row without its issue links; its own read has them.
-  const isSubagent = useAtomValue(
-    threadRef === null ? NO_THREAD : environmentThreadShells.quietThreadShellAtom(threadRef),
-    (shell) => shell?.lineage.relationshipToParent === "subagent",
-  );
-  useAtomMount(
-    threadRef !== null && isSubagent
-      ? threadFamilies.openThreadMountAtom(threadRef.environmentId, threadRef.threadId)
-      : NO_THREAD,
-  );
   // Sticks to the route thread, so the row the family brings in does not release it.
   const [mountedKey, setMountedKey] = useState<string | null>(null);
   const nextKey = missing || mountedKey === key ? key : null;
@@ -69,7 +59,9 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
   useEffect(() => {
     const ref = mountedKey === null ? null : parseScopedThreadKey(mountedKey);
     if (ref === null) return;
-    return threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId);
+    return appAtomRegistry.mount(
+      threadFamilies.openThreadMountAtom(ref.environmentId, ref.threadId),
+    );
   }, [mountedKey]);
 }
 
@@ -187,7 +179,7 @@ export function ThreadRouteView({
     );
   const checkingVisibility = useAtomValue(
     needsVisibilityCheck
-      ? threadFamilies.familyAtom(unlistedThreadRef.environmentId, unlistedThreadRef.threadId)
+      ? threadFamilies.openThreadAtom(unlistedThreadRef.environmentId, unlistedThreadRef.threadId)
       : NO_THREAD,
     (family) => family !== undefined && threadFamilyRead(family) === "pending",
   );

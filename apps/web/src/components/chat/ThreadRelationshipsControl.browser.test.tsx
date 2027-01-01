@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   threadTitles: {} as Record<string, string>,
   threadTitlesLookup: "settled" as "settled" | "pending" | "failed",
   archivedThreads: [] as unknown[],
+  omittedSubagentCount: 0,
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({
@@ -82,6 +83,7 @@ vi.mock(import("../../state/entities"), () => ({
   useHiddenThreadKeys: (() => new Set()) as never,
   useAnyEnvironmentHiding: (() => false) as never,
   useExcludedSubagentIds: () => null,
+  useOmittedSubagentCount: () => state.omittedSubagentCount,
   useThreadHasSubagents: (() => false) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({
@@ -128,6 +130,7 @@ function setup() {
   state.relatedShells = [];
   state.remoteShells.clear();
   state.connectedEnvironment = null;
+  state.omittedSubagentCount = 0;
   state.family = null;
   state.providers = new Map();
   state.threadTitles = { source: "Source" };
@@ -233,6 +236,7 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
   const projection = makeThreadProjectionFixture();
   const childId = ThreadId.make("omitted-child");
   const environmentId = EnvironmentId.make("local");
+  state.omittedSubagentCount = 2;
   state.projection = {
     ...projection,
     subagents: [
@@ -267,7 +271,8 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
       showSideChats
     />,
   );
-  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  // The collapsed count includes agents whose rows load on expand.
+  await screen.getByRole("button", { name: "Previous agents 3" }).click();
   const child = screen.getByRole("button", { name: /Idle child/ });
   await expect.element(child).toBeEnabled();
   const panelRef = scopeThreadRef(environmentId, projection.thread.id);
