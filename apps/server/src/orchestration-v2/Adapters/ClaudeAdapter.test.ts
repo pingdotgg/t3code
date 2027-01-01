@@ -2154,6 +2154,29 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       yield* h.claude.emitAll([F.init(), F.assistantText("It hit a limit."), F.result()]);
       assert.equal(yield* resetOf(h, 2), reset);
 
+      // Resumed with SendMessage, the agent's frames name its launch and its notice the resume.
+      const resume = { taskId: agent.taskId, toolUseId: "toolu-resume" };
+      yield* h.startTurn("Let it go on.");
+      yield* h.claude.emitAll([
+        F.init(),
+        F.assistantToolUse({
+          id: resume.toolUseId,
+          name: "SendMessage",
+          input: { to: agent.taskId, message: "Go on." },
+        }),
+        F.taskStarted({
+          ...resume,
+          description: "Count",
+          taskType: "local_agent",
+          prompt: "Go on.",
+        }),
+        F.assistantText("Counting.", { parentToolUseId: agent.toolUseId }),
+        limited,
+        F.taskNotification({ ...resume, status: "failed", summary: "Agent stopped." }),
+        F.result(),
+      ]);
+      assert.equal(yield* resetOf(h, 3), reset);
+
       // A reset counts if it was ahead when the agent failed, however long the parent then works.
       for (const [beforeFailure, expected] of [
         ["1 hour", reset],

@@ -15728,13 +15728,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               message.task_id,
             )?.task;
             const isRegistered = registeredTask !== undefined;
-            const limit = claudeSubagentLimit(
-              context,
-              message,
-              message.tool_use_id === undefined
-                ? undefined
-                : subagentRateLimits.get(message.tool_use_id),
-            );
+            // A resumed agent's frames still name its launch call, but its notice names SendMessage.
+            const taskIds = yield* Ref.get(sessionSubagentTaskIdsByToolUseId);
+            const reported = [...subagentRateLimits].find(
+              ([toolUseId]) =>
+                toolUseId === message.tool_use_id || taskIds.get(toolUseId) === message.task_id,
+            )?.[1];
+            const limit = claudeSubagentLimit(context, message, reported);
             if (registeredTask === undefined || limit === undefined) {
               context.limitedSubagents.delete(message.task_id);
             } else {
