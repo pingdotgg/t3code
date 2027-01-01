@@ -364,13 +364,13 @@ describe("document preview contents", () => {
     const result = openRtf(
       bytes(
         String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset2 Symbol;}{\f2\fcharset0 Symbol;}}` +
-          String.raw`\caps a{\f1 m}{\f2\b b\u-3987\'3f\u-3999\'3f d}{\field{\*\fldinst SYMBOL 109 \\f "Symbol"}{\fldrslt}}c}`,
+          String.raw`\caps a{\f1 m}{\f2\b b\u-3919\'3f1\u-3987\'3f 1\u-3999\'3f d}{\field{\*\fldinst SYMBOL 109 \\f "Symbol"}{\fldrslt}}c}`,
       ),
     );
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
       "<p data-rtf-whitespace><span data-rtf-caps>a</span>\u03bc" +
-        "<span data-rtf-caps><strong>b</strong></span><strong>\u03bc\u03b1</strong>" +
+        "<span data-rtf-caps><strong>b\u00b11</strong></span><strong>\u03bc 1\u03b1</strong>" +
         "<span data-rtf-caps><strong> d</strong></span>\u03bc<span data-rtf-caps>c</span></p>",
     );
   });

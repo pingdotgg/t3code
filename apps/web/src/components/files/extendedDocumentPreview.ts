@@ -1162,7 +1162,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     else run += escape(decoder.decode(encoded.subarray(0, encodedLength)));
     encodedLength = 0;
   };
-  // Whether the open run holds Symbol glyphs that \caps must leave alone.
+  // Whether the open run holds Symbol glyphs that \caps must leave alone. Text that capitals cannot
+  // change joins either kind of run, so it does not repeat the style markup.
   let preserveCase = false;
   const flush = () => {
     decodeBytes();
@@ -1183,11 +1184,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     run = "";
     preserveCase = false;
   };
-  const setPreserveCase = (preserve: boolean) => {
-    if (preserve === preserveCase) return;
-    flush();
-    preserveCase = preserve;
-  };
   const emit = (value: string, skip = hidden(), preserve = false) => {
     if (fallback > 0) {
       fallback--;
@@ -1200,7 +1196,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       holdLine(value);
       return;
     }
-    setPreserveCase(preserve);
+    if (preserve !== preserveCase && value.toUpperCase() !== value) {
+      flush();
+      preserveCase = preserve;
+    }
     decodeBytes();
     run += escape(value);
     checkLength();
@@ -1220,7 +1219,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     else if (fallback > 0) fallback--;
     else if (!hidden()) {
       startParagraph();
-      setPreserveCase(false);
+      if (preserveCase && value >= 0x61) flush();
       encoded[encodedLength++] = value;
     }
   };
@@ -1564,7 +1563,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       textRun.test(source);
       if (!hidden()) {
         startParagraph();
-        setPreserveCase(false);
+        if (preserveCase && /[a-z\x80-\xff]/.test(source.slice(i - 1, textRun.lastIndex))) flush();
         encoded.set(input.subarray(i - 1, textRun.lastIndex), encodedLength);
         encodedLength += textRun.lastIndex - i + 1;
       }
