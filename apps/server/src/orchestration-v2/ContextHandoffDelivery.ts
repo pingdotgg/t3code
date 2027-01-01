@@ -29,6 +29,16 @@ export const isSlashCommandMessage = (message: {
   readonly text: string;
 }): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
 
+/** Turns that send no ordinary prompt. A provider's wake-up only drains its buffered output. */
+export const defersInlineContext = (message: {
+  readonly role: string;
+  readonly text: string;
+  readonly createdBy: string;
+  readonly creationSource: string;
+}): boolean =>
+  isSlashCommandMessage(message) ||
+  (message.createdBy === "agent" && message.creationSource === "provider");
+
 /** `git/hello` for `/git/hello WORLD`. A path has the same shape, so check the name against the provider's commands. */
 export const groupedCommandName = (text: string): string | undefined =>
   /^\s*\/([^\s/]+\/\S+)/u.exec(text)?.[1];
