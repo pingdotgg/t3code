@@ -32,7 +32,7 @@ const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit
 const ROOT_MOUNTED_HOSTS = new Set(["codeberg.org", "gitea.com"]);
 // An owner's own boards are at `/owner/-/projects`, which names no repository.
 const ROOT_MOUNTED_PAGE_PATH =
-  /^\/(?!(?:org|user|-)\/)([^/]+\/(?!-\/)[^/]+)\/(?:src|raw|blame|commits?|issues|pulls|compare|releases|tags|branches|labels|milestones|activity|actions|projects|packages|forks|stars|watchers|settings|wiki)(?:\/|$)/u;
+  /^\/(?!(?:org|user|-)\/)([^/]+\/(?!-\/)[^/]+)\/(?:src|raw|media|blame|find|archive|rss|atom|search|commits?|graph|issues|pulls|compare|releases|tags|branches|labels|milestones?|activity|actions|projects|packages|forks|stars|watchers|settings|wiki)(?:\/|$)/u;
 // The repository's own page, which a README heading's link opens with a fragment.
 const REPOSITORY_HOME_PATH =
   /^\/(?!(?:explore|notifications|org|repo|user|-)\/)([^/]+\/[^/]+)\/?$/u;

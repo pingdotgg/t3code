@@ -597,7 +597,7 @@ export function selectPairingShareOption<
  * Where another device can reach an environment this client is only connected to, for clients that
  * do not run on its machine. The address in use comes first, since it answers right now; then what
  * the server reports, what the user paired, and its T3 Connect address. Addresses that would name
- * the other device itself are left out, so the list can be empty.
+ * the other device itself are left out, as is `hostOnlyHttpBaseUrl`, so the list can be empty.
  */
 export function connectedPairingEndpoints(
   input: {
@@ -605,10 +605,13 @@ export function connectedPairingEndpoints(
     readonly directEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined;
     readonly prepared: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null;
     readonly connectHttpBaseUrl: string | undefined;
+    /** An address only this client's own machine can open, such as a WSL distro's NAT address. */
+    readonly hostOnlyHttpBaseUrl?: string | null;
   },
   resolve: M = mSource,
 ): ReadonlyArray<AdvertisedEndpoint> {
   const { prepared } = input;
+  const hostOnlyOrigin = parseUrl(input.hostOnlyHttpBaseUrl ?? "")?.origin;
   const reported = input.directEndpoints ?? [];
   const candidates = [
     ...(prepared === null
@@ -638,6 +641,7 @@ export function connectedPairingEndpoints(
   for (const { httpBaseUrl, relay } of candidates) {
     const url = parseUrl(httpBaseUrl);
     if (url === null || endpoints.has(url.origin) || !namesThisMachineElsewhere(url)) continue;
+    if (url.origin === hostOnlyOrigin) continue;
     const kind = relay ? "public" : directAddressKind(url.hostname, tailnetOrigins.has(url.origin));
     endpoints.set(
       url.origin,

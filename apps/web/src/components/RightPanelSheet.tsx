@@ -21,10 +21,13 @@ export function RightPanelSheet(props: {
       open={props.open}
       onOpenChange={(open, eventDetails) => {
         if (open) return;
-        // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes.
+        if (eventDetails.reason === "escape-key" && isCodeSearchEscape(eventDetails.event)) {
+          return eventDetails.cancel();
+        }
+        // Some IMEs cancel composition with an Escape that reports keyCode 229.
         if (
           eventDetails.reason === "escape-key" &&
-          (eventDetails.event.repeat || isCodeSearchEscape(eventDetails.event))
+          (eventDetails.event.isComposing || eventDetails.event.keyCode === 229)
         ) {
           return eventDetails.cancel();
         }
