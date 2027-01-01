@@ -4529,8 +4529,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               );
               const boundary = sourceTurns.find((turn) => turn.id === forkInput.providerTurnId);
               const afterRunId =
-                boundary === undefined ? undefined : nativeRunAt(boundary, sourceTurns);
-              if (afterRunId == null) {
+                boundary === undefined
+                  ? undefined
+                  : (nativeRunAt(boundary, sourceTurns) ??
+                    (source.forkedFrom === null ? undefined : null));
+              if (afterRunId === undefined) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CursorAgentSdk.CURSOR_PROVIDER,
                   detail: "The turn to fork from has no Grok Build run id",

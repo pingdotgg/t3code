@@ -86,8 +86,9 @@ export async function clearStoredGoal(
 
 interface GoalHook {
   readonly save: (checkpoint: unknown) => void;
+  /** `offer` hands out each continuation once; the SDK declines to repeat one. */
   readonly next: <Action>(
-    action: Action | undefined,
+    offer: () => Action | undefined,
     signal: AbortSignal,
   ) => Promise<Action | undefined>;
 }
@@ -116,14 +117,18 @@ export function controlRunGoal(
         goal = saved;
         void report(goal, false);
       },
-      next: async (action, signal) => {
-        if (action === undefined) return undefined;
+      next: async (offer, signal) => {
+        if (goal?.status !== "active") return undefined;
         // Stop and a steer both abort the wait; a steer then runs in place of the continuation.
         const aborted = new Promise<false>((resolve) => {
           if (signal.aborted) resolve(false);
           signal.addEventListener("abort", () => resolve(false), { once: true });
         });
-        return (await Promise.race([report(goal, true), aborted])) ? action : undefined;
+        const proceed = await Promise.race([report(goal, true), aborted]);
+        // Taken only now, so a continuation a steer preempted is still there after the steer.
+        if (signal.aborted) return undefined;
+        const action = offer();
+        return proceed ? action : undefined;
       },
     };
   };

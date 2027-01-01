@@ -2421,6 +2421,7 @@ describe("CursorAdapter", () => {
       });
       const sourceId = thread.currentProviderThread().nativeThreadRef!.nativeId!;
       const first = yield* thread.turn("one");
+      yield* thread.turn("/goal");
       const control = yield* thread.turn("/goal");
       yield* thread.turn("two");
       const sourceState = yield* saved(source, sourceId);
@@ -2446,10 +2447,22 @@ describe("CursorAdapter", () => {
         key: sourceState.key,
       });
 
-      yield* thread.turn("four", { providerThread: forked, runtimePolicy: { cwd: forkCwd } });
+      const inFork = { providerThread: forked, runtimePolicy: { cwd: forkCwd } };
+      assert.isNull(forked.goal ?? null);
+      const forkControl = yield* thread.turn("/goal", inFork);
+      yield* thread.turn("four", inFork);
       assert.equal((yield* saved(target, forkId)).label, "four");
+      // Before its first run, a fork holds only what it inherited.
+      const nested = yield* harness.session.forkThread({
+        sourceProviderThread: forked,
+        sourceProviderTurns: harness.providerTurns(),
+        providerTurnId: forkControl.terminal.providerTurnId,
+        targetThreadId: ThreadId.make("cursor-nested-fork"),
+        runtimePolicy: { ...harness.defaultRuntimePolicy, cwd: forkCwd },
+      });
+      assert.equal((yield* saved(target, nested.nativeThreadRef!.nativeId!)).label, "one");
       const rewound = yield* harness.session.rollbackThread({
-        providerThread: forked,
+        providerThread: { ...forked, goal: { objective: "Ship it", status: "paused" } },
         target: {
           type: "thread_start",
           checkpointId: CheckpointId.make("fork-start"),
@@ -2457,6 +2470,7 @@ describe("CursorAdapter", () => {
         },
         providerThreadTurns: [],
       });
+      assert.isNull(rewound.providerThread.goal);
       assert.equal(rewound.providerThread.nativeThreadRef?.nativeId, forkId);
       assert.equal((yield* saved(target, forkId)).label, "one");
       const untouched = yield* saved(source, sourceId);
@@ -2809,20 +2823,23 @@ describe("CursorAdapter", () => {
         status: "active",
       };
       let requests = 0;
-      backend.reply = () => {
-        requests += 1;
-        // ConversationStateStructure.goal_state, then InteractionUpdate.turn_ended.
-        const state = protoField(
-          32,
-          Buffer.concat([
-            protoField(1, Buffer.from(session.agentId)),
-            protoField(2, Buffer.from(goal.id)),
-            protoField(3, Buffer.from(goal.objective)),
-            Buffer.from([4 << 3, 1, 8 << 3, requests]),
-          ]),
-        );
-        return [protoField(3, state), protoField(1, protoField(14))];
-      };
+      // Answers with ConversationStateStructure.goal_state, then InteractionUpdate.turn_ended.
+      const answer = (continuations: number) => [
+        protoField(
+          3,
+          protoField(
+            32,
+            Buffer.concat([
+              protoField(1, Buffer.from(session.agentId)),
+              protoField(2, Buffer.from(goal.id)),
+              protoField(3, Buffer.from(goal.objective)),
+              Buffer.from([4 << 3, 1, 8 << 3, continuations]),
+            ]),
+          ),
+        ),
+        protoField(1, protoField(14)),
+      ];
+      backend.reply = () => answer(++requests);
 
       const reports: Array<string> = [];
       const run = yield* session.send({
@@ -2843,6 +2860,27 @@ describe("CursorAdapter", () => {
       ]);
 
       assert.deepEqual(yield* session.readGoal!, goal);
+
+      // A steer sent while T3 decides runs first. The goal continues after it.
+      requests = 0;
+      backend.reply = () => answer(++requests < 3 ? 10 : 11);
+      const asked = yield* Deferred.make<void>();
+      const answered = yield* Deferred.make<boolean>();
+      const steered = yield* session.send({
+        message: "Go on.",
+        onGoal: (_, continuing) =>
+          !continuing || requests > 2
+            ? Effect.succeed(false)
+            : requests === 2
+              ? Effect.succeed(true)
+              : Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(answered))),
+      });
+      yield* Deferred.await(asked);
+      assert.equal(yield* steered.steer!("Also this."), "complete_delivered");
+      yield* Deferred.succeed(answered, true);
+      assert.equal((yield* steered.wait).status, "finished");
+      assert.equal(requests, 3);
+
       const cleared = (yield* session.clearGoal!)!;
       assert.deepEqual(cleared.goal, goal);
       assert.isNull(yield* session.readGoal!);
