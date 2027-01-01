@@ -1196,6 +1196,11 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "status-update":
+      label = done
+        ? resolve(msg("Updated its status"))
+        : resolve(msg("Tried to update its status"));
+      break;
     // In on-request mode the user still decides whether to send, so this says "wrote", not "sent".
     case "feedback": {
       const count = selected.length;
