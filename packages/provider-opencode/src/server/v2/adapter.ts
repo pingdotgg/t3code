@@ -4135,6 +4135,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               running: true,
               output: "",
               cursor: 0,
+              ...(recovered?.startedAt === undefined ? {} : { startedAt: recovered.startedAt }),
             });
             const tracked = shells.get(shellId)!;
             tracked.running =
