@@ -1,5 +1,5 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -15,14 +15,11 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
-import { createSettingsSaveReporter } from "@t3tools/client-runtime/settings-save-queue";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
-import * as Dialog from "../../components/ui/Dialog";
 import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { SettingsSection } from "./components/SettingsSection";
@@ -31,6 +28,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { managedSettingReason, resolveMobileSettingsTargets } from "./settings-scoped-server";
+import { useEnvironmentSettingSave } from "./useSettingsWriter";
 
 export function SettingsLabsRouteScreen() {
   const m = useMessages();
@@ -363,14 +361,6 @@ export function NewThreadSettingsSection() {
   );
 }
 
-const reportBetaSave = createSettingsSaveReporter(
-  (message, m) =>
-    new Promise<void>((resolve) => {
-      const buttons = [{ text: m(msg("OK")), onPress: resolve }];
-      Dialog.alert(m(msg("Could not save settings")), message, buttons, { onDismiss: resolve });
-    }),
-);
-
 type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
@@ -391,7 +381,6 @@ function MachineBetaSection({
   readonly description: string;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const { environments } = useEnvironments();
   const supported = environments.filter(
     (environment): environment is SettingsTarget =>
@@ -401,10 +390,7 @@ function MachineBetaSection({
         environment.serverConfig.environment.capabilities[capability] === true),
   );
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: `${setting} beta update`,
-    reportFailure: false,
-  });
+  const saveSetting = useEnvironmentSettingSave(`${setting} beta update`);
   if (supported.length === 0) return null;
   return (
     <View className="gap-3">
@@ -424,13 +410,7 @@ function MachineBetaSection({
                 : {})}
               value={environment.serverConfig.settings[setting] === true}
               disabled={managed || !writable.has(environment.environmentId)}
-              onValueChange={(value) => {
-                const { environmentId, label, serverConfig } = environment;
-                const patch = { [setting]: value };
-                void updateSettings({ environmentId, input: { patch } }).then((result) =>
-                  reportBetaSave({ label, previous: serverConfig.settings, patch }, result, m),
-                );
-              }}
+              onValueChange={(value) => void saveSetting(environment, { [setting]: value })}
             />
           );
         })}

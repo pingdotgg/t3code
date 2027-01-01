@@ -1,8 +1,6 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { createSettingsSaveReporter } from "@t3tools/client-runtime/settings-save-queue";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -16,14 +14,13 @@ import {
   preferencesLoadedAtom,
   savePreferences,
 } from "../../state/preferences.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
 import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { saveEnvironmentSetting } from "./settingsWrites.ts";
 
 interface LabsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -35,10 +32,6 @@ type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled";
-
-const reportBetaSave = createSettingsSaveReporter((message, m) =>
-  showAlert(m(msg("Could not save settings")), message),
-);
 
 function useConnectedEnvironments(): ReadonlyArray<LabsEnvironment> {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -211,17 +204,12 @@ function MachineBetaRow(props: {
         : {})}
       value={environment.config.settings[setting] === true}
       disabled={managed || !writable}
-      onChange={async (value) => {
-        const { environmentId, label, config } = environment;
-        const patch = { [setting]: value };
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          serverEnvironment.updateSettings,
-          { environmentId, input: { patch } },
-          { reportFailure: false },
-        );
-        reportBetaSave({ label, previous: config.settings, patch }, result, m);
-      }}
+      onChange={(value) =>
+        saveEnvironmentSetting(
+          { ...environment, settings: environment.config.settings },
+          { [setting]: value },
+        )
+      }
     />
   );
 }
