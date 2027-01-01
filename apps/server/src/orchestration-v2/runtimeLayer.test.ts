@@ -103,9 +103,11 @@ import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
 import {
+  makeMessage,
   makeRun,
   makeThread,
   makeTurnItem,
+  messageUpdatedEvent,
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
@@ -4420,8 +4422,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { name: "blank", text: "blank", settled: false },
     { name: "chip", text: "chip", settled: false },
     { name: "settled", text: "blank", settled: true },
+    { name: "running", text: "chip", settled: true },
   ] as const)(
-    "titles a voice-only thread again once its first turn completes ($name)",
+    "retitles a voice-only thread on its first reply or at turn completion ($name)",
     ({ name, text, settled }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4487,7 +4490,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
         if (run === undefined) return yield* Effect.die(new Error("Run missing."));
-        const requestId = `command:voice-thread-title:${run.id}`;
+        const running = name === "running";
+        const requestId = running
+          ? `command:voice-thread-title:${run.id}:reply`
+          : `command:voice-thread-title:${run.id}`;
         if (settled) {
           // The first try failed or kept the placeholder before the reply arrived.
           yield* orchestrator.dispatch({
@@ -4516,17 +4522,25 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             Effect.forkChild,
           );
         const now = yield* DateTime.now;
+        const response = makeMessage(threadId, MessageId.make(`${threadId}-reply`), now, {
+          runId: run.id,
+          text: "I'll trace why the export drops the last column.",
+        });
         yield* eventSink.write({
-          commandId: CommandId.make(`runtime-layer-voice-title-${name}-completed`),
+          commandId: CommandId.make(`runtime-layer-voice-title-${name}-response`),
           events: [
-            {
-              id: EventId.make(`runtime-layer-voice-title-${name}-completed`),
-              type: "run.updated",
-              threadId,
-              runId: run.id,
-              occurredAt: now,
-              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
-            },
+            runEvent(
+              `${threadId}-run`,
+              "run.updated",
+              {
+                ...run,
+                status: running ? "running" : "completed",
+                startedAt: now,
+                completedAt: running ? null : now,
+              },
+              now,
+            ),
+            ...(running ? [messageUpdatedEvent(`${threadId}-reply`, response)] : []),
           ],
         });
         yield* Fiber.join(retitled);
@@ -4536,6 +4550,471 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           type: "thread-title.generate",
           kind: { type: "regenerate" },
         });
+      }),
+  );
+
+  it.effect.each(["unchanged", "failed", "renamed"] as const)(
+    "retries an early voice title after completion only when it fails to rename (%s)",
+    (status) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make(`runtime-layer-voice-title-late-${status}`);
+        const recording = {
+          type: "file" as const,
+          id: createAttachmentId(threadId)!,
+          name: "recording-1734300000000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 32_044,
+        };
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}-project`),
+          title: "New thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: "/tmp/runtime-layer-voice-title-late",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-message`),
+          threadId,
+          messageId: MessageId.make(`${threadId}-message`),
+          titleSeed: "Voice",
+          text: "",
+          attachments: [recording],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
+        if (run === undefined) return yield* Effect.die(new Error("Run missing."));
+        const replyId = CommandId.make(`command:voice-thread-title:${run.id}:reply`);
+        const completionId = CommandId.make(`command:voice-thread-title:${run.id}`);
+        yield* orchestrator.dispatch({
+          type: "thread.title.regeneration.complete",
+          commandId: CommandId.make(`${threadId}-initial-complete`),
+          threadId,
+          requestId: CommandId.make(`${threadId}-message`),
+        });
+        const replyQueued = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: 0,
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "thread.metadata-updated" &&
+                stored.event.payload.titleRegeneration?.requestId === replyId,
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+        const now = yield* DateTime.now;
+        const reply = makeMessage(threadId, MessageId.make(`${threadId}-reply`), now, {
+          runId: run.id,
+          text: "Let me check that.",
+        });
+        yield* eventSink.write({
+          commandId: CommandId.make(`${threadId}-progress`),
+          events: [
+            runEvent(
+              `${threadId}-running`,
+              "run.updated",
+              { ...run, status: "running", startedAt: now },
+              now,
+            ),
+            messageUpdatedEvent(`${threadId}-reply`, reply),
+          ],
+        });
+        yield* Fiber.join(replyQueued);
+
+        // Queue a follow-up run so its promotion proves handleRunUpdate passed retitling.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-queued`),
+          threadId,
+          messageId: MessageId.make(`${threadId}-queued`),
+          text: "Follow up.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.id !== run.id,
+        );
+        if (queuedRun === undefined) return yield* Effect.die(new Error("Queued run missing."));
+        const completionPassed = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: 0,
+            eventType: "run.updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.updated" &&
+                stored.event.payload.id === queuedRun.id &&
+                stored.event.payload.status !== "queued",
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+
+        // The run completes while the early title request is still pending.
+        yield* eventSink.write({
+          commandId: CommandId.make(`${threadId}-completed`),
+          events: [
+            runEvent(
+              `${threadId}-completed`,
+              "run.updated",
+              { ...run, status: "completed", startedAt: now, completedAt: now },
+              now,
+            ),
+          ],
+        });
+        yield* Fiber.join(completionPassed);
+        const beforeSettle = yield* effectOutbox.get(
+          `effect:${completionId}:thread-title.generate`,
+        );
+        assert.isTrue(Option.isNone(beforeSettle));
+
+        yield* orchestrator.dispatch({
+          type: "thread.title.regeneration.complete",
+          commandId: CommandId.make(`${threadId}-reply-complete`),
+          threadId,
+          requestId: replyId,
+          ...(status === "renamed" ? { title: "Fix export column" } : {}),
+          outcome:
+            status === "failed"
+              ? { status: "failed", message: "Title generation failed." }
+              : { status },
+        });
+
+        const afterSettle = yield* effectOutbox.get(`effect:${completionId}:thread-title.generate`);
+        if (status === "renamed") {
+          assert.isTrue(Option.isNone(afterSettle));
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(threadId)).thread.title,
+            "Fix export column",
+          );
+          return;
+        }
+        assert.deepEqual(Option.getOrUndefined(afterSettle)?.request, {
+          type: "thread-title.generate",
+          kind: { type: "regenerate" },
+        });
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.titleRegeneration?.requestId,
+          completionId,
+        );
+        // A failed completion attempt must not loop into another retry.
+        yield* orchestrator.dispatch({
+          type: "thread.title.regeneration.complete",
+          commandId: CommandId.make(`${threadId}-completion-complete`),
+          threadId,
+          requestId: completionId,
+          outcome: { status: "failed", message: "Title generation failed." },
+        });
+        assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.titleRegeneration);
+      }),
+  );
+
+  it.effect("preserves a pending user-requested title regeneration on the first voice reply", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-layer-voice-title-user-pending");
+      const recording = {
+        type: "file" as const,
+        id: createAttachmentId(threadId)!,
+        name: "recording-1734300000000.wav",
+        mimeType: "audio/wav",
+        sizeBytes: 32_044,
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}-create`),
+        threadId,
+        projectId: ProjectId.make(`${threadId}-project`),
+        title: "New thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-voice-title-user-pending",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}-message`),
+        threadId,
+        messageId: MessageId.make(`${threadId}-message`),
+        titleSeed: "Voice",
+        text: "",
+        attachments: [recording],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
+      if (run === undefined) return yield* Effect.die(new Error("Run missing."));
+      const replyId = CommandId.make(`command:voice-thread-title:${run.id}:reply`);
+      const userRegenId = CommandId.make(`${threadId}-user-regen`);
+      yield* orchestrator.dispatch({
+        type: "thread.title.regeneration.complete",
+        commandId: CommandId.make(`${threadId}-initial-complete`),
+        threadId,
+        requestId: CommandId.make(`${threadId}-message`),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: userRegenId,
+        threadId,
+        regenerateTitle: true,
+      });
+
+      const checkedPending = yield* Deferred.make<void>();
+      const originalGet = effectOutbox.get;
+      const getSpy = vi.spyOn(effectOutbox, "get").mockImplementation((effectId) => {
+        const result = originalGet(effectId);
+        return effectId === `effect:${userRegenId}:thread-title.generate`
+          ? result.pipe(Effect.ensuring(Deferred.succeed(checkedPending, undefined)))
+          : result;
+      });
+      yield* Effect.ensuring(
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          const reply = makeMessage(threadId, MessageId.make(`${threadId}-reply`), now, {
+            runId: run.id,
+            text: "Checking the export logic.",
+          });
+          yield* eventSink.write({
+            commandId: CommandId.make(`${threadId}-progress`),
+            events: [
+              runEvent(
+                `${threadId}-running`,
+                "run.updated",
+                { ...run, status: "running", startedAt: now },
+                now,
+              ),
+              messageUpdatedEvent(`${threadId}-reply`, reply),
+            ],
+          });
+          yield* Deferred.await(checkedPending);
+        }),
+        Effect.sync(() => getSpy.mockRestore()),
+      );
+
+      assert.isTrue(
+        Option.isNone(yield* effectOutbox.get(`effect:${replyId}:thread-title.generate`)),
+      );
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.titleRegeneration?.requestId,
+        userRegenId,
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.title.regeneration.complete",
+        commandId: CommandId.make(`${threadId}-user-regen-complete`),
+        threadId,
+        requestId: userRegenId,
+        title: "User requested title",
+        outcome: { status: "renamed" },
+      });
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.title,
+        "User requested title",
+      );
+    }),
+  );
+
+  it.effect(
+    "keeps a transient read failure retryable when settling an early voice title after completion",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("runtime-layer-voice-title-read-retry");
+        const recording = {
+          type: "file" as const,
+          id: createAttachmentId(threadId)!,
+          name: "recording-1734300000000.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 32_044,
+        };
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}-project`),
+          title: "New thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: "/tmp/runtime-layer-voice-title-read-retry",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-message`),
+          threadId,
+          messageId: MessageId.make(`${threadId}-message`),
+          titleSeed: "Voice",
+          text: "",
+          attachments: [recording],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+        });
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
+        if (run === undefined) return yield* Effect.die(new Error("Run missing."));
+        const replyId = CommandId.make(`command:voice-thread-title:${run.id}:reply`);
+        const completionId = CommandId.make(`command:voice-thread-title:${run.id}`);
+        yield* orchestrator.dispatch({
+          type: "thread.title.regeneration.complete",
+          commandId: CommandId.make(`${threadId}-initial-complete`),
+          threadId,
+          requestId: CommandId.make(`${threadId}-message`),
+        });
+        const replyQueued = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: 0,
+            eventType: "thread.metadata-updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "thread.metadata-updated" &&
+                stored.event.payload.titleRegeneration?.requestId === replyId,
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+        const now = yield* DateTime.now;
+        const reply = makeMessage(threadId, MessageId.make(`${threadId}-reply`), now, {
+          runId: run.id,
+          text: "Let me check that.",
+        });
+        yield* eventSink.write({
+          commandId: CommandId.make(`${threadId}-progress`),
+          events: [
+            runEvent(
+              `${threadId}-running`,
+              "run.updated",
+              { ...run, status: "running", startedAt: now },
+              now,
+            ),
+            messageUpdatedEvent(`${threadId}-reply`, reply),
+          ],
+        });
+        yield* Fiber.join(replyQueued);
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}-queued`),
+          threadId,
+          messageId: MessageId.make(`${threadId}-queued`),
+          text: "Follow up.",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.id !== run.id,
+        );
+        if (queuedRun === undefined) return yield* Effect.die(new Error("Queued run missing."));
+        const completionPassed = yield* orchestrator
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: 0,
+            eventType: "run.updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.updated" &&
+                stored.event.payload.id === queuedRun.id &&
+                stored.event.payload.status !== "queued",
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+        yield* eventSink.write({
+          commandId: CommandId.make(`${threadId}-completed`),
+          events: [
+            runEvent(
+              `${threadId}-completed`,
+              "run.updated",
+              { ...run, status: "completed", startedAt: now, completedAt: now },
+              now,
+            ),
+          ],
+        });
+        yield* Fiber.join(completionPassed);
+
+        const settleCommand = {
+          type: "thread.title.regeneration.complete" as const,
+          commandId: CommandId.make(`${replyId}:title-complete`),
+          threadId,
+          requestId: replyId,
+          outcome: { status: "failed" as const, message: "Title generation failed." },
+        };
+        const getRunSpy = vi.spyOn(projections, "getRun").mockReturnValueOnce(
+          Effect.fail(
+            new ProjectionStore.ProjectionStoreReadError({
+              threadId,
+              cause: new Error("transient sqlite busy"),
+            }),
+          ),
+        );
+        const failure = yield* Effect.ensuring(
+          orchestrator.dispatch(settleCommand).pipe(Effect.flip),
+          Effect.sync(() => getRunSpy.mockRestore()),
+        );
+        assert.instanceOf(failure, Orchestrator.OrchestratorDispatchError);
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.titleRegeneration?.requestId,
+          replyId,
+        );
+
+        // Retrying with the same deterministic command ID commits the outcome and fallback atomically.
+        yield* orchestrator.dispatch(settleCommand);
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.titleRegeneration?.requestId,
+          completionId,
+        );
+        assert.deepEqual(
+          Option.getOrUndefined(
+            yield* effectOutbox.get(`effect:${completionId}:thread-title.generate`),
+          )?.request,
+          {
+            type: "thread-title.generate",
+            kind: { type: "regenerate" },
+          },
+        );
       }),
   );
 
