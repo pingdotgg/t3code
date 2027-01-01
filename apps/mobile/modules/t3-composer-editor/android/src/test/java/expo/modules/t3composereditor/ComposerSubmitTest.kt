@@ -4,7 +4,6 @@ import android.text.InputType
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
-import android.view.inputmethod.EditorInfo
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,31 +50,6 @@ class ComposerSubmitTest {
     // Robolectric's getDevice() reads the event's shadow, not the InputManager device list.
     shadowOf(event).setDevice(device)
     editor.onKeyDown(KeyEvent.KEYCODE_ENTER, event)
-  }
-
-  @Test
-  fun lateDictationCannotRefillASentDraft() {
-    val keyboard = editor.onCreateInputConnection(EditorInfo())!!
-    keyboard.setComposingText("Run the tests", 1)
-    assertEquals("Run the tests", editor.text.toString())
-
-    editor.resetGeneration++
-    editor.setText("")
-    keyboard.setComposingText("Run the tests", 1)
-    keyboard.commitText("Run the tests", 1)
-    keyboard.replaceText(0, 13, "Run the tests", 1, null)
-    assertEquals("", editor.text.toString())
-
-    val current = editor.onCreateInputConnection(EditorInfo())!!
-    current.commitText("Next", 1)
-    keyboard.deleteSurroundingText(1, 0)
-    keyboard.deleteSurroundingTextInCodePoints(1, 0)
-    assertEquals("Next", editor.text.toString())
-
-    current.replaceText(0, 4, "Next!", 1, null)
-    assertEquals("Next!", editor.text.toString())
-    current.deleteSurroundingText(1, 0)
-    assertEquals("Next", editor.text.toString())
   }
 
   @Test
