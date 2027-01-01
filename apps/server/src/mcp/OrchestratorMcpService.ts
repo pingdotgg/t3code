@@ -96,6 +96,8 @@ import {
 } from "@t3tools/contracts/settings";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
+  compatibleProviderOptionSelections,
+  findProviderOptionConflict,
   getProviderOptionCurrentValue,
   selectableProviderOptionChoices,
   serviceTierSpeed,
@@ -104,8 +106,8 @@ import {
 import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { firstListedModel, replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -130,6 +132,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { originalTaskId } from "../orchestration-v2/captain.ts";
 import * as ServerConfig from "../config.ts";
 import { withVisibleDel } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
@@ -445,7 +448,7 @@ function listCapabilityModels(input: {
     ...providerText.split(/[^\p{L}\p{N}\p{M}]+/u),
   ]);
   const modelText = (model: ServerProviderModel) =>
-    foldSearchText(`${model.slug} ${model.name} ${model.subProvider ?? ""}`);
+    foldSearchText([model.slug, model.name, model.subProvider, ...(model.aliases ?? [])].join(" "));
   // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
   const modelTerms = input.searchTerms.filter(
     (term) =>
@@ -779,6 +782,11 @@ function invalidOptionSelections(
       problems.push(`Option ${selection.id} must be one of: ${choices}.`);
     }
   }
+  const conflict = findProviderOptionConflict(descriptors ?? [], selections);
+  if (conflict !== undefined) {
+    const [left, right] = conflict;
+    problems.push(`${left.id}=${left.value} cannot run with ${right.id}=${right.value}.`);
+  }
   return problems;
 }
 
@@ -968,7 +976,8 @@ function directChildTaskIds(
   returnedRunIds: ReadonlySet<RunId | null>,
 ): ReadonlyArray<NodeId> {
   const ids = new Set<NodeId>();
-  if (target.thread.forkedFrom?.type === "node") ids.add(target.thread.forkedFrom.nodeId);
+  const firstTaskId = originalTaskId(target.thread);
+  if (firstTaskId !== undefined) ids.add(firstTaskId);
   for (const run of target.runs) {
     if (returnedRunIds.has(run.id) && run.delegatedTaskId !== undefined) {
       ids.add(run.delegatedTaskId);
@@ -986,8 +995,7 @@ function directAppOwnedChildTasks(
     (task) =>
       task.origin === "app_owned" &&
       task.threadId === parent.thread.id &&
-      task.id ===
-        (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined) &&
+      task.id === originalTaskId(target.thread) &&
       task.childThreadId === target.thread.id,
   );
   const taskIds = new Set(
@@ -1950,11 +1958,13 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const selection = replaceHiddenModel(
-      { settings, providers: yield* providerRegistry.getProviders },
-      project.id,
-      resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
-    );
+    const models = { settings, providers: yield* providerRegistry.getProviders };
+    const selection =
+      replaceHiddenModel(
+        models,
+        project.id,
+        resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
+      ) ?? firstListedModel(models, project.id, null);
     if (selection === null)
       return yield* failure(
         "invalid_request",
@@ -2328,6 +2338,8 @@ const make = Effect.gen(function* () {
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
+    /** Where the work runs, when that is not the parent's project. */
+    readonly projectId?: ProjectId | undefined;
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
@@ -2368,7 +2380,7 @@ const make = Effect.gen(function* () {
         const enabledForProject =
           input.skipProjectEnablementFilter === true ||
           (yield* threadManagement.isProviderInstanceEnabledForProject({
-            projectId: input.parent.thread.projectId,
+            projectId: input.projectId ?? input.parent.thread.projectId,
             instanceId: candidate.instanceId,
           }));
         if (enabledForProject) {
@@ -2476,7 +2488,7 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       options = savedModelOptions(
-        resolveProjectSettings(settings, input.parent.thread.projectId).settings,
+        resolveProjectSettings(settings, input.projectId ?? input.parent.thread.projectId).settings,
         provider,
         model,
       );
@@ -2494,7 +2506,12 @@ const make = Effect.gen(function* () {
       for (const selection of requestedOptions ?? []) {
         selections.set(selection.id, selection);
       }
-      options = [...selections.values()];
+      // The caller's picks win over inherited or saved options the model cannot run with them.
+      options = compatibleProviderOptionSelections(
+        descriptors ?? [],
+        [...selections.values()],
+        requestedOptions,
+      );
     }
     // A parent on this model without a saved tier runs on the configured one, and its child matches it.
     if (!selectsModel(inheritedSelection, provider, model) || requestedOptions?.length === 0) {
@@ -2872,7 +2889,13 @@ const make = Effect.gen(function* () {
     // The finalizer runs uninterruptibly, and only the wait and the fallback read are
     // restored, so a cancel just before or after the wait still upgrades without the read
     // acknowledging a result the caller never receives.
-    const waited = yield* restore(waitForTask(scope, taskId, timeoutMs)).pipe(
+    const waited = yield* restore(
+      waitForTask(scope, taskId, timeoutMs).pipe(
+        Effect.raceFirst(
+          Effect.as(threadManagement.awaitUserSteer(scope.thread.threadId), Option.none()),
+        ),
+      ),
+    ).pipe(
       Effect.onExit((exit) =>
         Exit.isSuccess(exit) && delivered(exit.value) ? Effect.void : upgradeWake,
       ),
@@ -3038,6 +3061,15 @@ const make = Effect.gen(function* () {
     // Local-only repositories, or a remote with neither a usable HEAD nor a conventional branch.
     for (const branch of conventional) {
       if (yield* refExists(cwd, `refs/heads/${branch}`)) return branch;
+    }
+    // Saving a missing "main" would make each run follow whichever branch is checked out then.
+    if (remoteName === null) {
+      const listed = yield* gitDriver
+        .listLocalBranchNames(cwd)
+        .pipe(Effect.orElseSucceed(() => []));
+      // Git also lists a detached HEAD, as `(HEAD detached at …)`. Branch names hold no spaces.
+      const local = listed.filter((name) => !name.includes(" "));
+      if (local.length === 1) return local[0]!;
     }
     return "main";
   });
@@ -3496,6 +3528,13 @@ const make = Effect.gen(function* () {
               yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
             }
           }).pipe(
+            // A steer dismisses an open card. One the agent had not read yet came before the card.
+            // Closing leaves an answered card as it is, so the loop above still reads the answer.
+            Effect.raceFirst(
+              threadManagement
+                .awaitUserSteer(threadId)
+                .pipe(Effect.andThen(closeCard), Effect.andThen(Effect.never)),
+            ),
             Effect.timeoutOption(
               Duration.millis(
                 Math.min(
@@ -3768,15 +3807,15 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, "delegate_task");
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (
-        input.target?.projectId !== undefined &&
-        input.target.projectId !== parent.thread.projectId
-      ) {
-        return yield* failure(
-          "invalid_request",
-          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
-        );
-      }
+      const otherProject =
+        input.target?.projectId === undefined || input.target.projectId === parent.thread.projectId
+          ? undefined
+          : yield* requireProject(input.target.projectId);
+      // A task in another project starts from that project's folder, without this checkout's branch.
+      const home =
+        otherProject === undefined
+          ? parent.thread
+          : { projectId: otherProject.id, worktreePath: null };
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
         (yield* backgroundSubagentRun(scope, parent.thread.id));
@@ -3800,9 +3839,10 @@ const make = Effect.gen(function* () {
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const target = yield* resolveTargetRechecking({
         parent,
+        projectId: otherProject?.id,
         target: input.target,
         providers,
-        cwd: yield* parentWorkspaceCwd(parent),
+        cwd: otherProject?.workspaceRoot ?? (yield* parentWorkspaceCwd(parent)),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
         skipAdvertisedModelCheck: isRetryOfAcceptedDelegation,
@@ -3820,25 +3860,44 @@ const make = Effect.gen(function* () {
       const childRepositories = Effect.fn("OrchestratorMcpService.childRepositories")(function* () {
         const repositories = yield* threadLaunch
           .childWorktreeRepositories({
-            projectId: parent.thread.projectId,
-            parentWorktreePath: parent.thread.worktreePath,
+            projectId: home.projectId,
+            parentWorktreePath: home.worktreePath,
           })
           .pipe(
             Effect.mapError((error) =>
               failure(
                 "invalid_request",
-                `${error.detail} Use isolation "shared" to work in the parent's folder.`,
+                `${error.detail} Use isolation "shared" to work in the ${otherProject === undefined ? "parent's" : "project's"} folder.`,
               ),
             ),
           );
         if (repositories === undefined) return {};
         // At the project root these are every repository, picked because the agent cannot name
         // them; a parent's task folder holds ones someone chose.
-        return parent.thread.worktreePath === null
+        return home.worktreePath === null
           ? { repositories, discoveredOptional: true }
           : { repositories };
       });
-      if (
+      const ownFolder =
+        otherProject === undefined || isRetryOfAcceptedDelegation
+          ? undefined
+          : yield* threadLaunch
+              .admitChild({ commandId, projectId: otherProject.id, text: input.task })
+              .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+      if (ownFolder !== undefined) {
+        workspaceStrategy = { type: "existing_worktree", worktreePath: ownFolder };
+      } else if (
+        input.isolation === "worktree" &&
+        !isRetryOfAcceptedDelegation &&
+        otherProject !== undefined
+      ) {
+        workspaceStrategy = {
+          ...(yield* scheduledTaskWorkspaceStrategy(false, otherProject.id)),
+          // In a plain folder, `HEAD` starts each repository from its own default branch.
+          ...((yield* threadLaunch.isNonGitProject(otherProject.id)) ? { baseRef: "HEAD" } : {}),
+          ...(yield* childRepositories()),
+        };
+      } else if (
         input.isolation === "worktree" &&
         !isRetryOfAcceptedDelegation &&
         (yield* threadLaunch.isNonGitProject(parent.thread.projectId))
@@ -3913,6 +3972,7 @@ const make = Effect.gen(function* () {
               creationSource: "mcp",
               commandId,
               parentThreadId: scope.thread.threadId,
+              ...(otherProject === undefined ? {} : { projectId: otherProject.id }),
               parentRunId: parentRun.id,
               parentNodeId,
               task: taskPrompt(input),
@@ -4122,6 +4182,7 @@ const make = Effect.gen(function* () {
               }),
               threadId: childThreadId,
               runId: run.id,
+              expectedParentThreadId: scope.thread.threadId,
             })
             .pipe(Effect.mapError(threadManagementFailure));
         }
@@ -4224,6 +4285,19 @@ const make = Effect.gen(function* () {
           return yield* failure(
             "parent_not_active",
             "Thread creation requires an active run owned by this MCP provider session.",
+          );
+        }
+        // Checked for the whole batch first, so a refusal creates nothing.
+        if (
+          input.threads.some(
+            ({ target }) =>
+              PeerForwarding.remoteTarget(scope, target?.environmentId) !== undefined ||
+              (target?.projectId !== undefined && target.projectId !== parent.thread.projectId),
+          )
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "create_threads makes threads in this thread's project. Omit target.projectId and target.environmentId, or use t3_thread_launch with projectId or environmentId for another one.",
           );
         }
         const parentNodeId = parentRun.rootNodeId;
@@ -4910,11 +4984,26 @@ const make = Effect.gen(function* () {
           ...(input.runId === undefined ? {} : { runId: input.runId }),
           ...(scope.questionCursor !== undefined ? { questionCursor: scope.questionCursor } : {}),
           timeoutMs,
+          ...(scope.thread === undefined
+            ? {}
+            : { giveUp: threadManagement.awaitUserSteer(scope.thread.threadId) }),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })
         .pipe(Effect.mapError(threadManagementFailure));
       const status = result.run === null ? "idle" : runOutcome(result.run);
+      const failureCode =
+        scope.client?.linked === true && result.run?.status === "failed"
+          ? latestRootProviderFailure(
+              result.run,
+              (yield* threadManagement
+                .getThreadRecords(input.threadId, ["turnItems"], {
+                  turnItemTypes: ["error"],
+                  turnItemRunIds: [result.run.id],
+                })
+                .pipe(Effect.mapError(threadManagementFailure))).turnItems,
+            )?.code
+          : undefined;
       // A task's first run carries no task id; the child's untagged runs continue that task
       // until it has a result.
       const taskId =
@@ -5001,6 +5090,7 @@ const make = Effect.gen(function* () {
               resultRun: { runId: result.resultRun.id, status: runOutcome(result.resultRun) },
             }),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
+        ...(failureCode == null ? {} : { failureCode }),
       } satisfies OrchestratorMcpThreadWaitResult;
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {

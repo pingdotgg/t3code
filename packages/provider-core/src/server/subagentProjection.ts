@@ -63,7 +63,7 @@ export function makeSubagentChildThread(input: {
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
   // The remote parent delegated the parent thread, and an agent launched it, not its subagents.
-  // Nor does a subagent take part in its parent's move, join its group, or share its artifacts.
+  // Nor does a subagent take part in its parent's move, join its group, or speak as its captain.
   const {
     delegatedFrom: _delegatedFrom,
     launchedFrom: _launchedFrom,
@@ -73,6 +73,9 @@ export function makeSubagentChildThread(input: {
     artifacts: _artifacts,
     artifactRemovals: _artifactRemovals,
     artifactsScannedAt: _artifactsScannedAt,
+    captain: _captain,
+    captainEndedAt: _captainEndedAt,
+    takenOver: _takenOver,
     ...inherited
   } = input.parentThread;
   return {

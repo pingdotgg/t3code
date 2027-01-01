@@ -126,10 +126,15 @@ export function repositoryPathFromRemoteUrl(url: string | null): string | null {
     return null;
   }
 
-  const match =
-    /^(?:[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?|(?:ssh|https?|git):\/\/[^/\s]+\/)((?:[^/\s]+(?: +[^/\s]+)*\/)+[^/\s]+?(?: +[^/\s]+?)*)(?:\.git)?\/?$/iu.exec(
+  // Split the host first so a short path cannot backtrack into an IPv6 address.
+  const prefix =
+    /^(?:(?:ssh|https?|git):\/\/[^/\s]+\/|(?:[^/:\s]+@)?\[[^/\s[\]]+\]:\/?|[^@/:\s]+@[^:/\s]+:\/?|[^@:/\\\s]{2,}:(?!:)\/?)/iu.exec(
       trimmed,
     );
+  if (!prefix) return null;
+  const match = /^((?:[^/\s]+(?: +[^/\s]+)*\/)+[^/\s]+?(?: +[^/\s]+?)*)(?:\.git)?\/?$/iu.exec(
+    trimmed.slice(prefix[0].length),
+  );
   const path = match?.[1]?.trim() ?? "";
   return path.length > 0 ? path : null;
 }
