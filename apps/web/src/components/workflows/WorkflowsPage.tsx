@@ -170,14 +170,18 @@ export function WorkflowsPage() {
       filePath: search.file,
       workspaceRoot: directory,
     };
-    void api.contextMenu
-      .show(
-        [
-          { id: COPY_PATH, label: gt`Copy path` },
-          ...(copyFile ? [{ id: COPY_FILE, label: gt`Copy file` }] : []),
-          ...fileMenu.buildItems(target),
-        ],
-        { x: event.clientX, y: event.clientY },
+    const position = { x: event.clientX, y: event.clientY };
+    void fileMenu
+      .buildItems(target)
+      .then((items) =>
+        api.contextMenu.show(
+          [
+            { id: COPY_PATH, label: gt`Copy path` },
+            ...(copyFile ? [{ id: COPY_FILE, label: gt`Copy file` }] : []),
+            ...items,
+          ],
+          position,
+        ),
       )
       .then((picked) => {
         if (picked === null) return;

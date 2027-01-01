@@ -15,6 +15,7 @@ import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
 import {
   openRemoteEditorUrl,
+  useRediscoverRemoteEditors,
   useRemoteCapableEditors,
   useRemoteOpenResolution,
 } from "./remoteOpen";
@@ -113,6 +114,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const mode = environmentId !== null && remoteOpen.isResolved ? remoteOpen.state.mode : null;
   const remoteCapableEditors = useRemoteCapableEditors(mode);
+  const rediscoverRemoteEditors = useRediscoverRemoteEditors();
   // Shell actions run on the server host, which is the viewer's machine only in local-exec.
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const isLocalExec = mode === "local-exec" && canOperateHost;
@@ -160,7 +162,14 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
         : (action.slice("editor:".length) as EditorId);
     if (action === "open" && !capabilities.canOpenDefault) return;
     if (reveal && capabilities.revealLabel === undefined) return;
-    if (action !== "open" && !reveal && !capabilities.editorIds.includes(editor)) return;
+    // The menu can offer a remote editor discovered after this render.
+    if (
+      action !== "open" &&
+      !reveal &&
+      remoteHost === null &&
+      !capabilities.editorIds.includes(editor)
+    )
+      return;
 
     if (remoteHost !== null) {
       const url = buildRemoteOpenUrl({
@@ -195,18 +204,26 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     });
   };
 
+  const buildItems = async (target: FileContextMenuTarget) => {
+    const editorIds =
+      mode === "remote-links" && availableEditors.length === 0 && rediscoverRemoteEditors !== null
+        ? await rediscoverRemoteEditors()
+        : availableEditors;
+    return buildFileContextMenuItems({
+      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
+      capabilities: { ...capabilities, editorIds },
+      editorIcons,
+      resolve,
+    });
+  };
+
   const show = async (
     target: FileContextMenuTarget,
     position?: { x: number; y: number },
     source?: ContextMenuSource,
   ): Promise<void> => {
     const api = readLocalApi();
-    const items = buildFileContextMenuItems({
-      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-      capabilities,
-      editorIcons,
-      resolve,
-    });
+    const items = await buildItems(target);
     const absolutePath = resolveFileContextMenuAbsolutePath(target);
     const canCopy = copyFile !== null && absolutePath !== null && target.isDirectory !== true;
     const menu = [
@@ -224,13 +241,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   };
 
   return {
-    buildItems: (target: FileContextMenuTarget) =>
-      buildFileContextMenuItems({
-        hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-        capabilities,
-        editorIcons,
-        resolve,
-      }),
+    buildItems,
     capabilities,
     activate,
     show,

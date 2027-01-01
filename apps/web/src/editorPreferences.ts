@@ -62,35 +62,45 @@ export class PreferredEditorUnavailableError extends Schema.TaggedError<Preferre
   }
 }
 
+function pickEditor(
+  lastEditor: EditorId | null,
+  availableEditors: ReadonlyArray<EditorId>,
+): EditorId | null {
+  return lastEditor && availableEditors.includes(lastEditor)
+    ? lastEditor
+    : (EDITORS.find((editor) => availableEditors.includes(editor.id))?.id ?? null);
+}
+
 export function usePreferredEditor(availableEditors: ReadonlyArray<EditorId>) {
   const [lastEditor, setLastEditor] = useLocalStorage(LAST_EDITOR_KEY, null, EditorId);
+  return [pickEditor(lastEditor, availableEditors), setLastEditor] as const;
+}
 
-  const effectiveEditor =
-    lastEditor && availableEditors.includes(lastEditor)
-      ? lastEditor
-      : (EDITORS.find((editor) => availableEditors.includes(editor.id))?.id ?? null);
+function readLastEditor(): EditorId | null {
+  try {
+    return getLocalStorageItem(LAST_EDITOR_KEY, EditorId);
+  } catch (error) {
+    console.warn("Could not read the preferred editor.", error);
+    return null;
+  }
+}
 
-  return [effectiveEditor, setLastEditor] as const;
+/** `usePreferredEditor` for a list that was only just discovered. */
+export function readPreferredEditor(availableEditors: ReadonlyArray<EditorId>): EditorId | null {
+  return pickEditor(readLastEditor(), availableEditors);
 }
 
 function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[]): EditorId | null {
-  const availableEditorIds = new Set(availableEditors);
-  let stored: EditorId | null = null;
-  try {
-    stored = getLocalStorageItem(LAST_EDITOR_KEY, EditorId);
-  } catch (error) {
-    console.warn("Could not read the preferred editor.", error);
-  }
-  if (stored && availableEditorIds.has(stored)) return stored;
-  const editor = EDITORS.find((editor) => availableEditorIds.has(editor.id))?.id ?? null;
-  if (editor) {
+  const stored = readLastEditor();
+  const editor = pickEditor(stored, availableEditors);
+  if (editor && editor !== stored) {
     try {
       setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);
     } catch (error) {
       console.warn("Could not save the preferred editor.", error);
     }
   }
-  return editor ?? null;
+  return editor;
 }
 
 export function useOpenInPreferredEditor(

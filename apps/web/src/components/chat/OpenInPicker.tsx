@@ -8,13 +8,13 @@ import { memo, use, useRef, useState } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import { OPEN_FAVORITE_EDITOR_ATTRIBUTE } from "./OpenInPickerShortcut";
-import { usePreferredEditor } from "../../editorPreferences";
+import { readPreferredEditor, usePreferredEditor } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   openRemoteEditorUrl,
   remoteFallbackEditors,
-  useRefreshRemoteCapableEditors,
+  useRediscoverRemoteEditors,
   useRemoteCapableEditors,
   useRemoteOpenHint,
   useRemoteOpenState,
@@ -95,7 +95,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
   const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
   const remoteCapableEditors = useRemoteCapableEditors(remote.mode);
-  const refreshRemoteEditors = useRefreshRemoteCapableEditors();
+  const rediscoverRemoteEditors = useRediscoverRemoteEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useAtomValue(
     environmentCatalog.catalogValueAtom,
@@ -149,6 +149,8 @@ export const OpenInPicker = memo(function OpenInPicker({
     (hovered || keyboardFocused || menuOpen) && effectiveEditors.includes("cursor"),
   );
   const options = resolveOpenInOptions(navigator.platform, effectiveEditors, messages, shiftHeld);
+  const rediscoverWhenEmpty =
+    remote.mode === "remote-links" && options.length === 0 ? rediscoverRemoteEditors : null;
   const primaryOption = options.find(({ value }) => value === preferredEditor) ?? null;
   const primaryLabel = isPanel
     ? primaryOption
@@ -205,6 +207,17 @@ export const OpenInPicker = memo(function OpenInPicker({
     </>
   );
 
+  const openAndAnnounce = async (editor: EditorId) => {
+    const label = editorLabelForPlatform(editor, navigator.platform, messages);
+    if (await openInEditor(editor)) announce(gt`Opened in ${{ editor: label }}`);
+  };
+
+  const openRediscovered = async (rediscover: () => Promise<ReadonlyArray<EditorId>>) => {
+    const editor = readPreferredEditor(await rediscover());
+    if (editor === null) setMenuOpen(true);
+    else await openAndAnnounce(editor);
+  };
+
   const primaryControlLabel = compact ? gt`Open file in preferred editor` : primaryLabel;
   const primaryControl = (
     <ThreadDetailsControl
@@ -216,14 +229,15 @@ export const OpenInPicker = memo(function OpenInPicker({
       part="primary"
       panel={isPanel}
       disabled={
-        !preferredEditor || !openInCwd || !canOpenEditor || isEditorUnavailable(preferredEditor)
+        (!preferredEditor && rediscoverWhenEmpty === null) ||
+        !openInCwd ||
+        !canOpenEditor ||
+        isEditorUnavailable(preferredEditor)
       }
       {...(enableShortcut && !backgroundThread ? { [OPEN_FAVORITE_EDITOR_ATTRIBUTE]: "" } : {})}
       onClick={() => {
-        if (!primaryOption) return;
-        void openInEditor(primaryOption.value).then((opened) => {
-          if (opened) announce(gt`Opened in ${{ editor: primaryOption.label }}`);
-        });
+        if (primaryOption) void openAndAnnounce(primaryOption.value);
+        else if (rediscoverWhenEmpty) void openRediscovered(rediscoverWhenEmpty);
       }}
     >
       {primaryOption?.Icon ? (
@@ -277,14 +291,7 @@ export const OpenInPicker = memo(function OpenInPicker({
         open={menuOpen}
         onOpenChange={(open) => {
           setMenuOpen(open);
-          if (
-            open &&
-            remote.mode === "remote-links" &&
-            remoteCapableEditors.length === 0 &&
-            window.desktopBridge
-          ) {
-            refreshRemoteEditors();
-          }
+          if (open) void rediscoverWhenEmpty?.();
         }}
       >
         <SharedTooltipTrigger

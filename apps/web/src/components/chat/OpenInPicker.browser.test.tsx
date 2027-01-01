@@ -180,25 +180,52 @@ async function setup() {
   };
 }
 
-it("offers no editor after an empty desktop probe and retries when the menu opens", async () => {
-  const retry = Promise.withResolvers<readonly EditorId[]>();
-  const probeRemoteEditors = vi.fn().mockResolvedValueOnce([]).mockReturnValue(retry.promise);
-  using _bridge = stubGlobal("desktopBridge", { probeRemoteEditors });
-  await using fixture = await setup();
-  const { renderPicker, byLabel, primaryButton, menuItems, click } = fixture;
-  state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } };
-  await renderPicker();
-  await vi.waitFor(() => expect(primaryButton().disabled).toBe(true));
+describe("empty desktop editor scan", () => {
+  const host = { kind: "ssh-alias", host: "sol" } as const;
 
-  await click(byLabel("Choose editor"));
-  await vi.waitFor(() =>
-    expect(menuItems().map((item) => item.textContent)).toEqual(["No installed editors found"]),
-  );
+  it("scans again when the picker is used and opens the editor it finds", async () => {
+    const probeRemoteEditors = vi.fn<() => Promise<readonly EditorId[]>>(async () => []);
+    using _bridge = stubGlobal("desktopBridge", { probeRemoteEditors });
+    await using fixture = await setup();
+    const { renderPicker, primaryButton, menuItems, click, pressOpenFavorite } = fixture;
+    state.remote = { mode: "remote-links", host };
+    await renderPicker();
 
-  await act(async () => retry.resolve(["zed"]));
-  await vi.waitFor(() => expect(primaryButton().disabled).toBe(false));
-  await click(primaryButton());
-  expect(state.openUrl).toHaveBeenCalledWith("zed://ssh/sol/work/project");
+    await click(primaryButton());
+    await vi.waitFor(() =>
+      expect(menuItems().map((item) => item.textContent)).toEqual(["No installed editors found"]),
+    );
+    expect(state.openUrl).not.toHaveBeenCalled();
+
+    probeRemoteEditors.mockResolvedValue(["zed"]);
+    await pressOpenFavorite();
+    await vi.waitFor(() =>
+      expect(state.openUrl).toHaveBeenCalledWith("zed://ssh/sol/work/project"),
+    );
+  });
+
+  it("scans again for the shortcut when no picker is on screen", async () => {
+    const probeRemoteEditors = vi
+      .fn<() => Promise<readonly EditorId[]>>()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue(["zed"]);
+    using _bridge = stubGlobal("desktopBridge", { probeRemoteEditors });
+    await using fixture = await setup();
+    const { screen, pressOpenFavorite, FavoriteEditorFallback } = fixture;
+    state.remote = { mode: "remote-links", host };
+    await act(async () =>
+      screen.rerender(
+        <RegistryProvider>
+          <FavoriteEditorFallback />
+        </RegistryProvider>,
+      ),
+    );
+
+    await pressOpenFavorite();
+    await vi.waitFor(() =>
+      expect(state.openUrl).toHaveBeenCalledWith("zed://ssh/sol/work/project"),
+    );
+  });
 });
 
 describe("host editor access", () => {

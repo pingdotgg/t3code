@@ -9,10 +9,11 @@ import {
   type EditorId,
   type RemoteOpenTarget,
 } from "@t3tools/contracts/editor";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 
 import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetadata";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -169,20 +170,30 @@ export function remoteFallbackEditors(identity: BrowserIdentity): ReadonlyArray<
   return os === "iOS" || os === "Android" ? [] : REMOTE_FALLBACK_EDITORS;
 }
 
-// The probe spawns processes, so it runs once per page; the picker refreshes an empty result,
-// which stays in place during the retry so VS Code is not offered meanwhile.
-const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
-  const probe = window.desktopBridge?.probeRemoteEditors;
-  probe?.().then(
-    (ids) => {
-      get.setSelf(ids.filter((id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id)));
-    },
-    () => undefined,
-  );
-  return Option.getOrElse(get.self<ReadonlyArray<EditorId>>(), () =>
-    remoteFallbackEditors(navigator),
-  );
-}).pipe(Atom.keepAlive, Atom.withLabel("remote-capable-editors"));
+async function probeRemoteCapableEditors(
+  bridge: DesktopBridge,
+): Promise<ReadonlyArray<EditorId> | null> {
+  try {
+    const ids = await bridge.probeRemoteEditors();
+    return ids.filter((id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id));
+  } catch {
+    return null;
+  }
+}
+
+// The probe spawns processes, so it runs once per page. An empty result is checked again only
+// when the user reaches for an editor.
+const remoteCapableEditorsAtom = Atom.writable(
+  (get): ReadonlyArray<EditorId> => {
+    if (window.desktopBridge) {
+      void probeRemoteCapableEditors(window.desktopBridge).then((editors) => {
+        if (editors !== null) get.setSelf(editors);
+      });
+    }
+    return remoteFallbackEditors(navigator);
+  },
+  (ctx, editors: ReadonlyArray<EditorId>) => ctx.setSelf(editors),
+).pipe(Atom.keepAlive, Atom.withLabel("remote-capable-editors"));
 
 const NO_EDITORS: ReadonlyArray<EditorId> = [];
 const selectEditors = (editors: ReadonlyArray<EditorId>) => editors;
@@ -196,8 +207,17 @@ export function useRemoteCapableEditors(mode: RemoteOpenMode | null): ReadonlyAr
   );
 }
 
-export function useRefreshRemoteCapableEditors() {
-  return useAtomRefresh(remoteCapableEditorsAtom);
+/** Scans this computer again and resolves to what it found. Null in a browser, which cannot scan. */
+export function useRediscoverRemoteEditors(): (() => Promise<ReadonlyArray<EditorId>>) | null {
+  const setEditors = useAtomSet(remoteCapableEditorsAtom);
+  const bridge = window.desktopBridge;
+  if (!bridge) return null;
+  return async () => {
+    const editors = await probeRemoteCapableEditors(bridge);
+    if (editors === null) return [];
+    setEditors(editors);
+    return editors;
+  };
 }
 
 /** Resolves false when the desktop refuses the URL, including unsupported editor schemes. */

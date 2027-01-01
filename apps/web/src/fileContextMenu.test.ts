@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
     environment: { platform: { os: "linux" } },
   },
   remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
+  remoteEditors: [] as readonly string[],
   openInEditor: vi.fn(async () => ({ _tag: "Success" })),
   openRemoteEditorUrl: vi.fn(async (_url: string) => true),
 }));
@@ -34,7 +35,8 @@ vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInE
 vi.mock(import("./remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => state.remoteOpen,
-  useRemoteCapableEditors: () => ["vscode"],
+  useRemoteCapableEditors: () => state.remoteEditors as never,
+  useRediscoverRemoteEditors: () => async () => ["vscode"],
   openRemoteEditorUrl: state.openRemoteEditorUrl,
 }));
 
@@ -53,13 +55,17 @@ describe("useFileContextMenu", () => {
     state.openInEditor.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
-    expect(menu.buildItems(BASE_TARGET)).toEqual([]);
+    expect(await menu.buildItems(BASE_TARGET)).toEqual([]);
     await menu.activate("open", BASE_TARGET);
     await menu.activate("editor:vscode", BASE_TARGET);
     expect(state.openInEditor).not.toHaveBeenCalled();
   });
 
-  it("opens files over SSH remote links instead of on the server host", async () => {
+  it.each<[string, readonly string[]]>([
+    ["a known editor", ["vscode"]],
+    ["an editor found when the menu opens", []],
+  ])("opens files over SSH remote links with %s", async (_source, remoteEditors) => {
+    state.remoteEditors = remoteEditors;
     state.remoteOpen = {
       state: { mode: "remote-links", host: { kind: "ssh-alias", host: "box", username: "me" } },
       isResolved: true,
@@ -68,7 +74,7 @@ describe("useFileContextMenu", () => {
     state.openRemoteEditorUrl.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
-    expect(menu.buildItems(BASE_TARGET)).toEqual([
+    expect(await menu.buildItems(BASE_TARGET)).toEqual([
       {
         id: "open-with",
         label: "Open with",
@@ -90,7 +96,7 @@ describe("useFileContextMenu", () => {
     state.openInEditor.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
-    expect(menu.buildItems(BASE_TARGET).map((item) => item.id)).toEqual([
+    expect((await menu.buildItems(BASE_TARGET)).map((item) => item.id)).toEqual([
       "open",
       "reveal-in-folder",
       "open-with",
