@@ -7129,6 +7129,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
       retireProcess: Effect.suspend(() => connection.retire ?? Effect.void),
+      ...(connection.external ? { processOutlivesSession: true as const } : {}),
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,

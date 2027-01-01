@@ -42,6 +42,7 @@ export interface StoryProviderConfig {
   readonly reportsLaunchNoticeReads?: boolean;
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
+  readonly processOutlivesSession?: true;
   readonly rollbackKeepsBackgroundWork?: true;
   /** Commands the provider has when a turn starts, read as OpenCode reads its live list. */
   readonly commands?: ReadonlyArray<string>;
@@ -199,6 +200,9 @@ export const make = (input: {
         reportsLaunchNoticeReads: input.config.reportsLaunchNoticeReads === true,
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
+          : {}),
+        ...(input.config.processOutlivesSession === true
+          ? { processOutlivesSession: true as const }
           : {}),
         ...(input.config.hasPendingBackgroundWork === undefined
           ? {}

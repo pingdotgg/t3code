@@ -3019,15 +3019,17 @@ export const layer: Layer.Layer<
                     droppedPrompt && input.loadDroppedInlineHandoffs !== undefined
                       ? yield* input.loadDroppedInlineHandoffs()
                       : undefined;
+                  // The releaser of a session T3 closed ends these calls only when they end with the process.
+                  // On a process that outlives the session, only a confirmed interrupt proves they ended.
+                  const closedWithSession =
+                    openRootToolCalls.size > 0 &&
+                    input.session.backgroundTasksEndWithProcess !== true &&
+                    !(interruptUnconfirmed && input.session.processOutlivesSession === true);
                   // After a failed write, the interrupt above ends the open turn's tool calls unrecorded.
                   // A turn that had already ended keeps its background work for the next run to track.
-                  // A session T3 closed leaves the open turn's calls to its releaser, which settles them
-                  // only for runtimes whose background tasks end with the process.
                   const toolCallsLost =
                     runtimeLost ||
-                    (openRootTurnId !== null &&
-                      (streamError === undefined ||
-                        input.session.backgroundTasksEndWithProcess !== true));
+                    (openRootTurnId !== null && (streamError === undefined || closedWithSession));
                   let toolCallsReadFailureLogged = false;
                   // Read again on each write retry: the database that failed the run may fail this too.
                   const loadLostToolCalls = toolCallsLost

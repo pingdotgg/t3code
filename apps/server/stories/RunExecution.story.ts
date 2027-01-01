@@ -983,6 +983,38 @@ describe("Regressions: Run Execution", () => {
     );
   });
 
+  it.effect.each([true, false])(
+    "[#70637] a command on a server that outlives its session ends only if the interrupt is confirmed (%s)",
+    (confirmed) => {
+      const name = `closed-external-session-${confirmed ? "confirmed" : "refused"}`;
+      const t1 = Thread.ref(name);
+      const externalStory = Story.make({
+        name,
+        providers: { opencode: { driver: "opencode", processOutlivesSession: true } },
+      });
+      return externalStory(
+        Story.runningTurn(t1, "build"),
+        Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
+        Story.closeSession(t1),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        confirmed
+          ? Story.succeed(Provider.interruptTurn)
+          : Story.fail(Provider.interruptTurn, Provider.interruptError("interrupt refused")),
+        Story.advance("30 seconds"),
+        Story.runs(t1, ["failed"]),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.turnItems.flatMap((item) => (item.type === "command_execution" ? [item.status] : [])),
+            [confirmed ? "interrupted" : "running"],
+          );
+        }),
+        Story.shell(t1, (shell) =>
+          assert.lengthOf(shell.pendingBackgroundTasks ?? [], confirmed ? 0 : 1),
+        ),
+      );
+    },
+  );
+
   it.effect("[#65778] a native child's completion is stored once writes work again", () => {
     const parent = Thread.ref("failed-completion-parent");
     const child = Thread.ref("failed-completion-child");

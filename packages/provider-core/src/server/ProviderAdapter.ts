@@ -966,6 +966,11 @@ export interface ProviderAdapterSessionRuntime {
    */
   readonly backgroundTasksEndWithProcess?: true;
   /**
+   * Set when T3 does not own the process, such as an external server. Closing the session then
+   * ends its commands only if the provider confirms an interrupt.
+   */
+  readonly processOutlivesSession?: true;
+  /**
    * Whether a network change may now end an idle session before its timeout, or unload the idle
    * thread of a shared one. Set it only if that closes the connection to the model, the agent can
    * resume the conversation, and T3 sees the background work and dev servers it started.
