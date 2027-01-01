@@ -2,9 +2,7 @@ import {
   memo,
   useEffect,
   useImperativeHandle,
-  useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
   type MouseEventHandler,
   type PointerEventHandler,
   type ReactNode,
@@ -33,8 +31,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   alternateComposerDispatchAction,
   resolveComposerDispatchMode,
-  stopPressRepeatsSend,
-  type ComposerPress,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 
 interface PendingActionState {
@@ -110,21 +106,6 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
 
 export type StopPhase = "pending" | "timedOut" | "landed" | null;
 
-/** Where and with what a click was made. Null for the keyboard, which cannot repeat a click. */
-function pointerPress(event: ReactMouseEvent): ComposerPress | null {
-  if (event.detail === 0) return null;
-  const native = event.nativeEvent;
-  return {
-    at: performance.now(),
-    x: event.clientX,
-    y: event.clientY,
-    // Read by shape: a pop-out's events come from another window's PointerEvent, and some
-    // browsers still send a plain MouseEvent for click, which names no input.
-    source:
-      "pointerType" in native && typeof native.pointerType === "string" ? native.pointerType : null,
-  };
-}
-
 /** Lets the stop shortcut go through the same pending Stop state as a click. */
 export interface ComposerStopHandle {
   requestStop: () => void;
@@ -183,122 +164,6 @@ export function useStopPhase(input: {
     },
   }));
   return [stopPhase, setStopPhase, requestStop] as const;
-}
-
-function StopGenerationButton({
-  stopPhase,
-  canOperateThread,
-  insidePendingAction,
-  stopShortcutLabel,
-  preserveComposerFocusOnPointerDown,
-  onStop,
-}: {
-  stopPhase: StopPhase;
-  canOperateThread: boolean;
-  insidePendingAction: boolean;
-  stopShortcutLabel: string | null;
-  preserveComposerFocusOnPointerDown: boolean;
-  onStop: MouseEventHandler;
-}) {
-  const gt = useGT();
-  const isStopDisabled = stopPhase === "pending";
-  return (
-    <SharedTooltipTrigger
-      render={
-        <button
-          type="button"
-          className={cn(
-            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none",
-            insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
-          )}
-          onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
-          disabled={!canOperateThread || isStopDisabled}
-          onClick={onStop}
-          aria-label={stopPhase === "pending" ? gt`Stopping` : gt`Stop generation`}
-        />
-      }
-      label={
-        stopPhase === "pending"
-          ? gt`Stopping…`
-          : stopShortcutLabel
-            ? gt`Interrupt (${{ shortcut: stopShortcutLabel }})`
-            : gt({ context: "verb, stops the running agent" })`Interrupt`
-      }
-    >
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-        <rect x="2" y="2" width="8" height="8" rx="1.5" />
-      </svg>
-    </SharedTooltipTrigger>
-  );
-}
-
-/** The collapsed mobile composer's Stop, shown in place of `children` while a turn can be stopped. */
-export function CollapsedComposerStopAction({
-  children,
-  stopShortcutLabel = null,
-  canOperateThread,
-  canInterrupt,
-  runId,
-  hasSendableContent,
-  isEditingQueuedMessage,
-  onInterrupt,
-  stopRef,
-}: {
-  children: ReactNode;
-  stopShortcutLabel?: string | null;
-  canOperateThread: boolean;
-  canInterrupt: boolean;
-  runId: string | null;
-  hasSendableContent: boolean;
-  isEditingQueuedMessage: boolean;
-  onInterrupt: () => void;
-  stopRef?: Ref<ComposerStopHandle | null> | undefined;
-}) {
-  const [stopPhase, , requestStop] = useStopPhase({
-    runId,
-    canInterrupt,
-    canOperateThread,
-    onInterrupt,
-    stopRef,
-  });
-  // Stop takes the clicked action's place, so the second half of a double click would land on it.
-  const sendPress = useRef<ComposerPress | null>(null);
-  const guardLandedClick: MouseEventHandler = (event) => {
-    if (stopPhase === "landed") event.stopPropagation();
-    else sendPress.current = pointerPress(event);
-  };
-  const clickStop: MouseEventHandler = (event) => {
-    const press = pointerPress(event);
-    if (press && sendPress.current && stopPressRepeatsSend(sendPress.current, press)) return;
-    requestStop(true);
-  };
-  if (
-    !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
-    hasSendableContent ||
-    isEditingQueuedMessage
-  ) {
-    return (
-      <span className="contents" onClickCapture={guardLandedClick}>
-        {children}
-      </span>
-    );
-  }
-  return (
-    <span
-      data-chat-composer-transition-actions="true"
-      data-chat-composer-collapsed-controls="true"
-      className="flex shrink-0"
-    >
-      <StopGenerationButton
-        stopPhase={stopPhase}
-        canOperateThread={canOperateThread}
-        insidePendingAction={false}
-        stopShortcutLabel={stopShortcutLabel}
-        preserveComposerFocusOnPointerDown
-        onStop={clickStop}
-      />
-    </span>
-  );
 }
 
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({

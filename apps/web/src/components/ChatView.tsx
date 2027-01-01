@@ -2271,9 +2271,7 @@ export default function ChatView(props: ChatViewProps) {
       !readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope)
     )
       return;
-    // The timeline and the collapsed composer each show Stop; keep both pending together.
     timelineStopRef.current?.showPending();
-    composerRef.current?.showStopPending();
     const result = await interruptThreadTurn({
       environmentId,
       input: { threadId: activeThread.id },
@@ -3514,7 +3512,7 @@ export default function ChatView(props: ChatViewProps) {
         ) {
           return false;
         }
-        if (!event.repeat && composerRef.current?.requestStop() !== true) {
+        if (!event.repeat) {
           if (timelineStopRef.current !== null) timelineStopRef.current.requestStop();
           else void onInterruptStable();
         }
@@ -4638,7 +4636,6 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 phase={phase}
                                 canSteer={canSteer}
-                                canInterrupt={canInterruptRunningThread}
                                 isSendBusy={
                                   (isSendBusy && !sendQueuesBehindSetup) ||
                                   (setupQueueSendThreadKey !== null &&
@@ -4741,7 +4738,6 @@ export default function ChatView(props: ChatViewProps) {
                                 onSteerNextQueuedMessage={steerNextQueuedMessageStable}
                                 threadOwesWork={threadOwesWorkStable}
                                 captureDetachedSend={captureDetachedSend}
-                                onInterrupt={onInterruptStable}
                                 onSelectActivePendingUserInputOption={
                                   onSelectActivePendingUserInputOptionStable
                                 }
