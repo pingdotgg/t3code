@@ -56,7 +56,7 @@ export function WorkspaceToolbar(props: {
   const { panes } = useWorkspacePaneState();
   const searchRef = useRef<SearchBarCommands>(null);
   const openPullRequestReference = useOpenPullRequestReference();
-  const settingsMenu = useSettingsEnvironmentMenu();
+  const settingsMenu = useSettingsEnvironmentMenu({ shown: workspace.settingsOpen });
   const openHiddenSettings = useOpenHiddenSettings();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;

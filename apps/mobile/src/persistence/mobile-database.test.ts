@@ -3,11 +3,16 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
 
 import * as MobileDatabase from "./mobile-database";
 import { makeSqliteTestDatabase } from "./mobile-database.testkit";
+import * as MobilePreferences from "./mobile-preferences";
+import * as MobileSecureStorage from "./mobile-secure-storage";
+
+vi.mock("expo-secure-store", () => ({}));
 
 const openTestDatabase = Effect.fn("openTestDatabase")(function* (
   options?: Parameters<typeof makeSqliteTestDatabase>[0],
@@ -241,6 +246,33 @@ describe("startup cache rows", () => {
       const kinds = sqlite.prepare("SELECT DISTINCT kind FROM client_cache").all();
       expect(known).toEqual(expect.arrayContaining(kinds.map(({ kind }) => kind)));
       expect(yield* database.inspectCaches).toMatchObject([{ kind: "shell", recordCount: 2 }]);
+    }),
+  );
+
+  it.effect("keeps the phone's hinge out of the cache rows that a rollback has to list", () =>
+    Effect.gen(function* () {
+      const { sqlite, database } = yield* openTestDatabase();
+      const preferences = MobilePreferences.layer.pipe(
+        Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, database)),
+        Layer.provide(
+          Layer.succeed(MobileSecureStorage.MobileSecureStorage, {
+            getItem: () => Effect.succeed(null),
+            setItem: () => Effect.void,
+            removeItem: () => Effect.void,
+          }),
+        ),
+      );
+      const store = yield* MobilePreferences.MobilePreferencesStore.pipe(
+        Effect.provide(preferences),
+      );
+      yield* store.savePatch({ hingelessDeviceModel: "iPhone16,1" });
+      expect((yield* store.load).hingelessDeviceModel).toBe("iPhone16,1");
+      expect(sqlite.prepare("SELECT COUNT(*) AS count FROM client_cache").get()).toEqual({
+        count: 0,
+      });
+      expect(yield* database.inspectCaches).toEqual([]);
+      yield* store.savePatch({ hingelessDeviceModel: null });
+      expect(yield* store.load).toEqual({});
     }),
   );
 });
