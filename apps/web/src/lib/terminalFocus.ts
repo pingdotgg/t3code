@@ -3,7 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
-import { isThreadPoppedOut } from "../threadPopoutStore";
+import { isThreadPoppedOut, useThreadPopoutStore } from "../threadPopoutStore";
 
 export type TerminalFocusOwner = "drawer" | "right-panel";
 
@@ -46,11 +46,9 @@ const lastThreadFocus = new Map<
 // One request at a time: the newest terminal the user asked for wins, so an
 // older request never fires later and steals focus.
 let pendingFocus: { readonly threadKey: string; readonly terminalId: string } | null = null;
-// The thread ChatView currently shows, and the thread a navigating handler
-// asked to focus a terminal in. The mark outlives `pendingFocus`: the new
+// The navigation mark outlives `pendingFocus`: the new
 // thread's viewports mount and consume the handler's request in the commit's
 // layout phase, before ChatView's thread-enter effect runs.
-let enteredThreadKey: string | null = null;
 // Drawer visibility reruns reuse the root; a remounted chat must not inherit parked requests.
 const lastEnteredThreadByRoot = new WeakMap<HTMLElement, string>();
 let navigationRequestThreadKey: string | null = null;
@@ -132,7 +130,8 @@ export function focusPanelTerminalAfterClose(
  */
 export function focusTerminalOnNavigation(threadRef: ScopedThreadRef, terminalId: string): void {
   const threadKey = scopedThreadKey(threadRef);
-  navigationRequestThreadKey = threadKey === enteredThreadKey ? null : threadKey;
+  const entered = Array.from(reentryTargets).some((target) => target.threadKey === threadKey);
+  navigationRequestThreadKey = entered ? null : threadKey;
   focusTerminal(threadRef, terminalId);
 }
 
@@ -142,14 +141,19 @@ export function restoreFocusOnThreadEnter(
   content: { readonly root: HTMLElement; readonly focusComposer: (sideChatId?: string) => void },
 ): () => void {
   const threadKey = scopedThreadKey(threadRef);
+  const inThisWindow = (key: string) => {
+    const popout = useThreadPopoutStore.getState().popouts.find((entry) => entry.key === key);
+    return (popout?.window.document ?? globalThis.document) === content.root.ownerDocument;
+  };
+  const navigationHere = navigationRequestThreadKey && inThisWindow(navigationRequestThreadKey);
+  const pendingHere = pendingFocus && inThisWindow(pendingFocus.threadKey);
   const requestedByHandler =
-    navigationRequestThreadKey === threadKey ||
+    (navigationHere && navigationRequestThreadKey === threadKey) ||
     (lastEnteredThreadByRoot.get(content.root) === threadKey &&
       pendingFocus?.threadKey === threadKey);
-  if (!requestedByHandler) pendingFocus = null;
+  if (!requestedByHandler && pendingHere) pendingFocus = null;
   lastEnteredThreadByRoot.set(content.root, threadKey);
-  navigationRequestThreadKey = null;
-  enteredThreadKey = threadKey;
+  if (navigationHere) navigationRequestThreadKey = null;
   const isTerminalElement = (element: Element) =>
     element.closest("[data-terminal-owner]") !== null ||
     Array.from(focusTargets).some((target) => target.element?.contains(element));
@@ -235,7 +239,9 @@ export function restoreFocusOnThreadEnter(
         (activeSurface?.kind === "terminal" &&
           activeSurface.terminalIds.includes(previous.terminalId)))
     ) {
-      focusTerminal(threadRef, previous.terminalId);
+      if (pendingFocus && !inThisWindow(pendingFocus.threadKey)) {
+        focusMountedTarget(threadKey, previous.terminalId);
+      } else focusTerminal(threadRef, previous.terminalId);
     } else content.focusComposer();
   };
   if (requestedByHandler) remember();
@@ -247,8 +253,6 @@ export function restoreFocusOnThreadEnter(
     content.root.ownerDocument.removeEventListener("focusin", onFocusIn);
     content.root.ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
     content.root.ownerDocument.removeEventListener("keydown", onKeyDown, true);
-    // A handler navigating elsewhere marks its target before this cleanup runs.
-    if (enteredThreadKey === threadKey) enteredThreadKey = null;
   };
 }
 

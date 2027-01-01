@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { revealThreadTerminal } from "./revealThreadTerminal";
 
 import {
   consumePendingTerminalFocus,
@@ -63,9 +64,9 @@ describe("focusTerminalViewport", () => {
   });
 });
 
-function enterOtherThread(threadId: string) {
+function enterOtherThread(threadId: string, doc = document) {
   restoreFocusOnThreadEnter(scopeThreadRef(EnvironmentId.make("env"), ThreadId.make(threadId)), {
-    root: document.createElement("div"),
+    root: doc.createElement("div"),
     focusComposer: () => {},
   })();
 }
@@ -170,6 +171,28 @@ describe("thread focus restoration", () => {
     using _leave = { [Symbol.dispose]: thread.enter() };
 
     expect(document.activeElement).toBe(panel.input);
+  });
+
+  it("keeps a sidebar terminal request when a pop-out enters before the terminal mounts", () => {
+    using thread = mountThread("sidebar-target");
+    revealThreadTerminal(thread.ref, "drawer", { sheetLayout: false });
+
+    enterOtherThread("popout", document.implementation.createHTMLDocument());
+    using drawer = thread.mountTerminal("drawer");
+    using _leave = { [Symbol.dispose]: thread.enter() };
+
+    expect(document.activeElement).toBe(drawer.input);
+  });
+
+  it("cancels a sidebar terminal request when the same window enters a different thread", () => {
+    using thread = mountThread("abandoned-target");
+    revealThreadTerminal(thread.ref, "drawer", { sheetLayout: false });
+
+    enterOtherThread("other-destination");
+    using _leave = { [Symbol.dispose]: thread.enter() };
+    using _drawer = thread.mountTerminal("drawer");
+
+    expect(document.activeElement).toBe(thread.composer);
   });
 
   it("falls back to the composer when the remembered drawer terminal was closed", () => {
