@@ -17,7 +17,7 @@ const OPERATOR_AFTER_COMMENT =
 const OPERATOR_BREAK = /\r?\n(?=[ \t]*[=-][ \t]*\r?(?:\n|$))(?<!(?<!\\)(?:\\\\)*%[^\n]*\n)/g;
 const QUOTE_OR_HEADING_START = /^[ \t]*(?:>|#{1,6}[ \t])/;
 // An opener with nothing but list and footnote markers before it.
-const BLOCK_OPENER = /^\s*(?:(?:[-+*]|\d{1,9}[.)]|\[\^[^\]\s]+\]:)[ \t]+)*\\\[\s*$/;
+const BLOCK_OPENER = /^\s*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+|\[\^[^\]\s]+\]:[ \t]*)*\\\[\s*$/;
 // A number other than 1 starts a list item only where no paragraph is open, else it is prose.
 const MAYBE_PROSE_MARKER = /^\s*(?!1[.)])\d/;
 
