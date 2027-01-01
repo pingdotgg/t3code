@@ -23,7 +23,9 @@ import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
@@ -35,6 +37,7 @@ import { beforeEach, expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
@@ -4995,4 +4998,205 @@ it.live(
         expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+const makeLayerWithMcpRegistry = (options: McpSessionRegistry.McpSessionRegistryOptions = {}) => {
+  const fakeHttpServer = HttpServer.HttpServer.of({
+    address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 43123),
+    serve: (() => Effect.void) as HttpServer.HttpServer["Service"]["serve"],
+  });
+  const registryLayer = Layer.effect(
+    McpSessionRegistry.McpSessionRegistry,
+    McpSessionRegistry.__testing.make(options),
+  ).pipe(
+    Layer.provide(Layer.succeed(HttpServer.HttpServer, fakeHttpServer)),
+    Layer.provideMerge(dependencies),
+  );
+  return ServerBrowser.layer.pipe(Layer.provideMerge(registryLayer));
+};
+
+it.effect(
+  "closes unheld agent tabs, popups, and hidden desktop tabs when their MCP session ends or expires",
+  () => {
+    let now = 1_000;
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* ServerBrowser.ServerBrowser;
+        const broker = yield* Broker.PreviewAutomationBroker;
+        const manager = yield* Manager.PreviewManager;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        yield* Effect.yieldNow;
+
+        const issueScope = (threadId: ThreadId) =>
+          registry
+            .issue({ threadId, providerInstanceId: ProviderInstanceId.make("codex") })
+            .pipe(
+              Effect.flatMap((issued) =>
+                registry
+                  .resolve(issued.config.authorizationHeader.replace(/^Bearer\s+/, ""))
+                  .pipe(Effect.map((resolved) => ({ issued, scope: resolved! }))),
+              ),
+            );
+
+        const threadId = scope.thread.threadId;
+        const sessionA = yield* issueScope(threadId);
+        const sessionB = yield* issueScope(threadId);
+
+        // User-opened tab (no automationOwner) must never be closed by MCP session revocation.
+        const userTab = yield* manager.open({ threadId, runtime: "server" });
+        const tabA = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: sessionA.scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+        const pageA = contexts.at(-1)!.page;
+        const tabB = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: sessionB.scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+        // Spawn a hidden popup from sessionA's tab; it inherits sessionA's automationOwner.
+        const events = yield* manager.subscribeEvents;
+        pageA.emit("popup", makeContext().page);
+        let popupEvent = yield* PubSub.take(events);
+        while (popupEvent.type !== "opened") popupEvent = yield* PubSub.take(events);
+        const popupTabId = popupEvent.snapshot.tabId;
+
+        // Live sibling sessions remain isolated with agentMismatch.
+        const mismatch = yield* broker
+          .invoke<void>({
+            scope: sessionB.scope,
+            tabId: PreviewTabId.make(tabA.tabId!),
+            operation: "close",
+            input: {},
+          })
+          .pipe(Effect.flip);
+        expect(mismatch._tag).toBe("PreviewAutomationControlInterruptedError");
+        if (mismatch._tag === "PreviewAutomationControlInterruptedError") {
+          expect(mismatch.reason).toBe("agentMismatch");
+        }
+
+        // Revoking sessionA closes both its tab and popup, leaving sessionB and userTab intact.
+        yield* registry.revokeProviderSession(sessionA.issued.config.providerSessionId);
+        const afterRevokeA = (yield* manager.list({ threadId })).sessions.map((s) => s.tabId);
+        expect(afterRevokeA).not.toContain(tabA.tabId);
+        expect(afterRevokeA).not.toContain(popupTabId);
+        expect(afterRevokeA).toContain(tabB.tabId);
+        expect(afterRevokeA).toContain(userTab.tabId);
+
+        // A hidden desktop-attached agent tab (reveal: false) also closes immediately on revoke.
+        desktopRendersNext = true;
+        const sessionC = yield* issueScope(threadId);
+        const desktopTabC = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: sessionC.scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+        yield* registry.revokeProviderSession(sessionC.issued.config.providerSessionId);
+        expect((yield* manager.list({ threadId })).sessions.map((s) => s.tabId)).not.toContain(
+          desktopTabC.tabId,
+        );
+
+        // Idle-expired MCP credentials close unheld tabs when expiry is observed on resolve or next open.
+        const sessionD = yield* issueScope(threadId);
+        const tabD = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: sessionD.scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+        const tokenD = sessionD.issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+        now += 101;
+        // sessionB expired silently without resolve; sessionD expires via resolve.
+        expect(yield* registry.resolve(tokenD)).toBeUndefined();
+        expect((yield* manager.list({ threadId })).sessions.map((s) => s.tabId)).not.toContain(
+          tabD.tabId,
+        );
+        // Opening a new tab sweeps silently expired sessionB's tab too.
+        const sessionE = yield* issueScope(threadId);
+        const tabE = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: sessionE.scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+        const remaining = (yield* manager.list({ threadId })).sessions.map((s) => s.tabId);
+        expect(remaining).not.toContain(tabB.tabId);
+        expect(remaining).toContain(tabE.tabId);
+        expect(remaining).toContain(userTab.tabId);
+      }),
+    ).pipe(Effect.provide(makeLayerWithMcpRegistry({ livenessWindowMs: 100, now: () => now })));
+  },
+);
+
+it.effect(
+  "keeps a tab open while held by a viewer after session revocation and closes it once released",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const browser = yield* ServerBrowser.ServerBrowser;
+        const broker = yield* Broker.PreviewAutomationBroker;
+        const manager = yield* Manager.PreviewManager;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        yield* Effect.yieldNow;
+
+        const threadId = scope.thread.threadId;
+        const issued = yield* registry.issue({
+          threadId,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        });
+        const sessionScope = (yield* registry.resolve(
+          issued.config.authorizationHeader.replace(/^Bearer\s+/, ""),
+        ))!;
+        const opened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: sessionScope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+        const tabId = opened.tabId!;
+
+        // A streamed viewer (even paused) holds the tab open indefinitely after session revocation.
+        const viewerScope = yield* Scope.make();
+        const viewer = yield* browser
+          .attachViewer(viewerInput(tabId, true))
+          .pipe(Scope.provide(viewerScope));
+        yield* viewer.setPaused(true);
+
+        yield* registry.revokeThread(threadId);
+        expect((yield* manager.list({ threadId })).sessions.map((s) => s.tabId)).toContain(tabId);
+
+        // Once the last viewer disconnects, the dead-session tab closes immediately.
+        yield* Scope.close(viewerScope, Exit.void);
+        expect((yield* manager.list({ threadId })).sessions.map((s) => s.tabId)).not.toContain(
+          tabId,
+        );
+
+        // A shown desktop tab also stays open across revocation until hidden.
+        desktopRendersNext = true;
+        const issuedDesktop = yield* registry.issue({
+          threadId,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        });
+        const desktopScope = (yield* registry.resolve(
+          issuedDesktop.config.authorizationHeader.replace(/^Bearer\s+/, ""),
+        ))!;
+        const desktopOpened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: desktopScope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+        const desktopTabId = desktopOpened.tabId!;
+        shownDesktopTabs.add(desktopTabId);
+
+        yield* registry.revokeProviderSession(issuedDesktop.config.providerSessionId);
+        expect((yield* manager.list({ threadId })).sessions.map((s) => s.tabId)).toContain(
+          desktopTabId,
+        );
+
+        // Once desktop stops showing it, the next sweep / open cleans it up.
+        shownDesktopTabs.delete(desktopTabId);
+        yield* TestClock.adjust("1 minute");
+        expect((yield* manager.list({ threadId })).sessions.map((s) => s.tabId)).not.toContain(
+          desktopTabId,
+        );
+      }),
+    ).pipe(Effect.provide(makeLayerWithMcpRegistry())),
 );

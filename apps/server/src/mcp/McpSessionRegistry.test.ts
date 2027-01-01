@@ -262,3 +262,66 @@ it.effect.each(["provider-session", "thread", "all"] as const)(
       expect(yield* registry.resolve(token)).toBeUndefined();
     }),
 );
+
+it.effect(
+  "tracks live provider sessions and notifies scoped revoke listeners on revocation and expiry",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let timestamp = 1_000;
+        const registry = yield* makeRegistry(() => timestamp);
+        const threadA = ThreadId.make("thread-a");
+        const threadB = ThreadId.make("thread-b");
+        const events: Array<McpSessionRegistry.McpSessionRevocation> = [];
+        yield* registry.registerOnRevoke((revocation) =>
+          Effect.sync(() => {
+            events.push(revocation);
+          }),
+        );
+
+        const sessionA = yield* registry.issue({
+          threadId: threadA,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        });
+        const sessionB = yield* registry.issue({
+          threadId: threadB,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        });
+        const tokenA = sessionA.config.authorizationHeader.replace(/^Bearer\s+/, "");
+
+        expect(yield* registry.isProviderSessionLive(sessionA.config.providerSessionId)).toBe(true);
+        expect(yield* registry.isProviderSessionLive(sessionB.config.providerSessionId)).toBe(true);
+
+        // Silent idle expiry makes isProviderSessionLive false even before resolve runs.
+        timestamp += 101;
+        expect(yield* registry.isProviderSessionLive(sessionA.config.providerSessionId)).toBe(
+          false,
+        );
+        expect(yield* registry.resolve(tokenA)).toBeUndefined();
+        expect(yield* registry.resolve(tokenA)).toBeUndefined();
+        expect(events).toEqual([
+          { type: "providerSession", providerSessionId: sessionA.config.providerSessionId },
+        ]);
+
+        // Refreshing an unrevoked expired session restores liveness until explicit revocation.
+        yield* registry.touch(threadA);
+        expect(yield* registry.isProviderSessionLive(sessionA.config.providerSessionId)).toBe(true);
+
+        yield* registry.revokeProviderSession(sessionA.config.providerSessionId);
+        expect(yield* registry.isProviderSessionLive(sessionA.config.providerSessionId)).toBe(
+          false,
+        );
+        yield* registry.revokeThread(threadB);
+        expect(yield* registry.isProviderSessionLive(sessionB.config.providerSessionId)).toBe(
+          false,
+        );
+        yield* registry.revokeAll;
+        expect(events).toEqual([
+          { type: "providerSession", providerSessionId: sessionA.config.providerSessionId },
+          { type: "providerSession", providerSessionId: sessionA.config.providerSessionId },
+          { type: "thread", threadId: threadB },
+          { type: "all" },
+        ]);
+      }),
+    ),
+);

@@ -96,6 +96,7 @@ import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -466,6 +467,7 @@ interface ServerTab {
   earlierRequests: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
+  revealed: boolean;
   agentOperating: boolean;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
@@ -653,6 +655,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
+  const mcpSessionRegistry = yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry);
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -1400,6 +1403,7 @@ const make = Effect.gen(function* () {
       earlierRequests: [],
       actionTimeline: [],
       control,
+      revealed: snapshot.reveal !== false,
       agentOperating: false,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
@@ -1678,7 +1682,10 @@ const make = Effect.gen(function* () {
     // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
     page.on("popup", (popup) => void adoptPopup(tab, popup));
     const key = tabKey(tab.threadId, tab.tabId);
-    if (closedPendingTabs.delete(key)) {
+    if (
+      closedPendingTabs.delete(key) ||
+      (!isHeldByViewer(tab) && (await runPromise(isOwnerSessionDead(tab))))
+    ) {
       if (desktop) {
         tab.closing = true;
         await unloadDesktopPage(tab).catch(Function.constVoid);
@@ -2158,6 +2165,91 @@ const make = Effect.gen(function* () {
 
   const isVisible = (tab: ServerTab, explicitReveal = false) =>
     hasActiveViewer(tab) || (tab.desktop !== null && desktopChannel.isShown(tab, !explicitReveal));
+
+  const isHeldByViewer = (tab: ServerTab) =>
+    tab.viewers.size > 0 ||
+    tab.recording !== null ||
+    (tab.desktop !== null &&
+      (desktopChannel.isShown(tab, tab.revealed) || desktopChannel.isRecording(tab)));
+
+  const matchesRevocation = (
+    agentId: string | null,
+    revocation: McpSessionRegistry.McpSessionRevocation,
+  ) => {
+    if (agentId === null) return false;
+    const parsed = PreviewAutomationBroker.parseAutomationOwner(agentId);
+    if (parsed === undefined) return false;
+    switch (revocation.type) {
+      case "all":
+        return true;
+      case "thread":
+        return parsed.threadId === revocation.threadId;
+      case "providerSession":
+        return parsed.providerSessionId === revocation.providerSessionId;
+    }
+  };
+
+  const isOwnerSessionDead = Effect.fn("ServerBrowser.isOwnerSessionDead")(function* (
+    tab: ServerTab,
+  ) {
+    if (Option.isNone(mcpSessionRegistry) || tab.control.agentId === null) return false;
+    const parsed = PreviewAutomationBroker.parseAutomationOwner(tab.control.agentId);
+    if (parsed === undefined) return false;
+    return !(yield* mcpSessionRegistry.value.isProviderSessionLive(parsed.providerSessionId));
+  });
+
+  const closingTabs = new Set<ServerTab>();
+  const closeUnheldTab = Effect.fn("ServerBrowser.closeUnheldTab")(function* (tab: ServerTab) {
+    const key = tabKey(tab.threadId, tab.tabId);
+    if (tabs.get(key) !== tab || tab.closing || closingTabs.has(tab) || isHeldByViewer(tab)) return;
+    closingTabs.add(tab);
+    yield* manager.close({ threadId: tab.threadId, tabId: tab.tabId }).pipe(
+      Effect.ignore,
+      Effect.ensuring(
+        Effect.sync(() => {
+          closedSessions.add(key);
+          try {
+            dropTab(tab, false);
+          } finally {
+            closedSessions.delete(key);
+            closingTabs.delete(tab);
+          }
+        }),
+      ),
+    );
+  });
+
+  const closeIfOwnerSessionDead = Effect.fn("ServerBrowser.closeIfOwnerSessionDead")(function* (
+    tab: ServerTab,
+  ) {
+    if (isHeldByViewer(tab)) return;
+    if (yield* isOwnerSessionDead(tab)) {
+      yield* closeUnheldTab(tab);
+    }
+  });
+
+  const closeDeadSessionTabs = Effect.fn("ServerBrowser.closeDeadSessionTabs")(function* () {
+    if (Option.isNone(mcpSessionRegistry)) return;
+    yield* Effect.forEach([...tabs.values()], closeIfOwnerSessionDead, { discard: true });
+  });
+
+  const closeTabsForRevocation = Effect.fn("ServerBrowser.closeTabsForRevocation")(function* (
+    revocation: McpSessionRegistry.McpSessionRevocation,
+  ) {
+    for (const [key, pending] of pendingTabs) {
+      if (
+        pending.promise !== undefined &&
+        !tabs.has(key) &&
+        matchesRevocation(pending.agentId, revocation)
+      ) {
+        closedPendingTabs.add(key);
+      }
+    }
+    const matching = [...tabs.values()].filter((tab) =>
+      matchesRevocation(tab.control.agentId, revocation),
+    );
+    yield* Effect.forEach(matching, closeUnheldTab, { discard: true });
+  });
 
   const reclaimingTabs = new Set<ServerTab>();
   const idleAgentTabs = () => {
@@ -3206,7 +3298,10 @@ const make = Effect.gen(function* () {
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
         const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
-        if (!existing) closeIdleAgentTabs();
+        if (!existing) {
+          await runPromise(closeDeadSessionTabs());
+          closeIdleAgentTabs();
+        }
         const tab =
           existing ??
           (await runPromise(
@@ -3698,6 +3793,9 @@ const make = Effect.gen(function* () {
         dropTab(tab, false);
         closedSessions.delete(key);
         return;
+      }
+      if (event.type === "navigated" && event.snapshot.reveal === true) {
+        tab.revealed = true;
       }
       if (event.type === "resized") {
         const setting = event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT;
@@ -4295,6 +4393,9 @@ const make = Effect.gen(function* () {
           if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
           broadcastControl(tab);
           reportLiveTabs();
+          if (!tab.closing && tab.control.agentId !== null && !isHeldByViewer(tab)) {
+            await runPromise(closeIfOwnerSessionDead(tab));
+          }
         }),
     );
     if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
@@ -4572,10 +4673,15 @@ const make = Effect.gen(function* () {
     ),
     Effect.forkScoped,
   );
-  yield* Effect.sync(() => {
+  if (Option.isSome(mcpSessionRegistry)) {
+    yield* mcpSessionRegistry.value.registerOnRevoke(closeTabsForRevocation);
+  }
+  const sweepTabs = Effect.fn("ServerBrowser.sweepTabs")(function* () {
+    yield* closeDeadSessionTabs();
     closeIdleAgentTabs();
     stopUnwatchedTabs();
-  }).pipe(Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)), Effect.forkScoped);
+  });
+  yield* sweepTabs().pipe(Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)), Effect.forkScoped);
   const environmentId = yield* environment.getEnvironmentId;
   const hostSession = broker
     .connect(

@@ -7806,8 +7806,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                           : command.type === "thread.tool-overrides.set"
                             ? "Tools changed."
                             : "Provider or model selection changed.",
-                // Terminal detaches revoke MCP credentials; reattachments need other detach reasons to preserve them.
-                ...(command.type === "thread.archive" ? { revokeMcpCredential: true } : {}),
+                // Terminal and settled detaches revoke MCP credentials; workspace/model/tool switches preserve them for reattachment.
+                ...(command.type === "thread.archive" || command.type === "thread.settle"
+                  ? { revokeMcpCredential: true }
+                  : {}),
               },
             } satisfies PendingOrchestrationEffectV2;
             yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);

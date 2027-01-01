@@ -174,9 +174,29 @@ const selectorDiagnosticsFromInput = (
   return {};
 };
 
+export interface ParsedAutomationOwner {
+  readonly environmentId: string;
+  readonly providerSessionId: string;
+  readonly threadId: string;
+}
+
 /** Codex/OpenCode share sessions across threads; include thread id to isolate tabs and ownership. */
+const formatAutomationOwner = (
+  environmentId: string,
+  providerSessionId: string,
+  threadId: string,
+): string => `${environmentId}\u0000${providerSessionId}\u0000${threadId}`;
+
+export const parseAutomationOwner = (owner: string): ParsedAutomationOwner | undefined => {
+  const parts = owner.split("\u0000");
+  if (parts.length !== 3) return undefined;
+  const [environmentId, providerSessionId, threadId] = parts;
+  if (!environmentId || !providerSessionId || !threadId) return undefined;
+  return { environmentId, providerSessionId, threadId };
+};
+
 const hostAssignmentKey = (scope: McpInvocationContext.McpThreadInvocationScope): string =>
-  `${scope.environmentId}\u0000${scope.thread.providerSessionId}\u0000${scope.thread.threadId}`;
+  formatAutomationOwner(scope.environmentId, scope.thread.providerSessionId, scope.thread.threadId);
 
 const isPreviewTabId = Schema.is(PreviewTabId);
 const decodeControlReason = Schema.decodeUnknownOption(PreviewAutomationControlReason);
