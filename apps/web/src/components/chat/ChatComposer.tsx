@@ -2526,11 +2526,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const snapshot = readComposerSnapshot();
       // Redrawing a chip flushes pending React updates. Remove provisional words
       // before queueing the prompt, or its update runs inside that redraw and the
-      // older document overwrites it. A select-all still covers the final text.
+      // older document overwrites it. A select-all would cover words spoken after it,
+      // so the caret goes behind the final text.
       const selectedAll = composerEditorRef.current?.endLiveTranscript();
       applyPromptReplacement(0, snapshot.value.length, text, {
         expectedText: snapshot.value,
-        selectionAfterReplace: selectedAll ? { start: 0, end: text.length } : selection,
+        selectionAfterReplace: selectedAll ? { start: text.length, end: text.length } : selection,
         focusEditorAfterReplace: false,
       });
     },

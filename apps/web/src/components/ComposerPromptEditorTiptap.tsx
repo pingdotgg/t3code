@@ -1438,6 +1438,18 @@ function clampInlinePos(doc: ProseMirrorNode, pos: number): number {
   return near.$from.parent.isTextblock ? near.from : TextSelection.atEnd(doc).to;
 }
 
+/** Native Select All spans editable text, skipping Markdown prefixes and leading rules. */
+function selectsWholeDoc({ doc, selection }: EditorState): boolean {
+  if (selection instanceof AllSelection) return true;
+  const range = TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size));
+  return (
+    selection instanceof TextSelection &&
+    !selection.empty &&
+    selection.from === range.from &&
+    selection.to === range.to
+  );
+}
+
 // The text belongs to the editor. Decorations supply only the word fades.
 // Once the user edits a range, its contents belong to the draft and can no
 // longer be overwritten by recognizer corrections or inserted again on stop.
@@ -1572,9 +1584,15 @@ function attachVoiceLivePreview(
       clear();
       return;
     }
+    const previous = voiceLivePreviewPluginKey.getState(editor.state);
+    // A select-all from before the first words would grow over them, and the next key would erase both.
+    if (!previous && selectsWholeDoc(editor.state)) {
+      const { tr } = editor.state;
+      tr.setSelection(TextSelection.atEnd(tr.doc)).setMeta(SILENT_SELECTION_META, true);
+      editor.view.dispatch(tr);
+    }
     const state = editor.state;
     const draft = voiceDraft(state);
-    const previous = voiceLivePreviewPluginKey.getState(state);
     const map = serializeEditorDoc(draft?.doc ?? state.doc);
     const text = preview.committed + preview.tentative;
     const scroller = editor.view.dom;
@@ -1611,14 +1629,10 @@ function attachVoiceLivePreview(
         tr.doc.resolve(from).parent.type.spec.code &&
         anchor.appendBoundary?.(map.value, text.slice(start, end)) === "line";
       if (startsLine) {
-        const { anchor: selected, head } = tr.selection;
+        const { head } = tr.selection;
         const line = tr.doc.resolve(from).after();
         tr.insert(line, state.schema.nodes.paragraph!.create());
-        // Like any insertion at the end, a caret or a select-all moves along with the words.
-        if (head === from) {
-          const start = selected === head ? line + 1 : selected;
-          tr.setSelection(TextSelection.create(tr.doc, start, line + 1));
-        }
+        if (head === from) tr.setSelection(TextSelection.create(tr.doc, line + 1));
         from = to = line + 1;
       }
       const split = Math.max(start, Math.min(end, preview.committed.length));
@@ -3100,31 +3114,15 @@ function ComposerPromptEditorTiptapInner(
       },
       readSelectionRange: (purpose) => {
         const { value } = readSnapshot();
-        if (purpose === "dictation" && richText && editor) {
-          const { doc, selection } = editor.state;
-          // Native Select All spans editable text, skipping Markdown prefixes and leading rules.
-          const range = TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size));
-          const fullSelection =
-            selection instanceof AllSelection ||
-            (selection instanceof TextSelection &&
-              !selection.empty &&
-              selection.from === range.from &&
-              selection.to === range.to);
-          if (fullSelection) {
-            return { start: 0, end: value.length };
-          }
+        if (purpose === "dictation" && richText && editor && selectsWholeDoc(editor.state)) {
+          return { start: 0, end: value.length };
         }
         return selectionRangeRef.current;
       },
       endLiveTranscript: () => {
         const draft = editor && voiceDraft(editor.state);
         if (!draft) return false;
-        const { selection, doc } = editor.state;
-        const selectedAll =
-          selection instanceof AllSelection ||
-          (!selection.empty &&
-            selection.from === TextSelection.atStart(doc).from &&
-            selection.to === TextSelection.atEnd(doc).to);
+        const selectedAll = selectsWholeDoc(editor.state);
         editor.view.dispatch(draft);
         return selectedAll;
       },
