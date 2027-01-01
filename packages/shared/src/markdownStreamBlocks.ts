@@ -148,6 +148,36 @@ function stripCodeSpans(line: string, onSpan?: (span: string) => void): string {
   return kept + line.slice(from);
 }
 
+const LONE_FENCE_OPENER = /(?<![^\n])(`{3,})(?![^`\n]*`)/g;
+const LONE_FENCE_CLOSER = /[\r\n] {0,3}(`{3,})[ \t]*(?=[\r\n]|$)/g;
+
+/**
+ * `source` without the backtick fences that start a line, and where the one that reaches its end
+ * starts, or -1. Any other fence marker stays in `prose`: what it holds is then not proven.
+ */
+function outsideFences(source: string): { readonly prose: string; readonly tailStart: number } {
+  let prose = "";
+  let from = 0;
+  for (;;) {
+    LONE_FENCE_OPENER.lastIndex = from;
+    const opener = LONE_FENCE_OPENER.exec(source);
+    if (opener === null) return { prose: prose + source.slice(from), tailStart: -1 };
+    prose += source.slice(from, opener.index);
+    LONE_FENCE_CLOSER.lastIndex = LONE_FENCE_OPENER.lastIndex;
+    let closer = LONE_FENCE_CLOSER.exec(source);
+    while (closer !== null && closer[1]!.length < opener[1]!.length)
+      closer = LONE_FENCE_CLOSER.exec(source);
+    if (closer === null) return { prose, tailStart: opener.index };
+    from = closer.index + closer[0].length;
+    if (!/\S/.test(source.slice(from))) return { prose, tailStart: opener.index };
+  }
+}
+
+const spansBlocks = (source: string) =>
+  source.includes("\r") ||
+  DOCUMENT_WIDE_SYNTAX.test(source) ||
+  REFERENCE_DEFINITION_PATTERN.test(source);
+
 interface ScanResult {
   readonly blocks: MarkdownStreamBlocks;
   readonly checkpoint: StreamBlockCheckpoint | null;
@@ -155,15 +185,18 @@ interface ScanResult {
 
 function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): ScanResult | null {
   const startOffset = base?.prefix.length ?? 0;
-  const source = startOffset === 0 ? text : text.slice(startOffset);
+  const unscanned = startOffset === 0 ? text : text.slice(startOffset);
+  let source = unscanned;
   // remark-parse strips a leading BOM before recognizing the first heading.
-  if (
-    (startOffset === 0 && source.startsWith("\ufeff")) ||
-    source.includes("\r") ||
-    DOCUMENT_WIDE_SYNTAX.test(source) ||
-    REFERENCE_DEFINITION_PATTERN.test(source)
-  ) {
-    return null;
+  if (startOffset === 0 && source.startsWith("\ufeff")) return null;
+  if (spansBlocks(source)) {
+    // In code it is text, like the `[^` of a regex.
+    if (!source.includes("```")) return null;
+    const { prose, tailStart } = outsideFences(source);
+    if (/```|~~~/.test(prose) || spansBlocks(prose)) return null;
+    // The fence still being written is cut as its opener alone would be.
+    if (tailStart !== -1) source = `${source.slice(0, tailStart)}\`\`\``;
+    if (source.includes("\r")) return null;
   }
 
   let finishedBlocks: Array<string> | null = null;
@@ -366,7 +399,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   mayHaveHtmlId ||= paragraphHasId && hasHtmlId(source.slice(paragraphStart));
   // Raw HTML can supply its own ids, which renumber the slugs the headings were given.
   if (mayHaveHtmlId && (getClonedHeadingKeys()?.size ?? base?.headingKeys.size)) return null;
-  const tail = blockStart === 0 ? source : source.slice(blockStart);
+  const tail = blockStart === 0 ? unscanned : unscanned.slice(blockStart);
 
   if (checkpointStart > 0 && finishedBlocks !== null) {
     const clonedHeadingKeys = getClonedHeadingKeys();

@@ -109,7 +109,8 @@ describe("nativeMarkdown", () => {
 
   it("does not reparse code while it streams", () => {
     const line = "  <Row key={item.id} title={item.title} />\n";
-    const reply = `Updated \`src/List.tsx\`:\n\n\`\`\`tsx\n${line.repeat(20)}\`\`\``;
+    const code = "const re = /[^a-z]/g;\n// /tmp/file.ts https://example.com\n";
+    const reply = `Updated \`src/List.tsx\`:\n\n\`\`\`tsx\n${code}${line.repeat(20)}\`\`\``;
     using parse = vi.spyOn(Object.getPrototypeOf(unified()) as ReturnType<typeof unified>, "parse");
     for (let end = reply.indexOf("```"); end <= reply.length; end += line.length) {
       nativeMarkdown(reply.slice(0, end), { fileLink, math: false, fileEmbedLabel });

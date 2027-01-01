@@ -25,7 +25,7 @@ import {
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
-import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
+import { createMarkdownBlockFold, isMarkdownCodeFence } from "@t3tools/shared/markdownStreamBlocks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
 const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
@@ -1567,7 +1567,11 @@ export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean)
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-  const prepared = (block: string) => {
+  const prepared = (block: string, isCode: boolean) => {
+    if (isCode) {
+      unchangedProse = block;
+      return { markdown: block, closed: true };
+    }
     const scripted = htmlScriptNumbers(block);
     const linked = multilineFileLinks(
       nativeAutolinks ? wrapNativeAutolinks(scripted.markdown) : scripted.markdown,
@@ -1581,8 +1585,9 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
     (source) => {
-      if (HTML_IMAGE.test(source)) return null;
-      const { markdown, closed } = prepared(source);
+      const isCode = isMarkdownCodeFence(source);
+      if (!isCode && HTML_IMAGE.test(source)) return null;
+      const { markdown, closed } = prepared(source, isCode);
       return closed ? { source, markdown } : null;
     },
     (blocks) => {
@@ -1597,9 +1602,10 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
   );
   return cached((text: string): string => {
     const blocks = fold(text);
+    const isCode = blocks !== null && isMarkdownCodeFence(blocks.tail);
     if (
       blocks === null ||
-      HTML_IMAGE.test(blocks.tail) ||
+      (!isCode && HTML_IMAGE.test(blocks.tail)) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
       return prepareProseFileLinks(
@@ -1610,7 +1616,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
         windowsDrivePaths,
       );
     }
-    return blocks.finished.markdown + prepared(blocks.tail).markdown;
+    return blocks.finished.markdown + prepared(blocks.tail, isCode).markdown;
   });
 }
 

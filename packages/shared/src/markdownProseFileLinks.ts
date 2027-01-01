@@ -4,7 +4,6 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { absoluteFilePathMatches, mayHaveProseFilePath } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
-import { isMarkdownCodeFence } from "./markdownStreamBlocks.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 import { isWindowsDrivePath } from "./path.ts";
 
@@ -18,7 +17,6 @@ const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
  * their text. `windowsDrivePaths: false` leaves `C:\x` as text.
  */
 export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?: boolean): string {
-  if (isMarkdownCodeFence(markdown)) return markdown;
   // Emphasis marks around a path (`**/tmp/a.md**`) are not path boundaries in the source; the
   // text nodes below no longer hold them.
   if (

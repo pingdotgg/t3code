@@ -75,22 +75,26 @@ function byChecks(prepare: (documentChecks: FileLinkChecks) => NativeMarkdown) {
 function streamedNativeMarkdown(options: NativeMarkdownOptions) {
   const { fileLink } = options;
   if (!fileLink) return (markdown: string) => wholeNativeMarkdown(markdown, options);
-  // With math off, no pass changes code, so a block that is only a fence skips them.
-  const isCode = (source: string) => !options.math && isMarkdownCodeFence(source);
-  const hasHtml = (source: string) => !isCode(source) && markdownHasHtml(source);
-  // A path in code still counts for the document's checks.
-  const checksOf = (source: string) =>
-    fileLinkChecks(isCode(source) ? source : markdownForNativeParsing(source), fileLink);
-  const prepare = (source: string, documentChecks: FileLinkChecks): NativeMarkdown =>
-    isCode(source)
-      ? { markdown: source, fileHrefs: NO_FILE_HREFS }
-      : wholeNativeMarkdown(source, options, documentChecks);
+  const readBlock = (source: string) => {
+    // With math off, no pass changes code, so a block that is only a fence skips them.
+    const isCode = !options.math && isMarkdownCodeFence(source);
+    return {
+      hasHtml: !isCode && markdownHasHtml(source),
+      // A path in code still counts for the document's checks.
+      checks: () => fileLinkChecks(isCode ? source : markdownForNativeParsing(source), fileLink),
+      prepare: (documentChecks: FileLinkChecks): NativeMarkdown =>
+        isCode
+          ? { markdown: source, fileHrefs: NO_FILE_HREFS }
+          : wholeNativeMarkdown(source, options, documentChecks),
+    };
+  };
   const fold = createMarkdownBlockFold(
     // Raw HTML can turn into Markdown that reaches other blocks, like a `<p>` before a definition.
     (source) => {
-      if (hasHtml(source)) return null;
-      const checks = checksOf(source);
-      const prepared = byChecks((documentChecks) => prepare(source, documentChecks));
+      const block = readBlock(source);
+      if (block.hasHtml) return null;
+      const checks = block.checks();
+      const prepared = byChecks(block.prepare);
       return {
         source,
         checks,
@@ -125,19 +129,20 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
     const blocks = fold(markdown);
     if (
       blocks === null ||
-      (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail)) ||
-      hasHtml(blocks.tail)
+      (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
       return wholeNativeMarkdown(markdown, options);
     }
-    const { finished, tail } = blocks;
+    const { finished } = blocks;
+    const tail = readBlock(blocks.tail);
+    if (tail.hasHtml) return wholeNativeMarkdown(markdown, options);
     const found = finished.checks.inlineCode && finished.checks.prose;
-    const tailChecks = found ? finished.checks : checksOf(tail);
+    const tailChecks = found ? finished.checks : tail.checks();
     const documentChecks = {
       inlineCode: finished.checks.inlineCode || tailChecks.inlineCode,
       prose: finished.checks.prose || tailChecks.prose,
     };
-    return joined([finished.prepared(documentChecks), prepare(tail, documentChecks)]);
+    return joined([finished.prepared(documentChecks), tail.prepare(documentChecks)]);
   };
 }
 
