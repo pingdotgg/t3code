@@ -7655,6 +7655,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reports status for a subfolder of a repository with no commits", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.initRepo({ cwd });
+        yield* writeTextFile(cwd, "packages/app/staged.txt", "one\ntwo\n");
+        yield* git(cwd, ["add", "."]);
+
+        const status = yield* driver.statusDetailsLocal(NodePath.join(cwd, "packages", "app"));
+
+        assert.equal(status.isRepo, true);
+        assert.equal(status.hasWorkingTreeChanges, true);
+        assert.equal(status.workingTree.insertions, 2);
+      }),
+    );
+
     it.effect("can read cached remote divergence without fetching upstream", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -10996,6 +11012,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("commit context", () => {
+    it.effect("drafts from a faster diff of the same changes when the minimal one is slow", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "changed\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const started = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) && command.args.includes("--minimal")
+            ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
+            : delegate.spawn(command),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const context = yield* driver.prepareCommitContext(cwd).pipe(Effect.forkScoped);
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("2 seconds");
+        // The change is unstaged, so the retry only sees it through the draft's temporary index.
+        assert.include((yield* Fiber.join(context))?.stagedPatch ?? "", "+changed");
+      }),
+    );
+
     it.effect("previews and commits staged submodule updates hidden by diff.ignoreSubmodules", () =>
       withGitFileProtocol(
         Effect.gen(function* () {
@@ -12909,6 +12948,44 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.notEqual(current?.digest, approved?.digest);
         assert.deepInclude(yield* push(current!.digest), { status: "pushed" });
         assert.equal(repo.hooksRun(), "edited first origin\n");
+      }),
+    );
+
+    it.effect("publishes to the branch remote under the full name when no merge ref is set", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const origin = yield* makeTmpDir("git-origin-");
+        const fork = yield* makeTmpDir("git-fork-");
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(origin, ["init", "--bare"]);
+        yield* git(fork, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", origin]);
+        yield* git(cwd, ["remote", "add", "fork", fork]);
+        const base = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["push", "fork", "HEAD:refs/heads/main"]);
+        yield* git(cwd, ["checkout", "-b", "fork/main"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "topic work"]);
+        yield* git(cwd, ["config", "branch.fork/main.remote", "fork"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const pushed = yield* driver.pushCurrentBranch(cwd, null);
+        assert.deepInclude(pushed, { status: "pushed", upstreamBranch: "fork/fork/main" });
+        assert.equal(
+          yield* git(fork, ["--git-dir=.", "rev-parse", "refs/heads/fork/main"]),
+          yield* git(cwd, ["rev-parse", "HEAD"]),
+        );
+        assert.equal(yield* git(fork, ["--git-dir=.", "rev-parse", "refs/heads/main"]), base);
+        assert.equal(yield* git(origin, ["--git-dir=.", "branch", "--list"]), "");
+
+        // A branch already on the fork still needs an upstream for Pull.
+        yield* git(cwd, ["checkout", "--no-track", "-b", "topic", base]);
+        yield* git(cwd, ["push", "fork", "topic"]);
+        yield* git(cwd, ["config", "branch.topic.remote", "fork"]);
+        const skipped = yield* driver.pushCurrentBranch(cwd, null);
+        assert.equal(skipped.status, "skipped_up_to_date");
+        assert.equal(yield* driver.readConfigValue(cwd, "branch.topic.merge"), "refs/heads/topic");
+        assert.equal(yield* git(cwd, ["rev-parse", "--abbrev-ref", "@{upstream}"]), "fork/topic");
       }),
     );
 

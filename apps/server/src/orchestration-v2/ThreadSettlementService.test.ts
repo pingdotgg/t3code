@@ -454,6 +454,23 @@ describe("isSnoozed", () => {
       ),
     ).toBe(false);
   });
+  it("defers existing user-action waits while newly marked ones wake the thread", () => {
+    const waiting = (markedAt: DateTime.Utc) =>
+      shell({
+        ...snoozed,
+        pendingBackgroundTasks: [
+          {
+            taskId: "login",
+            kind: "command",
+            awaited: true,
+            needsUserAction: true,
+            needsUserActionAt: DateTime.formatIso(markedAt),
+          },
+        ],
+      });
+    expect(ThreadSettlementService.isSnoozed(waiting(snoozed.snoozedAt), NOW_MS)).toBe(true);
+    expect(ThreadSettlementService.isSnoozed(waiting(at(-DAY_MS)), NOW_MS)).toBe(false);
+  });
   it("keeps a run completed after snoozing parked until the timer or a merge", () => {
     const thread = shell({
       ...snoozed,

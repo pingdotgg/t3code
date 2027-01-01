@@ -1206,8 +1206,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " de ", ["total"], " agente trabajando"], "other": [["live"], " de ", ["total"], " agentes trabajando"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agente terminado"], "other": [["count"], " agentes terminados"] }]],
   "7ac271fd763812bc": "Mensaje en cola",
   "45fefda8ed839d5d": "No se pudo sincronizar el hilo.",
   "da591440b6b0d949": "No se pudo cargar la actividad anterior.",
@@ -4246,6 +4244,8 @@
   "d9fa5c9ce5143da4": ["T3 Code usa el nombre ", ["name"], " para el propio proveedor. Elige otro para esta cuenta."],
   "d6e51caf0bf1df54": "Guardado",
   "964bf1f1730cb384": [["provider"], " no está instalado"],
+  "3ec291a05872d6fc": "Retener los avisos del teléfono mientras estás en el ordenador",
+  "cfeaffbcbdad649a": "Un turno terminado espera hasta dos minutos y, si lo lees antes, no se envía el aviso. Las aprobaciones, preguntas y fallos avisan al instante.",
   "32fc030f2962f0cf": "Conéctate a este servidor para comprobar las versiones.",
   "14cba9a2080ebbc9": "Este servidor no permite consultas al registro. Actualízalo antes de cambiar de canal.",
   "5d381e48fec89417": "No se pudo comprobar el registro npm de este entorno. Revisa la conexión y los ajustes del registro.",
@@ -9020,7 +9020,6 @@
   "5614b3a1b5f5225f": "Elimina de forma permanente llamadas a herramientas obsoletas de hilos antiguos.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "5d4bc25be26e6736": "Eliminar llamadas a herramientas antiguas",
-  "55be8820dd368b5b": "Volver a ocultar",
   "438623164fe8ee89": "Estas funciones son EXPERIMENTALES.",
   "4ce090096269a1dc": "Lo que hay aquí puede fallar, cambiar o desaparecer en cualquier momento",
   "c883c4e2a030429c": "Las máquinas seleccionadas usan distintos modos de comentarios de agentes.",
@@ -11423,6 +11422,7 @@
   "f1c5283ef348ebb4": "hilo tiempo de espera actividad barra lateral",
   "06fc34ffaa476b64": "notificación sonido alerta finalización respuesta aprobación escritorio",
   "0aa70bdc67e51816": "notificación sonido silencio finalización terminado aprobación respuesta fallo",
+  "9323375520089c56": "móvil teléfono push notificación retraso silencio silenciar leído activo escritorio ausente",
   "e53926e46882fb86": "notificación aviso emergente finalización respuesta aprobación error",
   "6cb68f069d92ec24": "Telemetría",
   "5d54f2709400fd46": "privacidad analítica datos de uso seguimiento exclusión diagnósticos informes de fallos desactivada mínima completa",
