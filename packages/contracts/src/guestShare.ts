@@ -117,8 +117,8 @@ export const GuestShareListResult = Schema.Struct({
       shareId: GuestShareId,
       title: Schema.String,
       guestName: threadGuestShareFields.guestName,
-      /** Absent on older servers. */
-      expiresAt: Schema.optionalKey(threadGuestShareFields.expiresAt),
+      /** Absent on older servers and non-expiring shares. */
+      expiresAt: Schema.optionalKey(IsoDateTime),
     }),
   ),
 });

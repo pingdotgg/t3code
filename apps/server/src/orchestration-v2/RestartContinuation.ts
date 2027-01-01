@@ -228,8 +228,13 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         .continueThreadsAfterServerUpdate
     )
       return yield* skip("disabled", "hold");
-    if (projection.messages.some((message) => message.id === messageId))
-      return yield* skip("already-dispatched");
+    const existing = projection.messages.find((message) => message.id === messageId);
+    if (existing) {
+      return yield* skip(
+        "already-dispatched",
+        isCompactionCommandMessage(existing) ? "hold" : "resume",
+      );
+    }
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
     if (!source) return yield* skip("source-not-found");
     if (
@@ -313,7 +318,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     // The prompt leads so a skill invocation in it stays the message's first word.
     const text =
       noteText === undefined ? prompt : note.settled ? noteText : `${prompt}\n\n${noteText}`;
-    const dispatched = yield* threads
+    return yield* threads
       .dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`command:restart-continuation:${input.sourceRunId}`),
@@ -344,30 +349,27 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       })
       .pipe(
         Effect.flatMap(({ storedEvents, replayed }) => {
-          if (replayed) return skip("command-replayed").pipe(Effect.as(false));
+          if (replayed) return skip("command-replayed", compact ? "hold" : "resume");
           // A stale command can be accepted with only a metadata update.
           const created = storedEvents.find(
             ({ event }) =>
               event.type === "run.created" &&
               event.payload.restartContinuationOfRunId === source.id,
           );
-          if (!created) return skip("no-run-created").pipe(Effect.as(false));
+          if (!created) return skip("no-run-created");
+          // A restarted compaction releases its held queue only after it completes cleanly.
           return Effect.logInfo("orchestration-v2.restart-continuation.dispatched", {
             ...ids,
             runId: created.event.runId,
-          }).pipe(Effect.as(true));
+          }).pipe(Effect.as(compact ? ("hold" as const) : ("resume" as const)));
         }),
         // Disabled instances, and threads above a policy ceiling, cannot resume; still run success
         // cleanup so delegated children recover without futile retries.
         Effect.catchTags({
-          ThreadManagementProviderInstanceDisabledError: () =>
-            skip("instance-disabled").pipe(Effect.as(false)),
-          OrchestratorRuntimeModeAboveCeilingError: () =>
-            skip("above-ceiling").pipe(Effect.as(false)),
+          ThreadManagementProviderInstanceDisabledError: () => skip("instance-disabled"),
+          OrchestratorRuntimeModeAboveCeilingError: () => skip("above-ceiling"),
         }),
       );
-    // A restarted compaction releases its held queue only after it completes cleanly.
-    return compact && dispatched ? ("hold" as const) : ("resume" as const);
   },
   // Declined child continuations still owe parent results; existing continuation runs settle them instead.
   (effect, input) =>

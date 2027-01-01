@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
@@ -252,6 +253,42 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       );
     },
   );
+
+  it.effect("keeps an explicit user hold after a restarted /compact completes", () => {
+    const thread = Thread.ref("restart-compact-user-hold");
+    const compaction = [
+      Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(thread)),
+    ];
+    return autoContinueStory(
+      Story.runningTurn(thread, "hello"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "/compact")),
+      compaction,
+      Story.when(Thread.queue(thread, "first")),
+      Story.reconcile("startup"),
+      compaction,
+      Story.when({
+        _tag: "CommandBuilder",
+        label: "queue.hold",
+        threadId: thread,
+        build: (ctx, tid) =>
+          Effect.succeed({
+            type: "queue.hold",
+            commandId: ctx.nextCommandId("queue-hold"),
+            threadId: tid,
+          }),
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.projection(thread, (p) => {
+        const queued = p.runs.filter((run) => run.status === "queued");
+        assert.lengthOf(queued, 1);
+        assert.equal(queued[0]?.queueHeld, true);
+        assert.isUndefined(queued[0]?.queueHoldReason);
+      }),
+    );
+  });
 
   it.effect("does not continue a run the user already asked to stop before the restart", () => {
     const t1 = Thread.ref("restart-after-stop");

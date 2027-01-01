@@ -20615,14 +20615,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return outcome === undefined ? [] : [{ taskId, outcome }];
               });
               const matched = requested.filter((taskId) => roster.has(taskId));
-              const none: ReadonlyArray<string> = [];
               return {
                 nativeThreadId,
                 roster,
-                matched: matched as ReadonlyArray<string>,
+                matched,
                 finished,
-                candidates: none,
-                adopted: none,
+                candidates: [],
+                adopted: [],
               };
             });
             const known = yield* readTasks;

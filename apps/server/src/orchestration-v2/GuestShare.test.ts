@@ -275,7 +275,7 @@ it.effect("lists a shared thread, used or not, until its link expires or is clos
     });
     yield* TestClock.adjust("365 days");
     assert.deepEqual(yield* listGuestShares(), [
-      { ...listed, shareId: permanent, guestName: null, expiresAt: null },
+      { threadId, shareId: permanent, title: "Review me", guestName: null },
     ]);
   }).pipe(Effect.provide(layerTest)),
 );

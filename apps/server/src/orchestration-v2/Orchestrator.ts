@@ -4771,7 +4771,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : yield* runsHeldByCompactionRestart(threadId, completed);
     const now = yield* DateTime.now;
     const released = held.filter(
-      (run) => unattended.has(run.userMessageId) || heldByRestart.includes(run.id),
+      (run) =>
+        unattended.has(run.userMessageId) ||
+        (run.queueHoldReason === "restart" && heldByRestart.includes(run.id)),
     );
     if (released.length === 0) return;
     yield* writeSystemEvents(

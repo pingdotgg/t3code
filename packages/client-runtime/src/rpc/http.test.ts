@@ -77,20 +77,22 @@ describe("environment HTTP API clients", () => {
     for (const value of special) expect(readPlainHttpUrl(value), value).toBeNull();
   });
 
-  it("puts a path on an address exactly as URL does", () => {
-    for (const base of [
-      "https://host.test",
-      "http://100.64.0.7:3773/base?a=1#b",
-      "http://[::1]/",
-    ]) {
+  it("puts a path on an address, keeping a base path prefix", () => {
+    for (const base of ["https://host.test", "http://[::1]/"]) {
       for (const pathname of ["/oauth/token", "/.well-known/t3/environment", "/a/../b c/", "x"]) {
-        const url = new URL(base);
-        const prefix = url.pathname.endsWith("/") ? url.pathname : `${url.pathname}/`;
-        url.pathname = `${prefix}${pathname.replace(/^\/+/, "")}`;
-        url.search = "";
-        url.hash = "";
-        expect(environmentEndpointUrl(base, pathname)).toBe(url.toString());
+        expect(environmentEndpointUrl(base, pathname)).toBe(new URL(pathname, base).toString());
       }
     }
+    const prefixed = "http://100.64.0.7:3773/base?a=1#b";
+    expect(environmentEndpointUrl(prefixed, "/oauth/token")).toBe(
+      "http://100.64.0.7:3773/base/oauth/token",
+    );
+    expect(environmentEndpointUrl(prefixed, "/.well-known/t3/environment")).toBe(
+      "http://100.64.0.7:3773/base/.well-known/t3/environment",
+    );
+    expect(environmentEndpointUrl(prefixed, "/a/../b c/")).toBe(
+      "http://100.64.0.7:3773/base/b%20c/",
+    );
+    expect(environmentEndpointUrl(prefixed, "x")).toBe("http://100.64.0.7:3773/base/x");
   });
 });

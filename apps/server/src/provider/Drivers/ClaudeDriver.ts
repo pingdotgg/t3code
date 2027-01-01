@@ -371,7 +371,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const ignoresHostLogin =
       !ownConfigDir && CLAUDE_TOKEN_VARIABLES.some((name) => processEnv[name]?.trim());
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
-    // A token overrides that sign-in, so the file's organization is not the token's.
     const readOrganizationId = Effect.fnUntraced(function* (
       capabilities: Pick<ClaudeCapabilitiesProbe, "tokenSource">,
     ) {

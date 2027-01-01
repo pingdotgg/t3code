@@ -211,3 +211,58 @@ it.effect(
       assert.notInclude(texts[0]!, "Continue where");
     }),
 );
+
+it.effect("keeps the restart hold when a restarted /compact continuation is replayed", () =>
+  Effect.gen(function* () {
+    const compactionMessage = {
+      id: MessageId.make("message:user"),
+      role: "user",
+      text: "/compact",
+      attachments: [],
+    };
+    const continuationMessageId = MessageId.make(`message:restart-continuation:${runId}`);
+    const runWith = (
+      projection: OrchestrationV2ThreadProjection,
+      replayed: boolean,
+    ): Effect.Effect<"hold" | "resume"> =>
+      continueRestartedRun({ threadId, sourceRunId: runId }).pipe(
+        Effect.provide(
+          Layer.merge(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadRecords: () => Effect.succeed(projection),
+              recoverDelegatedTask: () => Effect.void,
+              dispatch: () =>
+                Effect.succeed({
+                  sequence: 0,
+                  storedEvents: [],
+                  ...(replayed ? { replayed: true as const } : {}),
+                }),
+            }),
+            ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+          ),
+        ),
+        Effect.orDie,
+      );
+
+    assert.equal(
+      yield* runWith(
+        {
+          ...cutMidTurn(),
+          messages: [compactionMessage, { ...compactionMessage, id: continuationMessageId }],
+        } as unknown as OrchestrationV2ThreadProjection,
+        false,
+      ),
+      "hold",
+    );
+    assert.equal(
+      yield* runWith(
+        {
+          ...cutMidTurn(),
+          messages: [compactionMessage],
+        } as unknown as OrchestrationV2ThreadProjection,
+        true,
+      ),
+      "hold",
+    );
+  }),
+);

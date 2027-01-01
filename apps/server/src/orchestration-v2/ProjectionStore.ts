@@ -16249,7 +16249,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly share_id: string;
         readonly title: string;
         readonly guest_name: string | null;
-        readonly expires_at: string | null;
+        readonly expires_at: string;
         readonly no_expiry: number | null;
       }>`
         SELECT thread_id, title,
@@ -16260,20 +16260,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         FROM orchestration_v2_projection_threads
           INDEXED BY orchestration_v2_projection_threads_guest_share_idx
         WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END IS NOT NULL
-          AND (
-            json_extract(payload_json, '$.guestShare.noExpiry') = 1
-            OR json_extract(payload_json, '$.guestShare.expiresAt') IS NULL
-            OR json_extract(payload_json, '$.guestShare.expiresAt') > ${now}
-          )
+          AND json_extract(payload_json, '$.guestShare.expiresAt') > ${now}
           AND deleted_at IS NULL
-        ORDER BY COALESCE(json_extract(payload_json, '$.guestShare.expiresAt'), '9999-12-31T23:59:59.000Z') DESC
+        ORDER BY json_extract(payload_json, '$.guestShare.expiresAt') DESC
       `;
       return rows.map((row) => ({
         threadId: ThreadId.make(row.thread_id),
         shareId: GuestShareId.make(row.share_id),
         title: row.title,
         guestName: row.guest_name,
-        expiresAt: row.no_expiry === 1 ? null : row.expires_at,
+        ...(row.no_expiry === 1 ? {} : { expiresAt: row.expires_at }),
       }));
     }, Effect.mapError(shellSnapshotReadError));
 

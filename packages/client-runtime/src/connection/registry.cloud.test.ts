@@ -509,17 +509,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         next.delete(environmentId);
         return next;
       }),
-    markTunnelFailed: (environmentId, tunnelUrl) =>
-      Ref.update(storedRemoteTokens, (current) => {
-        const existing = current.get(environmentId);
-        if (existing === undefined || existing.endpoint.httpBaseUrl !== tunnelUrl) return current;
-        const next = new Map(current);
-        next.set(
-          environmentId,
-          new TokenStore.RemoteDpopAccessToken({ ...existing, tunnelFailed: true }),
-        );
-        return next;
-      }),
+    markTunnelFailed: () => Effect.void,
   });
   const wakeups = ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.never });
   const sshGateway = ClientCapabilities.SshEnvironmentGateway.of({
