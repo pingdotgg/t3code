@@ -983,6 +983,11 @@ export interface ProjectionStoreV2Shape {
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** Whether one of the agent's own subagents completed or failed after `after`. Unknown times count. */
+  readonly hasNativeSubagentFinishedAfter: (
+    threadId: ThreadId,
+    after: DateTime.Utc | null,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getNextTurnItemOrdinal: (
     threadId: ThreadId,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
@@ -10767,6 +10772,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           Effect.mapError(controlReadError(childThreadId)),
         ),
       );
+    const hasNativeSubagentFinishedAfter: ProjectionStoreV2Shape["hasNativeSubagentFinishedAfter"] =
+      Effect.fn("ProjectionStore.hasNativeSubagentFinishedAfter")((threadId, after) =>
+        sql`SELECT 1 FROM orchestration_v2_projection_subagents
+          INDEXED BY orchestration_v2_projection_subagents_settled_idx
+        WHERE thread_id = ${threadId} AND status IN ('completed', 'failed')
+          AND origin = 'provider_native'
+          ${after === null ? sql`` : sql`AND (completed_at IS NULL OR completed_at > ${DateTime.formatIso(after)})`}
+        LIMIT 1`.pipe(
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(controlReadError(threadId)),
+        ),
+      );
     const getNextTurnItemOrdinal: ProjectionStoreV2Shape["getNextTurnItemOrdinal"] = (threadId) =>
       sql<{ ordinal: number | null }>`SELECT MAX(ordinal) AS ordinal
         FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId}`.pipe(
@@ -16052,6 +16069,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
+      hasNativeSubagentFinishedAfter: readOnReader(hasNativeSubagentFinishedAfter),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
       getMessagesById: readOnReader(getMessagesById),
