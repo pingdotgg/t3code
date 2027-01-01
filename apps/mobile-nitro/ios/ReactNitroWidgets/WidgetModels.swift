@@ -77,7 +77,6 @@ struct AgentActivityText: Codable, Hashable, Sendable {
   var workFailed: String?
   var workCompleted: String?
   var statusOutOfDate: String?
-  var waiting: String?
   var approval: String?
   var input: String?
   var noActiveAgents: String?
@@ -100,7 +99,6 @@ struct AgentActivityPayload: Codable, Hashable, Sendable {
       guard row.phase == "running", row.waitingForPullRequest == true else { return row }
       var copy = row
       copy.phase = "waiting"
-      copy.status = text?.waiting ?? "Waiting"
       return copy
     }
   }

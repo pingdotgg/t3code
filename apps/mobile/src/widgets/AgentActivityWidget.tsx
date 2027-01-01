@@ -44,8 +44,6 @@ export function AgentActivityWidget(
   const secondaryForeground = { type: "hierarchical", style: "secondary" } as const;
   const isWaiting = (row: AgentActivityRowProps) =>
     row.phase === "running" && row.waitingForPullRequest;
-  const rowStatus = (row: AgentActivityRowProps) =>
-    isWaiting(row) ? (text?.waiting ?? "Waiting") : row.status;
   const rowTint = (row: AgentActivityRowProps): Foreground => {
     if (monochrome) return primaryForeground;
     if (isWaiting(row)) return isLightScheme ? "#6b7280" : secondaryForeground;
@@ -146,7 +144,7 @@ export function AgentActivityWidget(
             lineLimit(1),
           ]}
         >
-          {rowStatus(row)}
+          {row.status}
         </Text>
       </VStack>
     ) : (
@@ -171,7 +169,7 @@ export function AgentActivityWidget(
             layoutPriority(1),
           ]}
         >
-          {rowStatus(row)}
+          {row.status}
         </Text>
       </HStack>
     );

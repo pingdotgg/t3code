@@ -76,11 +76,7 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
         rawPhase == "running" && obj.optBoolean("waitingForPullRequest") -> "waiting"
         else -> rawPhase
       }
-      val status = when (phase) {
-        "stale" -> outOfDateLabel
-        "waiting" -> textObj?.optString("waiting")?.takeIf { it.isNotBlank() } ?: "Waiting"
-        else -> obj.optString("status", "")
-      }
+      val status = if (stale && !isTerminal) outOfDateLabel else obj.optString("status", "")
       rows.add(
         Row(
           threadTitle = obj.optString("threadTitle", ""),

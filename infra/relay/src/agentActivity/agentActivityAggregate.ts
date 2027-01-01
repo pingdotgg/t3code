@@ -41,7 +41,7 @@ function aggregateRowForState(state: RelayAgentActivityState) {
     modelTitle: state.modelTitle,
     phase: state.phase,
     ...(state.waitingForPullRequest ? { waitingForPullRequest: true as const } : {}),
-    status: statusForPhase(state.phase),
+    status: state.waitingForPullRequest ? "Waiting" : statusForPhase(state.phase),
     updatedAt: state.updatedAt,
     deepLink: state.deepLink,
   };

@@ -5,6 +5,7 @@ import { makeAggregateState } from "./agentActivityAggregate.ts";
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
 import {
   attentionTransitionRows,
+  rowStatesChanged,
   terminalTransitionRows,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
@@ -33,14 +34,26 @@ const aggregate = (states: RelayAgentActivityState[]) =>
   makeAggregateState({ activeStates: states, terminalState: null, nowMs: 0 })!;
 
 describe("shared agent activity policy", () => {
-  it("passes a PR wait through to widgets without requesting attention or completing the activity", () => {
+  it("shows a PR wait on every card at once without alerting", () => {
     const previousAggregate = aggregate([state]);
     const nextAggregate = aggregate([{ ...state, waitingForPullRequest: true }]);
     expect(nextAggregate.activities[0]).toMatchObject({
       phase: "running",
       waitingForPullRequest: true,
+      status: "Waiting",
     });
     expect(nextAggregate.activeCount).toBe(1);
+    expect(rowStatesChanged(previousAggregate, nextAggregate)).toBe(true);
+    expect(rowStatesChanged(nextAggregate, previousAggregate)).toBe(true);
+    expect(androidActivityData(nextAggregate)).toMatchObject({
+      activity_phase: "stale",
+      activity_line_0: "Waiting\tThread\tProject",
+    });
+    const mixed = aggregate([
+      { ...state, waitingForPullRequest: true },
+      { ...state, threadId: ThreadId.make("working") },
+    ]);
+    expect(androidActivityData(mixed).activity_phase).toBe("running");
     const transition = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
     expect(attentionTransitionRows(transition)).toEqual([]);
     expect(terminalTransitionRows(transition)).toEqual([]);

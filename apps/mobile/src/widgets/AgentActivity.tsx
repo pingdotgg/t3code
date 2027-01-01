@@ -56,7 +56,6 @@ export interface AgentActivityText {
   readonly workFailed: string;
   readonly workCompleted: string;
   readonly statusOutOfDate: string;
-  readonly waiting: string;
   readonly approval: string;
   readonly input: string;
   readonly noActiveAgents: string;
@@ -94,8 +93,6 @@ function AgentActivity(
   const isLightScheme = environment.colorScheme === "light";
   const isWaiting = (row: AgentActivityRowProps) =>
     row.phase === "running" && row.waitingForPullRequest;
-  const rowStatus = (row: AgentActivityRowProps) =>
-    isWaiting(row) ? (text?.waiting ?? "Waiting") : row.status;
   const rowTint = (row: AgentActivityRowProps | undefined): Foreground => {
     if (environment.isLuminanceReduced) {
       return secondaryForeground;
@@ -246,7 +243,7 @@ function AgentActivity(
           layoutPriority(1),
         ]}
       >
-        {rowStatus(row)}
+        {row.status}
       </Text>
     </HStack>
   );
@@ -355,7 +352,7 @@ function AgentActivity(
             </Text>
             <Spacer minLength={6} />
             <Text modifiers={[font({ size: 11 }), foregroundStyle(rowTint(row0))]}>
-              {rowStatus(row0)}
+              {row0.status}
             </Text>
           </HStack>
         ) : null}

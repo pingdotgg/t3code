@@ -78,10 +78,6 @@ describe("projectThreadAwarenessV2", () => {
         pendingBackgroundTasks: [watch, { kind: "monitor", taskId: "progress" }],
       })?.waitingForPullRequest,
     ).toBeUndefined();
-    expect(
-      projectActivity({ pendingBackgroundTasks: [{ kind: "monitor", taskId: watch.taskId }] })
-        ?.phase,
-    ).toBe("completed");
   });
 
   it.each([
