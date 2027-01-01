@@ -133,6 +133,30 @@ describe("persistent project favicon cache", () => {
     },
   );
 
+  it("saves no icon that was asked for between two clears", async () => {
+    const { cache, load, records } = fixture();
+    const first = cache.clearEnvironment(target.environmentId);
+    const asked = cache.resolve(target, url, signal());
+    const other = cache.resolve(
+      { ...target, environmentId: EnvironmentId.make("other") },
+      url,
+      signal(),
+    );
+    const second = cache.clearEnvironment(target.environmentId);
+    expect(await asked).toBeNull();
+    // The clears are not about this one.
+    expect(await other).toBe(image);
+    await Promise.all([first, second]);
+    await cache.flush();
+    expect(load).toHaveBeenCalledOnce();
+    expect([...records.values()].map(({ environmentId }) => environmentId)).toEqual(["other"]);
+
+    // One that starts during the last clear waits for it and then loads.
+    const last = cache.clearEnvironment(target.environmentId);
+    expect(await cache.resolve(target, url, signal())).toBe(image);
+    await last;
+  });
+
   it("evicts a stale cached icon when the replacement exceeds cache limits while keeping it on transient failures", async () => {
     const svgHeaders = { "content-type": "image/svg+xml" };
     const fetch = vi.fn(async () => new Response("<svg/>", { headers: svgHeaders }));
