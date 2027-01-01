@@ -1,4 +1,5 @@
 import * as Clock from "effect/Clock";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Hash from "effect/Hash";
@@ -36,8 +37,7 @@ const Meta = Schema.Struct({
   tree: Schema.String,
   checksum: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fingerprint: Schema.String,
-  attributeDirectories: Schema.Array(Schema.String),
-  attributeSignature: Schema.String,
+  ignoredAttributes: Schema.String,
 });
 const MetaJson = Schema.fromJsonString(Meta);
 const decodeMeta = Schema.decodeEffect(MetaJson);
@@ -122,6 +122,7 @@ export const make = (
   execute: VcsDriver.VcsDriver["Service"]["execute"],
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
+  digest: Digest.Digest["Service"],
 ) => {
   const checksum = Effect.fn("GitVcsDriver.checkpoints.indexChecksum")(
     function* (indexPath: string) {
@@ -186,14 +187,15 @@ export const make = (
               args: ["config", "--type=path", "--get", "core.attributesFile"],
               allowNonZeroExit: true,
             })).stdout.replace(/\n$/, "");
-      // Git reads attributes at the workspace root and above it, even when ignored.
+      // Files inside the folder are staged, so a change to a tracked or untracked .gitattributes
+      // there shows in the tree; an ignored one above it, the root included, does not.
       const parents = [""];
       for (
         let end = input.prefix.indexOf("/");
         end !== -1;
         end = input.prefix.indexOf("/", end + 1)
       ) {
-        parents.push(input.prefix.slice(0, end + 1));
+        if (end + 1 < input.prefix.length) parents.push(input.prefix.slice(0, end + 1));
       }
       const signatures = yield* Effect.forEach(
         [
@@ -207,6 +209,48 @@ export const make = (
       );
       return `${input.config}\0${signatures.join("\0")}`;
     },
+  );
+
+  const attributeSignature = Effect.fnUntraced(function* (
+    cwd: string,
+    names: ReadonlyArray<string>,
+  ) {
+    const parts: string[] = [];
+    for (const name of names.toSorted()) {
+      if (!/(?:^|\/)\.gitattributes$/i.test(name)) continue;
+      if (name.includes("\uFFFD")) return undefined;
+      const file = path.join(cwd, name);
+      const info = yield* fileSystem.lstat(file);
+      if (info.type !== "File" || info.size > 2n * 1024n * 1024n) return undefined;
+      parts.push(name, yield* digest.digestHex(Digest.sha256, yield* fileSystem.readFile(file)));
+    }
+    return parts.join("\0");
+  });
+
+  // Ignored rules never reach the tree, even when they normalize a changed file back to HEAD.
+  // Ask Git with the scratch index so it descends into ignored folders with tracked files only.
+  const ignoredAttributes = Effect.fn("GitVcsDriver.checkpoints.ignoredAttributes")(
+    function* (cwd: string, indexFile: string) {
+      const listing = yield* execute({
+        operation,
+        cwd,
+        args: [
+          "ls-files",
+          "--others",
+          "--ignored",
+          "--exclude-standard",
+          "--directory",
+          "-z",
+          "--",
+          ":(glob,icase)**/.gitattributes",
+        ],
+        env: { GIT_INDEX_FILE: indexFile, GIT_OPTIONAL_LOCKS: "0" },
+        maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
+        outputMode: "error",
+      });
+      return yield* attributeSignature(cwd, listing.stdout.split("\0"));
+    },
+    Effect.orElseSucceed(() => undefined),
   );
 
   /** Whether a capture stages a path, given from the working-tree root. Undefined to rebuild. */
@@ -224,59 +268,6 @@ export const make = (
       entryPath.startsWith(input.prefix) &&
       !excluded.some((entry) => entryPath === entry || entryPath.startsWith(`${entry}/`));
   };
-
-  const parentDirectories = (paths: ReadonlyArray<string>) => {
-    const directories = new Set<string>();
-    for (const entryPath of paths) {
-      for (
-        let end = entryPath.lastIndexOf("/");
-        end > 0 && !directories.has(entryPath.slice(0, end));
-        end = entryPath.lastIndexOf("/", end - 1)
-      ) {
-        directories.add(entryPath.slice(0, end));
-      }
-    }
-    return directories;
-  };
-
-  const attributeSignature = (cwd: string, directories: ReadonlyArray<string>) =>
-    Effect.forEach(
-      directories,
-      (directory) => statSignature(fileSystem, path.join(cwd, directory, ".gitattributes")),
-      { concurrency: 64 },
-    ).pipe(Effect.map((signatures) => signatures.join("\0")));
-
-  // Ignored attributes affect git add without appearing in either tree. Check only the
-  // parents of added and modified paths, without walking the workspace or ignored folders.
-  const nestedAttributes = Effect.fn("GitVcsDriver.checkpoints.nestedAttributes")(
-    function* (cwd: string, head: string, tree: string, env: NodeJS.ProcessEnv) {
-      const listing = yield* execute({
-        operation,
-        cwd,
-        env,
-        args: [
-          "diff-tree",
-          "-r",
-          "-z",
-          "--relative",
-          "--name-only",
-          "--no-renames",
-          "--diff-filter=AMT",
-          head,
-          tree,
-        ],
-        maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
-        outputMode: "error",
-      });
-      if (listing.stdout.includes("\uFFFD")) return undefined;
-      const attributeDirectories = [...parentDirectories(listing.stdout.split("\0"))];
-      return {
-        attributeDirectories,
-        attributeSignature: yield* attributeSignature(cwd, attributeDirectories),
-      };
-    },
-    Effect.orElseSucceed(() => undefined),
-  );
 
   /**
    * Of captured paths HEAD lacks, the ones a rebuilt index would leave out: unstaged paths that
@@ -306,7 +297,16 @@ export const make = (
     const ignoredPaths = new Set(
       ignored.stdout.split("\0").map((entryPath) => entryPath.replace(/^\.\//, "")),
     );
-    const directories = parentDirectories(paths);
+    const directories = new Set<string>();
+    for (const entryPath of paths) {
+      for (
+        let end = entryPath.lastIndexOf("/");
+        end > 0 && !directories.has(entryPath.slice(0, end));
+        end = entryPath.lastIndexOf("/", end - 1)
+      ) {
+        directories.add(entryPath.slice(0, end));
+      }
+    }
     const repositories = new Set<string>();
     yield* Effect.forEach(
       directories,
@@ -457,9 +457,7 @@ export const make = (
       if (
         meta.scope !== source.scope ||
         meta.cwd !== location.cwd ||
-        meta.fingerprint !== input.fingerprint ||
-        meta.attributeSignature !==
-          (yield* attributeSignature(location.cwd, meta.attributeDirectories))
+        meta.fingerprint !== input.fingerprint
       ) {
         return undefined;
       }
@@ -591,7 +589,11 @@ export const make = (
       }
       // A record without its end is a cut listing; the paths after it were never checked.
       if (pending + decoder.decode() !== "") return undefined;
-      return { tree: meta.tree, checksum: meta.checksum };
+      return {
+        tree: meta.tree,
+        checksum: meta.checksum,
+        ignoredAttributes: meta.ignoredAttributes,
+      };
     },
     (effect, input) =>
       effect.pipe(
@@ -642,9 +644,7 @@ export const make = (
         meta.tree !== input.tree ||
         meta.scope !== input.location.scope ||
         meta.cwd !== input.location.cwd ||
-        meta.fingerprint !== (yield* input.fingerprint) ||
-        meta.attributeSignature !==
-          (yield* attributeSignature(input.location.cwd, meta.attributeDirectories))
+        meta.fingerprint !== (yield* input.fingerprint)
       ) {
         return false;
       }
@@ -663,6 +663,7 @@ export const make = (
           "-z",
           "--no-renames",
           "--untracked-files=all",
+          "--ignored=matching",
           // A gitlink records the commit a nested checkout is on, not the files in it.
           "--ignore-submodules=dirty",
           "--",
@@ -680,10 +681,15 @@ export const make = (
       let head: string | undefined;
       const added: string[] = [];
       const deleted: string[] = [];
+      const ignored: string[] = [];
       for (const record of status.stdout.split("\0")) {
         if (record === "") continue;
         if (record.startsWith("# ")) {
           if (record.startsWith("# branch.oid ")) head = record.slice(13);
+          continue;
+        }
+        if (record.startsWith("! ")) {
+          ignored.push(record.slice(2 + input.prefix.length));
           continue;
         }
         if (record.startsWith("? ")) {
@@ -713,6 +719,8 @@ export const make = (
         added.push(entryPath);
       }
       if (head !== input.head) return false;
+      if (meta.ignoredAttributes !== (yield* attributeSignature(input.location.cwd, ignored)))
+        return false;
       // Status lists a file that came back as untracked, unless it is ignored; add -A stages it
       // either way, since HEAD tracks it.
       const restored = yield* Effect.forEach(
@@ -835,13 +843,12 @@ export const make = (
     function* (input: {
       readonly location: Location;
       readonly indexFile: string;
-      readonly attributes: Effect.Success<ReturnType<typeof nestedAttributes>>;
       readonly tree: string;
       readonly fingerprint: string;
+      readonly ignoredAttributes: string | undefined;
       readonly excludePaths: ReadonlyArray<string>;
     }) {
-      const { attributes } = input;
-      if (attributes === undefined) return;
+      if (input.ignoredAttributes === undefined) return;
       const { directory } = input.location;
       const root = path.dirname(directory);
       const metaFile = path.join(directory, "meta.json");
@@ -861,7 +868,7 @@ export const make = (
           tree: input.tree,
           checksum: indexChecksum,
           fingerprint: input.fingerprint,
-          ...attributes,
+          ignoredAttributes: input.ignoredAttributes,
         }),
       );
       // The same tree reuses the index's name. Its old meta must not vouch for entries hashed
@@ -870,7 +877,7 @@ export const make = (
         Effect.map(
           (meta) =>
             meta.fingerprint !== input.fingerprint ||
-            meta.attributeSignature !== attributes.attributeSignature,
+            meta.ignoredAttributes !== input.ignoredAttributes,
         ),
         Effect.orElseSucceed(() => false),
       );
@@ -932,7 +939,7 @@ export const make = (
     fingerprint,
     claim,
     unchanged,
-    nestedAttributes,
+    ignoredAttributes,
     attributesChanged,
     save,
   };

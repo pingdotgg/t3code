@@ -721,8 +721,20 @@ const racyEdit = (context: CaptureIndexChange) =>
     .pipe(Effect.andThen(makeRacy(context)));
 
 // 2000-01-01, in seconds.
-const backdate = ({ fs, path, cwd }: CaptureIndexChange) =>
-  fs.utimes(path.join(cwd, "nested/large.txt"), 946_684_800, 946_684_800);
+const backdate = ({ fs, path, cwd }: CaptureIndexChange, file = "nested/large.txt") =>
+  fs.utimes(path.join(cwd, file), 946_684_800, 946_684_800);
+
+const ignoredAttributes = "nested/.gitattributes";
+const writeIgnoredAttributes = (context: CaptureIndexChange) =>
+  Effect.gen(function* () {
+    yield* context.git(["config", "core.autocrlf", "false"]);
+    yield* context.write(".gitignore", `${ignoredAttributes}\n`);
+    yield* context.write(ignoredAttributes, "*.txt text eol=crlf\n");
+    yield* backdate(context);
+    yield* backdate(context, ignoredAttributes);
+  });
+const removeIgnoredAttributes = ({ fs, path, cwd }: CaptureIndexChange) =>
+  fs.remove(path.join(cwd, ignoredAttributes));
 
 const trackIgnoredFileOnBranch = ({ git, write }: CaptureIndexChange) =>
   Effect.gen(function* () {
@@ -941,15 +953,37 @@ it.effect.each([
   {
     name: "an ignored nested .gitattributes was removed",
     reuses: false,
+    setup: writeIgnoredAttributes,
+    change: removeIgnoredAttributes,
+  },
+  {
+    name: "ignored rules normalized every file in a directory back to HEAD",
+    reuses: false,
     setup: (context: CaptureIndexChange) =>
       Effect.gen(function* () {
-        yield* context.git(["config", "core.autocrlf", "false"]);
-        yield* context.write(".gitignore", "nested/.gitattributes\n");
-        yield* context.write("nested/.gitattributes", "*.txt text eol=crlf\n");
-        yield* backdate(context);
+        yield* context.write("nested/large.txt", "line\n");
+        yield* context.git(["add", "nested"]);
+        yield* context.git(["commit", "-m", "track nested files"]);
+        yield* context.write("nested/large.txt", "line\r\n");
+        yield* writeIgnoredAttributes(context);
       }),
-    change: ({ fs, path, cwd }: CaptureIndexChange) =>
-      fs.remove(path.join(cwd, "nested/.gitattributes")),
+    change: removeIgnoredAttributes,
+  },
+  {
+    name: "ignored attributes disappeared just after staging",
+    reuses: false,
+    setup: writeIgnoredAttributes,
+    during: (context: CaptureIndexChange) => Effect.orDie(removeIgnoredAttributes(context)),
+    change: () => Effect.void,
+  },
+  {
+    name: "ignored attributes changed at the same size and mtime",
+    reuses: false,
+    setup: writeIgnoredAttributes,
+    change: (context: CaptureIndexChange) =>
+      context
+        .write(ignoredAttributes, "*.bin text eol=crlf\n")
+        .pipe(Effect.andThen(backdate(context, ignoredAttributes))),
   },
   {
     name: "an ignored root .gitattributes changed its rules",
@@ -1085,7 +1119,7 @@ it.effect.each([
       const liveProcess = yield* VcsProcess.VcsProcess;
       let rebuilt = 0;
       let matched: string | undefined;
-      let afterPublish: Effect.Effect<void> = Effect.void;
+      let afterAdd: Effect.Effect<void> = Effect.void;
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) => {
@@ -1115,8 +1149,8 @@ it.effect.each([
                 onStdoutChunk: (chunk) => onStdoutChunk(chunk.subarray(0, -1)),
               });
             }
-            return input.args.includes("update-ref")
-              ? liveProcess.run(input).pipe(Effect.tap(() => afterPublish))
+            return input.args.includes("add")
+              ? liveProcess.run(input).pipe(Effect.tap(() => afterAdd))
               : liveProcess.run(input);
           },
         }),
@@ -1147,9 +1181,9 @@ it.effect.each([
       if (setup !== undefined) yield* setup(context);
       const captureCwd = path.join(cwd, workspace);
       yield* driver.checkpoints.captureCheckpoint({ cwd: captureCwd, checkpointRef });
-      if (during !== undefined) afterPublish = during(context);
+      if (during !== undefined) afterAdd = during(context);
       yield* driver.checkpoints.captureCheckpoint({ cwd: captureCwd, checkpointRef });
-      afterPublish = Effect.void;
+      afterAdd = Effect.void;
       rebuilt = 0;
 
       yield* change(context);
@@ -2005,9 +2039,9 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
         ...(head !== "unborn" ? ["log"] : []),
         "config",
         ...(head === "committed" || head === "configured hook" ? ["read-tree"] : []),
+        ...(head !== "unborn" ? ["ls-files"] : []),
         "add",
         "write-tree",
-        ...(head !== "unborn" ? ["diff-tree"] : []),
         "commit-tree",
         "update-ref",
       ]);

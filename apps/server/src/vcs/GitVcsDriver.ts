@@ -5,6 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -1729,7 +1730,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
   };
 
-  const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
+  const captureIndexes = CheckpointCaptureIndex.make(
+    execute,
+    fileSystem,
+    path,
+    yield* Digest.Digest,
+  );
 
   // Index metadata (assume-unchanged / skip-worktree flags, gitlinks) keyed by cwd and the
   // checksum Git writes at the end of the index over its whole content. A stat can match a
@@ -2512,7 +2518,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           head === undefined || topLevel === undefined || sparseCheckout || workspaceIgnored
             ? undefined
             : {
-                head,
                 location: captureIndexes.locate({
                   gitCommonDir,
                   checkpointRef: input.checkpointRef,
@@ -2535,6 +2540,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 topLevel: topLevel!,
                 prefix,
                 excludePaths: input.excludePaths ?? [],
+                head: head!,
                 indexFile: tempIndexPath,
                 env: commitEnv,
                 indexConfig,
@@ -3077,6 +3083,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ? `${lastMove.at} ${headMoves.filter((move) => move.at === lastMove.at).length}`
             : undefined;
 
+        // Bind the index to the rules checked before staging, including during preparation.
+        const ignoredAttributes =
+          captureIndex === undefined
+            ? undefined
+            : yield* captureIndexes.ignoredAttributes(input.cwd, tempIndexPath);
+        if (claimed !== undefined && claimed.ignoredAttributes !== ignoredAttributes) {
+          return yield* new CheckpointCaptureIndex.StaleCaptureIndex();
+        }
         yield* stageFiles([]).pipe(
           Effect.catchTags({
             VcsProcessExitError: (error) =>
@@ -3169,13 +3183,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           yield* publishObjects;
           yield* captureIndexes.save({
             ...captureIndex,
+            ignoredAttributes,
             indexFile: tempIndexPath,
-            attributes: yield* captureIndexes.nestedAttributes(
-              input.cwd,
-              captureIndex.head,
-              tree,
-              commitEnv,
-            ),
             tree,
             excludePaths: input.excludePaths ?? [],
           });
@@ -3349,13 +3358,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               : ((yield* resolveHeadCommit(input.cwd)) ?? "");
         // The commit stays in the private store until it is published, so it can be written while
         // the index is still being checked.
-        const { staleIndex, committed, attributes } = yield* Effect.all(
+        const { staleIndex, committed } = yield* Effect.all(
           {
             staleIndex: attributesChanged,
-            attributes:
-              captureIndex !== undefined && keptIndex
-                ? captureIndexes.nestedAttributes(input.cwd, captureIndex.head, treeOid, commitEnv)
-                : Effect.undefined,
             // HEAD is the first parent so listAuthoredPaths can see how HEAD moved between checkpoints.
             committed: execute({
               operation,
@@ -3409,8 +3414,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             captureIndex !== undefined && keptIndex
               ? captureIndexes.save({
                   ...captureIndex,
+                  ignoredAttributes,
                   indexFile: keptIndexPath,
-                  attributes,
                   tree: treeOid,
                   excludePaths: input.excludePaths ?? [],
                 })
