@@ -15,8 +15,13 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
+import {
+  atomCommandFailureMessage,
+  isAtomCommandInterrupted,
+} from "@t3tools/client-runtime/state/runtime";
 import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -381,6 +386,7 @@ function MachineBetaSection({
   readonly description: string;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { environments } = useEnvironments();
   const supported = environments.filter(
     (environment) =>
@@ -392,7 +398,7 @@ function MachineBetaSection({
   const writable = useEnvironmentsWithScope(supported, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `${setting} beta update`,
-    reportFailure: true,
+    reportFailure: false,
   });
   if (supported.length === 0) return null;
   return (
@@ -413,14 +419,22 @@ function MachineBetaSection({
                 : {})}
               value={environment.serverConfig?.settings[setting] === true}
               disabled={managed || !writable.has(environment.environmentId)}
-              onValueChange={(value) =>
+              onValueChange={(value) => {
                 void updateSettings({
                   environmentId: environment.environmentId,
                   input: {
                     patch: { [setting]: value },
                   },
-                })
-              }
+                }).then((result) => {
+                  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                    const error = atomCommandFailureMessage(result, m);
+                    Dialog.alert(
+                      gt`Could not save settings`,
+                      gt`${{ environment: environment.label }}: ${{ error }}`,
+                    );
+                  }
+                });
+              }}
             />
           );
         })}
