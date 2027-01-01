@@ -5905,6 +5905,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             { sessionID: SESSION },
             sessionInfo({ location: { directory: moved } }),
           ),
+          ...req("mcp.remove", { server, "location[directory]": WORK }),
           ...addT3(moved),
           ...promptSeq(),
           execOk(),
@@ -5925,6 +5926,44 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       refreshing = true;
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
     }),
+  );
+
+  it.effect.each([
+    ["dropped", true],
+    ["exited", false],
+  ] as const)(
+    "removes T3 MCP on unload after a reconnect only when the server stayed alive (%s)",
+    ([serverState, expectsRemove]) =>
+      Effect.gen(function* () {
+        const mcp = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcp.clear(threadId));
+        yield* setMcpSession(mcp);
+        const server = "t3-code-c26f2f1fb6fbbcc2";
+        const target = { server, "location[directory]": WORK };
+        const inventory = [
+          ...req("rpc.call", "<any>", { output: null }),
+          ...reqData("job.list", { kind: "shell" }, []),
+        ];
+        const requested: Array<string> = [];
+        const { harness, thread } = yield* openResumed(
+          [
+            ...req("mcp.add", { ...target, config: "<any>" }),
+            ...listMcp(server, "connected"),
+            ...promptSeq("<any>", PROMPT_ID),
+            ...reconnected({}, "succeeded", {}, [], inventory),
+            ...(expectsRemove ? req("mcp.remove", target) : []),
+          ],
+          {
+            version: "2.2.6",
+            ...(serverState === "dropped" ? { processExit: Effect.never } : {}),
+            beforeResponse: (path) => Effect.sync(() => void requested.push(path)),
+          },
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        requested.length = 0;
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        assert.lengthOf(requested, expectsRemove ? 1 : 0);
+      }),
   );
 
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>

@@ -5687,11 +5687,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const state of threads.values()) state.stoppedEndAhead = false;
       yield* Scope.close(previous, Exit.void);
       // A restarted server forgot T3's MCP servers; the next turn adds them again.
+      // When only the stream dropped, keep them tracked for removal and re-check status on the next turn.
       // The user's stay tracked for removal: a server that only dropped its stream still holds them.
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
-        if (state.mcp !== undefined) releaseMcp(state, state.mcp);
-        state.mcp = undefined;
+        if (state.mcp !== undefined) {
+          if (serverExited) {
+            releaseMcp(state, state.mcp);
+            state.mcp = undefined;
+          } else {
+            if (state.mcp.connected) state.mcp.connected = false;
+            if (state.mcp.statusChanged !== undefined) {
+              yield* Deferred.succeed(state.mcp.statusChanged, undefined);
+            }
+          }
+        }
         state.directoryInvalidation = Symbol();
         // The gap may have hidden a compaction.
         state.deliveredAppNotes.clear();
