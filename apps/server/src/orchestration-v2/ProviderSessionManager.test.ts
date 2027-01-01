@@ -764,6 +764,9 @@ function layerTest(input: {
   readonly retired?: Deferred.Deferred<void>;
   readonly superseded?: Deferred.Deferred<void>;
   readonly releaseRecorded?: Deferred.Deferred<void>;
+  readonly onEventWritten?: (
+    events: Parameters<EventSink.EventSinkV2Shape["write"]>[0]["events"],
+  ) => Effect.Effect<void>;
   readonly pauseReleaseStatusWrite?: {
     readonly paused: Deferred.Deferred<void>;
     readonly resume: Deferred.Deferred<void>;
@@ -793,7 +796,26 @@ function layerTest(input: {
               ? layerReleaseRecordedEventSink(input.releaseRecorded)
               : input.pauseReleaseStatusWrite !== undefined
                 ? layerPausingReleaseStatusEventSink(input.pauseReleaseStatusWrite)
-                : layerTestEventSink;
+                : input.onEventWritten !== undefined
+                  ? Layer.effect(
+                      EventSink.EventSinkV2,
+                      Effect.gen(function* () {
+                        const delegate = yield* EventSink.EventSinkV2;
+                        const onEventWritten = input.onEventWritten!;
+                        return EventSink.EventSinkV2.of({
+                          ...delegate,
+                          write: (writeInput) =>
+                            delegate
+                              .write(writeInput)
+                              .pipe(Effect.tap(() => onEventWritten(writeInput.events))),
+                          writeIfTurnItemUnchanged: (writeInput) =>
+                            delegate
+                              .writeIfTurnItemUnchanged(writeInput)
+                              .pipe(Effect.tap(() => onEventWritten(writeInput.events))),
+                        });
+                      }),
+                    ).pipe(Layer.provide(layerTestEventSink))
+                  : layerTestEventSink;
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
       failEventStream: input.failEventStream ?? false,
@@ -4737,6 +4759,7 @@ it.effect(
       const state = yield* Ref.make(emptyState);
       const releaseDrain = yield* Deferred.make<void>();
       const consumerStarted = yield* Deferred.make<void>();
+      const approvalCancelled = yield* Deferred.make<void>();
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -4951,7 +4974,7 @@ it.effect(
         // Now let the subscriber drain the queued approval and hit the session-closed failure.
         yield* Deferred.succeed(releaseDrain, undefined);
         yield* Fiber.join(consumer);
-        yield* Effect.yieldNow;
+        yield* Deferred.await(approvalCancelled);
 
         const records = yield* store.getThreadRecords(threadId, ["runtimeRequests", "turnItems"]);
         const request = records.runtimeRequests.find((r) => r.id === requestId);
@@ -4963,7 +4986,19 @@ it.effect(
       });
 
       yield* effect.pipe(
-        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })),
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            onEventWritten: (events) =>
+              events.some(
+                (event) =>
+                  event.type === "runtime-request.updated" && event.payload.status === "cancelled",
+              )
+                ? Deferred.succeed(approvalCancelled, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          }),
+        ),
         Effect.scoped,
       );
     }),
@@ -4977,6 +5012,7 @@ it.effect(
       const state = yield* Ref.make(emptyState);
       const releaseDrain = yield* Deferred.make<void>();
       const consumerStarted = yield* Deferred.make<void>();
+      const commandInterrupted = yield* Deferred.make<void>();
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -4999,6 +5035,16 @@ it.effect(
         yield* eventSink.write({
           events: [
             yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId,
+              nodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: makeRun(threadId, runId, now, { status: "interrupted" }),
+            },
             {
               id: yield* idAllocator.allocate.event({ threadId }),
               type: "provider-thread.updated",
@@ -5151,7 +5197,7 @@ it.effect(
 
         yield* Deferred.succeed(releaseDrain, undefined);
         yield* Fiber.join(consumer);
-        yield* Effect.yieldNow;
+        yield* Deferred.await(commandInterrupted);
 
         const { turnItems } = yield* store.getThreadRecords(threadId, ["turnItems"]);
         const cmd = turnItems.find((item) => item.id === runningCmdId);
@@ -5165,6 +5211,15 @@ it.effect(
             state,
             idleTimeoutMs: 60_000,
             backgroundTasksEndWithProcess: false,
+            onEventWritten: (events) =>
+              events.some(
+                (event) =>
+                  event.type === "turn-item.updated" &&
+                  event.payload.type === "command_execution" &&
+                  event.payload.status === "interrupted",
+              )
+                ? Deferred.succeed(commandInterrupted, undefined).pipe(Effect.asVoid)
+                : Effect.void,
           }),
         ),
         Effect.scoped,
