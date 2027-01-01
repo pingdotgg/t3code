@@ -67,7 +67,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
-import { isPeerTransportFailure } from "../PeerMcpClient.ts";
+import { fromLinkError, isPeerTransportFailure } from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
@@ -705,29 +705,10 @@ const make = Effect.gen(function* () {
     },
     beforeSend?: (attachmentId: string) => Effect.Effect<void, ThreadHandoffError>,
   ) {
-    const mimeType =
-      packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle";
-    const prepared = yield* forwarding
-      .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
-        upload: {
-          type: "file",
-          name:
-            packed.snapshot === undefined
-              ? "scratch.tar"
-              : `${packed.snapshot.slice(0, 12)}.bundle`,
-          mimeType,
-          sizeBytes: packed.bundleBytes,
-        },
-      })
-      .pipe(Effect.mapError(fromRemote));
     const resolved = yield* links
       .resolve(environmentId)
-      .pipe(
-        Effect.mapError(
-          (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
-        ),
-      );
-    const bytes = yield* fileSystem.readFile(packed.bundlePath).pipe(
+      .pipe(Effect.mapError((error) => fromRemote(fromLinkError(error))));
+    const bundle = yield* fileSystem.readFile(packed.bundlePath).pipe(
       Effect.mapError(
         (cause) =>
           new ThreadHandoffError({
@@ -737,6 +718,25 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    if (bundle.byteLength !== packed.bundleBytes) {
+      return yield* new ThreadHandoffError({
+        reason: "failed",
+        message: "The bundle changed before it could be uploaded.",
+      });
+    }
+    const { bytes, name, mimeType } =
+      packed.snapshot === undefined
+        ? yield* HandoffScratch.forUpload(bundle, resolved.capabilities.scratchHandoffGzip === true)
+        : {
+            bytes: bundle,
+            name: `${packed.snapshot.slice(0, 12)}.bundle`,
+            mimeType: "application/x-git-bundle",
+          };
+    const prepared = yield* forwarding
+      .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
+        upload: { type: "file", name, mimeType, sizeBytes: bytes.byteLength },
+      })
+      .pipe(Effect.mapError(fromRemote));
     if (beforeSend) yield* beforeSend(prepared.attachmentId);
     const response = yield* httpClient
       .execute(
@@ -1484,7 +1484,9 @@ const make = Effect.gen(function* () {
   const start: ThreadHandoff["Service"]["start"] = Effect.fn("ThreadHandoff.start")(
     function* (input) {
       const records = yield* threads
-        .getThreadRecords(input.threadId, ["runs"])
+        .getThreadRecords(input.threadId, ["runs"], {
+          runStatuses: ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
+        })
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
       if (thread.archivedAt !== null) {
@@ -1517,8 +1519,10 @@ const make = Effect.gen(function* () {
           message: "This request to move the thread was already answered.",
         });
       }
-      const link = (yield* links.list.pipe(Effect.orElseSucceed(() => []))).find(
-        (candidate) => candidate.environmentId === input.environmentId,
+      // The move keeps this label for good, so the machine is asked for its current one.
+      const link = yield* links.summary(input.environmentId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
       );
       if (link === undefined) {
         return yield* new ThreadHandoffError({
@@ -1538,9 +1542,7 @@ const make = Effect.gen(function* () {
         projectHint,
       );
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
-      const busy = records.runs.some((run) =>
-        ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
-      );
+      const busy = records.runs.length > 0;
       const base = {
         handoffId,
         environmentId: input.environmentId,

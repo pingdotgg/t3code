@@ -399,6 +399,16 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
+      const projectSettings =
+        replaying || project === undefined
+          ? undefined
+          : yield* ServerSettings.ServerSettingsService.pipe(
+              Effect.flatMap((settings) => settings.getSettings),
+              Effect.mapError(unavailable),
+              Effect.map(
+                (settings) => resolveProjectSettings(settings, projectId, project).settings,
+              ),
+            );
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
         workspaceStrategy = {
@@ -421,18 +431,21 @@ const launchesThread = McpToolAccess.startsThreads(
           };
         } else if (project !== undefined) {
           const git = yield* GitVcsDriver.GitVcsDriver;
-          const remoteDefault = yield* git.resolvePrimaryRemoteName(project.workspaceRoot).pipe(
-            Effect.flatMap((remoteName) =>
-              git
-                .resolveDefaultBranchName(project.workspaceRoot, remoteName)
-                .pipe(
-                  Effect.map((branch) =>
-                    branch === null ? null : GitRefName.make(`${remoteName}/${branch}`),
-                  ),
-                ),
-            ),
-            Effect.orElseSucceed(() => null),
-          );
+          const startFromOrigin =
+            input.workspaceStrategy.startFromOrigin ?? projectSettings?.newWorktreesStartFromOrigin;
+          const { workspaceRoot } = project;
+          const remoteDefault = yield* Effect.gen(function* () {
+            const remoteName = yield* git.resolvePrimaryRemoteName(workspaceRoot);
+            const branch = yield* git.resolveDefaultBranchName(workspaceRoot, remoteName);
+            if (branch === null) return null;
+            // Without a fetch, the remote-tracking branch can be older than the local one.
+            const startsLocal =
+              startFromOrigin === false &&
+              (yield* git
+                .resolveCommit({ cwd: workspaceRoot, revision: `refs/heads/${branch}` })
+                .pipe(Effect.isSuccess));
+            return GitRefName.make(startsLocal ? branch : `${remoteName}/${branch}`);
+          }).pipe(Effect.orElseSucceed(() => null));
           let baseRef: typeof GitRefName.Type;
           if (remoteDefault !== null) {
             baseRef = remoteDefault;
@@ -448,16 +461,6 @@ const launchesThread = McpToolAccess.startsThreads(
       } else {
         workspaceStrategy = input.workspaceStrategy;
       }
-      const projectSettings =
-        replaying || project === undefined
-          ? undefined
-          : yield* ServerSettings.ServerSettingsService.pipe(
-              Effect.flatMap((settings) => settings.getSettings),
-              Effect.mapError(unavailable),
-              Effect.map(
-                (settings) => resolveProjectSettings(settings, projectId, project).settings,
-              ),
-            );
       // The thread runs in this folder, whose own provider config can add models and options.
       const cwd =
         workspaceStrategy?.type === "existing_worktree"

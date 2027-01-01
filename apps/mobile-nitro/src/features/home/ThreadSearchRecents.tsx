@@ -20,7 +20,7 @@ export function ThreadSearchRecents(props: {
   const m = useMessages();
   // UIKit insets a scroll view under the bar only once its content overflows, and a few recent
   // searches never do, so on iOS the rows clear the search field themselves.
-  const insets = useSafeArea("top");
+  const insets = useSafeArea("top", "left", "right");
   const ios = Platform.OS === "ios";
   const horizontalPadding = ios && !props.sidebarPane ? 30 : 20;
   const color = props.sidebarPane ? theme.drawerForegroundMuted : theme.secondary;
@@ -29,7 +29,14 @@ export function ThreadSearchRecents(props: {
       layout={{ flex: 1 }}
       {...(ios ? { contentInsetAdjustmentBehavior: "never" as const } : {})}
     >
-      <ScrollViewContent layout={{ paddingTop: (ios ? insets.top : 0) + 8, paddingBottom: 24 }}>
+      <ScrollViewContent
+        layout={{
+          paddingTop: (ios ? insets.top : 0) + 8,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          paddingBottom: 24,
+        }}
+      >
         {props.searches.map((query) => (
           <Pressable key={query} onPress={() => props.onSelect(query)}>
             <View
