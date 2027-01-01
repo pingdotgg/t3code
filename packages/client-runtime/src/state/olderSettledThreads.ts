@@ -16,6 +16,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import type { SupervisorConnectionState } from "../connection/model.ts";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { request } from "../rpc/client.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
@@ -61,6 +62,8 @@ type OlderSettledRow = Pick<
 
 export interface OlderSettledShelfEnvironment {
   readonly older: OlderSettled | null;
+  /** Takes the place of `older` while the environment is unreachable, so nothing can load. */
+  readonly unreachableOlder?: OlderSettled | null;
   readonly pages: OlderSettledPages;
 }
 
@@ -208,6 +211,20 @@ export function unloadedOlderSettledCount(input: {
   return Math.max(0, unloaded);
 }
 
+/** Whether an unreachable environment holds older settled threads in scope. */
+export function hasUnreachableOlderSettled(
+  shelf: ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>,
+  scopes: ReadonlyArray<OlderSettledScope>,
+): boolean {
+  return (
+    unloadedOlderSettledCount({
+      olderSettled: (environmentId) => shelf.get(environmentId)?.unreachableOlder ?? null,
+      scopes,
+      threads: [],
+    }) > 0
+  );
+}
+
 /**
  * The pages each environment should read: while the shelf lists fewer than `visibleCount` rows,
  * one more for each environment whose frontier is the shelf's, once its pages have loaded. A
@@ -246,6 +263,9 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   shellStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentShellState, E>>,
+  connectionStateAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>,
 ) {
   const shellStateValue = (state: AsyncResult.AsyncResult<EnvironmentShellState, E>) =>
     AsyncResult.getOrElse(state, () => null);
@@ -467,6 +487,24 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     }).pipe(Atom.withLabel(`environment-older-settled-search:${key}`));
   });
 
+  // True from the first failure to connect, or a block on it, until this session's first snapshot,
+  // so retries do not flip it. A first attempt keeps its cached counts, as they are about to load.
+  const unreachableAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): boolean => {
+      const connection = AsyncResult.getOrElse(get(connectionStateAtom(environmentId)), () => null);
+      if (connection === null || connection.phase === "available") return false;
+      const failed =
+        connection.lastFailure !== null ||
+        connection.phase === "offline" ||
+        connection.phase === "backoff" ||
+        connection.phase === "blocked";
+      // An explicit retry clears the failure, so the value held before it decides.
+      if (!failed && !Option.getOrElse(get.self<boolean>(), () => false)) return false;
+      const shell = shellStateValue(get(shellStateAtom(environmentId)));
+      return shell === null || shell.generation === 0;
+    }).pipe(Atom.withLabel(`environment-older-settled-unreachable:${environmentId}`)),
+  );
+
   // One read for a shelf that spans environments: each one's cut, counts and pages.
   const shelfAtom = Atom.family((key: string) => {
     const entries = JSON.parse(key) as ReadonlyArray<readonly [string, string]>;
@@ -475,11 +513,23 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       const shelf = new Map<EnvironmentId, OlderSettledShelfEnvironment>();
       let changed = previous.size !== entries.length;
       for (const [environmentId, pagesKey] of entries) {
-        const older = get(olderSettledAtom(environmentId as EnvironmentId));
+        const counted = get(olderSettledAtom(environmentId as EnvironmentId));
         const pages = get(pagesAtom(pagesKey));
+        // Only a host with older threads and none left to page can be unreachable, so others do
+        // not follow their connection.
+        const unreachable =
+          counted !== null &&
+          counted.counts.size > 0 &&
+          pages.frontier === null &&
+          get(unreachableAtom(environmentId as EnvironmentId));
+        const older = unreachable ? null : counted;
+        const unreachableOlder = unreachable ? counted : null;
         const prior = previous.get(environmentId as EnvironmentId);
-        changed ||= prior?.older !== older || prior.pages !== pages;
-        shelf.set(environmentId as EnvironmentId, { older, pages });
+        changed ||=
+          prior?.older !== older ||
+          prior.unreachableOlder !== unreachableOlder ||
+          prior.pages !== pages;
+        shelf.set(environmentId as EnvironmentId, { older, unreachableOlder, pages });
       }
       if (changed) previous = shelf;
       return previous;

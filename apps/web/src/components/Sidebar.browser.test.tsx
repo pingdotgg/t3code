@@ -997,6 +997,44 @@ describe("sidebar rename", () => {
   });
 });
 
+// Archiving elsewhere can empty a host's cached rows while its older settled threads stay counted.
+it("does not claim there are no threads while an unreachable host holds some", async () => {
+  using stack = new DisposableStack();
+  const ui = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+  const local = project("web");
+  const remote = { ...project("api"), environmentId: EnvironmentId.make("remote") };
+  vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: local.environmentId, label: "Laptop" },
+    { environmentId: remote.environmentId, label: "Studio" },
+  ]);
+  vi.mocked(useProjects).mockReturnValue([local, remote]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([]);
+  stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
+  using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
+    ...originalShelf(input),
+    hasUnreachable: () => true,
+  }));
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText("No active threads", { exact: true })).toBeInTheDocument();
+  await act(() =>
+    useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [local.environmentId] }),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Show all environments" }))
+    .toBeInTheDocument();
+  await expect.element(screen.getByText("No active threads", { exact: true })).toBeInTheDocument();
+});
+
 describe("sidebar settled pagination", () => {
   it("retries a failed page without revealing another one", async () => {
     // Threads below `loaded` are listed; a page past them fails while `failing` is set.

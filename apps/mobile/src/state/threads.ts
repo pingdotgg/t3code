@@ -39,6 +39,7 @@ export const threadFamilies = createThreadFamilyAtoms(
 export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
+  environmentCatalog.stateAtom,
 );
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,

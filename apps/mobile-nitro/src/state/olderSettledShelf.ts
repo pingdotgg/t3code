@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
+  hasUnreachableOlderSettled,
   isListedSettledThread,
   settledShelfFrontier,
   sortOlderSettledScopes,
@@ -90,6 +91,8 @@ export function useOlderSettledShelf(input: {
     isListed,
     /** Older settled threads in scope that are not local; add it to the local Settled rows. */
     unloadedCount,
+    /** Whether the count leaves threads out. It walks the counts, so only an empty list asks. */
+    hasUnreachable: () => hasUnreachableOlderSettled(shelf, scopes),
     loading: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "pending"),
     failed: loaded.some(({ scope }) => pagesOf(scope.environmentId)?.status === "failed"),
     retry,

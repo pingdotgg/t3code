@@ -2582,6 +2582,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
       ),
   );
+  // An empty list is not proof of no threads: some may be settled, or on an unreachable host.
+  const emptyStateHasThreads =
+    showEmptyState && (settledCount > 0 || olderSettledShelf.hasUnreachable());
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
@@ -4063,7 +4066,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ) : scopedProjectGroups.length > 0 ? (
                 <>
                   <span>
-                    {settledCount > 0
+                    {emptyStateHasThreads
                       ? scopedProjectGroups.length > 1
                         ? gt`No active threads in these projects`
                         : gt`No active threads in ${{ project: scopedProjectGroups[0]!.displayName }}`
@@ -4082,7 +4085,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ) : hasEnvironmentFilter ? (
                 <>
                   <span>
-                    <T>No threads in the selected environments</T>
+                    {emptyStateHasThreads ? (
+                      <T>No active threads</T>
+                    ) : (
+                      <T>No threads in the selected environments</T>
+                    )}
                   </span>
                   <button
                     type="button"
@@ -4092,6 +4099,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     <T>Show all environments</T>
                   </button>
                 </>
+              ) : emptyStateHasThreads ? (
+                <T>No active threads</T>
               ) : (
                 <T>No threads yet</T>
               )}

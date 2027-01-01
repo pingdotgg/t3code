@@ -1412,6 +1412,8 @@ function ChatsContent() {
 
   const selectedEnvironmentLabel =
     environmentFilter === "all" ? null : (labelByEnvironmentId.get(environmentFilter) ?? null);
+  // Threads the list cannot show, so its empty state must not say there are none.
+  const hasUnreachable = items.length === 0 && olderSettledShelf.hasUnreachable();
   const listEmpty =
     searchQuery !== "" && threadSearch.isPending
       ? {
@@ -1432,19 +1434,22 @@ function ChatsContent() {
             }
           : projectScope !== null
             ? {
-                title: m(msg`No threads in ${{ name: projectScope.title }}`),
+                title: hasUnreachable
+                  ? m(msg`No active threads in ${{ project: projectScope.title }}`)
+                  : m(msg`No threads in ${{ name: projectScope.title }}`),
                 detail: m(msg("Choose another project or create a new task.")),
               }
             : environmentFilter !== "all"
               ? {
-                  title:
-                    selectedEnvironmentLabel === null
+                  title: hasUnreachable
+                    ? m(msg("No active threads"))
+                    : selectedEnvironmentLabel === null
                       ? m(msg("No threads in this environment"))
                       : m(msg`No threads in ${{ name: selectedEnvironmentLabel }}`),
                   detail: m(msg("Choose another environment or create a new task.")),
                 }
               : {
-                  title: m(msg("No threads yet")),
+                  title: hasUnreachable ? m(msg("No active threads")) : m(msg("No threads yet")),
                   detail: m(msg("Create a task to start a new coding session.")),
                 };
 
@@ -1496,6 +1501,7 @@ function ChatsContent() {
     threads.some((thread) => thread.archivedAt === null) ||
     allPendingTasks.length > 0 ||
     layout.settledCount > 0 ||
+    hasUnreachable ||
     (boringSidebarEnabled &&
       (projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         projectScope !== null ||
