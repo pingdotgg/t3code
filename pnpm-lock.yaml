@@ -462,7 +462,7 @@ patchedDependencies:
   '@exodus/bytes@1.15.1': ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8
   '@expo/ui@58.0.29': 2346ac02073363a401e85357e541055e9737bcbc1cdcb63e056cda9368fa79f6
   '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
-  '@legendapp/list@3.9.0': 00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a
+  '@legendapp/list@3.9.0': b95fea5d0924182e1c1720a7b897c92ab80bdb1bad6d1278805e0c7482bd5fa9
   '@microsoft/copilot-sdk@2.0.16': 574004af7bf5ac3f41b5f6fec93d45c670e6415c02dcbbb0e31fb6a80e8288bc
   '@muse-code/sdk@1.4.6': e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9
   '@opencode-ai/sdk@1.15.13': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
@@ -477,7 +477,7 @@ patchedDependencies:
   dbus-next@0.10.2: 106e4eb30a91772bdbd43527c94c8b69e4a6fd487119a572f9c9b7c68a0fe86a
   effect@4.2.2: e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453
   electron-updater@6.8.9: 14ea8a7eefb722f97bca9e23f36c09813cabf9e11aba4459b843bf5f7375e8a0
-  expo-audio@58.0.12: ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2
+  expo-audio@58.0.12: 0177f029c5f0546e45c2d6432b0b898da130f7b0e6c36517fb9964a3f9fbfa68
   expo-camera@58.0.14: 1764985677bc2215652889506d6505cfed4b3d83b706ce69456cf9865c261c1b
   expo-document-picker@58.0.5: b2fbdb3c261f81a1e292b9dbf514ba1d14c1bf223a51b3c27aee1cf94a211399
   expo-image-manipulator@58.0.16: f287251b6a1a6977d3caf5e65cfb48c4660637f812dbc0ecf2b5e44b46082b66
@@ -711,7 +711,7 @@ importers:
         version: 5.4.6
       '@legendapp/list':
         specifier: 3.9.0
-        version: 3.9.0(patch_hash=00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 3.9.0(patch_hash=b95fea5d0924182e1c1720a7b897c92ab80bdb1bad6d1278805e0c7482bd5fa9)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@material/material-color-utilities':
         specifier: 0.3.0
         version: 0.3.0
@@ -777,7 +777,7 @@ importers:
         version: 58.0.21(a401faf132b2fb4e7c6444596cf5bc03)
       expo-audio:
         specifier: 58.0.12
-        version: 58.0.12(patch_hash=ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2)(85934d06beaf795e9810813f21edc0b8)
+        version: 58.0.12(patch_hash=0177f029c5f0546e45c2d6432b0b898da130f7b0e6c36517fb9964a3f9fbfa68)(85934d06beaf795e9810813f21edc0b8)
       expo-auth-session:
         specifier: ~58.0.19
         version: 58.0.19(a401faf132b2fb4e7c6444596cf5bc03)
@@ -1446,7 +1446,7 @@ importers:
         version: 5.3.0
       '@legendapp/list':
         specifier: 3.9.0
-        version: 3.9.0(patch_hash=00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 3.9.0(patch_hash=b95fea5d0924182e1c1720a7b897c92ab80bdb1bad6d1278805e0c7482bd5fa9)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@noble/ciphers':
         specifier: 2.4.0
         version: 2.4.0
@@ -19297,7 +19297,7 @@ snapshots:
   '@koromix/koffi-win32-x64@3.3.8':
     optional: true
 
-  '@legendapp/list@3.9.0(patch_hash=00130a62a8c723a6c1464fee22eb6ebd3551271d1d7943c4995df1f6ff09476a)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
+  '@legendapp/list@3.9.0(patch_hash=b95fea5d0924182e1c1720a7b897c92ab80bdb1bad6d1278805e0c7482bd5fa9)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
     dependencies:
       react: 19.3.0
       use-sync-external-store: 1.7.0(react@19.3.0)
@@ -24128,7 +24128,7 @@ snapshots:
       - supports-color
       - typescript
 
-  expo-audio@58.0.12(patch_hash=ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2)(85934d06beaf795e9810813f21edc0b8):
+  expo-audio@58.0.12(patch_hash=0177f029c5f0546e45c2d6432b0b898da130f7b0e6c36517fb9964a3f9fbfa68)(85934d06beaf795e9810813f21edc0b8):
     dependencies:
       expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
       expo-asset: 58.0.21(a401faf132b2fb4e7c6444596cf5bc03)
