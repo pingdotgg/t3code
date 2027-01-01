@@ -1789,13 +1789,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A resumed replay that dies (an event this client cannot decode) dies the same
   // way from the same cursor, so later attempts reload the full snapshot until one applies.
   const resuming = yield* Ref.make(false);
-  // A subagent can settle on the server without an event a replay would carry, so a cached
-  // live subagent opens with a snapshot rather than resuming from the saved cursor.
-  const forceSnapshot = yield* Ref.make(
-    Option.exists(cachedThread, (thread) =>
-      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
-    ),
-  );
+  const forceSnapshot = yield* Ref.make(false);
   const deltaResyncs = yield* Ref.make(0);
   const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);
   // Retries run several times a second, so a thread that never loaded keeps its error through
@@ -1948,7 +1942,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Effect.gen(function* () {
             const latest = yield* SubscriptionRef.get(state);
             const sequence = yield* SubscriptionRef.get(lastSequence);
-            const canResume = Option.isSome(latest.data) && !(yield* Ref.get(forceSnapshot));
+            // A subagent can settle without a replayable event. Check the state from before
+            // this attempt's HTTP load so a fresh snapshot doesn't trigger a second one.
+            const hadActiveSubagent = Option.exists(current.data, (thread) =>
+              thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
+            );
+            const canResume =
+              Option.isSome(latest.data) && !hadActiveSubagent && !(yield* Ref.get(forceSnapshot));
             yield* Ref.set(resuming, canResume);
             const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
             const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;

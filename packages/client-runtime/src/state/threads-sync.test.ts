@@ -808,7 +808,7 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("opens a cached live subagent with a snapshot instead of resuming (#44183)", () =>
+  it.effect.each(["disk", "reopen", "reconnect"])("refreshes live subagents on %s", (kind) =>
     Effect.gen(function* () {
       const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
       const waiting: OrchestrationV2Subagent = {
@@ -833,22 +833,48 @@ describe("EnvironmentThreads", () => {
         updatedAt: at,
       };
       const completed = { ...waiting, status: "completed" as const, completedAt: at };
-      const harness = yield* makeHarness({
-        cached: { ...BASE_PROJECTION, subagents: [waiting] },
-        completionMarker: true,
+      const projection = { ...BASE_PROJECTION, subagents: [waiting] };
+      const resumeCache = { owner: undefined, snapshot: undefined };
+      const open = Effect.gen(function* () {
+        const first = yield* makeHarness({
+          resumeCache,
+          httpSnapshot: {
+            _tag: "present",
+            snapshot: { projection, snapshotSequence: CACHED_SNAPSHOT_SEQUENCE },
+          },
+          completionMarker: true,
+        });
+        yield* Queue.offer(first.inputs, synchronized());
+        yield* awaitThreadState(first.observed, (state) => state.status === "live");
+        expect(yield* Ref.get(first.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        return first;
       });
 
-      yield* Queue.offer(
-        harness.inputs,
-        snapshot({ ...BASE_PROJECTION, subagents: [completed] }, CACHED_SNAPSHOT_SEQUENCE),
-      );
+      const harness = yield* Effect.gen(function* () {
+        if (kind === "disk")
+          return yield* makeHarness({ cached: projection, completionMarker: true });
+        if (kind === "reopen") {
+          yield* Effect.scoped(open);
+          return yield* makeHarness({ resumeCache, completionMarker: true });
+        }
+        const first = yield* open;
+        yield* first.replaceSession;
+        return first;
+      });
+      yield* awaitSubscriptionCount(harness, kind === "reconnect" ? 2 : 1);
+      const cursor = yield* Ref.get(harness.lastSubscribeAfterSequence);
+      if (cursor === undefined) {
+        yield* Queue.offer(
+          harness.inputs,
+          snapshot({ ...BASE_PROJECTION, subagents: [completed] }, CACHED_SNAPSHOT_SEQUENCE),
+        );
+      }
       yield* Queue.offer(harness.inputs, synchronized());
       const live = yield* awaitThreadState(
         harness.observed,
-        (value) => value.status === "live" && Option.isSome(value.data),
+        (value) => value.status === "live" && !isThreadCatchingUp(value),
       );
 
-      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
       expect(Option.getOrThrow(live.data).subagents.map((subagent) => subagent.status)).toEqual([
         "completed",
       ]);
