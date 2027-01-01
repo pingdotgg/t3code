@@ -209,6 +209,8 @@ vi.mock("react-native", () => ({
   },
 }));
 
+vi.mock("../../lib/launchSettled", () => ({ whenLaunchQuiet: () => Promise.resolve() }));
+
 vi.mock("../../lib/runtime", () => ({
   runtime: {
     runPromiseExit: (operation: unknown) =>
@@ -289,6 +291,7 @@ const layerPersistenceTest = Layer.merge(
         catch: (cause) => new MobilePreferencesLoadError({ cause }),
       }),
       savePatch: unexpectedStorage,
+      saveNoticed: unexpectedStorage,
       update: unexpectedStorage,
     }),
   ),

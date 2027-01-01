@@ -1,5 +1,6 @@
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import {
@@ -53,6 +54,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  createDraftSaveReporter,
   mergeSavedDraftAttachments,
   readSavedDrafts,
   UnreadableSavedDraft,
@@ -744,6 +746,14 @@ let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistRetryNeeded = false;
 const persistenceQueue = new SerializedAsyncQueue();
+const reportDraftSave = createDraftSaveReporter(() => {
+  void Promise.all([getMessages(), import("../components/ui/Dialog")]).then(([m, Dialog]) =>
+    Dialog.alert(
+      m(msg("Draft not saved")),
+      m(msg("Storage may be full. Copy your text before you close T3 Code.")),
+    ),
+  );
+});
 
 export function resetComposerDraftsLoadState(): void {
   loadPromise = null;
@@ -1104,8 +1114,10 @@ export async function flushComposerDrafts(): Promise<void> {
             appAtomRegistry.get(stickyComposerModelSelectionAtom),
           ),
         );
+        reportDraftSave(true);
       } catch (error) {
         persistRetryNeeded = true;
+        reportDraftSave(false);
         throw error;
       }
     }
@@ -1337,10 +1349,12 @@ export function schedulePersistComposerState(): void {
           appAtomRegistry.get(stickyComposerModelSelectionAtom),
         );
         persistRetryNeeded = false;
+        reportDraftSave(true);
       } catch (error) {
         // Failed debounces leave no timer; final flush must retry after reading persisted ownership.
         persistRetryNeeded = true;
         console.warn("[composer-drafts] failed to persist drafts", error);
+        reportDraftSave(false);
       }
     });
   }, PERSIST_DEBOUNCE_MS);
@@ -1569,6 +1583,9 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
   await waitForComposerDraftsLoaded();
   const cloud = appAtomRegistry.get(composerCloudDraftsAtom);
   const saved = cloud.signedOut[accountId];
+  // Most launches: the same account, with nothing to restore or save.
+  if (!saved && cloud.accountId === accountId && persistTimer === null && !persistRetryNeeded)
+    return;
   if (saved) {
     if (!(await threadOutboxManager.load()))
       throw new Error((await getMessages())(msg("Could not restore queued messages.")));
@@ -2366,11 +2383,28 @@ export function newWorktreeBase(selection: ComposerDraftWorkspaceSelection | und
     : null;
 }
 
+/** A saved secret's reference names a file only that machine has. While a save runs, the text does not hold it yet. */
+export function isDraftTiedToMachine(draftKey: string): boolean {
+  return (
+    appAtomRegistry.get(composerContextImportsAtom)[draftKey] === true ||
+    pastedSecretReferenceFiles(getComposerDraftSnapshot(draftKey).text).length > 0
+  );
+}
+
+/** Returns false, leaving the draft as it was, when it is tied to another machine. */
 export function retargetNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
   options?: { readonly keepPullRequestWorkspace?: boolean; readonly keepWorktreeBase?: boolean },
-): void {
+): boolean {
+  const source = getComposerDraftSnapshot(draftKey).project;
+  if (
+    source !== undefined &&
+    source.environmentId !== project.environmentId &&
+    isDraftTiedToMachine(draftKey)
+  ) {
+    return false;
+  }
   updateComposerDrafts((current) => {
     const existing = current[draftKey];
     const stamp = existing?.project;
@@ -2419,9 +2453,10 @@ export function retargetNewTaskDraft(
       },
     };
   });
+  return true;
 }
 
-/** Retargets a saved draft after loading. Returns false if absent or cancelled before the write. */
+/** Retargets a saved draft after loading. Returns false if absent, cancelled or tied to its machine. */
 export async function retargetSavedNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
@@ -2430,8 +2465,7 @@ export async function retargetSavedNewTaskDraft(
   await waitForComposerDraftsLoaded();
   if (signal?.aborted || appAtomRegistry.get(composerDraftsAtom)[draftKey] === undefined)
     return false;
-  retargetNewTaskDraft(draftKey, project);
-  return true;
+  return retargetNewTaskDraft(draftKey, project);
 }
 
 export function findNewTaskDraftKeys(

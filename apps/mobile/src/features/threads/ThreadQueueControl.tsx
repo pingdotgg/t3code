@@ -44,6 +44,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
+import type { ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -158,9 +159,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const editing = useQueuedRunEdit(threadKey);
   const isSavingEdit = useQueuedRunEditSaving(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
+  const queuedRuns = workflow?.queuedRuns ?? [];
   const editBlockedReason = queuedRunEditBlockedReason(
     {
       openQuestionCount: pendingRequests?.userInputs.length ?? 0,
+      otherEditOpen: editing !== null && queuedRuns.some(({ run }) => run.id !== editing.runId),
     },
     m,
   );
@@ -179,7 +182,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
-  const queuedRuns = workflow?.queuedRuns ?? [];
   const mentionedModels = useModelMentions(
     target.environmentId,
     queuedRuns.map(({ text }) => text).join("\n"),
@@ -374,6 +376,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             controls.displayText,
             (source) => mentionedModels.find((model) => model.source === source)?.label,
           ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+        // iOS exposes the menu around the row to VoiceOver, not the row, so both carry the action.
+        const removeAccessibility: ThreadSwipeAccessibility = {
+          accessibilityActions: controls.canDismiss
+            ? [{ name: "remove", label: m(REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL) }]
+            : [],
+          onAccessibilityAction: ({ nativeEvent }) => {
+            if (nativeEvent.actionName === "remove") void act(run.id, "remove");
+          },
+        };
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
@@ -383,6 +394,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             >
               <View className="mx-5 flex-row items-center border-b border-border">
                 <Menu
+                  {...removeAccessibility}
                   accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
@@ -422,6 +434,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   }
                 >
                   <Pressable
+                    {...removeAccessibility}
                     accessibilityRole="button"
                     accessibilityLabel={title}
                     accessibilityHint={
@@ -517,6 +530,7 @@ function QueueRowSwipeable(props: {
   readonly children: React.ReactNode;
 }) {
   const swipeableRef = useRef<SwipeableMethods | null>(null);
+  const [open, setOpen] = useState(false);
   const gt = useGT();
   const m = useMessages();
   return (
@@ -530,7 +544,9 @@ function QueueRowSwipeable(props: {
       failOffsetY={[-12, 12]}
       containerStyle={{ backgroundColor: props.background, flex: 1 }}
       childrenContainerStyle={{ backgroundColor: props.background }}
+      onSwipeableClose={() => setOpen(false)}
       onSwipeableOpen={(direction) => {
+        setOpen(true);
         // oxlint-disable-next-line typescript/no-unsafe-enum-comparison -- SwipeDirection.RIGHT is the string "right" at runtime, and comparing the literal avoids a runtime import of the enum from the library's internal props module
         if (direction !== "right") return;
         swipeableRef.current?.close();
@@ -540,6 +556,9 @@ function QueueRowSwipeable(props: {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={m(REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL)}
+          // A closed row covers this button, so VoiceOver's tap on it would land on Send now.
+          accessibilityElementsHidden={!open}
+          importantForAccessibility={open ? "auto" : "no-hide-descendants"}
           disabled={!props.enabled}
           onPress={() => {
             swipeableRef.current?.close();

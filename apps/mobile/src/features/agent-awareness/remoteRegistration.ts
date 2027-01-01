@@ -33,6 +33,7 @@ import {
 
 import { environmentCatalog } from "../../connection/catalog";
 import { getActiveLocale, subscribeActiveLocale } from "../../i18n/messages";
+import { whenLaunchQuiet } from "../../lib/launchSettled";
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -292,6 +293,7 @@ export function setAgentAwarenessRelayTokenProvider(
       );
     });
   }
+  // Not after launch: it can create the card, which iOS allows only while the app is open.
   runRegistrationInBackground(
     refreshActiveLiveActivityRemoteRegistration(),
     "active live activity registration after cloud sign-in failed",
@@ -746,6 +748,8 @@ function startPendingDeviceRegistration(): void {
   };
   activeDeviceRegistration = registration;
   registration.operation = (async () => {
+    // The relay still has the registration from the last launch.
+    await whenLaunchQuiet();
     const result = await settleAsyncResult(() =>
       runtime.runPromiseExit(registerDevice(next.input, generation)),
     );
