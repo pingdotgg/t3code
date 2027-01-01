@@ -39,6 +39,8 @@ interface ProviderSnapshotState {
   readonly checked: boolean;
   // False while an explicit refresh holds publication for its one-shot enrichment.
   readonly published: boolean;
+  // True once this generation's enrichment published its answer, or an account switch dropped it.
+  readonly enriched: boolean;
 }
 
 function withUsageLimits(
@@ -181,6 +183,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     usageAuthLabel: undefined,
     checked: false,
     published: true,
+    enriched: false,
   });
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
@@ -223,9 +226,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           : { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
       );
       if (state.published && Equal.equals(state.snapshot, merged)) {
-        return [null, state] as const;
+        return [null, { ...state, enriched: true }] as const;
       }
-      return [merged, { ...state, snapshot: merged, published: true }] as const;
+      return [merged, { ...state, snapshot: merged, published: true, enriched: true }] as const;
     });
     if (snapshotToPublish === null) {
       return;
@@ -337,7 +340,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             const nextGeneration = state.enrichmentGeneration + 1;
             return [
               { snapshot: state.snapshot, generation: nextGeneration },
-              { ...state, enrichmentGeneration: nextGeneration },
+              { ...state, enrichmentGeneration: nextGeneration, enriched: false },
             ] as const;
           });
           yield* Ref.set(settingsRef, nextSettings);
@@ -420,6 +423,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               usageAuthLabel,
               checked: true,
               published: !deferPublish,
+              enriched: false,
             },
           ] as const;
         });
@@ -496,26 +500,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         Effect.timeoutOption(ENRICHMENT_REFRESH_TIMEOUT),
       );
       if (Option.isNone(completed)) {
+        // A newer refresh has its own deadline, and a disabled provider must not be resolved.
+        if ((yield* Ref.get(enrichmentBarrierRef)) !== barrier) continue;
         const known = (yield* Ref.get(snapshotStateRef)).snapshot.versionAdvisory?.latestVersion;
         const maintenanceCapabilities = known ? undefined : yield* input.resolveMaintenance();
-        // Only publish if this exact generation is still active; if a newer refresh already
-        // replaced it, wait on the replacement with its own deadline instead of flushing its probe.
-        // Resolving can take a while, so look only after it, also for an answer that came meanwhile.
-        if (
-          (yield* Ref.get(enrichmentBarrierRef)) !== barrier ||
-          (yield* Deferred.isDone(barrier.done))
-        ) {
-          continue;
-        }
-        // The version lookup has not answered; its own result replaces this flag if it still does.
-        yield* Ref.update(snapshotStateRef, (state) => {
+        // An answer or a newer refresh can arrive until this update, so it decides and marks at once.
+        const marked = yield* Ref.modify(snapshotStateRef, (state) => {
           const { snapshot } = state;
-          if (
-            state.enrichmentGeneration !== barrier.generation ||
-            snapshot.versionAdvisory?.checkFailed ||
-            !snapshot.installed
-          ) {
-            return state;
+          if (state.enriched) return [null, state] as const;
+          if (state.enrichmentGeneration !== barrier.generation) return [undefined, state] as const;
+          if (snapshot.versionAdvisory?.checkFailed || !snapshot.installed) {
+            return [null, state] as const;
           }
           const advisory = snapshot.versionAdvisory?.latestVersion
             ? snapshot.versionAdvisory
@@ -528,14 +523,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                 checkedAt: snapshot.checkedAt,
                 ...(maintenanceCapabilities ? { maintenanceCapabilities } : {}),
               });
-          return {
-            ...state,
-            // A background check publishes before its lookup answers, so this may publish again.
-            published: false,
-            snapshot: { ...snapshot, versionAdvisory: { ...advisory, checkFailed: true } },
-          };
+          const next = { ...snapshot, versionAdvisory: { ...advisory, checkFailed: true } };
+          return [next, { ...state, snapshot: next, published: true }] as const;
         });
-        yield* publishPendingSnapshot(barrier.generation);
+        if (marked === undefined) continue;
+        yield* marked
+          ? PubSub.publish(changesPubSub, marked)
+          : publishPendingSnapshot(barrier.generation);
         return;
       }
       if ((yield* Ref.get(enrichmentBarrierRef)) === barrier) return;
@@ -640,7 +634,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const published = state.published || probedSwitched;
       return [
         published ? snapshot : null,
-        { ...state, snapshot, usageAuthLabel, enrichmentGeneration, published },
+        {
+          ...state,
+          snapshot,
+          usageAuthLabel,
+          enrichmentGeneration,
+          published,
+          enriched: state.enriched || probedSwitched,
+        },
       ] as const;
     });
     if (next !== null) {
