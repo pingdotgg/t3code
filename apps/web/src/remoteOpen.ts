@@ -184,8 +184,16 @@ const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
   );
 }).pipe(Atom.keepAlive, Atom.withLabel("remote-capable-editors"));
 
-export function useRemoteCapableEditors(): ReadonlyArray<EditorId> {
-  return useAtomValue(remoteCapableEditorsAtom);
+const NO_EDITORS: ReadonlyArray<EditorId> = [];
+const selectEditors = (editors: ReadonlyArray<EditorId>) => editors;
+const selectNoEditors = () => NO_EDITORS;
+
+/** Empty for local threads, so a finished scan does not re-render them. */
+export function useRemoteCapableEditors(mode: RemoteOpenMode | null): ReadonlyArray<EditorId> {
+  return useAtomValue(
+    remoteCapableEditorsAtom,
+    mode === null || mode === "local-exec" ? selectNoEditors : selectEditors,
+  );
 }
 
 export function useRefreshRemoteCapableEditors() {

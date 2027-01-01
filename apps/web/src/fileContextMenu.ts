@@ -111,8 +111,8 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const resolve = useMessages();
 
   const remoteOpen = useRemoteOpenResolution(environmentId);
-  const remoteCapableEditors = useRemoteCapableEditors();
   const mode = environmentId !== null && remoteOpen.isResolved ? remoteOpen.state.mode : null;
+  const remoteCapableEditors = useRemoteCapableEditors(mode);
   // Shell actions run on the server host, which is the viewer's machine only in local-exec.
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const isLocalExec = mode === "local-exec" && canOperateHost;

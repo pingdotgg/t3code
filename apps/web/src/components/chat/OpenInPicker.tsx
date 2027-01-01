@@ -94,7 +94,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
   const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
-  const remoteCapableEditors = useRemoteCapableEditors();
+  const remoteCapableEditors = useRemoteCapableEditors(remote.mode);
   const refreshRemoteEditors = useRefreshRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useAtomValue(

@@ -12,11 +12,13 @@ import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
-const { focusedWebContents, ownerWindow } = vi.hoisted(() => ({
+const { focusedWebContents, ownerWindow, protocolHandler } = vi.hoisted(() => ({
   focusedWebContents: vi.fn(),
   ownerWindow: vi.fn(),
+  protocolHandler: vi.fn(),
 }));
 vi.mock("electron", () => ({
+  app: { getApplicationNameForProtocol: protocolHandler },
   webContents: { getFocusedWebContents: focusedWebContents },
   BrowserWindow: { fromWebContents: ownerWindow },
 }));
@@ -518,4 +520,20 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       assert.include(editors, "vscode");
       assert.include(editors, "webstorm");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("offers VS Code without a launcher only when the OS has a handler for its links", () =>
+  Effect.gen(function* () {
+    // With no Windows install folders in the environment, the scan never reads this machine's.
+    const probe = probeRemoteEditors
+      .handler(undefined)
+      .pipe(
+        Effect.provideService(HostProcess.Environment, { PATH: "" }),
+        Effect.provideService(HostProcess.Platform, "win32"),
+      );
+    protocolHandler.mockReturnValue("Visual Studio Code");
+    assert.deepStrictEqual(yield* probe, ["vscode"]);
+    protocolHandler.mockReturnValue("");
+    assert.deepStrictEqual(yield* probe, []);
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

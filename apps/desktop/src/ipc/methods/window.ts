@@ -556,7 +556,14 @@ export const probeRemoteEditors = DesktopIpc.makeIpcMethod({
       ),
       env,
     );
-    return REMOTE_CAPABLE_EDITOR_IDS.filter((_, index) => resolved[index]);
+    const installed = REMOTE_CAPABLE_EDITOR_IDS.filter((_, index) => resolved[index]);
+    if (installed.length > 0) return installed;
+    // Remote links open through the OS, so VS Code works without a launcher the scan can find,
+    // such as a Flatpak or an install in a custom folder.
+    const vscodeHandler = yield* Effect.sync(() =>
+      Electron.app.getApplicationNameForProtocol("vscode://"),
+    );
+    return vscodeHandler === "" ? [] : ["vscode" as const];
   }),
 });
 
