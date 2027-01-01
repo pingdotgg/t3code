@@ -1,3 +1,13 @@
+import {
+  type CaptainStatus,
+  canRemoveFromCaptain,
+  captainCounts,
+  composerQuestions,
+  captainStatus,
+  captainStatusText,
+  selectCaptainConversation,
+} from "@t3tools/client-runtime/state/captain";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -128,11 +138,13 @@ import { shellEnvironment } from "../../state/shell.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
+  captainRequestThreadsAtom,
   composerSettingsAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  runningCaptainAtom,
   threadActiveAgentCountAtom,
   threadEnvironment,
   threadSendsInFlightAtom,
@@ -171,6 +183,8 @@ import { ThreadReviewScreen } from "../review/ThreadReviewScreen.tsx";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
+import { CaptainRequests } from "./CaptainRequests.tsx";
+import { CaptainWorkerBar } from "./CaptainWorkerBar.tsx";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { ArtifactTemplateCard, renderArtifactTemplate } from "./ArtifactTemplateCard.tsx";
 import {
@@ -215,11 +229,13 @@ import {
   INITIAL_RUN_FOLD_EXPANSION_STATE,
   isRunFoldLoadFailed,
 } from "./runFoldExpansion.ts";
+import { moveThreadToCaptain } from "./threadCaptainActions.ts";
 import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
   automationRowId,
   isAutomationMessage,
   LoadEarlier,
+  CaptainStatusRow,
   PendingGuestMessageRow,
   type TimelineActions,
   TimelineContext,
@@ -287,6 +303,11 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
   worktreeSetup: { readonly setup: WorktreeSetupCardProps | null; readonly chipCarried: boolean };
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
+  captainStatus: {
+    readonly kind: CaptainStatus["kind"];
+    readonly needsYou: boolean;
+    readonly text: string;
+  };
   mergeBack: null;
   lifecycle: { readonly threadRef: ScopedThreadRef; readonly lifecycle: ThreadLifecycle };
 };
@@ -330,6 +351,14 @@ const samePendingGuestRow = (
   right: { readonly data: Rows["pendingGuest"] },
 ) => left.data.guestName === right.data.guestName && left.data.message === right.data.message;
 
+const sameCaptainStatusRow = (
+  left: { readonly data: Rows["captainStatus"] },
+  right: { readonly data: Rows["captainStatus"] },
+) =>
+  left.data.kind === right.data.kind &&
+  left.data.needsYou === right.data.needsYou &&
+  left.data.text === right.data.text;
+
 const renderers = {
   ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, renderEntry])) as Record<
     EntryCellType,
@@ -346,6 +375,9 @@ const renderers = {
     ),
   pendingGuest: ({ item }: { readonly item: { readonly data: Rows["pendingGuest"] } }) => (
     <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
+  ),
+  captainStatus: ({ item }: { readonly item: { readonly data: Rows["captainStatus"] } }) => (
+    <CaptainStatusRow {...item.data} />
   ),
   mergeBack: () => <PendingMergeBackRow />,
   lifecycle: ({ item }: { readonly item: { readonly data: Rows["lifecycle"] } }) => (
@@ -377,6 +409,7 @@ const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left === right ||
   (left.length === right.length && left.every((id, index) => id === right[index]));
 
+const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
 const NO_APPROVALS: ReadonlyArray<never> = [];
 
@@ -515,7 +548,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const approval = requests?.approvals[0] ?? null;
-  const userInput = requests?.userInputs[0] ?? null;
+  const questions = requests?.userInputs ?? [];
+  const userInput = (shell?.captain ? composerQuestions(questions) : questions)[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
   const guestShare = useThreadGuestShare(threadRef);
 
@@ -603,6 +637,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const projection = thread?.projection ?? null;
   const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
+  const runningCaptain = useAtomValue(runningCaptainAtom(threadRef));
+  const isCaptain = shell?.captain != null;
+  const captainRequestThreads = useAtomValue(
+    isCaptain ? captainRequestThreadsAtom(threadRef) : NO_REQUEST_THREADS_ATOM,
+  );
+  const counts =
+    shell === null
+      ? { asks: false, needsYou: 0, working: 0 }
+      : captainCounts(shell, captainRequestThreads);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
   const canMoveThreads = useCanMoveThreads(environmentId);
   const canMoveWorkspace =
@@ -827,7 +870,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       ? [
           {
             id: "thread-agents",
-            title: m(msg("Agents")),
+            title: isCaptain ? m(msg("Threads")) : m(msg("Agents")),
             icon: "person.2",
             onPress: openAgents,
           },
@@ -1274,6 +1317,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : navigation.push("ThreadReview", { environmentId, threadId }),
     [canUseInspectorColumn, environmentId, navigation, openInspectorMode, threadId],
   );
+  const openThread = useCallback(
+    (target: ScopedThreadRef, targetTitle: string) => {
+      const state = navigation.getState();
+      if (
+        inspectorPreview === undefined &&
+        threadLinkStep(state.routes, state.index, target) === "pop"
+      ) {
+        navigation.goBack();
+        return;
+      }
+      navigation.push("Thread", { ...target, title: targetTitle, subtitle: "" });
+    },
+    [inspectorPreview, navigation],
+  );
   const runHandlersRef = useRef({ stop, resume });
   useLayoutEffect(() => {
     runHandlersRef.current = { stop, resume };
@@ -1317,7 +1374,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             environmentId={environmentId}
           />
         ) : null}
-        <ChildThreadApprovals threadRef={threadRef} />
+        {isCaptain ? (
+          // The captain's own question takes the composer's place, so its threads' wait.
+          userInput === null ? (
+            <CaptainRequests threadRef={threadRef} onOpenThread={openThread} />
+          ) : null
+        ) : (
+          <ChildThreadApprovals threadRef={threadRef} />
+        )}
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
         ) : null}
@@ -1337,6 +1401,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ) : null}
         <QueuedPill target={threadRef} count={runControls.queuedCount} />
         <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
+        {runningCaptain !== null && shell ? (
+          <CaptainWorkerBar
+            captainTitle={runningCaptain.title}
+            onRemove={
+              canOperate && canRemoveFromCaptain(shell.source, runningCaptain.id)
+                ? () => void moveThreadToCaptain(threadRef, { from: runningCaptain.id })
+                : undefined
+            }
+            onOpenCaptain={() =>
+              openThread(
+                { environmentId: runningCaptain.environmentId, threadId: runningCaptain.id },
+                runningCaptain.title,
+              )
+            }
+          />
+        ) : null}
         {approval ? (
           <PendingApprovalCard
             key={approval.requestId}
@@ -1352,6 +1432,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       approval,
       backgroundTasks.length,
       canOperate,
+      isCaptain,
+      openThread,
+      runningCaptain,
+      userInput,
       environmentId,
       guestShare,
       hideAccessory,
@@ -1441,6 +1525,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={activeWorkStartedAt}
+          workingThreads={counts.working}
+          threadsNeedingYou={counts.needsYou}
+          captainAsks={counts.asks}
           hasSubagents={hasSubagents}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
@@ -1487,18 +1574,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               onOpenParent={
                 shell.lineage.parentThreadId === null
                   ? null
-                  : () => {
-                      const parent = { environmentId, threadId: shell.lineage.parentThreadId! };
-                      const state = navigation.getState();
-                      if (
-                        inspectorPreview === undefined &&
-                        threadLinkStep(state.routes, state.index, parent) === "pop"
-                      ) {
-                        navigation.goBack();
-                        return;
-                      }
-                      navigation.push("Thread", { ...parent, title: "", subtitle: "" });
-                    }
+                  : () => openThread({ environmentId, threadId: shell.lineage.parentThreadId! }, "")
               }
             />
           </View>
@@ -1537,6 +1613,11 @@ interface ThreadTimelinePaneProps {
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly runlessWorkStartedAt: string | null;
   readonly activeWorkStartedAt: string | null;
+  /** Threads this one runs that are at work now. */
+  readonly workingThreads: number;
+  /** Threads this captain runs that wait for the user. */
+  readonly threadsNeedingYou: number;
+  readonly captainAsks: boolean;
   readonly hasSubagents: boolean;
   readonly cwd: string | null;
   readonly canQuoteBase: boolean;
@@ -1563,6 +1644,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     latestRun,
     runlessWorkStartedAt,
     activeWorkStartedAt,
+    workingThreads,
+    threadsNeedingYou,
+    captainAsks,
     hasSubagents,
     cwd,
     canQuoteBase,
@@ -1669,6 +1753,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           history: sameHistoryRow,
           worktreeSetup: sameWorktreeSetupRow,
           pendingGuest: samePendingGuestRow,
+          captainStatus: sameCaptainStatusRow,
           mergeBack: () => true,
           lifecycle: (left, right) => left.data.lifecycle === right.data.lifecycle,
         },
@@ -1765,7 +1850,23 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
-    const feed = buildThreadFeed(items, {
+    const captain = projection?.thread.captain ?? null;
+    const shownItems = selectCaptainConversation(items, captain);
+    const working = activeWorkStartedAt !== null || threadFeedRunIsUnsettled(latestRun);
+    const captainLine =
+      captain === null
+        ? null
+        : captainStatus(
+            {
+              rows: items,
+              shown: shownItems,
+              sending: false,
+              working,
+              counts: { asks: captainAsks, needsYou: threadsNeedingYou, working: workingThreads },
+            },
+            m,
+          );
+    const feed = buildThreadFeed(shownItems, {
       ...(projection ? { attempts: projection.attempts, nodes: projection.nodes } : {}),
       cache: feedCache,
       resolve: m,
@@ -1777,8 +1878,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       latestRun,
       expandedRuns,
       expandedGroups,
-      worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
-      runlessWorkActive,
+      // A captain's turns are hidden, so its status row stands in for the feed's working row.
+      captain !== null || (worktreeSetupProps !== null && !setupTurnStarted)
+        ? null
+        : activeWorkStartedAt,
+      captain === null && runlessWorkActive,
       feedCache,
       {
         toolCallVisibility,
@@ -1786,7 +1890,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         revealedMessageId,
         windowsHost,
         cutOffRun: cutOffRun(hasMoreHistory ? items[0]?.item : undefined, projection?.runs ?? []),
-        hasSubagents,
+        // The captain's status row opens its threads.
+        hasSubagents: hasSubagents && captain === null,
         activeAgentCount,
         workflowAgents,
         environmentId,
@@ -1916,6 +2021,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         data: {
           guestName: guestShare?.guestName ?? m(msg("Guest")),
           message: pending,
+        },
+      });
+    }
+    if (captainLine !== null) {
+      listed.push({
+        type: "captainStatus",
+        key: `captain-status:${threadId}`,
+        data: {
+          kind: captainLine.kind,
+          needsYou: captainLine.kind === "threads" && captainLine.needsYou,
+          text: captainStatusText(captainLine, m),
         },
       });
     }
@@ -2070,6 +2186,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
             !samePendingGuestRow(previous, item)
           );
         }
+        if (previous.type === "captainStatus" || item.type === "captainStatus") {
+          return (
+            previous.type !== "captainStatus" ||
+            item.type !== "captainStatus" ||
+            !sameCaptainStatusRow(previous, item)
+          );
+        }
         if (previous.type === "mergeBack" || item.type === "mergeBack") return false;
         if (previous.type === "lifecycle" || item.type === "lifecycle") {
           return (
@@ -2102,6 +2225,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
   }, [
     activeWorkStartedAt,
+    workingThreads,
+    threadsNeedingYou,
+    captainAsks,
     catchingUp,
     embedWidth,
     environmentId,
