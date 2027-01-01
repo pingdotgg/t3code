@@ -24,21 +24,21 @@ function getSnapshot(): boolean | undefined {
 }
 
 const listeners = new Set<() => void>();
-let subscription: { remove(): void } | undefined;
+let watching = false;
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  subscription ??= AppState.addEventListener("change", (state) => {
-    if (state !== "active") return;
-    current = undefined;
-    for (const each of listeners) each();
-  });
+  if (!watching) {
+    watching = true;
+    // Never removed: on iOS a read copies every user default, so opening a thread reuses the last one.
+    AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      current = undefined;
+      for (const each of listeners) each();
+    });
+  }
   return () => {
     listeners.delete(listener);
-    if (listeners.size > 0) return;
-    subscription?.remove();
-    subscription = undefined;
-    current = undefined;
   };
 }
 
