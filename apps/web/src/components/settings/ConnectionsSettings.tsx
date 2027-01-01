@@ -1,3 +1,4 @@
+import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import { routeHttpBaseUrl } from "@t3tools/client-runtime/connection";
 import {
   connectedPairingEndpoints,
@@ -522,7 +523,7 @@ function ConnectionsSettingsContent({
         authPolicy: currentAuthPolicy,
         directEndpoints: accessEnvironment?.serverConfig?.directEndpoints,
       });
-  const trimmedTailscaleServePortInput = tailscaleServePortInput.trim();
+  const trimmedTailscaleServePortInput = toAsciiDigits(tailscaleServePortInput.trim());
   const parsedTailscaleServePort = Number(trimmedTailscaleServePortInput);
   const isTailscaleServePortValid =
     /^\d+$/u.test(trimmedTailscaleServePortInput) &&
@@ -1598,11 +1599,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   </span>
                   <Input
                     className="mt-2"
-                    type="number"
                     inputMode="numeric"
-                    min={1}
-                    max={65_535}
-                    step={1}
                     value={tailscaleServePortInput}
                     onChange={(event) => setTailscaleServePortInput(event.target.value)}
                     disabled={isUpdatingTailscaleServe}

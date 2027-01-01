@@ -1,3 +1,4 @@
+import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import { T, useGT, plural, part } from "gt-react";
 import { useState } from "react";
 import * as Option from "effect/Option";
@@ -86,6 +87,7 @@ function DeviceHostEditorForm({
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState(host);
+  const [portInput, setPortInput] = useState(String(host.port ?? ""));
   const [expandedChecks, setExpandedChecks] = useState<{ key: string; open: boolean } | null>(null);
   const { checks, testConnection } = useHostConnectionChecks(targets);
   const connectionKey = deviceHostConnectionKey(draft);
@@ -196,16 +198,16 @@ function DeviceHostEditorForm({
                 <T>Port</T>
               </span>
               <Input
-                type="number"
-                min={1}
-                max={65535}
-                value={draft.port ?? ""}
+                inputMode="numeric"
+                value={portInput}
                 disabled={busy}
                 onChange={(event) => {
-                  const port = event.target.value;
+                  setPortInput(event.target.value);
+                  const port = toAsciiDigits(event.target.value.trim());
                   setDraft((current) => {
                     const { port: _, ...rest } = current;
-                    return port ? { ...rest, port: Number(port) } : rest;
+                    // 0 is out of range, so text that is not a number keeps Save disabled.
+                    return port ? { ...rest, port: /^\d+$/.test(port) ? Number(port) : 0 } : rest;
                   });
                 }}
                 placeholder={gt({ context: "uses the default SSH port" })`Default`}
