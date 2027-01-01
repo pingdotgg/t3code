@@ -5,7 +5,8 @@ import {
   isInlineCodeFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
-import { describe, expect, it } from "vite-plus/test";
+import { unified } from "unified";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   androidMathJson,
@@ -740,6 +741,18 @@ describe("a streaming reply", () => {
       }
     },
   );
+
+  // MessageMarkdown looks up app icons in the raw text before its child prepares it.
+  it("does not parse code while it streams, also when its links are read first", () => {
+    const reply = `\`\`\`sh\ncurl https://example.org/a%20b -o /tmp/file.ts\n${"echo hello\n".repeat(10)}\`\`\``;
+    using parse = vi.spyOn(Object.getPrototypeOf(unified()) as ReturnType<typeof unified>, "parse");
+    for (let end = reply.indexOf("echo"); end <= reply.length; end += "echo hello\n".length) {
+      const text = reply.slice(0, end);
+      expect([...markdownLinkUrls(text)]).toEqual([]);
+      expect(preparedMarkdown(text, true)).toBe(text);
+    }
+    expect(parse).not.toHaveBeenCalled();
+  });
 
   it("keeps the URLs of its finished blocks until the open block adds one", () => {
     const finished = "See `src/index.ts` and [the implementation](/tmp/app.ts:12).\n\n";

@@ -49,6 +49,7 @@
     "@effect/vitest": "catalog:",
     "@pierre/icons": "catalog:",
     "@types/react": "catalog:",
+    "unified": "catalog:",
     "vite-plus": "catalog:"
   }
 }
