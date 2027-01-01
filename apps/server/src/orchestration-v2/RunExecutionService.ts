@@ -3021,8 +3021,13 @@ export const layer: Layer.Layer<
                       : undefined;
                   // After a failed write, the interrupt above ends the open turn's tool calls unrecorded.
                   // A turn that had already ended keeps its background work for the next run to track.
+                  // A session T3 closed leaves the open turn's calls to its releaser, which settles them
+                  // only for runtimes whose background tasks end with the process.
                   const toolCallsLost =
-                    runtimeLost || (streamError === undefined && openRootTurnId !== null);
+                    runtimeLost ||
+                    (openRootTurnId !== null &&
+                      (streamError === undefined ||
+                        input.session.backgroundTasksEndWithProcess !== true));
                   let toolCallsReadFailureLogged = false;
                   // Read again on each write retry: the database that failed the run may fail this too.
                   const loadLostToolCalls = toolCallsLost
@@ -3081,10 +3086,12 @@ export const layer: Layer.Layer<
                       run: input.run,
                       rootNode: input.rootNode,
                       checkpointScope: input.checkpointScope,
-                      // Work the provider never confirmed stopping stays listed, so Stop can reach it
+                      // Work a live session never confirmed stopping stays listed, so Stop can reach it
                       // again. Unlike the ended items, the provider's next roster replaces the list.
                       providerThread:
-                        interruptUnconfirmed && !runtimeLost && lostToolCalls.length > 0
+                        interruptUnconfirmed &&
+                        streamError === undefined &&
+                        lostToolCalls.length > 0
                           ? {
                               ...providerThread,
                               pendingBackgroundTasks: derivePendingBackgroundWork({
