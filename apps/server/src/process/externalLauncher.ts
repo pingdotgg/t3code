@@ -19,7 +19,7 @@ import {
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isCommandAvailable, resolveSpawnCommand } from "@t3tools/shared/shell";
+import { isCommandAvailable, resolveSpawnCommand, withPathScanIndex } from "@t3tools/shared/shell";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -87,6 +87,11 @@ const POWERSHELL_ARGUMENTS_PREFIX = [
 
 // Detached Windows PowerShell exits 0 without executing; only WSL interop keeps detached launches.
 const WINDOWS_POWERSHELL_DETACHED = false;
+
+// Windows applies a hidden launch's SW_HIDE to the first window the process shows, which would be
+// the Explorer window already open on the folder. A throwaway form takes it instead.
+const ABSORB_HIDDEN_LAUNCH_SOURCE =
+  "$ProgressPreference = 'SilentlyContinue'; Add-Type -AssemblyName System.Windows.Forms; $form = New-Object System.Windows.Forms.Form; $form.Show(); $form.Dispose(); ";
 
 const DETACHED_IGNORE_STDIO_OPTIONS = {
   detached: true,
@@ -517,7 +522,7 @@ const readEditorEnv = Effect.fn("externalLauncher.readEditorEnv")(function* () {
 const resolveAvailableEditors = Effect.fn("externalLauncher.resolveAvailableEditors")(function* () {
   const platform = yield* HostProcess.Platform;
   const env = yield* readEditorEnv();
-  return yield* buildAvailableEditors(platform, env);
+  return yield* withPathScanIndex(buildAvailableEditors(platform, env), env);
 });
 
 const resolveFileManagerRevealKind = Effect.fn("externalLauncher.resolveFileManagerRevealKind")(
@@ -639,7 +644,7 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     return {
       ...powerShellFileManagerLaunch(
         fileManagerTarget,
-        `Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(normalizeWindowsFileManagerPath(fileManagerTarget))}`,
+        `${ABSORB_HIDDEN_LAUNCH_SOURCE}Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(normalizeWindowsFileManagerPath(fileManagerTarget))}`,
         resolvePowerShellPath(env),
       ),
       detached: WINDOWS_POWERSHELL_DETACHED,
