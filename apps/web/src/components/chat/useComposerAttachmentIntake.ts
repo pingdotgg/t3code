@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import {
   type ComposerContextReference,
+  firstLaterAttachmentPosition,
   stripInlineContextReferences,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
@@ -45,10 +46,6 @@ import {
   formatAttachmentSize,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import {
-  collectComposerContextReferences,
-  toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
 import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
@@ -88,6 +85,8 @@ export interface LocalFilePathFallbackEntry {
  * their inline chips, folds large pastes into text attachments, and confirms removing a referenced image.
  */
 export function useComposerAttachmentIntake(input: {
+  /** Another command has the Paste as Text keys, so the large-paste toast must not suggest them. */
+  readonly isPasteAsTextShortcutTaken: () => boolean;
   readonly activeThreadId: ChatComposerProps["activeThreadId"];
   readonly activePendingProgress: PendingUserInputProgress | null;
   readonly activePendingIsResponding: boolean;
@@ -152,6 +151,7 @@ export function useComposerAttachmentIntake(input: {
 }) {
   const m = useMessages();
   const {
+    isPasteAsTextShortcutTaken,
     activeThreadId,
     activePendingProgress,
     activePendingIsResponding,
@@ -187,7 +187,7 @@ export function useComposerAttachmentIntake(input: {
     files: File[],
     options?: {
       readonly source?: ChatFileAttachment["source"];
-      readonly selection?: { start: number; end: number };
+      readonly selection?: { start: number; end: number } | undefined;
       readonly skipImageInlineChip?: boolean;
       readonly focus?: boolean;
       /** Opened by a caller whose own preparation (a recording, a file read) came first. */
@@ -369,31 +369,17 @@ export function useComposerAttachmentIntake(input: {
       const storedIds = new Set(addedIds);
       return batch.filter((file) => storedIds.has(file.id));
     };
-    // Inserting a chip through the prompt resets the editor's document, so no captured position
-    // survives a later attachment. Its chip in the prompt marks the place instead.
-    const beforeFirstChip = (ids: ReadonlySet<string>) => {
-      if (ids.size === 0) return undefined;
-      const contextIds = new Set(
-        [...ids].flatMap((id) => [
-          toKindScopedComposerContextId("file", id),
-          toKindScopedComposerContextId("image", id),
-        ]),
-      );
-      const chip = collectComposerContextReferences(promptRef.current).find(({ contextId }) =>
-        contextIds.has(contextId),
-      );
-      return chip && { start: chip.start, end: chip.start, keepsCaret: true };
-    };
     const insertFileReferences = (
       storedFiles: ComposerFileAttachment[],
       later: ReadonlySet<string>,
       selection?: { start: number; end: number },
     ) => {
       if (storedFiles.length > 0) {
+        const before = firstLaterAttachmentPosition(promptRef.current, later);
         insertedAny =
           insertAttachmentReferences(
             storedFiles.map(fileContextReference),
-            beforeFirstChip(later) ?? selection,
+            before === undefined ? selection : { start: before, end: before, keepsCaret: true },
             undefined,
             options?.focus,
           ) || insertedAny;
@@ -436,12 +422,15 @@ export function useComposerAttachmentIntake(input: {
       insertFileReferences(storedFiles, addition.later, options?.selection);
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
+        const size = formatAttachmentSize(attached.sizeBytes, m, getFormattingLocale());
         toastManager.add({
           type: "info",
           title: m(msg`Large paste attached as ${{ name: attached.name }}`),
-          description: m(
-            msg`${{ size: formatAttachmentSize(attached.sizeBytes, m, getFormattingLocale()) }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
-          ),
+          description: isPasteAsTextShortcutTaken()
+            ? size
+            : m(
+                msg`${{ size }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
+              ),
           data: { hideCopyButton: true },
         });
       }
@@ -708,16 +697,51 @@ export function useComposerAttachmentIntake(input: {
     return { inserted: insertedAny, staged: stagedCount };
   };
 
+  const pastedTextFile = (text: BlobPart) =>
+    new File(
+      [text],
+      // The store, unlike composerFilesRef, already holds a paste folded earlier in this tick.
+      nextPastedTextFileName([
+        ...(existingAttachmentNames ?? []),
+        ...(getComposerDraft(attachmentDraftTarget)?.files ?? []).map((file) => file.name),
+      ]),
+      { type: "text/plain;charset=utf-8" },
+    );
+
+  // A chip inserted into an open composition repeats its text. Images wait after compressing instead.
+  const stageAfterComposition: typeof stageAddition = async (addition, files, options) => {
+    const composed = files.some((file) => classifyComposerAttachmentFile(file) === "file")
+      ? composerEditorRef.current?.waitForComposition(
+          AbortSignal.timeout(10_000),
+          attachmentTargetKey,
+        )
+      : undefined;
+    if (!composed) return stageAddition(addition, files, options);
+    let result = { inserted: false, staged: 0 };
+    await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
+      await composed;
+      // Another large paste may have taken the name during the wait.
+      const named =
+        options?.source?._tag === "pasted-text" ? files.map((file) => pastedTextFile(file)) : files;
+      // The commit moved the text, so the chip goes to the caret instead of the paste-time range.
+      result = await stageAddition(addition, named, { ...options, selection: undefined });
+      return result.staged > 0;
+    });
+    return result;
+  };
+
   /** Resolves with whether inline references were inserted and how many attachments the draft took. */
   const stageComposerAttachments = (
     files: File[],
     options?: Parameters<typeof stageAddition>[2],
   ): ReturnType<typeof stageAddition> => {
-    if (options?.addition) return stageAddition(options.addition, files, options);
+    if (options?.addition) return stageAfterComposition(options.addition, files, options);
     // Opened in the tick the user added them, so whatever joins the draft while these compress
     // or are read goes behind them. A .finally() call: the React Compiler cannot compile try/finally.
     const addition = beginAttachmentAddition();
-    return stageAddition(addition, files, options).finally(() => endAttachmentAddition(addition));
+    return stageAfterComposition(addition, files, options).finally(() =>
+      endAttachmentAddition(addition),
+    );
   };
 
   const addComposerAttachments = async (
@@ -787,15 +811,7 @@ export function useComposerAttachmentIntake(input: {
       return true;
     }
 
-    // The store, unlike composerFilesRef, already holds a paste folded earlier in this tick.
-    const draftFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
-    const foldedFileName = nextPastedTextFileName([
-      ...(existingAttachmentNames ?? []),
-      ...draftFiles.map((file) => file.name),
-    ]);
-    const foldedFile = new File([plainText], foldedFileName, {
-      type: "text/plain;charset=utf-8",
-    });
+    const foldedFile = pastedTextFile(plainText);
     if (foldedFile.size > fileStagingLimit) {
       if (!wouldExceedInputLimit) return false;
       toastManager.add({

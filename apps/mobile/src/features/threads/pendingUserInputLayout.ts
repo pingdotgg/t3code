@@ -12,6 +12,8 @@ export function derivePendingUserInputMaxHeight(input: {
   readonly keyboardHeight: number;
   readonly navigationHeaderHeight: number;
   readonly composerOverlapHeight: number;
+  /** Room a question leaves free when it outgrows the maximum; null keeps the maximum. */
+  readonly growthReserve: number | null;
 }): number {
   "worklet";
   const availableHeight =
@@ -21,8 +23,34 @@ export function derivePendingUserInputMaxHeight(input: {
     Math.max(0, input.composerOverlapHeight) -
     PENDING_USER_INPUT_VERTICAL_GAP;
 
-  return Math.min(
-    PENDING_USER_INPUT_MAX_HEIGHT,
-    Math.max(PENDING_USER_INPUT_MIN_HEIGHT, availableHeight),
+  const cappedHeight = Math.max(
+    PENDING_USER_INPUT_MIN_HEIGHT,
+    Math.min(PENDING_USER_INPUT_MAX_HEIGHT, availableHeight),
+  );
+  return input.growthReserve === null
+    ? cappedHeight
+    : Math.max(cappedHeight, availableHeight - input.growthReserve);
+}
+
+// Card padding, border and the gaps around the question text and the footer.
+const QUESTION_CARD_SPACING = 60;
+const QUESTION_TEXT_MIN_HEIGHT = 80;
+const NEXT_QUESTION_PEEK = 40;
+
+/** A long question scrolls in the room its answers leave, so they stay in view. */
+export function deriveQuestionTextMaxHeight(input: {
+  readonly cardMaxHeight: number;
+  readonly footerHeight: number;
+  readonly answersHeight: number;
+  readonly hasNext: boolean;
+}): number {
+  "worklet";
+  return Math.max(
+    QUESTION_TEXT_MIN_HEIGHT,
+    input.cardMaxHeight -
+      input.footerHeight -
+      input.answersHeight -
+      QUESTION_CARD_SPACING -
+      (input.hasNext ? NEXT_QUESTION_PEEK : 0),
   );
 }

@@ -3,6 +3,7 @@ import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type {
   PullRequestAction,
   PullRequestActor,
+  PullRequestReferenceSigil,
   PullRequestReviewVerdict,
 } from "@t3tools/contracts/pullRequest";
 import { secretSetting } from "@t3tools/contracts/settings";
@@ -307,6 +308,8 @@ export interface SourceControlDefinition {
   readonly kind: SourceControlProviderKind;
   readonly label: string;
   readonly pickerLabel: string;
+  /** Tells products of one name apart where a host is chosen or set up; `pickerLabel` ends with it. */
+  readonly edition?: string;
   /** Null for a host without a mark of its own; clients draw a generic change request glyph. */
   readonly icon: SourceControlIcon | null;
   /** Further words settings search finds this host by, besides its label. */
@@ -362,6 +365,8 @@ export interface SourceControlDefinition {
     author: Pick<PullRequestActor, "login" | "isBot">,
     repositoryUrl: string,
   ) => string | null;
+  /** The sigil that references a change request by number in text. Absent means `#`. */
+  readonly changeRequestSigil?: PullRequestReferenceSigil;
   /**
    * The references this host's own renderer links in plain text, such as `#12` or a commit SHA,
    * resolved against `repositoryUrl`, in the order they appear. Absent for a host whose grammar

@@ -1,5 +1,6 @@
 import { makeAggregateState } from "./agentActivityAggregate.ts";
 import type {
+  RelayAgentActivitySnapshotQuery,
   RelayAgentActivitySnapshotResponse,
   RelayDeviceRegistrationRequest,
   RelayLiveActivityRegistrationRequest,
@@ -38,9 +39,11 @@ export class MobileRegistrations extends Context.Service<
       readonly userId: string;
       readonly deviceId: string;
     }) => Effect.Effect<{ readonly ok: true }, MobileRegistrationError>;
-    readonly getAgentActivitySnapshot: (input: {
-      readonly userId: string;
-    }) => Effect.Effect<RelayAgentActivitySnapshotResponse, MobileRegistrationError>;
+    readonly getAgentActivitySnapshot: (
+      input: RelayAgentActivitySnapshotQuery & {
+        readonly userId: string;
+      },
+    ) => Effect.Effect<RelayAgentActivitySnapshotResponse, MobileRegistrationError>;
   }
 >()("t3code-relay/agentActivity/MobileRegistrations") {}
 
@@ -98,12 +101,17 @@ const make = Effect.gen(function* () {
       function* (input) {
         const activeStates = yield* rows.listForUser({ userId: input.userId });
         const now = yield* DateTime.now;
+        const snapshot = { activeStates, terminalState: null, nowMs: now.epochMilliseconds };
         return {
-          aggregate: makeAggregateState({
-            activeStates,
-            terminalState: null,
-            nowMs: now.epochMilliseconds,
-          }),
+          aggregate: makeAggregateState(snapshot),
+          ...(input.liveActivityEnvironmentId
+            ? {
+                liveActivityAggregate: makeAggregateState({
+                  ...snapshot,
+                  environmentId: input.liveActivityEnvironmentId,
+                }),
+              }
+            : {}),
         };
       },
     ),
