@@ -68,13 +68,17 @@ function createSafeAreaStore(viewController: ViewController, edges: ReadonlyArra
         lastNotified = next;
         onChange();
       };
-      const insets = viewController.addOnSafeAreaInsetsChangedListener(notify);
       // A detached iOS screen reads the cached side inset; attaching gives it a frame without
       // necessarily changing its raw insets, so re-read on size changes too.
-      const size = viewController.addOnSizeChangedListener(notify);
+      let subscriptions = [
+        viewController.addOnSafeAreaInsetsChangedListener(notify),
+        viewController.addOnSizeChangedListener(notify),
+      ];
       return () => {
-        insets.remove();
-        size.remove();
+        for (const subscription of subscriptions) subscription.remove();
+        // `notify` shares this scope, and a subscription holds `notify` natively even after
+        // `remove`. Neither garbage collector sees that loop, so it would keep the whole screen.
+        subscriptions = [];
       };
     },
   };
