@@ -2003,6 +2003,7 @@ describe("buildThreadFeed", () => {
 
   it.each([
     ["linked", "running", "pending", "1 active agent"],
+    ["local", "running", "pending", "1 active agent"],
     ["linked", "completed", "running", "1 active agent"],
     ["linked", "completed", "completed", "1 agent"],
     ["local", "completed", "completed", "1 agent"],
@@ -2056,9 +2057,9 @@ describe("buildThreadFeed", () => {
     const fold = present(false).find((entry) => entry.type === "run-fold");
     if (!fold) throw new Error("Expected a collapsed work row");
     expect(runFoldAgentsLink(fold, mSource)).toEqual({ label, active: completedAt === null });
-    const group = present(true).find(
-      (entry) => entry.type === "activity-group" && entry.agentToggle,
-    );
+    const expanded = present(true);
+    expect(expanded.some((entry) => entry.type === "thinking")).toBe(false);
+    const group = expanded.find((entry) => entry.type === "activity-group" && entry.agentToggle);
     expect(group).toMatchObject({
       agentToggle: { count: 1, summary: completedAt ? "Ran 1 subagent" : "Kicked off 1 subagent" },
     });

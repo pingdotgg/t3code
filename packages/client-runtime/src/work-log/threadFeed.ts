@@ -2969,9 +2969,9 @@ export function deriveThreadFeedPresentation(
       waitingOn > 0 &&
       lastContentRow?.type === "activity-group" &&
       lastContentRow.runId === activeRunId &&
-      lastContentRow.activities.filter(({ projectedItem }) =>
-        isLiveSubagentTurnItem(projectedItem.item),
-      ).length === waitingOn;
+      countLiveSubagentTurnItems(
+        lastContentRow.activities.map(({ projectedItem }) => projectedItem.item),
+      ) === waitingOn;
     if (!waitAlreadyShown || providerStartingLabel !== undefined) {
       const zenPreview = waitingOn > 0 || !zen ? null : liveAnswerPreview(feed);
       result.push(
