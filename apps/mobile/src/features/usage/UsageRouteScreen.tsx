@@ -1,7 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -16,6 +14,7 @@ import {
   usageEnvironmentProgress,
   usageProgress,
 } from "@t3tools/client-runtime/state/usage-progress";
+import { toggleHiddenUsageEnvironment } from "@t3tools/client-runtime/state/usage-selection";
 import {
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
@@ -64,6 +63,8 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { useWrappedUnopened } from "../../state/wrapped-notice";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -71,7 +72,6 @@ import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import { UsageAccessCard } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
-import { toggleHiddenUsageEnvironment } from "@t3tools/client-runtime/state/usage-selection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";

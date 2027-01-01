@@ -49,6 +49,7 @@ const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 export { PullRequestListControls, PullRequestSavedView };
+const isEnvironmentId = Schema.is(EnvironmentId);
 const isThreadSwipePreferences = Schema.is(ThreadSwipePreferences);
 const isPullRequestSavedView = Schema.is(PullRequestSavedView);
 
@@ -451,9 +452,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (parsed.diffColorScheme === "red-green" || parsed.diffColorScheme === "blue-orange")
     preferences.diffColorScheme = parsed.diffColorScheme;
   if (Array.isArray(parsed.usageHiddenEnvironmentIds)) {
-    preferences.usageHiddenEnvironmentIds = parsed.usageHiddenEnvironmentIds.filter(
-      Schema.is(EnvironmentId),
-    );
+    preferences.usageHiddenEnvironmentIds =
+      parsed.usageHiddenEnvironmentIds.filter(isEnvironmentId);
   }
   if (typeof parsed.usageLimitsShowUsed === "boolean")
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;

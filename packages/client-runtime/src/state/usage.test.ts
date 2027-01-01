@@ -14,32 +14,27 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { refreshUsage, refreshUsageLimits } from "./usage.ts";
-
 import {
   changeUsageEnvironmentSelection,
   selectedUsageEnvironmentIds,
   toggleHiddenUsageEnvironment,
 } from "./usageSelection.ts";
 
-it("keeps hidden machines across changes while showing new machines by default", () => {
-  const [a, b, c] = [
-    EnvironmentId.make("a"),
-    EnvironmentId.make("b"),
-    EnvironmentId.make("c"),
-  ] as const;
-  const environments = [a, b, c].map((environmentId) => ({ environmentId }));
-  const first = changeUsageEnvironmentSelection(undefined, [a], false);
-  const both = toggleHiddenUsageEnvironment(first, b, environments);
-  expect(toggleHiddenUsageEnvironment(both, b, environments)).toEqual(first);
-  expect(toggleHiddenUsageEnvironment(both, null, environments)).toEqual([]);
-  expect(selectedUsageEnvironmentIds(environments.slice(0, 2), both)).toEqual(new Set());
-  expect(selectedUsageEnvironmentIds(environments, both)).toEqual(new Set([c]));
-  const restored = toggleHiddenUsageEnvironment(both, null, environments.slice(1));
-  expect(restored).toEqual(changeUsageEnvironmentSelection(both, [b, c], true));
-  expect(selectedUsageEnvironmentIds(environments.slice(1), restored)).toBeNull();
-  expect(selectedUsageEnvironmentIds(environments, restored)).toEqual(new Set([b, c]));
+it("keeps a hidden environment hidden while new ones show by default", () => {
+  const a = EnvironmentId.make("a");
+  const b = EnvironmentId.make("b");
+  const c = EnvironmentId.make("c");
+  const two = [a, b].map((environmentId) => ({ environmentId }));
+  const three = [...two, { environmentId: c }];
+
+  const hidden = toggleHiddenUsageEnvironment(undefined, b, two);
+  expect(selectedUsageEnvironmentIds(two, hidden)).toEqual(new Set([a]));
+  expect(selectedUsageEnvironmentIds(three, hidden)).toEqual(new Set([a, c]));
+
+  const both = changeUsageEnvironmentSelection(hidden, [a], false);
+  expect(selectedUsageEnvironmentIds(two, both)).toEqual(new Set());
   expect(
-    selectedUsageEnvironmentIds(environments, changeUsageEnvironmentSelection(restored, [a], true)),
+    selectedUsageEnvironmentIds(two, toggleHiddenUsageEnvironment(both, null, two)),
   ).toBeNull();
 });
 

@@ -66,6 +66,7 @@ export function selectEnvironmentUsage(
   };
 }
 
+/** Hidden IDs are saved rather than selected ones, so a newly added environment shows by default. */
 export function selectedUsageEnvironmentIds(
   environments: readonly Pick<EnvironmentUsageStatus, "environmentId">[],
   hiddenIds: readonly EnvironmentId[] = [],
