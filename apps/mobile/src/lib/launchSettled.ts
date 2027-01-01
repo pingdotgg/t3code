@@ -62,11 +62,6 @@ export function markLaunchSettled(): void {
   state.settle();
 }
 
-/** The same for work that must not be lost when the app is left, or starts in the background. */
-export function whenLaunchSettledOrLeft(): Promise<void> {
-  return quietOrLeft(state.settled, appState);
-}
-
 /**
  * Resolves once a launch has had time to connect and show live rows, for work that can wait but
  * must not be lost when the app is left. Call it when the work comes up: on Android an app starts
