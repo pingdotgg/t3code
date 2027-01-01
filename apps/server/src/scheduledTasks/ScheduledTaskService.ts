@@ -1026,8 +1026,11 @@ export const layer = Layer.effect(
     `;
     const recoveredWebhookThread = recoveredThread([]);
 
-    // Retry failed bookkeeping on the scheduler's next poll, without replaying the dispatch.
-    const pendingRecoveries = new Map<ScheduledTaskId, Effect.Effect<boolean>>();
+    // Releases whose write failed, retried on each poll. Keyed by run, not task: a later run
+    // that fails before it marks the row must not replace the release the row still needs.
+    const failedReleases = new Map<string, Effect.Effect<boolean>>();
+    const releaseKey = (taskId: ScheduledTaskId, startedAtIso: string) =>
+      `${taskId}:${startedAtIso}`;
 
     // A failure between markRunning and markCompleted must still write a terminal record:
     // runDueTasks skips 'running' rows forever, and the dispatch may already have gone out,
@@ -1065,10 +1068,10 @@ export const layer = Layer.effect(
         );
         yield* notifyChanged;
       },
-      (effect, task, _startedAtIso, _message, _keepCadence, _persistedWebhook) =>
+      (effect, task, startedAtIso, _message, _keepCadence, _persistedWebhook) =>
         effect.pipe(
           Effect.catch((cause) => {
-            pendingRecoveries.set(task.id, Effect.isSuccess(effect));
+            failedReleases.set(releaseKey(task.id, startedAtIso), Effect.isSuccess(effect));
             return Effect.logWarning("Could not release stuck schedule task run", {
               taskId: task.id,
               cause,
@@ -1584,28 +1587,6 @@ export const layer = Layer.effect(
       return result.success.code === 0 ? "passed" : "skipped";
     });
 
-    const withRunReservation = <A, E, R>(
-      id: ScheduledTaskId,
-      use: (reserved: boolean) => Effect.Effect<A, E, R>,
-    ) =>
-      Effect.acquireUseRelease(
-        Ref.modify(activeRuns, (active) => {
-          if (active.has(id)) return [false, active] as const;
-          const next = new Set(active);
-          next.add(id);
-          return [true, next] as const;
-        }),
-        use,
-        (reserved) =>
-          reserved
-            ? Ref.update(activeRuns, (active) => {
-                const next = new Set(active);
-                next.delete(id);
-                return next;
-              })
-            : Effect.void,
-      );
-
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1858,7 +1839,7 @@ export const layer = Layer.effect(
             );
 
         // A clock step can give two runs the same timestamp. The new run now owns the row.
-        pendingRecoveries.delete(active.id);
+        failedReleases.delete(releaseKey(active.id, startedAtIso));
         yield* notifyChanged;
 
         const fireKey =
@@ -2084,12 +2065,28 @@ export const layer = Layer.effect(
         ),
       );
 
-      return yield* withRunReservation(task.id, (reserved) =>
-        reserved
-          ? run
-          : trigger !== "scheduled"
-            ? Effect.fail(taskError("Schedule task is already running.", { taskId: task.id }))
-            : Effect.succeed({ task, threadId: null, dispatchFailed: false }),
+      // Reserve and release as one bracket so an interrupt cannot leave the task marked busy.
+      return yield* Effect.acquireUseRelease(
+        Ref.modify(activeRuns, (active) => {
+          if (active.has(task.id)) return [false, active] as const;
+          const next = new Set(active);
+          next.add(task.id);
+          return [true, next] as const;
+        }),
+        (reserved) =>
+          reserved
+            ? run
+            : trigger !== "scheduled"
+              ? Effect.fail(taskError("Schedule task is already running.", { taskId: task.id }))
+              : Effect.succeed({ task, threadId: null, dispatchFailed: false }),
+        (reserved) =>
+          reserved
+            ? Ref.update(activeRuns, (active) => {
+                const next = new Set(active);
+                next.delete(task.id);
+                return next;
+              })
+            : Effect.void,
       );
     });
 
@@ -2183,14 +2180,8 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
-        for (const id of pendingRecoveries.keys()) {
-          yield* withRunReservation(id, (reserved) =>
-            Effect.gen(function* () {
-              if (!reserved) return;
-              const recovery = pendingRecoveries.get(id);
-              if (recovery && (yield* recovery)) pendingRecoveries.delete(id);
-            }),
-          );
+        for (const [key, release] of failedReleases) {
+          if (yield* release) failedReleases.delete(key);
         }
         const nowMs = yield* Clock.currentTimeMillis;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());

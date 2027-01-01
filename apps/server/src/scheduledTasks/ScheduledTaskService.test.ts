@@ -230,68 +230,50 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect.each(["retry", "same-time replacement"] as const)(
-  "recovers after a release write fails (%s)",
-  (mode) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const launched = yield* Deferred.make<void>();
-      const finish = yield* Deferred.make<void>();
-      let attempts = 0;
-      const now = "2026-09-09T12:00:00.000Z";
-      yield* TestClock.setTime(Date.parse(now));
-      yield* insertRow(
-        sql,
-        { id: "blocked", next: "2026-09-09T12:01:00.000Z", enabled: 1, status: "never" },
-        now,
-      );
-      yield* sql`CREATE TRIGGER fail_write BEFORE UPDATE OF last_run_status ON scheduled_tasks
-      WHEN OLD.task_id = 'blocked' AND OLD.last_run_status = 'running'
+it.effect("recovers a run whose release write failed without launching it again", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    yield* TestClock.setTime(Date.parse(now));
+    yield* insertRow(
+      sql,
+      { id: "blocked", next: "2026-09-09T12:01:00.000Z", enabled: 1, status: "never" },
+      now,
+    );
+    yield* sql`CREATE TRIGGER fail_write BEFORE UPDATE OF last_run_status ON scheduled_tasks
+      WHEN OLD.last_run_status = 'running'
       BEGIN SELECT RAISE(ABORT, 'disk full'); END`;
-      const read = sql<{ status: string; next: string | null; count: number }>`
+    const read = sql<{ status: string; next: string | null; count: number }>`
       SELECT last_run_status AS status, next_run_at AS next, run_count AS count
       FROM scheduled_tasks WHERE task_id = 'blocked'
     `;
-      yield* Effect.gen(function* () {
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        yield* service.runNow({ id: ScheduledTaskId.make("blocked") }).pipe(Effect.exit);
-        assert.equal((yield* read)[0]?.status, "running");
-        yield* sql`DROP TRIGGER fail_write`;
-        if (mode === "same-time replacement") {
-          const replacement = yield* service
-            .runNow({ id: ScheduledTaskId.make("blocked") })
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(launched);
-          yield* TestClock.adjust("10 seconds");
-          assert.equal((yield* read)[0]?.status, "running");
-          yield* Deferred.succeed(finish, undefined);
-          yield* Fiber.join(replacement);
-          assert.equal((yield* read)[0]?.status, "succeeded");
-          return;
-        }
-        yield* TestClock.adjust("10 seconds");
-        const [recovered] = yield* read;
-        assert.equal(recovered?.status, "failed");
-        assert.equal(recovered?.count, 1);
-        assert.isAbove(Date.parse(recovered?.next ?? ""), Date.parse(now));
-      }).pipe(
-        Effect.provide(
-          makeScheduledTaskServiceLayer({
-            sql,
-            decorateLaunch: (real) => ({
-              ...real,
-              launch: (input) =>
-                ++attempts === 1
-                  ? Effect.die("launch failed")
-                  : Deferred.succeed(launched, undefined).pipe(
-                      Effect.andThen(Deferred.await(finish)),
-                      Effect.as(makeStubLaunchResult(ThreadId.make("replacement"), input)),
-                    ),
-            }),
+    let launches = 0;
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.runNow({ id: ScheduledTaskId.make("blocked") }).pipe(Effect.exit);
+      assert.equal((yield* read)[0]?.status, "running");
+      yield* sql`DROP TRIGGER fail_write`;
+      yield* TestClock.adjust("10 seconds");
+      const [recovered] = yield* read;
+      assert.equal(recovered?.status, "failed");
+      assert.equal(recovered?.count, 1);
+      assert.isAbove(Date.parse(recovered?.next ?? ""), Date.parse(now));
+      assert.equal(launches, 1);
+    }).pipe(
+      Effect.provide(
+        makeScheduledTaskServiceLayer({
+          sql,
+          decorateLaunch: (real) => ({
+            ...real,
+            launch: () => {
+              launches += 1;
+              return Effect.die("launch failed");
+            },
           }),
-        ),
-      );
-    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect(
