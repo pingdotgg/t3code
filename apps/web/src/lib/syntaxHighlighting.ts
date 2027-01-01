@@ -1,5 +1,6 @@
 import "@t3tools/client-runtime/highlighting-extensions";
 import {
+  getHighlighterIfLoaded,
   getSharedHighlighter,
   type DiffsHighlighter,
   type HighlighterTypes,
@@ -17,9 +18,27 @@ export const PREFERRED_HIGHLIGHTER: HighlighterTypes = "highlights";
 
 const highlighterPromiseCache = new Map<string, Promise<DiffsHighlighter>>();
 
+/**
+ * React's `use` reads a promise marked this way at once. It suspends on any other promise it has
+ * not seen before, even a settled one, and then keeps the Suspense fallback up for about 300 ms.
+ */
+function markFulfilled(promise: Promise<DiffsHighlighter>, value: DiffsHighlighter) {
+  return Object.assign(promise, { status: "fulfilled" as const, value });
+}
+
 export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHighlighter> {
   const cached = highlighterPromiseCache.get(language);
   if (cached) return cached;
+
+  const loaded = getHighlighterIfLoaded({
+    theme: DIFF_THEME_NAMES,
+    lang: language as SupportedLanguages,
+  });
+  if (loaded) {
+    const ready = markFulfilled(Promise.resolve(loaded), loaded);
+    highlighterPromiseCache.set(language, ready);
+    return ready;
+  }
 
   const promise = getSharedHighlighter({
     // Both palettes, so switching appearance never needs a new highlighter.
@@ -34,5 +53,9 @@ export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHigh
     return getSyntaxHighlighterPromise("text");
   });
   highlighterPromiseCache.set(language, promise);
+  promise.then(
+    (highlighter) => markFulfilled(promise, highlighter),
+    () => undefined,
+  );
   return promise;
 }

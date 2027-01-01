@@ -51,23 +51,28 @@ it("keeps line breaks and completed lines' DOM while streaming", async () => {
   expect(code()?.querySelector(".line")).toBe(firstLine);
 });
 
-it("shows the first block in a language without a fallback once the highlighter has loaded", async () => {
-  await getSyntaxHighlighterPromise("text");
-  const Fallback = vi.fn(() => null);
-  await using screen = await render(
-    <Suspense fallback={<Fallback />}>
-      <SuspenseShikiCodeBlock
-        // oxlint-disable-next-line shadcn/no-unknown-classes -- the Markdown fence class that names the language
-        className="language-ruby"
-        code="puts 1"
-        themeName="pierre-light"
-        isStreaming={false}
-      />
-    </Suspense>,
-    { router: false },
-  );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector(".chat-markdown-shiki")?.textContent).toBe("puts 1"),
-  );
-  expect(Fallback).not.toHaveBeenCalled();
-});
+it.each([
+  { name: "a new language", className: "language-ruby" },
+  { name: "the language that loaded it", className: "language-text" },
+])(
+  "shows the first block in $name without a fallback once the highlighter has loaded",
+  async ({ className }) => {
+    await getSyntaxHighlighterPromise("text");
+    const Fallback = vi.fn(() => null);
+    await using screen = await render(
+      <Suspense fallback={<Fallback />}>
+        <SuspenseShikiCodeBlock
+          className={className}
+          code="puts 1"
+          themeName="pierre-light"
+          isStreaming={false}
+        />
+      </Suspense>,
+      { router: false },
+    );
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector(".chat-markdown-shiki")?.textContent).toBe("puts 1"),
+    );
+    expect(Fallback).not.toHaveBeenCalled();
+  },
+);
