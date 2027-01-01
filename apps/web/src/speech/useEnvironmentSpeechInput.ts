@@ -106,7 +106,10 @@ export type VoiceInputPersistentDraft = {
   readonly readStoredText: () => string | null;
   readonly commitStoredText: (text: string) => void;
   readonly attachStoredAudio?:
-    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => void)
+    | ((
+        wav: Uint8Array<ArrayBuffer>,
+        addition: AttachmentAddition,
+      ) => void | { name: string; sizeBytes: number })
     | undefined;
   readonly open: () => void;
 };
@@ -115,7 +118,10 @@ type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
   readonly attachAudio?:
-    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
+    | ((
+        wav: Uint8Array<ArrayBuffer>,
+        addition: AttachmentAddition,
+      ) => Promise<void | { name: string; sizeBytes: number }>)
     | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;

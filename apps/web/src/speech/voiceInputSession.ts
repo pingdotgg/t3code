@@ -70,7 +70,10 @@ export type VoiceRecordingContext = {
 
 export type VoiceInputTarget = {
   readonly attachRecording?:
-    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
+    | ((
+        wav: Uint8Array<ArrayBuffer>,
+        addition: AttachmentAddition,
+      ) => Promise<void | { name: string; sizeBytes: number }>)
     | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
@@ -264,6 +267,7 @@ export class VoiceInputSession {
         return async (uri, options) => {
           // The recording has ended: what joins the draft while it is read goes behind it.
           const addition = beginAttachmentAddition();
+          let file;
           try {
             const response = await fetch(uri, { signal: options.signal });
             const samples = new Float32Array(await response.arrayBuffer());
@@ -271,21 +275,46 @@ export class VoiceInputSession {
             // An editor that remounted during the read has replaced the target.
             const attach = this.target?.attachRecording;
             if (!attach) throw translatableError(msg("This draft is no longer available."));
-            await attach(encodeSpeechWav(samples), addition);
+            file = await attach(encodeSpeechWav(samples), addition);
           } finally {
             endAttachmentAddition(addition);
           }
           const target = this.target;
-          if (!target) return;
+          if (!target) return file;
           const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
           if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
             const draft = target.readDraft();
             if (draft) this.pendingSubmission.text = draft.text;
           }
+          return file;
         };
       },
       getTranscriber: () => (key.grantId ? platform.transcriber : null),
+      getNamingTranscriber: () => {
+        if (!key.grantId || !hasAudioConsent()) return null;
+        const options = platformInput.getTranscriptionOptions();
+        const canSend = () => hasAudioConsent() && readRawAudioChoice() === true;
+        // A later dictation owns the live capture. Never feed its samples or errors into naming.
+        const batch = {
+          hasAudioConsent: canSend,
+          getTranscriptionOptions: () => options,
+          getMicrophoneId: chooseRecordingMicrophone,
+          onLevel: () => {},
+          onError: () => {},
+        };
+        const input = key.prepared
+          ? createBrowserVoiceInputPlatform({
+              ...batch,
+              prepared: key.prepared,
+              cloudProvider: key.cloudProvider,
+              cloudModel: key.cloudModel,
+              getStreamingEnabled: () => false,
+              onText: () => {},
+            })
+          : createAppleSpeechVoiceInputPlatform(batch);
+        return { transcriber: input.recordingTranscriber, canSend };
+      },
       requestPermission: async () => ({ granted: true, canAskAgain: true }),
       configureRecording: async () => undefined,
       releaseRecording: async () => platform.cancelRecording(),

@@ -732,12 +732,12 @@ export async function addVoiceRecording(input: {
   readonly signal: AbortSignal;
   readonly maxBytes: number;
   readonly existingCount: number;
-}): Promise<void> {
+}) {
   if (input.signal.aborted) return;
   // The recording has ended: what joins the draft while it is saved goes behind it.
   const addition = beginAttachmentAddition();
   try {
-    await saveVoiceRecording(input, addition);
+    return await saveVoiceRecording(input, addition);
   } finally {
     endAttachmentAddition(addition);
   }
@@ -746,7 +746,7 @@ export async function addVoiceRecording(input: {
 async function saveVoiceRecording(
   input: Parameters<typeof addVoiceRecording>[0],
   addition: AttachmentAddition,
-): Promise<void> {
+) {
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
   const name = m4aRecordingName(
     input.path,
@@ -772,6 +772,7 @@ async function saveVoiceRecording(
     });
   }
   setDraft(input.key, input.environmentId, insertInAddedOrder(existing, [attachment], addition));
+  return { name: attachment.name, sizeBytes: attachment.sizeBytes };
 }
 
 async function copyM4aRecording(

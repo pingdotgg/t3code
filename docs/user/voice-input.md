@@ -14,7 +14,9 @@ Open **Settings → Voice → Transcribe with** (**Transcribe on** on mobile).
 
 ## Send a recording
 
-Enable **Raw audio** for compatible models. Recordings can upload as soon as attached, skip transcription and remain in sent messages. Other models still dictate. Codex needs a CLI connection for audio. [Antigravity](./providers-antigravity.md#skills-and-attachments) allows 20 MiB per audio file. Audio-capable ACP agents receive up to 10 MiB of WAV per message.
+Enable **Raw audio** for compatible models. Recordings can upload as soon as attached and remain in sent messages. Other models still dictate. Codex needs a CLI connection for audio. [Antigravity](./providers-antigravity.md#skills-and-attachments) allows 20 MiB per audio file. Audio-capable ACP agents receive up to 10 MiB of WAV per message.
+
+When the first message includes a recording, this device can transcribe it in the background to name the thread and worktree branch. This uses your selected transcription destination and skips transcript cleanup. The transcript stays out of the conversation. If transcription is off or unavailable, the recording still sends.
 
 ## Troubleshooting
 

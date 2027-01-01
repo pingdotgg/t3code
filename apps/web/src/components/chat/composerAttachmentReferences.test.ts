@@ -54,7 +54,7 @@ describe("async attachment references", () => {
         fileStagingLimit: 1024,
         pendingImports: new Map(),
       }),
-    ).toBe(true);
+    ).not.toBeNull();
     const draft = store.getComposerDraft(target)!;
     expect(draft.files.map((entry) => entry.mimeType)).toEqual(["audio/wav", "text/plain"]);
     expect(collectComposerContextReferences(draft.prompt).map((ref) => ref.contextId)).toEqual(

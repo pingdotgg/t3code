@@ -811,7 +811,9 @@ const SETTINGS_ROWS = [
     title: msg("Raw audio"),
     to: "/settings/voice",
     searchTerms: [
-      msg("Attach a recording instead of transcribing it when the model supports audio."),
+      msg(
+        "Attach audio for supported models. If needed, your selected transcriber can help name the thread and branch.",
+      ),
     ],
   },
   {
