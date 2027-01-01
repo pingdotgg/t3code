@@ -185,90 +185,6 @@ class AntigravityHelperResourceError extends Schema.TaggedError<AntigravityHelpe
   }
 }
 
-interface AntigravityRuntimeFileStamp {
-  readonly target: string;
-  readonly device: FileSystem.File.Info["dev"];
-  readonly inode: bigint | undefined;
-  readonly size: FileSystem.File.Info["size"];
-  readonly modifiedAt: number | undefined;
-}
-
-export interface AntigravityRuntimeIdentity {
-  readonly executablePath: string;
-  readonly executable: AntigravityRuntimeFileStamp;
-  readonly bundleInfoPlist?: AntigravityRuntimeFileStamp | undefined;
-}
-
-function macOsAppBundleInfoPlist(executablePath: string, path: Path.Path): string | undefined {
-  const normalized = executablePath.replaceAll("\\", "/");
-  const match = /^(.*?\.app)\/Contents\//i.exec(normalized);
-  if (!match?.[1]) return undefined;
-  return path.join(executablePath.slice(0, match[1].length), "Contents", "Info.plist");
-}
-
-function isMacOsAppBundleExecutable(executablePath: string): boolean {
-  return /\.app\/Contents\//i.test(executablePath.replaceAll("\\", "/"));
-}
-
-const readFileStamp = Effect.fn("readFileStamp")(
-  function* (filePath: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const target = yield* fs.realPath(filePath);
-    const info = yield* fs.stat(target);
-    return {
-      target,
-      device: info.dev,
-      inode: info.ino.valueOrUndefined,
-      size: info.size,
-      modifiedAt: info.mtime.valueOrUndefined?.getTime(),
-    } satisfies AntigravityRuntimeFileStamp;
-  },
-  Effect.orElseSucceed(() => undefined),
-);
-
-function sameFileStamp(
-  a: AntigravityRuntimeFileStamp | undefined,
-  b: AntigravityRuntimeFileStamp | undefined,
-): boolean {
-  if (a === undefined || b === undefined) return a === b;
-  return (
-    a.target === b.target &&
-    a.device === b.device &&
-    a.inode === b.inode &&
-    a.size === b.size &&
-    a.modifiedAt === b.modifiedAt
-  );
-}
-
-function sameRuntimeIdentity(
-  a: AntigravityRuntimeIdentity,
-  b: AntigravityRuntimeIdentity,
-): boolean {
-  return (
-    a.executablePath === b.executablePath &&
-    sameFileStamp(a.executable, b.executable) &&
-    sameFileStamp(a.bundleInfoPlist, b.bundleInfoPlist)
-  );
-}
-
-/** Captures the host runtime's on-disk identity so an in-place app upgrade can suggest a restart. */
-export const readAntigravityRuntimeIdentity = Effect.fn("readAntigravityRuntimeIdentity")(
-  function* (executablePath: string) {
-    const path = yield* Path.Path;
-    const executable = yield* readFileStamp(executablePath);
-    if (executable === undefined) return undefined;
-    const plistPath =
-      macOsAppBundleInfoPlist(executable.target, path) ??
-      macOsAppBundleInfoPlist(executablePath, path);
-    const bundleInfoPlist = plistPath === undefined ? undefined : yield* readFileStamp(plistPath);
-    return {
-      executablePath,
-      executable,
-      ...(bundleInfoPlist === undefined ? {} : { bundleInfoPlist }),
-    } satisfies AntigravityRuntimeIdentity;
-  },
-);
-
 // The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
 const NATIVE_CLI_NO_BROWSER_PREFIX = "No browser is available here";
 
@@ -313,10 +229,7 @@ function browserHelperEnvironment(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv
     // Windows treats environment keys as case-insensitive. Remove aliases too.
     if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
   }
-  return {
-    ...environment,
-    ELECTRON_RUN_AS_NODE: "1",
-  };
+  return { ...environment, ELECTRON_RUN_AS_NODE: "1" };
 }
 
 function antigravityEnvironment(
@@ -355,7 +268,6 @@ function antigravityEnvironment(
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     BROWSER: profile.browserCommand,
     PYTHONUNBUFFERED: "1",
-    ELECTRON_RUN_AS_NODE: "1",
   };
 }
 
@@ -752,20 +664,21 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   },
 );
 
+/** Runs the browser helper every session depends on and returns the command that invokes it. */
 export const verifyAntigravityBrowserSuppression = Effect.fn("verifyAntigravityBrowserSuppression")(
   function* (input: {
-    readonly baseEnv?: NodeJS.ProcessEnv;
-    readonly runtimeExecutablePath?: string;
-    readonly platform?: NodeJS.Platform;
-    readonly initialRuntimeIdentity?: AntigravityRuntimeIdentity | undefined;
+    readonly baseEnv?: NodeJS.ProcessEnv | undefined;
+    readonly runtimeExecutablePath?: string | undefined;
+    readonly platform?: NodeJS.Platform | undefined;
+    /** Whether the running app's executable was replaced since it started. */
+    readonly appChangedOnDisk?: Effect.Effect<boolean> | undefined;
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const platform = input.platform ?? (yield* HostProcess.Platform);
-    const baseEnv = input.baseEnv ?? process.env;
     const hostExecutablePath = yield* HostProcess.ExecutablePath;
     const runtimeExecutablePath =
       input.runtimeExecutablePath ??
-      (yield* resolveNodeExecutable("Antigravity sign-in", baseEnv).pipe(
+      (yield* resolveNodeExecutable("Antigravity sign-in", input.baseEnv).pipe(
         Effect.mapError(
           (cause) =>
             new AcpErrors.AcpTransportError({
@@ -790,42 +703,25 @@ export const verifyAntigravityBrowserSuppression = Effect.fn("verifyAntigravityB
       );
     }
 
-    const appChangedOnDisk = Effect.fn("verifyAntigravityBrowserSuppression.appChangedOnDisk")(
-      function* (exitStatus?: ChildProcessSpawner.ExitStatus, silent?: boolean) {
-        if (runtimeExecutablePath !== hostExecutablePath) return false;
-        let currentTarget: string | undefined;
-        if (
-          input.initialRuntimeIdentity !== undefined &&
-          input.initialRuntimeIdentity.executablePath === runtimeExecutablePath
-        ) {
-          const current = yield* readAntigravityRuntimeIdentity(runtimeExecutablePath);
-          if (
-            current === undefined ||
-            !sameRuntimeIdentity(input.initialRuntimeIdentity, current)
-          ) {
-            return true;
-          }
-          currentTarget = current.executable.target;
-        }
-        return (
-          platform === "darwin" &&
-          (isMacOsAppBundleExecutable(runtimeExecutablePath) ||
-            (currentTarget !== undefined && isMacOsAppBundleExecutable(currentTarget))) &&
-          exitStatus?._tag === "Signaled" &&
-          exitStatus.signal === "SIGKILL" &&
-          silent === true
-        );
-      },
-    );
-
-    const environment = browserHelperEnvironment(baseEnv);
+    const runsOnHost = runtimeExecutablePath === hostExecutablePath;
+    const unverified = Effect.fnUntraced(function* (detail: string, cause?: unknown) {
+      const changed = runsOnHost && input.appChangedOnDisk ? yield* input.appChangedOnDisk : false;
+      return yield* authSupportError(
+        changed ? ANTIGRAVITY_APP_CHANGED_ON_DISK_MESSAGE : detail,
+        cause,
+      );
+    });
     yield* Effect.gen(function* () {
       const child = yield* spawner
         .spawn(
           ChildProcess.make(
             helperExecutable,
             ["-e", browserHelperSource, "--", browserPreflightUrl],
-            { env: environment, extendEnv: false, shell: false },
+            {
+              env: browserHelperEnvironment(input.baseEnv ?? process.env),
+              extendEnv: false,
+              shell: false,
+            },
           ),
         )
         .pipe(
@@ -853,50 +749,34 @@ export const verifyAntigravityBrowserSuppression = Effect.fn("verifyAntigravityB
         stderr.truncated ||
         stderr.text !== `${ANTIGRAVITY_AUTH_BROWSER_MARKER}"${browserPreflightUrl}"\n`
       ) {
-        const detail = (yield* appChangedOnDisk(
-          exitStatus,
-          stdout.bytes === 0 && stderr.bytes === 0,
-        ))
-          ? ANTIGRAVITY_APP_CHANGED_ON_DISK_MESSAGE
-          : "Antigravity browser suppression could not be verified.";
-        return yield* authSupportError(detail);
+        // macOS kills an app whose signature no longer matches the running one before it can print.
+        // This also covers an instance created after the update, which has no older identity.
+        const killedBySignatureCheck =
+          platform === "darwin" &&
+          runsOnHost &&
+          runtimeExecutablePath.includes(".app/Contents/") &&
+          exitStatus._tag === "Signaled" &&
+          exitStatus.signal === "SIGKILL" &&
+          stdout.bytes === 0 &&
+          stderr.bytes === 0;
+        return yield* unverified(
+          killedBySignatureCheck
+            ? ANTIGRAVITY_APP_CHANGED_ON_DISK_MESSAGE
+            : "Antigravity browser suppression could not be verified.",
+        );
       }
     }).pipe(
       Effect.scoped,
       Effect.timeoutOrElse({
         duration: "30 seconds",
-        orElse: () =>
-          appChangedOnDisk().pipe(
-            Effect.flatMap((changed) =>
-              Effect.fail(
-                authSupportError(
-                  changed
-                    ? ANTIGRAVITY_APP_CHANGED_ON_DISK_MESSAGE
-                    : "Antigravity browser suppression verification timed out.",
-                ),
-              ),
-            ),
-          ),
+        orElse: () => unverified("Antigravity browser suppression verification timed out."),
       }),
-      Effect.catchIf(
-        (error) => error._tag !== "AcpTransportError",
-        (error) =>
-          appChangedOnDisk().pipe(
-            Effect.flatMap((changed) =>
-              Effect.fail(
-                authSupportError(
-                  changed
-                    ? ANTIGRAVITY_APP_CHANGED_ON_DISK_MESSAGE
-                    : "Antigravity browser suppression could not be verified.",
-                  error,
-                ),
-              ),
-            ),
-          ),
-      ),
+      Effect.catchTags({
+        PlatformError: (error) =>
+          unverified("Antigravity browser suppression could not be verified.", error),
+      }),
     );
-
-    return { browserCommand };
+    return browserCommand;
   },
 );
 
@@ -907,7 +787,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
-  readonly initialRuntimeIdentity?: AntigravityRuntimeIdentity | undefined;
+  readonly appChangedOnDisk?: Effect.Effect<boolean>;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -917,15 +797,11 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   const userHome =
     input.userHome ??
     resolveAntigravityUserHome(platform, baseEnv, yield* HostProcess.HomeDirectory);
-  const { browserCommand } = yield* verifyAntigravityBrowserSuppression({
-    baseEnv,
+  const browserCommand = yield* verifyAntigravityBrowserSuppression({
+    baseEnv: input.baseEnv,
     platform,
-    ...(input.runtimeExecutablePath === undefined
-      ? {}
-      : { runtimeExecutablePath: input.runtimeExecutablePath }),
-    ...(input.initialRuntimeIdentity === undefined
-      ? {}
-      : { initialRuntimeIdentity: input.initialRuntimeIdentity }),
+    runtimeExecutablePath: input.runtimeExecutablePath,
+    appChangedOnDisk: input.appChangedOnDisk,
   });
 
   const geminiHome = path.resolve(input.profileDirectory);

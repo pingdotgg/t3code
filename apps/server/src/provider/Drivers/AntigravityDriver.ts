@@ -18,7 +18,11 @@ import {
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import {
+  nodeRuntimeUnavailableMessage,
+  resolveNodeExecutable,
+  resolveSelfInvocation,
+} from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -67,7 +71,6 @@ import {
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
-  readAntigravityRuntimeIdentity,
   resolveAntigravityInstanceDirectories,
   splitSessionEnvironment,
   verifyAntigravityBrowserSuppression,
@@ -433,12 +436,6 @@ export const AntigravityDriver: ProviderDriver<
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
     const selfInvocation = yield* resolveSelfInvocation();
-    const initialRuntimeIdentity = yield* readAntigravityRuntimeIdentity(
-      selfInvocation.command,
-    ).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
     const driverScope = yield* Effect.scope;
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -662,6 +659,8 @@ export const AntigravityDriver: ProviderDriver<
         cause,
       });
 
+    // Set when a launch fails its preflight, so only then do health checks spawn the browser helper.
+    let launchPreflightFailed = false;
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
@@ -700,13 +699,15 @@ export const AntigravityDriver: ProviderDriver<
         platform: hostPlatform,
         auth,
         userHome,
-        initialRuntimeIdentity,
+        appChangedOnDisk,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.mapError(toProfileSetupError),
+        Effect.tapError(() => Effect.sync(() => (launchPreflightFailed = true))),
       );
+      launchPreflightFailed = false;
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
@@ -779,6 +780,14 @@ export const AntigravityDriver: ProviderDriver<
       },
       Effect.orElseSucceed(() => undefined),
     );
+    const initialHostIdentity = yield* externalExecutableIdentity(selfInvocation.command).pipe(
+      Effect.forkIn(driverScope),
+    );
+    const appChangedOnDisk = Effect.gen(function* () {
+      const initial = yield* Fiber.join(initialHostIdentity);
+      if (initial === undefined) return false;
+      return !Equal.equals(initial, yield* externalExecutableIdentity(selfInvocation.command));
+    });
     let nextExternalAttempt = 0;
     let completedExternalAttempt = 0;
     type ExternalExecutableIdentity = NonNullable<
@@ -1193,16 +1202,32 @@ export const AntigravityDriver: ProviderDriver<
         pathCompatible: executable.source === "path" && executable.version !== null,
         pathMaintenance,
       };
-      // Every session's profile preflights the browser-suppression helper; verify it on health checks too.
-      yield* verifyAntigravityBrowserSuppression({
-        baseEnv: processEnvironment,
-        platform: hostPlatform,
-        initialRuntimeIdentity,
-      }).pipe(
+      // Every session's profile needs Node.js for its browser helper; see prepareAntigravityProfile.
+      yield* (
+        launchPreflightFailed
+          ? verifyAntigravityBrowserSuppression({
+              baseEnv: processEnvironment,
+              platform: hostPlatform,
+              appChangedOnDisk,
+            }).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.mapError(toProfileSetupError),
+              Effect.tap(() => Effect.sync(() => (launchPreflightFailed = false))),
+            )
+          : resolveNodeExecutable("Antigravity sign-in", processEnvironment).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderSetupError({
+                    instanceId,
+                    operation: "start",
+                    detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
+                    cause,
+                  }),
+              ),
+            )
+      ).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError(toProfileSetupError),
       );
       return {
         protocolVersion: 1,
