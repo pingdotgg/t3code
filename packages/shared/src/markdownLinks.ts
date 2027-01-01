@@ -1561,11 +1561,6 @@ function throughFullWidthGroups(candidate: string, cut: number): string {
 function bareFilePathBeforeDash(source: string): string | null {
   const start = nameStart(source, isWindowsDrivePath(source));
   let path = bareFilePath(source);
-  // A possessive after the extension still ends the link at the file name.
-  if (path === null) {
-    const apostrophe = Math.max(source.lastIndexOf("'"), source.lastIndexOf("’"));
-    if (apostrophe > start) path = bareFilePath(source.slice(0, apostrophe));
-  }
   if (path === null) {
     const dashes = [...source.slice(start).matchAll(/[\u2013\u2014]/gu)];
     const tries = dashes.length > 8 ? [dashes[0]!, ...dashes.slice(-8)] : dashes;
@@ -1574,6 +1569,26 @@ function bareFilePathBeforeDash(source: string): string | null {
     }
   }
   return path;
+}
+
+function bareFilePathInProse(candidate: string): string | null {
+  // A curly apostrophe in a name is not ASCII, so it would hide the punctuation after it.
+  const cut = scriptPunctuationAfterAscii(candidate.replaceAll("’", "'"));
+  const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
+  return (
+    bareFilePathBeforeDash(source) ??
+    (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null)
+  );
+}
+
+// Text that is a file before an apostrophe in its name ends there (`a.ts’s`, `'/tmp/a.ts'的`).
+function bareFilePathWithApostrophes(candidate: string): string | null {
+  const start = nameStart(candidate, isWindowsDrivePath(candidate));
+  for (const { index } of [...candidate.slice(start).matchAll(/['’]/gu)].slice(0, 8)) {
+    const path = bareFilePathInProse(candidate.slice(0, start + index));
+    if (path !== null) return path;
+  }
+  return bareFilePathInProse(candidate);
 }
 
 export interface AbsoluteFilePathMatch {
@@ -1600,13 +1615,7 @@ export function absoluteFilePathMatches(
   const paths: AbsoluteFilePathMatch[] = [];
   const pattern = windowsDrivePaths === false ? BARE_ABSOLUTE_PATH : BARE_ABSOLUTE_OR_DRIVE_PATH;
   for (const match of text.matchAll(pattern)) {
-    const candidate = match[2]!;
-    // A curly apostrophe in a name is not ASCII, so it would hide the punctuation after it.
-    const cut = scriptPunctuationAfterAscii(candidate.replaceAll("’", "'"));
-    const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
-    const path =
-      bareFilePathBeforeDash(source) ??
-      (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
+    const path = bareFilePathWithApostrophes(match[2]!);
     // Drop a glob only here: cutting `/tmp/a.md—*.log` at its dash would link another file.
     if (!path || (!keepWildcards && path.includes("*"))) continue;
     const isUrl = path.startsWith(FILE_URL_PREFIX);

@@ -461,6 +461,9 @@ describe("absoluteFilePathMatches", () => {
       ["/tmp/main.ts’s exports", "/tmp/main.ts"],
       ["/tmp/a.md—b.md’s exports", "/tmp/a.md—b.md"],
       ["/tmp/a.ts—it’s here", "/tmp/a.ts"],
+      ["/tmp/a.md’s—it’s here", "/tmp/a.md"],
+      ["'/tmp/a.ts'的内容", "/tmp/a.ts"],
+      ["/home/pat.o'connor/app.ts", "/home/pat.o'connor/app.ts"],
       ["/tmp/O’Brien/a.ts，然后", "/tmp/O’Brien/a.ts"],
     ]) {
       expect(absoluteFilePathMatches(text!)[0]?.path).toBe(path);
