@@ -294,3 +294,30 @@ it.effect("an interrupted borrow never keeps an idle server running", () =>
     ).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, testRuntime.runtime));
   }),
 );
+
+it.effect("an interrupted borrow never cancels the idle TTL", () =>
+  Effect.gen(function* () {
+    const testRuntime = yield* makeRuntime;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const owner = yield* OpenCodeServerOwner.make({
+          binaryPath: "opencode",
+          directory: "/project",
+        });
+        for (let yieldBudget = 1; yieldBudget <= 128; yieldBudget += 1) {
+          yield* owner.withServer(() => Effect.void);
+          const borrow = yield* owner
+            .withServer(() => Effect.never)
+            .pipe(
+              Effect.provideService(Scheduler.MaxOpsBeforeYield, yieldBudget),
+              Effect.forkChild,
+            );
+          yield* Effect.yieldNow;
+          yield* Fiber.interrupt(borrow);
+          yield* TestClock.adjust(Duration.seconds(31));
+          expect(yield* owner.isRunning).toBe(false);
+        }
+      }),
+    ).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, testRuntime.runtime));
+  }).pipe(Effect.provide(TestClock.layer())),
+);
