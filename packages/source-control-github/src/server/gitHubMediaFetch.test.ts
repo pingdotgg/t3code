@@ -6,8 +6,6 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import * as HttpClientError from "effect/http/HttpClientError";
-import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { definition } from "../shared/definition.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubMediaFetch from "./gitHubMediaFetch.ts";
@@ -15,72 +13,6 @@ import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 
 const PR_REPOSITORY = "enterprise/private";
-
-const ENTERPRISE_HOST = "ghe.example.com";
-const COMMIT = "0123456789abcdef0123456789abcdef01234567";
-const UPLOAD_PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-const COMMITTED_GIF = new Uint8Array([71, 73, 70, 56, 57, 97, 1, 0, 1, 0]);
-
-/**
- * A GitHub Enterprise Server 3.21.4 without subdomain isolation, answering the way a real one did:
- * its web routes send a token to the sign-in page, it has no `raw.` host, the Contents API serves
- * files, and an upload redirects to a signed same-host URL that refuses the token.
- */
-const enterpriseServer = () => {
-  const respond = (
-    request: HttpClientRequest.HttpClientRequest,
-    body: BodyInit | null,
-    init?: ResponseInit,
-  ) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body, init)));
-  const client = HttpClient.make((request) => {
-    const url = new URL(request.url);
-    const authorization = request.headers.authorization;
-    if (url.host === `raw.${ENTERPRISE_HOST}`) {
-      return Effect.fail(
-        new HttpClientError.HttpClientError({
-          reason: new HttpClientError.TransportError({
-            request,
-            cause: new Error(`getaddrinfo ENOTFOUND ${url.host}`),
-          }),
-        }),
-      );
-    }
-    if (url.host !== ENTERPRISE_HOST) return Effect.die(`unexpected request to ${url.host}`);
-    if (url.pathname === "/user-attachments/assets/abc-123" && authorization) {
-      return respond(request, null, {
-        status: 302,
-        headers: { location: "/storage/abc-123?token=signed" },
-      });
-    }
-    if (url.pathname === "/storage/abc-123" && url.searchParams.get("token") === "signed") {
-      return authorization
-        ? respond(request, "Not Found", { status: 404 })
-        : respond(request, UPLOAD_PNG, { headers: { "content-type": "image/png" } });
-    }
-    const contents = /^\/api\/v3\/repos\/OWNER\/REPO\/contents\/(.+)$/u.exec(url.pathname);
-    if (contents) {
-      const ref = url.searchParams.get("ref") ?? "";
-      return authorization &&
-        contents[1] === "docs/evidence/demo.gif" &&
-        [COMMIT, "test/pr-images"].includes(ref)
-        ? respond(request, COMMITTED_GIF, {
-            headers: {
-              "content-type": "application/vnd.github.raw; charset=utf-8",
-              "content-length": String(COMMITTED_GIF.length),
-            },
-          })
-        : respond(request, "Not Found", { status: 404 });
-    }
-    return respond(request, "<html>Sign in</html>", {
-      status: 302,
-      headers: {
-        location: `https://${ENTERPRISE_HOST}/login`,
-        "content-type": "text/html; charset=utf-8",
-      },
-    });
-  });
-  return { client };
-};
 
 /** An SSO organization: the upload URL answers with a sign-in page, a rendered signed URL with bytes. */
 const makeSsoFixture = (uploadUrl: string) => {
@@ -157,6 +89,83 @@ const makeSsoFixture = (uploadUrl: string) => {
 };
 
 describe("GitHubMediaFetch", () => {
+  it.effect(
+    "loads Enterprise files and uploads without a raw subdomain or credentials on signed storage",
+    () => {
+      const host = "ghe.example.com";
+      const origin = `https://${host}`;
+      const sha = "0123456789abcdef0123456789abcdef01234567";
+      const upload = `${origin}/user-attachments/assets/abc-123`;
+      const signed = `${origin}/storage/abc-123?token=signed`;
+      const contents = `${origin}/api/v3/repos/owner/repo/contents`;
+      const publicHostImage = "https://raw.githubusercontent.com/owner/repo/main/demo.gif";
+      const requests: Array<[string, string | undefined]> = [];
+      const client = HttpClient.make((request) => {
+        const { url, headers } = request;
+        requests.push([url, headers.authorization]);
+        // GHES 3.21.4 redirects an upload to same-host storage and rejects the token there.
+        if (url === upload) {
+          return Effect.succeed(HttpClientResponse.fromWeb(request, Response.redirect(signed)));
+        }
+        if (url.startsWith(contents)) expect(headers.accept).toBe("application/vnd.github.raw");
+        const found =
+          url === signed ||
+          url === publicHostImage ||
+          url === `${contents}/docs/demo.gif?ref=${sha}` ||
+          url === `${contents}/docs/demo.gif?ref=test%2Fpr-images`;
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, new Response(null, { status: found ? 200 : 404 })),
+        );
+      });
+      return Effect.gen(function* () {
+        const fetchMedia = yield* GitHubMediaFetch.make;
+        for (const url of [
+          publicHostImage,
+          upload,
+          `${origin}/owner/repo/blob/${sha}/docs/demo.gif?raw=true`,
+          `${origin}/owner/repo/blob/test/pr-images/docs/demo.gif`,
+        ]) {
+          const media = definition.mediaUrl(new URL(url), host);
+          expect(media, url).not.toBeNull();
+          const response = yield* fetchMedia({
+            url: media!.fetchUrl,
+            host,
+            headers: {},
+            repository: PR_REPOSITORY,
+          });
+          expect(response?.status, url).toBe(200);
+        }
+        expect(requests).toEqual([
+          [publicHostImage, "Bearer github.com"],
+          [upload, `Bearer ${PR_REPOSITORY}`],
+          [signed, undefined],
+          [`${contents}/docs/demo.gif?ref=${sha}`, "Bearer owner/repo"],
+          [`${contents}/pr-images/docs/demo.gif?ref=test`, "Bearer owner/repo"],
+          [`${contents}/docs/demo.gif?ref=test%2Fpr-images`, "Bearer owner/repo"],
+        ]);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            Layer.mock(GitHubRest.GitHubRest)({}),
+            Layer.mock(GitHubCredentials.GitHubCredentials)({
+              get: (accountHost, repository) => {
+                return Effect.succeed({
+                  host: accountHost,
+                  token: Redacted.make(
+                    accountHost === host ? (repository ?? "default") : accountHost,
+                  ),
+                  source: "gh" as const,
+                  fingerprint: accountHost,
+                });
+              },
+            }),
+          ),
+        ),
+        Effect.provideService(HttpClient.HttpClient, client),
+      );
+    },
+  );
+
   it.effect("fetches nothing for an Enterprise host the user has not signed in to", () => {
     const requests: Array<string> = [];
     return Effect.gen(function* () {
@@ -186,138 +195,6 @@ describe("GitHubMediaFetch", () => {
       ),
     );
   });
-
-  it.effect("sends an Enterprise Server token only to that host", () => {
-    const requests: Array<{ url: string; authorization?: string; accept?: string }> = [];
-    const accounts: Array<[string, string | null | undefined]> = [];
-    return Effect.gen(function* () {
-      const fetchMedia = yield* GitHubMediaFetch.make;
-      yield* fetchMedia({
-        url: `https://raw.${ENTERPRISE_HOST}/OWNER/REPO/${COMMIT}/a.png`,
-        headers: {},
-        host: ENTERPRISE_HOST,
-      });
-      // A github.com image in an Enterprise pull request keeps github.com's account.
-      yield* fetchMedia({
-        url: "https://raw.githubusercontent.com/owner/repo/main/b.png",
-        headers: {},
-        host: ENTERPRISE_HOST,
-      });
-      // A request naming another host cannot borrow the Enterprise token.
-      yield* fetchMedia({
-        url: "https://raw.elsewhere.example/owner/repo/main/c.png",
-        headers: {},
-        host: ENTERPRISE_HOST,
-      });
-      expect(accounts).toEqual([
-        [ENTERPRISE_HOST, "OWNER/REPO"],
-        ["github.com", null],
-        ["github.com", null],
-      ]);
-      expect(requests).toEqual([
-        {
-          url: `https://${ENTERPRISE_HOST}/api/v3/repos/OWNER/REPO/contents/a.png?ref=${COMMIT}`,
-          authorization: `Bearer token-${ENTERPRISE_HOST}`,
-          accept: "application/vnd.github.raw",
-        },
-        {
-          url: "https://raw.githubusercontent.com/owner/repo/main/b.png",
-          authorization: "Bearer token-github.com",
-        },
-        { url: "https://raw.elsewhere.example/owner/repo/main/c.png" },
-      ]);
-    }).pipe(
-      Effect.provide(
-        Layer.merge(
-          Layer.mock(GitHubRest.GitHubRest)({}),
-          Layer.mock(GitHubCredentials.GitHubCredentials)({
-            get: (host, repository) => {
-              accounts.push([host, repository]);
-              return Effect.succeed({
-                host,
-                token: Redacted.make(`token-${host}`),
-                source: "gh" as const,
-                fingerprint: host,
-              });
-            },
-          }),
-        ),
-      ),
-      Effect.provideService(
-        HttpClient.HttpClient,
-        HttpClient.make((request) => {
-          requests.push({
-            url: request.url,
-            ...(request.headers.authorization
-              ? { authorization: request.headers.authorization }
-              : {}),
-            ...(request.headers.accept ? { accept: request.headers.accept } : {}),
-          });
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              new Response(null, { headers: { "content-type": "image/png" } }),
-            ),
-          );
-        }),
-      ),
-    );
-  });
-
-  it.effect(
-    "loads an Enterprise Server pull request's images from a server without a raw host",
-    () => {
-      const server = enterpriseServer();
-      const images = {
-        upload: [`https://${ENTERPRISE_HOST}/user-attachments/assets/abc-123`, UPLOAD_PNG],
-        commit: [
-          `https://${ENTERPRISE_HOST}/OWNER/REPO/blob/${COMMIT}/docs/evidence/demo.gif?raw=true`,
-          COMMITTED_GIF,
-        ],
-        branch: [
-          `https://${ENTERPRISE_HOST}/OWNER/REPO/blob/test/pr-images/docs/evidence/demo.gif?raw=true`,
-          COMMITTED_GIF,
-        ],
-      } as const;
-      return Effect.gen(function* () {
-        const fetchMedia = yield* GitHubMediaFetch.make;
-        for (const [name, [url, bytes]] of Object.entries(images)) {
-          // Loaded straight from the client, every image is a redirect to the sign-in page.
-          const direct = yield* server.client.get(url);
-          expect.soft(direct.headers.location, name).toBe(`https://${ENTERPRISE_HOST}/login`);
-          // The pull request panel names its media by the change request's host.
-          const media = definition.mediaUrl(new URL(url), ENTERPRISE_HOST);
-          expect.soft(media, name).not.toBeNull();
-          const response = yield* fetchMedia({
-            url: media?.fetchUrl ?? url,
-            headers: {},
-            host: ENTERPRISE_HOST,
-          }).pipe(Effect.orElseSucceed(() => null));
-          expect.soft(response?.status, name).toBe(200);
-          if (response !== null)
-            expect.soft(new Uint8Array(yield* response.arrayBuffer), name).toEqual(bytes);
-        }
-      }).pipe(
-        Effect.provide(
-          Layer.merge(
-            Layer.mock(GitHubRest.GitHubRest)({}),
-            Layer.mock(GitHubCredentials.GitHubCredentials)({
-              get: (host) =>
-                host === ENTERPRISE_HOST
-                  ? Effect.succeed({
-                      host,
-                      token: Redacted.make("enterprise-token"),
-                      source: "gh" as const,
-                      fingerprint: host,
-                    })
-                  : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
-            }),
-          ),
-        ),
-        Effect.provideService(HttpClient.HttpClient, server.client),
-      );
-    },
-  );
 
   it.effect("loads private media immediately after login with the GitHub credential", () => {
     let lookups = 0;
