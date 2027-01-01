@@ -3963,6 +3963,29 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("reports a steer read when OpenCode answers it after a failed execution", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        execStart(),
+        ...steerSeq(STEER_ID, "steered"),
+        execFail({ type: "provider.unknown", message: "Execution failed" }),
+        execStart(),
+        delivered(STEER_ID),
+        textEnded("msg_steer_reply", "Steer processed"),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.steer("steered");
+      yield* turn.awaitTerminal();
+      // The server queues a steer again when its turn ends before this report.
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => e.status),
+        ["pending", "completed"],
+      );
+    }),
+  );
+
   it.effect("checks a second steer without restarting the current inbox read", () =>
     Effect.gen(function* () {
       const inboxRead = yield* Deferred.make<void>();
