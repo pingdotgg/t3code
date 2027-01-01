@@ -2603,6 +2603,12 @@ it.effect.each([
     expected: "could not authenticate",
   },
   {
+    name: "unreachable SSH host",
+    stderr: "ssh: connect to host git.example.com port 22: No route to host",
+    expected: "could not reach the remote",
+    retryable: true,
+  },
+  {
     name: "DNS failure",
     stderr: "fatal: Could not resolve host: example.com",
     expected: "could not reach the remote",
@@ -7652,6 +7658,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["config", `branch.${initialBranch}.remote`, "origin"]);
         yield* git(cwd, ["config", `branch.${initialBranch}.merge`, `refs/heads/${initialBranch}`]);
         assert.equal((yield* driver.statusDetailsLocal(cwd)).hasUpstream, true);
+        const tracked = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+        assert.equal(tracked.upstreamRef, `origin/${initialBranch}`);
       }),
     );
 
@@ -10694,7 +10702,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const { initialBranch } = yield* initRepoWithCommit(cwd);
         const pathService = yield* Path.Path;
         const fileSystem = yield* FileSystem.FileSystem;
-        const worktreesRoot = yield* makeTmpDir("git-worktrees-");
+        const worktreesRoot = pathService.join(yield* makeTmpDir(), "alias");
+        NodeFS.symlinkSync(yield* makeTmpDir("git-worktrees-"), worktreesRoot, "junction");
         const stalePath = pathService.join(worktreesRoot, "stale");
         const livePath = pathService.join(worktreesRoot, "live");
         const awayPath = pathService.join(worktreesRoot, "away");
@@ -10721,20 +10730,36 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* driver.pruneWorktrees({ cwd, path: livePath, branch: "feature/stale" });
 
         // Windows cannot delete a folder an agent has open, so an emptied one is used as it is.
-        for (const entry of NodeFS.readdirSync(emptiedPath)) {
-          yield* fileSystem.remove(pathService.join(emptiedPath, entry), { recursive: true });
+        for (const reason of [null, `t3-forget ${emptiedPath}`]) {
+          for (const entry of NodeFS.readdirSync(emptiedPath)) {
+            yield* fileSystem.remove(pathService.join(emptiedPath, entry), { recursive: true });
+          }
+          if (reason) yield* git(cwd, ["worktree", "lock", "--reason", reason, "--", emptiedPath]);
+          const { ino } = NodeFS.statSync(emptiedPath);
+          yield* driver.pruneWorktrees({ cwd, path: emptiedPath, branch: "feature/emptied" });
+          yield* driver.createWorktree({ cwd, path: emptiedPath, refName: "feature/emptied" });
+          assert.equal(NodeFS.statSync(emptiedPath).ino, ino);
+          assert.equal(yield* git(emptiedPath, ["status", "--porcelain"]), "");
         }
-        const { ino } = NodeFS.statSync(emptiedPath);
-        yield* driver.pruneWorktrees({ cwd, path: emptiedPath, branch: "feature/emptied" });
-        yield* driver.createWorktree({ cwd, path: emptiedPath, refName: "feature/emptied" });
-        assert.equal(NodeFS.statSync(emptiedPath).ino, ino);
-        assert.equal(yield* git(emptiedPath, ["status", "--porcelain"]), "");
 
         const registered = yield* git(cwd, ["worktree", "list", "--porcelain"]);
         assert.notInclude(registered, "feature/stale");
         assert.isTrue(NodeFS.existsSync(livePath));
         yield* fileSystem.rename(`${awayPath}-unmounted`, awayPath);
         assert.equal(yield* git(awayPath, ["status", "--porcelain"]), "");
+
+        // A manual move looks like deletion, but the registration still holds the only staged copy.
+        yield* writeTextFile(awayPath, "notes.txt", "staged");
+        yield* git(awayPath, ["add", "notes.txt"]);
+        yield* writeTextFile(awayPath, "notes.txt", "later edit");
+        const moved = `${awayPath}-moved`;
+        yield* fileSystem.rename(awayPath, moved);
+        yield* driver.pruneWorktrees({ cwd, path: awayPath, branch: "feature/away" });
+        assert.equal(yield* git(moved, ["show", ":notes.txt"]), "staged");
+        assert.equal(
+          yield* fileSystem.readFileString(pathService.join(moved, "notes.txt")),
+          "later edit",
+        );
       }),
     );
 

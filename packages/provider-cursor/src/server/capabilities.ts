@@ -19,6 +19,7 @@ export const CursorProviderCapabilities = {
     exposesNativeThreadId: true,
   },
   turns: {
+    supportsNativeGoals: true,
     exposesNativeTurnId: true,
     emitsTurnStarted: true,
     emitsTurnCompleted: true,
@@ -29,7 +30,6 @@ export const CursorProviderCapabilities = {
     // for up to five minutes. Mailbox wakes stay queued so a notification does not cut into the
     // live turn.
     activeSteeringInterruptsTools: true,
-    activeSteeringAcceptsAttachments: false,
     supportsSteeringByInterruptRestart: true,
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",
@@ -63,7 +63,7 @@ export const CursorProviderCapabilities = {
     emitsPlanUpdated: true,
     emitsTodoList: true,
     emitsProposedPlan: true,
-    supportsStructuredQuestions: false,
+    supportsStructuredQuestions: true,
     planDeltasHaveItemIds: true,
   },
   subagents: {

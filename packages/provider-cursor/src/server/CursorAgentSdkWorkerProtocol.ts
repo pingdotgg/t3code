@@ -17,6 +17,8 @@ import type {
   CursorAgentSdkUpdate,
   CursorContextUsage,
 } from "./CursorAgentSdk.ts";
+import type { CursorClearedGoal, CursorNativeGoal } from "./nativeGoal.ts";
+import type { CursorQuestionReply, CursorQuestionRequest } from "./questions.ts";
 import { type CursorSdkErrorKind, getCursorSdkErrorKind, tagCursorSdkError } from "./sdk.ts";
 
 export type SerializedBackgroundShellEvent =
@@ -67,6 +69,10 @@ export type SerializedRunResult = Omit<RunResult, "error"> & {
   readonly error?: SerializedWorkerError | undefined;
 };
 
+/** What a run asks the user, over the channel approvals opened. */
+export type CursorRunRequest = ToolApprovalRequest | CursorQuestionRequest;
+export type CursorRunReply = ToolApprovalDecision | CursorQuestionReply;
+
 export type CursorWorkerRequest =
   | {
       readonly id: number;
@@ -91,14 +97,27 @@ export type CursorWorkerRequest =
       readonly listenBackgroundShells?: boolean;
       /** Hold the prepared prompt until `confirmPrompt` answers `promptReady`. */
       readonly confirmPrompt?: boolean;
+      readonly controlGoal?: boolean;
       readonly toolApproval?: boolean;
+      readonly questions?: boolean;
     }
   | {
       readonly id: number;
       readonly type: "answerToolApproval";
       readonly sendId: number;
       readonly approvalId: number;
-      readonly decision: ToolApprovalDecision;
+      readonly decision: CursorRunReply;
+    }
+  | {
+      readonly id: number;
+      readonly type: "answerGoal";
+      readonly sendId: number;
+      readonly proceed: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly type: "readGoal" | "clearGoal";
+      readonly sessionId: number;
     }
   | {
       readonly id: number;
@@ -116,6 +135,7 @@ export type CursorWorkerRequest =
       readonly type: "steer";
       readonly sendId: number;
       readonly text: string;
+      readonly images?: SDKUserMessage["images"] | undefined;
     }
   | {
       readonly id: number;
@@ -172,6 +192,8 @@ export type CursorWorkerResponsePayload =
   | SteerAckOutcome
   | ReadonlyArray<AgentMessage>
   | CursorContextUsage
+  | CursorNativeGoal
+  | CursorClearedGoal
   | SerializedRunResult
   | boolean
   | null;
@@ -198,7 +220,20 @@ export type CursorWorkerMessage =
       readonly type: "toolApproval";
       readonly sendId: number;
       readonly approvalId: number;
-      readonly request: ToolApprovalRequest;
+      readonly request: CursorRunRequest;
+    }
+  | {
+      /** The run no longer waits for this request. */
+      readonly type: "withdrawToolApproval";
+      readonly sendId: number;
+      readonly approvalId: number;
+    }
+  | {
+      readonly type: "goal";
+      readonly sendId: number;
+      readonly goal: CursorNativeGoal | null;
+      /** Waits for `answerGoal`. */
+      readonly continuing: boolean;
     }
   | {
       readonly type: "promptReady";
