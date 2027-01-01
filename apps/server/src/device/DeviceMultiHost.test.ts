@@ -21,19 +21,21 @@ it.effect("keeps hosts independent when serials collide and another host fails",
           Response.json(
             request.url.endsWith("/rpc")
               ? { result: { ok: true } }
-              : {
-                  simulators: [],
-                  emulators: [
-                    {
-                      id: "emulator-5554",
-                      name: "Pixel",
-                      version: "36",
-                      platform: "android",
-                      booted: true,
-                      physical: false,
-                    },
-                  ],
-                },
+              : request.url.endsWith("/vendor/serve-sim/grid/api")
+                ? { devices: [] }
+                : {
+                    simulators: [],
+                    emulators: [
+                      {
+                        id: "emulator-5554",
+                        name: "Pixel",
+                        version: "36",
+                        platform: "android",
+                        booted: true,
+                        physical: false,
+                      },
+                    ],
+                  },
           ),
         ),
       ),
