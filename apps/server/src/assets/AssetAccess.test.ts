@@ -1588,6 +1588,57 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("issues external project favicon URLs even when the workspace root is missing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-asset-favicon-missing-root-",
+      });
+      const missingRoot = path.join(tempDir, "deleted-project");
+      const externalIcon = path.join(tempDir, "custom.png");
+      const nonImageFile = path.join(tempDir, "notes.txt");
+      yield* fileSystem.writeFile(externalIcon, screenshotPng);
+      yield* fileSystem.writeFileString(nonImageFile, "not an image");
+      const canonicalExternalIcon = yield* fileSystem.realPath(externalIcon);
+
+      const issued = yield* issueAssetUrl({
+        resource: { _tag: "project-favicon", cwd: missingRoot, path: externalIcon },
+        projectFaviconPath: externalIcon,
+      });
+      expect(issued.sourcePath).toBe(externalIcon);
+      expect(issued.relativeUrl).toMatch(/\/v[0-9a-f]{64}-custom\.png$/);
+      const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separator = suffix.indexOf("/");
+      expect(yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1))).toEqual({
+        kind: "file",
+        path: canonicalExternalIcon,
+      });
+
+      const nonImageError = yield* issueAssetUrl({
+        resource: { _tag: "project-favicon", cwd: missingRoot },
+        projectFaviconPath: nonImageFile,
+      }).pipe(Effect.flip);
+      expect(nonImageError._tag).toBe("AssetPreviewTypeValidationError");
+
+      for (const projectFaviconPath of [
+        undefined,
+        "favicon.svg",
+        path.join(tempDir, "missing.png"),
+      ]) {
+        const missingError = yield* issueAssetUrl({
+          resource: {
+            _tag: "project-favicon",
+            cwd: missingRoot,
+            ...(projectFaviconPath ? { path: projectFaviconPath } : {}),
+          },
+          ...(projectFaviconPath ? { projectFaviconPath } : {}),
+        }).pipe(Effect.flip);
+        expect(missingError._tag).toBe("AssetWorkspaceRootNormalizationError");
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("serves a host's credentialed media through that host's driver", () => {
     const fetched: Array<{
       url: string;
