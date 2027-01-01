@@ -562,7 +562,6 @@ const PersistedServerSettings = Schema.Struct({
 // Parse first and decode second, so a managed policy can fill its defaults in between.
 const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
 const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
-const decodeProviderInstanceIdExit = Schema.decodeUnknownExit(ProviderInstanceId);
 
 /**
  * The settings on disk with the managed policy laid over them, read without the service: no
@@ -712,6 +711,16 @@ const PROVIDER_INSTANCE_MAP_KEYS = [
   "textGenerators",
 ] as const;
 type ProviderInstanceMapKey = (typeof PROVIDER_INSTANCE_MAP_KEYS)[number];
+const decodeProviderInstanceMapExit = {
+  providerInstances: Schema.decodeUnknownExit(ServerSettings.fields.providerInstances),
+  providerModelPreferences: Schema.decodeUnknownExit(
+    ServerSettings.fields.providerModelPreferences,
+  ),
+  textGenerators: Schema.decodeUnknownExit(ServerSettings.fields.textGenerators),
+} satisfies Record<ProviderInstanceMapKey, (map: unknown) => Exit.Exit<unknown, unknown>>;
+const decodeProjectProviderInstancesExit = Schema.decodeUnknownExit(
+  ProjectSettingsOverrides.fields.providerInstances,
+);
 type SkippedRawEntries = ReadonlyArray<readonly [string, unknown]>;
 
 interface SkippedProviderInstances {
@@ -729,15 +738,16 @@ const EMPTY_SKIPPED_PROVIDER_INSTANCES: SkippedProviderInstances = {
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Predicate.isObject(value) && !Array.isArray(value);
 
-function filterValidProviderInstanceKeys(
+function filterValidProviderInstanceEntries(
   record: unknown,
+  decodeMapExit: (map: unknown) => Exit.Exit<unknown, unknown>,
   skippedIds: Set<string>,
 ): { readonly value: unknown; readonly skipped: SkippedRawEntries } {
   if (!isPlainRecord(record)) return { value: record, skipped: [] };
   const kept: Array<readonly [string, unknown]> = [];
   const skipped: Array<readonly [string, unknown]> = [];
   for (const entry of Object.entries(record)) {
-    if (Exit.isSuccess(decodeProviderInstanceIdExit(entry[0]))) {
+    if (Exit.isSuccess(decodeMapExit(Object.fromEntries([entry])))) {
       kept.push(entry);
     } else {
       skippedIds.add(entry[0]);
@@ -749,7 +759,7 @@ function filterValidProviderInstanceKeys(
     : { value: Object.fromEntries(kept), skipped };
 }
 
-/** Drops invalid `ProviderInstanceId` keys so one bad entry does not discard the whole file. */
+/** Drops entries with an invalid id or value so one bad entry does not discard the whole file. */
 function skipInvalidProviderInstances(file: unknown): {
   readonly file: unknown;
   readonly skipped: SkippedProviderInstances;
@@ -759,7 +769,11 @@ function skipInvalidProviderInstances(file: unknown): {
   const topLevel: Array<readonly [ProviderInstanceMapKey, SkippedRawEntries]> = [];
   const nextFile: Record<string, unknown> = { ...file };
   for (const key of PROVIDER_INSTANCE_MAP_KEYS) {
-    const filtered = filterValidProviderInstanceKeys(file[key], skippedIds);
+    const filtered = filterValidProviderInstanceEntries(
+      file[key],
+      decodeProviderInstanceMapExit[key],
+      skippedIds,
+    );
     if (filtered.skipped.length > 0) {
       nextFile[key] = filtered.value;
       topLevel.push([key, filtered.skipped]);
@@ -770,7 +784,11 @@ function skipInvalidProviderInstances(file: unknown): {
     const nextProjects = Object.fromEntries(
       Object.entries(file.projectSettingsOverrides).map(([projectId, overrides]) => {
         if (!isPlainRecord(overrides)) return [projectId, overrides];
-        const filtered = filterValidProviderInstanceKeys(overrides.providerInstances, skippedIds);
+        const filtered = filterValidProviderInstanceEntries(
+          overrides.providerInstances,
+          decodeProjectProviderInstancesExit,
+          skippedIds,
+        );
         if (filtered.skipped.length === 0) return [projectId, overrides];
         projectProviderInstances.push([projectId, filtered.skipped]);
         return [projectId, { ...overrides, providerInstances: filtered.value }];
@@ -1344,7 +1362,7 @@ const make = Effect.gen(function* () {
           cause: file.failure,
         });
       } else if (skippedProviderInstances.ids.length > 0) {
-        yield* Effect.logWarning("skipped invalid provider instance keys in settings.json", {
+        yield* Effect.logWarning("skipped invalid provider entries in settings.json", {
           path: settingsPath,
           skippedCount: skippedProviderInstances.ids.length,
           instanceIds: skippedProviderInstances.ids
@@ -1782,14 +1800,28 @@ const make = Effect.gen(function* () {
           const snapshot = yield* getMaterializedSettings;
           if (!guard(snapshot)) return snapshot;
         }
+        const requested = yield* update(current);
+        // Saving a skipped entry's id would overwrite the raw entry the user has yet to repair.
+        const replacedId = skippedProviderInstances.topLevel
+          .flatMap(([key, entries]) => (key === "providerInstances" ? entries : []))
+          .map(([id]) => id)
+          .find(
+            (id) =>
+              Object.hasOwn(requested.providerInstances, id) &&
+              !Object.hasOwn(current.providerInstances, id),
+          );
+        if (replacedId !== undefined) {
+          return yield* new ServerSettingsError({
+            settingsPath,
+            operation: "read-file",
+            providerInstanceId: replacedId,
+          });
+        }
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
         const updated = withoutRedirectedSecrets(
           current,
-          withEchoedObservabilityUrls(
-            current,
-            withEchoedSecretReferences(current, yield* update(current)),
-          ),
+          withEchoedObservabilityUrls(current, withEchoedSecretReferences(current, requested)),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
