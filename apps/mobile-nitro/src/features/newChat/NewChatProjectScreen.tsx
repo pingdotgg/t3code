@@ -11,6 +11,7 @@ import {
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -205,6 +206,17 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     });
     navigation.goBack();
   };
+  const applyScratchProject = (project: EnvironmentProject) => {
+    dismissKeyboard();
+    updateNewChat({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      workspaceMode: "local",
+      baseBranch: null,
+      repositories: null,
+    });
+    navigation.goBack();
+  };
   const startScratch = async () => {
     if (
       environmentId === null ||
@@ -213,6 +225,10 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       pendingScratchRef.current !== null ||
       appAtomRegistry.get(newChatDraftAtom) !== props.draft
     ) {
+      return;
+    }
+    if (context.target?.connected !== true && context.cachedScratchProject !== null) {
+      applyScratchProject(context.cachedScratchProject);
       return;
     }
     const request = new AbortController();
@@ -228,22 +244,20 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        if (context.cachedScratchProject !== null && shouldRetryThreadOutboxDelivery(error)) {
+          applyScratchProject(context.cachedScratchProject);
+          return;
+        }
         alert(
           mNow(msg("Could not start without a project")),
-          errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
+          errorDisplayMessage(error, mNow) ??
             mNow(msg("The folder for threads without a project could not be created.")),
         );
       }
       return;
     }
-    updateNewChat({
-      environmentId: result.value.environmentId,
-      projectId: result.value.id,
-      workspaceMode: "local",
-      baseBranch: null,
-      repositories: null,
-    });
-    navigation.goBack();
+    applyScratchProject(result.value);
   };
 
   return (

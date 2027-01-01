@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  findCachedScratchProject,
   hasUnrepresentableProjectPathWhitespace,
   inferProjectTitleFromPath,
   resolveFolderPickerInitialPath,
@@ -70,5 +71,24 @@ describe("resolveFolderPickerInitialPath", () => {
         platform: "Linux",
       }),
     ).toBe("/workspace/demo ");
+  });
+});
+
+describe("findCachedScratchProject", () => {
+  it("matches an active scratch project on the target environment by flag or root", () => {
+    const flagged = { environmentId: "env-a", workspaceRoot: "/a/other", isScratch: true as const };
+    const byRoot = { environmentId: "env-b", workspaceRoot: "/b/scratch" };
+    const archived = {
+      environmentId: "env-c",
+      workspaceRoot: "/c/scratch",
+      isScratch: true as const,
+      archivedAt: "2026-12-01T00:00:00Z",
+    };
+    const projects = [flagged, byRoot, archived];
+
+    expect(findCachedScratchProject(projects, "env-a", null)).toBe(flagged);
+    expect(findCachedScratchProject(projects, "env-b", "/b/scratch")).toBe(byRoot);
+    expect(findCachedScratchProject(projects, "env-c", "/c/scratch")).toBeNull();
+    expect(findCachedScratchProject(projects, "env-d", "/d/scratch")).toBeNull();
   });
 });

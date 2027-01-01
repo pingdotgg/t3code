@@ -1,5 +1,5 @@
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { findCachedScratchProject, isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
@@ -46,15 +46,20 @@ export function useLogicalProjectEnvironments(
         environment.connection.phase,
         environment.serverConfig,
       );
-      if (scratchRoot === null && environment.environmentId !== activeProject.environmentId)
-        continue;
-      const scratchProject =
+      const cachedScratch =
         environment.environmentId === activeProject.environmentId
           ? activeProject
-          : allProjects.find(
-              (p) =>
-                p.environmentId === environment.environmentId && isScratchProject(p, scratchRoot),
+          : findCachedScratchProject(
+              allProjects,
+              environment.environmentId,
+              environment.serverConfig?.scratchWorkspaceRoot,
             );
+      if (scratchRoot === null && cachedScratch === null) continue;
+      const scratchProject =
+        cachedScratch ??
+        allProjects.find(
+          (p) => p.environmentId === environment.environmentId && isScratchProject(p, scratchRoot),
+        );
       pushEnvironment(environment.environmentId, scratchProject?.id ?? null);
     }
   } else {

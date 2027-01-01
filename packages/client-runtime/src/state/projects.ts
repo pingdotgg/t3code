@@ -208,6 +208,32 @@ export function isScratchProject(
   );
 }
 
+/**
+ * The cached scratch project on `environmentId`, if one has already synced to the client.
+ * Lets an offline client open or switch to "No project" without calling `openScratch`.
+ */
+export function findCachedScratchProject<
+  T extends {
+    readonly environmentId: string;
+    readonly workspaceRoot: string;
+    readonly isScratch?: true;
+    readonly archivedAt?: unknown;
+  },
+>(
+  projects: ReadonlyArray<T>,
+  environmentId: string,
+  scratchWorkspaceRoot: string | null | undefined,
+): T | null {
+  return (
+    projects.find(
+      (project) =>
+        project.environmentId === environmentId &&
+        project.archivedAt == null &&
+        isScratchProject(project, scratchWorkspaceRoot),
+    ) ?? null
+  );
+}
+
 export function inferProjectTitleFromPath(value: string): string {
   const normalized = normalizeProjectPathForDispatch(value);
   const absolutePath = splitAbsolutePath(normalized);

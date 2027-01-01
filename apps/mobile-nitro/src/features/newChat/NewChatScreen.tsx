@@ -6,6 +6,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
@@ -298,6 +299,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     ) {
       return;
     }
+    if (context.target?.connected !== true && context.cachedScratchProject !== null) {
+      updateNewChat({
+        environmentId: context.cachedScratchProject.environmentId,
+        projectId: context.cachedScratchProject.id,
+        workspaceMode: "local",
+        baseBranch: null,
+        repositories: null,
+      });
+      return;
+    }
     const request = new AbortController();
     pendingScratchRef.current = request;
     setOpeningScratch(true);
@@ -314,6 +325,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
+        if (context.cachedScratchProject !== null && shouldRetryThreadOutboxDelivery(error)) {
+          updateNewChat({
+            environmentId: context.cachedScratchProject.environmentId,
+            projectId: context.cachedScratchProject.id,
+            workspaceMode: "local",
+            baseBranch: null,
+            repositories: null,
+          });
+          return;
+        }
         alert(
           mNow(msg("Could not start without a project")),
           errorDisplayMessage(error, mNow) ??

@@ -17,7 +17,8 @@ import {
   groupIconFallbacks,
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { findCachedScratchProject, isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -246,6 +247,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           environments: connectedEnvironments,
           serverConfigs,
           selectedEnvironmentId,
+          projects,
         })
       : null;
   const canStartScratch = scratchOption?.ready === true;
@@ -321,6 +323,15 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   async function startScratch(): Promise<void> {
     if (!canStartScratch || !scratchOption || pendingScratchRef.current) return;
     const environmentId = scratchOption.environmentId;
+    const cachedScratch = findCachedScratchProject(
+      projects,
+      environmentId,
+      serverConfigs.get(environmentId)?.scratchWorkspaceRoot,
+    );
+    if (!connectedEnvironmentIds.has(environmentId) && cachedScratch !== null) {
+      await selectProject(cachedScratch);
+      return;
+    }
     const request = new AbortController();
     pendingScratchRef.current = request;
     const result = await openScratch({ environmentId, input: {} });
@@ -329,6 +340,10 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       pendingScratchRef.current = null;
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
+        if (cachedScratch !== null && shouldRetryThreadOutboxDelivery(error)) {
+          await selectProject(cachedScratch);
+          return;
+        }
         Dialog.alert(
           gt`Could not start without a project`,
           errorDisplayMessage(error, m) ??
@@ -500,25 +515,23 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     </View>
                   ) : null}
                 </>
-              ) : !catalogState.hasReadyEnvironment ? (
-                <View className="mt-1">
-                  <Button
-                    label={gt`Add environment`}
-                    tone="primary"
-                    onPress={() => navigation.navigate("ConnectionsNew")}
-                  />
-                </View>
               ) : (
                 <>
                   <View className="mt-1">
                     <Button
-                      label={gt`Add new project`}
+                      label={
+                        catalogState.hasReadyEnvironment ? gt`Add new project` : gt`Add environment`
+                      }
                       tone="primary"
-                      onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
+                      onPress={() =>
+                        catalogState.hasReadyEnvironment
+                          ? navigation.dispatch(StackActions.push("AddProject"))
+                          : navigation.navigate("ConnectionsNew")
+                      }
                     />
                   </View>
                   {canStartScratch ? (
-                    <View>
+                    <View className="mt-1">
                       <Button
                         label={gt`Start without a project`}
                         tone="secondary"
