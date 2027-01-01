@@ -383,22 +383,14 @@ export const make = Effect.gen(function* () {
 
   const firstOnPath = Effect.gen(function* () {
     if (windows) {
-      // A new terminal gets the machine and user PATH, not the desktop's startup snapshot, so
-      // leave the inherited PATH out.
+      // A new terminal gets the machine and user PATH. The desktop's own PATH is no substitute when
+      // they cannot be read: it has folders that only shell discovery added.
       const registryPath = yield* readWindowsRegistryPath({ ...env, PATH: "" }).pipe(
         Effect.provideService(WindowsPathRegistry, windowsPathRegistry),
       );
-      let currentPath = registryPath;
-      if (currentPath === undefined) {
-        // The snapshot lacks an entry added since startup. Reading the user PATH can start
-        // PowerShell, so do it only when this app added one.
-        const userPath = (yield* exists(ownedPathMarker))
-          ? yield* readUserPath.pipe(Effect.orElseSucceed(() => ""))
-          : "";
-        currentPath = [env.PATH ?? env.Path ?? env.path, userPath].filter(Boolean).join(";");
-      }
+      if (registryPath === undefined) return Option.none<string>();
       const [first] = yield* resolveCommandPaths("t3", {
-        env: { ...env, PATH: currentPath },
+        env: { ...env, PATH: registryPath },
         until: () => true,
       }).pipe(
         Effect.provideService(HostProcess.Platform, "win32"),
@@ -555,11 +547,10 @@ export const make = Effect.gen(function* () {
       ? Option.none<string>()
       : first.pipe(Option.filter((candidate) => candidate !== Option.getOrUndefined(found)));
     const shadow = Option.isSome(shadowedBy) ? { shadowedBy: shadowedBy.value } : {};
-    const onPath = windows ? Option.isSome(installed) && runsOurs : runsOurs;
+    const onPath = windows ? Option.isSome(installed) && Option.isNone(shadowedBy) : runsOurs;
     // Only a folder missing from PATH, with no other t3 first: with one, the added folder (last
     // on PATH) would still not run this t3.
     const setup =
-      windows ||
       onPath ||
       Option.isSome(shadowedBy) ||
       Option.isNone(installed) ||
@@ -646,6 +637,8 @@ export const make = Effect.gen(function* () {
           .writeFileString(ownedPathMarker, `${binDirectory}\n`)
           .pipe(Effect.mapError(() => fail("Added t3 to your PATH but could not record it.")));
         yield* fs.remove(pendingPathMarker).pipe(Effect.ignore);
+        // All known by now, so PATH is not searched a second time.
+        return { supported: true, installedPath: launcher, onPath: true, launcherPath: launcher };
       }
       return yield* state;
     }

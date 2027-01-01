@@ -260,7 +260,12 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       yield* fs.writeFileString(foreign, "@echo off\r\necho other t3\r\n");
       const env = { PATH: other, PATHEXT: ".COM;.EXE;.BAT;.CMD" };
       const { registry, spawner } = fakePowerShell(other);
-      const command = yield* commandIn({ home, platform: "win32", env }, spawner);
+      const command = yield* commandIn(
+        { home, platform: "win32", env },
+        spawner,
+        undefined,
+        async () => [{ value: registry.path, expand: false }],
+      );
 
       expect(yield* command.state).toMatchObject({
         installedPath: null,
@@ -270,6 +275,22 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* Effect.flip(command.install)).message).toContain(foreign);
       expect(registry).toMatchObject({ path: other, writes: 0 });
       expect(yield* fs.readFileString(foreign)).toContain("other t3");
+
+      // Shell discovery can put a folder on the desktop's PATH that no new terminal has, so when the
+      // native read fails that PATH blocks nothing.
+      const offPath = fakePowerShell("");
+      const unread = yield* commandIn(
+        { home, platform: "win32", env },
+        offPath.spawner,
+        undefined,
+        () => Promise.reject(new Error("Access denied")),
+      );
+      expect((yield* unread.state).shadowedBy).toBeUndefined();
+      expect(yield* unread.install).toMatchObject({ onPath: true });
+      expect(offPath.registry.path).toBe(path.join(home, ".t3", "bin"));
+      const installed = yield* unread.state;
+      expect(installed).toMatchObject({ onPath: true });
+      expect(installed.shadowedBy).toBeUndefined();
     }),
   );
 
