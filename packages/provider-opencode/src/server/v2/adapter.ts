@@ -322,7 +322,8 @@ interface ThreadState {
   providerThread: OrchestrationV2ProviderThread;
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
-  readonly scriptJobs: Set<string>;
+  /** Running scripts by when OpenCode returned each one's launch, 0 if that event was missed. */
+  readonly scriptJobs: Map<string, number>;
   /** Running scripts present when the owned server exited, kept across failed reconnects. */
   readonly exitedScripts: Set<string>;
   /** Exited shells of a subagent whose reports, which wake it, OpenCode has yet to queue. */
@@ -1305,7 +1306,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ): ThreadState => ({
       sessionId,
       providerThread,
-      scriptJobs: new Set(),
+      scriptJobs: new Map(),
       exitedScripts: new Set(),
       awaitedShellReports: new Set(),
       lostTasks: [],
@@ -1895,7 +1896,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           id !== undefined &&
           ![...state.reports.values()].some((entry) => entry.childId === id)
         ) {
-          state.scriptJobs.add(id);
+          state.scriptJobs.set(id, 0);
           yield* syncRosterAncestors(state);
         }
       }
@@ -2436,7 +2437,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       for (const session of sessions) {
-        for (const taskId of session.scriptJobs) {
+        for (const taskId of session.scriptJobs.keys()) {
           roster.push(scriptTask(taskId));
         }
       }
@@ -3353,7 +3354,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           : [],
       );
       const lateScripts = callers.flatMap((caller) =>
-        [...caller.scriptJobs].flatMap((id) =>
+        [...caller.scriptJobs.keys()].flatMap((id) =>
           stoppedJobs.has(id) ? [] : [stopScript(caller, id)],
         ),
       );
@@ -4215,6 +4216,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             files: event.data.content.flatMap((part) => (part.type === "file" ? [part] : [])),
             metadata: event.data.metadata,
           });
+          const scriptId = stringField(event.data.metadata, "jobID");
+          if (scriptId !== undefined && state.scriptJobs.has(scriptId)) {
+            state.scriptJobs.set(scriptId, event.created);
+          }
           if (
             ![...state.imageJobs.values()].some(
               (job) => job.turn === turn && job.toolId === event.data.id,
@@ -5594,19 +5599,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
       yield* Effect.gen(function* () {
         // Delivery moves a report from the inbox to history, so this order cannot miss one.
-        for (const item of yield* client.session.inbox.list({ sessionID })) {
+        const inbox = yield* client.session.inbox
+          .list({ sessionID })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not read the OpenCode inbox.", cause).pipe(Effect.as([])),
+            ),
+          );
+        for (const item of inbox) {
           if (item.type === "synthetic") readReport(item.payload.metadata);
         }
         if (missing.every((id) => states.has(id))) return;
-        const history = yield* client.message.list({
-          sessionID,
-          type: "synthetic",
-          order: "desc",
-          limit: 100,
-        });
-        for (const message of history.data) {
-          if (message.type === "synthetic") readReport(message.metadata);
-        }
+        const launched = Math.min(...missing.map((id) => state.scriptJobs.get(id) ?? 0));
+        let older = 0;
+        yield* OpenCode2Client.paginate(
+          { sessionID, type: "synthetic" as const, order: "desc" as const, limit: 100 },
+          client.message.list,
+        ).pipe(
+          Stream.runForEachWhile((message) =>
+            Effect.sync(() => {
+              if (message.type === "synthetic") readReport(message.metadata);
+              // No report precedes its launch. A message delivered late can keep an old time, so one
+              // older message does not end the search.
+              older = DateTime.toEpochMillis(message.time.created) < launched ? older + 1 : 0;
+              return older < 100 && missing.some((id) => !states.has(id));
+            }),
+          ),
+        );
       }).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
         Effect.catch((cause) =>
@@ -5622,7 +5641,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       serverExited = false,
     ) {
       const discovery = state.pendingScriptDiscovery;
-      const known = [...state.scriptJobs];
+      const known = [...state.scriptJobs.keys()];
       if (serverExited) for (const id of known) state.exitedScripts.add(id);
       const inventory = yield* connection.runningScripts(state.sessionId).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
@@ -5648,7 +5667,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (discovery !== undefined) {
               delete state.pendingScriptDiscovery;
               for (const id of running) {
-                if (!discovery.has(id)) state.scriptJobs.add(id);
+                if (!discovery.has(id)) state.scriptJobs.set(id, 0);
               }
             }
             const root = rootOf(state);
@@ -5912,7 +5931,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (serverExited) {
         for (const shell of shells.values()) shell.serverExited = true;
         for (const state of threads.values()) {
-          for (const id of state.scriptJobs) state.exitedScripts.add(id);
+          for (const id of state.scriptJobs.keys()) state.exitedScripts.add(id);
         }
       }
       for (const state of threads.values()) {
@@ -7076,7 +7095,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const callers = sessionsOf(state);
       for (const caller of callers) {
         if (caller.pendingScriptDiscovery !== undefined) yield* recoverScripts(caller);
-        for (const id of caller.scriptJobs) {
+        for (const id of caller.scriptJobs.keys()) {
           stoppedJobs?.add(id);
           yield* lock.withPermit(stopScript(caller, id)).pipe(Effect.ignore({ log: true }));
         }

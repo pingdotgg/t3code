@@ -4433,28 +4433,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...activeSeq(),
             ...reqData("job.list", query, []),
             ...(server === "dropped"
-              ? []
+              ? [
+                  ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+                  ...promptSeq(),
+                  execOk(),
+                ]
               : [
-                  ...reqData("session.inbox.list", { sessionID: SESSION }, []),
-                  ...msgList(
-                    server === "exited"
-                      ? []
-                      : [
-                          {
-                            id: "msg_script",
-                            time: { created: 3 },
-                            type: "synthetic",
-                            text: "Script done",
-                            metadata: { source: "codemode", jobID: scriptId, state: "completed" },
-                          },
-                        ],
-                    { type: "synthetic", limit: "100" },
+                  // A failed inbox read does not stop the history read.
+                  ...(server === "exited"
+                    ? reqData("session.inbox.list", { sessionID: SESSION }, [])
+                    : req("session.inbox.list", { sessionID: SESSION }, { status: 503, body: {} })),
+                  // Messages older than the launch end the search, newer ones do not.
+                  ...req(
+                    "message.list",
+                    { sessionID: SESSION, order: "desc", type: "synthetic", limit: "100" },
+                    {
+                      data: Array.from({ length: 100 }, (_, index) => ({
+                        id: `msg_other_${index}`,
+                        time: { created: server === "exited" ? 0 : 4 },
+                        type: "synthetic",
+                        text: "Other",
+                      })),
+                      cursor: { next: "older" },
+                    },
                   ),
-                  ...dirModels(WORK),
+                  ...(server === "exited"
+                    ? []
+                    : req(
+                        "message.list",
+                        { sessionID: SESSION, type: "synthetic", limit: "100", cursor: "older" },
+                        {
+                          data: [
+                            {
+                              id: "msg_script",
+                              time: { created: 3 },
+                              type: "synthetic",
+                              text: "Script done",
+                              metadata: { source: "codemode", jobID: scriptId, state: "completed" },
+                            },
+                          ],
+                          cursor: { next: "oldest" },
+                        },
+                      )),
                 ]),
-            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
-            ...promptSeq(),
-            execOk(),
           ],
           {
             version: "2.2.6",
@@ -4468,7 +4489,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "turn_item.updated",
           (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
         );
-        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        // A turn waits for the whole recovery, so a wrong report would have arrived by its end.
+        if (server === "dropped") {
+          assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        } else yield* harness.awaitEventOf("background_work.lost", () => true);
         assert.sameMembers(
           harness
             .eventsOf("background_work.lost")
