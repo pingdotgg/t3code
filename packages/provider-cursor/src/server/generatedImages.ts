@@ -14,7 +14,8 @@ export function cursorGeneratedImagePath(toolCall: ToolCall) {
 
 /**
  * Images one agent generated in a turn. Cursor tells the model that the client displays them,
- * so they go under the agent's last reply when the turn ends.
+ * so they go under the agent's last reply when the turn ends. A collapsed turn keeps only that
+ * reply visible, so a separate message after it would hide it.
  */
 export class CursorGeneratedImages<Reply extends { readonly text: string }> {
   private readonly paths = new Set<string>();
@@ -25,9 +26,8 @@ export class CursorGeneratedImages<Reply extends { readonly text: string }> {
     if (path !== undefined) this.paths.add(path);
   }
 
-  /** Text written before the first image is commentary, so it never carries the images. */
   replied(reply: Reply) {
-    if (this.paths.size > 0 && reply.text.trim().length > 0) this.reply = reply;
+    if (reply.text.trim().length > 0) this.reply = reply;
   }
 
   /** Adds each image `text` does not show yet. The images are handed out once. */

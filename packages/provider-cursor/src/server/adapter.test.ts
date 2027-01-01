@@ -2055,7 +2055,6 @@ describe("CursorAdapter", () => {
           { type: "turn-ended" },
         ],
         [
-          ...say("Drawing again."),
           generatedImage("f", "/assets/cat.jpg"),
           toolDelta("tool-call-started", "g", { type: "generateImage", args: imageArgs }),
         ],
@@ -2110,7 +2109,6 @@ describe("CursorAdapter", () => {
       yield* second.interrupt();
       assert.equal((yield* second.awaitTerminal()).status, "interrupted");
       assert.deepEqual(rows(second), [
-        "Drawing again.",
         ["completed", "/assets/cat.jpg"],
         ["interrupted", undefined],
         "![](</assets/cat.jpg>)",
