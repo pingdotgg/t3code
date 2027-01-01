@@ -225,6 +225,8 @@ export const layerObserver = Layer.effect(
             yield* Effect.sleep(PULL_REQUEST_LOOKUP_DELAY);
             const current = yield* projections.getThreadShell(threadId);
             if (!current || !shouldLookUp(current)) return;
+            // A short turn can have ended by now too. One that failed to start looks for nothing.
+            if (current.latestRunId !== thread.latestRunId && current.latestRunStartedAt) return;
             yield* vcsStatus.refreshPullRequestStatus(cwd, local.refName);
           }).pipe(
             Effect.catch((error) =>
