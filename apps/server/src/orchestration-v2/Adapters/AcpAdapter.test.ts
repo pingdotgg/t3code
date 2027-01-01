@@ -3625,6 +3625,31 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("[#70637] reports its agent process gone once the session has closed", () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const { harness } = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-process-exit"),
+        threadId: ThreadId.make("thread-acp-process-exit"),
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+      const exited = (harness.session.processExit ?? Effect.never).pipe(
+        Effect.as(true),
+        Effect.raceFirst(Effect.succeed(false)),
+      );
+      assert.isFalse(yield* exited);
+      yield* Scope.close(scope, Exit.void);
+      assert.isTrue(yield* exited);
+
+      // The release settles a process-bound flavor's work, and its process can be shared.
+      const processBound = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-process-bound"),
+        threadId: ThreadId.make("thread-acp-process-bound"),
+        flavor: { backgroundTasksEndWithProcess: true },
+      });
+      assert.isUndefined(processBound.harness.session.processExit);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("creates a fresh ACP identity when recovering an exhausted target", () =>
     Effect.gen(function* () {
       let newCalls = 0;
