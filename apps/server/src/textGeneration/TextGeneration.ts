@@ -78,8 +78,7 @@ export const retryNaming = Effect.fn("TextGeneration.retryNaming")(function* <A,
 ) {
   const attempt = Effect.provideService(task, namingAttempts, tried);
   const first = yield* Effect.result(attempt);
-  if (first._tag === "Success") return first.success;
-  if (!tried.size) return yield* Effect.fail(first.failure);
+  if (first._tag === "Success" || !tried.size) return yield* Effect.fromResult(first);
   let count = tried.size;
   return yield* attempt.pipe(
     Effect.retry({ while: () => tried.size > count++ }),
