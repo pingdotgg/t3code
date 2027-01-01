@@ -51,7 +51,10 @@ export class RelayEnvironmentDiscovery extends Context.Service<
   RelayEnvironmentDiscovery,
   {
     readonly state: SubscriptionRef.SubscriptionRef<RelayEnvironmentDiscoveryState>;
+    /** Lists the account again and checks every machine. */
     readonly refresh: Effect.Effect<void>;
+    /** The same when nobody asked for it, which leaves out the machines that are connected. */
+    readonly relist: Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/relay/discovery/RelayEnvironmentDiscovery") {}
 
@@ -124,8 +127,8 @@ const FOCUS_CHECK_COOLDOWN_MS = 30_000;
 export interface RelayEnvironmentDiscoveryOptions {
   readonly readRelayGeneration?: Effect.Effect<number>;
   /**
-   * Whether this device is connected to a machine, once an attempt under way has ended. T3 Connect
-   * is asked nothing more about those, they are online, unless someone asks for a `refresh`.
+   * Whether this device is connected to a machine, once an attempt under way has ended. Only
+   * `refresh` asks T3 Connect more about those: they are online.
    */
   readonly isConnected?: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
 }
@@ -151,8 +154,6 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
   /** The account the last refresh began with. */
   const refreshedIdentity = yield* Ref.make(Option.none<ClientCapabilities.CloudSessionIdentity>());
   const refreshGeneration = yield* Ref.make(0);
-  /** No list has arrived since launch or the last account change. */
-  const awaitsFirstList = yield* Ref.make(true);
   const offlineReportFingerprints = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
 
   const clearOfflineReport = Effect.fn("RelayEnvironmentDiscovery.clearOfflineReport")(function* (
@@ -377,13 +378,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         listed: true,
       }));
 
-      const isFirst = yield* Ref.getAndSet(awaitsFirstList, false);
-      yield* checkStatuses(
-        generation,
-        clerkToken,
-        environments,
-        isFirst ? options?.isConnected : isConnected,
-      );
+      yield* checkStatuses(generation, clerkToken, environments, isConnected);
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
@@ -409,8 +404,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     (self) => refreshLock.withPermits(1)(self),
   );
   const refresh = list(undefined);
-  /** One that nobody asked for. */
-  const refreshQuietly = list(options?.isConnected);
+  const relist = list(options?.isConnected);
 
   // Relists only when the account's registrations changed, so foregrounding keeps unchanged rows;
   // their statuses are rechecked in place because a host may have been updated meanwhile.
@@ -425,7 +419,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
       }
       const current = yield* SubscriptionRef.get(state);
       if (!current.listed || current.refreshing || Option.isSome(current.error)) {
-        return yield* refreshQuietly;
+        return yield* relist;
       }
       const generation = yield* Ref.get(accountGeneration);
       const clerkToken = yield* session.clerkToken;
@@ -450,7 +444,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
             : Ref.set(registrationCheckRequested, true),
         );
       }
-      yield* refreshQuietly;
+      yield* relist;
     },
     Effect.catch((error) =>
       Effect.logDebug("Relay foreground registration check failed", { error }),
@@ -512,7 +506,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
                 (entry) => entry.availability === "error",
               );
             if (failed && (yield* Ref.get(hasRefreshed))) {
-              yield* refreshQuietly;
+              yield* relist;
             }
           }),
     ),
@@ -535,10 +529,9 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
             }
             yield* Ref.update(accountGeneration, (current) => current + 1);
             yield* Ref.set(activeAccountId, Option.none());
-            yield* Ref.set(awaitsFirstList, true);
             yield* Ref.set(offlineReportFingerprints, new Map());
             yield* SubscriptionRef.set(state, EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
-            yield* refreshQuietly.pipe(Effect.forkScoped);
+            yield* relist.pipe(Effect.forkScoped);
           })
         : ConnectionWakeups.shouldRelistAccountAfterWakeup(reason)
           ? Ref.set(
@@ -550,5 +543,5 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     Effect.forkScoped,
   );
 
-  return RelayEnvironmentDiscovery.of({ state, refresh });
+  return RelayEnvironmentDiscovery.of({ state, refresh, relist });
 });

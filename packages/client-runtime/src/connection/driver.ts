@@ -100,7 +100,7 @@ const HEADER_SOCKET_PATIENCE = "1 second";
 // keeps the app too busy to read the answer. A host that refuses the token closes the socket, which
 // ends the wait at once.
 const HEADER_SYNC_PATIENCE = "5 seconds";
-// What one that has not opened gets once its host no longer answers, before the next route's turn.
+// What one that was slow to open gets once its host no longer answers, before the next route's turn.
 const HEADER_SOCKET_LAST_CHANCE = "5 seconds";
 // How long a check holds for the attempt that made it. This is what covers a move between networks
 // of one kind, such as from Wi-Fi to Wi-Fi: a client reports a new kind of network, and going
@@ -719,12 +719,20 @@ export const make = Effect.gen(function* () {
       Effect.forkIn(headerScope, { startImmediately: true }),
     );
 
+    let hadSyncTime = false;
     const failedOrSlow = Fiber.join(headerSocket).pipe(
       Effect.timeoutOption(HEADER_SOCKET_PATIENCE),
       Effect.flatMap((opened) =>
         Option.isNone(opened)
           ? Effect.succeedNone
-          : opened.value.session.ready.pipe(Effect.timeoutOption(HEADER_SYNC_PATIENCE)),
+          : opened.value.session.ready.pipe(
+              Effect.timeoutOption(HEADER_SYNC_PATIENCE),
+              Effect.onExit(() =>
+                Effect.sync(() => {
+                  hadSyncTime = true;
+                }),
+              ),
+            ),
       ),
       Effect.catch(() => Effect.succeedNone),
       Effect.flatMap((ready) => (Option.isNone(ready) ? Clock.monotonicTimeNanos : Effect.never)),
@@ -740,10 +748,10 @@ export const make = Effect.gen(function* () {
     // The token leaves later than the check of its address.
     const lateTicket = failedOrSlow.pipe(
       Effect.andThen(checkAgain(headerRoute)),
-      // A socket that is only slow to open can still become ready, which ends the race below. One
-      // that opened has had its time.
+      // A socket that was only slow to open can still become ready, which ends the race below. It
+      // may have opened during the check.
       Effect.tapError(() =>
-        headerSocket.pollUnsafe() !== undefined
+        hadSyncTime
           ? Effect.void
           : Fiber.join(headerSocket).pipe(
               Effect.andThen(({ session }) => session.ready),
