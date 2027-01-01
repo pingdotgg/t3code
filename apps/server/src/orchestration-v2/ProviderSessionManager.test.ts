@@ -4927,6 +4927,66 @@ it.effect(
             requestKind: "command",
           },
         });
+        // Requests answered before their buffered cards are stored.
+        const answeredCards = yield* Effect.forEach(
+          [
+            { decision: "accept", expected: "completed" },
+            { decision: "decline", expected: "cancelled" },
+          ] as const,
+          ({ decision, expected }, index) =>
+            Effect.gen(function* () {
+              const answeredRequestId = yield* idAllocator.allocate.runtimeRequest({
+                driver: CODEX_DRIVER,
+                providerTurnId,
+                nativeRequestId: `answered-${decision}`,
+              });
+              const cardId = idAllocator.derive.turnItemFromProviderItem({
+                driver: CODEX_DRIVER,
+                nativeItemId: `answered-card-${decision}`,
+              });
+              yield* Queue.offer(adapterQueue!, {
+                type: "runtime_request.updated",
+                driver: CODEX_DRIVER,
+                threadId,
+                runtimeRequest: {
+                  id: answeredRequestId,
+                  nodeId,
+                  providerTurnId,
+                  nativeRequestRef: null,
+                  kind: "command",
+                  status: "resolved",
+                  decision,
+                  responseCapability: { type: "live", providerSessionId },
+                  createdAt: now,
+                  resolvedAt: now,
+                },
+              });
+              yield* Queue.offer(adapterQueue!, {
+                type: "turn_item.updated",
+                driver: CODEX_DRIVER,
+                turnItem: {
+                  id: cardId,
+                  threadId,
+                  runId,
+                  nodeId,
+                  providerThreadId: providerThread.id,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 4 + index,
+                  status: "waiting",
+                  title: null,
+                  startedAt: now,
+                  completedAt: null,
+                  updatedAt: now,
+                  type: "approval_request",
+                  requestId: answeredRequestId,
+                  requestKind: "command",
+                },
+              });
+              return { cardId, decision, expected };
+            }),
+        );
         // Wait for the session pump to forward all queued events to subscribers before close().
         const barrierId = idAllocator.derive.turnItemFromProviderItem({
           driver: CODEX_DRIVER,
@@ -4983,6 +5043,13 @@ it.effect(
         assert.equal(request!.status, "cancelled");
         assert.isDefined(card);
         assert.equal(card!.status, "cancelled");
+        for (const { cardId, decision, expected } of answeredCards) {
+          assert.equal(
+            records.turnItems.find((item) => item.id === cardId)?.status,
+            expected,
+            decision,
+          );
+        }
       });
 
       yield* effect.pipe(
@@ -5026,12 +5093,15 @@ it.effect(
         });
         const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
         const nodeId = idAllocator.derive.rootNode({ runId });
-        const providerThread = makeProviderThread({
-          idAllocator,
-          threadId,
-          providerSessionId,
-          now,
-        });
+        const providerThread = {
+          ...makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+          pendingBackgroundTasks: ["by-task-id", "by-item-id"].map((id) => ({
+            taskId: id === "by-task-id" ? id : "other-task-id",
+            ...(id === "by-item-id" ? { nativeItemId: id } : {}),
+            description: "Still running on the external server",
+            kind: "command" as const,
+          })),
+        };
         yield* eventSink.write({
           events: [
             yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
@@ -5123,6 +5193,35 @@ it.effect(
           },
         });
         yield* Deferred.await(consumerStarted);
+        // Commands still in the roster outlive Force stop; they precede the queued one.
+        const survivingIds = yield* Effect.forEach(["by-task-id", "by-item-id"], (nativeId) => {
+          const id = idAllocator.derive.turnItemFromProviderItem({
+            driver: CODEX_DRIVER,
+            nativeItemId: nativeId,
+          });
+          return Queue.offer(adapterQueue!, {
+            type: "turn_item.updated",
+            driver: CODEX_DRIVER,
+            turnItem: {
+              id,
+              threadId,
+              runId,
+              nodeId,
+              providerThreadId: providerThread.id,
+              providerTurnId: null,
+              nativeItemRef: { driver: CODEX_DRIVER, nativeId, strength: "strong" },
+              parentItemId: null,
+              ordinal: 1,
+              status: "running",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              type: "command_execution",
+              input: "npm run dev",
+            },
+          }).pipe(Effect.as(id));
+        });
         yield* Queue.offer(adapterQueue!, {
           type: "turn_item.updated",
           driver: CODEX_DRIVER,
@@ -5203,6 +5302,9 @@ it.effect(
         const cmd = turnItems.find((item) => item.id === runningCmdId);
         assert.isDefined(cmd);
         assert.equal(cmd!.status, "interrupted");
+        for (const id of survivingIds) {
+          assert.equal(turnItems.find((item) => item.id === id)?.status, "running");
+        }
       });
 
       yield* effect.pipe(

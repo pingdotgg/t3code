@@ -1543,6 +1543,13 @@ export const layerWithOptions = (
                 ) {
                   continue;
                 }
+                // An answer can commit before its card is stored; the card keeps that answer.
+                const cardStatus =
+                  request.status === "resolved" &&
+                  request.decision !== "decline" &&
+                  request.decision !== "cancel"
+                    ? "completed"
+                    : itemStatus;
                 events.push({
                   id: yield* idAllocator.allocate.event({
                     threadId,
@@ -1556,7 +1563,7 @@ export const layerWithOptions = (
                   occurredAt: now,
                   payload: {
                     ...card,
-                    status: itemStatus,
+                    status: cardStatus,
                     completedAt: now,
                     updatedAt: now,
                   },
@@ -1737,7 +1744,27 @@ export const layerWithOptions = (
               )
               .map((run) => run.id),
           );
-          return candidates.filter((item) => item.runId !== null && stoppedRunIds.has(item.runId));
+          const { providerThreads } = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["providerThreads"],
+            { providerThreadIds: [providerThreadId] },
+          );
+          // Force stop keeps tasks the external server still runs in the roster.
+          const runningNativeIds = new Set(
+            providerThreads.flatMap((thread) =>
+              (thread.pendingBackgroundTasks ?? []).flatMap((task) => [
+                task.taskId,
+                ...(task.nativeItemId == null ? [] : [task.nativeItemId]),
+              ]),
+            ),
+          );
+          return candidates.filter(
+            (item) =>
+              item.runId !== null &&
+              stoppedRunIds.has(item.runId) &&
+              (item.nativeItemRef?.nativeId == null ||
+                !runningNativeIds.has(item.nativeItemRef.nativeId)),
+          );
         });
         // One write per item: a late completion from the dead session's queued events rejects
         // only the interrupt of its own item, and that item then is no longer open. Read again
