@@ -35,6 +35,7 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
+import { cursorTurnFailure } from "./limitFailure.ts";
 import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -2966,6 +2967,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             "completed" | "interrupted" | "failed" | "cancelled"
           >;
           readonly failure?: OrchestrationV2ProviderFailure;
+          readonly rateLimited?: boolean;
           readonly threadDisposition?: "reusable" | "broken";
         }) {
           if (input.context.finalized) {
@@ -3077,6 +3079,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   ...(reconnect === undefined
                     ? {}
                     : { retry: reconnect.retry, retryStartedAt: reconnect.startedAt }),
+                  ...(input.rateLimited ? { rateLimited: true } : {}),
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 }
@@ -3709,22 +3712,19 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                       context,
                       status,
                       ...(status === "failed"
-                        ? {
-                            failure:
-                              transportFailure === undefined
-                                ? makeProviderFailure({
-                                    cause: result.error,
-                                    // makeProviderFailure never reads a cause's own text.
-                                    message: result.error?.message,
-                                    class: CursorAgentSdk.isCursorUsageLimitError(result.error)
-                                      ? "usage_limit"
-                                      : "provider_error",
-                                  })
-                                : makeProviderFailure({
-                                    message: transportFailure,
-                                    class: "transport_error",
-                                  }),
-                          }
+                        ? transportFailure === undefined
+                          ? cursorTurnFailure({
+                              cause: result.error,
+                              // makeProviderFailure never reads a cause's own text.
+                              message: result.error?.message,
+                              class: "provider_error",
+                            })
+                          : {
+                              failure: makeProviderFailure({
+                                message: transportFailure,
+                                class: "transport_error",
+                              }),
+                            }
                         : {}),
                     });
                   }
@@ -3742,17 +3742,13 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                           : "failed",
                       ...(context.interrupted || context.repeatStopped
                         ? {}
-                        : {
-                            failure: makeProviderFailure({
-                              cause,
-                              message: CursorAgentSdk.isCursorAgentSdkRunnerError(cause)
-                                ? CursorAgentSdk.cursorSdkFailureMessage(cause)
-                                : undefined,
-                              class: CursorAgentSdk.isCursorUsageLimitError(cause)
-                                ? "usage_limit"
-                                : "transport_error",
-                            }),
-                          }),
+                        : cursorTurnFailure({
+                            cause,
+                            message: CursorAgentSdk.isCursorAgentSdkRunnerError(cause)
+                              ? CursorAgentSdk.cursorSdkFailureMessage(cause)
+                              : undefined,
+                            class: "transport_error",
+                          })),
                     });
                   }
                   yield* Effect.logWarning("orchestration-v2.cursor-run-failed", {

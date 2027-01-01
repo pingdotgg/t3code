@@ -70,11 +70,10 @@ AdapterContract.suite("CursorAdapter", {
   usageLimitFailure: () =>
     makeTestCursorAdapter({
       onSend: ({ agentId, runId }) => {
-        const rateLimitError = Object.assign(new Error("Rate limit exceeded"), {
-          name: "RateLimitError",
-          status: 429,
-          code: "RATE_LIMITED",
-        });
+        const rateLimitError = Object.assign(
+          new Error("Increase limits for faster responses You're out of usage."),
+          { name: "RateLimitError", code: "RATE_LIMITED" },
+        );
         return Effect.succeed({
           runId,
           agentId,

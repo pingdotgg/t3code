@@ -256,9 +256,45 @@ describe("CursorAdapter", () => {
   const noProgressMsg = "Agent turn stopped after repeated resume attempts made no progress";
   it.effect.each([
     {
-      reason: "the SDK's detailed plan usage limit code",
-      runError: { message: "You've hit your usage limit", code: "PRO_USER_USAGE_LIMIT" },
+      reason: "the spent allowance Cursor reports under a rate-limit code",
+      runError: { message: "You've hit your usage limit", code: "RATE_LIMITED_CHANGEABLE" },
       failure: { class: "usage_limit", message: "You've hit your usage limit" },
+    },
+    {
+      reason: "the weekly limit Cursor reports with its pricing code",
+      runError: {
+        message: "Weekly usage limit reached. It resets in 5 days.",
+        code: "USAGE_PRICING_REQUIRED",
+      },
+      failure: {
+        class: "usage_limit",
+        message: "Weekly usage limit reached. It resets in 5 days.",
+      },
+    },
+    {
+      reason: "a model outside the plan, which shares the weekly limit's code",
+      runError: {
+        message: "Claude Opus 5.5 is not included in your weekly usage",
+        code: "USAGE_PRICING_REQUIRED",
+      },
+      failure: {
+        class: "provider_error",
+        message: "Claude Opus 5.5 is not included in your weekly usage",
+      },
+    },
+    {
+      reason: "[#67819] an ordinary failure when Cursor is out of capacity",
+      runError: {
+        message:
+          "Unable to reach the model provider We're having trouble connecting to the model provider. This might be temporary - please try again in a moment.",
+        code: "RESOURCE_EXHAUSTED",
+      },
+      failure: {
+        class: "provider_error",
+        message:
+          "Unable to reach the model provider We're having trouble connecting to the model provider. This might be temporary - please try again in a moment.",
+      },
+      rateLimited: true,
     },
     {
       reason: "the error Cursor's run ended with",
@@ -277,10 +313,11 @@ describe("CursorAdapter", () => {
         status: 429,
       }),
       failure: {
-        class: "usage_limit",
+        class: "transport_error",
         message:
           "Cursor Agent SDK run.wait failed: Too many requests (resource_exhausted, HTTP 429)",
       },
+      rateLimited: true,
     },
     {
       reason: "a transport dump sent after earlier commentary",
@@ -350,7 +387,17 @@ describe("CursorAdapter", () => {
     },
   ])(
     "ends the turn with $reason",
-    ({ updates = [], runError, rejectCause, resultText, failure, answers, usage, contextFill }) =>
+    ({
+      updates = [],
+      runError,
+      rejectCause,
+      resultText,
+      failure,
+      rateLimited,
+      answers,
+      usage,
+      contextFill,
+    }) =>
       Effect.gen(function* () {
         const wait =
           rejectCause !== undefined
@@ -380,6 +427,7 @@ describe("CursorAdapter", () => {
         assert.equal(terminal.status, failure === null ? "completed" : "failed");
         assert.equal(terminal.failure?.class, failure?.class);
         assert.equal(terminal.failure?.message, failure?.message);
+        assert.equal("rateLimited" in terminal ? terminal.rateLimited : undefined, rateLimited);
         if (answers !== undefined) {
           assert.deepEqual(
             harness

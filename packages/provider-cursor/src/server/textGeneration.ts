@@ -13,6 +13,7 @@ import * as TextGenerationOperations from "@t3tools/provider-core/server/textGen
 import { cursorSdkModelSelection } from "./sdkModel.ts";
 import type { CursorAuth } from "./auth.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import { cursorLimitKind } from "./limitFailure.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { workerHomeDirectory } from "./workerEnvironment.ts";
@@ -40,9 +41,14 @@ function cursorSdkResultDetail(result: RunResult): string {
     case "cancelled":
       return "Cursor SDK request was cancelled.";
     case "error":
-      return CursorAgentSdk.isCursorUsageLimitError(result.error)
-        ? "Grok Build usage limit reached. Try again later or choose another text-generation provider."
-        : "Cursor SDK request finished with an error.";
+      switch (cursorLimitKind(result.error)) {
+        case "usage":
+          return "Grok Build usage limit reached. Try again later or choose another text-generation provider.";
+        case "rate":
+          return "Grok Build is rate-limiting requests or temporarily out of capacity. Try again shortly or choose another text-generation provider.";
+        case undefined:
+          return "Cursor SDK request finished with an error.";
+      }
     case "finished":
       return "Cursor SDK returned empty output.";
   }
