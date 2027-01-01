@@ -779,7 +779,7 @@ const layerBase: Layer.Layer<
     const keepStoredGoal = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
     ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
-      if (event.type !== "provider-thread.updated" || event.payload.goal == null) return event;
+      if (event.type !== "provider-thread.updated") return event;
       const rows = yield* sql<{ readonly goal: string | null }>`
         SELECT json_extract(payload_json, '$.goal') AS goal
         FROM orchestration_v2_projection_provider_threads
@@ -1663,10 +1663,16 @@ const layerBase: Layer.Layer<
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
+      // An ordinary Stop carries no provider thread, so it still commits in one batch.
+      const keepsStoredGoal =
+        (input.commandType === "thread.background-work.settle" ||
+          input.commandType === "run.interrupt" ||
+          input.commandType === "thread.stop") &&
+        input.events.some((event) => event.type === "provider-thread.updated");
       if (
         input.commandType !== "thread.fork" &&
         input.commandType !== "thread.merge_back" &&
-        input.commandType !== "thread.background-work.settle" &&
+        !keepsStoredGoal &&
         input.updateDelegatedCompletionOnlyRunId === undefined &&
         input.cancelUnsettledEffects === undefined &&
         (yield* CurrentProviderBatch) === undefined &&
@@ -1792,10 +1798,9 @@ const layerBase: Layer.Layer<
           }
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
-          const events =
-            input.commandType === "thread.background-work.settle"
-              ? yield* Effect.forEach(input.events, keepStoredGoal)
-              : input.events;
+          const events = keepsStoredGoal
+            ? yield* Effect.forEach(input.events, keepStoredGoal)
+            : input.events;
           const normalized = yield* normalizeEvents(
             runId === undefined
               ? events

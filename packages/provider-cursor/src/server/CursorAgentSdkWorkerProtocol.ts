@@ -1,10 +1,4 @@
-import type {
-  AgentMessage,
-  InteractionUpdate,
-  RunResult,
-  SDKUserMessage,
-  SteerAckOutcome,
-} from "@cursor/sdk";
+import type { AgentMessage, RunResult, SDKUserMessage, SteerAckOutcome } from "@cursor/sdk";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
 
@@ -13,6 +7,7 @@ import type {
   CursorAgentSdkSendInput,
   CursorAgentSdkProtocolLogEvent,
   CursorAgentSdkTextGenerateInput,
+  CursorAgentSdkUpdate,
   CursorContextUsage,
 } from "./CursorAgentSdk.ts";
 import { type CursorSdkErrorKind, getCursorSdkErrorKind, tagCursorSdkError } from "./sdk.ts";
@@ -84,6 +79,7 @@ export type CursorWorkerRequest =
       readonly options?: CursorAgentSdkSendInput<never>["options"];
       readonly summarize?: boolean;
       readonly resume?: boolean;
+      readonly requestContext?: CursorAgentSdkSendInput<never>["requestContext"];
       readonly listenBackgroundShells?: boolean;
       /** Hold the prepared prompt until `confirmPrompt` answers `promptReady`. */
       readonly confirmPrompt?: boolean;
@@ -153,7 +149,7 @@ export type CursorWorkerRequest =
     } & CursorAgentSdkTextGenerateInput);
 
 export type CursorWorkerResponsePayload =
-  | { readonly agentId: string }
+  | { readonly agentId: string; readonly editsRequestContext?: boolean }
   | { readonly runId: string; readonly agentId: string }
   | SteerAckOutcome
   | ReadonlyArray<AgentMessage>
@@ -178,7 +174,7 @@ export type CursorWorkerMessage =
   | {
       readonly type: "delta";
       readonly sendId: number;
-      readonly update: InteractionUpdate;
+      readonly update: CursorAgentSdkUpdate;
     }
   | {
       readonly type: "promptReady";
