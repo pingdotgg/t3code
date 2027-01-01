@@ -36,24 +36,36 @@ function nextSlotFromStartTime(
   const time = parseTimeOfDay(startTime);
   if (time === null) return null;
   const interval = Math.min(scheduledTaskEffectiveIntervalMs(everyMs), MAX_START_TIME_INTERVAL_MS);
-  const wallMs = DateTime.withDate(from, (date) => date.getTime());
   const startMs = time.hour * HOUR_MS + time.minute * MINUTE_MS;
-  const sinceStart = (((wallMs - startMs) % DAY_MS) + DAY_MS) % DAY_MS;
-  const slot = Math.min((Math.floor(sinceStart / interval) + 1) * interval, DAY_MS);
-  const wait = slot - sinceStart;
-  // A clock change keeps these on the same minutes, and the repeated hour needs its runs too.
-  if (HOUR_MS % interval === 0) return DateTime.addDuration(from, wait);
-  const advance = (date: Date) => {
-    date.setTime(date.getTime() + wait);
+  const wallMs = (at: DateTime.DateTime) => DateTime.withDate(at, (date) => date.getTime());
+  const sinceStart = (wall: number) => (((wall - startMs) % DAY_MS) + DAY_MS) % DAY_MS;
+  const slotAfter = (wall: number) => {
+    const since = sinceStart(wall);
+    return wall - since + Math.min((Math.floor(since / interval) + 1) * interval, DAY_MS);
   };
-  const next = DateTime.mutate(from, advance);
-  if (DateTime.toEpochMillis(next) > DateTime.toEpochMillis(from)) return next;
-  // `from` is in the repeated hour and this slot had its turn the first time around.
-  return nextSlotFromStartTime(
-    everyMs,
-    startTime,
-    DateTime.mutate(from, advance, { disambiguation: "later" }),
-  );
+  const fromWall = wallMs(from);
+  let wall = slotAfter(fromWall);
+  if (HOUR_MS % interval === 0) {
+    // The repeated hour needs its runs too, so count elapsed time while that stays on the slots.
+    const next = DateTime.addDuration(from, wall - fromWall);
+    if (sinceStart(wallMs(next)) % interval === 0) return next;
+  }
+  let shifted: DateTime.DateTime | null = null;
+  for (; ; wall = slotAfter(wall)) {
+    const next = DateTime.mutate(from, (date) => {
+      date.setTime(wall);
+    });
+    // `from` is in the repeated hour and this slot had its turn the first time around.
+    if (DateTime.toEpochMillis(next) <= DateTime.toEpochMillis(from)) continue;
+    if (wallMs(next) !== wall) {
+      // The clock skips this slot. It runs late, unless another slot comes before that.
+      shifted ??= next;
+      continue;
+    }
+    return shifted !== null && DateTime.toEpochMillis(shifted) < DateTime.toEpochMillis(next)
+      ? shifted
+      : next;
+  }
 }
 
 export function nextScheduledRunAt(
@@ -118,13 +130,20 @@ export function rezonedSlot(
   now: DateTime.Zoned,
 ): DateTime.DateTime | null {
   if (!runsAtClockTimes(schedule)) return null;
-  const gapMs =
-    schedule.type === "interval" ? scheduledTaskEffectiveIntervalMs(schedule.everyMs) : DAY_MS;
   const slotMs = DateTime.toEpochMillis(slot);
-  const nearest = nextScheduledRunAt(
+  const gapMs =
+    schedule.type === "interval" ? scheduledTaskEffectiveIntervalMs(schedule.everyMs) : DAY_MS / 2;
+  let nearest = nextScheduledRunAt(
     schedule,
-    DateTime.setZone(DateTime.makeUnsafe(slotMs - gapMs / 2), now.zone),
+    DateTime.setZone(DateTime.makeUnsafe(slotMs - gapMs), now.zone),
   );
+  // The gap before a start time can be shorter than the interval, so compare the slots themselves.
+  while (schedule.type === "interval" && nearest !== null) {
+    const later = nextScheduledRunAt(schedule, nearest);
+    const distance = (at: DateTime.DateTime) => Math.abs(DateTime.toEpochMillis(at) - slotMs);
+    if (later === null || distance(later) > distance(nearest)) break;
+    nearest = later;
+  }
   if (nearest === null) return null;
   const nearestMs = DateTime.toEpochMillis(nearest);
   return nearestMs !== slotMs &&

@@ -78,6 +78,9 @@ describe("scheduled task schedule calculation", () => {
     // Clocks go forward at 02:00 and back at 02:00; 03:00 stays 03:00.
     { every: 180, from: "2026-03-08T00:00:00-05:00", next: "2026-03-08T03:00:00-04:00" },
     { every: 180, from: "2026-11-01T00:00:00-04:00", next: "2026-11-01T03:00:00-05:00" },
+    // The skipped 02:15 does not push out 03:00. A skipped 02:20 still gets its run.
+    { every: 45, from: "2026-03-08T01:30:00-05:00", next: "2026-03-08T03:00:00-04:00" },
+    { every: 1040, from: "2026-03-07T09:00:00-05:00", next: "2026-03-08T03:20:00-04:00" },
     // The repeated hour gets every sub-hour run, but not a second 01:30 of a longer interval.
     { every: 30, from: "2026-11-01T01:30:00-04:00", next: "2026-11-01T01:00:00-05:00" },
     { every: 90, from: "2026-11-01T01:10:00-05:00", next: "2026-11-01T03:00:00-05:00" },
@@ -93,8 +96,26 @@ describe("scheduled task schedule calculation", () => {
     );
   });
 
+  it("keeps an hourly run on its minute where clocks change by half an hour", () => {
+    const slot = nextScheduledRunAt(
+      { type: "interval", everyMs: 3_600_000, startTime: "09:45" },
+      DateTime.makeZonedUnsafe("2026-10-04T01:45:00+10:30", { timeZone: "Australia/Lord_Howe" }),
+    );
+    expect(slot ? DateTime.formatIso(slot) : null).toBe("2026-10-03T15:45:00.000Z");
+  });
+
   it("keeps a started interval on its clock times when the zone or the clock changes", () => {
     const schedule = { type: "interval", everyMs: 10_800_000, startTime: "09:00" } as const;
+    // The 05:00 run of a 20-hour interval just ran in UTC+8. In UTC+7 the saved 09:00 stays
+    // 09:00 and does not become a second 05:00.
+    const afterShortGap = rezonedSlot(
+      { ...schedule, everyMs: 72_000_000 },
+      DateTime.makeUnsafe("2026-12-14T01:00:00.000Z"),
+      DateTime.makeZonedUnsafe("2026-12-13T21:05:00.000Z", { timeZone: "Asia/Bangkok" }),
+    );
+    expect(afterShortGap ? DateTime.formatIso(afterShortGap) : null).toBe(
+      "2026-12-14T02:00:00.000Z",
+    );
     // Noon saved in UTC+8, read in UTC+7.
     const moved = rezonedSlot(
       schedule,
