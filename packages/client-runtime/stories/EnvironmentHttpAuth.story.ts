@@ -222,6 +222,44 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
     );
   });
 
+  it.effect("loads earlier turns after the desktop session behind an open socket expires", () => {
+    const host = HttpAuth.host("env-http-primary", { httpBaseUrl: "http://127.0.0.1:3773" });
+    return Story.make({ name: "desktop-session-rotation", hosts: [host] })(
+      Story.Client.setPlatformPrimary(host, { bearerToken: "at-connect" }),
+      Story.Client.awaitConnected(host, { minGeneration: 1 }),
+      Story.do("desktop holds a newer session", (state) =>
+        state.platform.setPrimaryBearerToken("renewed"),
+      ),
+
+      // An accepted token is used as it is, so a healthy request never waits for the desktop.
+      HttpAuth.respond(host, "thread-history", { kind: "ok" }),
+      HttpAuth.fetch(host, "thread-history", { auth: "current-prepared" }),
+      HttpAuth.expectLastCall({ requestCount: 1, authorizationHeader: "Bearer at-connect" }),
+
+      HttpAuth.respond(host, "thread-history", { kind: "reject-once-then-ok" }),
+      HttpAuth.fetch(host, "thread-history", { auth: "current-prepared" }),
+      HttpAuth.expectSuccess(THREAD_HISTORY),
+      HttpAuth.expectLastCall({ requestCount: 2 }),
+
+      // Later requests start from the replacement instead of being refused first.
+      HttpAuth.fetch(host, "thread-history", { auth: "current-prepared" }),
+      HttpAuth.expectLastCall({ requestCount: 1, authorizationHeader: "Bearer renewed" }),
+
+      HttpAuth.respond(host, "thread-history", { kind: "reject-always" }),
+      HttpAuth.fetch(host, "thread-history", { auth: "current-prepared" }),
+      HttpAuth.expectFailure({ _tag: "EnvironmentAuthInvalidError" }),
+      HttpAuth.expectLastCall({ requestCount: 2 }),
+
+      Story.do("the desktop credential becomes unavailable", (state) =>
+        state.platform.setPrimaryBearerToken(null),
+      ),
+      HttpAuth.fetch(host, "thread-history", { auth: "current-prepared" }),
+      HttpAuth.expectFailure({ _tag: "RemoteEnvironmentAuthFetchError" }),
+      HttpAuth.expectLastCall({ requestCount: 1 }),
+      Story.Connection.expectTransport(host, { socketCount: 1 }),
+    );
+  });
+
   it.effect("bypasses relay renewal and DPoP signing for cookie and bearer credentials", () => {
     const host = HttpAuth.host("env-http-cookie-bearer", {
       httpBaseUrl: CURRENT_ORIGIN,

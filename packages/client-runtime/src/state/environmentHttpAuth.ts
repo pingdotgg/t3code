@@ -119,6 +119,20 @@ export const executeAuthenticatedEnvironmentHttpRequest = <
       )
     : executeEnvironmentRequest(input).pipe(Effect.withSpan(ENVIRONMENT_REQUEST_SPAN));
 
+const authFetchError = (cause: unknown) =>
+  new RemoteEnvironmentAuthFetchError({
+    ...translatableMessage(msg("Could not authorize the environment request.")),
+    cause,
+  });
+
+/** The access token to replace if the environment refuses it; undefined when it cannot be renewed. */
+const renewableAccessToken = (
+  authorization: PreparedHttpAuthorization | null,
+): string | undefined => {
+  if (authorization?._tag === "Dpop") return authorization.accessToken;
+  return authorization?.renewal === undefined ? undefined : authorization.token;
+};
+
 const HTTP_ORIGIN_REPORT_TIMEOUT_MS = 5_000;
 
 function isHttpOriginTransportFailure(error: RemoteEnvironmentRequestError): boolean {
@@ -249,11 +263,6 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
             cause: input.prepared.target._tag,
           });
         }
-        const authFetchError = (cause: unknown) =>
-          new RemoteEnvironmentAuthFetchError({
-            ...translatableMessage(msg("Could not authorize the environment request.")),
-            cause,
-          });
         const direct = authorization.directConnection;
         if (direct !== undefined) {
           authorization = yield* remote.value
@@ -277,6 +286,17 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         }
       }
 
+      if (authorization?._tag === "Bearer" && authorization.renewal !== undefined) {
+        const token =
+          rejectedAccessToken === undefined
+            ? yield* authorization.renewal.current
+            : yield* authorization.renewal
+                .replace(rejectedAccessToken)
+                .pipe(Effect.mapError(authFetchError));
+        authorization = { ...authorization, token };
+      }
+      const renewableToken = renewableAccessToken(authorization);
+
       const requestUrl = requestUrlFor(httpBaseUrl);
       const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
       const headers = yield* buildEnvironmentAuthHeaders(
@@ -299,15 +319,16 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
 
       if (Result.isFailure(result)) {
         if (
-          authorization?._tag === "Dpop" &&
+          renewableToken !== undefined &&
           rejectedAccessToken === undefined &&
           result.failure._tag === "EnvironmentAuthInvalidError" &&
           result.failure.reason === "invalid_credential" &&
-          (authorization.directConnection === undefined ||
+          (authorization?._tag !== "Dpop" ||
+            authorization.directConnection === undefined ||
             (result.failure.credentialFailureReason !== "session_revoked" &&
               result.failure.dpopFailureReason === undefined))
         ) {
-          rejectedAccessToken = authorization.accessToken;
+          rejectedAccessToken = renewableToken;
           continue;
         }
         if (isHttpOriginTransportFailure(result.failure)) {
@@ -316,12 +337,9 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         return yield* result.failure;
       }
 
-      if (
-        authorization?._tag === "Dpop" &&
-        input.isUnauthorizedResponse?.(result.success) === true
-      ) {
+      if (renewableToken !== undefined && input.isUnauthorizedResponse?.(result.success) === true) {
         if (rejectedAccessToken === undefined) {
-          rejectedAccessToken = authorization.accessToken;
+          rejectedAccessToken = renewableToken;
           continue;
         }
         return yield* new RemoteEnvironmentAuthFetchError({

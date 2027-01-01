@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
+import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { MarkedText } from "../errors/translatable.ts";
@@ -155,6 +156,8 @@ export type PreparedHttpAuthorization =
   | {
       readonly _tag: "Bearer";
       readonly token: string;
+      /** Set when the session can be replaced while the socket opened with `token` stays up. */
+      readonly renewal?: BearerRenewal;
     }
   | {
       readonly _tag: "Dpop";
@@ -163,6 +166,12 @@ export type PreparedHttpAuthorization =
       /** Set when the token renews directly with the host instead of through T3 Connect. */
       readonly directConnection?: DirectDpopConnection;
     };
+
+export interface BearerRenewal {
+  /** The newest token this connection knows, without asking the platform. */
+  readonly current: Effect.Effect<string>;
+  readonly replace: (rejectedToken: string) => Effect.Effect<string, ConnectionAttemptError>;
+}
 
 export interface DirectDpopConnection {
   /** The credential store key. */
