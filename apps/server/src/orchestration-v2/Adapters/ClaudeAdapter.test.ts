@@ -6591,6 +6591,26 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       readOnly: true,
     },
     {
+      // regression: #70326
+      case: "rules for servers that are not configured",
+      rules: [
+        { behavior: "ask", rule: "mcp__notconfigured" },
+        { behavior: "deny", rule: "mcp__notconfigured__*" },
+      ],
+      called: true,
+      readOnly: true,
+    },
+    ...[
+      "mcp__2cd180e1-ecb6-5156-82c8-41224ae6346e",
+      "mcp__mcpsrv_01AbCdEf",
+      "mcp__claude_ai_Probe",
+    ].map((rule) => ({
+      case: `a deny rule that may name the server's connector (${rule})`,
+      rules: [{ behavior: "deny" as const, rule }],
+      called: false,
+      readOnly: false,
+    })),
+    {
       // Recorded from Claude Code 2.1.358: this rule also covers a server at https://probe.example.com.
       case: "a deny rule for the server's URL host, which another server is named after",
       rules: [{ behavior: "deny", rule: "mcp__probe_example_com" }],
