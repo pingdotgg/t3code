@@ -360,6 +360,39 @@ describe("document preview contents", () => {
     );
   });
 
+  it("leaves Symbol glyphs as written in RTF all-caps and small-caps text", () => {
+    const html = (body: string) => {
+      const result = openRtf(
+        bytes(
+          String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset0 Symbol;}{\f2\fcharset2 Symbol;}}${body}}`,
+        ),
+      );
+      if (result.type !== "document") throw new Error("Expected document");
+      return result.pages[0]!.html.slice("<p data-rtf-whitespace>".length, -"</p>".length);
+    };
+    const symbol = (text: string) => `<span data-rtf-symbol>${text}</span>`;
+    // Symbol bytes and a SYMBOL field, next to letters that are capitalized.
+    expect(
+      html(
+        String.raw`\caps a{\f2 m}{\scaps b{\field{\*\fldinst SYMBOL 109 \\f "Symbol"}{\fldrslt}}}`,
+      ),
+    ).toBe(
+      "<span data-rtf-caps>a</span>\u03bc" +
+        "<span data-rtf-small-caps><span data-rtf-caps>b</span></span>\u03bc",
+    );
+    // A letter the Symbol font does not map is still capitalized.
+    expect(html(String.raw`\caps\b\f2 m\u97?`)).toBe(
+      `<span data-rtf-caps><strong>${symbol("\u03bc")}a</strong></span>`,
+    );
+    // Text that has no capital does not split the glyphs around it, or need any markup.
+    expect(html(String.raw`\f1\caps\b \u-3987?\'b1\u-3987?1`)).toBe(
+      "<strong>\u03bc\u00b1\u03bc1</strong>",
+    );
+    expect(html(String.raw`\f1\caps \u-3987?\'b1\u-3987?&x`)).toBe(
+      `<span data-rtf-caps>${symbol("\u03bc\u00b1\u03bc")}&amp;x</span>`,
+    );
+  });
+
   it("shows ruby text saved as an RTF EQ field with an empty result", () => {
     const eq = (code: string, result = "{}") =>
       String.raw`{\field{\*\fldinst { EQ ${code}}}{\fldrslt ${result}}}`;
@@ -782,6 +815,50 @@ describe("document preview contents", () => {
         openNotebook(bytes(JSON.stringify({ nbformat: 4, metadata, cells: [] }))),
       ).toMatchObject({ language });
     }
+    // .NET notebooks mix languages, so each cell saves its own; language_info can name none of them.
+    const savedLanguages = (metadata: object) =>
+      openNotebook(
+        bytes(
+          JSON.stringify({
+            nbformat: 4,
+            metadata,
+            cells: [
+              {
+                cell_type: "markdown",
+                metadata: { polyglot_notebook: { kernelName: "markdown" } },
+              },
+              ...[
+                { dotnet_interactive: { language: "fsharp" } },
+                {
+                  dotnet_interactive: { language: "csharp" },
+                  polyglot_notebook: { kernelName: "pwsh" },
+                },
+                { polyglot_notebook: { kernelName: "sql-sales" } },
+                {},
+              ].map((metadata) => ({ cell_type: "code", metadata, source: "x" })),
+            ],
+          }),
+        ),
+      );
+    const cells = [undefined, "F#", "PowerShell", "sql", undefined].map((language) => ({
+      language,
+    }));
+    expect(
+      savedLanguages({
+        kernelspec: { name: ".net-csharp", language: "C#" },
+        language_info: { name: "polyglot-notebook" },
+      }),
+    ).toMatchObject({ language: "C#", cells });
+    // VS Code can leave out the kernelspec and save "python".
+    expect(savedLanguages({ language_info: { name: "python" } })).toMatchObject({
+      language: "F#",
+      cells,
+    });
+    // A notebook moved to Python can keep stale .NET languages.
+    expect(savedLanguages({ kernelspec })).toMatchObject({
+      language: "python",
+      cells: cells.map(() => ({ language: undefined })),
+    });
     // IPython traceback frames can omit trailing newlines or place ANSI resets after them.
     const failed = openNotebook(
       bytes(
