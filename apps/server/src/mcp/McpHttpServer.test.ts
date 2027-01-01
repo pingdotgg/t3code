@@ -2334,6 +2334,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
                   .sort(),
               ),
             ),
+            listedRaw: rpcRaw("tools/list", {}),
             callRaw: (name: string, args: object) =>
               rpcRaw("tools/call", { name, arguments: args }),
             call: (name: string, args: object) =>
@@ -2507,6 +2508,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const browserOnly = yield* session(browserOnlyToken);
       expect(yield* browserOnly.listed).toEqual([...ungated, "preview_open"].sort());
       const noAccessProxy = yield* session(noAccessToken, "deferred-proxy");
+      // Descriptions of the tools it does list must not send it searching for them either.
+      expect(yield* noAccessProxy.listedRaw).not.toMatch(/preview_\*|device_\*/u);
       for (const query of ["preview_open", "device_list"]) {
         expect(
           (yield* noAccessProxy.call("tool_search", { query })).result?.structuredContent,
