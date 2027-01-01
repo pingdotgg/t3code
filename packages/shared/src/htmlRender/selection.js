@@ -1,10 +1,10 @@
 import { SELECTION_METHOD } from "./protocol.ts";
 
 if (window.parent !== window || window.ReactNativeWebView) {
-  let pending = false;
+  let pending = 0;
   let shown = false;
   function report() {
-    pending = false;
+    pending = 0;
     const selection = document.getSelection();
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
     const text =
@@ -44,12 +44,15 @@ if (window.parent !== window || window.ReactNativeWebView) {
   window.addEventListener(
     "keydown",
     (event) => {
-      if (event.key === "Escape" && !event.isComposing) dismiss(false);
+      if (event.key !== "Escape" || event.isComposing) return;
+      // A queued report would reopen the menu, since Escape leaves the text selected.
+      cancelAnimationFrame(pending);
+      pending = 0;
+      dismiss(false);
     },
     true,
   );
   document.addEventListener("selectionchange", () => {
-    if (!pending) requestAnimationFrame(report);
-    pending = true;
+    pending ||= requestAnimationFrame(report);
   });
 }
