@@ -10,6 +10,10 @@ import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility
 import type { OpenCodeSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 
+import {
+  isClaudeAllowanceExhausted,
+  isUsageLimitResponse,
+} from "@t3tools/provider-core/server/textGenerationUtils";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
@@ -118,9 +122,11 @@ export class OpenCodeTextGenerationEmptyOutputError extends Schema.TaggedError<O
   }
 }
 
-// Rate limits and "quota" also name throttles, and HTTP 402 is missing credit.
-const OPENCODE_USAGE_LIMIT =
-  /^You've hit your (?!rate )[^\n·]*\blimit\b|usage[ _-]?limit|\busage exceeded\b/i;
+// A bare 429 or a reference to usage limits can also accompany a short throttle.
+const spentAllowance = (text: string) =>
+  isClaudeAllowanceExhausted(text) ||
+  isUsageLimitResponse(text) ||
+  /^(?:daily|weekly|monthly) usage limit (?:reached|exceeded)\b/i.test(text);
 
 interface OpenCodePromptFailure {
   readonly usageLimit: boolean;
@@ -166,7 +172,7 @@ function getOpenCodePromptFailure(error: unknown): OpenCodePromptFailure | null 
       statusCode !== 402 &&
       ["message", "responseBody"].some((key) => {
         const text: unknown = Reflect.get(data, key);
-        return typeof text === "string" && OPENCODE_USAGE_LIMIT.test(text);
+        return typeof text === "string" && spentAllowance(text);
       }),
   };
 }

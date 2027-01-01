@@ -176,6 +176,11 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
       usageLimit: true,
     },
     {
+      error: { type: "provider.unknown", message: "You've hit your per-minute rate limit." },
+      detail: /could not generate/,
+      usageLimit: undefined,
+    },
+    {
       error: { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 },
       detail: /rate limit/,
       usageLimit: undefined,

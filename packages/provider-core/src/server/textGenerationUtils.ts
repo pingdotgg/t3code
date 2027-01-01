@@ -73,6 +73,30 @@ export function sanitizeThreadTitle(raw: string): string {
   return `${graphemePrefix(normalized, MAX_THREAD_TITLE_CHARS - 3).trimEnd()}...`;
 }
 
+// Claude Code and OpenCode's Claude agent report the same spent allowances. A gateway
+// cooldown or an API rate limit can clear on retry without spending another account.
+export const isClaudeAllowanceExhausted = (message: string) =>
+  /^(?:you[’']ve hit your (?:session|daily|weekly|monthly(?: spend)?|usage(?: credit)?|(?:Opus|Sonnet|Haiku|Fable)(?: [\d.]+)?) limit|you[’']re out of (?:extra usage|usage credits)|Claude AI usage limit reached)\b/i.test(
+    message,
+  );
+
+const decodeLimitResponse = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Struct({
+        type: Schema.optional(Schema.String),
+        code: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    }),
+  ),
+);
+
+export const isUsageLimitResponse = (body: string) =>
+  Option.exists(
+    decodeLimitResponse(body),
+    ({ error }) => error.type === "usage_limit_reached" || error.code === "usage_limit_reached",
+  );
+
 function cliLabel(cliName: string): string {
   const capitalized = cliName.charAt(0).toUpperCase() + cliName.slice(1);
   return `${capitalized} CLI (\`${cliName}\`)`;

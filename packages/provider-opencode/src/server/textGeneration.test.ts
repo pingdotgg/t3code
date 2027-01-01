@@ -372,6 +372,8 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
 
   it.effect.each([
     [429, "Monthly usage limit reached. Resets in 3 days.", true],
+    [429, "Too many requests per minute. See your usage limits.", false],
+    [429, "You've hit your API rate limit. Retry in two seconds.", false],
     [429, "Too Many Requests", false],
     [402, "Usage limit reached: add credits", false],
   ] as const)("flags HTTP %s only for a spent allowance: %s", ([statusCode, message, usageLimit]) =>

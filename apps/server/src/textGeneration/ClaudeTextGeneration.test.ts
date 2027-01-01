@@ -381,6 +381,11 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
 
   it.effect.each([
     ["API Error: 400 Model blocked by guardrail: 4 endpoints excluded", false],
+    [
+      "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (retry after 1m) (last error: rate_limit_error)",
+      false,
+    ],
+    ["You've hit your per-minute rate limit. Try again shortly.", false],
     ["You've hit your session limit · resets 11:10am (Australia/Sydney)", true],
     ["You've hit your Sonnet limit · resets 5pm", true],
     ["You've hit your Fable 5 limit · resets 5pm", true],
@@ -392,7 +397,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       {
         output: JSON.stringify({
           is_error: true,
-          api_error_status: usageLimit ? 429 : 400,
+          api_error_status: apiError.startsWith("API Error: 400") ? 400 : 429,
           result: apiError,
         }),
         stderr: wrapperNotice,

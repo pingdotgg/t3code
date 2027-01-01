@@ -17,6 +17,7 @@ import { deepMerge } from "@t3tools/shared/Struct";
 
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
+  isClaudeAllowanceExhausted,
   normalizeCliError,
   toJsonSchemaObject,
 } from "@t3tools/provider-core/server/textGenerationUtils";
@@ -128,12 +129,6 @@ function claudeErrorResult(stdout: string): string | undefined {
     )
     .findLast((result) => result.length > 0);
 }
-
-// The CLI names the spent allowance, such as "Opus limit", "Fable 5 limit" or "monthly spend limit".
-const CLAUDE_USAGE_LIMIT =
-  /^(?:you[’']ve hit your (?!rate )(?:\S+ ){0,4}limit|you[’']re out of (?:extra usage|usage credits)|Claude AI usage limit reached)\b/i;
-const CLAUDE_POOL_COOLDOWN =
-  /^API Error: Request rejected \(429\) · All credentials for model [^\s()]+ are cooling down\b/;
 
 export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(function* (
   claudeSettings: ClaudeSettings,
@@ -451,8 +446,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         return Effect.fail(
           new TextGenerationError({
             operation,
-            usageLimit:
-              CLAUDE_USAGE_LIMIT.test(diagnostic) || CLAUDE_POOL_COOLDOWN.test(diagnostic),
+            usageLimit: isClaudeAllowanceExhausted(diagnostic),
             detail:
               detail.length > 0
                 ? `Claude CLI command failed: ${detail}`

@@ -27,6 +27,7 @@ import {
 import { codexAppServerEnvironment, probeCodexCliVersion } from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
+  isUsageLimitResponse,
   normalizeCliError,
   toJsonSchemaObject,
 } from "@t3tools/provider-core/server/textGenerationUtils";
@@ -45,7 +46,8 @@ function codexUsageLimit(detail: string) {
   const message = last.replace(/^ERROR: /, "").replace(/^unexpected status 429 [^{}]*: (?=\{)/, "");
   return (
     classifyCodexManagedError(message)?.usageLimit === true ||
-    /^(?:you(?:['’]ve| have) hit your usage limit|(?:usage limit|quota) (?:exceeded|exhausted|reached))\b/i.test(
+    isUsageLimitResponse(message) ||
+    /^(?:you(?:['’]ve| have) hit your usage limit|usage limit (?:exceeded|exhausted|reached))\b/i.test(
       message,
     )
   );

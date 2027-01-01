@@ -256,6 +256,11 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
   );
 
   it.effect.each([
+    ["ERROR: Quota exceeded for quota metric 'Requests' and limit 'Requests per minute'", false],
+    [
+      'ERROR: unexpected status 429 Too Many Requests: {"error":{"type":"usage_limit_reached"}}',
+      true,
+    ],
     ["ERROR: You’ve hit your usage limit. Try again later.", true],
     [
       'ERROR: unexpected status 429 Too Many Requests: {"error":{"code":"subscription_sharing_usage_limit_exceeded"}}',
