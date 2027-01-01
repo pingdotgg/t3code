@@ -6330,6 +6330,27 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const retried = (yield* tasks.list()).tasks;
       assert.equal(retried.find((item) => item.id === sideTask.id)?.projectId, newProjectId);
 
+      // A side chat that continues on another machine must not pin its parent here.
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("workspace-move-side-departed"),
+            type: "thread.metadata-updated",
+            threadId: sideId,
+            occurredAt: now,
+            payload: {
+              ...(yield* orchestrator.getThreadProjection(sideId)).thread,
+              handoff: {
+                state: "departed",
+                handoffId: "workspace-move-side-handoff",
+                environmentId: EnvironmentId.make("other-machine"),
+                label: "Other machine",
+                threadId: ThreadId.make("workspace-move-side-there"),
+              },
+            },
+          },
+        ],
+      });
       const scratch = yield* workspace.moveWorkspace({ threadId, target: { type: "scratch" } });
       for (const id of [threadId, sideId, childId]) {
         const member = yield* shellOf(id);

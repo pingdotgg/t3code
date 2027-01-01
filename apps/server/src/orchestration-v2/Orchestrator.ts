@@ -2634,7 +2634,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   /**
-   * Deletion and project moves include side chats and nested subagents.
+   * Deleting a thread or moving it to another project also takes its side chats and the subagents
+   * working for it, nested ones too.
    * Found by lineage, not the parent's subagent records, which a provider can report after the
    * child. Parents come before their children.
    */
@@ -6359,9 +6360,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: withChildContext(cause),
         });
-      yield* refuseMovedThread(command, thread.handoff).pipe(
-        Effect.mapError((error) => (followsParent ? reject(error.message) : error)),
-      );
+      // A departed child never comes back to this copy, so refusing it would pin its parent for good.
+      if (!followsParent || thread.handoff?.state !== "departed") {
+        yield* refuseMovedThread(command, thread.handoff).pipe(
+          Effect.mapError((error) => (followsParent ? reject(error.message) : error)),
+        );
+      }
       if (
         !followsParent &&
         (thread.projectId !== command.expectedProjectId ||
@@ -21060,8 +21064,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
-   * subagents for a delete or project move, side chats for an archive or unarchive. `launcher` is the thread whose
-   * group a new thread shares; an ungrouped one is read under its lock.
+   * subagents for a delete or project move, side chats for an archive or unarchive. `launcher` is
+   * the thread whose group a new thread shares; an ungrouped one is read under its lock.
    */
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: DispatchCommand,

@@ -251,7 +251,6 @@ export interface EventSinkV2Shape {
     EventSinkV2Error
   >;
   readonly commitCommand: (input: {
-    readonly workspaceMoveThreadIds?: ReadonlyArray<ThreadId>;
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
@@ -261,6 +260,8 @@ export interface EventSinkV2Shape {
     readonly cancelUnsettledEffects?: EffectCancellation;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
+    /** The threads a project move takes along; the commit is rejected if one gained a child since. */
+    readonly workspaceMoveThreadIds?: ReadonlyArray<ThreadId>;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
@@ -1661,6 +1662,7 @@ const layerBase: Layer.Layer<
         return { receipt: existing.value, storedEvents };
       });
 
+    // Untraced: runs inside commitCommand's span.
     const rejectCommand = Effect.fnUntraced(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
       error: string,
