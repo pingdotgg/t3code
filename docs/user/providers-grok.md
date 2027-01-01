@@ -6,7 +6,19 @@ Existing Cursor SDK settings and threads carry over. The provider ID remains `cu
 
 ## Capabilities and limits
 
-Text can steer a turn. Attachments or mode changes restart it. Full access disables the sandbox. Windows has no filesystem sandbox. Auto-accept edits can't start there.
+Text can steer a turn. Attachments or mode changes restart it.
+
+## Permission modes
+
+- **Supervised** and **Auto** behave the same. Commands run inside the SDK sandbox, and Grok Build's Auto-review approves routine commands and MCP calls. Grok Build asks you about the ones Auto-review flags.
+- **Auto-accept edits** keeps the same sandbox without Auto-review. Grok Build asks before a command leaves the sandbox and before MCP calls. T3 Code's own tools, such as delegation, run without asking and stay within the thread's permissions.
+- **Full access** runs without the sandbox or approval prompts.
+
+In every restricted mode, edits inside the workspace run without asking. Grok Build asks before file deletes and before edits to protected files or outside the workspace, and shows the proposed change. Some temporary folders, such as `/tmp`, need no approval.
+
+Each approval covers one action. Declining lets the agent continue without it, and replying during an approval declines it with your feedback. **Cancel** stops the turn.
+
+Windows has no filesystem sandbox. There, **Supervised** and **Auto** rely on Auto-review alone, and **Auto-accept edits** can't start.
 
 ## Sandbox blocked on Ubuntu
 

@@ -57,6 +57,7 @@ import { backgroundWorkNotification } from "@t3tools/provider-core/server/notifi
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import { makeCursorApprovals, T3_MCP_SERVER } from "./approvals.ts";
 import type { CursorEnabledPlugin } from "./enabledPlugins.ts";
 import { CursorDeliveredInstructions, type ToolAccess } from "./deliveredInstructions.ts";
 import { CursorTransportFailure } from "./transportFailure.ts";
@@ -115,6 +116,8 @@ export const CURSOR_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CURSOR_DRIV
 export interface CursorRuntimeAgentPolicy {
   readonly autoReview: boolean;
   readonly sandboxEnabled: boolean;
+  /** The user decides what the SDK would otherwise refuse. */
+  readonly asksApproval: boolean;
 }
 
 export function cursorRuntimeAgentPolicy(
@@ -132,18 +135,20 @@ export function cursorRuntimeAgentPolicy(
     runtimePolicy.approvalPolicy === undefined
       ? runtimePolicy.runtimeMode === "approval-required" || runtimePolicy.runtimeMode === "auto"
       : runtimePolicy.approvalPolicy !== "never";
+  // The Windows SDK has no filesystem sandbox; omit the default only when
+  // Auto-review still gates execution. Explicit policies remain authoritative.
+  const sandboxEnabled =
+    runtimePolicy.sandboxPolicy === undefined
+      ? runtimePolicy.runtimeMode !== "full-access" && !(platform === "win32" && autoReview)
+      : sandboxPolicyType !== "dangerFullAccess";
   return {
     autoReview,
-    // The Windows SDK has no filesystem sandbox; omit the default only when
-    // Auto-review still gates execution. Explicit policies remain authoritative.
-    sandboxEnabled:
-      runtimePolicy.sandboxPolicy === undefined
-        ? runtimePolicy.runtimeMode !== "full-access" && !(platform === "win32" && autoReview)
-        : sandboxPolicyType !== "dangerFullAccess",
+    sandboxEnabled,
+    // Only where the SDK refuses on its own, so a run that lacks the handler refuses too.
+    // `never` keeps those refusals, as Codex's `never` refuses instead of asking.
+    asksApproval: (autoReview || sandboxEnabled) && runtimePolicy.approvalPolicy !== "never",
   };
 }
-
-const T3_MCP_SERVER = "t3-code";
 
 export function cursorMcpServers(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
@@ -1035,6 +1040,7 @@ interface ActiveCursorTurn {
   /** T3 is cancelling the run because it kept repeating a finished answer. */
   repeatStopped: boolean;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
+  readonly approvals: ReturnType<ReturnType<typeof makeCursorApprovals>["forTurn"]>;
   readonly usage: CursorRunUsage;
   /** The conversation's last measured size. */
   contextTokens: number | undefined;
@@ -1114,6 +1120,7 @@ interface CursorLiveAgent {
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
   /** The workspace variables its worker started with. */
   readonly environment: NonNullable<ProviderAdapter.ProviderAdapterRuntimePolicy["environment"]>;
+  readonly policy: CursorRuntimeAgentPolicy;
 }
 
 export interface CursorAdapterOptions {
@@ -1201,6 +1208,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
 
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterEvent) =>
           Queue.offer(events, event).pipe(Effect.asVoid);
+        const approvals = makeCursorApprovals({
+          idAllocator,
+          providerSessionId: input.providerSessionId,
+          emit: emitProviderEvent,
+        });
 
         const withBackgroundShells = (
           providerThread: OrchestrationV2ProviderThread,
@@ -2974,6 +2986,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             return;
           }
           input.context.finalized = true;
+          yield* input.context.approvals.close;
           const completedAt = yield* DateTime.now;
           for (const tool of input.context.tools.values()) {
             yield* emitToolArtifacts({
@@ -3236,6 +3249,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             yield* emitStartupPhase("launch");
           }
           const environment = openInput.runtimePolicy.environment ?? {};
+          const policy = cursorRuntimeAgentPolicy(openInput.runtimePolicy, platform);
           const sdkSession = yield* runner
             .open({
               operation: openInput.operation,
@@ -3257,6 +3271,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             storeCwd,
             session: sdkSession,
             environment,
+            policy,
           } satisfies CursorLiveAgent;
           yield* Ref.set(liveAgent, next);
           if (sdkSession.ended !== undefined) {
@@ -3467,6 +3482,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             const pendingUpdates: Array<CursorAgentSdk.CursorAgentSdkUpdate> = [];
             let context: ActiveCursorTurn | null = null;
             let starting = true;
+            const turnApprovals = approvals.forTurn();
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
               const mcpServers = blocked.has(T3_MCP_SERVER)
@@ -3544,6 +3560,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     }
                     return handleInteractionUpdate(context, update);
                   },
+                  ...(agent.policy.asksApproval ? { onToolApproval: turnApprovals.decide } : {}),
                   onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
                   ...(turnInput.onPromptOffer === undefined
@@ -3553,6 +3570,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 .pipe(Effect.mapError(classifyCursorRejection(turnInput.modelSelection, platform)));
               return {
                 sdkRun,
+                mcpServers,
                 message,
                 prompt,
                 instructions,
@@ -3563,36 +3581,43 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             // The SDK names every blocked server at once, so one retry without them is enough.
             let noticeServers: ReadonlyArray<string> = [];
             const skipped = yield* Ref.get(blockedMcpServers);
-            const { sdkRun, message, prompt, instructions, runtimeInstructions, compacted } =
-              yield* sendWithout(skipped).pipe(
-                Effect.catch((error) => {
-                  const servers = CursorAgentSdk.blockedInlineMcpServers(error);
-                  if (servers.length === 0) return Effect.fail(error);
-                  const blocked = new Set([...skipped, ...servers]);
-                  return Effect.logWarning("orchestration-v2.cursor-mcp-servers-blocked", {
-                    providerSessionId: input.providerSessionId,
-                    servers,
-                  }).pipe(
-                    Effect.andThen(sendWithout(blocked)),
-                    // Kept only once a turn starts without them, so a failed retry still warns next time.
-                    Effect.tap(() =>
-                      Ref.set(blockedMcpServers, blocked).pipe(
-                        Effect.andThen(
-                          Effect.sync(() => {
-                            noticeServers = servers;
-                          }),
-                        ),
+            const {
+              sdkRun,
+              mcpServers,
+              message,
+              prompt,
+              instructions,
+              runtimeInstructions,
+              compacted,
+            } = yield* sendWithout(skipped).pipe(
+              Effect.catch((error) => {
+                const servers = CursorAgentSdk.blockedInlineMcpServers(error);
+                if (servers.length === 0) return Effect.fail(error);
+                const blocked = new Set([...skipped, ...servers]);
+                return Effect.logWarning("orchestration-v2.cursor-mcp-servers-blocked", {
+                  providerSessionId: input.providerSessionId,
+                  servers,
+                }).pipe(
+                  Effect.andThen(sendWithout(blocked)),
+                  // Kept only once a turn starts without them, so a failed retry still warns next time.
+                  Effect.tap(() =>
+                    Ref.set(blockedMcpServers, blocked).pipe(
+                      Effect.andThen(
+                        Effect.sync(() => {
+                          noticeServers = servers;
+                        }),
                       ),
                     ),
-                  );
+                  ),
+                );
+              }),
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  starting = false;
+                  return emitStartupPhase(undefined);
                 }),
-                Effect.ensuring(
-                  Effect.suspend(() => {
-                    starting = false;
-                    return emitStartupPhase(undefined);
-                  }),
-                ),
-              );
+              ),
+            );
             if (compacted) {
               yield* forgetInstructions(agent.nativeThreadId);
             }
@@ -3639,6 +3664,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               answerPasses: 0,
               repeatStopped: false,
               session: agent.session,
+              approvals: turnApprovals,
               usage: new CursorRunUsage(),
               contextTokens: turnInput.providerThread.contextUsage?.usedTokens,
               // The thread's last window may belong to the model it used before.
@@ -3672,6 +3698,18 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             for (const update of pendingUpdates) {
               yield* handleInteractionUpdate(context, update);
             }
+            const opened = context;
+            yield* turnApprovals.open({
+              input: turnInput,
+              providerTurnId,
+              sandboxed: agent.policy.sandboxEnabled,
+              // With Auto-review on, a T3 tool reaches approval only when something flagged it.
+              trustsT3Tools: mcpServers !== undefined && !agent.policy.autoReview,
+              nextOrdinal: (key) => resolveItemOrdinal(opened, key),
+              onCancel: () => {
+                opened.interrupted = true;
+              },
+            });
 
             yield* sdkRun.wait.pipe(
               Effect.flatMap((result) =>
@@ -3783,6 +3821,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
 
         const closeSession = Effect.fnUntraced(function* () {
           yield* stopBackgroundShells();
+          yield* (yield* Ref.get(activeTurn))?.approvals.close ?? Effect.void;
           const existing = yield* Ref.get(liveAgent);
           if (existing !== null) {
             yield* existing.session.close.pipe(Effect.ignore);
@@ -4054,6 +4093,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 });
               }
               context.interrupted = true;
+              yield* context.approvals.close;
               yield* context.run.cancel;
               const stopped = yield* Deferred.await(context.completed).pipe(
                 Effect.timeoutOption("10 seconds"),
@@ -4081,17 +4121,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 ),
               ),
           ),
-          respondToRuntimeRequest: (requestInput) =>
-            Effect.fail(
-              new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
-                requestId: requestInput.requestId,
-                cause: new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CursorAgentSdk.CURSOR_PROVIDER,
-                  detail: "Cursor Agent SDK does not expose interactive approval requests.",
-                }),
-              }),
-            ),
+          respondToRuntimeRequest: approvals.respond,
           readThreadSnapshot: Effect.fn("CursorAdapter.readThreadSnapshot")(
             function* (snapshotInput) {
               const requestedAgentId = nativeThreadId(snapshotInput.providerThread);

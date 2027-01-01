@@ -1,3 +1,4 @@
+import type { ToolApprovalDecision, ToolApprovalRequest } from "@cursor/sdk";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -90,6 +91,9 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
       readonly promptConfirmed: Deferred.Deferred<void>;
     }
   >();
+  // Keyed by send and approval, so an answer reaches only the run that asked.
+  const pendingApprovals = new Map<string, Deferred.Deferred<ToolApprovalDecision>>();
+  let nextApprovalId = 0;
   const sessionIdByOptions = new WeakMap<object, number>();
   let shuttingDown = false;
 
@@ -248,6 +252,24 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
                   writeMessage({ type: "delta", sendId: req.id, update });
                 }
               }),
+            ...(req.toolApproval === true
+              ? {
+                  onToolApproval: (request: ToolApprovalRequest) =>
+                    Effect.suspend(() => {
+                      if (!sessions.has(req.sessionId) || start.signal.aborted) {
+                        return Effect.succeed(CursorAgentSdk.CURSOR_TOOL_APPROVAL_UNAVAILABLE);
+                      }
+                      const approvalId = ++nextApprovalId;
+                      const key = `${req.id}:${approvalId}`;
+                      const answer = Deferred.makeUnsafe<ToolApprovalDecision>();
+                      pendingApprovals.set(key, answer);
+                      writeMessage({ type: "toolApproval", sendId: req.id, approvalId, request });
+                      return Deferred.await(answer).pipe(
+                        Effect.ensuring(Effect.sync(() => pendingApprovals.delete(key))),
+                      );
+                    }),
+                }
+              : {}),
             onStartupPhase: (phase) =>
               Effect.sync(() => {
                 if (startingSends.has(req.id) && !start.signal.aborted) {
@@ -352,6 +374,13 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
       case "confirmPrompt": {
         const starting = startingSends.get(req.sendId);
         if (starting !== undefined) yield* Deferred.succeed(starting.promptConfirmed, undefined);
+        writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        return;
+      }
+
+      case "answerToolApproval": {
+        const answer = pendingApprovals.get(`${req.sendId}:${req.approvalId}`);
+        if (answer !== undefined) yield* Deferred.succeed(answer, req.decision);
         writeMessage({ type: "response", id: req.id, ok: true, result: null });
         return;
       }
