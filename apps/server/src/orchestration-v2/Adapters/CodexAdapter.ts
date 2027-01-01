@@ -647,6 +647,8 @@ function codexMcpToolOutput(
 const MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
 // Session setup and turn start requests answer promptly; silence this long means a wedged app-server.
 const CODEX_APP_SERVER_REQUEST_DEADLINE = "2 minutes";
+// A healthy app-server answers a config read in well under a second, even while it loads a thread.
+const CODEX_APP_SERVER_LIVENESS_TIMEOUT = "10 seconds";
 
 class CodexAppServerUnresponsiveError extends Schema.TaggedError<CodexAppServerUnresponsiveError>()(
   "CodexAppServerUnresponsiveError",
@@ -2928,6 +2930,26 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
+        // Loading a large history can outlast the deadline on a healthy app-server. Every thread of
+        // this instance shares the process, so retire it only when it answers nothing else either.
+        const withThreadLoadDeadline = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.timeoutOrElse({
+              duration: CODEX_APP_SERVER_REQUEST_DEADLINE,
+              orElse: () => {
+                const error = new CodexAppServerUnresponsiveError({ method: "thread/resume" });
+                return client.request("config/read", { includeLayers: false }).pipe(
+                  Effect.exit,
+                  Effect.timeoutOption(CODEX_APP_SERVER_LIVENESS_TIMEOUT),
+                  // An error reply still proves the process is answering.
+                  Effect.flatMap((reply) =>
+                    Option.isSome(reply) ? Effect.void : retireAppServer(error),
+                  ),
+                  Effect.andThen(Effect.fail(error)),
+                );
+              },
+            }),
+          );
         // Read per thread: a workspace's project config can add its own servers.
         const readMcpServerNames = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
@@ -9728,7 +9750,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   mcpServerNames,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
                 }),
-              }).pipe(withAppServerDeadline("thread/resume"));
+              }).pipe(withThreadLoadDeadline);
             }
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
@@ -10538,7 +10560,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               goalUpdatesHeld.add(nativeThreadId);
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(appThreadId == null ? resume : reportingResume(appThreadId, resume)),
-                withAppServerDeadline("thread/resume"),
+                withThreadLoadDeadline,
                 Effect.flatMap(decodeCodexResumeMetadata),
                 // Stay registered: a lost or undecodable response may still have resumed the thread.
                 Effect.onError(() =>

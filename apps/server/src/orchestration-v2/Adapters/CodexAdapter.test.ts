@@ -952,6 +952,45 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #70527 one slow history load ended every other thread's turn on the instance
+  it.effect.each([true, false])(
+    "a thread/resume past its deadline retires the app-server only if it is silent (answers: %s)",
+    (answers) =>
+      Effect.gen(function* () {
+        const sent = yield* Deferred.make<void>();
+        let resuming = false;
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `thread-resume-slow-${answers}`,
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "thread/resume") {
+                resuming = true;
+                return Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never));
+              }
+              return resuming && !answers ? Effect.never : fallback();
+            },
+          },
+        });
+        const resumed = yield* harness.session
+          .resumeThread({
+            threadId: ThreadId.make("thread-large-history"),
+            providerThread: thread.currentProviderThread(),
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          })
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(sent);
+        yield* TestClock.adjust("2 minutes");
+        yield* TestClock.adjust("10 seconds");
+        assert.isTrue(failedOnDeadline(yield* Fiber.join(resumed)));
+
+        const other = yield* Effect.exit(
+          harness.ensureThread({ threadId: ThreadId.make("thread-other") }),
+        );
+        assert.equal(Exit.isSuccess(other), answers);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #24300 a stopped shared app-server left a loaded thread's next turn pending forever
   it.effect.each(["config/read", "turn/start"] as const)(
     "fails a turn whose %s the shared app-server never answers",
