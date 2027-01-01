@@ -1,9 +1,10 @@
+import { groupUpdates } from "@t3tools/client-runtime/state/grouped-updates";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react-native";
 import { useMemo } from "react";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { visibleThreadRefs } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   buildPendingNewTasks,
@@ -49,16 +50,18 @@ const threadOutboxSendGateAtom = Atom.make((get): ThreadOutboxSendGate => {
     heldMessageIds: get(editingQueuedMessageIdsAtom),
   };
 }).pipe(Atom.withLabel("mobile:pending-new-tasks:send-gate"));
+const shownSendGateAtom = groupUpdates(threadOutboxSendGateAtom);
 
 export function usePendingNewTasks(): ReadonlyArray<PendingNewTask> {
   const resolve = useMessages();
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const drafts = useAtomValue(newTaskComposerDraftsAtom);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
-  const sendGate = useAtomValue(threadOutboxSendGateAtom);
+  const sendGate = useAtomValue(shownSendGateAtom);
   // A delivered creation can stay queued after its thread is live and hidden.
-  const queuedMessages = flattenQueuedThreadMessages(queuedMessagesByThreadKey).filter(
-    (message) => !hiddenKeys.has(threadKey(message)),
+  const queuedMessages = visibleThreadRefs(
+    flattenQueuedThreadMessages(queuedMessagesByThreadKey),
+    hiddenKeys,
   );
   return buildPendingNewTasks(
     {
@@ -78,7 +81,7 @@ export function useLaunchingThreads(
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const outcomes = useAtomValue(pendingThreadCreationOutcomesAtom);
   const hiddenThreadKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
-  const sendGate = useAtomValue(threadOutboxSendGateAtom);
+  const sendGate = useAtomValue(shownSendGateAtom);
   return useMemo(() => {
     const launches = [
       ...flattenQueuedThreadMessages(queuedMessagesByThreadKey).filter((message) =>

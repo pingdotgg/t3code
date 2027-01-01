@@ -1,5 +1,8 @@
-import { resolveQueuedEditExit } from "@t3tools/client-runtime/queued-run-edit";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  makeQueuedRunEditStore,
+  resolveQueuedEditExit,
+} from "@t3tools/client-runtime/queued-run-edit";
+import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ChatAttachment,
   ChatFileAttachment,
@@ -41,6 +44,7 @@ import {
 } from "../../composerDraftStore";
 import { getMessages, msg } from "gt-react";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { movePendingKeys } from "./pendingKeys";
 import {
   countPreparingComposerImages,
@@ -66,6 +70,28 @@ import {
 import { elementContextToPreviewAnnotation } from "../../lib/elementContext";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
+
+export interface EditingQueuedRun {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly messageId: MessageId;
+  readonly originalText: string;
+  readonly originalModelSelection?: ModelSelection;
+  readonly followsThreadSelection: boolean;
+  readonly originalAttachments: ReadonlyArray<ChatAttachment>;
+  readonly existingAttachments: ReadonlyArray<ChatAttachment>;
+  readonly context?: OrchestrationMessageContext | undefined;
+  readonly originalReplyContextId?: ResponseContextRecord["contextId"] | undefined;
+  readonly originalContextRecords: ReadonlyArray<ComposerContextRecord>;
+  readonly originalPreviewAnnotations: HydratedQueuedEditContext["originalPreviewAnnotations"];
+  readonly lossyAnnotationIds: HydratedQueuedEditContext["lossyAnnotationIds"];
+}
+
+// Keyed by the route thread, so an edit survives navigating away and back.
+export const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
+  registry: appAtomRegistry,
+  label: "web-queued-run-edits",
+});
 
 export function isQueuedImageAttachment(
   attachment: ChatAttachment,

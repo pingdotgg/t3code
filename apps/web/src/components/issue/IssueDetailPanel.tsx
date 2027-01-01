@@ -365,11 +365,13 @@ function LinkedPullRequestRow({
   link,
   scope,
   onSelect,
+  openLink,
 }: {
   link: IssueLinkedPullRequest;
   /** The issue's own repository, left off a pull request that lives in it. */
   scope: string;
   onSelect: (() => void) | null;
+  openLink: ReturnType<typeof useOpenLink>;
 }) {
   const body = (
     <>
@@ -403,7 +405,16 @@ function LinkedPullRequestRow({
       {body}
     </button>
   ) : (
-    <a href={link.url} target="_blank" rel="noopener noreferrer" className={className}>
+    <a
+      href={link.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={className}
+      onClick={(event) => {
+        event.preventDefault();
+        void openLink(link.url, { event }).catch(console.error);
+      }}
+    >
       {body}
     </a>
   );
@@ -414,11 +425,13 @@ function IssueEventText({
   event,
   sentence,
   onOpen,
+  openLink,
 }: {
   event: IssueEvent;
   sentence: string;
-  /** Opens the source beside this issue, and says whether it did; if not, the link goes to the host. */
+  /** Opens the source beside this issue, and says whether it did; if not, `openLink` takes it. */
   onOpen: (source: IssueEventReference) => boolean;
+  openLink: ReturnType<typeof useOpenLink>;
 }) {
   const source = event.reference;
   const at = event.detail === null ? -1 : sentence.indexOf(event.detail);
@@ -432,7 +445,10 @@ function IssueEventText({
         onPointerEnter={source.kind === "pull-request" ? preloadPullRequestDetailPanel : undefined}
         onFocus={source.kind === "pull-request" ? preloadPullRequestDetailPanel : undefined}
         onClick={(click) => {
-          if (!click.metaKey && !click.ctrlKey && onOpen(source)) click.preventDefault();
+          click.preventDefault();
+          const modified = click.metaKey || click.ctrlKey || click.shiftKey || click.altKey;
+          if (!modified && onOpen(source)) return;
+          void openLink(source.url, { event: click }).catch(console.error);
         }}
       >
         {event.detail}
@@ -484,9 +500,9 @@ export function IssueDetailPanel({
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
   const openLink = useOpenLink(threadRef);
-  const [editing, setEditing] = useState<{ readonly field: "title" | "body" } | null>(null);
+  const [editing, setEditing] = useState({ title: false, body: false });
   const [titleDraft, setTitleDraft] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState({ title: false, body: false });
   const [changingState, setChangingState] = useState(false);
   const listPanelRef = useContext(PullRequestMarkdownPanelContext);
   const panelRef = threadRef ?? listPanelRef;
@@ -538,7 +554,7 @@ export function IssueDetailPanel({
         />
       );
     }
-    return <IssueDetailGhost seed={listEntry} />;
+    return <IssueDetailGhost seed={listEntry} openLink={openLink} />;
   }
 
   const markdownContext = {
@@ -607,7 +623,7 @@ export function IssueDetailPanel({
   };
 
   const cancelEditing = (target: "title" | "body") => {
-    flushSync(() => setEditing(null));
+    flushSync(() => setEditing((current) => ({ ...current, [target]: false })));
     if (target === "title") {
       editTitleButtonRef.current?.focus({ preventScroll: true });
       return;
@@ -615,11 +631,10 @@ export function IssueDetailPanel({
     editDescriptionButtonRef.current?.focus({ preventScroll: true });
   };
 
-  const save = async (patch: { title?: string; body?: string }) => {
-    const titleForm = titleFormRef.current;
-    setSaving(true);
-    const result = await update({ environmentId, input: { ...reference, ...patch } });
-    setSaving(false);
+  const save = async (field: "title" | "body", value: string) => {
+    setSaving((current) => ({ ...current, [field]: true }));
+    const result = await update({ environmentId, input: { ...reference, [field]: value } });
+    setSaving((current) => ({ ...current, [field]: false }));
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
@@ -632,19 +647,15 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
-    // A title editor reopened during the save started from the title it replaced.
-    const savedTitle = patch.title;
-    if (savedTitle !== undefined) {
-      setTitleDraft((current) => (current === detail.title ? savedTitle : current));
-    }
     // The disabled input drops focus to body while saving; don't steal it if the user moved on.
     const active = document.activeElement;
-    const focusHeld = active === document.body || titleForm?.contains(active) === true;
-    if (titleForm !== null && titleFormRef.current === titleForm && focusHeld) {
+    if (
+      field === "title" &&
+      (active === document.body || titleFormRef.current?.contains(active) === true)
+    ) {
       cancelEditing("title");
     } else {
-      // Every opening is a new object, so an editor opened during the save stays open.
-      setEditing((current) => (current === editing ? null : current));
+      setEditing((current) => ({ ...current, [field]: false }));
     }
   };
 
@@ -789,14 +800,14 @@ export function IssueDetailPanel({
             </div>
           ) : null}
 
-          {editing?.field === "title" ? (
+          {editing.title ? (
             <form
               ref={titleFormRef}
               className="mt-1 flex items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 const next = titleDraft.trim();
-                if (next.length > 0 && next !== detail.title) void save({ title: next });
+                if (next.length > 0 && next !== detail.title) void save("title", next);
                 else cancelEditing("title");
               }}
             >
@@ -805,7 +816,7 @@ export function IssueDetailPanel({
                 aria-label={gt`Issue title`}
                 dir={textDirection(titleDraft) ?? "auto"}
                 value={titleDraft}
-                disabled={saving}
+                disabled={saving.title}
                 onChange={(event) => setTitleDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key !== "Escape") return;
@@ -814,14 +825,14 @@ export function IssueDetailPanel({
                   cancelEditing("title");
                 }}
               />
-              <Button type="submit" size="sm" disabled={saving}>
+              <Button type="submit" size="sm" disabled={saving.title}>
                 <T>Save</T>
               </Button>
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={saving}
+                disabled={saving.title}
                 onClick={() => cancelEditing("title")}
               >
                 <T>Cancel</T>
@@ -841,7 +852,7 @@ export function IssueDetailPanel({
                   aria-label={gt`Edit title`}
                   onClick={() => {
                     setTitleDraft(detail.title);
-                    setEditing({ field: "title" });
+                    setEditing((current) => ({ ...current, title: true }));
                   }}
                 />
               ) : null}
@@ -873,23 +884,22 @@ export function IssueDetailPanel({
         </div>
 
         <PullRequestSection
-          key={`description:${detail.url}`}
           openKey={`${scrollKey}:description`}
           title={gt`Description`}
           keepMounted
           actions={
-            canEdit && editing?.field !== "body" ? (
+            canEdit && !editing.body ? (
               <PullRequestEditButton
                 ref={editDescriptionButtonRef}
                 aria-label={gt`Edit description`}
-                onClick={() => setEditing({ field: "body" })}
+                onClick={() => setEditing((current) => ({ ...current, body: true }))}
               />
             ) : null
           }
         >
           <div className="flex flex-col gap-2">
             <PullRequestMarkdownContext value={markdownContext}>
-              {editing?.field === "body" ? (
+              {editing.body ? (
                 <PullRequestMarkdownEditor
                   value={detail.body}
                   cwd={cwd}
@@ -897,9 +907,9 @@ export function IssueDetailPanel({
                   threadRef={threadRef}
                   label={gt`Description`}
                   completionScope={null}
-                  saving={saving}
+                  saving={saving.body}
                   allowEmpty
-                  onSave={(next) => void save({ body: next })}
+                  onSave={(next) => void save("body", next)}
                   onCancel={() => cancelEditing("body")}
                 />
               ) : (
@@ -992,6 +1002,7 @@ export function IssueDetailPanel({
                   key={`${link.repository}#${link.number}`}
                   link={link}
                   scope={detail.scope}
+                  openLink={openLink}
                   onSelect={
                     // Only a git host's tracker shares its host with the change request it links.
                     onSelectPullRequest && sourceControlClients.find(reference.tracker)
@@ -1106,6 +1117,7 @@ export function IssueDetailPanel({
                     event={item.event}
                     sentence={issueEventSentence(item.event, messages)}
                     onOpen={openEventSource}
+                    openLink={openLink}
                   />
                   <span>
                     <RelativeTime timestamp={item.event.createdAt} />
