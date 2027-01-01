@@ -71,7 +71,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
 import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -996,26 +995,29 @@ function ThreadRenameInput(props: {
   onCancel: () => void;
   className?: string | undefined;
 }) {
-  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
+  // Enter and Escape blur the input before or as it unmounts; that blur must not commit again.
   const settledRef = useRef(false);
   const gt = useGT();
-  // In the narrow sidebar sheet, removing a focused input moves focus to the sheet, not the row.
-  // The row shows its details card on focus only once the rename has closed, so close it first.
-  const closeRename = (input: HTMLInputElement, close: () => void) => {
+  // The narrow sidebar's sheet takes focus when a focused input is removed, so move it to the row
+  // first. The row's details card stays off until the rename closes; there it would cover the next
+  // row. In the wide sidebar, sidebarTree restores focus.
+  const settle = (input: HTMLInputElement) => {
     settledRef.current = true;
-    const row = input.closest<HTMLElement>("[data-sidebar-row]");
-    flushSync(close);
-    row?.focus({ preventScroll: true });
+    input
+      .closest<HTMLElement>('[data-mobile="true"] [data-sidebar-row]')
+      ?.focus({ preventScroll: true });
   };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation();
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      closeRename(event.currentTarget, props.onCommit);
+      settle(event.currentTarget);
+      props.onCommit();
     } else if (event.key === "Escape") {
       event.preventDefault();
-      closeRename(event.currentTarget, props.onCancel);
+      settle(event.currentTarget);
+      props.onCancel();
     }
   };
   return (
