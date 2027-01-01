@@ -193,9 +193,11 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       state: State,
       signInToken: string,
       clientId = "t3-mobile",
+      headers: Record<string, string> = {},
     ) {
       const response = yield* state.http("POST", "/v1/client/dpop-token", {
         headers: {
+          ...headers,
           "content-type": "application/x-www-form-urlencoded",
           dpop: state.ensureDpop(dpop).key.signProof({
             method: "POST",
@@ -276,6 +278,10 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           expect(yield* enroll(state, "someone-else")).toBeUndefined();
           expect(yield* enroll(state, state.ensureUser(alice).sessionToken)).toBeUndefined();
           expect(yield* enroll(state, "plain", "t3-web")).toBeUndefined();
+          // Page script can claim to be the app, but its browser still names the page.
+          for (const origin of ["https://app.t3.codes", "null"]) {
+            expect(yield* enroll(state, "plain", "t3-mobile", { origin })).toBeUndefined();
+          }
           const credential = (yield* enroll(state, "plain"))!;
           expect(credential).toBeTruthy();
 

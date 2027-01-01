@@ -112,8 +112,6 @@ const HEADER_SOCKET_LAST_CHANCE = "5 seconds";
 // offline and back, but a switch that skips both goes unnoticed.
 const ATTEMPT_CHECK_TTL_MS = 1_000;
 const ATTEMPT_CHECK_TTL_NANOS = Duration.toNanosUnsafe(ATTEMPT_CHECK_TTL_MS);
-// How long a socket with a T3 Connect credential has to open and hand over its token.
-const CREDENTIAL_SOCKET_PATIENCE = "5 seconds";
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -864,7 +862,8 @@ export const make = Effect.gen(function* () {
       const prepared = yield* socket.withCredential;
       yield* reportProgress({ stage: "opening", prepared });
       const session = yield* sessions.connect(prepared);
-      yield* session.socketOpened;
+      // Only a socket that ends before it opens was turned down.
+      yield* session.socketOpened.pipe(Effect.tapError(() => socket.refused));
       const token = yield* session.client[WS_METHODS.authTakeConnectAccessToken]({});
       if (token === null) return Option.none();
       yield* socket.deliver(token);
@@ -872,14 +871,14 @@ export const make = Effect.gen(function* () {
       return Option.some({ prepared: { ...prepared }, session });
     }).pipe(
       Scope.provide(credentialScope),
-      Effect.timeoutOption(CREDENTIAL_SOCKET_PATIENCE),
-      Effect.map(Option.flatten),
       // An upgrade does not say why it was refused. The ticket path does.
       Effect.catch(() => Effect.succeedNone),
+      // No limit of its own: a host that is slow to answer has spent the credential by then. The
+      // attempt's limit interrupts this, and the connect after it must not wait for this socket.
+      Effect.onInterrupt(() => socket.decline),
     );
     if (Option.isNone(opened)) {
       yield* Scope.close(credentialScope, Exit.void);
-      yield* socket.refused;
       return yield* open(reportProgress, yield* socket.withTicket);
     }
     const { prepared, session } = opened.value;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Base64Url from "effect/encoding/Base64Url";
 
 import * as TokenStore from "../src/authorization/tokenStore.ts";
@@ -30,13 +31,12 @@ describe("Spec: a launch after every T3 Connect credential expired", () => {
     });
   const boxes = Array.from({ length: 8 }, (_, index) => box(index + 1));
 
-  const start = (name: string, hosts: ReadonlyArray<HostRef>, renewAheadMs?: number) =>
+  const start = (name: string, hosts: ReadonlyArray<HostRef>) =>
     [
       Story.make({
         name,
         initialCloudAccount: account,
         hosts: [...hosts],
-        ...(renewAheadMs === undefined ? {} : { connection: { renewAheadMs } }),
       }),
       [
         Story.do("a current relay and current hosts", (state) => {
@@ -62,7 +62,10 @@ describe("Spec: a launch after every T3 Connect credential expired", () => {
   const batchesSince = (state: ClientStoryState) => state.relay.batchCalls.slice(batches);
 
   /** The app was away for over an hour, and starts again before Clerk has loaded. */
-  const relaunch = (hosts: ReadonlyArray<HostRef>) => [
+  const relaunch = (
+    hosts: ReadonlyArray<HostRef>,
+    options?: { readonly keepsAccessToken: boolean },
+  ) => [
     Story.advance("12 seconds"),
     Story.do("time passes while the app is closed", (state) => {
       state.platform.setClerkLoaded(false);
@@ -73,7 +76,7 @@ describe("Spec: a launch after every T3 Connect credential expired", () => {
           new TokenStore.RemoteDpopAccessToken({ ...token, expiresAtEpochMs: 0 }),
         );
       }
-      state.relay.expireAccessTokens();
+      if (options?.keepsAccessToken !== true) state.relay.expireAccessTokens();
     }),
     mark(hosts),
     Story.Client.restart(),
@@ -323,42 +326,87 @@ describe("Spec: a launch after every T3 Connect credential expired", () => {
     );
   });
 
-  it.effect("renews live machines early and together, and spaces out its retries", () => {
-    const pair = boxes.slice(0, 2);
-    const [story, connected] = start("early-renewal", pair, HOUR_MS / 2);
+  it.effect(
+    "does not use an ordinary token for a restored account before Clerk confirms it",
+    () => {
+      const host = boxes[0]!;
+      const [story, connected] = start("restored-account-ordinary-token", [host]);
+      return story(
+        ...connected,
+        Story.do("the account signs this device out elsewhere", (state) => {
+          state.relay.signInLive = false;
+        }),
+        ...relaunch([host], { keepsAccessToken: true }),
+        Story.settle(24),
+        Story.do("only the device credential was tried, and its sign-in has ended", (state) => {
+          expect(batchesSince(state).map(({ accessToken }) => accessToken)).toEqual([
+            "relay-device-1",
+          ]);
+          expect(state.host(host).sockets).toHaveLength(1);
+        }),
+      );
+    },
+  );
+
+  it.effect("a connect that replaces an interrupted one does not wait for its socket", () => {
+    const host = boxes[0]!;
+    const [story, connected] = start("credential-socket-interrupted", [host]);
     return story(
       ...connected,
-      Story.do("wait for others as a real client does", (state) => {
-        state.relay.connectBatchWindow = "10 millis";
+      ...relaunch([host]),
+      Connection.setEndpoint(host, { socketOpenSilent: true }),
+      Story.settle(24),
+      Story.do("the socket with the credential is opening", (state) => {
+        expect(state.host(host).sockets).toHaveLength(2);
       }),
-      Story.Client.restart(),
-      ...pair.map((host) => Story.Client.awaitConnected(host, { minGeneration: 1 })),
-      mark(pair),
-      Story.advance("29 minutes"),
-      Story.do("not yet", (state) => expect(batchesSince(state)).toHaveLength(0)),
-      Story.advance("70 seconds"),
-      Story.do("both in one request, on the sockets they had", (state) => {
-        expect(batchesSince(state).map(({ environmentIds }) => environmentIds.length)).toEqual([2]);
-        for (const host of pair) expect(state.host(host).sockets).toHaveLength(2);
-        for (const host of pair) {
-          state.relay.environments.get(host.environmentId)!.connectFault = {
-            kind: "unavailable",
-          };
-        }
+      Connection.setEndpoint(host, { socketOpenSilent: false }),
+      Story.Client.setEnabled(host, false),
+      Story.Client.setEnabled(host, true),
+      // The clock stands still, so this could not wait for anything.
+      Story.Client.awaitConnected(host, { minGeneration: 1 }),
+      Story.do("the credential went to the host over HTTP", (state) => {
+        expect(batchesSince(state)).toHaveLength(1);
       }),
-      mark(pair),
-      Story.advance("31 minutes"),
-      Story.advance("13 minutes"),
-      Story.do("a failed renewal is repeated every few minutes, not seconds", (state) => {
-        expect(batchesSince(state)).toHaveLength(3);
-        for (const host of pair) {
-          expect(state.host(host).sockets).toHaveLength(2);
-          state.relay.environments.get(host.environmentId)!.connectFault = null;
-        }
+    );
+  });
+
+  it.effect("gives a credential socket the time any other socket has to open", () => {
+    const host = boxes[0]!;
+    const [story, connected] = start("credential-socket-slow", [host]);
+    return story(
+      ...connected,
+      ...relaunch([host]),
+      Connection.setEndpoint(host, { socketOpenDelay: "12 seconds" }),
+      Story.settle(24),
+      Story.advance("13 seconds"),
+      Story.Client.awaitConnected(host, { minGeneration: 1 }),
+      Story.do("on that socket, as its credential is spent", (state) => {
+        expect(state.host(host).sockets).toHaveLength(2);
+        expect(hostRequests(state, [host]).slice(requests)).not.toContain("/oauth/token");
       }),
-      Story.advance("6 minutes"),
-      Story.do("and works again before anything expired", (state) => {
-        expect(batchesSince(state)).toHaveLength(4);
+    );
+  });
+
+  it.effect("keeps using credential sockets after one that opened and then broke", () => {
+    const host = boxes[0]!;
+    const [story, connected] = start("credential-socket-broke", [host]);
+    return story(
+      ...connected,
+      ...relaunch([host]),
+      Story.do("the socket ends before it hands over its token", (state) => {
+        const fake = state.host(host);
+        fake.setRpcHandler(WS_METHODS.authTakeConnectAccessToken, ({ socket }) =>
+          Effect.sync(() => {
+            fake.setRpcHandler(WS_METHODS.authTakeConnectAccessToken, undefined);
+            socket.serverClose(1012, "restarting");
+          }),
+        );
+      }),
+      Story.Client.awaitPhase(host, "backoff"),
+      Story.Client.retryNow(host),
+      Story.Client.awaitConnected(host, { minGeneration: 1 }),
+      Story.do("the next connect used one again", (state) => {
+        expect(state.host(host).sockets.at(-1)!.url).toContain("connectCredential=");
       }),
     );
   });

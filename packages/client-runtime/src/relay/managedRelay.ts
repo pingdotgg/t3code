@@ -60,6 +60,8 @@ import { msg } from "gt-i18n";
 import { NETWORK_BLOCKING_HINT, RELAY_TIMEOUT_HINT } from "../errors/network.ts";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
+import { awaitAppClosed } from "../connection/wakeups.ts";
+import type { AppStateSource } from "../rpc/backgroundActivity.ts";
 import { makeConnectBatcher } from "./connectBatch.ts";
 import { relayRequestFailureText } from "./errorPresentation.ts";
 
@@ -424,6 +426,8 @@ export interface ManagedRelayClientLayerOptions {
   readonly accessTokenStore?: ManagedRelayAccessTokenStore;
   /** How long a connect waits for others to share its request. */
   readonly connectBatchWindow?: Duration.Input;
+  /** In the background a connect waits for no others, as Android stops the timers it waits on. */
+  readonly appState?: AppStateSource;
 }
 
 export class ManagedRelayClient extends Context.Service<
@@ -491,6 +495,11 @@ export class ManagedRelayClient extends Context.Service<
     readonly connectWithSavedAccess: (input: {
       readonly accountId: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+      /**
+       * Clerk has confirmed the sign-in since this process started. Until then only the device
+       * credential connects, because the relay asks Clerk about its sign-in and not about a token's.
+       */
+      readonly isConfirmed: boolean;
       readonly deviceId?: string;
     }) => Effect.Effect<Option.Option<ManagedRelayConnection>, ManagedRelayClientError>;
     /**
@@ -1072,7 +1081,10 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     Result.Result<RelayEnvironmentConnectResponse, ManagedRelayClientError>,
     ManagedRelayClientError
   >({
-    window: options.connectBatchWindow ?? CONNECT_BATCH_WINDOW,
+    gathered: awaitAppClosed(options.appState).pipe(
+      Effect.timeoutOption(options.connectBatchWindow ?? CONNECT_BATCH_WINDOW),
+      Effect.asVoid,
+    ),
     scope: serviceScope,
   });
   // An older relay has no batches. A client that runs for long asks it again at its next launch.
@@ -1416,7 +1428,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         };
         const isDeviceCredential = isDeviceCredentialOf(input.accountId, thumbprint);
         const saved =
-          tokens.find((token) => tokenMatches(token, match)) ??
+          tokens.find((token) => input.isConfirmed && tokenMatches(token, match)) ??
           tokens.find((token) => isDeviceCredential(token) && token.expiresAtMillis > nowMillis);
         if (saved === undefined || (saved.device !== undefined && batchUnsupported)) {
           return Option.none();

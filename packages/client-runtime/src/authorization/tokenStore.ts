@@ -27,6 +27,10 @@ export class RemoteDpopAccessTokenStore extends Context.Service<
     readonly get: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<RemoteDpopAccessToken>, ConnectionAttemptError>;
+    /**
+     * Ends once `get` returns the token. A store that saves it later repeats a failed save itself.
+     * A failure means the store kept nothing, and then the caller keeps the token and tries again.
+     */
     readonly put: (token: RemoteDpopAccessToken) => Effect.Effect<void, ConnectionAttemptError>;
     /**
      * Saves the token only while the stored one still is `expectedAccessToken`, or none, and returns

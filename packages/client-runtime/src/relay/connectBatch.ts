@@ -1,7 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { RELAY_CONNECT_BATCH_LIMIT } from "@t3tools/contracts/relay";
 import * as Deferred from "effect/Deferred";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 
@@ -11,12 +10,13 @@ export type SendConnectBatch<A, E> = (
 ) => Effect.Effect<ReadonlyMap<EnvironmentId, A>, E>;
 
 /**
- * Gathers the connects that start within `window` of each other, such as at a launch, into shared
+ * Gathers the connects that start close to each other, such as at a launch, into shared
  * requests. Only connects with the same `key`, so the same credential, share one. A request outlives
  * its callers, because one that gives up must not fail the rest.
  */
 export const makeConnectBatcher = <A, E>(options: {
-  readonly window: Duration.Input;
+  /** Ends once a request has waited long enough for others to share it. */
+  readonly gathered: Effect.Effect<void>;
   readonly scope: Scope.Scope;
 }) => {
   type Waiting = Map<EnvironmentId, Deferred.Deferred<A | undefined, E>>;
@@ -42,7 +42,7 @@ export const makeConnectBatcher = <A, E>(options: {
       open.delete(waiting);
       if (open.size === 0 && gathering.get(key) === open) gathering.delete(key);
     });
-    yield* Effect.sleep(options.window).pipe(
+    yield* options.gathered.pipe(
       Effect.andThen(close),
       Effect.andThen(Effect.suspend(() => send([...waiting.keys()]))),
       Effect.onExit((exit) =>

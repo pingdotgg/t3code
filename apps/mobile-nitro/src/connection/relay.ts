@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 
 import { RELAY_URL } from "../cloud/config.ts";
 import { makeLoadOrCreateProofKey } from "../cloud/dpop.ts";
+import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
 
 // The Keychain-backed key reports as "expo-secure-store", the only native store the contract names.
@@ -31,4 +32,5 @@ export const layer = ManagedRelay.layer({
   relayUrl: RELAY_URL,
   clientId: RelayMobileClientId,
   accessTokenStore,
+  appState: { current: currentAppState, onChange: onAppStateChange },
 }).pipe(Layer.provideMerge(layerDpopSigner));

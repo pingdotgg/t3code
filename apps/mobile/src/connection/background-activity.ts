@@ -1,18 +1,12 @@
 import { BackgroundActivity } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { AppState } from "react-native";
 
 import { whenLaunchQuietOnScreen } from "../lib/launchSettled";
 import * as MobileStorage from "../persistence/mobile-storage";
+import { appState } from "./app-state";
 
-export const appState: BackgroundActivity.AppStateSource = {
-  current: () => AppState.currentState,
-  onChange: (listener) => {
-    const subscription = AppState.addEventListener("change", listener);
-    return () => subscription.remove();
-  },
-};
+export { appState };
 
 const activity = BackgroundActivity.makeBackgroundActivity({
   clientKind: "mobile",

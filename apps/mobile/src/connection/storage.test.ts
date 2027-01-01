@@ -304,6 +304,44 @@ describe("mobile connection catalog storage", () => {
     }),
   );
 
+  it.effect("keeps a token it could not save itself, so that nobody else has to", () =>
+    Effect.gen(function* () {
+      let locked = false;
+      const store = yield* openStore(() =>
+        locked
+          ? Effect.fail(
+              new MobileSecureStorage.MobileSecureStorageError({
+                operation: "write",
+                key: CONNECTION_CATALOG_KEY,
+                cause: "locked",
+              }),
+            )
+          : Effect.void,
+      );
+      locked = true;
+      // Neither save fails its caller, which would keep and repeat a token of its own.
+      yield* store.renew(machines[0]!);
+      yield* TestClock.adjust("1 second");
+      const newer = new TokenStore.RemoteDpopAccessToken({
+        ...renewedToken(machines[0]!),
+        accessToken: "newer",
+      });
+      const putIfUnchanged = putRemoteDpopTokenIfUnchanged(store.catalog.updateSoon);
+      expect(yield* putIfUnchanged(newer, "not-this-one")).toBe(false);
+      expect(yield* putIfUnchanged(newer, `renewed-${machines[0]}`)).toBe(true);
+      expect((yield* store.catalog.read).remoteDpopTokens).toMatchObject([
+        { accessToken: "newer" },
+      ]);
+      expect(store.saves).toHaveLength(0);
+
+      locked = false;
+      store.moveApp("active");
+      yield* TestClock.adjust("1 second");
+      expect(store.saves.at(-1)).toContain("newer");
+      yield* store.close;
+    }),
+  );
+
   it.effect("writes nothing for a token that is no longer expected or has no machine", () =>
     Effect.gen(function* () {
       const memory = makeStorage({});

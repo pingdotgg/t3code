@@ -604,6 +604,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
 
   let wsTicketFault: Parameters<FakeHost["setWebSocketTicketFault"]>[0] = null;
 
+  /** T3 Connect credentials work once, on a socket or at `/oauth/token`. */
+  const spentCredentials = new Set<string>();
+
   let tokenExchangeBehavior: Parameters<FakeHost["setTokenExchangeBehavior"]>[0] = null;
 
   const parseBearerOrDpopToken = (headers: Headers): string | null => {
@@ -675,6 +678,18 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         }
         const form = new URLSearchParams(body ?? "");
         const subjectToken = form.get("subject_token") ?? "";
+        if (spentCredentials.has(subjectToken)) {
+          return Response.json(
+            {
+              _tag: "EnvironmentAuthInvalidError",
+              code: "auth_invalid",
+              reason: "invalid_credential",
+              traceId: "trace-credential-spent",
+            },
+            { status: 401 },
+          );
+        }
+        if (subjectToken.startsWith("relay-bootstrap-")) spentCredentials.add(subjectToken);
         const dpopHeader = headers.get("dpop");
         const pairingConfig = options.pairingTokens?.[subjectToken];
         const scopes = pairingConfig?.scopes ?? grantedScopes;
@@ -822,7 +837,6 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     );
   };
 
-  const spentCredentials = new Set<string>();
   const socketAccessTokens = new Map<FakeWebSocket, AuthAccessTokenResult>();
 
   const handleRpcFrame = (socket: FakeWebSocket, raw: string) => {
@@ -1007,7 +1021,8 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     const credential = new URL(url).searchParams.get(CONNECT_CREDENTIAL_QUERY_PARAM);
     if (credential !== null) {
       const refused = behavior.credentialSockets === "refused" || spentCredentials.has(credential);
-      if (behavior.credentialSockets !== "refused") spentCredentials.add(credential);
+      // A socket that never opens did not reach the host.
+      if (!refused && !behavior.socketOpenSilent) spentCredentials.add(credential);
       if (refused) {
         Effect.runForkWith(services)(
           Effect.yieldNow.pipe(

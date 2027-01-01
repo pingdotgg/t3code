@@ -1379,9 +1379,13 @@ export const layerTokenApi = HttpApiBuilder.group(
         const expiresAt = DateTime.addDuration(now, RelayTokens.RELAY_DPOP_ACCESS_TOKEN_TTL);
         const jti = yield* random.uuidV4();
         // Hosts see plain session tokens during an outage, so one only adds to the relay token above.
-        // A browser keeps its key and tokens where page script runs, so only the app gets one.
+        // A browser keeps its key and tokens where page script runs, so it gets none. Script can
+        // claim any client_id, but cannot take the Origin off its request. The apps send none.
+        const { headers } = yield* HttpServerRequest.HttpServerRequest;
         const signIn =
-          args.payload.sign_in_token !== undefined && args.payload.client_id === RelayMobileClientId
+          args.payload.sign_in_token !== undefined &&
+          args.payload.client_id === RelayMobileClientId &&
+          headers.origin === undefined
             ? yield* identityProvider
                 .verifySignInToken(args.payload.sign_in_token)
                 .pipe(Effect.option)

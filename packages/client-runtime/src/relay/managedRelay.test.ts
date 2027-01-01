@@ -17,6 +17,7 @@ function layerManagedRelayTest(
   fetchFn: typeof globalThis.fetch,
   relayUrl = "https://relay.example.test",
   accessTokenStore?: ManagedRelay.ManagedRelayAccessTokenStore,
+  appState?: ManagedRelay.ManagedRelayClientLayerOptions["appState"],
 ) {
   const layerHttpClient = RpcHttp.layerRemoteHttpClient(fetchFn);
   const layerSigner = Layer.succeed(
@@ -31,6 +32,7 @@ function layerManagedRelayTest(
     relayUrl,
     clientId: "t3-mobile",
     ...(accessTokenStore ? { accessTokenStore } : {}),
+    ...(appState ? { appState } : {}),
   }).pipe(Layer.provide(layerSigner), Layer.provide(layerHttpClient));
 }
 
@@ -528,7 +530,7 @@ describe("ManagedRelayClient", () => {
             boxes,
             (environmentId) =>
               client
-                .connectWithSavedAccess({ accountId: "user-1", environmentId })
+                .connectWithSavedAccess({ accountId: "user-1", environmentId, isConfirmed: true })
                 .pipe(Effect.result),
             { concurrency: "unbounded" },
           );
@@ -572,7 +574,7 @@ describe("ManagedRelayClient", () => {
       return Effect.gen(function* () {
         const client = yield* ManagedRelay.ManagedRelayClient;
         const connect = (accountId: string) =>
-          client.connectWithSavedAccess({ accountId, environmentId: boxes[0]! });
+          client.connectWithSavedAccess({ accountId, environmentId: boxes[0]!, isConfirmed: true });
         expect((yield* connect("user-2"))._tag).toBe("None");
         expect(relay.batches).toHaveLength(0);
         expect((yield* connect("user-1"))._tag).toBe("None");
@@ -580,6 +582,26 @@ describe("ManagedRelayClient", () => {
         expect((yield* connect("user-1"))._tag).toBe("None");
         expect(relay.batches).toHaveLength(1);
       }).pipe(Effect.provide(layerManagedRelayTest(relay.fetchFn, undefined, store)));
+    });
+
+    it.effect("sends at once in the background, where the clock may not move", () => {
+      const relay = makeRelay((ids) => Response.json(connected(ids)));
+      return Effect.gen(function* () {
+        const client = yield* ManagedRelay.ManagedRelayClient;
+        yield* client.connectWithSavedAccess({
+          accountId: "user-1",
+          environmentId: boxes[0]!,
+          isConfirmed: true,
+        });
+        expect(relay.batches).toEqual([[boxes[0]]]);
+      }).pipe(
+        Effect.provide(
+          layerManagedRelayTest(relay.fetchFn, undefined, makeStore([deviceEntry]), {
+            current: () => "background",
+            onChange: () => () => undefined,
+          }),
+        ),
+      );
     });
 
     it.live("gives two callers for one machine a credential each, in as few requests", () => {
@@ -599,7 +621,7 @@ describe("ManagedRelayClient", () => {
           trio.flatMap((id) => [id, id]),
           (environmentId) =>
             client
-              .connectWithSavedAccess({ accountId: "user-1", environmentId })
+              .connectWithSavedAccess({ accountId: "user-1", environmentId, isConfirmed: true })
               .pipe(Effect.map((result) => Option.getOrThrow(result).credential)),
           { concurrency: "unbounded" },
         );
@@ -630,6 +652,7 @@ describe("ManagedRelayClient", () => {
         const saved = client.connectWithSavedAccess({
           accountId: "user-1",
           environmentId: boxes[0]!,
+          isConfirmed: true,
         });
         expect((yield* saved)._tag).toBe("None");
       }).pipe(Effect.provide(layerManagedRelayTest(relay.fetchFn, undefined, store)));
@@ -687,6 +710,7 @@ describe("ManagedRelayClient", () => {
           const connect = client.connectWithSavedAccess({
             accountId: "user-1",
             environmentId: boxes[0]!,
+            isConfirmed: true,
           });
           expect((yield* connect)._tag).toBe("Some");
           yield* client.resetTokenCache;

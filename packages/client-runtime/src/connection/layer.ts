@@ -273,12 +273,11 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     Layer.provideMerge(layerConnectionServices),
     Layer.provideMerge(layerServerConfigSubscription),
     Layer.provideMerge(
-      RemoteEnvironmentAuthorization.layerWithOptions({
-        ...(options.directWebSocketHeaders === undefined
+      RemoteEnvironmentAuthorization.layerWithOptions(
+        options.directWebSocketHeaders === undefined
           ? {}
-          : { directWebSocketHeaders: options.directWebSocketHeaders }),
-        ...(options.renewAheadMs === undefined ? {} : { renewAheadMs: options.renewAheadMs }),
-      }),
+          : { directWebSocketHeaders: options.directWebSocketHeaders },
+      ),
     ),
   );
 }

@@ -22,7 +22,9 @@ Offline holding is opt-in and ordered per link.
   Clerk token. It can only connect, needs the device key, and the relay asks Clerk on every use whether
   its sign-in is live, before it contacts a host. Never cache that answer. Issue one only for a relay
   token together with a plain session token of the same user: hosts see plain tokens during outages,
-  so one alone must authorize nothing. Browsers get none.
+  so one alone must authorize nothing. The relay issues none to a request with an `Origin` header,
+  which page script cannot remove, nor to the web `client_id`. Outside a browser, whoever holds both
+  tokens can get one. Until Clerk confirms a restored session, the app connects with nothing else.
 - [Batched connects](../../infra/relay/src/environments/EnvironmentConnector.ts) share one proof, spent
   once before any credential is returned. A Worker waits on six hosts at a time, which caps a batch.
   A host far slower than the rest is left out and asked again alone.

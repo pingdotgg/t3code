@@ -96,6 +96,8 @@ export interface CredentialOrTicket<A> {
   readonly deliver: (token: AuthAccessTokenResult) => Effect.Effect<void, ConnectionAttemptError>;
   /** The host let no such socket in. For a while its sockets use tickets. */
   readonly refused: Effect.Effect<void>;
+  /** No socket will use the credential. What waits for its token gets one over HTTP at once. */
+  readonly decline: Effect.Effect<void>;
   /** Goes on as if the host took no credentials on a socket. Ends the offer above. */
   readonly withTicket: Effect.Effect<A, ConnectionAttemptError>;
 }
@@ -112,12 +114,6 @@ export interface RemoteEnvironmentAuthorizationOptions {
    * tokens on tickets: only a DPoP upgrade has a ticket ready in case it does not open.
    */
   readonly directWebSocketHeaders?: boolean | "dpop";
-  /**
-   * Renews a T3 Connect token this long before it expires while its socket is up, so the next launch
-   * finds a token that still works. Each renewal is a relay request and a new session on the host,
-   * so a client that stays open should keep the default, just before expiry.
-   */
-  readonly renewAheadMs?: number;
 }
 
 export interface AuthorizedRemoteHttpEnvironment {
@@ -206,15 +202,9 @@ const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 const RELAY_PATIENCE_MS = 15_000;
 const CLOUD_SESSION_LOAD_GRACE_NANOS = 30_000_000_000n;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
-// After this the credential goes to /oauth/token, as it does for a client without such sockets.
-const CREDENTIAL_SOCKET_TIMEOUT_MS = 10_000;
 const CREDENTIAL_SOCKET_REFUSAL_TTL_NANOS = 600_000_000_000n;
 // A launch is busy, and the credential is for the next one.
 const DEVICE_ENROLLMENT_DELAY = "10 seconds";
-// An early renewal that failed has time. Renewals of many hosts wait for a common moment, so that
-// they share relay requests.
-const EARLY_RENEWAL_RETRY_MS = 300_000;
-const EARLY_RENEWAL_STEP_MS = 5_000;
 const UNSAVED_TOKEN_RETRY_DELAY = "30 seconds";
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
 const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
@@ -351,8 +341,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         return Effect.void;
       }),
   };
+  // The session whose Clerk token this process has read, which a session restored at launch has not.
+  let confirmedSession: ClientCapabilities.CloudSessionIdentity | undefined;
   const credentialSocketRefusals = new Map<EnvironmentId, bigint>();
-  const renewAheadMs = Math.max(options.renewAheadMs ?? 0, DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS);
   // Saved tokens that hosts issued, not the relay.
   const hostIssuedTokens = new Map<EnvironmentId, string>();
   // An unreachable relay must not hold up a mint on a learned direct route.
@@ -627,8 +618,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       ),
     );
     const device = deviceId === undefined ? {} : { deviceId };
+    const readClerkToken = cloudSession.clerkToken.pipe(
+      Effect.tap(() => Effect.sync(() => (confirmedSession = identity))),
+    );
     const withClerk = Effect.gen(function* () {
-      const clerkToken = yield* cloudSession.clerkToken.pipe(
+      const clerkToken = yield* readClerkToken.pipe(
         // The sign-in service failed here, before any request reached the host.
         Effect.mapError((error) =>
           error._tag === "ConnectionTransientError"
@@ -651,14 +645,19 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       answer.pipe(Effect.tapError(onRelayAnswer), Effect.mapError(mapManagedRelayError));
     // Clerk takes most of a launch to load, and the relay can check the sign-in with it directly.
     const saved = yield* reportAnswer(
-      relay.connectWithSavedAccess({ accountId: identity.accountId, environmentId, ...device }),
+      relay.connectWithSavedAccess({
+        accountId: identity.accountId,
+        environmentId,
+        isConfirmed: confirmedSession === identity,
+        ...device,
+      }),
     );
     const connected = Option.isSome(saved) ? saved.value : yield* withClerk;
     yield* onRelayAnswer("approved");
     yield* relay
       .enrollDevice({
         accountId: identity.accountId,
-        clerkToken: Effect.option(cloudSession.clerkToken),
+        clerkToken: Effect.option(readClerkToken),
         signInToken: (cloudSession.signIn ?? Effect.succeedNone).pipe(
           Effect.flatMap(
             Option.match({
@@ -726,8 +725,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
             identity,
           }).pipe(
             Effect.andThen(Deferred.await(offer.delivered)),
-            Effect.timeoutOption(CREDENTIAL_SOCKET_TIMEOUT_MS),
-            Effect.map(Option.flatten),
             Effect.withSpan("environment.authorization.credentialSocket"),
           )
         : Option.none<AuthAccessTokenResult>();
@@ -910,8 +907,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0] & {
-      /** A saved token with less time left than this is replaced. */
-      readonly minRemainingMs?: number;
       /** Used only if this call starts the renewal, rather than sharing one. */
       readonly offer?: CredentialSocketOffer;
     },
@@ -952,8 +947,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       return Option.filter(
         yield* readSavedToken,
         (token) =>
-          token.expiresAtEpochMs >
-            now + (input.minRemainingMs ?? DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS) &&
+          token.expiresAtEpochMs > now + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS &&
           token.accessToken !== input.rejectedAccessToken &&
           (input.directHttpBaseUrl !== undefined || token.tunnelFailed !== true),
       );
@@ -1284,6 +1278,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           (yield* Clock.currentTimeMillis) + token.expires_in * 1_000;
         yield* Deferred.succeed(offer.delivered, Option.some(token));
       }),
+      decline,
       refused: Effect.gen(function* () {
         credentialSocketRefusals.set(environmentId, yield* Clock.monotonicTimeNanos);
         yield* decline;
@@ -1403,7 +1398,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       const first = yield* Effect.raceFirst(
         Deferred.await(offer.offered).pipe(Effect.map((offered) => ({ offered }))),
         getDpopToken({ ...request, offer }).pipe(Effect.map((minted) => ({ minted }))),
-      );
+      ).pipe(Effect.onInterrupt(() => Deferred.succeed(offer.delivered, Option.none())));
       if ("minted" in first) return yield* withTicketFor(first.minted);
       return credentialSocket(input.expectedEnvironmentId, offer, first.offered, () =>
         getDpopToken(request).pipe(Effect.flatMap(withTicketFor)),
@@ -1464,27 +1459,18 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       const direct = input.directConnection;
       let expiresAtEpochMs = input.expiresAtEpochMs;
       let now = yield* Clock.currentTimeMillis;
-      const early = direct === undefined && renewAheadMs > DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
-      let failedEarly = false;
       // Past expiry the server has closed a T3 Connect socket. A direct socket stays open for
       // its session's whole renewal window, so it keeps retrying until a blocked credential.
       while (direct !== undefined || now < expiresAtEpochMs) {
-        // getDpopToken reuses a cached token until it is this close to expiry.
+        // getDpopToken reuses a cached token until it is within the skew of expiry.
         // The floor spaces out retries and keeps a wall-clock jump from spinning.
         const floor = now < expiresAtEpochMs ? 5_000 : DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
-        const lastChance = expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS;
-        let renewAt = Math.max(now + floor, lastChance);
-        if (early) {
-          const due = failedEarly ? now + EARLY_RENEWAL_RETRY_MS : expiresAtEpochMs - renewAheadMs;
-          const step = Math.ceil(Math.max(now + floor, due) / EARLY_RENEWAL_STEP_MS);
-          renewAt = Math.min(renewAt, step * EARLY_RENEWAL_STEP_MS);
-        }
-        yield* Effect.sleep(renewAt - now);
+        yield* Effect.sleep(
+          Math.max(floor, expiresAtEpochMs - DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS - now),
+        );
         const renewed = yield* (
           direct === undefined
-            ? getDpopToken({ ...input, minRemainingMs: renewAheadMs }).pipe(
-                Effect.map(({ token }) => token.expiresAtEpochMs),
-              )
+            ? getDpopToken(input).pipe(Effect.map(({ token }) => token.expiresAtEpochMs))
             : directDpopToken(direct).pipe(Effect.map((credential) => credential.expiresAtEpochMs))
         ).pipe(
           Effect.withSpan("environment.authorization.renewSocket"),
@@ -1492,7 +1478,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           // A relay blip retries until expiry; a blocked credential ends the loop.
           Effect.catchTags({ ConnectionTransientError: () => Effect.succeed(expiresAtEpochMs) }),
         );
-        failedEarly = renewed <= expiresAtEpochMs;
         expiresAtEpochMs = Math.max(expiresAtEpochMs, renewed);
         now = yield* Clock.currentTimeMillis;
       }

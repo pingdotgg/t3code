@@ -128,8 +128,6 @@ export interface FakeRelay {
     readonly environmentIds: ReadonlyArray<EnvironmentId>;
     readonly accessToken: string;
   }>;
-  /** Read when a client starts. Zero sends at once, as most stories hold the clock still. */
-  connectBatchWindow: Duration.Input;
   /** Clerk still knows the sign-in of the device credentials given out. */
   signInLive: boolean;
   /** Forgets access tokens saved by the client, as their age would. Device credentials stay. */
@@ -435,24 +433,22 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
       savedTokens = savedTokens.filter((token) => token.device !== undefined);
     },
     handleFetch,
-    connectBatchWindow: 0,
-    layerClient: Layer.suspend(() =>
-      ManagedRelay.layer({
-        relayUrl,
-        clientId: RelayMobileClientId,
-        connectBatchWindow: relay.connectBatchWindow,
-        accessTokenStore: {
-          load: Effect.sync(() => savedTokens),
-          save: (entries) =>
-            Effect.sync(() => {
-              savedTokens = entries;
-            }),
-          clear: Effect.sync(() => {
-            savedTokens = [];
+    layerClient: ManagedRelay.layer({
+      relayUrl,
+      clientId: RelayMobileClientId,
+      // At once, as most stories hold the clock still.
+      connectBatchWindow: 0,
+      accessTokenStore: {
+        load: Effect.sync(() => savedTokens),
+        save: (entries) =>
+          Effect.sync(() => {
+            savedTokens = entries;
           }),
-        },
-      }),
-    ),
+        clear: Effect.sync(() => {
+          savedTokens = [];
+        }),
+      },
+    }),
   };
 
   return relay;

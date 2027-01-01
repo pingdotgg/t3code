@@ -103,7 +103,7 @@ final class HybridT3Clerk: HybridT3ClerkSpec {
   func getToken(jwtTemplate: String) throws -> any Promise<String?> {
     return .async { @MainActor in
       guard let session = try Self.requireClerk().session else { return nil }
-      return try await session.getToken(.init(template: jwtTemplate))
+      return try await session.getToken(.init(template: jwtTemplate.isEmpty ? nil : jwtTemplate))
     }
   }
 

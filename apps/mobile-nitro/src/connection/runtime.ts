@@ -180,8 +180,6 @@ const layerConnection = layerClientState.pipe(
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       directWebSocketHeaders: true,
-      // Half a token's life, so a launch within half an hour of the last use finds one that works.
-      renewAheadMs: 30 * 60_000,
       pingInterval: "10 seconds",
       // The default 15 s leaves a ping 5 s for its reply, too short on a weak mobile signal.
       pingTimeout: "20 seconds",
