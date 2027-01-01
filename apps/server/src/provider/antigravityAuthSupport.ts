@@ -22,6 +22,7 @@ import * as AcpErrors from "effect-acp/errors";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  antigravityUserAgentsSkillsDirectory,
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
@@ -393,15 +394,46 @@ const ProfileSkillsConfigJson = Schema.fromJsonString(
 const decodeProfileSkillsConfig = Schema.decodeUnknownOption(ProfileSkillsConfigJson);
 const encodeProfileSkillsConfig = Schema.encodeSync(ProfileSkillsConfigJson);
 
+const UserSkillsManifestEntry = Schema.Struct({
+  path: Schema.String,
+  include_only: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  exclude: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+});
+const UserSkillsManifest = Schema.Struct({
+  inherits: Schema.optional(Schema.NullOr(Schema.Array(UserSkillsManifestEntry))),
+  entries: Schema.optional(Schema.NullOr(Schema.Array(UserSkillsManifestEntry))),
+});
+const UserSkillsManifestJson = Schema.fromJsonString(UserSkillsManifest);
+const decodeUserSkillsManifest = Schema.decodeUnknownOption(UserSkillsManifestJson);
+const encodeUserSkillsManifest = Schema.encodeSync(UserSkillsManifestJson);
+
+const resolveUserSkillsPath = (
+  path: Path.Path,
+  rawPath: string,
+  baseDir: string,
+  userHome: string | undefined,
+) => {
+  if (
+    userHome !== undefined &&
+    (rawPath === "~" ||
+      rawPath.startsWith("~/") ||
+      (path.sep === "\\" && rawPath.startsWith("~\\")))
+  ) {
+    return path.join(userHome, rawPath.slice(1));
+  }
+  return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
+};
+
 /**
- * agy counts each skill's configured path against its skill-list budget, so linking ~/.gemini's
- * skill folders under the long profile path evicts skills. agy also denies reads through links
- * that leave --gemini-dir. Referencing the global paths in skills.json avoids both problems.
+ * Listing ~/.agents/skills in the profile makes agy 1.6.7 rank that folder above ~/.gemini.
+ * The profile points at a filtered copy instead. Gemini skill roots stay as real paths so
+ * the long profile path does not spend the skill-list budget.
  */
 const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConfig")(
   function* (input: {
     readonly profileDirectory: string;
     readonly userHome: string;
+    readonly expandsHome: boolean;
   }): Effect.fn.Return<
     "synced" | "profile-owned" | "failed",
     never,
@@ -410,8 +442,14 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const userGemini = path.join(input.userHome, ".gemini");
-    const userSkillDirectories = antigravityUserSkillDirectories(path, userGemini);
+    const userAgentsSkills = antigravityUserAgentsSkillsDirectory(path, input.userHome);
+    const profileAgentsSkills = path.join(input.profileDirectory, "agents-skills");
+    const userSkillDirectories = [
+      ...antigravityUserSkillDirectories(path, userGemini),
+      profileAgentsSkills,
+    ];
     const userSkillsJson = path.join(userGemini, "config", "skills.json");
+    const rewrittenUserSkillsJson = path.join(input.profileDirectory, "config", "user-skills.json");
     const profileSkillsJson = path.join(input.profileDirectory, "config", "skills.json");
     const isType = (target: string, type: FileSystem.File.Type) =>
       fs.stat(target).pipe(
@@ -421,11 +459,104 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
 
     return yield* Effect.gen(function* () {
       if (yield* isSymlink(fs, path.dirname(profileSkillsJson))) return "profile-owned" as const;
+      const directoryIdentity = (directory: string) =>
+        fs.realPath(path.resolve(directory)).pipe(
+          Effect.orElseSucceed(() => path.resolve(directory)),
+          Effect.map((resolved) => (path.sep === "\\" ? resolved.toLowerCase() : resolved)),
+        );
+      const agentsIdentity = yield* directoryIdentity(userAgentsSkills);
+      yield* fs
+        .remove(profileAgentsSkills, { recursive: true })
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void));
+      if (yield* isType(userAgentsSkills, "Directory")) {
+        yield* Effect.promise(() =>
+          NodeFSP.cp(userAgentsSkills, profileAgentsSkills, { recursive: true, dereference: true }),
+        );
+      }
+      let inheritedSkillsJson = userSkillsJson;
+      let rewrittenListsCopy = false;
+      if (yield* isType(userSkillsJson, "File")) {
+        const rewriteManifest = Effect.fn("rewriteManifest")(function* (
+          configPath: string,
+          baseDir: string,
+          outputPath: string,
+          depth: number,
+        ): Effect.fn.Return<boolean, PlatformError.PlatformError, FileSystem.FileSystem> {
+          if (depth > 8) return false;
+          const text = yield* fs.readFileString(configPath).pipe(
+            Effect.map((value): string | undefined => value),
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+          );
+          if (text === undefined) return false;
+          const parsed = Option.getOrUndefined(decodeUserSkillsManifest(text));
+          if (parsed === undefined) return false;
+          let changed = false;
+          const entries = [];
+          for (const entry of parsed.entries ?? []) {
+            const resolved = resolveUserSkillsPath(
+              path,
+              entry.path,
+              baseDir,
+              input.expandsHome ? input.userHome : undefined,
+            );
+            const pointsAtAgents = (yield* directoryIdentity(resolved)) === agentsIdentity;
+            if (pointsAtAgents) changed = true;
+            entries.push({ ...entry, path: pointsAtAgents ? profileAgentsSkills : resolved });
+          }
+          const inherits = [];
+          for (const [index, inherited] of (parsed.inherits ?? []).entries()) {
+            const inheritedPath = resolveUserSkillsPath(
+              path,
+              inherited.path,
+              baseDir,
+              input.expandsHome ? input.userHome : undefined,
+            );
+            const rewrittenPath = `${outputPath}.${depth}.${index}.json`;
+            if (
+              yield* rewriteManifest(
+                inheritedPath,
+                path.dirname(inheritedPath),
+                rewrittenPath,
+                depth + 1,
+              )
+            ) {
+              changed = true;
+              inherits.push({ ...inherited, path: rewrittenPath });
+            } else {
+              inherits.push({ ...inherited, path: inheritedPath });
+            }
+          }
+          if (!changed) return false;
+          yield* fs.makeDirectory(path.dirname(outputPath), { recursive: true });
+          yield* fs.writeFileString(
+            outputPath,
+            `${encodeUserSkillsManifest({
+              ...(inherits.length > 0 ? { inherits } : {}),
+              ...(entries.length > 0 ? { entries } : {}),
+            })}\n`,
+          );
+          return true;
+        });
+        if (
+          yield* rewriteManifest(
+            userSkillsJson,
+            path.dirname(userSkillsJson),
+            rewrittenUserSkillsJson,
+            0,
+          )
+        ) {
+          inheritedSkillsJson = rewrittenUserSkillsJson;
+          rewrittenListsCopy = true;
+        }
+      }
       const entries: Array<{ readonly path: string }> = [];
       for (const directory of userSkillDirectories) {
+        if (directory === profileAgentsSkills && rewrittenListsCopy) continue;
         if (yield* isType(directory, "Directory")) entries.push({ path: directory });
       }
-      const inherits = (yield* isType(userSkillsJson, "File")) ? [{ path: userSkillsJson }] : [];
+      const inherits = (yield* isType(userSkillsJson, "File"))
+        ? [{ path: inheritedSkillsJson }]
+        : [];
       const desired =
         entries.length === 0 && inherits.length === 0
           ? undefined
@@ -462,14 +593,17 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
         const hasInherits =
           references?.inherits !== undefined &&
           references.inherits.length === 1 &&
-          references.inherits[0]?.path === userSkillsJson;
+          (references.inherits[0]?.path === userSkillsJson ||
+            references.inherits[0]?.path === rewrittenUserSkillsJson);
         const entryPaths = references?.entries?.map((entry) => entry.path);
+        const generatedRoots = [...userSkillDirectories, userAgentsSkills];
         // Entries must be our global roots in our order, with no extras or duplicates.
+        // The previous generated file listed ~/.agents/skills itself; treat that as ours so it can be replaced.
         const hasEntries =
           entryPaths !== undefined &&
           entryPaths.length > 0 &&
           entryPaths.join("\0") ===
-            userSkillDirectories.filter((directory) => entryPaths.includes(directory)).join("\0");
+            generatedRoots.filter((directory) => entryPaths.includes(directory)).join("\0");
         // Decoding drops unknown keys such as include_only, so only an exact re-encode is ours.
         const isGenerated =
           references !== undefined &&
@@ -664,6 +798,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  readonly expandsHome?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -793,6 +928,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   const skillsSync = yield* syncAntigravityUserSkillsConfig({
     profileDirectory: geminiHome,
     userHome,
+    expandsHome: input.expandsHome ?? false,
   });
   yield* linkAntigravityUserConfig({
     profileDirectory: geminiHome,

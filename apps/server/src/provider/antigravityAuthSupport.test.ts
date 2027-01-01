@@ -498,18 +498,71 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       );
 
       yield* fs.makeDirectory(cliSkills, { recursive: true });
+      const agentsSkills = path.join(userHome, ".agents", "skills");
+      yield* fs.makeDirectory(path.join(agentsSkills, "keep"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(agentsSkills, "keep", "SKILL.md"),
+        "---\nname: keep\n---\n",
+      );
       yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');
       yield* fs.makeDirectory(path.join(configLink, "own-skill"), { recursive: true });
       yield* prepareAntigravityProfile({ profileDirectory, userHome });
-      expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
-        inherits: [{ path: userSkillsJson }],
-        entries: [{ path: configSkills }, { path: cliSkills }],
-      });
+      const generated = decodeJson(yield* fs.readFileString(profileSkillsJson)) as {
+        inherits?: Array<{ path: string }>;
+        entries?: Array<{ path: string }>;
+      };
+      expect(generated.entries?.slice(0, 2).map((entry) => entry.path)).toEqual([
+        configSkills,
+        cliSkills,
+      ]);
+      expect(JSON.stringify(generated)).not.toContain(agentsSkills);
+      const copiedAgents = generated.entries?.[2]?.path;
+      expect(copiedAgents).toBeDefined();
+      expect(copiedAgents).not.toBe(agentsSkills);
+      expect(yield* fs.exists(copiedAgents!)).toBe(true);
       expect(yield* fs.exists(path.join(configLink, "own-skill"))).toBe(true);
 
       yield* fs.remove(path.join(userHome, ".gemini"), { recursive: true });
       yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      const agentsOnly = decodeJson(yield* fs.readFileString(profileSkillsJson)) as {
+        entries?: Array<{ path: string }>;
+      };
+      expect(agentsOnly.entries).toHaveLength(1);
+      expect(agentsOnly.entries?.[0]?.path).not.toBe(agentsSkills);
+      expect(yield* fs.exists(agentsOnly.entries![0]!.path)).toBe(true);
+
+      yield* fs.remove(agentsSkills, { recursive: true });
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
       expect(yield* fs.exists(profileSkillsJson)).toBe(false);
+
+      yield* fs.makeDirectory(path.join(agentsSkills, "keep"), { recursive: true });
+      yield* fs.makeDirectory(path.join(agentsSkills, "secret"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(agentsSkills, "keep", "SKILL.md"),
+        "---\nname: keep\n---\n",
+      );
+      yield* fs.writeFileString(
+        path.join(agentsSkills, "secret", "SKILL.md"),
+        "---\nname: secret\n---\n",
+      );
+      yield* fs.makeDirectory(path.join(userHome, ".gemini", "config"), { recursive: true });
+      yield* fs.writeFileString(
+        userSkillsJson,
+        JSON.stringify({ entries: [{ path: agentsSkills, exclude: ["secret"] }] }),
+      );
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      const filtered = yield* fs.readFileString(profileSkillsJson);
+      expect(filtered).not.toContain(agentsSkills);
+      const filteredConfig = decodeJson(filtered) as {
+        inherits?: Array<{ path: string }>;
+        entries?: Array<{ path: string }>;
+      };
+      const inheritedPath = filteredConfig.inherits?.[0]?.path;
+      const inheritedText =
+        inheritedPath === undefined ? filtered : yield* fs.readFileString(inheritedPath);
+      expect(inheritedText).toContain("secret");
+      expect(inheritedText).not.toContain(agentsSkills);
+      expect(inheritedText).toContain(path.join(profileDirectory, "agents-skills"));
 
       yield* fs.makeDirectory(configSkills, { recursive: true });
       yield* fs.writeFileString(userSkillsJson, '{"entries":[]}');

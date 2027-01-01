@@ -25,7 +25,7 @@ export function resolveAntigravityUserHome(
   return environment.HOME || home;
 }
 
-/** Global ~/.gemini skill directories; ~/.agents/skills is ignored because .agents/skills is project-only. */
+/** Global ~/.gemini skill directories. ~/.agents/skills is a separate user root. */
 export function antigravityUserSkillDirectories(
   path: Path.Path,
   geminiHome: string,
@@ -34,6 +34,11 @@ export function antigravityUserSkillDirectories(
     path.join(geminiHome, "config", "skills"),
     path.join(geminiHome, "antigravity-cli", "skills"),
   ];
+}
+
+/** User-global Agent Skills. agy reads this folder after project skills and ~/.gemini. */
+export function antigravityUserAgentsSkillsDirectory(path: Path.Path, userHome: string): string {
+  return path.join(userHome, ".agents", "skills");
 }
 
 /** Scope of the skills agy bundles. agy activates only some of them, and lists those as commands. */
@@ -331,6 +336,23 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
     { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
   ];
+  const directoryIdentity = (directory: string) =>
+    fileSystem.realPath(path.resolve(directory)).pipe(
+      Effect.orElseSucceed(() => path.resolve(directory)),
+      Effect.map((resolved) => (path.sep === "\\" ? resolved.toLowerCase() : resolved)),
+    );
+  const userAgentsSkills = yield* directoryIdentity(
+    antigravityUserAgentsSkillsDirectory(path, input.userHome),
+  );
+  // The live session reads a profile copy. Discovery still reads the real folder, once, after skills.json.
+  const profileAgentsSkills = yield* directoryIdentity(
+    path.join(input.profileDirectory, "agents-skills"),
+  );
+  const isUserAgentsRoot = (identity: string) =>
+    identity === userAgentsSkills || identity === profileAgentsSkills;
+  let userAgentsFilter = EMPTY_SKILL_FILTER;
+  let userAgentsIncludeUnfiltered = false;
+  let userAgentsRootScanned = false;
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,
     remainingEntries: MAX_SCAN_ENTRIES,
@@ -387,8 +409,12 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       return;
     }
     if (type !== "Directory") return;
-    if (pluginName === undefined && (mode === "directory" || mode === "manifest")) {
-      const resolvedDirectory = path.resolve(directory);
+    if (
+      pluginName === undefined &&
+      (mode === "directory" || mode === "manifest" || mode === "agent-root")
+    ) {
+      const resolvedDirectory = yield* directoryIdentity(directory);
+      if (isUserAgentsRoot(resolvedDirectory)) userAgentsRootScanned = true;
       if (scannedDirectories.has(resolvedDirectory)) return;
       if (filter.includeGroups.length === 0 && filter.excludeNames.length === 0) {
         scannedDirectories.add(resolvedDirectory);
@@ -482,6 +508,22 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     }
     for (const entry of parsed.value.entries ?? []) {
       const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir, home);
+      // User configs list ~/.agents/skills for the live session. Discovery scans that folder
+      // once, after skills.json, so a later user config still wins a name collision. A workspace
+      // skills.json entry stays in place, ahead of the personal skills.json.
+      if (scope === "user" && isUserAgentsRoot(yield* directoryIdentity(entryDirectory))) {
+        const narrowed = narrowSkillFilter(filter, entry);
+        // Separate skills.json entries union their include lists, same as scanning the folder twice.
+        if (narrowed.includeGroups.length === 0) userAgentsIncludeUnfiltered = true;
+        const includeNames = narrowed.includeGroups.flat();
+        userAgentsFilter = {
+          includeGroups: userAgentsIncludeUnfiltered
+            ? []
+            : [[...(userAgentsFilter.includeGroups[0] ?? []), ...includeNames]],
+          excludeNames: [...userAgentsFilter.excludeNames, ...narrowed.excludeNames],
+        };
+        continue;
+      }
       yield* scanDirectory(entryDirectory, scope, "manifest", narrowSkillFilter(filter, entry));
     }
   });
@@ -525,6 +567,15 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       EMPTY_SKILL_FILTER,
       new Set(),
       0,
+    );
+  }
+  // agy ranks ~/.agents/skills below workspace skills, ~/.gemini, and skills.json.
+  if (!userAgentsRootScanned) {
+    yield* scanDirectory(
+      antigravityUserAgentsSkillsDirectory(path, input.userHome),
+      "user",
+      "agent-root",
+      userAgentsFilter,
     );
   }
 
