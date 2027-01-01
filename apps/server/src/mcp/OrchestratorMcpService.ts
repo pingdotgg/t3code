@@ -3039,6 +3039,11 @@ const make = Effect.gen(function* () {
     for (const branch of conventional) {
       if (yield* refExists(cwd, `refs/heads/${branch}`)) return branch;
     }
+    // Saving a missing "main" would make each run follow whichever branch is checked out then.
+    if (remoteName === null) {
+      const local = yield* gitDriver.listLocalBranchNames(cwd).pipe(Effect.orElseSucceed(() => []));
+      if (local.length === 1) return local[0]!;
+    }
     return "main";
   });
 
