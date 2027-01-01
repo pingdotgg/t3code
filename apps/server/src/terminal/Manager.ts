@@ -401,8 +401,8 @@ interface TerminalViewer {
   behindStreams: number;
   /** Where its output stream left off; a reply from it answers the queries up to there. */
   delivered?: DeliveredOutput | undefined;
-  /** The query it answered in place of a silent owner; its other replies to it follow. */
-  tookOver?: TerminalSessionState["omittedQueries"][number];
+  /** Its last reply held for a silent owner; `alone` until it sends another for that query. */
+  heldReply?: { readonly query: TerminalSessionState["omittedQueries"][number]; alone: boolean };
 }
 
 interface PersistHistoryRequest {
@@ -4894,32 +4894,49 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) {
+    if (input.reply) {
       const currentViewer = () =>
         viewerId === undefined ? undefined : terminalViewers.get(sessionKey)?.get(viewerId);
       const viewer = currentViewer();
       const through = viewer?.delivered?.sequence ?? -1;
       const query = session.omittedQueries.findLast((omitted) => omitted.sequence <= through);
-      if (!viewer || !query) return;
-      // A sleeping client stays attached until its socket dies. When the owner leaves a query
-      // unanswered this viewer takes over, which also drops the old owner's late reply. Output
-      // after the query means its program may be gone, and the reply would be typed into the shell.
-      yield* Effect.gen(function* () {
-        yield* Effect.sleep(QUERY_OWNER_REPLY_TIMEOUT);
-        if (session.process !== process || currentViewer() !== viewer || viewer.behindStreams > 0) {
+      if (!acceptsQueryReply(sessionKey, viewerId)) {
+        if (!viewer || !query) return;
+        if (viewer.heldReply?.query === query) {
+          viewer.heldReply.alone = false;
           return;
         }
-        if (session.omittedQueries.includes(query)) {
+        const held = { query, alone: true };
+        viewer.heldReply = held;
+        // A sleeping client stays attached until its socket dies, so this viewer takes over a query
+        // the owner leaves unanswered. A second reply may belong to an earlier query, and output
+        // after the query may be the shell's prompt; either could end up typed into the shell.
+        yield* Effect.gen(function* () {
+          yield* Effect.sleep(QUERY_OWNER_REPLY_TIMEOUT);
+          if (
+            viewer.heldReply !== held ||
+            !held.alone ||
+            session.process !== process ||
+            currentViewer() !== viewer ||
+            viewer.behindStreams > 0 ||
+            !session.omittedQueries.includes(query) ||
+            session.outputDeltas.at(-1)?.sequence !== query.sequence
+          ) {
+            return;
+          }
           for (const other of terminalViewers.get(sessionKey)?.values() ?? []) {
             other.answersQueries = false;
           }
           viewer.answersQueries = true;
-          if (session.outputDeltas.at(-1)?.sequence === query.sequence) viewer.tookOver = query;
-        }
-        if (viewer.tookOver !== query) return;
-        yield* write(input, viewerId);
-      }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(workerScope));
-      return;
+          yield* write(input, viewerId);
+        }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(workerScope));
+        return;
+      }
+      if (viewer?.heldReply) {
+        // Its held reply already answered this query.
+        if (!query) return;
+        if (viewer.heldReply.query !== query) delete viewer.heldReply;
+      }
     }
     // Every viewer's emulator answers the queries it was handed, and native mobile replies are
     // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
