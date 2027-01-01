@@ -42,8 +42,8 @@ const withStoppedSecondTurn = (recorded: ProviderReplayTranscript): ProviderRepl
   );
   if (start?.type !== "expect_outbound" || firstEnd === -1 || workflowEnd?.type !== "emit_inbound")
     throw new Error("The muse_workflow recording has changed shape.");
-  const [[sessionId, startId, firstTurnId] = []] = (recorded.metadata?.commandIds ??
-    []) as string[][];
+  const [recordedIds = []] = (recorded.metadata?.commandIds ?? []) as string[][];
+  const [sessionId] = recordedIds;
   const turnId = "second-turn";
   const interruptId = "second-turn-stop";
   const inbound = (label: string, frame: object): ProviderReplayEntry => ({
@@ -56,7 +56,7 @@ const withStoppedSecondTurn = (recorded: ProviderReplayTranscript): ProviderRepl
     ...recorded,
     metadata: {
       ...recorded.metadata,
-      commandIds: [[sessionId, startId, firstTurnId, turnId, interruptId]],
+      commandIds: [[...recordedIds, turnId, interruptId]],
     },
     entries: [
       ...entries.slice(0, firstEnd + 1),
@@ -64,7 +64,7 @@ const withStoppedSecondTurn = (recorded: ProviderReplayTranscript): ProviderRepl
         ...start,
         frame: {
           ...startFrame,
-          id: 4,
+          id: 5,
           params: {
             ...params,
             input: [params.input[0], { type: "text", text: "Next" }],
@@ -74,7 +74,7 @@ const withStoppedSecondTurn = (recorded: ProviderReplayTranscript): ProviderRepl
         },
       },
       inbound("response:turn/start", {
-        id: 4,
+        id: 5,
         result: { commandId: turnId, status: "accepted", turnId, disposition: "started" },
       }),
       inbound("turn/started", { method: "turn/started", params: { sessionId, turnId } }),
@@ -83,13 +83,13 @@ const withStoppedSecondTurn = (recorded: ProviderReplayTranscript): ProviderRepl
         label: "turn/interrupt",
         frame: {
           jsonrpc: "2.0",
-          id: 5,
+          id: 6,
           method: "turn/interrupt",
           params: { sessionId, turnId, commandId: interruptId },
         },
       },
       inbound("response:turn/interrupt", {
-        id: 5,
+        id: 6,
         result: { commandId: interruptId, status: "accepted", turnId },
       }),
       inbound("turn/completed", {
