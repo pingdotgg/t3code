@@ -184,16 +184,31 @@ const CODEX_RUNTIME_MODE_SANDBOX_MODES = {
   "full-access": "danger-full-access",
 } as const satisfies Record<RuntimeMode, CodexSchema.V2SandboxMode>;
 
-/** The modes whose sandbox Codex's managed requirements (requirements.toml or MDM) allow. */
+// Full access asks for no approvals, so it runs with whichever reviewer is allowed.
+const CODEX_RUNTIME_MODE_REVIEWERS = {
+  "approval-required": "user",
+  "auto-accept-edits": "user",
+  auto: "auto_review",
+  "full-access": undefined,
+} as const satisfies Record<RuntimeMode, CodexSchema.V2ApprovalsReviewer | undefined>;
+
+/** The modes whose sandbox and reviewer Codex's managed requirements (requirements.toml or MDM) allow. */
 export function codexSupportedRuntimeModes(
   response: CodexSchema.V2ConfigRequirementsReadResponse | undefined,
 ): ReadonlyArray<RuntimeMode> | undefined {
-  const allowed = response?.requirements?.allowedSandboxModes;
-  if (!allowed) return undefined;
-  const modes = RuntimeMode.literals.filter((mode) =>
-    allowed.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode]),
+  const sandboxModes = response?.requirements?.allowedSandboxModes;
+  const reviewers = response?.requirements?.allowedApprovalsReviewers;
+  if (!sandboxModes && !reviewers) return undefined;
+  const sandboxed = RuntimeMode.literals.filter(
+    (mode) => !sandboxModes || sandboxModes.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode]),
   );
-  return modes.length === 0 ? undefined : modes;
+  const modes = sandboxed.filter((mode) => {
+    const reviewer = CODEX_RUNTIME_MODE_REVIEWERS[mode];
+    return !reviewers || reviewer === undefined || reviewers.includes(reviewer);
+  });
+  // Clients read an empty list as unrestricted, so a policy no mode fits keeps its sandbox limit.
+  if (modes.length > 0) return modes;
+  return sandboxed.length === 0 ? undefined : sandboxed;
 }
 
 const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {

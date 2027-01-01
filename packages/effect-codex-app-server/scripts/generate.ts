@@ -259,6 +259,22 @@ function acceptGcpAccount(schema: Schema.Json): Schema.Json {
   };
 }
 
+// Newer Codex reports which approvals reviewers managed requirements allow. Without this field the
+// decode strips it, and T3 Code cannot tell which permission modes the policy forbids.
+function acceptAllowedApprovalsReviewers(schema: Schema.Json): Schema.Json {
+  if (!isJsonSchemaNode(schema) || !isJsonSchemaNode(schema.properties)) return schema;
+  return {
+    ...schema,
+    properties: {
+      ...schema.properties,
+      allowedApprovalsReviewers: {
+        type: ["array", "null"],
+        items: { $ref: "#/definitions/v2/ApprovalsReviewer" },
+      },
+    },
+  };
+}
+
 const getGeneratedPaths = Effect.fn("getGeneratedPaths")(function* () {
   const path = yield* Path.Path;
   const generatedDir = path.join(import.meta.dirname, "..", "src", "_generated");
@@ -618,6 +634,7 @@ function overrideDefinition(name: string, schema: Schema.Json): Schema.Json {
   if (OpenStringEnumDefinitions.has(name)) return openStringEnum(schema);
   if (name === "ThreadItem") return acceptSubagentLaunchSelection(acceptImageFileIds(schema));
   if (name === "Account") return acceptGcpAccount(schema);
+  if (name === "ConfigRequirements") return acceptAllowedApprovalsReviewers(schema);
   return schema;
 }
 

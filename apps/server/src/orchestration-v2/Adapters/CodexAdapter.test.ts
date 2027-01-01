@@ -1430,6 +1430,45 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("runs Full access with the only approvals reviewer managed requirements allow", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "managed-approvals-reviewer",
+        runtimePolicy: { runtimeMode: "full-access" },
+        client: {
+          onRequest: (method, params, _controller, fallback) => {
+            if (method === "configRequirements/read") {
+              return Effect.succeed({
+                requirements: {
+                  allowedApprovalsReviewers: ["auto_review"],
+                  allowedSandboxModes: ["read-only", "danger-full-access"],
+                },
+              });
+            }
+            if (
+              method === "turn/start" &&
+              (params as { readonly approvalsReviewer?: string }).approvalsReviewer === "user"
+            ) {
+              return Effect.fail(
+                new CodexError.CodexAppServerRequestError({
+                  code: -32600,
+                  errorMessage:
+                    "invalid thread settings override: invalid value for `approvals_reviewer`: `User` is not in the allowed set [AutoReview] (set by /etc/codex/requirements.toml)",
+                }),
+              );
+            }
+            return fallback();
+          },
+        },
+      });
+      const turn = yield* thread.startTurn("Hello");
+      yield* turn.awaitTerminal();
+      const start = controller.requests().findLast((request) => request.method === "turn/start");
+      assert.nestedPropertyVal(start, "params.approvalsReviewer", "auto_review");
+      assert.nestedPropertyVal(start, "params.sandboxPolicy.type", "dangerFullAccess");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resumes Codex without a prompt for an existing conversation", () =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({

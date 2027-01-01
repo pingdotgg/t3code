@@ -110,6 +110,7 @@ import type { AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow } from "./ThreadSettingsRows";
 import {
   compatibleRuntimeModeForChoices,
+  RUNTIME_MODE_CHOICES,
   runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
   withProviderRuntimeModeLimits,
@@ -1008,7 +1009,7 @@ function ThreadSettingsOptionsItem(props: {
               isLast
               label={gt({ context: "agent permission mode setting" })`Runtime`}
               value={(() => {
-                const label = session.runtimeModeChoices.find(
+                const label = RUNTIME_MODE_CHOICES.find(
                   (choice) => choice.mode === session.runtimeMode,
                 )?.label;
                 return label === undefined ? undefined : m(label);

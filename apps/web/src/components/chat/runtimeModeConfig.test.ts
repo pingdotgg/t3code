@@ -36,6 +36,13 @@ describe("draftSupportedRuntimeModes", () => {
   });
 });
 
+it("keeps Supervised apart from the modes a provider offers when it does not offer Supervised", () => {
+  expect(resolveCompatibleRuntimeMode("approval-required", ["full-access"])).toEqual({
+    modes: ["full-access"],
+    mode: "approval-required",
+  });
+});
+
 describe("draftRuntimeModeLimitsInstance", () => {
   const claude = { instanceId: "claude" };
   const codex = { instanceId: "codex" };

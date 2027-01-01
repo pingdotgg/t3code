@@ -68,13 +68,16 @@ it("reaches Permissions with arrow keys, previews, and picks with Enter", async 
   await expect.element(trigger).toHaveFocus();
 });
 
-function ContextPermissions() {
-  const [mode, setMode] = useState<RuntimeMode>("full-access");
+function ContextPermissions(props: {
+  initialMode: RuntimeMode;
+  supportedRuntimeModes: ReadonlyArray<RuntimeMode>;
+}) {
+  const [mode, setMode] = useState(props.initialMode);
   return (
     <ComposerContextPermissions
       environmentId={null}
       runtimeMode={mode}
-      supportedRuntimeModes={["approval-required", "full-access"]}
+      supportedRuntimeModes={props.supportedRuntimeModes}
       instanceId={undefined}
       cwd={null}
       onRuntimeModeChange={setMode}
@@ -83,7 +86,13 @@ function ContextPermissions() {
 }
 
 it("opens permissions directly from the context strip and applies a supported mode", async () => {
-  await using screen = await render(<ContextPermissions />, { router: false }); // no routes involved
+  await using screen = await render(
+    <ContextPermissions
+      initialMode="full-access"
+      supportedRuntimeModes={["approval-required", "full-access"]}
+    />,
+    { router: false }, // no routes involved
+  );
   await userEvent.click(screen.getByRole("button", { name: "Permissions: Full access" }));
   await expect
     .element(page.getByRole("menuitemradio", { name: "Full access" }))
@@ -103,6 +112,20 @@ it("opens permissions directly from the context strip and applies a supported mo
     .toHaveAttribute("aria-checked", "true");
   await userEvent.keyboard("{Escape}");
   await expect.element(trigger).toHaveFocus();
+});
+
+it("applies the only offered mode to a Supervised thread whose provider does not offer Supervised", async () => {
+  await using screen = await render(
+    <ContextPermissions initialMode="approval-required" supportedRuntimeModes={["full-access"]} />,
+    { router: false }, // no routes involved
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Permissions: Supervised" }));
+  const fullAccess = page.getByRole("menuitemradio", { name: "Full access" });
+  await expect.element(fullAccess).toHaveAttribute("aria-checked", "false");
+  await userEvent.click(fullAccess);
+  await expect
+    .element(screen.getByRole("button", { name: "Permissions: Full access" }))
+    .toBeVisible();
 });
 
 it("focuses the checked permission and navigates with Left and Right arrows in a thread pop-out", async () => {
