@@ -1,7 +1,12 @@
 import { onLocaleChange, setLocale } from "gt-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
-import { DEFAULT_LOCALE, regionalLocale, resolveWebLocaleSelection } from "./locales";
+import {
+  DEFAULT_LOCALE,
+  regionalLocale,
+  resolveWebLocaleSelection,
+  setActiveLocaleSelection,
+} from "./locales";
 
 const listeners = new Set<() => void>();
 let formattingLocale: string | undefined;
@@ -39,8 +44,13 @@ function applyLanguageSetting(): void {
     navigator.languages,
     window.desktopBridge?.getPreferredSystemLanguages(),
   );
-  if (requested?.catalogLocale === selection.catalogLocale) return;
+  if (
+    requested?.catalogLocale === selection.catalogLocale &&
+    requested.formattingLocale === selection.formattingLocale
+  )
+    return;
   requested = selection;
+  setActiveLocaleSelection(selection);
   pending = activate(selection);
 }
 

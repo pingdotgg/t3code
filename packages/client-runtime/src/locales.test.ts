@@ -26,6 +26,10 @@ describe("resolveLocaleSelection", () => {
     ["pt-BR", ["pt-PT"], "pt-PT-u-hc-h12", "pt-BR-u-hc-h12"],
     ["zh", ["zh-TW"], undefined, "zh"],
     ["en", [], undefined, "en"],
+    // iOS keeps a region set apart from the language in the current locale, not the language list.
+    ["en", ["en-US"], "en_US@rg=czzzzz", "en-CZ"],
+    ["en", ["en-GB"], "en_GB@calendar=gregorian;rg=czzzzz", "en-CZ"],
+    ["de", ["de-DE"], "en-US-u-hc-h23-rg-czzzzz", "de-CZ-u-hc-h23-rg-czzzzz"],
   ] as const)(
     "%s on %j with region %s formats as %s",
     (language, systemLocales, regionLocale, formattingLocale) => {

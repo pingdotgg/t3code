@@ -23,6 +23,8 @@ import {
   enumerateDays,
   enumerateHourStarts,
   formatCount,
+  formatDayShort,
+  formatLocaleHourShort,
   formatPercent,
   formatTokens,
   formatUsd,
@@ -53,7 +55,6 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { useWrappedUnopened } from "../../state/wrapped-notice";
 import { SettingsSection } from "../settings/components/SettingsSection";
-import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import { UsageAccessCard } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
@@ -596,13 +597,13 @@ function ChartCard(props: {
       <View className="flex-row items-center justify-between">
         <Text className="text-xs text-foreground-tertiary">
           {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
-            : usageAxisDayLabel(props.sinceDay, locale)}
+            ? formatLocaleHourShort(props.days[0] ?? "", locale, props.timeZone)
+            : formatDayShort(props.sinceDay, locale)}
         </Text>
         <Text className="text-xs text-foreground-tertiary">
           {props.isPast24Hours
-            ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
-            : usageAxisDayLabel(props.untilDay, locale)}
+            ? formatLocaleHourShort(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
+            : formatDayShort(props.untilDay, locale)}
         </Text>
       </View>
       {props.title ? null : <UsageRows entries={merged.providers} metric={metric} />}

@@ -324,6 +324,8 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     return Array(locales.size()) { index -> locales[index].toLanguageTag() }
   }
 
+  override fun currentLocaleIdentifier(): String = Locale.getDefault().toLanguageTag()
+
   override fun prepareAppleSpeech(locale: String): Promise<String?> = Promise.async {
     if (!isAppleSpeechAvailable() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
       return@async null

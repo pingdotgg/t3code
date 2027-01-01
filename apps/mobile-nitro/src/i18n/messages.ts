@@ -115,12 +115,14 @@ export function currentFormattingLocale(): string {
 export async function applyLanguage(
   language: string,
   systemLocales: ReadonlyArray<string>,
+  regionLocale?: string,
 ): Promise<void> {
   const selection = resolveLocaleSelection(
     language,
     systemLocales,
     SUPPORTED_LOCALES,
     DEFAULT_LOCALE,
+    regionLocale,
   );
   const generation = ++requestedGeneration;
   await ensureGTInitialized();

@@ -130,6 +130,11 @@ public final class T3NativeControlsModule: Module {
       self.filePreviewActivity.withLock { self.finishedFilePreview == identifier }
     }
 
+    // The Region setting lives here (`en_US@rg=czzzzz`), not in the preferred languages.
+    Function("currentLocaleIdentifier") { () -> String in
+      Locale.current.identifier
+    }
+
     // A nil URL marks the item as one that could not be resolved.
     AsyncFunction("updateFile") { (identifier: String, index: Int, url: URL?) in
       if self.imageViewer?.identifier == identifier { self.imageViewer?.update(index: index, url: url) }

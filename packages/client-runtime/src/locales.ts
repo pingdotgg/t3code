@@ -55,23 +55,27 @@ export function resolveLocale(
   return resolveLocaleSelection(language, systemLocales, supported, fallback).catalogLocale;
 }
 
+// Apple writes a region set apart from the language as `en_US@rg=czzzzz`, BCP 47 as `-u-rg-czzzzz`.
+const REGION_OVERRIDE = /(?:[@;]rg=|-rg-)([a-z]{2}|\d{3})zzzz(?![a-z0-9])/i;
+
 /**
  * `language` with the region and `-u-` preferences (such as the clock) of `regionTag`, so dates and
  * numbers follow the device while words stay in `language`: "en" with "cs-CZ-u-hc-h23" is
- * "en-CZ-u-hc-h23".
+ * "en-CZ-u-hc-h23". `regionTag` is a BCP 47 tag or a platform identifier such as "en_US@rg=czzzzz".
  */
 export function localeWithRegion(language: string, regionTag: string | undefined): string {
-  const tag = regionTag?.trim().replaceAll("_", "-");
-  if (!tag) return language;
+  const identifier = regionTag?.trim();
+  if (!identifier) return language;
+  const tag = (identifier.split("@")[0] ?? "").replaceAll("_", "-");
   const extensionStart = tag.search(/-u(?=-)/i);
   const extension = extensionStart < 0 ? "" : tag.slice(extensionStart);
-  const [tagLanguage, ...subtags] = (extensionStart < 0 ? tag : tag.slice(0, extensionStart)).split(
-    "-",
-  );
+  const base = extensionStart < 0 ? tag : tag.slice(0, extensionStart);
+  const [tagLanguage, ...subtags] = base.split("-");
   // A catalog that names its own region keeps it, and a TW, HK or MO region would make `zh` Traditional.
   if (language.includes("-") || language === "zh") return `${language}${extension}`;
-  if (tagLanguage?.toLowerCase() === language.toLowerCase()) return tag;
-  const region = subtags.find((subtag) => /^(?:[a-z]{2}|\d{3})$/i.test(subtag));
+  const override = REGION_OVERRIDE.exec(identifier)?.[1];
+  if (!override && tagLanguage?.toLowerCase() === language.toLowerCase()) return tag;
+  const region = override ?? subtags.find((subtag) => /^(?:[a-z]{2}|\d{3})$/i.test(subtag));
   return region ? `${language}-${region.toUpperCase()}${extension}` : `${language}${extension}`;
 }
 

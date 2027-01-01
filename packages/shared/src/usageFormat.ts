@@ -301,6 +301,17 @@ export function formatHourShort(
   return formatHour(zonedHourFormat, instant, hour12);
 }
 
+/** `formatHourShort` on the clock `locale` itself uses, for clients with no clock setting of their own. */
+export function formatLocaleHourShort(
+  hourStart: string,
+  locale: string,
+  timeZone?: string,
+): string {
+  const hour12 =
+    dateTimeFormatter(formatLocale(locale), { hour: "numeric" }).resolvedOptions().hour12 ?? true;
+  return formatHourShort(hourStart, timeZone, hour12, locale);
+}
+
 export function formatDateTimeShort(
   instant: string,
   timeZone?: string,

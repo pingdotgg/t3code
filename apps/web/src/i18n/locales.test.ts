@@ -4,7 +4,8 @@ import { resolveWebLocaleSelection } from "./locales";
 
 describe("resolveWebLocaleSelection", () => {
   it.each([
-    ["system", ["zh-TW", "en-GB"], "zh-TW", "en", "en-TW"],
+    ["system", ["zh-TW", "en-GB"], "zh-TW", "en", "zh-TW"],
+    ["system", ["fi-FI"], "fi-FI", "en", "en-FI"],
     ["de", ["en-US"], "en-US", "de", "de-US"],
     ["en", ["en-GB"], "en-GB", "en", "en-GB"],
   ] as const)(
@@ -16,6 +17,27 @@ describe("resolveWebLocaleSelection", () => {
       });
     },
   );
+
+  it("system in a browser keeps the browser's formats where ICU has no data for the pair", () => {
+    const format = (language: string, systemLocales: ReadonlyArray<string>) => {
+      const { formattingLocale } = resolveWebLocaleSelection(
+        language,
+        ["tr-TR"],
+        systemLocales,
+        "tr-TR",
+      );
+      return [
+        new Intl.NumberFormat(formattingLocale).format(1234567.5),
+        new Intl.DateTimeFormat(formattingLocale, { timeZone: "UTC" }).format(
+          Date.UTC(2026, 11, 29),
+        ),
+      ];
+    };
+    expect(format("system", [])).toEqual(["1.234.567,5", "29.12.2026"]);
+    // A chosen language keeps its words, and desktop never had the OS formats for "system".
+    expect(format("en", [])).toEqual(["1,234,567.5", "12/29/2026"]);
+    expect(format("system", ["tr-TR"])).toEqual(["1,234,567.5", "12/29/2026"]);
+  });
 
   it("system follows the desktop OS languages over the pinned browser list", () => {
     const pinned = ["en-US", "fr-FR", "fr"];

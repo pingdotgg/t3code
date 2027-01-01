@@ -37,6 +37,15 @@ function systemLocales(): ReadonlyArray<string> {
   return locales;
 }
 
+/** The locale whose region formats dates and numbers; iOS keeps a separate Region setting there. */
+function regionLocale(): string | undefined {
+  try {
+    return new T3Voice().currentLocaleIdentifier();
+  } catch {
+    return undefined;
+  }
+}
+
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 
@@ -54,7 +63,7 @@ function applyPreferences(raw: string | undefined): void {
   if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
   Appearance.setColorScheme(preferences.theme);
   applyLoadedConnectionTraces(preferences.connectionTracesEnabled);
-  void applyLanguage(preferences.language, systemLocales());
+  void applyLanguage(preferences.language, systemLocales(), regionLocale());
   appAtomRegistry.set(preferencesLoadedAtom, true);
 }
 
@@ -67,7 +76,8 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   const next = { ...readPreferences(), ...patch };
   appAtomRegistry.set(preferencesAtom, next);
   if (patch.theme !== undefined) Appearance.setColorScheme(patch.theme);
-  if (patch.language !== undefined) void applyLanguage(patch.language, systemLocales());
+  if (patch.language !== undefined)
+    void applyLanguage(patch.language, systemLocales(), regionLocale());
   if (patch.connectionTracesEnabled !== undefined) {
     setConnectionTracesEnabled(patch.connectionTracesEnabled);
   }

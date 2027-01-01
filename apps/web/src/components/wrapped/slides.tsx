@@ -3,7 +3,7 @@
 import type { WrappedFamily } from "@t3tools/contracts/wrapped";
 import type { WrappedMachine } from "@t3tools/shared/wrappedMachines";
 import { startedCurve, type WrappedReport, type WrappedTrend } from "@t3tools/shared/wrappedReport";
-import { Num, part, Plural, plural, T, useGT, Var } from "gt-react";
+import { part, Plural, plural, T, useGT, Var } from "gt-react";
 import { useRegionalLocale } from "../../i18n/useRegionalLocale";
 import {
   type CSSProperties,
@@ -949,11 +949,11 @@ export function FamiliesSlide({ report, vp }: SlideProps) {
               n={switches.length}
               one={
                 <>
-                  <Num>{switches.length}</Num> time
+                  <Var>{format.count(switches.length, locale)}</Var> time
                 </>
               }
             >
-              <Num>{switches.length}</Num> times
+              <Var>{format.count(switches.length, locale)}</Var> times
             </Plural>
             .
           </T>
@@ -1080,7 +1080,7 @@ export function MainModelSlide({ report, vp }: SlideProps) {
             n={top!.days}
             one={
               <>
-                <Num>{top!.days}</Num> day
+                <Var>{format.count(top!.days, locale)}</Var> day
               </>
             }
           >
@@ -2372,7 +2372,7 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
           <T>
             <Var>{spoken(shown.pair.from.name)}</Var> gave <Var>{spoken(shown.pair.to.name)}</Var>{" "}
             <b>
-              <Num>{shown.pair.tasks}</Num>
+              <Var>{format.count(shown.pair.tasks, locale)}</Var>
             </b>{" "}
             <Plural n={shown.pair.tasks} one="task">
               tasks
@@ -2710,7 +2710,7 @@ function PromptStacks({
             <T>Each block is one prompt on an average day.</T>
           ) : (
             <T>
-              Each block is <Num>{each}</Num> prompts on an average day.
+              Each block is <Var>{format.count(each, locale)}</Var> prompts on an average day.
             </T>
           )}
         </Label>
@@ -2732,7 +2732,7 @@ export function PromptsPerDaySlide({ report, vp }: SlideProps) {
           <T>
             At your peak you sent{" "}
             <Key>
-              <Num>{value(peak)}</Num> prompts
+              <Var>{format.count(value(peak), locale)}</Var> prompts
             </Key>{" "}
             a day.
           </T>
@@ -2740,7 +2740,7 @@ export function PromptsPerDaySlide({ report, vp }: SlideProps) {
           <T>
             You went from{" "}
             <Key>
-              <Num>{value(changedFrom)}</Num> to{" "}
+              <Var>{format.count(value(changedFrom), locale)}</Var> to{" "}
               <Var>
                 <Count
                   to={value(latest)}
@@ -3018,7 +3018,7 @@ export function AgentsSlide({ report, vp }: SlideProps) {
           <T>
             Typical is{" "}
             <b>
-              <Num>{place.typical}</Num>
+              <Var>{format.count(place.typical, locale)}</Var>
             </b>
             .
           </T>
@@ -3136,7 +3136,13 @@ export function AgentsSlide({ report, vp }: SlideProps) {
           {run ? (
             <T>
               <Var>{clock(run.startedAt)}</Var> to <Var>{clock(run.endedAt)}</Var>,{" "}
-              <Num>{Math.max(1, Math.round((run.endedAt - run.startedAt) / 60_000))}</Num> min
+              <Var>
+                {format.count(
+                  Math.max(1, Math.round((run.endedAt - run.startedAt) / 60_000)),
+                  locale,
+                )}
+              </Var>{" "}
+              min
             </T>
           ) : (
             new Intl.DateTimeFormat(locale, { month: "long", day: "numeric" }).format(at)
@@ -3194,9 +3200,8 @@ export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
   const half = vp.portrait ? 84 : title === undefined ? 130 : 220;
   const count = pointed === null ? 0 : spans.filter((span) => runs(span, pointed)).length;
   const time = { fontSize: vp.portrait ? 16 : clamp(17, vp.w * 0.016, 26), fontWeight: 700 };
-  const hours = (value: number) => (
-    <Num options={{ maximumFractionDigits: value < 10 ? 1 : 0 }}>{value}</Num>
-  );
+  const hours = (value: number) =>
+    value.toLocaleString(locale, { maximumFractionDigits: value < 10 ? 1 : 0 });
   return (
     <Slide
       vp={vp}
@@ -3212,7 +3217,7 @@ export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
       line={
         <T>
           You sent no prompts for <Var>{hours(Math.round(length / HOUR_MS))}</Var> hours. Up to{" "}
-          <Num>{lanes.length}</Num> agents kept working.
+          <Var>{format.count(lanes.length, locale)}</Var> agents kept working.
         </T>
       }
     >
@@ -3259,11 +3264,11 @@ export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
                   n={count}
                   one={
                     <>
-                      <Num>{count}</Num> agent
+                      <Var>{format.count(count, locale)}</Var> agent
                     </>
                   }
                 >
-                  <Num>{count}</Num> agents
+                  <Var>{format.count(count, locale)}</Var> agents
                 </Plural>
               </T>
             )}
@@ -3491,11 +3496,11 @@ export function LongestThreadSlide({ report, vp, threadTitle }: SlideProps) {
               n={days.length}
               one={
                 <>
-                  <Num>{days.length}</Num> active day
+                  <Var>{format.count(days.length, locale)}</Var> active day
                 </>
               }
             >
-              <Num>{days.length}</Num> active days
+              <Var>{format.count(days.length, locale)}</Var> active days
             </Plural>
           </T>
         </Label>
@@ -3721,11 +3726,11 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
               n={threads.length}
               one={
                 <>
-                  <Num>{threads.length}</Num> thread
+                  <Var>{format.count(threads.length, locale)}</Var> thread
                 </>
               }
             >
-              <Num>{threads.length}</Num> threads
+              <Var>{format.count(threads.length, locale)}</Var> threads
             </Plural>
           </T>
         </Label>
