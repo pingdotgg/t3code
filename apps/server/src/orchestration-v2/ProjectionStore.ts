@@ -315,7 +315,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "pendingBackgroundTasks"
   | "pendingGuestMessageCount"
 > &
-  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt" | "settleOnMerge"> & {
+  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt" | "settleOnMerge" | "captain" | "takenOver"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The displayed run ended on blocked tool calls, and the thread was not opened since. */
@@ -547,7 +547,13 @@ function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnI
     }
     case "dynamic_tool": {
       const { output: _output, ...tool } = item;
-      return { ...tool, input: null };
+      // A sent message is the agent's own words, all that a captain's user sees of it.
+      const sentMessage = sentMessageFromToolItem(item);
+      return {
+        ...tool,
+        input: null,
+        ...(sentMessage === undefined ? {} : { output: { sentMessage } }),
+      };
     }
     case "web_search":
       return item.results === undefined
@@ -1683,6 +1689,10 @@ function preserveRunRecordedFields(
     ...(next.explicitQueue === undefined && current.explicitQueue !== undefined
       ? { explicitQueue: current.explicitQueue }
       : {}),
+    // A captain can take over a thread mid-run, after a lifecycle write read the run.
+    ...(next.delegatedTaskId === undefined && current.delegatedTaskId !== undefined
+      ? { delegatedTaskId: current.delegatedTaskId }
+      : {}),
     // Only a submission sets the output; a lifecycle write carries it as it was when read.
     ...(current.output !== undefined ? { output: current.output } : {}),
   };
@@ -1989,6 +1999,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "latestRunId"
     | "hasActionableProposedPlan"
     | "runningSubagentCount"
+    | "captain"
   >;
 
 type ShellThreadRow = {
@@ -2222,6 +2233,8 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   handoff: fields.handoff,
   activeProviderThreadId: fields.activeProviderThreadId,
   delegatedFrom: fields.delegatedFrom,
+  captain: fields.captain,
+  takenOver: fields.takenOver,
   guestShare: fields.guestShare,
   pinnedAt: fields.pinnedAt,
   autoSettleDisabledAt: fields.autoSettleDisabledAt,
@@ -2948,6 +2961,7 @@ export function threadShellFromProjection(
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
+    ...(projection.thread.captain ? { captain: projection.thread.captain } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
     ...(projection.thread.toolOverrides === undefined
       ? {}
@@ -3026,13 +3040,22 @@ function isBackgroundWakeRunForShell(
 
 /**
  * A scheduled task run that completed and said nothing: no text, attachment, steer, output,
- * sent message or rendered page.
+ * sent message or rendered page. A captain's own text is hidden, so only a sent message counts.
  */
 export function isQuietRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages" | "turnItems">,
 ): boolean {
+  const showedSomething = projection.turnItems.some(
+    (item) =>
+      item.runId === run.id &&
+      item.type === "dynamic_tool" &&
+      item.status === "completed" &&
+      isToolReply(item),
+  );
+  if (projection.thread.captain != null) return run.status === "completed" && !showedSomething;
   return (
+    !showedSomething &&
     run.status === "completed" &&
     run.output === undefined &&
     projection.messages.some(
@@ -3043,13 +3066,6 @@ export function isQuietRunForShell(
         message.runId === run.id &&
         message.id !== run.userMessageId &&
         (message.text.trim() !== "" || message.attachments.length > 0),
-    ) &&
-    !projection.turnItems.some(
-      (item) =>
-        item.runId === run.id &&
-        item.type === "dynamic_tool" &&
-        item.status === "completed" &&
-        isToolReply(item),
     )
   );
 }
@@ -3237,6 +3253,7 @@ function shellFromState(input: {
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
+    ...(input.state.thread.captain ? { captain: input.state.thread.captain } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
     ...(input.state.thread.toolOverrides === undefined
       ? {}
@@ -3887,12 +3904,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   keepRecordedRunField(
                     keepRecordedRunField(
                       keepRecordedRunField(
-                        keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
-                        "$.restartCancelledBackgroundWork",
+                        keepRecordedRunField(
+                          keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
+                          "$.restartCancelledBackgroundWork",
+                        ),
+                        "$.restartNoteRead",
                       ),
-                      "$.restartNoteRead",
+                      "$.explicitQueue",
                     ),
-                    "$.explicitQueue",
+                    "$.delegatedTaskId",
                   ),
                 )}
             `);
@@ -8270,6 +8290,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                          ORDER BY ordinal DESC LIMIT 1
                     ) IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
                   ))
+                UNION
+                -- A thread a captain took over was not started for a task, so only its runs name them.
+                SELECT requested.thread_id FROM orchestration_v2_projection_runs AS requested
+                  INDEXED BY orchestration_v2_projection_runs_delegated_task_idx
+                JOIN orchestration_v2_projection_subagents AS task
+                  ON task.subagent_id = json_extract(requested.payload_json, '$.delegatedTaskId')
+                JOIN orchestration_v2_projection_threads AS child
+                  ON child.thread_id = requested.thread_id
+                WHERE json_valid(requested.payload_json)
+                  AND json_extract(requested.payload_json, '$.delegatedTaskId') IS NOT NULL
+                  AND requested.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+                  AND task.child_thread_id = requested.thread_id
+                  AND CASE WHEN json_valid(task.payload_json)
+                    THEN json_extract(task.payload_json, '$.completedAt') IS NULL
+                    ELSE 0 END
+                  AND CASE WHEN json_valid(child.payload_json)
+                    THEN json_type(child.payload_json, '$.takenOver') = 'object'
+                    ELSE 0 END
               `;
             case "restart-continuations":
               return sql`
@@ -10801,14 +10839,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    /**
+     * The roots a thread's family is stored under: its own, and the one of each thread a captain
+     * took over, which a child that started during the move can still name.
+     */
+    const familyRootIds = (threadId: ThreadId) => {
+      const ownRoot = sql`(
+        SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
+        FROM orchestration_v2_projection_threads member
+        WHERE member.thread_id = ${threadId}
+      )`;
+      return sql`(
+        SELECT ${ownRoot}
+        UNION ALL
+        SELECT json_extract(moved.payload_json, '$.takenOver.lineage.rootThreadId')
+        FROM orchestration_v2_projection_threads moved
+        WHERE CASE WHEN json_valid(moved.payload_json)
+            THEN json_extract(moved.payload_json, '$.lineage.rootThreadId') END = ${ownRoot}
+          AND json_type(moved.payload_json, '$.takenOver') = 'object'
+      )`;
+    };
     const listAppOwnedChildThreadIds: ProjectionStoreV2Shape["listAppOwnedChildThreadIds"] = (
       threadId,
     ) =>
-      sql<{ readonly child_thread_id: string }>`SELECT child_thread_id
-        FROM orchestration_v2_projection_subagents
-        WHERE thread_id = ${threadId} AND origin = 'app_owned' AND child_thread_id IS NOT NULL
-        ORDER BY COALESCE(started_at, ''), subagent_id ASC`.pipe(
-        Effect.map((rows) => [...new Set(rows.map((row) => ThreadId.make(row.child_thread_id)))]),
+      sql<{ readonly thread_id: string }>`SELECT t.thread_id
+        FROM orchestration_v2_projection_threads t
+        WHERE CASE WHEN json_valid(t.payload_json)
+            THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END
+            IN ${familyRootIds(threadId)}
+          AND t.deleted_at IS NULL
+          AND json_extract(t.payload_json, '$.lineage.parentThreadId') = ${threadId}
+          AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+          AND json_extract(t.payload_json, '$.creationSource') IS NOT 'provider'
+        ORDER BY t.created_at, t.thread_id`.pipe(
+        Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))),
         Effect.mapError(controlReadError(threadId)),
       );
     // Stricter than Stop's own check, which still decides for every child this leaves out. A child
@@ -10888,11 +10952,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id
         FROM orchestration_v2_projection_threads t
         WHERE CASE WHEN json_valid(t.payload_json)
-            THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END = (
-            SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
-            FROM orchestration_v2_projection_threads member
-            WHERE member.thread_id = ${threadId}
-          )
+            THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END
+            IN ${familyRootIds(threadId)}
           AND t.deleted_at IS NULL
           AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL
           AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
@@ -13825,7 +13886,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // ordinary tool bodies off this path.
     const quietShellRunTools = (alias: string) => {
       const run = sql.literal(alias);
+      const shownByTools = sql`(
+        SELECT json_group_array(json_object(
+          'toolName', json_extract(shown.payload_json, '$.toolName'),
+          'output', json(shown.payload_json -> '$.output')
+        ))
+        FROM orchestration_v2_projection_turn_items shown
+        WHERE shown.run_id = ${run}.run_id
+          AND shown.inline_work_output = 1
+          AND shown.type = 'dynamic_tool'
+          AND shown.status = 'completed'
+          AND (shown.payload_json LIKE '%sentMessage%' OR shown.payload_json LIKE '%htmlRender%')
+      )`;
       return sql`CASE
+        WHEN EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads captain
+          WHERE captain.thread_id = ${run}.thread_id
+            AND json_type(captain.payload_json, '$.captain') = 'object'
+        ) THEN CASE WHEN ${run}.status = 'completed' THEN ${shownByTools} END
         WHEN NOT (
           ${run}.status = 'completed'
           AND json_extract(${run}.payload_json, '$.output') IS NULL
@@ -13844,18 +13922,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               OR coalesce(json_array_length(said.payload_json, '$.attachments'), 0) > 0
             )
         ) THEN NULL
-        ELSE (
-          SELECT json_group_array(json_object(
-            'toolName', json_extract(shown.payload_json, '$.toolName'),
-            'output', json(shown.payload_json -> '$.output')
-          ))
-          FROM orchestration_v2_projection_turn_items shown
-          WHERE shown.run_id = ${run}.run_id
-            AND shown.inline_work_output = 1
-            AND shown.type = 'dynamic_tool'
-            AND shown.status = 'completed'
-            AND (shown.payload_json LIKE '%sentMessage%' OR shown.payload_json LIKE '%htmlRender%')
-        )
+        ELSE ${shownByTools}
       END`;
     };
 
@@ -14128,11 +14195,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               familyOf === undefined
                 ? sql``
                 : sql` AND CASE WHEN json_valid(t.payload_json)
-                    THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END = (
-                    SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
-                    FROM orchestration_v2_projection_threads member
-                    WHERE member.thread_id = ${familyOf}
-                  )`
+                    THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END
+                    IN ${familyRootIds(familyOf)}`
             }${
               worktreePath === undefined
                 ? sql``
@@ -14482,6 +14546,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (
                 ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
+                OR json_type(t.payload_json, '$.takenOver') = 'object'
                 OR NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
                   WHERE parent.thread_id = ${indexedField("$.lineage.parentThreadId")}
@@ -15470,6 +15535,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               hasActionableProposedPlan: state.hasActionableProposedPlan,
               title: state.thread.title,
               lineage: state.thread.lineage,
+              ...(state.thread.captain == null ? {} : { captain: state.thread.captain }),
               ...(state.thread.delegatedFrom == null
                 ? {}
                 : { delegatedFrom: state.thread.delegatedFrom }),

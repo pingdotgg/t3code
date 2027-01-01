@@ -2574,16 +2574,12 @@ it.effect("ending a wait on or stopping a subagent does not read old records", (
     yield* addOldRun(parentThreadId);
     yield* addOldRun(childThreadId);
     assert.deepEqual(yield* stop("stop-follow-up", followUp.delegatedTaskId!), []);
-    const { delegatedTaskId, ...unboundRun } = followUp;
+    const { delegatedTaskId } = followUp;
     const event = { threadId: parentThreadId, runId: parentRun.id, occurredAt: now };
-    yield* projections.apply({
-      ...event,
-      id: EventId.make("event:ended-wait-unbound"),
-      type: "run.updated",
-      threadId: childThreadId,
-      runId: followUp.id,
-      payload: unboundRun,
-    });
+    // Run updates keep the binding, so only the stored row can lose it.
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_remove(payload_json, '$.delegatedTaskId')
+      WHERE run_id = ${followUp.id}`;
     assert.deepEqual(yield* stop("stop-orphaned-follow-up", delegatedTaskId!), ["cancelled"]);
 
     // A native stop goes to the latest turn of the provider thread its run used.
