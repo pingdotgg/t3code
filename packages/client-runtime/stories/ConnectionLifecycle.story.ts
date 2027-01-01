@@ -1295,8 +1295,10 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           Story.Host.dropSockets(box, { code: 1012 }),
           Story.advance("1 second"),
         ]),
-        Story.do("the host was not asked every second", (state) => {
-          expect(state.host(box).sockets.length - socketsBefore).toBeLessThan(12);
+        Story.do("the host was asked again, but not every second", (state) => {
+          const retries = state.host(box).sockets.length - socketsBefore;
+          expect(retries).toBeGreaterThan(0);
+          expect(retries).toBeLessThan(12);
         }),
       );
     },
