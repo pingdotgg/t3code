@@ -320,14 +320,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     );
   };
 
-  it.effect("only counts the current project's due branches when widening a periodic sweep", () =>
+  it.effect("only shares branch arrivals within the same project and periodic sweep", () =>
     Effect.gen(function* () {
-      const projects = [
-        defaultProject(),
-        defaultProject({ id: ProjectId.make("other"), workspaceRoot: "/other" }),
-      ];
-      const linked = (id: string, projectId: ProjectId, branch: string | null) =>
-        makeThread(id, {
+      const project = defaultProject();
+      const other = defaultProject({ id: ProjectId.make("other"), workspaceRoot: "/other" });
+      const linked = (branch: string, projectId = project.id) =>
+        makeThread(branch, {
           projectId,
           branch,
           branchPullRequest: {
@@ -337,23 +335,18 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             url: "https://github.com/acme/project/pull/42",
           },
         });
-      const threads = [
-        linked("first", projects[0]!.id, "one"),
-        linked("second", projects[0]!.id, "two"),
-        linked("cleanup", projects[0]!.id, null),
-        linked("third", projects[1]!.id, "three"),
-      ];
       const sizes = new Map<string, number>();
       const sweeps = yield* Queue.unbounded<void>();
       const dependencies = makeHarnessLayer({
-        projects,
-        threads,
+        projects: [project, other],
+        threads: [linked("one"), linked("two"), linked("three", other.id)],
         forwardDispatch: false,
         onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
         gitManager: {
           branchPullRequest: ({ branch }) =>
             Effect.gen(function* () {
-              sizes.set(branch, yield* SourceControlRateLimit.BranchSweepSize);
+              const sweep = yield* SourceControlRateLimit.BranchSweep;
+              sizes.set(branch, sweep ? ++sweep.arrivals : 0);
               return null;
             }),
         },
@@ -366,10 +359,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         yield* Queue.take(sweeps);
         yield* service.drain;
         expect(Object.fromEntries(sizes)).toEqual({ one: 0, two: 0, three: 0 });
-        sizes.clear();
-        yield* TestClock.adjust("1 minute");
-        yield* service.drain;
-        expect(Object.fromEntries(sizes)).toEqual({ one: 2, two: 2, three: 1 });
+        for (let pass = 0; pass < 2; pass++) {
+          sizes.clear();
+          yield* TestClock.adjust("1 minute");
+          yield* service.drain;
+          expect([sizes.get("one"), sizes.get("two")].sort()).toEqual([1, 2]);
+          expect(sizes.get("three")).toBe(1);
+        }
       }).pipe(Effect.provide(dependencies));
     }),
   );
