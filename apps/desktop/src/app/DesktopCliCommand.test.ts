@@ -34,7 +34,7 @@ const environmentFor = (
     baseDir: input.baseDir,
     stateDir: path.join(input.baseDir, "userdata"),
     desktopSettingsPath: path.join(input.baseDir, "userdata", "desktop-settings.json"),
-    serverRoot: "/opt/T3 Code/resources/app.asar",
+    serverRoot: path.join(input.home, "T3 Code"),
     appImagePath: Option.none(),
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
@@ -264,6 +264,57 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* owner.state).installedPath).toBe(link);
       expect((yield* other.install).installedPath).toBe(link);
       expect(yield* fs.realPath(link)).toBe(yield* fs.realPath(path.join(root, "bin", "t3")));
+
+      // A terminal in another directory must still use the desktop's profile.
+      const entry = path.join(home, "T3 Code", "apps/server/dist/bin.mjs");
+      yield* fs.makeDirectory(path.dirname(entry), { recursive: true });
+      yield* fs.writeFileString(
+        entry,
+        "console.log(process.env.T3CODE_HOME, process.env.T3CODE_CLI_PATH)",
+      );
+      const output = NodeChildProcess.execFileSync(link, { cwd: home, env: {}, encoding: "utf8" });
+      expect(output.trim()).toBe(`${root} ${path.join(root, "bin", "t3")}`);
+    }),
+  );
+
+  it.effect("leaves a command installed by another home during first launch in place", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const env = { PATH: path.join(home, ".local", "bin") };
+      const second = yield* commandIn({ home, env, baseDir: path.join(home, "second") });
+      const launcher = path.join(home, ".t3", "bin", "t3");
+      const first = yield* commandIn({ home, env }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          // Finish the other install after the initial checks, while writing our launcher.
+          rename: (from, to) =>
+            fs
+              .rename(from, to)
+              .pipe(Effect.tap(() => (to === launcher ? second.install : Effect.void))),
+        }),
+      );
+      yield* first.installOnFirstLaunch;
+      expect((yield* second.state).onPath).toBe(true);
+      expect((yield* first.state).installedPath).toBeNull();
+      expect((yield* first.install).onPath).toBe(true);
+    }),
+  );
+
+  it.effect("leaves a dangling launcher alone when both bin directories are aliases", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const command = yield* commandIn({ home });
+      const bin = path.join(home, ".local", "bin");
+      const launcher = path.join(home, ".t3", "bin", "t3");
+      yield* fs.makeDirectory(bin, { recursive: true });
+      yield* fs.symlink(bin, path.join(home, "bin"));
+      yield* fs.symlink(launcher, path.join(bin, "t3"));
+      expect((yield* command.uninstall).installedPath).toBeNull();
+      expect(yield* fs.readLink(path.join(bin, "t3"))).toBe(launcher);
     }),
   );
 

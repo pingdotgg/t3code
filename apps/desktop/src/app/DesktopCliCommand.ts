@@ -281,8 +281,7 @@ export const make = Effect.gen(function* () {
   const windowsPathRegistry = yield* WindowsPathRegistry;
   const path = environment.path;
   const windows = environment.platform === "win32";
-  const shimPath = DesktopCliShim.launcherPath(environment);
-  const launcher = windows ? shimPath : path.resolve(shimPath);
+  const launcher = DesktopCliShim.launcherPath(environment);
   const binDirectory = path.dirname(launcher);
   const ownedPathMarker = path.join(environment.stateDir, "cli-command-path-entry");
   // Written before PATH changes, so a retry can claim an entry whose record failed.
@@ -603,7 +602,7 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const install: DesktopCliCommand["Service"]["install"] = Effect.gen(function* () {
+  function* installCommand(mode: "explicit" | "firstLaunch") {
     if (!environment.isPackaged) return yield* fail("The t3 command needs an installed app.");
     const distro = yield* wslDistro;
     if (Option.isSome(distro)) return yield* runInWsl(distro.value, "install");
@@ -663,7 +662,7 @@ export const make = Effect.gen(function* () {
     if (replaced !== undefined) {
       yield* lockLink(replaced);
       if (!(yield* isOurLink(replaced))) replaced = undefined;
-      else if (yield* leadsHere(replaced)) return yield* state;
+      else if (mode === "firstLaunch" || (yield* leadsHere(replaced))) return yield* state;
     }
     const shadowedBy = yield* foreignFirstOnPath;
     // Our own link into another T3 home runs first too; it is the one this install updates.
@@ -715,7 +714,16 @@ export const make = Effect.gen(function* () {
     return yield* fail(
       `Another t3 command is already in ~/.local/bin and ~/bin, or neither is writable. Run the launcher directly at ${launcher}.`,
     );
-  }).pipe(Effect.scoped, Effect.withSpan("desktop.cliCommand.install"));
+  }
+  const install = Effect.fn("desktop.cliCommand.install")(installCommand, Effect.scoped);
+
+  const removeLink = Effect.fn("DesktopCliCommand.removeLink")(function* (link: string) {
+    if (!(yield* leadsHere(link))) return;
+    yield* lockLink(link);
+    if ((yield* isOurLink(link)) && (yield* leadsHere(link))) {
+      yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
+    }
+  });
 
   const uninstall: DesktopCliCommand["Service"]["uninstall"] = Effect.gen(function* () {
     // A first launch put off for the shell PATH must not bring back what the user removed.
@@ -733,15 +741,10 @@ export const make = Effect.gen(function* () {
       return yield* state;
     }
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
-      const link = path.join(directory, "t3");
-      if (!(yield* leadsHere(link))) continue;
-      yield* lockLink(link);
-      if ((yield* isOurLink(link)) && (yield* leadsHere(link))) {
-        yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
-      }
+      yield* Effect.scoped(removeLink(path.join(directory, "t3")));
     }
     return yield* state;
-  }).pipe(Effect.scoped, Effect.withSpan("desktop.cliCommand.uninstall"));
+  }).pipe(Effect.withSpan("desktop.cliCommand.uninstall"));
 
   // One at a time, so Settings and onboarding cannot both append the line.
   const addToPathPermit = yield* Semaphore.make(1);
@@ -794,7 +797,8 @@ export const make = Effect.gen(function* () {
           }
         }
       }
-      const installed = yield* install;
+      const installed = yield* install("firstLaunch");
+      if (installed.installedPath === null) return;
       yield* logInfo("installed the t3 command on first launch", {
         installedPath: installed.installedPath,
         onPath: installed.onPath,
@@ -810,7 +814,13 @@ export const make = Effect.gen(function* () {
     Effect.withSpan("desktop.cliCommand.installOnFirstLaunch"),
   );
 
-  return DesktopCliCommand.of({ state, install, uninstall, addToPath, installOnFirstLaunch });
+  return DesktopCliCommand.of({
+    state,
+    install: install("explicit"),
+    uninstall,
+    addToPath,
+    installOnFirstLaunch,
+  });
 });
 
 export const layer = Layer.effect(DesktopCliCommand, make);
