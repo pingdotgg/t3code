@@ -29,7 +29,7 @@ A token saved in Settings takes precedence for the GitHub API. Otherwise, API re
 
 Git also handles authentication for clones, SSH remotes, terminal commands and versions of `gh` without `gh auth token --user` support. An HTTPS URL with an embedded password or token bypasses the selected login, even for pushes. Your active login and Git configuration stay unchanged.
 
-Restart agent sessions after switching and verify the account before writing. Explicit provider credentials, external OpenCode, Grok Build, Copilot and Enterprise Server can use different logins. See [Copilot](./providers-copilot.md).
+Restart agent sessions after switching and verify the account before writing. Explicit provider credentials, external OpenCode, Copilot and Enterprise Server can use different logins. See [Copilot](./providers-copilot.md).
 
 ### Bitbucket tokens
 
@@ -61,7 +61,7 @@ On web or desktop open **Diff** in the right panel. In the source picker choose 
 
 Use **Git actions** to commit, push and open a PR. In **Pull requests**, draft comments stay local until submitted. **Load new commits** before submitting or merging if the branch changed. On mobile choose **Work on PR** to start a worktree on that branch.
 
-- Enable **Settings → Source control & issues → Review guides**, then **Guide → Write guide** for a Claude or Codex walkthrough. Use **Rewrite guide** after pushes.
+- Enable **Settings → Source control & issues → Review guides**, then **Guide → Write guide** for a Claude, Codex or Grok Build walkthrough. Use **Rewrite guide** after pushes.
 - To route PRs through another machine signed into the same account, enable **Settings → Environments → Pull request sharing** (**Pull request routing** on mobile) on both. Grant **Read and act** only to machines you control.
 
 ## Linked pull requests and watching
