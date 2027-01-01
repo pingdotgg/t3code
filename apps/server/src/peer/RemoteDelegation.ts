@@ -623,12 +623,10 @@ const make = Effect.gen(function* () {
       // An answer cannot be sent again, so retry in case the parent's run ended just now.
       if (request.answeredRequestId !== undefined) return yield* Effect.retry(record, { times: 2 });
       const recorded = yield* record;
-      if (
-        scope.thread !== undefined &&
-        recorded.taskId === undefined &&
-        recorded.delivery !== "steered"
-      ) {
-        yield* tellIfRefused(scope.thread, environmentId, request.message, recorded).pipe(
+      // Returned as it came, the send is no task of this thread's. Its `taskId` can still name one
+      // that the thread's own parent there follows.
+      if (scope.thread !== undefined && recorded === sent && sent.delivery !== "steered") {
+        yield* tellIfRefused(scope.thread, environmentId, request.message, sent).pipe(
           Effect.forkIn(followers),
         );
       }

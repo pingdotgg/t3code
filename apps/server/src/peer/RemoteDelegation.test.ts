@@ -158,6 +158,8 @@ interface BoxThread {
   readonly laterFinished: Deferred.Deferred<void>;
   /** The later run fails because the thread there has background work. */
   readonly laterRefused: Ref.Ref<boolean>;
+  /** The task the later run is for its thread's own parent there. */
+  readonly laterTaskId: Ref.Ref<NodeId | undefined>;
   readonly readStarted: Deferred.Deferred<void>;
   readonly releaseRead: Deferred.Deferred<void>;
   /** Messages sent to the thread there after its launch, each starting a later run. */
@@ -201,6 +203,7 @@ const makeBoxThread = Effect.gen(function* () {
     finished: yield* Deferred.make<void>(),
     laterFinished: yield* Deferred.make<void>(),
     laterRefused: yield* Ref.make(false),
+    laterTaskId: yield* Ref.make<NodeId | undefined>(undefined),
     readStarted: yield* Deferred.make<void>(),
     releaseRead: yield* Deferred.make<void>(),
     sent: yield* Ref.make<ReadonlyArray<string>>([]),
@@ -663,7 +666,8 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     sendToThread: (input) => {
       const queued = input.mode === "queue" || input.mode === "restart";
       return Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
-        Effect.as({
+        Effect.andThen(Ref.get(thread.laterTaskId)),
+        Effect.map((delegatedTaskId) => ({
           dispatch: { sequence: 0, storedEvents: [] },
           message: {
             id: input.messageId,
@@ -687,13 +691,16 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                 2,
                 input.messageId,
               )
-            : runOf("running", boxLaterRunId, 2, input.messageId),
+            : {
+                ...runOf("running", boxLaterRunId, 2, input.messageId),
+                ...(delegatedTaskId === undefined ? {} : { delegatedTaskId }),
+              },
           turnItem: null,
           // As an agent that cannot restart its turn does: the message runs as the next one, which
           // may have started by the time the send is read back.
           delivery:
             input.mode === "restart" ? "restarted" : queued ? "queued" : ("started" as const),
-        }),
+        })),
       );
     },
   } satisfies Partial<Threads>;
@@ -2328,19 +2335,25 @@ it.effect.each([
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("[#70392] an agent hears that a thread there, not its task, refused its message", () =>
+it.effect.each([
+  { target: "a thread", taskId: undefined },
+  { target: "another parent's child", taskId: NodeId.make("node:box-parent-task") },
+])("[#70392] an agent hears that $target there refused its message", ({ taskId }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { thread, a } = yield* setupDelegation({ startRemote: true });
       const unrelated = ThreadId.make("thread:box-unrelated");
       yield* Ref.set(thread.launched, unrelated);
+      yield* Ref.set(thread.laterTaskId, taskId);
       const sent = yield* a.call("t3_thread_send", {
         environmentId: box.environmentId,
         threadId: unrelated,
         message: "PINEAPPLE-42",
       });
-      expect(sent.structuredContent).toMatchObject({ delivery: "started" });
-      expect(sent.structuredContent).not.toHaveProperty("taskId");
+      expect(sent.structuredContent).toMatchObject({
+        delivery: "started",
+        ...(taskId === undefined ? {} : { taskId }),
+      });
 
       const sequence = yield* a.orchestrator.getThreadEventSequence(parentThreadId);
       yield* Ref.set(thread.laterRefused, true);
