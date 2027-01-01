@@ -1575,7 +1575,7 @@ export function VoiceSettingsPanel() {
     <SettingsPageContainer
       searchTargetFallbacks={{
         "speech-language":
-          (prepared && catalog.loading) || model || destination.cloudProvider || destination.device
+          catalog.loading || model || destination.cloudProvider || destination.device
             ? undefined
             : "voice-transcription-destination",
         "speech-translate-to-english":
@@ -1589,11 +1589,9 @@ export function VoiceSettingsPanel() {
           prepared && (catalog.loading || model) ? undefined : "voice-transcription-destination",
         "transcription-test": !prepared
           ? "voice-transcription-destination"
-          : catalog.loading
-            ? undefined
-            : !model || model.state === "missing-model"
-              ? "speech-models"
-              : undefined,
+          : !model || model.state === "missing-model"
+            ? "speech-models"
+            : undefined,
         "speech-cleanup-instructions": cleanupEnabled ? undefined : "speech-post-processing",
         "speech-post-processing-model":
           cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
