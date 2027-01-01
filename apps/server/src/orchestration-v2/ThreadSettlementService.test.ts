@@ -237,6 +237,51 @@ describe("resolveAutoSettlementAt", () => {
     ).toEqual(thread.latestRunCompletedAt);
   });
 
+  it("honors a merge choice saved under a moved repository's other name", () => {
+    // The checkout's remote still names the old owner; the host's URL names the new one.
+    for (const [linked, chosen] of [
+      ["new", "old"],
+      ["old", "new"],
+    ]) {
+      const thread = shell({
+        branch: "feature",
+        latestUserMessageAt: at(-6 * 60_000),
+        latestRunCompletedAt: at(-100),
+        branchPullRequest: {
+          projectId: ProjectId.make("project-1"),
+          repository: "old/repo",
+          number: 42,
+          url: "https://github.com/new/repo/pull/42",
+        },
+        pullRequests: [
+          {
+            ...persistedLink("merged", at(-5 * 60_000)),
+            source: "agent",
+            host: "github.com",
+            repository: `${linked}/repo`,
+            url: `https://github.com/${linked}/repo/pull/42`,
+          },
+        ],
+      });
+      const input = {
+        thread,
+        pullRequest: null,
+        nowMs: NOW_MS,
+        autoSettleAfterDays: null,
+        autoSettleOnMerge: true,
+      };
+      expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(
+        thread.latestRunCompletedAt,
+      );
+      expect(
+        ThreadSettlementService.resolveAutoSettlementAt({
+          ...input,
+          thread: { ...thread, settleOnMerge: { [`github.com/${chosen}/repo#42`]: false } },
+        }),
+      ).toBeNull();
+    }
+  });
+
   it("keeps threads with a PR from inactivity settlement only when asked", () => {
     const input = {
       thread: shell({

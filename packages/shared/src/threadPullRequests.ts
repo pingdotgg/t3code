@@ -51,20 +51,23 @@ export function threadSearchPullRequests(thread: {
       .map((link, index) => ({ link, index, updatedAt: threadPullRequestUpdatedAtMs(link) }))
       .sort((left, right) => right.updatedAt - left.updatedAt || left.index - right.index);
     // The synced link carries the title, so the same PR from the branch would only shadow it.
-    // Match by identity, since a link can be a comment or files-tab URL; only the URL names the
-    // host, and another forge can share the repository path and number. The branch's reference
-    // names the repository as its checkout does, which after a transfer only the URL shares.
+    // Match by identity: a link can be a comment or files-tab URL, and only the URL names the
+    // host. After a transfer the branch's reference has the checkout's name for the repository
+    // and its URL the host's; a link can be saved under either.
     const branchPullRequest = thread.branchPullRequest;
-    const branchHost = branchPullRequest && parseUrl(branchPullRequest.url)?.host;
+    const branchUrl = branchPullRequest && parseUrl(branchPullRequest.url);
+    const branchPath = branchUrl?.pathname.toLowerCase();
     const branchLink =
-      branchPullRequest && branchHost
-        ? thread.pullRequests.find(
-            (link) =>
-              link.url === branchPullRequest.url ||
-              (link.number === branchPullRequest.number &&
-                link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
-                parseUrl(link.url)?.host === branchHost),
-          )
+      branchPullRequest && branchUrl?.host
+        ? thread.pullRequests.find((link) => {
+            const repository = link.repository.toLowerCase();
+            return (
+              link.number === branchPullRequest.number &&
+              (repository === branchPullRequest.repository.toLowerCase() ||
+                branchPath?.startsWith(`/${repository}/`) === true) &&
+              parseUrl(link.url)?.host === branchUrl.host
+            );
+          })
         : undefined;
     return (branchLink ? [] : branch).concat(
       newestFirst.map(({ link }, index) => {

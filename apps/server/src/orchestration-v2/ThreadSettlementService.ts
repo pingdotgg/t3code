@@ -195,7 +195,14 @@ function latestOwnedPullRequest(
   const latest = candidates.reduce((current, candidate) =>
     linkTerminalAtMs(candidate) > linkTerminalAtMs(current) ? candidate : current,
   );
-  return latest.snapshot && { ...latest.snapshot, keys: [threadPullRequestKeyOf(latest)] };
+  if (latest.snapshot === null) return null;
+  const branch = thread.branchPullRequest;
+  // A choice about the branch's pull request can be saved under either name of a moved repository.
+  const keys =
+    branch != null && isBranchPullRequestLink(latest, branch)
+      ? [...new Set([threadPullRequestKeyOf(latest), ...settlementKeysOfReference(branch)])]
+      : [threadPullRequestKeyOf(latest)];
+  return { ...latest.snapshot, keys };
 }
 
 function needsPullRequestLookup(thread: ProjectionStore.ProjectionSettlementCandidate): boolean {

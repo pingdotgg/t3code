@@ -307,6 +307,36 @@ describe("threadSearchPullRequests", () => {
   });
 });
 
+describe("threadSearchPullRequests after a repository changes owner", () => {
+  // The checkout's remote still names the old owner; the host's URL names the new one.
+  const branchPullRequest = {
+    projectId: ProjectId.make("project"),
+    repository: "old/repo",
+    number: 42,
+    url: "https://github.com/new/repo/pull/42",
+  };
+  const search = (pullRequests: ReadonlyArray<ThreadPullRequestLink>) =>
+    threadSearchPullRequests({ branchPullRequest, pullRequests }).map((entry) => entry.number);
+
+  it("keeps an unlinked pull request out of search under either name", () => {
+    for (const owner of ["old", "new"]) {
+      expect(
+        search([
+          link(42, {
+            source: "stack-dismissed",
+            repository: `${owner}/repo`,
+            url: `https://github.com/${owner}/repo/pull/42/files`,
+          }),
+        ]),
+      ).toEqual([]);
+    }
+  });
+
+  it("keeps the branch pull request when the link is another repository's", () => {
+    expect(search([link(42, { source: "stack-dismissed" })])).toEqual([42]);
+  });
+});
+
 describe("isBranchPullRequestLinkedElsewhere", () => {
   const thread = (
     pullRequests: ReadonlyArray<ThreadPullRequestLink>,
