@@ -574,7 +574,9 @@ function retainedToolCallOutputTail(text: string): string | undefined {
     return undefined;
   }
   // A tail starting inside a surrogate pair is invalid Unicode.
-  return text.slice(-TOOL_CALL_CONTENT_MAX_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
+  const tail = text.slice(-TOOL_CALL_CONTENT_MAX_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
+  // V8 slices can pin the entire cumulative output. Copy just the retained code units.
+  return Buffer.from(tail, "utf16le").toString("utf16le");
 }
 
 function boundToolCallOutputText(text: string): string {
@@ -670,7 +672,6 @@ function distributeRetainedTailAcrossContent(
     | {
         readonly start: number;
         readonly end: number;
-        readonly text: string;
       }
     | undefined
   > = Array.from({ length: content.length });
@@ -687,7 +688,7 @@ function distributeRetainedTailAcrossContent(
     seenText = true;
     const start = offset;
     const end = offset + text.length;
-    textRanges[index] = { start, end, text };
+    textRanges[index] = { start, end };
     offset = end;
   }
   const tailStart = Math.max(0, offset - tail.length);
@@ -705,7 +706,7 @@ function distributeRetainedTailAcrossContent(
     if (overlapEnd <= overlapStart) {
       return [];
     }
-    let piece = range.text.slice(overlapStart - range.start, overlapEnd - range.start);
+    let piece = tail.slice(overlapStart - tailStart, overlapEnd - tailStart);
     if (markerPending) {
       piece = `${TOOL_CALL_CONTENT_TRUNCATION_MARKER}${piece}`;
       markerPending = false;
