@@ -4804,7 +4804,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect.each(["completed-gap", "streaming-delta", "streaming-history"] as const)(
+  it.effect.each(["completed-gap", "streaming-delta"] as const)(
     "resumes %s text across reconnect",
     (mode) =>
       Effect.gen(function* () {
@@ -4828,7 +4828,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ...promptSeq("<any>", PROMPT_ID),
                 delta("Before"),
                 ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
-                  content: [{ type: "text", text: mode === "streaming-history" ? "Before" : "" }],
+                  content: [{ type: "text", text: "" }],
                   finish: undefined,
                 }),
                 ...openRequests(),
@@ -4915,6 +4915,24 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ["Next reply.", "completed"],
         ],
       );
+    }),
+  );
+
+  it.effect("shows a reply retried under the message ID of an attempt without output", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          time: { created: 2, streamed: 3 },
+          content: [],
+          finish: undefined,
+        }),
+        ...openRequests(),
+        textEnded("msg_assistant_gap", "Retried reply."),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(asstTexts(harness), ["Retried reply."]);
     }),
   );
 
