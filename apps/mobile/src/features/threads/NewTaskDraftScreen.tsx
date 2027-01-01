@@ -439,7 +439,13 @@ export function NewTaskDraftScreen(props: {
   const isImportingContext = flow.draftKey ? contextImports[flow.draftKey] === true : false;
   const isComposerInteractionLocked =
     isIncomingShareTransferPending || flow.submitting || isImportingContext;
-  const { environments, selectedEnvironmentId, switchEnvironment, switchingToEnvironmentId } = flow;
+  const {
+    environments,
+    machineLocked,
+    selectedEnvironmentId,
+    switchEnvironment,
+    switchingToEnvironmentId,
+  } = flow;
   const cycleEnvironment = () => {
     if (isComposerInteractionLocked) return true;
     const next = nextEnvironmentId(environments, switchingToEnvironmentId ?? selectedEnvironmentId);
@@ -447,7 +453,7 @@ export function NewTaskDraftScreen(props: {
     return true;
   };
   const cycleEnvironmentCommands =
-    isFocused && environments.length > 1 ? (["cycleHost"] as const) : [];
+    isFocused && environments.length > 1 && !machineLocked ? (["cycleHost"] as const) : [];
   useHardwareKeyboardCommand(cycleEnvironmentCommands, cycleEnvironment);
   const preventRemove =
     (isIncomingShareHoldingRoute && !isProjectPickerReturnActive) || flow.submitting;
@@ -845,6 +851,7 @@ export function NewTaskDraftScreen(props: {
       label={selectedEnvironmentLabel}
       machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
       disabled={isComposerInteractionLocked}
+      locked={machineLocked}
       onChooseEnvironment={() => openContextPicker("NewTaskEnvironment")}
     />
   );
@@ -980,11 +987,17 @@ export function NewTaskDraftScreen(props: {
       <View className="min-w-0 shrink">
         <ComposerInlineControl
           accessibilityLabel={
-            showsOffline
-              ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
-              : environmentConnected
-                ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
-                : undefined
+            machineLocked
+              ? showsOffline
+                ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Offline` }}`
+                : environmentConnected
+                  ? gt`${{ label: selectedEnvironmentLabel }}, ${{ status: gt({ context: "connection status" })`Connected` }}`
+                  : undefined
+              : showsOffline
+                ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Offline`
+                : environmentConnected
+                  ? gt`Choose environment, ${{ label: selectedEnvironmentLabel }}, Connected`
+                  : undefined
           }
           chevronDirection="right"
           disabled={isComposerInteractionLocked}
@@ -997,6 +1010,8 @@ export function NewTaskDraftScreen(props: {
           )}
           label={selectedEnvironmentLabel}
           maxWidth="100%"
+          static={machineLocked}
+          showChevron={!machineLocked}
           onPress={() => openContextPicker("NewTaskEnvironment")}
           suffix={
             showsOffline ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null
