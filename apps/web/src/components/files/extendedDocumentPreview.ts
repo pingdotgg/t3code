@@ -562,6 +562,7 @@ async function odfHtml(
   if (odpList && !numberingLevel) endOdpRun();
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
+  if (node.attrs["t3:header-style"]) attributes += " data-odf-header";
   if (normalStyle) attributes += " data-odf-normal-style";
   if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
