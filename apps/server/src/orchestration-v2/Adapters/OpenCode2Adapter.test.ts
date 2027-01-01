@@ -4578,8 +4578,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   it.effect.each([
     { name: "reads as completed", failures: 3, stop: false, status: "completed" },
     { name: "never reads", failures: Infinity, stop: false, status: "failed" },
-    { name: "the user stops", failures: Infinity, stop: true, status: "interrupted" },
-  ])("[#70636] settles a turn that ended in a gap once its history $name", (row) =>
+    {
+      name: "never reads and the user stops",
+      failures: Infinity,
+      stop: true,
+      status: "interrupted",
+    },
+    {
+      name: "never reads and the user stops its run",
+      failures: Infinity,
+      stop: true,
+      running: true,
+      status: "interrupted",
+    },
+  ])("[#70636] settles a turn after a gap when its history $name", (row) =>
     Effect.gen(function* () {
       const quiet = Array.from({ length: 12 }, (_, index) => `quiet ${index}`);
       const gate = makeProviderReplayGate(quiet);
@@ -4605,8 +4617,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               ? Deferred.succeed(failed, undefined).pipe(Effect.asVoid)
               : Effect.void,
           recovery: ({ type }) => {
-            if (type === "session.active") return { data: {} };
-            if (type === "session.interrupt") return { interrupted: false };
+            if (type === "session.active")
+              return { data: row.running ? { [SESSION]: { type: "running" } } : {} };
+            if (type === "permission.list" || type === "session.form.list") return { data: [] };
+            if (type === "session.interrupt") return { interrupted: row.running === true };
             if (type !== "message.list") return undefined;
             reads += 1;
             return reads <= row.failures
@@ -4621,7 +4635,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const turn = yield* thread.startTurn("hi");
       yield* Deferred.await(failed);
       yield* Effect.promise(() => gate.waitForReached("quiet 0"));
-      if (row.stop) yield* turn.interrupt();
+      if (row.stop) {
+        yield* turn.interrupt();
+        // Before the clock moves, so Stop does not wait for the history.
+        yield* turn.awaitTerminal();
+      }
       for (const [index, label] of quiet.entries()) {
         yield* TestClock.adjust("30 seconds");
         gate.release(label);
@@ -4629,6 +4647,87 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         if (next !== undefined) yield* Effect.promise(() => gate.waitForReached(next));
       }
       assert.equal((yield* turn.awaitTerminal()).status, row.status);
+    }),
+  );
+
+  it.effect.each([
+    { name: "fails once", slow: false },
+    { name: "answers late", slow: true },
+  ])("[#70636] shows a gap's reply before the live end when its history $name", ({ slow }) =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["live", "quiet"]);
+      const [reading, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      let promptId = "";
+      let reads = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ev(
+            "session.text.started",
+            { sessionID: SESSION, assistantMessageID: "msg_live", ordinal: 0 },
+            "live",
+          ),
+          ev("session.text.ended", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_live",
+            ordinal: 0,
+            text: "LIVE",
+          }),
+          execOk(),
+          ev("server.heartbeat", {}, "quiet"),
+        ],
+        {
+          processExit: Effect.never,
+          replayGate: gate,
+          onPrompt: (input) => {
+            promptId = (input as { id: string }).id;
+          },
+          beforeResponse: (path) =>
+            path.endsWith("/message")
+              ? Deferred.succeed(reading, undefined).pipe(
+                  Effect.andThen(slow ? Deferred.await(answer) : Effect.void),
+                )
+              : Effect.void,
+          recovery: ({ type }) => {
+            if (type === "session.active") return { data: { [SESSION]: { type: "running" } } };
+            if (type === "permission.list" || type === "session.form.list") return { data: [] };
+            if (type !== "message.list") return undefined;
+            reads += 1;
+            if (!slow && reads === 1)
+              return { status: 500, body: { _tag: "UnknownError", message: "failed" } };
+            return {
+              data: [
+                {
+                  id: "msg_gap",
+                  time: { created: 2, streamed: 2, completed: 2 },
+                  type: "assistant",
+                  agent: "build",
+                  model: defaultModel,
+                  content: [{ type: "text", text: "MISSED" }],
+                  finish: "stop",
+                },
+                userMsg(promptId, "hi"),
+              ],
+              cursor: {},
+            };
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reading);
+      if (slow) yield* TestClock.adjust("5 seconds");
+      yield* Effect.promise(() => gate.waitForReached("live"));
+      gate.release("live");
+      // The live end is read while the history is still missing.
+      yield* Effect.promise(() => gate.waitForReached("quiet"));
+      assert.lengthOf(harness.terminals(), 0);
+      gate.release("quiet");
+      yield* Deferred.succeed(answer, undefined);
+      yield* TestClock.adjust("2 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(asstTexts(harness), ["MISSED", "LIVE"]);
     }),
   );
 
