@@ -218,6 +218,13 @@ describe("markdownWithCodexArtifactTemplateNames", () => {
     expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(markdown);
   });
 
+  it.each([
+    `<strong>Saved</strong>\n${ARTIFACT_TEMPLATE}\u2028is syntax`,
+    `    Example:\u2029${ARTIFACT_TEMPLATE}`,
+  ])("keeps Unicode separators inside a Markdown line: %s", (markdown) => {
+    expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(markdown);
+  });
+
   it("names a template indented to continue a list item", () => {
     const markdown = `1.  <strong>Saved</strong>\n    ${ARTIFACT_TEMPLATE}`;
     expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(

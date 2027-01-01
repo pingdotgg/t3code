@@ -7,7 +7,7 @@ import {
 } from "./codexMarkdownDirectives.ts";
 
 const TEMPLATE_LINE =
-  /^((?:[ \t]|>|[-*+][ \t]|\d{1,9}[.)][ \t])*)(::artifact-template\{.*\})[ \t]*$/gm;
+  /(?<=^|[\r\n])((?:[ \t]|>|[-*+][ \t]|\d{1,9}[.)][ \t])*)(::artifact-template\{[^\r\n]*\})[ \t]*(?=[\r\n]|$)/g;
 
 // Entities, not backslashes: `\(` and `\[` open math in the native renderers.
 const plainText = (text: string) =>
