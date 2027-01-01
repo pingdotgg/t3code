@@ -448,9 +448,11 @@ function subagentCheckpointEntries(
   prefix: string,
 ): ReadonlyArray<AcpSubagentTranscriptEntry> {
   const step = steps[stepIndex]!;
-  const next = steps
-    .slice(stepIndex + 1)
-    .find(({ type }) => type === "CHECKPOINT" || type === "PLANNER_RESPONSE");
+  let next: TranscriptStep | undefined;
+  for (let index = stepIndex + 1; index < steps.length; index += 1) {
+    next = steps[index]!;
+    if (next.type === "CHECKPOINT" || next.type === "PLANNER_RESPONSE") break;
+  }
   const compaction = transcriptCompaction(
     step,
     next?.type === "PLANNER_RESPONSE" ? transcriptPromptTokenCount(next) : undefined,
@@ -2113,6 +2115,8 @@ async function stoppedSwarmWorker(
   return messages !== undefined && stoppedByNotice(profileRoot, childId, messages, stoppedAt, step);
 }
 
+const TURN_RECORD_STEP = /"(?:CHECKPOINT|PLANNER_RESPONSE|USER_INPUT)"/;
+
 /**
  * The model on the latest `PLANNER_RESPONSE` since the last user prompt, and the `CHECKPOINT`
  * compactions since `since`, from the tail of the session's `transcript.jsonl`. agy reports
@@ -2128,9 +2132,9 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
   if (!NATIVE_ID.test(input.sessionId)) return empty;
   // `created_at` has whole seconds.
   const sinceMillis = Math.floor(DateTime.toEpochMillis(input.since) / 1000) * 1000;
-  const read = async (): Promise<AcpTurnRecord> => {
+  const read = async () => {
     const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-    if (profileRoot === undefined) return empty;
+    if (profileRoot === undefined) return undefined;
     const transcript = await antigravityManagedPath(
       profileRoot,
       [
@@ -2143,14 +2147,14 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
       ],
       "file",
     );
-    if (transcript === undefined) return empty;
+    if (transcript === undefined) return undefined;
     const handle = await NodeFSP.open(
       transcript.path,
       NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
     );
     try {
       const stat = await handle.stat();
-      if (!stat.isFile()) return empty;
+      if (!stat.isFile()) return undefined;
       const start = Math.max(0, stat.size - TRANSCRIPT_BYTE_CAP);
       const buffer = Buffer.alloc(stat.size - start);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
@@ -2162,9 +2166,13 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
       let model: string | undefined;
       let promptSeen = false;
       let nextReplyTokens: number | undefined;
+      let last: TranscriptStep | undefined;
       for (let index = lines.length - 1; index >= 0; index -= 1) {
+        // Tool output is most of a transcript, and only its place as the last step matters here.
+        if (last !== undefined && !TURN_RECORD_STEP.test(lines[index]!)) continue;
         const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
         if (step === undefined) continue;
+        last ??= step;
         const createdAt = parseTranscriptTimestamp(step.created_at);
         const inTurn = createdAt !== undefined && DateTime.toEpochMillis(createdAt) >= sinceMillis;
         if (step.type === "USER_INPUT") promptSeen = true;
@@ -2187,21 +2195,28 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
           break;
         }
       }
-      return { model, compactions };
+      const record: AcpTurnRecord = { model, compactions };
+      return { record, last, path: transcript.path, size: stat.size };
     } finally {
       await handle.close();
     }
   };
-  // agy ends the turn up to 50 ms before it writes the compaction that ended it.
+  // agy ends the turn up to 50 ms before it writes the step that ended it: the compaction, or the
+  // model's step when Stop landed before its tool call. Only the order of steps tells them from
+  // earlier ones, because token counts are optional.
   const readSettled = async () => {
-    for (let attempt = 0; ; attempt += 1) {
-      const record = await read();
-      const last = record.compactions.at(-1);
-      const endsCompacted = last !== undefined && last.afterTokenCount === undefined;
-      if (!input.expectsCompaction || endsCompacted || attempt === 10) return record;
+    let seen = await read();
+    const firstLast = seen?.last?.step_index;
+    for (let attempt = 0; input.expectsCompaction && attempt < 6; attempt += 1) {
+      if (seen === undefined) break;
+      const newest = seen.record.compactions.at(-1)?.compactionId;
+      if (newest !== undefined && newest === `checkpoint:${seen.last?.step_index}`) break;
+      if (seen.last?.type === "PLANNER_RESPONSE" && seen.last.step_index !== firstLast) break;
       // oxlint-disable-next-line effecttsgo/global-timers -- waits on another process inside plain promise code.
       await new Promise((resolve) => setTimeout(resolve, 20));
+      if ((await NodeFSP.stat(seen.path)).size !== seen.size) seen = await read();
     }
+    return seen?.record ?? empty;
   };
   return yield* Effect.tryPromise({
     try: readSettled,

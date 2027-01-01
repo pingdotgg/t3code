@@ -808,7 +808,7 @@ describe("AntigravityAdapter compaction", () => {
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-checkpoint-");
       const steps: Array<ReturnType<typeof tStep>> = [];
-      const record = Effect.fn(function* (type: string, content: string, input_tokens: number) {
+      const record = Effect.fn(function* (type: string, content: string, input_tokens?: number) {
         const created_at = DateTime.formatIso(yield* DateTime.now);
         steps.push(tStep(steps.length, type, content, { input_tokens, created_at }));
         yield* profile.writeTranscript(SESSION_ID, steps);
@@ -833,6 +833,19 @@ describe("AntigravityAdapter compaction", () => {
           summary,
         );
       });
+      // The turn ends on the compaction, before agy has written it down.
+      const endOnCompaction = Effect.fn(function* (
+        ctrl: FakeAcpRuntimeController,
+        summary: string,
+        used: number,
+      ) {
+        yield* ctrl.emitSessionUpdate(usage(used));
+        yield* Effect.sleep("40 millis").pipe(
+          TestClock.withLive,
+          Effect.andThen(record("CHECKPOINT", summary, used)),
+          Effect.forkDetach,
+        );
+      });
       const prompts: ReadonlyArray<(ctrl: FakeAcpRuntimeController) => Effect.Effect<void>> = [
         Effect.fn(function* (ctrl) {
           yield* reply(ctrl, "Reading.", 40_000);
@@ -841,17 +854,10 @@ describe("AntigravityAdapter compaction", () => {
           yield* reply(ctrl, "Going on.", 3_600);
           yield* compact(ctrl, "Second summary.", 41_000);
           // Recorded without tokens, so the second compaction never gets a count.
+          yield* record("PLANNER_RESPONSE", "Done.");
           yield* reply(ctrl, "Done.", 3_600);
         }, Effect.orDie),
-        // `/compact` ends the turn on the compaction, here before agy has written it down.
-        Effect.fn(function* (ctrl) {
-          yield* ctrl.emitSessionUpdate(usage(10_000));
-          yield* Effect.sleep("40 millis").pipe(
-            TestClock.withLive,
-            Effect.andThen(record("CHECKPOINT", "Manual summary.", 10_000)),
-            Effect.forkDetach,
-          );
-        }, Effect.orDie),
+        (ctrl) => endOnCompaction(ctrl, "Manual summary.", 10_000).pipe(Effect.orDie),
         // A later agy may also report the compaction over ACP, after its record was read.
         Effect.fn(function* (ctrl) {
           yield* reply(ctrl, "Reading.", 20_000);
@@ -863,6 +869,14 @@ describe("AntigravityAdapter compaction", () => {
             summary: [{ type: "text", text: "Protocol summary." }],
           });
           yield* reply(ctrl, "Done.", 2_100);
+        }, Effect.orDie),
+        // The reply between two compactions is recorded without tokens, like one still unanswered.
+        Effect.fn(function* (ctrl) {
+          yield* reply(ctrl, "Reading.", 40_000);
+          yield* compact(ctrl, "Shown summary.", 41_000);
+          yield* record("PLANNER_RESPONSE", "Going on.");
+          yield* reply(ctrl, "Going on.", 3_600);
+          yield* endOnCompaction(ctrl, "Late summary.", 42_000);
         }, Effect.orDie),
       ];
       let prompt = 0;
@@ -918,6 +932,15 @@ describe("AntigravityAdapter compaction", () => {
       assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Continue.")), {
         rows: ["Reading.", ["Protocol summary.", 20_000, undefined], "Done."],
         used: 2_100,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Stop on a compaction.")), {
+        rows: [
+          "Reading.",
+          ["Shown summary.", 41_000, undefined],
+          "Going on.",
+          ["Late summary.", 42_000, undefined],
+        ],
+        used: undefined,
       });
       assert.include(
         encodeJson(agy.controller().prompts().at(2)?.prompt),

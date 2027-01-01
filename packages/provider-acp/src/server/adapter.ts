@@ -872,7 +872,7 @@ export interface AcpAdapterFlavor {
   ) => Effect.Effect<boolean>;
   /**
    * What the agent recorded about the turn that started at `since` but does not report over ACP.
-   * Read once as a turn ends, and when context usage suggests a compaction. `expectsCompaction`
+   * Read once as a turn ends, and when a `usage_update` suggests a compaction. `expectsCompaction`
    * says the turn seems to end on one, which the agent may still be writing down.
    */
   readonly readTurnRecord?: (
@@ -4627,7 +4627,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           update: EffectAcpSchema.SessionUpdate,
         ) {
           const readTurnRecord = flavor.readTurnRecord;
-          if (readTurnRecord === undefined || update.sessionUpdate === "tool_call_update") return;
+          if (readTurnRecord === undefined) return;
           if (update.sessionUpdate !== "usage_update") {
             context.repliedSinceUsage ||=
               update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "plan";
@@ -8664,9 +8664,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             context.outputOutsidePrompt = true;
           }
           if (
+            flavor.readTurnRecord !== undefined &&
             context !== null &&
             !context.finalized &&
             context.nativeThreadId === notification.sessionId &&
+            update.sessionUpdate !== "tool_call_update" &&
             (update.sessionUpdate === "usage_update" ||
               acpRootSessionUpdateIngestsOutput(notification))
           ) {
@@ -8711,25 +8713,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
-              const previousUsage = yield* Ref.modify(contextUsageBySessionId, (current) => [
-                current.get(notification.sessionId),
+              yield* Ref.update(contextUsageBySessionId, (current) =>
                 new Map(current).set(notification.sessionId, stateEvent.usage),
-              ]);
+              );
               if (context?.nativeThreadId === notification.sessionId) {
                 context.contextUsage = stateEvent.usage;
-                if (
-                  flavor.readTurnRecord !== undefined &&
-                  !context.finalized &&
-                  previousUsage !== undefined &&
-                  stateEvent.usage.usedTokens < previousUsage.usedTokens
-                ) {
-                  const record = yield* flavor.readTurnRecord(
-                    notification.sessionId,
-                    context.startedAt,
-                    false,
-                  );
-                  yield* emitRecordedCompactions(context, record.compactions, true);
-                }
               }
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
