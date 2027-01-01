@@ -821,10 +821,8 @@ describe("AntigravityAdapter compaction", () => {
           for (const summary of ["First summary.", "Second summary."]) {
             yield* record("CHECKPOINT", summary, 41_000);
             yield* ctrl.emitSessionUpdate(usage(41_500));
-            // The first reply is recorded without tokens, so its compaction never gets a count.
-            yield* summary === "First summary."
-              ? Effect.void
-              : record("PLANNER_RESPONSE", "Going on.", 3_500);
+            // The second reply is recorded without tokens, so its compaction never gets a count.
+            if (summary === "First summary.") yield* record("PLANNER_RESPONSE", "Going on.", 3_500);
             yield* ctrl.emitSessionUpdate(usage(3_600));
           }
         }, Effect.orDie),
@@ -878,8 +876,8 @@ describe("AntigravityAdapter compaction", () => {
 
       assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Start work.")), {
         rows: [
-          ["First summary.", 41_000, undefined],
-          ["Second summary.", 41_000, 3_500],
+          ["First summary.", 41_000, 3_500],
+          ["Second summary.", 41_000, undefined],
         ],
         used: 3_600,
       });
