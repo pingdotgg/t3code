@@ -3226,6 +3226,10 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           assert.equal(statusCalls, timing === "idle-during-status" ? 2 : 1);
         // OpenCode may have the steer it was sent, so only one it never got may run again.
         assert.equal((yield* Effect.flip(send))._tag, "ProviderAdapterSteerRunError");
+        assert.deepEqual(
+          harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+          [[messageId, "completed"]],
+        );
         assert.equal(
           (yield* Effect.flip(turn.steer("too late")))._tag,
           "ProviderAdapterSteerDeclinedError",
@@ -3237,7 +3241,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
   it.effect("declines a steer when the turn fails before it is sent", () =>
     Effect.gen(function* () {
       const [listing, release] = [gate<void>(), gate<void>()];
-      const { thread, push, promptIds } = yield* openHarness({
+      const { harness, thread, push, promptIds } = yield* openHarness({
         suffix: "steer-unsent",
         sdk: { command: { list: async () => (listing.resolve(), await release.promise, ok([])) } },
       });
@@ -3247,6 +3251,9 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       yield* wait(listing);
       yield* push(ev.error("UnknownError", { message: "Failed" }));
       assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      // Still pending, so the server requeues it when it stores the failure before this answer.
+      assert.isTrue(harness.session.reportsSteerSend);
+      assert.lengthOf(harness.eventsOf("steer.updated"), 0);
       release.resolve();
       assert.equal((yield* Fiber.join(steer))._tag, "ProviderAdapterSteerDeclinedError");
       assert.lengthOf(promptIds, 1);

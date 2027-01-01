@@ -5363,6 +5363,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 );
               }),
           ),
+          reportsSteerSend: true,
           steerTurn: Effect.fn("OpencodeAdapter.steerTurn")(
             function* (steerInput) {
               const sessionId = nativeThreadId(steerInput.providerThread);
@@ -5459,7 +5460,20 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 admissionAbortController!,
                 steerInput.message.text,
                 steerInput.appContext,
-                { onSend: () => state.sentSteers.add(messageId) },
+                {
+                  // Synchronous with the send, so the report precedes the turn's end.
+                  onSend: () => {
+                    state.sentSteers.add(messageId);
+                    Queue.offerUnsafe(events, {
+                      type: "steer.updated",
+                      driver: OPENCODE_PROVIDER,
+                      threadId: steerInput.threadId,
+                      runId: steerInput.runId,
+                      messageId,
+                      status: "completed",
+                    });
+                  },
+                },
               ).pipe(
                 Effect.tapError((error) => {
                   if (!promptAdmissionIsCurrent(state, turn, generation)) return Effect.void;
