@@ -577,6 +577,66 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect(
+    "a header socket that opens during the check before the ticket keeps its sync time",
+    () => {
+      const relay = "https://late-open.example.test";
+      const direct = "http://192.168.1.75:3773";
+      const box = Story.Host.define("env-late-open", {
+        label: "Late Open",
+        httpBaseUrl: direct,
+        aliasOrigins: [relay],
+        dpopEnabled: true,
+      });
+      const answer = Deferred.makeUnsafe<void>();
+      let checks = 0;
+      let sockets = 0;
+      return Story.make({
+        name: "header-socket-opens-during-check",
+        connection: { directWebSocketHeaders: "dpop" },
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+        Story.Client.pair(box),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        // Slower than a socket may be to open. The check then takes 2.5 s to get no answer.
+        Connection.setEndpoint(box, { origin: direct, socketOpenDelay: "1500 millis" }),
+        Story.do("the LAN answers one more check", (state) => {
+          const host = state.host(box);
+          host.setDeferInitialConfig(answer);
+          host.setHttpHandler("/.well-known/t3/environment", ({ url }) =>
+            Effect.suspend(() => {
+              if (url.origin === direct && ++checks > 1) return Effect.never;
+              return Effect.succeed(Response.json(host.descriptor));
+            }),
+          );
+        }),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.do("count the sockets so far", (state) => {
+          sockets = state.host(box).sockets.length;
+        }),
+        Story.Client.retryNow(box),
+        ...Array.from({ length: 50 }, () => Story.advance("100 millis")),
+        Story.do("the check got no answer, and the socket is still the only one", (state) => {
+          expect(checks).toBe(2);
+          expect(state.host(box).sockets).toHaveLength(sockets + 1);
+          return Deferred.succeed(answer, undefined).pipe(Effect.asVoid);
+        }),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 10, connected: true }),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: direct },
+        }),
+        Story.do("it connected with that socket", (state) => {
+          expect(state.host(box).sockets).toHaveLength(sockets + 1);
+        }),
+      );
+    },
+  );
+
   // The first sync fails at once on a closed socket, and hangs on a silent one.
   for (const headerSockets of ["closed", "silent"] as const) {
     it.effect(
