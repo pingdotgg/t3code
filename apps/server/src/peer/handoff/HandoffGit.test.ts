@@ -1696,7 +1696,13 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         if (supportsSymlinks) {
           yield* fileSystem.symlink(".", path.join(laptop, "directory.link"));
           yield* fileSystem.symlink("missing", path.join(laptop, "broken.link"));
-          yield* sh(laptop, ["add", "-f", "directory.link", "broken.link"]);
+          const parent = path.join(laptop, "parent");
+          yield* fileSystem.makeDirectory(parent);
+          yield* fileSystem.symlink("missing", path.join(parent, "nested.link"));
+          yield* sh(laptop, ["add", "-f", "directory.link", "broken.link", "parent/nested.link"]);
+          yield* fileSystem.rename(parent, path.join(laptop, "moved"));
+          yield* fileSystem.symlink("moved", parent);
+          yield* sh(laptop, ["add", "-f", "moved/nested.link"]);
         }
         yield* sh(laptop, ["rm", "--cached", "old.ts", "script.sh"]);
         yield* fileSystem.writeFileString(path.join(laptop, "old.ts"), "local build output\n");
@@ -1719,6 +1725,12 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         if (supportsSymlinks) {
           assert.equal(yield* fileSystem.readLink(path.join(worktree, "directory.link")), ".");
           assert.equal(yield* fileSystem.readLink(path.join(worktree, "broken.link")), "missing");
+          assert.equal(yield* fileSystem.readLink(path.join(worktree, "parent")), "moved");
+          assert.equal(
+            yield* fileSystem.readLink(path.join(worktree, "moved", "nested.link")),
+            "missing",
+          );
+          assert.equal(yield* sh(worktree, ["show", ":parent/nested.link"]), "missing");
         }
         assert.isFalse(yield* fileSystem.exists(path.join(worktree, "old.ts")));
         assert.include(yield* status(worktree), "D  old.ts");
