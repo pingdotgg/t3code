@@ -161,82 +161,6 @@ function makeWindows(): AgentScopeShape {
   };
 }
 
-const KILL_COMMANDS_PASSES = 5;
-const KILL_COMMANDS_TIMEOUT = "5 seconds";
-
-const signalEach = (pids: Iterable<number>, signal: NodeJS.Signals) => {
-  for (const pid of pids) {
-    try {
-      process.kill(pid, signal);
-    } catch {}
-  }
-};
-
-function makeKillCommands(host: {
-  readonly environment: NodeJS.ProcessEnv;
-  readonly launcherPid: Effect.Effect<number | undefined>;
-  readonly listProcesses: Effect.Effect<
-    ReadonlyMap<number, { readonly ppid: number; readonly startedAt: number | string }> | undefined
-  >;
-  readonly readVariable: (
-    pids: ReadonlyArray<number>,
-    variable: string,
-  ) => Effect.Effect<ReadonlyMap<number, string | undefined>>;
-  /** Whether it serves more than the command that started it. */
-  readonly isSpared: (pid: number) => Effect.Effect<boolean>;
-}): NonNullable<AgentScopeShape["killCommands"]> {
-  return Effect.fn("AgentScope.killCommands")(function* ({ threadId, owner, beforeKill }) {
-    const isOwner = (value = "") => value === owner || value.startsWith(`${owner}/`);
-    const held = new Map<number, number | string>();
-    // SIGSTOP first: then nothing can start another process or free its pid before the kill.
-    const hold = Effect.gen(function* () {
-      // An agent of this session started this server, so the owner marks all the server runs.
-      if (isOwner(host.environment[LISTENER_OWNER_ENV])) return;
-      let marked: ReadonlyArray<number> | undefined;
-      for (let pass = 0; pass < KILL_COMMANDS_PASSES; pass++) {
-        const table = yield* host.listProcesses;
-        if (table === undefined) return;
-        // Only once: a new session can take this one's id, and its commands must not be found.
-        if (marked === undefined) {
-          const threads = yield* host.readVariable([...table.keys()], AGENT_THREAD_ENV);
-          const own = [...threads].flatMap(([pid, value]) => (value === threadId ? [pid] : []));
-          const owners = yield* host.readVariable(own, LISTENER_OWNER_ENV);
-          marked = own.filter((pid) => isOwner(owners.get(pid)));
-        }
-        for (const [pid, startedAt] of held) {
-          if (table.get(pid)?.startedAt === startedAt) continue;
-          held.delete(pid);
-          signalEach([pid], "SIGCONT");
-        }
-        const launcherPid = yield* host.launcherPid;
-        const children = Map.groupBy(table, ([, row]) => row.ppid);
-        const visited = new Set<number>([process.pid]);
-        const pending = [...marked, ...held.keys()];
-        let found = false;
-        for (let pid = pending.pop(); pid !== undefined; pid = pending.pop()) {
-          const row = table.get(pid);
-          if (row === undefined || visited.has(pid)) continue;
-          visited.add(pid);
-          if (yield* host.isSpared(pid)) continue;
-          for (const [child] of children.get(pid) ?? []) pending.push(child);
-          // The session's close ends the agent itself, which this server started.
-          if (held.has(pid) || row.ppid === process.pid || row.ppid === launcherPid) continue;
-          signalEach([pid], "SIGSTOP");
-          held.set(pid, row.startedAt);
-          found = true;
-        }
-        if (!found) return;
-      }
-    });
-    yield* hold.pipe(
-      Effect.interruptible,
-      Effect.timeoutOption(KILL_COMMANDS_TIMEOUT),
-      Effect.andThen(beforeKill),
-      Effect.ensuring(Effect.sync(() => signalEach(held.keys(), "SIGKILL"))),
-    );
-  });
-}
-
 // macOS has no scope or job to hold a process tree. A launch is marked with this variable
 // instead: its descendants inherit it, and keep it once launchd adopts them.
 const MAC_UNIT_VARIABLE = "T3CODE_AGENT_SCOPE_UNIT";
@@ -312,6 +236,70 @@ export function selectMacJobs(
   return [...jobs];
 }
 
+const signalEach = (pids: ReadonlyArray<number>, name: NodeJS.Signals) => {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, name);
+    } catch {}
+  }
+};
+
+/** A T3 server or desktop app, also from source or an npm install: what it runs is its own. */
+const isT3 = (launch: ReadonlyArray<string>) =>
+  /(^|\/)t3(code)?$/.test(launch[0] ?? "") ||
+  launch.some((part) => /^[^=]*(src\/bin\.ts|dist\/bin\.mjs|bin\/t3)$/.test(part));
+
+const makeKillCommands = (host: {
+  readonly environment: NodeJS.ProcessEnv;
+  readonly launcherPid: Effect.Effect<number | undefined>;
+  readonly listProcesses: Effect.Effect<MacProcessTable | undefined>;
+  /** The arguments and launch environment of each that can be read and serves one command. */
+  readonly readLaunches: (
+    pids: ReadonlyArray<number>,
+  ) => Effect.Effect<ReadonlyMap<number, ReadonlyArray<string>>>;
+}): NonNullable<AgentScopeShape["killCommands"]> =>
+  Effect.fn("AgentScope.killCommands")(
+    function* ({ threadId, owner }) {
+      const mark = `${LISTENER_OWNER_ENV}=${owner}`;
+      const isOwned = (entry: string) => entry === mark || entry.startsWith(`${mark}/`);
+      // An agent of this session started this server, so the mark is on all the server runs.
+      if (isOwned(`${LISTENER_OWNER_ENV}=${host.environment[LISTENER_OWNER_ENV]}`)) return;
+      // A command can start another one between the look and the kill, and one that is starting or
+      // ending cannot be read for a moment, so only two looks that find nothing end this.
+      let clean = 0;
+      for (let pass = 0; pass < 10 && clean < 2; pass++) {
+        if (pass > 0) yield* Effect.sleep("20 millis");
+        const servers = [process.pid, yield* host.launcherPid];
+        // Without this server, a lineage ends at the agent it started.
+        const table = new Map(
+          [...((yield* host.listProcesses) ?? [])].filter(([pid]) => !servers.includes(pid)),
+        );
+        const launches = yield* host.readLaunches([...table.keys()]);
+        const marked = [...launches.keys()].filter((pid) => {
+          const launch = launches.get(pid)!;
+          return launch.includes(`${AGENT_THREAD_ENV}=${threadId}`) && launch.some(isOwned);
+        });
+        const executables = new Map(
+          [...launches].flatMap(([pid, launch]) => (isT3(launch) ? [] : [[pid, launch[0]!]])),
+        );
+        // The session's close ends the agent itself.
+        const jobs = selectMacJobs(table, marked, executables).filter(
+          (pid) => !servers.includes(table.get(pid)?.ppid),
+        );
+        clean = jobs.length === 0 ? clean + 1 : 0;
+        // A pid may be another process by now.
+        const now = jobs.length === 0 ? undefined : yield* host.listProcesses;
+        signalEach(
+          jobs.filter((pid) => now?.get(pid)?.startedAt === table.get(pid)?.startedAt),
+          "SIGKILL",
+        );
+      }
+    },
+    Effect.interruptible,
+    Effect.timeoutOption("5 seconds"),
+    Effect.asVoid,
+  );
+
 const makeMac = Effect.gen(function* () {
   const clock = yield* Clock.Clock;
   const runner = yield* ProcessRunner.ProcessRunner;
@@ -324,11 +312,12 @@ const makeMac = Effect.gen(function* () {
   let passScheduled = false;
 
   // Each read is a synchronous sysctl, so a long list is read in parts between other work.
-  const readLaunches = (pids: ReadonlyArray<number>, variable = MAC_UNIT_VARIABLE) =>
+  const readInParts = <A>(
+    pids: ReadonlyArray<number>,
+    read: (chunk: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, A>>,
+  ) =>
     Effect.forEach(Arr.chunksOf(pids, MAC_READ_CHUNK), (chunk) =>
-      MacProcessEnvironment.readMacProcessLaunches(chunk, variable).pipe(
-        Effect.tap(() => Effect.yieldNow),
-      ),
+      read(chunk).pipe(Effect.tap(() => Effect.yieldNow)),
     ).pipe(Effect.map((parts) => new Map(parts.flatMap((part) => [...part]))));
 
   const listProcesses = runner
@@ -353,7 +342,9 @@ const makeMac = Effect.gen(function* () {
     // `lstart` has whole seconds.
     const since = Math.min(...units.values()) - 1000;
     const candidates = macTreesStartedSince(table, since).filter((pid) => pid !== process.pid);
-    const launches = yield* readLaunches(candidates);
+    const launches = yield* readInParts(candidates, (pids) =>
+      MacProcessEnvironment.readMacProcessLaunches(pids, MAC_UNIT_VARIABLE),
+    );
     const marked = candidates.filter((pid) => units.has(launches.get(pid)?.value ?? ""));
     if (marked.length === 0) return;
     const jobs = selectMacJobs(
@@ -404,13 +395,9 @@ const makeMac = Effect.gen(function* () {
       environment,
       launcherPid: Effect.undefined,
       listProcesses,
-      readVariable: (pids, variable) =>
-        readLaunches(pids, variable).pipe(
-          Effect.map((launches) => new Map([...launches].map(([pid, { value }]) => [pid, value]))),
-        ),
-      isSpared: (pid) =>
-        readLaunches([pid]).pipe(
-          Effect.map((launches) => isMacApp(launches.get(pid)?.executable ?? "")),
+      readLaunches: (pids) =>
+        readInParts(pids, MacProcessEnvironment.readMacProcessArguments).pipe(
+          Effect.map((found) => new Map([...found].map(([pid, text]) => [pid, text.split("\0")]))),
         ),
     }),
     wrap: ({ command, args, name }) =>
@@ -971,47 +958,50 @@ export const make = Effect.gen(function* () {
     } satisfies AgentControlGroups;
   });
 
-  const { currentPid: launcherPid } = yield* ProcessLauncher.ProcessLauncher;
+  const { identity } = PosixProcessTree.makePosixProcessTreeController(platform);
   const readProcFile = (pid: number | "self", file: string) =>
     fileSystem.readFileString(`/proc/${pid}/${file}`).pipe(Effect.orElseSucceed(() => ""));
   const killUnscopedCommands = makeKillCommands({
     environment: hostEnvironment,
-    launcherPid,
+    launcherPid: (yield* ProcessLauncher.ProcessLauncher).currentPid,
+    // Each read is synchronous, so a long list is read in parts between other work.
     listProcesses: fileSystem.readDirectory("/proc").pipe(
-      Effect.map((entries) => {
-        const { identity } = PosixProcessTree.makePosixProcessTreeController(platform);
-        return new Map(
-          entries.flatMap((entry) => {
-            const found = /^\d+$/.test(entry) ? identity(Number(entry)) : undefined;
-            return found === undefined || PosixProcessTree.posixProcessIsZombie(found)
-              ? []
-              : [[found.pid, { ppid: found.ppid, startedAt: found.startTime }] as const];
-          }),
-        );
-      }),
+      Effect.flatMap((entries) =>
+        Effect.forEach(Arr.chunksOf(entries, 64), (chunk) =>
+          Effect.as(
+            Effect.yieldNow,
+            chunk.flatMap((entry) => identity(Number(entry)) ?? []),
+          ),
+        ),
+      ),
+      Effect.map(
+        (parts) =>
+          new Map(
+            parts
+              .flat()
+              .filter((found) => !PosixProcessTree.posixProcessIsZombie(found))
+              .map(({ pid, ppid, startTime }) => [pid, { ppid, startedAt: Number(startTime) }]),
+          ),
+      ),
       Effect.orElseSucceed(() => undefined),
     ),
-    readVariable: (pids, variable) =>
-      Effect.forEach(
-        pids,
-        (pid) =>
-          Effect.map(readProcFile(pid, "environ"), (environ) => {
-            const entry = environ.split("\0").find((entry) => entry.startsWith(`${variable}=`));
-            return [pid, entry?.slice(variable.length + 1)] as const;
-          }),
-        { concurrency: 16 },
-      ).pipe(Effect.map((values) => new Map(values))),
-    // Rootless containers share helpers that run in a user namespace mapping subordinate ids.
-    isSpared: (pid) =>
-      Effect.zipWith(
-        readProcFile("self", "uid_map"),
-        readProcFile(pid, "uid_map"),
-        (own, map) => map !== own && map.trim().split("\n").length > 1,
-      ),
+    readLaunches: Effect.fnUntraced(function* (pids) {
+      const own = yield* readProcFile("self", "uid_map");
+      const read = Effect.fnUntraced(function* (pid: number) {
+        const users = yield* readProcFile(pid, "uid_map");
+        // Rootless containers share helpers in a user namespace that maps subordinate ids.
+        if (users !== own && users.trim().includes("\n")) return [];
+        const launch = yield* readProcFile(pid, "cmdline");
+        return launch === ""
+          ? []
+          : [[pid, `${launch}${yield* readProcFile(pid, "environ")}`.split("\0")] as const];
+      });
+      return new Map((yield* Effect.forEach(pids, read, { concurrency: 16 })).flat());
+    }),
   });
   const killCommands: AgentScopeShape["killCommands"] = (input) =>
     Effect.flatMap(systemd, (scope) =>
-      scope === undefined ? killUnscopedCommands(input) : input.beforeKill,
+      scope === undefined ? killUnscopedCommands(input) : Effect.void,
     );
 
   const clear: AgentScopeShape["clear"] = Effect.fn("agentScope.clear")(function* (threadId) {

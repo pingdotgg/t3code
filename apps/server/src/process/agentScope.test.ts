@@ -699,11 +699,7 @@ describe("AgentScope service", () => {
           Effect.provideService(HostProcess.Platform, "linux"),
           Effect.provideService(HostProcess.Environment, {}),
         );
-        yield* scope.killCommands!({
-          threadId: "a",
-          owner: session,
-          beforeKill: Effect.sync(() => expect(agent.exitCode).toBe(null)),
-        });
+        yield* scope.killCommands!({ threadId: "a", owner: session });
         expect(yield* Effect.promise(() => exited)).toEqual([7, null]);
         expect(others.map((child) => child.exitCode ?? child.signalCode)).toEqual([
           null,
