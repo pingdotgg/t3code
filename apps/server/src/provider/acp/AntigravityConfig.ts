@@ -36,8 +36,8 @@ export const antigravityServesT3Code = (version: string) => {
 // 1.5.26 keeps each session's MCP headers apart, and 1.6.1 runs a resumed session's commands in its
 // new directory.
 const SHARED_PROCESS_RELEASE = [1, 6, 1] as const;
-// Opt-in: agy keeps some state per process, such as workspaces and MCP server names, so
-// sessions that share one can affect each other.
+// Opt-in: agy keeps some state per process, such as MCP server names, so sessions that share one
+// can affect each other.
 const SWITCHED_ON = ["1", "true", "yes", "on"];
 
 /** Whether threads can share one `agy acp`. Windows has no shell shim for their variables. */

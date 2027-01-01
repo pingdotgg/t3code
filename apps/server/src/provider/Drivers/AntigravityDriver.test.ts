@@ -479,7 +479,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "shares an Antigravity process only between threads with the same workspace roots",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        const h = yield* makeHarness({
+          environment: [{ name: "T3CODE_ANTIGRAVITY_SHARED_PROCESS", value: "1" }],
+        });
         h.controls.selected = yield* h.makeExecutable("1.6.7", { agentVersion: "1.6.7" });
         const first = yield* h.fs.makeTempDirectoryScoped();
         const second = yield* h.fs.makeTempDirectoryScoped();
