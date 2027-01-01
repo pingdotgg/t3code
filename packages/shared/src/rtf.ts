@@ -178,7 +178,9 @@ function rtfDecoder(label: string): RtfDecoder {
 function macAsianRtfDecoder(label: string): RtfDecoder {
   const decoder = rtfDecoder(label);
   const startsPair = (byte: number) =>
-    byte > 0x80 && byte < 0xfd && (label === "gbk" || byte < 0xa0 || byte > 0xdf);
+    label === "gbk"
+      ? byte >= 0x81 && byte <= 0xfe
+      : (byte >= 0x81 && byte <= 0x9f) || (byte >= 0xe0 && byte <= 0xfc);
   return {
     decode: (bytes) => {
       let text = "";
