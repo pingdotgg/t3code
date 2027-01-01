@@ -11586,11 +11586,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Git exits with the hook's own code. 128 is its own failure, and a killed Git has none: either
     // can leave half a checkout.
     if (!launchId || !folder || error?.exitCode === undefined || error.exitCode === 128) return;
-    // Before 2.36 Git cannot run a hook by itself.
+    // Before 2.36 Git cannot run a hook by itself. Later ones exit 129 for help, and 0 from 2.56.
     const help = yield* executeGit("GitVcsDriver.createWorktree.hookHelp", cwd, ["hook", "-h"], {
       allowNonZeroExit: true,
     });
-    if (help.exitCode !== 129) return;
+    if (help.exitCode !== 129 && help.exitCode !== 0) return;
     const identity = yield* checkoutIdentity(cwd, folder, branch);
     if (identity) failedCheckouts.set(launchId, { path: folder, branch, identity });
   });
