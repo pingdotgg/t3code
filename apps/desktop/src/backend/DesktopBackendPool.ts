@@ -190,10 +190,11 @@ export const layer = Layer.effect(
         ? Effect.void
         : wslEnvironment.updateMarker(run.runningDistro, run.wslT3Home ?? null, action);
     // The updater's marker outlives the restart, so finding it at the primary's readiness means
-    // this launch follows an update. From then on every ready WSL backend ends its own handoff.
+    // this launch follows an update. Each WSL backend then ends its own handoff, once.
     let endingUpdateHandoff = false;
     // WSL backends that were ready before the primary found the marker.
     const readyWslRuns = new Map<BackendInstanceId, WslRun>();
+    const releasedWslInstances = new Set<BackendInstanceId>();
     const publishedWslRuns = yield* Ref.make<ReadonlyArray<WslRun>>([]);
     // The server publishes its runtime after HTTP readiness. Until then an SSH launcher
     // finds nothing to adopt, so dropping the marker earlier lets it start a competing server.
@@ -209,6 +210,7 @@ export const layer = Layer.effect(
       endingUpdateHandoff = true;
       yield* setWslUpdateMarker(run, "release");
       const readyRuns = [...readyWslRuns.values()];
+      for (const id of readyWslRuns.keys()) releasedWslInstances.add(id);
       readyWslRuns.clear();
       yield* Effect.forEach(readyRuns, (ready) => setWslUpdateMarker(ready, "release"), {
         concurrency: "unbounded",
@@ -425,6 +427,19 @@ export const layer = Layer.effect(
       Effect.withSpan("desktop.backendPool.cancelUpdateHandoff"),
     );
 
+    const noteWslReady = (id: BackendInstanceId, run: WslRun) =>
+      Effect.suspend(() => {
+        if (run.runningDistro === undefined) return Effect.void;
+        if (!endingUpdateHandoff) {
+          readyWslRuns.set(id, run);
+          return Effect.void;
+        }
+        if (releasedWslInstances.has(id)) return Effect.void;
+        releasedWslInstances.add(id);
+        // Forked: readiness must not wait on wsl.exe.
+        return Effect.forkIn(setWslUpdateMarker(run, "release"), layerScope).pipe(Effect.asVoid);
+      });
+
     const register: DesktopBackendPool["Service"]["register"] = (spec) =>
       Effect.suspend(() =>
         SynchronizedRef.modifyEffect(
@@ -453,12 +468,9 @@ export const layer = Layer.effect(
               const instance = yield* DesktopBackendManager.makeBackendInstance({
                 ...spec,
                 onReady: (httpBaseUrl, pid, run) =>
-                  (endingUpdateHandoff
-                    ? setWslUpdateMarker(run, "release")
-                    : Effect.sync(() => {
-                        if (run.runningDistro !== undefined) readyWslRuns.set(spec.id, run);
-                      })
-                  ).pipe(Effect.andThen(spec.onReady?.(httpBaseUrl, pid, run) ?? Effect.void)),
+                  noteWslReady(spec.id, run).pipe(
+                    Effect.andThen(spec.onReady?.(httpBaseUrl, pid, run) ?? Effect.void),
+                  ),
               }).pipe(Scope.provide(instanceScope), Effect.provide(factoryContext));
               const next = new Map(current);
               next.set(spec.id, {

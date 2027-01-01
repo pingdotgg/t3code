@@ -1033,7 +1033,8 @@ const updateWslMarkerImpl = Effect.fn("desktop.wsl.updateMarkerImpl")(function* 
   yield* Effect.logWarning("Could not update the WSL update-in-progress marker.", {
     distro,
     action,
-    detail: `${result.stdout}${result.stderr}`.trim().slice(-500) || `exit ${result.exitCode}`,
+    transportFailure: result.transportFailure,
+    exitCode: result.exitCode,
   });
 });
 

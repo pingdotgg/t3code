@@ -742,13 +742,14 @@ process.exit(0);
       assert.isFalse(completed);
       // An idle launcher must not make an SSH launch wait for a server it is not starting.
       assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
-      // An update that never reopened the app leaves its marker behind; it must not hold the home.
-      const expiredAt = (yield* TestClock.withLive(Clock.currentTimeMillis)) - 1;
+      // An update that never reopened the app leaves its marker behind. Past the five minutes an
+      // install may take, it must not hold the home.
+      const abandonedAt = (yield* TestClock.withLive(Clock.currentTimeMillis)) - 5 * 60_000 - 1;
       yield* fs.writeFileString(
         path.join(root, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
         JSON.stringify({
-          startedAt: expiredAt - DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
-          expiresAt: expiredAt,
+          startedAt: abandonedAt,
+          expiresAt: abandonedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
         }),
       );
       otherOwner.close();
@@ -817,7 +818,8 @@ process.exit(0);
         },
       );
       const markerPath = path.join(root, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
-      const startedAt = yield* TestClock.withLive(Clock.currentTimeMillis);
+      // A slow install: the marker's minute, which only bounds an SSH launch's wait, is long over.
+      const startedAt = (yield* TestClock.withLive(Clock.currentTimeMillis)) - 2 * 60_000;
       yield* fs.writeFileString(
         markerPath,
         JSON.stringify({ startedAt, expiresAt: startedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS }),

@@ -74,9 +74,11 @@ const LOCK_ATTEMPTS = 240;
 // Match contracts' SERVER_EXIT_CODE_STATE_DIR_OWNED without depending on Effect.
 const STATE_DIR_OWNED_EXIT_CODE = 78;
 const STATE_DIR_OWNER_POLL_MS = 30_000;
-// Match contracts' DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE and _TTL_MS without depending on Effect.
+// Match contracts' DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE without depending on Effect.
 const DESKTOP_UPDATE_MARKER_FILE = "desktop-update-in-progress";
-const DESKTOP_UPDATE_TTL_MS = 60_000;
+// The marker's own expiry is how long an SSH launch waits, and a Windows install can outlast it.
+// Match the desktop's INSTALL_APPLY_GRACE_MS, the longest it gives an install to apply.
+const DESKTOP_UPDATE_HOLD_MS = 5 * 60_000;
 
 type TerminalStatus = "committed" | "rolled-back" | "failed";
 type ChildRole = "active" | "trial";
@@ -1560,7 +1562,7 @@ export async function stateDirOwned(baseDir: string): Promise<boolean> {
   return legacyOwnerStartedBeforeRecord(output, recordedAt, platform);
 }
 
-/** Whether the desktop app's updater still asks other servers to leave this T3 home alone. */
+/** Whether a desktop app that closed to install an update may still reopen on this T3 home. */
 async function desktopUpdateInProgress(baseDir: string): Promise<boolean> {
   let marker: unknown;
   try {
@@ -1572,12 +1574,12 @@ async function desktopUpdateInProgress(baseDir: string): Promise<boolean> {
   }
   if (typeof marker !== "object" || marker === null) return false;
   const startedAt = "startedAt" in marker ? marker.startedAt : undefined;
-  const expiresAt = "expiresAt" in marker ? marker.expiresAt : undefined;
-  if (typeof startedAt !== "number" || typeof expiresAt !== "number") return false;
+  if (typeof startedAt !== "number") return false;
   // oxlint-disable-next-line effecttsgo/global-date -- Standalone launcher has no Effect runtime; the marker holds wall-clock times.
   const now = Date.now();
-  // A marker from a skewed clock or a crashed update must not hold the home past one lifetime.
-  return startedAt <= now && now < Math.min(expiresAt, startedAt + DESKTOP_UPDATE_TTL_MS);
+  // The desktop removes the marker once it is back. One from a skewed clock or an update that
+  // never reopened the app must not hold the home for longer than an install can take.
+  return startedAt <= now && now < startedAt + DESKTOP_UPDATE_HOLD_MS;
 }
 
 const stopMarkerPath = (baseDir: string) =>
@@ -2315,7 +2317,7 @@ export class Launcher {
     }
     if (this.#timer === undefined || this.#child !== null) return;
     // An updating desktop app is closed for longer than two probes and reopens on this home. Its
-    // marker counts as the owner, so the two free probes only start once the marker has expired.
+    // marker counts as the owner, so the two free probes only start once the marker is gone.
     const owned =
       (await stateDirOwned(this.#baseDir)) || (await desktopUpdateInProgress(this.#baseDir));
     // A stop during the probe clears the timer.
