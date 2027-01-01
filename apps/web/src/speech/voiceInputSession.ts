@@ -5,24 +5,28 @@ import {
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
-  type VoiceRecordingHandler,
   type VoiceInputFailure,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
+import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
-  ClientSettings,
-  EnvironmentId,
   EnvironmentSpeechStatus,
   SpeechCustomWords,
   SpeechPostProcessingOptions,
   SpeechStreamText,
   SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
-import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
+} from "@t3tools/contracts/speech";
+import { encodeSpeechWav, resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
@@ -49,6 +53,7 @@ export const IDLE_VOICE_STATE: VoiceInputState = { phase: "idle", error: null, e
 type DraftInput = {
   readonly text: string;
   readonly selection: { readonly start: number; readonly end: number };
+  readonly appendBoundary?: VoiceDraftSnapshot["appendBoundary"];
 };
 
 /** What a recording needs from its editor, read once when it starts. */
@@ -64,13 +69,17 @@ export type VoiceRecordingContext = {
 };
 
 export type VoiceInputTarget = {
-  readonly attachRecording?: VoiceRecordingHandler | null;
+  readonly attachRecording?:
+    | ((wav: Uint8Array<ArrayBuffer>, addition: AttachmentAddition) => Promise<void>)
+    | null;
   readonly ownerKey: string;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
   /** A target that can outlive its editor (a thread draft) keeps recording when the owner changes. */
   readonly persistent: boolean;
   readonly open: (() => void) | null;
+  readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
+  readonly waitForSubmission?: VoiceInputControllerDependencies["waitForDraft"];
   readonly readDraft: () => DraftInput | null;
   readonly commitDraft: (text: string, selection: DraftInput["selection"]) => void;
   readonly readContext: () => VoiceRecordingContext;
@@ -83,6 +92,7 @@ export type VoiceInputSessionSnapshot = {
   readonly recordingStartedAt: number | null;
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
+  readonly sendPending: boolean;
 };
 
 export type VoiceInputSessionActivity = {
@@ -135,6 +145,7 @@ export class VoiceInputSession {
     target: null,
     recordingStartedAt: null,
     draftHadText: false,
+    sendPending: false,
   };
   private activity = SILENT_ACTIVITY;
   // Kept here, not in a meter, so a meter that remounts (a thread switch) draws the same recording.
@@ -249,11 +260,25 @@ export class VoiceInputSession {
       recorder: platform.recorder,
       canStart: () => !this.target?.attachRecording || readRawAudioChoice() === true,
       getRecordingHandler: () => {
-        const target = this.target;
-        const attach = target?.attachRecording;
-        if (!target || !attach) return null;
+        if (!this.target?.attachRecording) return null;
         return async (uri, options) => {
-          await attach(uri, options);
+          // The recording has ended: what joins the draft while it is read goes behind it.
+          const addition = beginAttachmentAddition();
+          try {
+            const response = await fetch(uri, { signal: options.signal });
+            const samples = new Float32Array(await response.arrayBuffer());
+            options.signal.throwIfAborted();
+            // An editor that remounted during the read has replaced the target.
+            const attach = this.target?.attachRecording;
+            if (!attach) throw translatableError(msg("This draft is no longer available."));
+            await attach(encodeSpeechWav(samples), addition);
+          } finally {
+            endAttachmentAddition(addition);
+          }
+          const target = this.target;
+          if (!target) return;
+          const waiting = this.pendingSubmission && target.waitForSubmission?.(options.signal);
+          if (waiting) await waiting;
           if (!options.signal.aborted && this.pendingSubmission?.ownerKey === target.ownerKey) {
             const draft = target.readDraft();
             if (draft) this.pendingSubmission.text = draft.text;
@@ -276,6 +301,14 @@ export class VoiceInputSession {
           description: detail ? `${detail} ${added}` : added,
         });
       },
+      waitForDraft: (signal) => {
+        const target = this.target;
+        const waiting = this.pendingSubmission && target?.waitForSubmission?.(signal);
+        if (!waiting) return target?.waitForDraft?.(signal);
+        return waiting.then(() =>
+          signal.aborted ? undefined : this.target?.waitForDraft?.(signal),
+        );
+      },
       readDraft: (): VoiceDraftSnapshot | null => {
         const target = this.target;
         const draft = target?.readDraft();
@@ -292,7 +325,12 @@ export class VoiceInputSession {
         if (this.disposed) return;
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
-        this.publish({ ...this.snapshot, state, recordingStartedAt });
+        this.publish({
+          ...this.snapshot,
+          state,
+          recordingStartedAt,
+          sendPending: voiceInputBlocksSubmission(state) && this.pendingSubmission !== null,
+        });
         if (this.target?.attachRecording) {
           for (const listener of registryListeners) listener();
         }
@@ -380,6 +418,7 @@ export class VoiceInputSession {
       return false;
     }
     this.pendingSubmission = { ownerKey, submit };
+    this.publish({ ...this.snapshot, sendPending: true });
     if (this.controller.currentState.phase === "recording") {
       void this.controller.stop();
     }
@@ -503,6 +542,11 @@ function activeRecording() {
   return null;
 }
 
+export function cancelRawRecordingMatching(matches: (ownerKey: string) => boolean): void {
+  const recording = activeRecording();
+  if (recording?.ownerKey && matches(recording.ownerKey)) recording.cancel();
+}
+
 export function useRetainedVoiceInputSession(input: {
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;
@@ -534,6 +578,7 @@ const IDLE_SNAPSHOT: VoiceInputSessionSnapshot = {
   target: null,
   recordingStartedAt: null,
   draftHadText: false,
+  sendPending: false,
 };
 const noSubscription = () => () => {};
 
@@ -590,6 +635,18 @@ export function useVoiceOwnerPresented(ownerKey: string | null): boolean {
     subscribePresentation,
     () => ownerKey !== null && presentedOwners.has(ownerKey),
   );
+}
+
+export function backgroundVoiceInput() {
+  for (const session of sessions.keys()) {
+    if (
+      session.ownerKey !== null &&
+      !presentedOwners.has(session.ownerKey) &&
+      voiceInputBlocksSubmission(session.state)
+    )
+      return session;
+  }
+  return null;
 }
 
 export function hasPresentedActiveVoiceInput(): boolean {

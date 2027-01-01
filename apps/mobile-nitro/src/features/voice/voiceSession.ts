@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   VoiceInputController,
+  retriesKeptDictation,
   resolveVoiceInputState,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
@@ -13,7 +14,7 @@ import {
   type VoiceRecorder,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -22,9 +23,15 @@ import { useSyncExternalStore } from "react";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { whenLaunchSettled } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import {
+  dictationEnabledAtom,
+  disconnectedVoiceDestinationAtom,
+  getNativeVoice,
+  voiceRouteAtom,
+} from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -140,8 +147,6 @@ export type VoiceInputSnapshot = {
   readonly focusedOwners: ReadonlySet<string>;
   /** A send waits until the recording or transcript is in the owner's draft. */
   readonly pendingSend: { readonly ownerKey: string; readonly committed: boolean } | null;
-  /** The draft already held text when this recording began, so its meter must not cover it. */
-  readonly draftHadText: boolean;
   readonly rawAudio: boolean;
 };
 
@@ -153,7 +158,6 @@ const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
   levels: SILENT_LEVELS,
   focusedOwners: new Set(),
   pendingSend: null,
-  draftHadText: false,
   rawAudio: false,
 };
 
@@ -177,7 +181,6 @@ function canStartVoice(rawAudio: boolean): boolean {
 class GlobalVoiceSession {
   private controller: VoiceInputController | null = null;
   private target: VoiceInputTarget | null = null;
-  private startText: string | null = null;
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
@@ -217,19 +220,17 @@ class GlobalVoiceSession {
     this.publish({ ...this.snapshot, focusedOwners, pendingSend });
   }
 
-  start(target: VoiceInputTarget): Promise<void> {
+  start(requested: VoiceInputTarget): Promise<void> {
+    const target = retriesKeptDictation(this.snapshot, requested.ownerKey)
+      ? { ...requested, recordingHandler: null }
+      : requested;
     const rawAudio = target.recordingHandler !== null;
     if (!canStartVoice(rawAudio)) return Promise.resolve();
     const controller = this.ensureController();
     if (voiceInputBlocksSubmission(controller.currentState)) return Promise.resolve();
     this.target = target;
     this.setPendingSend(null);
-    this.startText = target.readDraft()?.text ?? null;
-    this.publish({
-      ...this.snapshot,
-      rawAudio,
-      draftHadText: (this.startText?.trim().length ?? 0) > 0,
-    });
+    this.publish({ ...this.snapshot, rawAudio });
     return controller.start();
   }
 
@@ -263,6 +264,10 @@ class GlobalVoiceSession {
     }
     this.setPendingSend(null);
     return true;
+  }
+
+  cancelPendingSend(ownerKey: string): void {
+    if (this.snapshot.pendingSend?.ownerKey === ownerKey) this.setPendingSend(null);
   }
 
   cancel(ownerKey?: string | null): void {
@@ -308,7 +313,9 @@ class GlobalVoiceSession {
       }
     });
     this.controller = new VoiceInputController({
+      retryFailedRecording: true,
       recorder: this.recorder,
+      recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       getTranscriber: () => {
@@ -338,10 +345,7 @@ class GlobalVoiceSession {
       },
       releaseRecording: () => getNativeVoice().releaseRecording(),
       deleteRecording: (path) => getNativeVoice().deleteRecording(path),
-      readDraft: () => {
-        const draft = this.target?.readDraft() ?? null;
-        return draft?.text === this.startText ? draft : null;
-      },
+      readDraft: () => this.target?.readDraft() ?? null,
       commitDraft: (text, selection) => this.target?.commitDraft(text, selection),
       onDraftCommitted: () => {
         const pending = this.snapshot.pendingSend;
@@ -466,8 +470,12 @@ const localSpeechListeners = new Set<() => void>();
 
 function probeLocalSpeech(): void {
   const generation = ++localSpeechProbeGeneration;
-  void Promise.resolve()
-    .then(() => getNativeVoice().hasOnDeviceSpeech())
+  // The Android probe binds the system speech service on the main thread, so it waits for launch.
+  void whenLaunchSettled()
+    // Render and subscribe both ask at launch; only the newest probe reaches the service.
+    .then(() =>
+      generation === localSpeechProbeGeneration ? getNativeVoice().hasOnDeviceSpeech() : false,
+    )
     .catch(() => false)
     .then((available) => {
       if (generation !== localSpeechProbeGeneration || available === localSpeechAvailable) return;
@@ -521,6 +529,7 @@ export function useLocalSpeechAvailable(): boolean {
 export function useGlobalVoiceInput() {
   const enabled = useAtomValue(dictationEnabledAtom);
   const route = useAtomValue(voiceRouteAtom);
+  const disconnectedDestination = useAtomValue(disconnectedVoiceDestinationAtom);
   const snapshot = useSyncExternalStore(
     globalVoiceSession.subscribe,
     globalVoiceSession.getSnapshot,
@@ -533,6 +542,7 @@ export function useGlobalVoiceInput() {
     ...snapshot,
     state: resolveVoiceInputState(snapshot.state, m),
     isAvailable,
+    disconnectedDestination,
     canRetry: !snapshot.rawAudio && isAvailable,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,

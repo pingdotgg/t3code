@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
@@ -41,7 +42,6 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         identity?.rootPath === undefined ? "" : NodeFS.realpathSync.native(identity.rootPath);
       const resolvedCwd = NodeFS.realpathSync.native(cwd);
 
-      expect(identity).not.toBeNull();
       expect(identity?.canonicalKey).toBe("github.com/t3tools/t3code");
       expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(normalizeResolvedPath(resolvedCwd));
       expect(identity?.displayName).toBe("T3Tools/t3code");
@@ -177,7 +177,6 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         identity?.rootPath === undefined ? "" : NodeFS.realpathSync.native(identity.rootPath);
       const resolvedRepoRoot = NodeFS.realpathSync.native(repoRoot);
 
-      expect(identity).not.toBeNull();
       expect(identity?.canonicalKey).toBe("github.com/t3tools/t3code");
       expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(
         normalizeResolvedPath(resolvedRepoRoot),
@@ -217,8 +216,29 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         expect(yield* resolver.resolve(path.join(nonGitDir, "deleted"))).toBeNull();
         expect(runs).toEqual([]);
 
-        expect(yield* resolver.resolve(nonGitDir)).toBeNull();
+        const child = path.join(nonGitDir, "child");
+        yield* fileSystem.makeDirectory(child);
+        expect(yield* resolver.resolve(child)).toBeNull();
         expect(bareProbes()).toEqual([]);
+
+        // Git already found nothing here, so an expired miss does not start it again.
+        runs.length = 0;
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* resolver.resolve(child)).toBeNull();
+        expect(runs).toEqual([]);
+
+        // Git before 2.38 also finds a Git directory in a parent, which has a HEAD but no .git.
+        const parentHead = path.join(nonGitDir, "HEAD");
+        yield* fileSystem.writeFileString(parentHead, "ref: refs/heads/main\n");
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* resolver.resolve(child)).toBeNull();
+        expect(runs).toEqual([["-C", child, "rev-parse", "--show-toplevel"]]);
+        yield* fileSystem.remove(parentHead);
+
+        yield* git(nonGitDir, ["init"]);
+        yield* git(nonGitDir, ["remote", "add", "origin", "https://github.com/me/new.git"]);
+        yield* TestClock.adjust("2 minutes");
+        expect((yield* resolver.resolve(child))?.canonicalKey).toBe("github.com/me/new");
 
         expect(yield* resolver.resolve(gitDir)).toBeNull();
       }).pipe(Effect.provide(ProcessRunner.layer)),
@@ -255,7 +275,12 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
               runs.push(input.args);
               return runner.run({
                 ...input,
-                env: { ...input.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" },
+                env: {
+                  GIT_CONFIG: includedConfig,
+                  ...input.env,
+                  GIT_CONFIG_GLOBAL: globalConfig,
+                  GIT_CONFIG_NOSYSTEM: "1",
+                },
               });
             }),
         }),
@@ -353,11 +378,29 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           yield* git(cwd, ["remote", "add", "upstream", "git@github.com:T3Tools/previous.git"]);
         }
 
-        const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-        const initialIdentity = yield* resolver.resolve(cwd);
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const runs: Array<ReadonlyArray<string>> = [];
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.suspend(() => {
+                runs.push(input.args);
+                return runner.run({
+                  ...input,
+                  env: { ...input.env, GIT_CONFIG_GLOBAL: `${cwd}/none`, GIT_CONFIG_NOSYSTEM: "1" },
+                });
+              }),
+          }),
+        );
+        // Git reports the physical root; a symlinked temp folder would always be read again.
+        const root = NodeFS.realpathSync.native(cwd);
+        const initialIdentity = yield* resolver.resolve(root);
         expect(initialIdentity?.canonicalKey).toBe(
           change === "add" ? "github.com/julius/t3code" : "github.com/t3tools/previous",
         );
+        runs.length = 0;
+        expect(yield* resolver.resolve(root, { refresh: true })).toEqual(initialIdentity);
+        expect(runs).toEqual([]);
 
         yield* git(cwd, [
           "remote",
@@ -365,15 +408,14 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           "upstream",
           "git@github.com:T3Tools/t3code.git",
         ]);
-        expect(yield* resolver.resolve(cwd)).toEqual(initialIdentity);
-        const identity = yield* resolver.resolve(cwd, { refresh: true });
+        expect(yield* resolver.resolve(root)).toEqual(initialIdentity);
+        const identity = yield* resolver.resolve(root, { refresh: true });
 
-        expect(identity).not.toBeNull();
         expect(identity?.locator.remoteName).toBe("upstream");
         expect(identity?.canonicalKey).toBe("github.com/t3tools/t3code");
         expect(identity?.displayName).toBe("T3Tools/t3code");
-        expect(yield* resolver.resolve(cwd)).toEqual(identity);
-      }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+        expect(yield* resolver.resolve(root)).toEqual(identity);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   it.effect("reports a fork's own remote as origin next to the upstream identity", () =>
@@ -433,11 +475,55 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const identity = yield* resolver.resolve(cwd);
 
-      expect(identity).not.toBeNull();
       expect(identity?.canonicalKey).toBe("gitlab.com/t3tools/platform/t3code");
       expect(identity?.displayName).toBe("T3Tools/platform/t3code");
       expect(identity?.owner).toBe("T3Tools");
       expect(identity?.name).toBe("t3code");
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
+  // A stalled filesystem (a FUSE mount, a slow disk) makes Git time out. That says nothing about
+  // the repository, so it must not read as a confirmed "no identity" that splits a project group.
+  it.effect.each([["rev-parse"], ["remote"]] as const)(
+    "does not report a timed-out git %s as a resolved folder without a repository",
+    ([stalledCommand]) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-repository-identity-timeout-test-",
+        });
+        yield* git(cwd, ["init"]);
+        yield* git(cwd, ["remote", "add", "origin", "git@github.com:T3Tools/t3code.git"]);
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        let stalled = false;
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              stalled && input.command === "git" && input.args.includes(stalledCommand)
+                ? Effect.succeed({
+                    stdout: "",
+                    stderr: "",
+                    code: null,
+                    timedOut: true,
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                    stdoutInvalidUtf8: false,
+                    stderrInvalidUtf8: false,
+                  })
+                : runner.run(input),
+          }),
+        );
+
+        const resolved = yield* resolver.resolve(cwd);
+        expect(resolved?.canonicalKey).toBe("github.com/t3tools/t3code");
+
+        // An unchanged config would answer from the cache without running the stalled command.
+        yield* git(cwd, ["remote", "set-url", "origin", "git@github.com:T3Tools/renamed.git"]);
+        stalled = true;
+        const exit = yield* Effect.exit(resolver.resolve(cwd, { refresh: true }));
+
+        expect(Exit.isFailure(exit), "a Git timeout should fail the lookup").toBe(true);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 });

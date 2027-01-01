@@ -1,4 +1,4 @@
-import { formatFilePathPosition, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { formatFilePathPosition, resolveLiteralFilePath } from "@t3tools/shared/fileLinks";
 
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import type { MarkdownFileLinkMeta } from "./markdown-links";
@@ -19,7 +19,7 @@ export async function resolveMarkdownFileHostPath(input: {
       ? await input.findWorkspaceMatch(meta.workspaceLookupPath)
       : null;
   return match && cwd
-    ? { absolutePath: resolvePathLinkTarget(match, cwd), matched: true }
+    ? { absolutePath: resolveLiteralFilePath(match, cwd), matched: true }
     : { absolutePath: meta.filePath, matched: false };
 }
 
@@ -42,7 +42,7 @@ export function markdownFileCopyPaths(
     fullPath,
     relativePath: formatFilePathPosition({
       ...meta,
-      path: workspaceRelativeFilePath(hostPath.absolutePath, cwd) ?? meta.filePath,
+      path: workspaceRelativeFilePath(hostPath.absolutePath, cwd) ?? hostPath.absolutePath,
     }),
   };
 }

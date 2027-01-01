@@ -1,17 +1,38 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { runWhenFibersWait } from "@t3tools/client-runtime/platform";
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import {
+  holdUpdateGroupsForLaunch,
+  pauseUpdateGroups,
+} from "@t3tools/client-runtime/state/grouped-updates";
+import { createFirstListReadAtom } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { Observe } from "expo-observe";
 import * as SplashScreen from "expo-splash-screen";
-import { Dimensions, Platform } from "react-native";
+import { setLocale } from "gt-react-native";
+import { AppState, Dimensions, Platform } from "react-native";
 
+import { appState } from "./connection/background-activity";
 import { environmentCatalog } from "./connection/catalog";
+import { expectHomeShells, readHomeShells } from "./connection/environment-cache-store";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
+import { relaySessionRestore } from "./features/cloud/relaySessionRestore";
+import { savedLanguageLocales } from "./i18n/savedLanguage";
 import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
+import {
+  openLaunchPaintGate,
+  openLaunchPaintGateInBackground,
+  shutLaunchPaintGate,
+} from "./lib/launchPaintGate";
+import { whenLaunchSplashHidden } from "./lib/launch-splash";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
-import { shellCachesReadAtom } from "./state/shell";
+import { serverEnvironment } from "./state/server";
+import { environmentShell, shellCachesReadAtom } from "./state/shell";
+import { showStartupShells } from "./state/startup-shells";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -79,13 +100,85 @@ function startRememberedThreadPreopen(): () => void {
   return stop;
 }
 
+/** Loads the saved language while App loads, which draws nothing until it is there. */
+function startSavedLanguage(): () => void {
+  let unsubscribe: (() => void) | null = null;
+  const stop = () => {
+    unsubscribe?.();
+    unsubscribe = null;
+  };
+  const onPreferences = () => {
+    const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+    if (AsyncResult.isInitial(preferences)) return;
+    stop();
+    const language = AsyncResult.isSuccess(preferences) ? preferences.value.language : undefined;
+    // I18nProvider tries again, and falls back to English.
+    void setLocale(savedLanguageLocales(language).catalogLocale).catch(() => {});
+  };
+  unsubscribe = appAtomRegistry.subscribe(mobilePreferencesAtom, onPreferences);
+  onPreferences();
+  return stop;
+}
+
+/** Names the last signed-in account once the saved machines are known, before any answers. */
+function startRelaySessionRestore(): () => void {
+  let unsubscribe: (() => void) | null = null;
+  const stop = () => {
+    unsubscribe?.();
+    unsubscribe = null;
+  };
+  const onCatalog = () => {
+    const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+    if (!catalog.isReady) return;
+    stop();
+    relaySessionRestore.restore(catalog.entries.values());
+  };
+  unsubscribe = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onCatalog);
+  onCatalog();
+  return stop;
+}
+
+/** Android stops JS timers in the background, where a queued message still waits to be sent. */
+function pauseUpdateGroupsInBackground(): () => void {
+  if (Platform.OS !== "android") return () => {};
+  const onState = (state: string | null | undefined) => pauseUpdateGroups(state === "background");
+  onState(AppState.currentState);
+  const subscription = AppState.addEventListener("change", onState);
+  return () => subscription.remove();
+}
+
+shutLaunchPaintGate();
+// Before the mount below, which loads the caches that the home shells stand in for.
+const provideHomeShells = expectHomeShells();
+
 const startupDisposers = [
+  pauseUpdateGroupsInBackground(),
+  openLaunchPaintGateInBackground(appState),
   // Mounts the connection catalog and fans out to each enabled environment's cached shell
   // and opening-session sync before App's UI module graph evaluates.
   appAtomRegistry.mount(shellCachesReadAtom),
   appAtomRegistry.mount(mobilePreferencesAtom),
+  startSavedLanguage(),
+  startRelaySessionRestore(),
   startRememberedThreadPreopen(),
 ];
+
+const releaseUpdateGroups = holdUpdateGroupsForLaunch(
+  appAtomRegistry,
+  createFirstListReadAtom({
+    catalogValueAtom: environmentCatalog.catalogValueAtom,
+    cachedRowsAtom: environmentShell.cachedRowsAtom,
+    configCacheReadAtom: serverEnvironment.configCacheReadAtom,
+  }),
+);
+whenLaunchSplashHidden(() => {
+  // In a turn of its own, so that the first frame is not behind the redraw. What the hosts sent
+  // meanwhile goes first, and the one redraw then shows it.
+  setTimeout(() => {
+    openLaunchPaintGate();
+    runWhenFibersWait(releaseUpdateGroups);
+  }, 0);
+});
 
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of startupDisposers) dispose();
@@ -100,49 +193,48 @@ let earlyStartupReady: Promise<void> | null = null;
  */
 export function waitForEarlyStartup(): Promise<void> {
   earlyStartupReady ??= new Promise<void>((resolve) => {
-    let settled = false;
     let unsubCatalog: (() => void) | null = null;
     let capTimer: ReturnType<typeof setTimeout> | null = null;
-    let yieldTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const cleanup = () => {
-      unsubCatalog?.();
-      unsubCatalog = null;
-      if (capTimer !== null) {
-        clearTimeout(capTimer);
-        capTimer = null;
-      }
-      if (yieldTimer !== null) {
-        clearTimeout(yieldTimer);
-        yieldTimer = null;
-      }
-    };
 
     const done = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
+      if (capTimer !== null) clearTimeout(capTimer);
+      capTimer = null;
       resolve();
     };
 
+    // Outlives the cap: a catalog that loads after it still gets its rows on screen early.
     const onCatalog = () => {
-      if (settled) return;
       const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
       if (!catalog.isReady) return;
       unsubCatalog?.();
       unsubCatalog = null;
-      let hasEnabled = false;
-      for (const entry of catalog.entries.values()) {
-        if (entry.enabled) {
-          hasEnabled = true;
-          break;
-        }
-      }
-      if (!hasEnabled) {
+      const environmentIds = [...enabledEnvironmentIds(catalog)];
+      if (environmentIds.length === 0) {
+        provideHomeShells(new Map());
         done();
         return;
       }
-      yieldTimer = setTimeout(done, CONNECTION_KICKOFF_YIELD_MS);
+      // `runWhenFibersWait` has the limit from here. With many machines the kickoff can outlast
+      // the cap, and one that has not started its reads by now waits for all of App to load.
+      if (capTimer !== null) clearTimeout(capTimer);
+      capTimer = null;
+      setTimeout(
+        () =>
+          runWhenFibersWait(() => {
+            // Blocks the JS thread, so it runs once the connections have had their turn to send
+            // their first requests, and before App's UI graph holds the thread.
+            const shells = readHomeShells(environmentIds);
+            provideHomeShells(shells);
+            try {
+              showStartupShells(shells);
+            } catch (error) {
+              // The limit has ended, so only `done` loads App. Its own reads bring the rows.
+              Observe.reportError(error);
+            }
+            done();
+          }),
+        CONNECTION_KICKOFF_YIELD_MS,
+      );
     };
 
     capTimer = setTimeout(done, EARLY_STARTUP_CAP_MS);

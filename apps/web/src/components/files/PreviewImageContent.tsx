@@ -121,7 +121,7 @@ export default function PreviewImageContent(props: {
             ? `${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`
             : gt`Loading image…`}
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <FileSurfaceAction
             label={gt`Zoom out`}
             disabled={!natural.width || scale <= MIN_ZOOM}

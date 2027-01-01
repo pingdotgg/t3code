@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
@@ -14,13 +14,8 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { dismissKeyboard } from "../../ui/uikit.ts";
+import { useInputSaveLock } from "../../ui/useInputSaveLock.ts";
 import { issueTarget, refreshIssueLists, useIssueAccess } from "./issueAccess.ts";
-
-// Module-level, so the field is focused when it mounts and not again on each render.
-function focusOnMount(input: TextInputRef | null) {
-  input?.focus();
-}
 
 /** apps/mobile's IssueEditScreen: the issue's title or description, saved with Save. */
 export function IssueEditScreen() {
@@ -37,19 +32,24 @@ export function IssueEditScreen() {
   const original = detail ? (isTitle ? detail.title : detail.body) : null;
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
-  const [busy, setBusy] = useState(false);
+  const lock = useInputSaveLock();
+  const busy = lock.saving;
   const [error, setError] = useState<string | null>(null);
-  const inFlight = useRef(false);
+  const inputRef = useRef<TextInputRef | null>(null);
+  // Stable, so the field is focused when it mounts and not again on each render.
+  const focusOnMount = useCallback((input: TextInputRef | null) => {
+    inputRef.current = input;
+    input?.focus();
+  }, []);
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
   const invalid = isTitle && value.trim().length === 0;
   const canSave = allowed && !unchanged && !invalid && original !== null && !busy;
 
   const save = async () => {
-    if (!canSave || inFlight.current) return;
-    inFlight.current = true;
-    dismissKeyboard();
-    setBusy(true);
+    if (!canSave) return;
+    const text = lock.begin(inputRef.current, value);
+    if (text === null) return;
     setError(null);
     const failure = commandError(
       await runAtomCommand(
@@ -57,19 +57,18 @@ export function IssueEditScreen() {
         issues.update,
         {
           ...target,
-          input: { ...target.input, ...(isTitle ? { title: value.trim() } : { body: value }) },
+          input: { ...target.input, ...(isTitle ? { title: text.trim() } : { body: text }) },
         },
         { reportFailure: false },
       ),
     );
-    inFlight.current = false;
-    setBusy(false);
+    lock.end();
     if (failure !== null) {
       setError(failure);
       return;
     }
     refreshIssueLists(target.environmentId);
-    navigation.goBack();
+    if (navigation.isFocused()) navigation.goBack();
   };
 
   return (
@@ -80,7 +79,7 @@ export function IssueEditScreen() {
           subtitle: `${detail?.displayKey ?? params.issueKey} · ${params.scope}`,
         }}
       />
-      <ScrollPage gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+      <ScrollPage lazy gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
         {original === null ? (
           <View
             key="pending"
@@ -95,6 +94,7 @@ export function IssueEditScreen() {
           >
             <TextInput
               defaultValue={original}
+              {...lock.inputProps}
               multiline={!isTitle}
               placeholder={
                 isTitle

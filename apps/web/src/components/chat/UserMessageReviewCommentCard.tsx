@@ -7,12 +7,8 @@ import {
 } from "@t3tools/shared/reviewCommentFormat";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
-import {
-  DIFF_SURFACE_THEME_UNSAFE_CSS,
-  getRenderablePatch,
-  useDiffThemeName,
-  resolveFileDiffPath,
-} from "../../lib/diffRendering";
+import diffThemeCss from "../../lib/diffTheme.css?inline";
+import { getRenderablePatch, useDiffThemeName, resolveFileDiffPath } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
 import type { MarkdownExtensions } from "../../markdown/wordsHast";
@@ -41,7 +37,7 @@ export default function UserMessageReviewCommentCard({
   const sectionTitle = resolveReviewCommentSectionTitle(comment);
 
   return (
-    <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3">
+    <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3 [--code-block-backdrop:color-mix(in_srgb,var(--background)_70%,var(--message-surface))]">
       <div className="space-y-1">
         <div className="text-xs font-medium text-foreground">
           {formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)}
@@ -85,7 +81,7 @@ export default function UserMessageReviewCommentCard({
                 theme: diffThemeName,
                 themeType: renderedAppearance,
                 preferredHighlighter: PREFERRED_HIGHLIGHTER,
-                unsafeCSS: DIFF_SURFACE_THEME_UNSAFE_CSS,
+                unsafeCSS: diffThemeCss,
               }}
             />
           ))}

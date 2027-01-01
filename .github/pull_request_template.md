@@ -13,7 +13,22 @@ reproduction steps or environment where relevant. -->
 ## Change
 
 <!-- Explain how this fixes the problem. If it spans components or clients,
-explain why those changes are needed for the same fix. Split independent fixes. -->
+explain why those changes are needed for the same fix. Split independent fixes.
+If anything now waits, restarts or changes by default, say that first, with numbers. -->
+
+## Surfaces
+
+<!-- For each client line, say "done", or name the feature left out and the reason in
+docs/internals/18_client-parity.md that applies ("Electron pop-out", "mobile has no MCP settings page").
+The client-runtime and agents lines may say why none was needed ("rendering only", "no new capability").
+A follow-up, "deferred", "separate PR" or "N/A" is not a reason: every client ships in this PR.
+Delete this section only when the PR touches no client, contract or user-triggered capability. -->
+
+- Web / desktop:
+- Mobile (`apps/mobile`):
+- Nitro (`apps/mobile-nitro`, the future mobile client):
+- Shared logic in `client-runtime`:
+- Agents (MCP tool):
 
 ## Scope
 

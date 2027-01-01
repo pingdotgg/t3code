@@ -1,5 +1,6 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type MessageId, type RunId } from "@t3tools/contracts";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { Debouncer } from "@tanstack/react-pacer";
 import {
@@ -41,7 +42,7 @@ import {
   shouldReleaseTimelineAnchorForToolActivity,
 } from "../ChatView.logic";
 import type { Dispatch, RefObject } from "react";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
 import type { deriveThreadActivityRun } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import type { TimelineEntry } from "../../session-logic";
@@ -72,6 +73,8 @@ function createVisitScrollState(
     // thread switches. LegendList fires scroll events with isAtEnd=false while
     // initialScrollAtEnd is settling; hiding is always immediate.
     showScrollDebouncer: new Debouncer(() => showScrollToBottom(visit), { wait: 150 }),
+    /** The list's offset at the last end report; a change means the list itself moved. */
+    reportedOffset: undefined as number | undefined,
     positionedAnchor: null as MessageId | null,
     settledAnchor: null as MessageId | null,
     releaseAnchorScrollHold: null as (() => void) | null,
@@ -154,13 +157,19 @@ interface TimelineFollowInput {
   readonly routeThreadKey: string;
   readonly activeThreadKey: string | null;
   readonly isServerThread: boolean;
-  readonly serverProjection: ThreadStructure | null;
+  readonly detailLoaded: boolean;
+  /** User messages and question cards; held through tool calls. */
+  readonly conversationRows: ReadonlyArray<ThreadStructureVisibleTurnItem>;
+  /** Every row while a message is anchored, else empty: only the anchor reads work rows. */
+  readonly workRows: ReadonlyArray<ThreadStructureVisibleTurnItem>;
   readonly threadStatus: EnvironmentThreadStatus;
   readonly activeActivityRun: ReturnType<typeof deriveThreadActivityRun>;
   readonly activeRunningTurnId: RunId | null;
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly timelineAnchorMessageId: MessageId | null;
   readonly setTimelineAnchor: Dispatch<SetStateAction<TimelineAnchor>>;
+  /** Find in thread is open: the list holds its position instead of chasing the live end. */
+  readonly liveFollowPaused?: boolean;
 }
 
 async function scrollToTimelineBoundary(
@@ -214,14 +223,18 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     routeThreadKey,
     activeThreadKey,
     isServerThread,
-    serverProjection,
+    detailLoaded,
+    conversationRows,
+    workRows,
     threadStatus,
     activeActivityRun,
     activeRunningTurnId,
     timelineEntries,
     timelineAnchorMessageId,
     setTimelineAnchor,
+    liveFollowPaused = false,
   } = input;
+  const view = useOwnerWindow();
   const [visitState, setVisit] = useState<TimelineFollowVisit>(() => ({
     threadKey: activeThreadKey,
     followEnd: readTimelinePosition(routeThreadKey)?.atEnd !== false,
@@ -288,7 +301,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     stopAnchorPositioning(scroll);
     scroll.pendingAnchorScrollRestore = null;
     if (scroll.anchorScrollRestoreFrame !== null) {
-      cancelAnimationFrame(scroll.anchorScrollRestoreFrame);
+      view.cancelAnimationFrame(scroll.anchorScrollRestoreFrame);
       scroll.anchorScrollRestoreFrame = null;
     }
     if (before.mode === "following") legendListRef.current?.cancelScroll();
@@ -302,13 +315,13 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     observedRun.threadKey === activeThreadKey &&
     activeActivityRun !== null &&
     observedRun.runId !== activeActivityRun.runId
-      ? serverProjection?.visibleTurnItems.find(
+      ? conversationRows.find(
           (row) => row.item.type === "user_message" && row.item.runId === activeActivityRun.runId,
         )
       : undefined;
   const runObservation = observeTimelineRun(observedRun, {
     threadKey: activeThreadKey,
-    hydrated: !isServerThread || (serverProjection !== null && threadStatus === "live"),
+    hydrated: !isServerThread || (detailLoaded && threadStatus === "live"),
     runId: activeActivityRun?.runId ?? null,
     queued: activeActivityRun?.status === "queued",
     messageId:
@@ -356,14 +369,14 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     followEnd();
     // The anchored end space must be gone before the scroll measures, or the
     // list lands short of the real end.
-    requestAnimationFrame(() => {
+    view.requestAnimationFrame(() => {
       const list = legendListRef.current;
       const isCancelled = () =>
         readCurrentVisit() !== visit || readCurrentFollow().mode !== "following";
       if (!list || isCancelled()) return;
       void Promise.resolve(
         list.scrollToEnd?.({
-          animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+          animated: animated && !view.matchMedia("(prefers-reduced-motion: reduce)").matches,
         }),
       ).then(() =>
         settleListScroll(
@@ -458,6 +471,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       getContainer: () => viewport.scrollNode,
       getScrollPaddingBottomPx: followStore.readComposerOverlayHeight,
       onScrollStart: handlePageScrollStart,
+      env: getPageScrollEnv(view),
     });
     pageScrollControllerRef.current = controller;
     return () => {
@@ -480,19 +494,13 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     }
     stopAnchorPositioning(scroll);
     scroll.positionedAnchor = messageId;
-    // The positioning scroll moves up when the anchor sits above the view.
-    const releaseHold = viewportRef.current?.holdProgrammaticScroll() ?? (() => {});
-    scroll.releaseAnchorScrollHold = releaseHold;
     const isPositioning = () =>
       scroll.positionedAnchor === messageId && listShowsMessage(legendListRef.current, messageId);
-    // Releasing is idempotent, so an attempt that is no longer current (the
-    // thread switched, the user navigated) always lets go of its own hold.
     const abandon = () => {
-      releaseHold();
       if (scroll.positionedAnchor === messageId) stopAnchorPositioning(scroll);
     };
     const positionAnchor = (remainingAttempts: number) => {
-      requestAnimationFrame(() => {
+      view.requestAnimationFrame(() => {
         if (!isPositioning()) {
           abandon();
           return;
@@ -506,18 +514,21 @@ export function useTimelineFollow(input: TimelineFollowInput) {
           }
           return;
         }
-        // LegendList waits for queued layout and the animation before resolving.
+        // A wheel can still cancel positioning while we wait for layout. Only the
+        // scroll itself can move the timeline up without user input.
+        const releaseHold = viewportRef.current?.holdProgrammaticScroll() ?? (() => {});
+        scroll.releaseAnchorScrollHold = releaseHold;
         void list
           .scrollToIndex({
             index: anchorIndex,
-            animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+            animated: !view.matchMedia("(prefers-reduced-motion: reduce)").matches,
             viewPosition: 0,
             viewOffset: CHAT_LIST_ANCHOR_OFFSET,
           })
           .then(() => {
+            releaseHold();
             if (legendListRef.current === list && isPositioning()) {
               scroll.settledAnchor = messageId;
-              releaseHold();
               scroll.releaseAnchorScrollHold = null;
             } else {
               abandon();
@@ -525,7 +536,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
           });
       });
     };
-    requestAnimationFrame(() => positionAnchor(12));
+    view.requestAnimationFrame(() => positionAnchor(12));
   };
   const onTimelineAnchorReadyStable = useStableCallback(onTimelineAnchorReady);
   const onTimelineAnchorSizeChanged = (messageId: MessageId) => {
@@ -543,7 +554,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     if (scroll.anchorScrollRestoreFrame !== null) {
       return;
     }
-    scroll.anchorScrollRestoreFrame = requestAnimationFrame(() => {
+    scroll.anchorScrollRestoreFrame = view.requestAnimationFrame(() => {
       scroll.anchorScrollRestoreFrame = null;
       const pending = scroll.pendingAnchorScrollRestore;
       scroll.pendingAnchorScrollRestore = null;
@@ -570,20 +581,35 @@ export function useTimelineFollow(input: TimelineFollowInput) {
 
   const onIsAtEndChange = (isAtEnd: boolean) => {
     const scroll = visitScroll();
+    const offset = legendListRef.current?.getState().scroll;
+    const listMoved = offset !== scroll.reportedOffset;
+    scroll.reportedOffset = offset;
     if (!isAtEnd && readFollow().mode === "following") {
-      scroll.showScrollDebouncer.cancel();
-      setShowScrollToBottom(false);
+      // A paused list lets a growing reply leave the reader short of the end. Offer the way
+      // back without releasing follow, so closing Find resumes at the live end.
+      if (liveFollowPaused && timelineAnchorMessageId === null) {
+        // A moving list restarts the delay, so its own scroll to the end shows nothing on the
+        // way. Growth under a still list must not, or a steady stream would never show it.
+        if (
+          !showScrollToBottom &&
+          (listMoved || !scroll.showScrollDebouncer.store.state.isPending)
+        ) {
+          scroll.showScrollDebouncer.maybeExecute();
+        }
+      } else {
+        scroll.showScrollDebouncer.cancel();
+        setShowScrollToBottom(false);
+      }
       return;
     }
     const { before, after } = followStore.dispatch(visit, {
       type: isAtEnd ? "reachedEnd" : "leftEnd",
     });
-    if (after === before) return;
     if (after.mode === "following") {
-      setTimelineAnchor(releaseChatTimelineAnchor);
+      if (after !== before) setTimelineAnchor(releaseChatTimelineAnchor);
       scroll.showScrollDebouncer.cancel();
       setShowScrollToBottom(false);
-    } else {
+    } else if (after !== before) {
       scroll.showScrollDebouncer.maybeExecute();
     }
   };
@@ -593,9 +619,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // structure), and reasoning counts as tool activity, like any work row.
   const runningTurnHasReasoning =
     activeRunningTurnId !== null &&
-    serverProjection?.visibleTurnItems.some(
-      (row) => row.item.type === "reasoning" && row.item.runId === activeRunningTurnId,
-    ) === true;
+    workRows.some((row) => row.item.type === "reasoning" && row.item.runId === activeRunningTurnId);
   // Z: the release scrolls, and that scroll must follow the commit that drops
   // the anchored end space; the trigger is streamed thread data. A
   // totalSize listener cannot replace it: the anchored end space can already

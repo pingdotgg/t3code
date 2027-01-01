@@ -1,12 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import type { SDKModel, SDKUser } from "@cursor/sdk";
-import type {
-  ModelCapabilities,
-  ProviderOptionDescriptor,
-  ServerProviderAuth,
-  ServerProviderModel,
-  ServerProviderState,
-} from "@t3tools/contracts";
+import type { ModelCapabilities, ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ServerProviderAuth, ServerProviderModel } from "@t3tools/contracts/server";
 import type { CursorSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
@@ -34,6 +29,15 @@ const CURSOR_PRESENTATION = {
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
 });
+
+const CURSOR_SLASH_COMMANDS = [
+  COMPACT_SLASH_COMMAND,
+  {
+    name: "goal",
+    description: "Set a goal Grok Build keeps working toward until it is done",
+    input: { hint: "Objective, or pause, resume, clear" },
+  },
+];
 
 const CURSOR_SDK_CATALOG_TIMEOUT_MS = 15_000;
 const CURSOR_SDK_VERSION = packageJson.dependencies["@cursor/sdk"];
@@ -65,7 +69,7 @@ export const buildInitialCursorProviderSnapshot = Effect.fn(
     enabled: true,
     checkedAt,
     models,
-    slashCommands: [COMPACT_SLASH_COMMAND],
+    slashCommands: CURSOR_SLASH_COMMANDS,
     probe: {
       installed: true,
       version: null,
@@ -96,6 +100,53 @@ function cursorSdkDefaultParameterValue(model: SDKModel, parameterId: string): s
   return model.variants
     ?.find((variant) => variant.isDefault)
     ?.params.find((parameter) => parameter.id === parameterId)?.value;
+}
+
+/**
+ * Marks pairs of values that no variant combines, since variants list every combination a model
+ * runs. A partial list, where a variant omits a parameter or never lists one of its values,
+ * rules nothing out for that parameter.
+ */
+function withCursorOptionConflicts(
+  model: SDKModel,
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+): ReadonlyArray<ProviderOptionDescriptor> {
+  const variants = (model.variants ?? []).map(
+    (variant) =>
+      new Map(
+        variant.params.map(({ id, value }) => [cursorSdkProviderOptionId(id.trim()), value.trim()]),
+      ),
+  );
+  const listing = (id: string, value: string | boolean) =>
+    variants.filter((variant) => variant.get(id) === String(value));
+  const values = (descriptor: ProviderOptionDescriptor): ReadonlyArray<string | boolean> =>
+    descriptor.type === "boolean" ? [false, true] : descriptor.options.map(({ id }) => id);
+  const complete = descriptors.filter(
+    (descriptor) =>
+      variants.every((variant) => variant.has(descriptor.id)) &&
+      values(descriptor).every((value) => listing(descriptor.id, value).length > 0),
+  );
+  return descriptors.map((owner) => {
+    if (owner.type !== "select" || !complete.includes(owner)) return owner;
+    // Each pair is stored once, on its first select.
+    const others = complete.filter(
+      (other) => other.type === "boolean" || complete.indexOf(other) > complete.indexOf(owner),
+    );
+    return {
+      ...owner,
+      options: owner.options.map((choice) => {
+        const withChoice = listing(owner.id, choice.id);
+        const conflictsWith = others.flatMap((other) =>
+          values(other)
+            .filter(
+              (value) => !withChoice.some((variant) => variant.get(other.id) === String(value)),
+            )
+            .map((value) => ({ id: other.id, value })),
+        );
+        return conflictsWith.length === 0 ? choice : { ...choice, conflictsWith };
+      }),
+    };
+  });
 }
 
 export function buildCursorCapabilitiesFromSdkModel(model: SDKModel): ModelCapabilities {
@@ -162,7 +213,9 @@ export function buildCursorCapabilitiesFromSdkModel(model: SDKModel): ModelCapab
     );
   }
 
-  return createModelCapabilities({ optionDescriptors });
+  return createModelCapabilities({
+    optionDescriptors: withCursorOptionConflicts(model, optionDescriptors),
+  });
 }
 
 export function buildCursorDiscoveredModelsFromSdk(
@@ -203,53 +256,6 @@ function cursorSdkAuth(user: SDKUser | undefined, type: "api-key" | "browser"): 
           : "Grok Build API key",
     ...(email ? { email } : {}),
   };
-}
-
-interface CursorProviderProbeResult {
-  readonly version: string | null;
-  readonly status: Exclude<ServerProviderState, "disabled">;
-  readonly auth: ServerProviderAuth;
-  readonly message?: string;
-}
-
-function joinProviderMessages(...messages: ReadonlyArray<string | undefined>): string | undefined {
-  const parts: Array<string> = [];
-  for (const message of messages) {
-    const trimmed = message?.trim();
-    if (trimmed) {
-      parts.push(trimmed);
-    }
-  }
-  return parts.length > 0 ? parts.join(" ") : undefined;
-}
-
-function buildCursorProviderSnapshot(input: {
-  readonly checkedAt: string;
-  readonly cursorSettings: CursorSettings;
-  readonly parsed: CursorProviderProbeResult;
-  readonly discoveredModels?: ReadonlyArray<ServerProviderModel>;
-  readonly discoveryWarning?: string;
-}): ServerProviderDraft {
-  const message = joinProviderMessages(input.parsed.message, input.discoveryWarning);
-  return buildServerProvider({
-    presentation: CURSOR_PRESENTATION,
-    enabled: input.cursorSettings.enabled,
-    checkedAt: input.checkedAt,
-    models: providerModelsFromSettings(
-      input.discoveredModels ?? [],
-      input.cursorSettings.customModels,
-      EMPTY_CAPABILITIES,
-    ),
-    slashCommands: [COMPACT_SLASH_COMMAND],
-    probe: {
-      installed: true,
-      version: input.parsed.version,
-      status:
-        input.discoveryWarning && input.parsed.status === "ready" ? "warning" : input.parsed.status,
-      auth: input.parsed.auth,
-      ...(message ? { message } : {}),
-    },
-  });
 }
 
 export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(function* (
@@ -358,17 +364,28 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
 
   const snapshot = catalogResult.success.value;
   const discoveredModels = buildCursorDiscoveredModelsFromSdk(snapshot.models);
-  return buildCursorProviderSnapshot({
+  const hasNoModels = discoveredModels.length === 0;
+  return buildServerProvider({
+    presentation: CURSOR_PRESENTATION,
+    enabled: cursorSettings.enabled,
     checkedAt,
-    cursorSettings,
-    parsed: {
+    models: providerModelsFromSettings(
+      discoveredModels,
+      cursorSettings.customModels,
+      EMPTY_CAPABILITIES,
+    ),
+    slashCommands: CURSOR_SLASH_COMMANDS,
+    probe: {
+      installed: true,
       version: CURSOR_SDK_VERSION,
-      status: "ready",
-      auth: cursorSdkAuth(snapshot.user, authenticationType),
+      status: hasNoModels ? "warning" : "ready",
+      auth: {
+        ...cursorSdkAuth(snapshot.user, authenticationType),
+        ...(snapshot.endpoint === undefined ? {} : { endpoint: snapshot.endpoint }),
+      },
+      ...(hasNoModels
+        ? { message: "Cursor SDK model discovery returned no built-in models." }
+        : {}),
     },
-    discoveredModels,
-    ...(discoveredModels.length === 0
-      ? { discoveryWarning: "Cursor SDK model discovery returned no built-in models." }
-      : {}),
   });
 });

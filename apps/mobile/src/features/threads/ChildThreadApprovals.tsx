@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
@@ -15,20 +16,23 @@ import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
-function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
+/** One child thread's approval, answered from where the user is. */
+export function ChildApproval({
+  entry,
+  staleNote,
+}: {
+  entry: Pick<ChildThreadApproval, "thread" | "approval">;
+  staleNote?: string;
+}) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <View className="mx-3.5 my-2 gap-2">
-      <AppText className="font-t3-bold text-sm text-foreground">
-        <T>
-          Approval from <Var>{entry.title}</Var>
-        </T>
-      </AppText>
+    <View className="gap-2">
       <PendingApprovalCard
+        staleNote={staleNote}
         environmentId={entry.thread.environmentId}
         canOperateThread={canRespond}
         approval={entry.approval}
@@ -72,20 +76,27 @@ export function ChildThreadApprovals({
   maxHeight: DerivedValue<number>;
 }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
-  const heightStyle = useAnimatedStyle(() => ({ maxHeight: Math.min(320, maxHeight.value / 2) }));
+  const heightStyle = useAnimatedStyle(() => ({ maxHeight: Math.min(280, maxHeight.value / 2) }));
   if (approvals.length === 0) return null;
   return (
     <Animated.View style={heightStyle} className="overflow-hidden">
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ flexShrink: 1 }}>
         {approvals.map((entry) => (
-          <ChildApproval
+          <View
             key={JSON.stringify([
               entry.thread.environmentId,
               entry.thread.threadId,
               entry.approval.requestId,
             ])}
-            entry={entry}
-          />
+            className="mx-3.5 my-2 gap-2"
+          >
+            <AppText className="font-t3-bold text-sm text-foreground">
+              <T>
+                Approval from <Var>{entry.title}</Var>
+              </T>
+            </AppText>
+            <ChildApproval entry={entry} />
+          </View>
         ))}
       </ScrollView>
     </Animated.View>

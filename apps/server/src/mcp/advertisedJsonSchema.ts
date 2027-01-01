@@ -1,12 +1,17 @@
 import * as Predicate from "effect/Predicate";
 import * as SchemaAST from "effect/SchemaAST";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 declare module "effect/Schema" {
   namespace Annotations {
     interface Annotations {
       /** On an optional tool parameter: `null` means something other than omitting it, so advertise it. */
       readonly advertiseNull?: boolean | undefined;
+      /**
+       * On an optional top-level tool parameter: only another environment's own services set it.
+       * It is decoded but never advertised, and a caller's value is not forwarded.
+       */
+      readonly linkOnly?: boolean | undefined;
     }
   }
 }
@@ -105,6 +110,7 @@ const compact = (
   schema: Json,
   optional: boolean,
   keepsNull: ReadonlySet<string> = new Set(),
+  path = "",
 ): Json => {
   if (Array.isArray(schema)) return schema.map((item) => compact(item, false));
   if (!Predicate.isObject(schema)) return schema;
@@ -119,7 +125,12 @@ const compact = (
         ? Object.fromEntries(
             Object.entries(value).map(([name, property]) => [
               name,
-              compact(property, !required.has(name) && !keepsNull.has(name)),
+              compact(
+                property,
+                !required.has(name) && !keepsNull.has(`${path}/${name}`),
+                keepsNull,
+                `${path}/${name}`,
+              ),
             ]),
           )
         : compact(value, false);
@@ -142,21 +153,44 @@ const compact = (
   return result;
 };
 
+/** Paths of the properties annotated `advertiseNull`, through objects nested directly in objects. */
+const advertiseNullPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string> => {
+  const encoded = SchemaAST.toEncoded(ast);
+  if (!SchemaAST.isObjects(encoded)) return [];
+  return encoded.propertySignatures.flatMap(({ name, type }) => {
+    const propertyPath = `${path}/${String(name)}`;
+    return [
+      ...(type.context?.annotations?.advertiseNull === true ? [propertyPath] : []),
+      ...advertiseNullPaths(type, propertyPath),
+    ];
+  });
+};
+
+/** The top-level parameters annotated `linkOnly`. */
+export const linkOnlyParameters = (tool: Tool.Any): ReadonlyArray<string> => {
+  const encoded = SchemaAST.toEncoded(tool.parametersSchema.ast);
+  if (!SchemaAST.isObjects(encoded)) return [];
+  return encoded.propertySignatures.flatMap(({ name, type }) =>
+    type.context?.annotations?.linkOnly === true ? [String(name)] : [],
+  );
+};
+
 /**
  * The input schema T3 advertises for a tool, without JSON noise every thread pays for. Optional
  * properties lose their `null` branch unless annotated `advertiseNull`. Tagged unions become one
  * object, array-or-object maps the object map. Decoding still uses the full schema.
  */
 export const advertisedJsonSchema = (tool: Tool.Any) => {
-  const parameters = tool.parametersSchema.ast;
-  const keepsNull = new Set(
-    SchemaAST.isObjects(parameters)
-      ? parameters.propertySignatures
-          .filter((property) => property.type.context?.annotations?.advertiseNull === true)
-          .map((property) => String(property.name))
-      : [],
-  );
-  return compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
+  const keepsNull = new Set(advertiseNullPaths(tool.parametersSchema.ast));
+  const schema = compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
     typeof Tool.getJsonSchema
   >;
+  const hidden = linkOnlyParameters(tool);
+  if (hidden.length === 0 || !Predicate.isObject(schema.properties)) return schema;
+  return {
+    ...schema,
+    properties: Object.fromEntries(
+      Object.entries(schema.properties).filter(([name]) => !hidden.includes(name)),
+    ),
+  };
 };

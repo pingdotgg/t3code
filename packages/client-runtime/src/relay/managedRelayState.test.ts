@@ -1,23 +1,31 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  type RelayHostRequest,
   type RelayClientDeviceRecord,
   type RelayClientEnvironmentRecord,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, vi } from "vite-plus/test";
 
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
+import { RelayConnectionTarget } from "../connection/model.ts";
+import { hostRequestNotice, hostRequestPollMs } from "./hostRequestNotice.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import {
   createManagedRelaySession,
   deregisterManagedRelayEnvironment,
+  managedRelayCredentialWakeups,
   ManagedRelaySessionError,
   managedRelaySessionAtom,
   setManagedRelaySession,
 } from "./managedRelayState.ts";
+import { createRelaySessionRestore } from "./relaySessionRestore.ts";
 
 let registry = AtomRegistry.make();
 
@@ -100,24 +108,216 @@ function clerkToken(expiresAtSeconds: number): string {
   return `${encode({ alg: "RS256" })}.${encode({ exp: expiresAtSeconds })}.c2lnbmF0dXJl`;
 }
 
+describe("hostRequestNotice", () => {
+  const first: RelayHostRequest = {
+    requestId: "hr_1234567890abcdef",
+    environmentId: environment.environmentId,
+    environmentPublicKey: "YWJj",
+    hostKeyThumbprint: "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0",
+    reported: { hostName: "studio", platform: "linux", arch: "x64", version: "1" },
+    status: "pending",
+    managedTunnelsEnabled: true,
+    observed: null,
+    createdAt: environment.linkedAt,
+    lastSeenAt: environment.linkedAt,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    decidedAt: null,
+  };
+  const newer = {
+    ...first,
+    requestId: "hr_1234567890abcdef2",
+    environmentId: EnvironmentId.make("environment-2"),
+    hostKeyThumbprint: "mismatch",
+  };
+
+  const now = Date.parse(first.createdAt);
+  const state = { mutedUntil: 0, review: null, approval: null };
+
+  it("pins approval to the reviewed key and snapshot until withdrawn", () => {
+    const reviewing = { ...state, review: first };
+    const notice = hostRequestNotice(reviewing, [newer, { ...first }], now);
+    expect(notice?.request).toBe(first);
+    expect(notice).toMatchObject({
+      kind: "review",
+      code: expect.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/u),
+    });
+    expect(hostRequestPollMs(reviewing, notice, now)).toBe(10_000);
+    expect(hostRequestNotice(reviewing, [newer], now)).toEqual({ kind: "toast", request: newer });
+    expect(
+      hostRequestNotice(reviewing, [{ ...first, environmentPublicKey: "YWJk" }], now)?.kind,
+    ).toBe("toast");
+    expect(hostRequestNotice({ ...state, review: newer }, [newer], now)).toMatchObject({
+      kind: "review",
+      code: null,
+    });
+  });
+
+  it("skips a stale approval and requests filed during a mute even after it ends", () => {
+    const approved = { ...state, approval: { requestId: first.requestId, at: now } };
+    const next = hostRequestNotice(approved, [first, newer], now);
+    expect(next).toEqual({ kind: "toast", request: newer });
+    expect(hostRequestPollMs(approved, next, now)).toBe(10_000);
+    expect(hostRequestPollMs(approved, next, now + 4 * 60_000)).toBe(60_000);
+    expect(hostRequestNotice({ ...state, mutedUntil: now + 1 }, [first], now + 2)).toBeNull();
+  });
+});
+
+describe("createRelaySessionRestore", () => {
+  afterEach(resetRegistry);
+  const relayMachine = {
+    enabled: true,
+    target: new RelayConnectionTarget({ environmentId: environment.environmentId, label: "Desk" }),
+  } as ConnectionCatalogEntry;
+  const launch = (saved: string | null) => {
+    let account: string | null = saved;
+    const restore = createRelaySessionRestore(registry, {
+      get: () => account,
+      set: (next) => {
+        account = next;
+      },
+      remove: () => {
+        account = null;
+      },
+    });
+    return { restore, saved: () => account };
+  };
+
+  it.effect("keeps the restored session when Clerk names the same account", () =>
+    Effect.gen(function* () {
+      const { restore } = launch("user-1");
+      expect(restore.restore([relayMachine])).toBe(true);
+      const restored = registry.get(managedRelaySessionAtom);
+      expect(restored?.accountId).toBe("user-1");
+
+      // A connect that needs a new token waits for Clerk's reader.
+      const token = yield* Effect.forkChild(restored!.readClerkToken());
+      yield* Effect.yieldNow;
+      let reads = 0;
+      setManagedRelaySession(registry, {
+        accountId: "user-1",
+        readClerkToken: restore.remember("user-1", async () => {
+          reads += 1;
+          return clerkToken(3_600);
+        }),
+      });
+      const first = yield* Fiber.join(token);
+      expect(registry.get(managedRelaySessionAtom)).toBe(restored);
+      // The read that waited for Clerk counts, so the next connect does not read again.
+      expect(yield* restored!.readClerkToken()).toBe(first);
+      expect(reads).toBe(1);
+    }),
+  );
+
+  it.effect("never hands another account's token to the restored one", () =>
+    Effect.gen(function* () {
+      const { restore, saved } = launch("user-1");
+      restore.restore([relayMachine]);
+      const token = yield* Effect.forkChild(
+        registry.get(managedRelaySessionAtom)!.readClerkToken(),
+      );
+      yield* Effect.yieldNow;
+      restore.remember("user-2", async () => "token-2");
+      expect(yield* Fiber.join(token)).toBeNull();
+      expect(saved()).toBe("user-2");
+
+      restore.forget();
+      expect(saved()).toBeNull();
+      expect(restore.restore([relayMachine])).toBe(false);
+    }),
+  );
+
+  it.effect("gives the restored session Clerk's readers as soon as Clerk names its account", () =>
+    Effect.gen(function* () {
+      const { restore } = launch("user-1");
+      restore.restore([relayMachine]);
+      const restored = registry.get(managedRelaySessionAtom)!;
+      const token = yield* Effect.forkChild(restored.readClerkToken());
+      yield* Effect.yieldNow;
+      // The account is not prepared yet, which can take a while or fail.
+      restore.observe("user-1", {
+        readClerkToken: async () => "token-1",
+        readSignIn: () => ({ id: "sign-in-1", readToken: async () => null }),
+      });
+      expect(yield* Fiber.join(token)).toBe("token-1");
+      expect(Option.getOrNull(yield* restored.signIn)?.id).toBe("sign-in-1");
+      expect(registry.get(managedRelaySessionAtom)).toBe(restored);
+
+      restore.observe("user-2", { readClerkToken: async () => "token-2" });
+      expect(registry.get(managedRelaySessionAtom)).toBeNull();
+      expect(yield* restored.readClerkToken()).toBeNull();
+    }),
+  );
+
+  it("drops the restored account as soon as Clerk names another", () => {
+    const { restore, saved } = launch("user-1");
+    restore.restore([relayMachine]);
+    // Preparing the new account comes after this, and can fail.
+    restore.observe("user-2");
+    expect(registry.get(managedRelaySessionAtom)).toBeNull();
+    expect(saved()).toBeNull();
+  });
+
+  it("does not restore an account once Clerk has named one", () => {
+    const { restore } = launch("user-1");
+    restore.observe("user-2");
+    expect(restore.restore([relayMachine])).toBe(false);
+    expect(registry.get(managedRelaySessionAtom)).toBeNull();
+  });
+
+  it.effect("wakes connections again once Clerk can give the restored account tokens", () =>
+    Effect.gen(function* () {
+      const { restore } = launch("user-1");
+      const wakeups: Array<string> = [];
+      yield* managedRelayCredentialWakeups(registry).pipe(
+        Stream.runForEach((reason) => Effect.sync(() => wakeups.push(reason))),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      restore.restore([relayMachine]);
+      yield* TestClock.adjust("1 second");
+      expect(wakeups).toEqual(["credentials-loaded"]);
+
+      const readClerkToken = async () => "token-1";
+      for (const _ of ["Clerk loads", "Clerk emits again"]) {
+        setManagedRelaySession(registry, {
+          accountId: "user-1",
+          readClerkToken: restore.remember("user-1", readClerkToken),
+        });
+        yield* TestClock.adjust("1 second");
+      }
+      expect(wakeups).toEqual(["credentials-loaded", "credentials-loaded"]);
+    }),
+  );
+});
+
 describe("createManagedRelayQueryManager", () => {
   afterEach(resetRegistry);
 
-  it.effect("rejects deregistration after the account changes", () =>
+  it.effect("deregisters only the link the user saw, on the account they saw it on", () =>
     Effect.gen(function* () {
-      const unlinkEnvironment = vi.fn(() => Effect.succeed({ ok: true }));
+      const unlinkEnvironment = vi.fn(() => Effect.succeed({ ok: false }));
       setSession();
+      const deregister = (accountId: string) =>
+        deregisterManagedRelayEnvironment(registry, {
+          accountId,
+          environmentId: environment.environmentId,
+          linkedAt: environment.linkedAt,
+        }).pipe(
+          Effect.provideService(
+            ManagedRelay.ManagedRelayClient,
+            createClient({ unlinkEnvironment }),
+          ),
+          Effect.flip,
+        );
 
-      const error = yield* deregisterManagedRelayEnvironment(registry, {
-        accountId: "previous-account",
-        environmentId: environment.environmentId,
-      }).pipe(
-        Effect.provideService(ManagedRelay.ManagedRelayClient, createClient({ unlinkEnvironment })),
-        Effect.flip,
-      );
-
-      expect(error).toBeInstanceOf(ManagedRelaySessionError);
+      expect(yield* deregister("previous-account")).toBeInstanceOf(ManagedRelaySessionError);
       expect(unlinkEnvironment).not.toHaveBeenCalled();
+
+      // Linked again while the confirmation was open: the relay keeps the new link.
+      expect(yield* deregister("account-1")).toBeInstanceOf(ManagedRelaySessionError);
+      expect(unlinkEnvironment).toHaveBeenCalledWith(
+        expect.objectContaining({ linkedAt: environment.linkedAt }),
+      );
     }),
   );
 

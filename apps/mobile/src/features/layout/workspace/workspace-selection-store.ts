@@ -1,5 +1,5 @@
 import type { NavigationState } from "@react-navigation/native";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
@@ -187,18 +187,23 @@ export function settingsLinkPage() {
   return REMEMBERS && workspaceHasColumns() ? rememberedSettingsPage(selections) : undefined;
 }
 
+/** Whether a cold start without a link opens on the list, known before the saved selections are. */
+export function launchOpensOnList(): boolean {
+  if (!REMEMBERS) return true;
+  const knownWidth = currentNativeLayoutMetrics()?.width ?? Dimensions.get("window").width;
+  return !(Platform.OS === "ios" && Platform.isPad) && knownWidth < 600;
+}
+
 /**
  * Where a cold start without a link opens. A window that starts with columns reopens the last
  * chat beside the list instead of an empty detail column; a compact window opens on the list.
  * It waits for the first layout metrics as long as the workspace itself does.
  */
 export async function launchWorkspaceURL(): Promise<string | null> {
-  if (!REMEMBERS) return null;
+  if (launchOpensOnList()) return null;
   await hydrateWorkspaceSelections();
   const thread = selections.threads;
   if (!thread) return null;
-  const knownWidth = currentNativeLayoutMetrics()?.width ?? Dimensions.get("window").width;
-  if (!(Platform.OS === "ios" && Platform.isPad) && knownWidth < 600) return null;
   const metrics = firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
   // Read the chat's cached copy while the layout metrics are still on their way.
   startOpeningEnvironmentThread(thread.environmentId as EnvironmentId, thread.threadId as ThreadId);

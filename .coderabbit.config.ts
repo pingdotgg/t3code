@@ -75,20 +75,9 @@ const DOC_RULES = [
   },
   {
     files: "docs/internals/11_mobile-layout.md",
-    applyTo: "apps/mobile/src/**/*.{ts,tsx}",
-    instructions: "Hold mobile layout and pane changes to docs/internals/11_mobile-layout.md.",
-  },
-  {
-    files: "docs/internals/12_mobile-navigation.md",
-    applyTo: "apps/mobile/{src,modules}/**/*.{ts,tsx,swift,kt}",
+    applyTo: "apps/mobile/{src,modules,scripts}/**/*.{ts,tsx,mts,swift,kt}",
     instructions:
-      "Hold mobile navigation, native header, and media presentation changes to docs/internals/12_mobile-navigation.md.",
-  },
-  {
-    files: "docs/internals/13_mobile-development.md",
-    applyTo: "apps/mobile/{src/lib,modules,scripts}/**/*.{ts,tsx,mts}",
-    instructions:
-      "Hold mobile HMR, native module, and React Compiler changes to docs/internals/13_mobile-development.md.",
+      "Check layout, navigation, native media and runtime changes against docs/internals/11_mobile-layout.md.",
   },
   {
     files: "docs/internals/14_i18n.md",
@@ -107,7 +96,7 @@ const DOC_RULES = [
   {
     files: "docs/internals/16_performance-regressions.md",
     applyTo:
-      "{apps/server/src/orchestration-v2,apps/server/integration,apps/mobile/src}/**/*.{ts,tsx}",
+      "{apps/server/src/orchestration-v2,apps/server/benchmarks,apps/mobile/src}/**/*.{ts,tsx}",
     instructions:
       "Hold wire payload, indexing, and mobile animation changes to docs/internals/16_performance-regressions.md.",
   },
@@ -116,6 +105,13 @@ const DOC_RULES = [
     applyTo: "{scripts,apps/*/scripts,packages/*/scripts,infra/*/scripts}/**/*.{ts,mts}",
     instructions:
       "Hold repository and package scripts to docs/internals/17_scripts.md: use Effect, effect/cli, NodeServices, and NodeRuntime.runMain rather than raw node:fs, node:child_process, or hand-rolled process.argv parsing.",
+  },
+  {
+    files: "docs/internals/18_client-parity.md",
+    applyTo:
+      "{apps/web/src,apps/desktop/src,apps/mobile/src,apps/mobile-nitro/src,packages/client-runtime/src,packages/contracts/src}/**/*.{ts,tsx}",
+    instructions:
+      "Hold client and contract changes to docs/internals/18_client-parity.md: a new feature ships on web/desktop, apps/mobile and apps/mobile-nitro in the same PR; a change to an existing feature reaches every client that has it, unless the PR's Surfaces section names a reason that page lists (never a follow-up, 'deferred', 'later' or 'separate PR'); shared non-rendering logic lives in packages/client-runtime; user-triggered capabilities reach an MCP tool.",
   },
   {
     files: "AGENTS.md",

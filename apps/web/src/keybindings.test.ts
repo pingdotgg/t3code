@@ -5,22 +5,26 @@ import {
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
 
+import type {
+  KeybindingCommand,
+  KeybindingShortcut,
+  KeybindingWhenNode,
+  ResolvedKeybindingsConfig,
+} from "@t3tools/contracts/keybindings";
 import {
-  type KeybindingCommand,
-  type KeybindingShortcut,
-  type KeybindingWhenNode,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
-import {
+  findBarStepFromKey,
   findStepFromShortcut,
   formatShortcutLabel,
   isRichTextBoldShortcut,
+  isRichTextFormattingShortcut,
   isSidebarToggleShortcut,
+  isTerminalFindShortcut,
   isTerminalNewShortcut,
   isTerminalSplitShortcut,
   resolveChatShortcutCommand,
   resolveShortcutCommand,
   shouldShowThreadJumpHintsForModifiers,
+  shortcutContextForCommand,
   shortcutLabelForCommand,
   terminalNavigationShortcutData,
   type ShortcutEventLike,
@@ -248,6 +252,30 @@ describe("split/new/close terminal shortcuts", () => {
         context: { terminalOpen: true, terminalFocus: false },
       }),
     );
+  });
+
+  it("labels a context-only binding in the context its own rule requires", () => {
+    const label = (
+      command: KeybindingCommand,
+      platform: string,
+      composerRequiresModifier = false,
+    ) =>
+      shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, command, {
+        platform,
+        context: shortcutContextForCommand(DEFAULT_RESOLVED_KEYBINDINGS, command, {
+          platform,
+          context: { composerRequiresModifier },
+        }),
+      });
+    assert.isNull(shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "terminal.split", "Linux"));
+    assert.strictEqual(label("terminal.split", "Linux"), "Ctrl+D");
+    assert.strictEqual(label("diff.toggle", "Linux"), "Ctrl+D");
+    assert.strictEqual(label("terminal.previous", "Linux"), "Ctrl+Alt+[");
+    assert.strictEqual(label("terminal.previous", "MacIntel"), "\u21e7\u2318[");
+    assert.strictEqual(label("usage.period.month", "MacIntel"), "\u2325\u23183");
+    assert.strictEqual(label("composer.sendAlternate", "Linux", true), "Ctrl+Shift+Enter");
+    // Platform identifiers keep their real values: web never gets the desktop-only jumps.
+    assert.isNull(label("thread.jump.1", "Linux"));
   });
 });
 
@@ -538,6 +566,13 @@ describe("isRichTextBoldShortcut", () => {
   });
 });
 
+describe("isRichTextFormattingShortcut", () => {
+  it("lets app commands claim Mod+Shift+B and Mod+Shift+I before Tiptap's Mod-B and Mod-I", () => {
+    assert.isTrue(isRichTextFormattingShortcut(event({ key: "B", metaKey: true, shiftKey: true })));
+    assert.isTrue(isRichTextFormattingShortcut(event({ key: "I", ctrlKey: true, shiftKey: true })));
+  });
+});
+
 describe("isSidebarToggleShortcut", () => {
   it("leaves Ctrl+B to a focused terminal, where it is the tmux prefix", () => {
     const ctrlB = event({ key: "b", ctrlKey: true });
@@ -734,5 +769,30 @@ describe("findStepFromShortcut", () => {
     assert.isNull(findStepFromShortcut(event({ key: "g", ctrlKey: true }), "MacIntel"));
     assert.strictEqual(findStepFromShortcut(event({ key: "g", ctrlKey: true }), "Win32"), 1);
     assert.isNull(findStepFromShortcut(event({ key: "g", metaKey: true }), "Win32"));
+  });
+});
+
+describe("findBarStepFromKey", () => {
+  it.each([
+    [{}, 1],
+    [{ shiftKey: true }, -1],
+    [{ metaKey: true }, null],
+    [{ ctrlKey: true }, null],
+    [{ altKey: true }, null],
+  ] as const)("handles Enter in the find input with %o", (modifiers, expected) => {
+    const input = {} as HTMLInputElement;
+    const key: Partial<KeyboardEvent> = { key: "Enter", target: input, ...modifiers };
+    assert.strictEqual(findBarStepFromKey(key as KeyboardEvent, input), expected);
+  });
+});
+
+describe("isTerminalFindShortcut", () => {
+  it("opens with Ctrl+Shift+F at the F key on a non-Latin layout", () => {
+    assert.isTrue(
+      isTerminalFindShortcut(
+        event({ key: "А", code: "KeyF", ctrlKey: true, shiftKey: true }),
+        "Linux x86_64",
+      ),
+    );
   });
 });

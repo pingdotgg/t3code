@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { threadRuntimeCanArchive } from "./models.ts";
 import type { EnvironmentThreadShell } from "./shell.ts";
@@ -92,36 +92,27 @@ export function toggleSelectAllThreads(
   return { active: true, phase: "selecting", selectedKeys: new Set(visibleKeys) };
 }
 
-export function removeSelectedThreadKeys(
-  state: ThreadSelectionState,
-  removedKeys: ReadonlySet<string>,
-  availableKeys?: ReadonlySet<string>,
-): ThreadSelectionState {
-  if (!state.active || removedKeys.size === 0) return state;
-  const base = availableKeys === undefined ? state : pruneThreadSelection(state, availableKeys);
-  if (!base.active) return base;
-  let changed = base !== state;
+/** The selected keys that are available, in selection order. The same set when all of them are. */
+export function availableSelectedKeys(
+  selectedKeys: ReadonlySet<string>,
+  availableKeys: ReadonlySet<string>,
+): ReadonlySet<string> {
   const next = new Set<string>();
-  for (const key of base.selectedKeys) {
-    if (removedKeys.has(key)) changed = true;
-    else next.add(key);
+  for (const key of selectedKeys) {
+    if (availableKeys.has(key)) next.add(key);
   }
-  if (next.size === 0) return IDLE_THREAD_SELECTION;
-  return changed ? { active: true, phase: base.phase, selectedKeys: next } : state;
+  return next.size === selectedKeys.size ? selectedKeys : next;
 }
 
 export function pruneThreadSelection(
   state: ThreadSelectionState,
   availableKeys: ReadonlySet<string>,
 ): ThreadSelectionState {
-  if (!state.active || state.selectedKeys.size === 0) return state;
-  let changed = false;
-  const next = new Set<string>();
-  for (const key of state.selectedKeys) {
-    if (availableKeys.has(key)) next.add(key);
-    else changed = true;
-  }
-  return changed ? { active: true, phase: state.phase, selectedKeys: next } : state;
+  if (!state.active) return state;
+  const selectedKeys = availableSelectedKeys(state.selectedKeys, availableKeys);
+  return selectedKeys === state.selectedKeys
+    ? state
+    : { active: true, phase: state.phase, selectedKeys };
 }
 
 export type BulkPrimaryThreadAction = "settle" | "unsettle" | "archive" | null;
@@ -141,6 +132,23 @@ export interface BulkThreadActionsPlan {
   readonly delete: ReadonlyArray<EnvironmentThreadShell>;
   readonly primaryAction: BulkPrimaryThreadAction;
   readonly secondaryAction: BulkSecondaryThreadAction;
+}
+
+/**
+ * A stopped or cancelled run and a scheduled check that said nothing have no result of their own
+ * to mark unread, so the menus leave the action out after one.
+ */
+export function canMarkThreadUnread(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime" | "source">,
+): boolean {
+  const run = thread.latestRun;
+  return (
+    run?.completedAt != null &&
+    run.status !== "interrupted" &&
+    run.status !== "cancelled" &&
+    thread.source.latestRunQuiet !== true &&
+    threadRuntimeCanArchive(thread.runtime)
+  );
 }
 
 export function resolveBulkThreadActions(input: {
@@ -194,11 +202,7 @@ export function resolveBulkThreadActions(input: {
     if (canOperate && titleRegenSupported && thread.titleRegeneration == null) {
       regenerateTitle.push(thread);
     }
-    if (
-      canOperate &&
-      thread.latestRun?.completedAt != null &&
-      threadRuntimeCanArchive(thread.runtime)
-    ) {
+    if (canOperate && canMarkThreadUnread(thread)) {
       markUnread.push(thread);
     }
     if (canOperate && threadRuntimeCanArchive(thread.runtime)) {

@@ -8,6 +8,7 @@ import {
   encodeStartupCrashRecords,
   pruneStartupCrashRecords,
 } from "./crashLog.logic.ts";
+import { createStartupCrashLog } from "./crashLog.ts";
 
 describe("crashLog.logic", () => {
   it("compacts JS stack frames to function and basename", () => {
@@ -34,6 +35,12 @@ describe("crashLog.logic", () => {
   it("keeps the error line once when the stack already starts with it", () => {
     const error = new TypeError("boom");
     expect(createStartupCrashRecord(error).detail).toBe(error.stack);
+
+    const emptyMessageError = new Error("");
+    emptyMessageError.stack = "Error\n    at App (App.tsx:42:5)";
+    const record = createStartupCrashRecord(emptyMessageError);
+    expect(record.description).toBe("Error");
+    expect(record.detail).toBe(emptyMessageError.stack);
   });
 
   it("keeps the current message when the stack header is stale", () => {
@@ -46,5 +53,42 @@ describe("crashLog.logic", () => {
   it("handles corrupt crash log JSON safely", () => {
     expect(decodeStartupCrashRecords("{not valid")).toEqual([]);
     expect(pruneStartupCrashRecords([])).toEqual([]);
+  });
+});
+
+describe("crashLog", () => {
+  it("runs overlapping records and clears in call order", async () => {
+    let raw: string | undefined;
+    const releaseFirstRead = Promise.withResolvers<void>();
+    let gate: Promise<void> | undefined = releaseFirstRead.promise;
+    const log = createStartupCrashLog({
+      readCacheFile: async () => {
+        const pending = gate;
+        gate = undefined;
+        await pending;
+        return raw;
+      },
+      writeCacheFile: async (_path, contents) => {
+        raw = contents;
+      },
+      removeCacheFiles: async () => {
+        raw = undefined;
+      },
+    });
+
+    const pending = [
+      log.recordStartupCrash(new Error("cleared")),
+      log.clearStartupCrashRecords(),
+      log.recordStartupCrash(new Error("first")),
+      log.recordStartupCrash(new Error("second")),
+    ];
+    releaseFirstRead.resolve();
+    await Promise.all(pending);
+
+    const records = await log.loadStartupCrashRecords();
+    expect(records.map((record) => record.description).toSorted()).toEqual([
+      "Error: first",
+      "Error: second",
+    ]);
   });
 });

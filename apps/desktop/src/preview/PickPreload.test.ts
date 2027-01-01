@@ -1,7 +1,12 @@
-import type { PreviewAnnotationPayload } from "@t3tools/contracts";
+import type {
+  DesktopPreviewAnnotationVoiceConfig,
+  PreviewAnnotationPayload,
+} from "@t3tools/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  ANNOTATION_VOICE_EVENT_CHANNEL,
+  ANNOTATION_VOICE_STATE_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   START_PICK_CHANNEL,
@@ -27,7 +32,7 @@ vi.mock("electron", () => ({
 
 vi.mock("./PageWorldBridge.ts", () => ({ pageWorld: { elementContext: pageElementContext } }));
 
-const startAnnotation = (): ShadowRoot => {
+const startAnnotation = (voice?: DesktopPreviewAnnotationVoiceConfig): ShadowRoot => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -45,7 +50,8 @@ const startAnnotation = (): ShadowRoot => {
     }
   }
   using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
-  for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? []) listener({}, undefined, false);
+  for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? [])
+    listener({}, undefined, false, voice);
   const shadowRoot = attachShadow.mock.results[0]?.value;
   if (!(shadowRoot instanceof ShadowRoot)) throw new Error("annotation overlay did not start");
   return shadowRoot;
@@ -121,6 +127,95 @@ it("keeps the tool while typing a tool key in the comment", () => {
   comment.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true, composed: true }));
 
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+});
+
+it("switches tools by physical key on a non-Latin layout, but not for punctuation", () => {
+  startAnnotation();
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", code: "KeyE" }));
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "в", code: "KeyD" }));
+
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("draw");
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+});
+
+it("ignores tool shortcuts and Escape that are modified or owned by the input method", () => {
+  ipcSend.calls.length = 0;
+  startAnnotation();
+
+  for (const guard of [
+    { metaKey: true },
+    { ctrlKey: true },
+    { altKey: true },
+    { shiftKey: true },
+    { modifierAltGraph: true },
+    { keyCode: 229 },
+  ]) {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR", ...guard }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", ...guard }));
+    expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  }
+  expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(false);
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect(ipcSend.calls).toContainEqual([ELEMENT_PICKED_CHANNEL, null]);
+});
+
+it("cancels dictation once on a held Escape and keeps the annotation open", () => {
+  using _getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  using listeners = vi.spyOn(window, "addEventListener");
+  startAnnotation({ sessionId: "voice-1", shortcuts: [] });
+  const onKeyDown = listeners.mock.calls.find(([type]) => type === "keydown")?.[1];
+  if (typeof onKeyDown !== "function") throw new Error("keydown listener not found");
+  const setDictating = (dictating: boolean) => {
+    for (const listener of ipcListeners.get(ANNOTATION_VOICE_STATE_CHANNEL) ?? []) {
+      listener(
+        {},
+        {
+          tabId: "tab-1",
+          sessionId: "voice-1",
+          available: true,
+          phase: dictating ? "recording" : "idle",
+          status: null,
+          errorAction: null,
+          preview: null,
+          level: 0,
+          shortcutLabel: null,
+          freezesEditor: dictating,
+          blocksSubmission: dictating,
+          draft: null,
+        },
+      );
+    }
+  };
+  // Dictation only accepts trusted events, which a script cannot dispatch.
+  const pressEscape = (init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", { key: "Escape", ...init });
+    onKeyDown.call(
+      window,
+      new Proxy(event, {
+        get: (target, property) => {
+          if (property === "isTrusted") return true;
+          const value: unknown = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
+    );
+  };
+
+  setDictating(true);
+  ipcSend.calls.length = 0;
+  pressEscape({ shiftKey: true });
+  pressEscape({ repeat: true });
+  setDictating(false);
+  pressEscape({ repeat: true });
+
+  expect(
+    ipcSend.calls.filter(([channel]) => channel === ANNOTATION_VOICE_EVENT_CHANNEL),
+  ).toHaveLength(1);
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
 });
 
 it("keeps only the well-typed fields of what the page reports about an element", async () => {
@@ -229,4 +324,105 @@ it("keeps the hover outline on the element under the pointer when the page scrol
   expect(outline.style.transform).toBe("translate(10px, 80px)");
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   element.remove();
+});
+
+it("outlines all of a hovered popup item, not just the part inside the scroll box under it", () => {
+  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
+  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+  const scroller = document.body.appendChild(document.createElement("div"));
+  scroller.style.overflowX = "auto";
+  scroller.style.overflowY = "auto";
+  scroller.getBoundingClientRect = () => new DOMRect(40, 40, 300, 160);
+  using _scrollerWidth = vi.spyOn(scroller, "clientWidth", "get").mockReturnValue(300);
+  using _scrollerHeight = vi.spyOn(scroller, "clientHeight", "get").mockReturnValue(160);
+  // A popover sits in the top layer, so the scroll box it is nested in no longer clips it.
+  const popup = scroller.appendChild(document.createElement("div"));
+  popup.setAttribute("popover", "");
+  popup.style.position = "fixed";
+  popup.showPopover();
+  // jsdom never matches `:popover-open`; Chromium does once `showPopover()` runs.
+  const matches = Element.prototype.matches;
+  using _popoverOpen = vi
+    .spyOn(popup, "matches")
+    .mockImplementation(
+      (selector: string) => selector.includes(":popover-open") || matches.call(popup, selector),
+    );
+  popup.getBoundingClientRect = () => new DOMRect(0, 0, 340, 60);
+  const item = popup.appendChild(document.createElement("label"));
+  item.getBoundingClientRect = () => new DOMRect(10, 10, 320, 40);
+  document.elementsFromPoint = () => [item, popup, scroller];
+  const shadowRoot = startAnnotation();
+
+  item.dispatchEvent(new PointerEvent("pointermove", { clientX: 20, clientY: 20, bubbles: true }));
+
+  const outlines = Array.from(shadowRoot.querySelectorAll<HTMLElement>("div")).filter(
+    (box) => box.style.display === "block" && box.style.transform.startsWith("translate("),
+  );
+  expect(outlines.map((box) => [box.style.transform, box.style.width, box.style.height])).toEqual([
+    ["translate(10px, 10px)", "320px", "40px"],
+  ]);
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  scroller.remove();
+});
+
+it("still clips a hovered item in a fixed menu to the transformed container that holds it", () => {
+  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
+  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+  // A transform makes the container the fixed menu's containing block, so it still clips the menu.
+  const container = document.body.appendChild(document.createElement("div"));
+  container.style.overflowX = "hidden";
+  container.style.overflowY = "hidden";
+  container.style.transform = "translateZ(0)";
+  container.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+  using _containerWidth = vi.spyOn(container, "clientWidth", "get").mockReturnValue(200);
+  using _containerHeight = vi.spyOn(container, "clientHeight", "get").mockReturnValue(100);
+  const menu = container.appendChild(document.createElement("div"));
+  menu.style.position = "fixed";
+  menu.getBoundingClientRect = () => new DOMRect(150, 10, 120, 40);
+  const item = menu.appendChild(document.createElement("div"));
+  item.getBoundingClientRect = () => new DOMRect(150, 10, 120, 40);
+  document.elementsFromPoint = () => [item, menu, container];
+  const shadowRoot = startAnnotation();
+
+  item.dispatchEvent(new PointerEvent("pointermove", { clientX: 175, clientY: 25, bubbles: true }));
+
+  const outlines = Array.from(shadowRoot.querySelectorAll<HTMLElement>("div")).filter(
+    (box) => box.style.display === "block" && box.style.transform.startsWith("translate("),
+  );
+  expect(outlines.map((box) => [box.style.transform, box.style.width, box.style.height])).toEqual([
+    ["translate(150px, 10px)", "50px", "40px"],
+  ]);
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  container.remove();
+});
+
+it("outlines a hovered element inside a display:contents wrapper that sets overflow", () => {
+  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
+  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+  // SvelteKit wraps the app in `<div style="display: contents">`. That box does not exist, so it
+  // reports a zero rect, yet its computed overflow still says hidden.
+  const wrapper = document.body.appendChild(document.createElement("div"));
+  wrapper.style.display = "contents";
+  wrapper.style.overflowX = "hidden";
+  wrapper.style.overflowY = "hidden";
+  wrapper.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+  using _wrapperWidth = vi.spyOn(wrapper, "clientWidth", "get").mockReturnValue(0);
+  using _wrapperHeight = vi.spyOn(wrapper, "clientHeight", "get").mockReturnValue(0);
+  const item = wrapper.appendChild(document.createElement("button"));
+  item.getBoundingClientRect = () => new DOMRect(100, 200, 128, 42);
+  document.elementsFromPoint = () => [item, wrapper];
+  const shadowRoot = startAnnotation();
+
+  item.dispatchEvent(
+    new PointerEvent("pointermove", { clientX: 120, clientY: 220, bubbles: true }),
+  );
+
+  const outlines = Array.from(shadowRoot.querySelectorAll<HTMLElement>("div")).filter(
+    (box) => box.style.display === "block" && box.style.transform.startsWith("translate("),
+  );
+  expect(outlines.map((box) => [box.style.transform, box.style.width, box.style.height])).toEqual([
+    ["translate(100px, 200px)", "128px", "42px"],
+  ]);
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  wrapper.remove();
 });

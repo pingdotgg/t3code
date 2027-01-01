@@ -1,17 +1,21 @@
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
-  isManagedDriverAllowed,
-  isProviderDriverKind,
-  resolveProjectProviderInstanceEnabled,
-  type ModelCapabilities,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderOptionSelection,
-  type RuntimeMode,
-  type ServerConfig,
-} from "@t3tools/contracts";
-import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+  createProviderInstanceBadgeResolver,
+  type ProviderInstanceBadge,
+  resolveProviderInstanceDisplayName,
+} from "@t3tools/client-runtime/state/provider-instance-display";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import type { ModelCapabilities, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import {
+  compatibleProviderOptionSelections,
+  getProviderOptionDescriptors,
+} from "@t3tools/shared/model";
 
 export type ModelOption = {
   readonly key: string;
@@ -19,9 +23,13 @@ export type ModelOption = {
   readonly shortName: string;
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly providerIconUrl: string | null;
+  readonly providerBadge: ProviderInstanceBadge | undefined;
   readonly driver: string;
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
+  readonly isHidden: boolean;
+  readonly notice?: string;
   readonly supportsAudioInput?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
@@ -31,6 +39,8 @@ export type ModelOption = {
 export type ProviderGroup = {
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly providerIconUrl: string | null;
+  readonly providerBadge: ProviderInstanceBadge | undefined;
   readonly driver: string;
   readonly models: ReadonlyArray<ModelOption>;
 };
@@ -83,7 +93,7 @@ export function buildModelOptions(
     byArguments = new Map();
     modelOptionsCache.set(config, byArguments);
   }
-  const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
+  const key = JSON.stringify([hiddenSelection(config, current), projectId]);
   let options = byArguments.get(key);
   if (!options) {
     options = computeModelOptions(config, current, projectId);
@@ -97,6 +107,21 @@ export function buildModelOptions(
 // providers.
 const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
 
+/** The selection changes the list only when it keeps a hidden model listed. */
+function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
+  const hidden = current
+    ? config.settings?.providerModelPreferences?.[current.instanceId]?.hiddenModels
+    : undefined;
+  if (!current || !hidden?.length) return null;
+  const provider = config.providers.find(
+    (candidate) => candidate.instanceId === current.instanceId,
+  );
+  const model = findSelectedModel(provider, current.model);
+  return model && !model.isCustom && hidden.includes(model.slug)
+    ? [current.instanceId, model.slug]
+    : null;
+}
+
 function computeModelOptions(
   config: ServerConfig | null,
   current: ModelSelection | null,
@@ -107,12 +132,13 @@ function computeModelOptions(
     (!isProviderDriverKind(provider.driver) ||
       isManagedDriverAllowed(config?.managedPolicy, provider.driver)) &&
     (config?.settings
-      ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
+      ? resolveReportedProviderEnabled(config.settings, projectId, provider)
       : provider.enabled) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
     !(provider.driver === "antigravity" && provider.availability === "unavailable");
 
+  const providerBadgeFor = createProviderInstanceBadgeResolver(config);
   for (const provider of config?.providers ?? []) {
     if (!usable(provider)) continue;
     const providerLabel = resolveProviderInstanceDisplayName({
@@ -120,6 +146,7 @@ function computeModelOptions(
       driver: provider.driver,
       displayName: provider.displayName,
     });
+    const providerBadge = providerBadgeFor(provider.instanceId);
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hidden = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
@@ -145,9 +172,13 @@ function computeModelOptions(
           ) ?? model.name,
         providerKey: provider.instanceId,
         providerLabel,
+        providerIconUrl: provider.iconUrl ?? null,
+        providerBadge,
         driver: provider.driver,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
+        isHidden: !model.isCustom && hidden.has(model.slug),
+        ...(model.notice ? { notice: model.notice } : {}),
         supportsAudioInput: model.supportsAudioInput === true,
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,
@@ -167,6 +198,8 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
       groups.set(option.providerKey, {
         providerKey: option.providerKey,
         providerLabel: option.providerLabel,
+        providerIconUrl: option.providerIconUrl,
+        providerBadge: option.providerBadge,
         driver: option.driver,
         models: [option],
       });
@@ -181,15 +214,21 @@ export function optionDescriptors(option: ModelOption | null, selection: ModelSe
     : [];
 }
 
-/** `selection` with option `id` set to `value`, replacing any earlier value. */
+/** `selection` with option `id` set to `value`. Other options the model cannot run with it move. */
 export function withOption(
+  option: ModelOption | null,
   selection: ModelSelection,
   id: string,
   value: ProviderOptionSelection["value"],
 ): ModelSelection {
+  const picked = { id, value };
   return {
     ...selection,
-    options: [...(selection.options ?? []).filter((option) => option.id !== id), { id, value }],
+    options: compatibleProviderOptionSelections(
+      option?.capabilities?.optionDescriptors ?? [],
+      [...(selection.options ?? []).filter((other) => other.id !== id), picked],
+      [picked],
+    ),
   };
 }
 
@@ -216,7 +255,7 @@ export function isModelSelectionUnavailable(
   if (
     provider !== undefined &&
     !(config.settings
-      ? resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId)
+      ? resolveReportedProviderEnabled(config.settings, projectId, provider)
       : provider.enabled)
   ) {
     return true;

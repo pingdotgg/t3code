@@ -1,10 +1,10 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type {
-  PullRequestSummary,
   ThreadPullRequestKey,
   ThreadPullRequestLink,
-  VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
@@ -16,6 +16,7 @@ import {
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,
+  threadPullRequestCountLabel,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { mSource, msg, select, part, plural } from "gt-react-native";
 
@@ -118,21 +119,15 @@ export function presentThreadLinkedPullRequests(
   const snapshot = link.snapshot;
   const linkedCount = badge.kind === "pull-request" && badge.others > 0 ? badge.others + 1 : null;
   const isMultiple = badge.kind === "stack" || linkedCount !== null;
-  const state = isMultiple
-    ? badge.state === "draft"
-      ? "open"
-      : badge.state
-    : (snapshot?.state ?? null);
-  const isDraft = isMultiple
-    ? badge.state === "draft"
-    : snapshot?.isDraft === true && state === "open";
+  const isDraft = badge.state === "draft";
+  const state = badge.state === "draft" ? "open" : badge.state;
   const label =
     badge.kind === "stack"
       ? String(badge.layers)
       : linkedCount !== null
         ? `+${linkedCount}`
         : String(link.number);
-  return {
+  const presentation = {
     kind: badge.kind,
     others: badge.kind === "pull-request" ? badge.others : 0,
     number: link.number,
@@ -142,6 +137,18 @@ export function presentThreadLinkedPullRequests(
     url: link.url,
     changeRequest,
     label,
+    textClassName: state === null || isDraft ? "text-foreground-muted" : PR_STATE_TEXT_CLASS[state],
+  };
+  if (isMultiple && badge.state === null) {
+    return {
+      ...presentation,
+      accessibilityLabel: resolve(
+        threadPullRequestCountLabel(badge, changeRequestTermKind(changeRequest)),
+      ),
+    };
+  }
+  return {
+    ...presentation,
     accessibilityLabel:
       badge.kind === "stack"
         ? resolve(
@@ -346,7 +353,6 @@ export function presentThreadLinkedPullRequests(
                 },
               )}`,
             ),
-    textClassName: state === null || isDraft ? "text-foreground-muted" : PR_STATE_TEXT_CLASS[state],
   };
 }
 
@@ -428,6 +434,7 @@ export function knownPullRequestSummary(
   }
   for (const thread of threads) {
     for (const link of thread.pullRequests) {
+      if (link.source === "stack-dismissed") continue;
       const snapshot = link.snapshot;
       if (snapshot?.updatedAt == null || threadPullRequestKeyOf(link) !== key) continue;
       consider(

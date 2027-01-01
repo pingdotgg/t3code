@@ -3,6 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { unwrapBracketedIpv6Host } from "@t3tools/shared/Net";
+
 import {
   desktopDir,
   resolveDevProtocolClient,
@@ -76,11 +78,16 @@ NodeChildProcess.execFileSync(
   [NodePath.join(desktopDir, "scripts/build-apple-speech.mjs")],
   { stdio: "inherit" },
 );
+NodeChildProcess.execFileSync(
+  process.execPath,
+  [NodePath.join(desktopDir, "scripts/build-mac-modifier-pair.ts")],
+  { stdio: "inherit" },
+);
 
 await waitForResources({
   baseDir: desktopDir,
   files: requiredFiles,
-  tcpHost: devServer.hostname,
+  tcpHost: unwrapBracketedIpv6Host(devServer.hostname),
   tcpPort: port,
 });
 
@@ -114,15 +121,18 @@ function log(message) {
   console.error(`[dev-electron] ${message}`);
 }
 
+// Side-by-side dev windows (each with its own T3CODE_DESKTOP_USER_DATA_DIR) keep each other.
+const keepOtherDevApps = process.env.T3CODE_DESKTOP_KEEP_OTHER_DEV_APPS === "1";
+
 // Checkout-scoped cleanup; Windows has no pgrep/pkill, as before.
 function findDevApps() {
-  return hostPlatform === "win32"
+  return hostPlatform === "win32" || keepOtherDevApps
     ? Promise.resolve([])
     : DevAppCleanup.runDevAppCleanup(DevAppCleanup.findDevApps(desktopDir));
 }
 
 function terminateDevApps() {
-  return hostPlatform === "win32"
+  return hostPlatform === "win32" || keepOtherDevApps
     ? Promise.resolve()
     : DevAppCleanup.runDevAppCleanup(DevAppCleanup.terminateDevApps(desktopDir));
 }
@@ -135,6 +145,8 @@ function startApp() {
   const electronArgs = [
     devSupervisedLaunchFlag,
     ...(remoteDebuggingPort ? [`--remote-debugging-port=${remoteDebuggingPort}`] : []),
+    // e.g. --use-mock-keychain, so a test instance never touches the login keychain.
+    ...(process.env.T3CODE_DESKTOP_EXTRA_ELECTRON_ARGS?.trim().split(/\s+/).filter(Boolean) ?? []),
   ];
   const launchArgs = devProtocolClient
     ? electronArgs

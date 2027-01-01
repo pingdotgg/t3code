@@ -1,10 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
 import {
+  appleSystemSpeechRate,
   createReadAloudController,
   createReadAloudWarmup,
   createTimedWords,
+  isAppleWebKit,
   readAloudButtonAction,
   type SpeechPlayback,
   type SpokenWord,
@@ -51,6 +54,28 @@ it("stops obsolete requests before they can play and owns only the newest messag
   expect(stop).toHaveBeenCalledTimes(2);
 });
 
+it("cancels a reply from its button while its formula is still loading", async () => {
+  const math = deferred<(tex: string) => string>();
+  const prepareMath = vi.fn(() => math.promise);
+  const prepare = vi.fn(async () => {
+    throw new Error("Cancelled speech should never be prepared");
+  });
+  const controller = createReadAloudController(prepare, undefined, prepareMath);
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const toggle = () => controller.toggle("1", "Formula $x$.", settings);
+  const actions: string[] = [];
+  controller.subscribe(() => actions.push(readAloudButtonAction(controller.getSnapshot(), "1")));
+
+  const first = toggle();
+  const second = toggle();
+  math.resolve((tex) => tex);
+  await Promise.all([first, second]);
+
+  expect(actions).toEqual(["cancel", "read"]);
+  expect(prepareMath).toHaveBeenCalledTimes(1);
+  expect(prepare).not.toHaveBeenCalled();
+});
+
 it("keeps the newest reply playing when an older reply's math finishes loading", async () => {
   const math = deferred<(tex: string) => string>();
   const started = deferred<void>();
@@ -79,6 +104,16 @@ it("keeps the newest reply playing when an older reply's math finishes loading",
   try {
     math.resolve((tex) => tex);
     await first;
+    const leaving = controller.start("1", "First formula: $x$.", settings);
+    expect(readAloudButtonAction(controller.getSnapshot(), "1")).toBe("cancel");
+    expect(readAloudButtonAction(controller.getSnapshot(), "2")).toBe("stop");
+    const cancel = controller.toggle("1", "First formula: $x$.", settings);
+    await Promise.all([leaving, cancel]);
+    expect(controller.getSnapshot()).toMatchObject({ id: "2", status: "playing" });
+    const closing = controller.start("1", "First formula: $x$.", settings);
+    controller.stopMatching((id) => id === "1");
+    await closing;
+    expect(readAloudButtonAction(controller.getSnapshot(), "1")).toBe("read");
     expect(controller.getSnapshot()).toMatchObject({ id: "2", status: "playing" });
     expect(heard).toEqual(["Second reply."]);
   } finally {
@@ -176,6 +211,52 @@ it("keeps a pause and a speed change across chunk boundaries", async () => {
   expect(speeds).toEqual([DEFAULT_READ_ALOUD_SETTINGS.speed, 1.5]);
   controller.stop();
   await run;
+});
+
+it("starts a buffered reply before its next file is ready and discards that file on stop", async () => {
+  const first = deferred<void>();
+  const second = deferred<SpeechPlayback>();
+  const requested = deferred<void>();
+  const discarded = deferred<void>();
+  const heard: string[] = [];
+  const controller = createReadAloudController(
+    async (text) => {
+      if (heard.length) {
+        requested.resolve();
+        return second.promise;
+      }
+      return {
+        play: async () => {
+          heard.push(text);
+        },
+        pause: () => {},
+        stop: () => first.resolve(),
+        finished: first.promise,
+      };
+    },
+    undefined,
+    undefined,
+    { bufferedChunkSize: async () => 18 },
+  );
+  const run = controller.start("1", "First sentence. Second sentence. Third sentence.", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "local",
+    speed: 1.25,
+  });
+  await requested.promise;
+  expect(heard).toEqual(["First sentence."]);
+  controller.stop();
+  second.resolve({
+    play: async () => {
+      heard.push("obsolete");
+    },
+    pause: () => {},
+    stop: () => discarded.resolve(),
+    finished: Promise.resolve(),
+  });
+  await discarded.promise;
+  await run;
+  expect(heard).toEqual(["First sentence."]);
 });
 
 it("does not treat chunk disposal as a pause", async () => {
@@ -683,4 +764,57 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
   expect(controller.getSnapshot().status).toBe("playing");
   await controller.toggle("1", "reply", settings);
   expect(controller.getSnapshot().status).toBe("idle");
+});
+
+it("keeps reading for the reply's host when a reading jumps to another place", async () => {
+  const spoken: string[] = [];
+  const controller = createReadAloudController(async (text) => {
+    spoken.push(text);
+    return {
+      play: async () => {},
+      pause: () => {},
+      stop: () => {},
+      finished: new Promise(() => {}),
+    };
+  });
+  const playing = () =>
+    new Promise<void>((resolve) => {
+      const unsubscribe = controller.subscribe(() => {
+        if (controller.getSnapshot().status !== "playing") return;
+        unsubscribe();
+        resolve();
+      });
+    });
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const markdown = "Intro.\n\nOpen C:\\work\\a.ts:3 now.";
+  void controller.toggle("1", markdown, settings, { windowsDrivePaths: false });
+  await playing();
+  void controller.jump("1", markdown.indexOf("Open"));
+  await playing();
+  expect(spoken).toEqual(["Intro.\nOpen C:\\work\\a.ts:3 now.", "Open C:\\work\\a.ts:3 now."]);
+  controller.stop();
+});
+
+it("scales Apple system speech rates above 1x and detects Apple WebKit user agents", () => {
+  expect(appleSystemSpeechRate(0.75)).toBe(0.75);
+  expect(appleSystemSpeechRate(1)).toBe(1);
+  expect(appleSystemSpeechRate(1.5)).toBeCloseTo(1.1667, 4);
+  expect(appleSystemSpeechRate(4)).toBe(2);
+
+  for (const ua of [
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+  ]) {
+    expect(isAppleWebKit(ua)).toBe(true);
+  }
+
+  for (const ua of [
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) T3Code/0.1.16 Chrome/134.0.6998.179 Electron/35.1.3 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+    "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
+  ]) {
+    expect(isAppleWebKit(ua)).toBe(false);
+  }
 });

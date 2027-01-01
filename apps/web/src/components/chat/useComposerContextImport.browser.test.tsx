@@ -7,21 +7,16 @@ import {
   makeThreadRequestsResolvedAnnouncer,
   type PendingThreadRequests,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect } from "react";
-import {
-  type ComposerContextRecord,
-  ComposerContextId,
-  EnvironmentId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import { type ComposerContextRecord, ComposerContextId } from "@t3tools/contracts/composerContext";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render, stubGlobal } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { rememberCopiedComposerAttachments } from "../../lib/copiedComposerAttachments";
 import {
   questionAttachmentDraftId,
@@ -169,8 +164,10 @@ it.each([
     composerContextRecords: new Map(),
     composerImages: [],
     pendingThreadImportsRef: { current: new Map() },
-    addComposerFilesToDraft: (files: Parameters<typeof store.addFiles>[1]) =>
-      store.addFiles(target, files, { appendReference: !isQuestion }),
+    addComposerFilesToDraft: (
+      files: Parameters<typeof store.addFiles>[1],
+      options?: { readonly appendReference?: boolean },
+    ) => store.addFiles(target, files, { appendReference: !isQuestion, ...options }),
   } satisfies ImportInput;
   let importer!: Importer;
   await using screen = await render(
@@ -248,6 +245,8 @@ it.each([
       annotated ? [attachment, annotation] : [attachment],
       sourceEnvironmentId,
     );
+    // The pasted text carries its own chip, so the import must not write one.
+    if (edit === "cached") expect(store.getComposerDraft(target)?.prompt ?? "").toBe("");
     pastedContextId = remapped.get(contextId);
     pastedPrompt = formatInlineContextReference({
       kind: annotated ? "preview-annotation" : kind,

@@ -6,11 +6,12 @@ import { useEffect, useEffectEvent, type PointerEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
-import { VoiceInputPill } from "./VoiceInputPill";
+import { VOICE_LEVEL_PILL_METER, VOICE_LEVEL_PILL_SURFACE, VoiceInputPill } from "./VoiceInputPill";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
 import {
+  IDLE_VOICE_STATE,
   SILENT_LEVEL_HISTORY,
   useRetainedVoiceInputSession,
   useVoiceInputSessionSnapshot,
@@ -85,7 +86,8 @@ type SpeechControlsProps = {
   size?: "default" | "compact" | undefined;
   /**
    * Errors, a model download and transcript cleanup report in `ComposerSpeechNotice`, floating
-   * beside this control, so the control keeps one size in every state.
+   * beside this control, so the control keeps one size in every state: the size of the Send
+   * button it sits next to.
    */
   floatingStatus?: boolean | undefined;
   /** A first-use model download in progress: the mic waits as a spinner until it ends. */
@@ -109,9 +111,8 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const recording = phase === "recording";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
-  // A failed transcription keeps its audio, so the next press retries it instead of recording.
-  const retries =
-    !props.rawAudio && phase === "error" && props.state.errorCode === "transcription-failed";
+  // A kept recording or transcript is retried by the next press instead of recording.
+  const retries = !props.rawAudio && props.state.hasRetainedRetry === true;
   const label = idle
     ? retries
       ? gt`Retry transcription`
@@ -138,8 +139,10 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
       render={
         <Button
           type="button"
-          size={props.size === "compact" ? "icon-xs" : "icon-sm"}
-          variant="ghost"
+          size={
+            props.size === "compact" ? "icon-xs" : props.floatingStatus ? "icon-pill" : "icon-sm"
+          }
+          variant={recording ? "secondary" : "ghost"}
           aria-label={label}
           aria-busy={!idle && !recording ? true : undefined}
           aria-disabled={!idle && !recording ? true : undefined}
@@ -171,7 +174,21 @@ export function ComposerSpeechControls(
   props: SpeechControlsProps & { onCancel(): void; onSkipPostProcessing(): void },
 ) {
   const gt = useGT();
+  // With a floating status, ComposerSpeechNotice shows (and clears) the note instead.
+  const heardNothing = useQuietNoSpeech(
+    props.floatingStatus ? IDLE_VOICE_STATE : props.state,
+    props.onCancel,
+  );
   if (props.floatingStatus) return <ComposerSpeechButton {...props} />;
+  if (heardNothing) {
+    return (
+      <VoiceInputPill size={props.size}>
+        <span role="status" className="px-3 text-sm text-muted-foreground">
+          {gt`No speech heard`}
+        </span>
+      </VoiceInputPill>
+    );
+  }
   if (props.state.phase === "error") {
     return (
       <VoiceInputErrorPill
@@ -179,6 +196,7 @@ export function ComposerSpeechControls(
         error={props.state.error}
         errorAction={props.state.errorAction}
         errorCode={props.state.errorCode}
+        hasRetainedRetry={props.state.hasRetainedRetry}
         disabled={props.disabled ?? false}
         cancelShortcutLabel="Esc"
         onRetry={props.onStart}
@@ -243,14 +261,14 @@ function ComposerSpeechDownload(props: {
   );
 }
 
-/**
- * While a draft records, a full row of level bars stands in for its text. It subscribes to the
- * level itself, so the editor around it does not re-render many times a second.
- */
+/** Subscribe here so microphone levels never re-render the editor. */
 export function ComposerDictationLevel(props: {
   ownerKey: string;
   live: boolean;
-  /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. `compact` shares the controls row. */
+  /**
+   * `row` fills an empty draft; `pill` is the capsule's meter that floats above the editor.
+   * `compact` shares the controls row.
+   */
   size?: "row" | "pill" | "compact";
 }) {
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
@@ -261,11 +279,11 @@ export function ComposerDictationLevel(props: {
     <VoiceLevelLine
       subscribe={owns ? session.subscribeLevel : undefined}
       history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
-      fadeEdges
+      fadeEdges={props.size === "pill" ? "symmetric" : true}
       className={cn(
         "text-foreground",
         props.size === "pill"
-          ? "h-5 w-40 shrink-0"
+          ? cn(VOICE_LEVEL_PILL_METER, "mx-0.5 w-48")
           : props.size === "compact"
             ? "h-5 min-w-6 flex-1"
             : "h-8 w-full",
@@ -275,19 +293,17 @@ export function ComposerDictationLevel(props: {
   );
 }
 
-/**
- * The level meter for a draft that already had text when dictation began. It floats above the
- * composer, so the text stays readable while its transcript is on the way.
- */
 export function ComposerDictationLevelPill(props: { ownerKey: string; live: boolean }) {
   return (
-    // The capsule is translucent; this backs it so the conversation under it does not show through.
-    <div className="rounded-full bg-popover shadow-lg">
-      <VoiceInputPill>
-        <span className="flex items-center px-3">
-          <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />
-        </span>
-      </VoiceInputPill>
+    <div
+      className={cn(
+        VOICE_LEVEL_PILL_SURFACE,
+        "flex h-8 items-center rounded-full px-0.75",
+        // Rises into place from the composer below it.
+        "origin-bottom transition-[opacity,translate,scale] duration-260 ease-out starting:translate-y-[3px] starting:scale-94 starting:opacity-0 motion-reduce:transition-none",
+      )}
+    >
+      <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />
     </div>
   );
 }
@@ -340,6 +356,7 @@ export function ComposerSpeechNotice(props: {
         error={props.state.error}
         errorAction={props.state.errorAction}
         errorCode={props.state.errorCode}
+        hasRetainedRetry={props.state.hasRetainedRetry}
         disabled={props.disabled ?? false}
         cancelShortcutLabel="Esc"
         onRetry={props.onStart}

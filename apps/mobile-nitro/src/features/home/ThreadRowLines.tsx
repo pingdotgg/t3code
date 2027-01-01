@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadRowProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
@@ -5,11 +6,19 @@ import {
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import {
+  findSearchTokenRanges,
+  splitSearchText,
+  type SearchTextPart,
+} from "@t3tools/shared/paletteSearch";
+import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import { m as mNow, useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon, type ProjectFaviconSource } from "../../ui/ProjectFavicon.tsx";
@@ -19,16 +28,7 @@ import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.
 const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
-
-const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
-  server: "server.rack",
-  cloud: "cloud",
-  linux: "terminal",
-  desktop: "desktopcomputer",
-  laptop: "laptopcomputer",
-  "mac-mini": "macmini",
-  "mac-studio": "macstudio",
-};
+const BELOW_TITLE_INSET_LAYOUT = { paddingLeft: PROJECT_ICON_SIZE + 8 } as const;
 
 // One object per shape, so a re-rendered row hands the native view the layout it already has.
 const lineLayouts = new Map<number, ReturnType<typeof makeLineLayout>>();
@@ -82,7 +82,8 @@ const PROVIDER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
 };
-const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
+// Match Expo's stack. Show the first 5 pt of each 12 pt icon and leave 1 pt before the next.
+export const HISTORY_ICON_LAYOUT = { width: 5, marginRight: 1, overflow: "hidden" } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
@@ -113,6 +114,49 @@ const BADGE_PRESSABLE_LAYOUT = {
 };
 const FADE_OPACITY = 0.55;
 const FADE_STYLE = { opacity: FADE_OPACITY } as const;
+const HIGHLIGHTED_TITLE_LAYOUT = {
+  flexDirection: "row" as const,
+  overflow: "hidden" as const,
+  flexShrink: 1,
+  ...TITLE_TEXT_LAYOUT,
+};
+const TITLE_PART_SHRINK_LAYOUT = { flexShrink: 1 } as const;
+const TITLE_PART_KEEP_LAYOUT = { flexShrink: 0 } as const;
+
+/** A title's parts when a search matches it, for {@link HighlightedTitle}; null otherwise. */
+export function searchTitleParts(title: string, query: string | undefined) {
+  if (query === undefined || query.trim() === "") return null;
+  const ranges = findSearchTokenRanges(title, query);
+  return ranges.length === 0 ? null : splitSearchText(title, ranges);
+}
+
+/** A searched title on one line, the matches bold and the rest regular, like Claude's results. */
+export function HighlightedTitle(props: {
+  readonly parts: ReadonlyArray<SearchTextPart>;
+  readonly color: string;
+  readonly style?: { readonly opacity: number } | undefined;
+}) {
+  return (
+    <View layout={HIGHLIGHTED_TITLE_LAYOUT}>
+      {props.parts.map((part) => (
+        <Text
+          key={part.start}
+          fontSize={16}
+          lineHeight={TITLE_LINE_HEIGHT}
+          fontWeight={part.highlighted ? "bold" : "regular"}
+          color={props.color}
+          numberOfLines={1}
+          // The parts meet at spaces, and core-text gives a trailing space no width.
+          iosRenderer="label"
+          layout={part.highlighted ? TITLE_PART_KEEP_LAYOUT : TITLE_PART_SHRINK_LAYOUT}
+          {...(props.style === undefined ? {} : { style: props.style })}
+        >
+          {part.text}
+        </Text>
+      ))}
+    </View>
+  );
+}
 const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 
 export interface ThreadRowPrDisplay {
@@ -129,8 +173,8 @@ export interface ThreadRowItemContent {
   readonly title: string;
   readonly titleColor?: string;
   readonly titleDimmed?: boolean;
-  /** Draws the title at regular weight: the row is busy, or read with nothing new. */
-  readonly recede?: boolean;
+  /** The list's search; the title shows its matches bold. */
+  readonly searchQuery?: string;
   /** Dims the whole card while its thread is busy. */
   readonly fade?: boolean;
   readonly project: {
@@ -139,6 +183,7 @@ export interface ThreadRowItemContent {
     readonly faviconPath: string | null | undefined;
     readonly projectIcon: EnvironmentProject["projectIcon"];
   } | null;
+  readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks?: ReadonlyArray<ProjectFaviconSource> | undefined;
   readonly branch: string | null;
@@ -196,6 +241,7 @@ export function renderThreadRowToken(
   token: SidebarRowToken,
   content: ThreadRowItemContent,
   theme: Theme,
+  m: MessageResolver = mNow,
 ): ReactNode {
   const fade = content.fade === true;
   const opacity = fade ? FADE_OPACITY : 1;
@@ -204,12 +250,22 @@ export function renderThreadRowToken(
   const tertiary = content.tone?.tertiary ?? theme.tertiary;
 
   switch (token.id) {
-    case "title":
+    case "title": {
+      const parts = searchTitleParts(content.title, content.searchQuery);
+      if (parts !== null) {
+        return (
+          <HighlightedTitle
+            parts={parts}
+            color={foreground}
+            style={content.titleDimmed || fade ? FADE_STYLE : undefined}
+          />
+        );
+      }
       return (
+        // One weight in every state: a heavier selected or unread title can wrap and resize the row.
         <Text
           fontSize={16}
           lineHeight={TITLE_LINE_HEIGHT}
-          fontWeight={content.recede === true ? "regular" : "medium"}
           color={content.titleColor ?? foreground}
           numberOfLines={token.form === "truncate" ? 1 : 2}
           ellipsizeMode="tail"
@@ -219,6 +275,7 @@ export function renderThreadRowToken(
           {content.title}
         </Text>
       );
+    }
     case "projectIcon":
       return content.project === null ? null : (
         <ProjectFavicon
@@ -235,7 +292,7 @@ export function renderThreadRowToken(
         />
       );
     case "projectName":
-      if (!content.project?.title) return null;
+      if (!content.projectDisplayName) return null;
       return (
         <Text
           fontSize={13}
@@ -246,7 +303,7 @@ export function renderThreadRowToken(
           ellipsizeMode="tail"
           style={dimStyle}
         >
-          {content.project.title}
+          {content.projectDisplayName}
         </Text>
       );
     case "environment": {
@@ -276,7 +333,8 @@ export function renderThreadRowToken(
       );
     }
     case "branch": {
-      if (!content.branch) return null;
+      const branchLabel = content.branch || (content.isWorktree ? m(msg("Detached HEAD")) : null);
+      if (!branchLabel) return null;
       const branchIcon = content.isWorktree ? (
         <WorktreeIcon size={13} color={tertiary} opacity={opacity} />
       ) : (
@@ -296,7 +354,7 @@ export function renderThreadRowToken(
             layout={FLEX_SHRINK_LAYOUT}
             style={dimStyle}
           >
-            {content.branch}
+            {branchLabel}
           </Text>
         </View>
       );
@@ -419,6 +477,7 @@ export function ThreadRowLines(props: {
   readonly belowTitle?: ReactNode;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const { content, layout } = props;
   const status = props.status ?? null;
   const titleLine =
@@ -434,7 +493,7 @@ export function ThreadRowLines(props: {
             props.projectIconReplacement !== undefined &&
             content.project !== null
           ? props.projectIconReplacement
-          : renderThreadRowToken(token, content, theme);
+          : renderThreadRowToken(token, content, theme, m);
     nodes.set(token, node);
     return node;
   };
@@ -546,7 +605,11 @@ export function ThreadRowLines(props: {
                 </View>
               ) : null}
             </View>
-            {isTitleLine && props.belowTitle ? props.belowTitle : null}
+            {isTitleLine && props.belowTitle ? (
+              <View layout={hasLeadingProjectIcon ? BELOW_TITLE_INSET_LAYOUT : undefined}>
+                {props.belowTitle}
+              </View>
+            ) : null}
           </View>
         );
       })}

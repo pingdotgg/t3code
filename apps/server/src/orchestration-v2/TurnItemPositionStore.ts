@@ -1,4 +1,6 @@
-import { OrchestrationV2TurnItem, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { CAPTAIN_ROLE_ITEM_PREFIX } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,7 +25,8 @@ export interface TurnItemPositionStoreV2Shape {
     readonly runId: RunId | null;
     readonly runOrdinal?: number;
     // `run_start` takes the run's unused first slot, ahead of its items, and appends once it is taken.
-    readonly placement?: "append" | "run_start";
+    // `newest_run` puts an item with no run after the items of the newest run that left the queue.
+    readonly placement?: "append" | "run_start" | "newest_run";
     // Keep an existing position even when it lies outside the run's range.
     readonly keepExisting?: boolean;
     readonly moveToEnd?: boolean;
@@ -57,7 +60,10 @@ export function preparePosition(
   const run =
     runOrdinal !== undefined
       ? sql`${runOrdinal}`
-      : sql`(SELECT ordinal FROM orchestration_v2_projection_runs
+      : placement === "newest_run"
+        ? sql`(SELECT MAX(ordinal) FROM orchestration_v2_projection_runs
+    WHERE thread_id = ${threadId} AND status <> 'queued')`
+        : sql`(SELECT ordinal FROM orchestration_v2_projection_runs
     WHERE thread_id = ${threadId} AND run_id = ${runId})`;
   const bounds = sql`WITH bounds AS (SELECT ${run} * 1000000 AS base)`;
   const position = sql<{
@@ -87,6 +93,32 @@ export function preparePosition(
     SELECT ${threadId},${turnItemId},(${allocate}) WHERE NOT EXISTS (${position})`);
   return { writes, position, ordinal: sql`(${position})` };
 }
+
+export const positionInput = (
+  item: OrchestrationV2TurnItem,
+  runOrdinal: number | undefined,
+  moveToEnd: boolean,
+): Parameters<TurnItemPositionStoreV2Shape["allocate"]>[0] => ({
+  threadId: item.threadId,
+  turnItemId: item.id,
+  runId: item.runId,
+  // Queued steers keep their submission order until their run starts (see Orchestrator).
+  keepExisting: item.status === "pending",
+  moveToEnd,
+  ...(runOrdinal === undefined ? {} : { runOrdinal }),
+  // A request that belongs to no run, its reply, a failed delivery of that reply, and a captain's
+  // change of role are news. Clients would take a position ahead of the first run for history
+  // they have not loaded, and drop it.
+  ...(item.runId === null &&
+  (item.id.startsWith(CAPTAIN_ROLE_ITEM_PREFIX) ||
+    (item.nodeId !== null &&
+      (item.type === "approval_request" ||
+        item.type === "user_input_request" ||
+        item.type === "user_message" ||
+        item.type === "error")))
+    ? { placement: "newest_run" as const }
+    : {}),
+});
 
 export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlClient> = Layer.effect(
   TurnItemPositionStoreV2,
@@ -125,15 +157,9 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
       allocate,
       // Per-event normalization shares the enclosing orchestration span.
       normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
-        return yield* allocate({
-          threadId: item.threadId,
-          turnItemId: item.id,
-          runId: item.runId,
-          // Queued steers keep their submission order until their run starts (see Orchestrator).
-          keepExisting: item.status === "pending",
-          moveToEnd,
-          ...(runOrdinal === undefined ? {} : { runOrdinal }),
-        }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
+        return yield* allocate(positionInput(item, runOrdinal, moveToEnd)).pipe(
+          Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })),
+        );
       }),
     });
   }),

@@ -1,30 +1,36 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
-  type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
-import { arrayElementsEqual } from "./entities.ts";
+import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
+import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReducer.ts";
+import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
 
 const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
 
 interface MountedRows {
-  readonly rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>;
+  readonly rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily> | null>;
   readonly count: number;
 }
 const EMPTY_MOUNTS: ReadonlyMap<string, MountedRows> = new Map();
@@ -40,8 +46,38 @@ export function threadFamilyRead(
 ): ThreadFamilyRead {
   // A failure whose retry is in flight is pending, so callers do not restart that retry.
   if (result.waiting) return "pending";
-  if (AsyncResult.isFailure(result)) return "failed";
+  // Replacing the session can interrupt the old read before the new one starts.
+  if (AsyncResult.isFailure(result))
+    return Cause.hasInterruptsOnly(result.cause) ? "pending" : "failed";
   return AsyncResult.isSuccess(result) ? "settled" : "pending";
+}
+
+/** How many agents run in a thread, whichever turn or agent started them, as the Agents sheet counts. */
+export function createThreadActiveAgentCountAtom(input: {
+  readonly subagentsSourceAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Parameters<typeof deriveThreadSubagentsOverview>[0]["projection"]>;
+  readonly descendantSubagentsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlyArray<OrchestrationV2ThreadShell>>;
+  readonly excludedSubagentIdsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlySet<ThreadId> | null>;
+}) {
+  const family = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make(
+      (get) =>
+        deriveThreadSubagentsOverview({
+          currentThreadId: ref.threadId,
+          projection: get(input.subagentsSourceAtom(ref)),
+          shells: get(input.descendantSubagentsAtom(ref)),
+          excludedChildIds: get(input.excludedSubagentIdsAtom(ref)),
+        }).liveCount,
+    ).pipe(Atom.withLabel(`environment-thread-active-agents:${key}`));
+  });
+  const none = Atom.make(0);
+  return (ref: ScopedThreadRef | null) => (ref === null ? none : family(threadKey(ref)));
 }
 
 /**
@@ -87,8 +123,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     ),
   );
 
-  // The generation is part of the key, so a read from before the latest authoritative snapshot is
-  // never used again, even while a new read is pending or failed.
+  // Read again after both a full snapshot and a cache resume.
   const familyQueryAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:thread-family",
     staleTimeMs: Number.POSITIVE_INFINITY,
@@ -148,9 +183,9 @@ export function createThreadFamilyAtoms<R, ER, E>(
   );
 
   const familyRowsAtom = Atom.family((key: string) =>
-    Atom.make((get): ReadonlyArray<OrchestrationV2ThreadFamily> => {
+    Atom.make((get) => {
       const family = selectEnvironmentQueryData(get(familyAtom(key)));
-      return family === null ? EMPTY_READS : [family];
+      return family === null ? null : [family];
     }).pipe(Atom.withLabel(`environment-thread-family-rows:${key}`)),
   );
 
@@ -162,7 +197,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
     key: string,
-    rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>,
+    rows: MountedRows["rows"],
   ): (() => void) => {
     const atom = mountsAtom(environmentId);
     const mounts = registry.get(atom);
@@ -200,6 +235,57 @@ export function createThreadFamilyAtoms<R, ER, E>(
     return release;
   };
 
+  /**
+   * `read()` once the thread's family is merged in, or once its read fails or `timeoutMs` passes,
+   * for a handler that needs a row the shell left out (a finished subagent) once.
+   */
+  const readWithFamily = <A>(
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    read: () => A,
+    timeoutMs = 5_000,
+    signal?: AbortSignal,
+  ): Promise<A> => {
+    if (signal?.aborted) {
+      return Promise.resolve().then(read);
+    }
+    const release = mount(registry, environmentId, threadId);
+    return new Promise<A>((resolve, reject) => {
+      let done = false;
+      let unsubscribe: (() => void) | undefined;
+      let timeoutFiber: Fiber.Fiber<void> | undefined;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        signal?.removeEventListener("abort", finish);
+        if (timeoutFiber !== undefined) {
+          Effect.runFork(Fiber.interrupt(timeoutFiber));
+        }
+        unsubscribe?.();
+        try {
+          resolve(read());
+        } catch (error) {
+          reject(error);
+        } finally {
+          release();
+        }
+      };
+      signal?.addEventListener("abort", finish, { once: true });
+      timeoutFiber = Effect.runFork(
+        Effect.sleep(timeoutMs).pipe(Effect.andThen(Effect.sync(finish))),
+      );
+      unsubscribe = registry.subscribe(
+        familyAtom(familyKey(environmentId, threadId)),
+        (result) => {
+          if (threadFamilyRead(result) !== "pending") finish();
+        },
+        { immediate: true },
+      );
+      if (done) unsubscribe();
+    });
+  };
+
   const mountAtom = Atom.family((key: string) => {
     const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId, string];
     return Atom.make((get) => {
@@ -211,6 +297,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
 
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     interface FamilySnapshot {
+      readonly mounts: ReadonlyMap<string, MountedRows>;
+      readonly reads: ReadonlyMap<MountedRows["rows"], typeof EMPTY_READS> | null;
       readonly snapshot: OrchestrationV2ShellSnapshot;
       readonly removedAt: ReadonlyMap<ThreadId, number>;
       readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
@@ -222,15 +310,21 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const mounts = get(mountsAtom(environmentId));
       if (snapshot === null || state === null) return null;
       const previous = Option.getOrNull(get.self<FamilySnapshot | null>());
+      // A cache resume retains removal history. A full snapshot clears it and invalidates old reads.
+      const retained = state.generation === 0 || state.resumedFromCache ? previous : null;
       // A read from before the latest authoritative snapshot can hold threads removed before it,
       // and that snapshot cleared those removals; such reads (a cached search) wait for new ones.
       const cut = snapshot.olderSettled?.asOfSequence ?? 0;
+      const reads = mounts.size === 0 ? null : new Map<MountedRows["rows"], typeof EMPTY_READS>();
       const families =
-        mounts.size === 0
+        reads === null
           ? EMPTY_READS
-          : [...mounts.values()].flatMap(({ rows }) =>
-              get(rows).filter((read) => read.snapshotSequence >= cut),
-            );
+          : [...mounts.values()].flatMap(({ rows }) => {
+              const current = get(rows) ?? retained?.reads?.get(rows) ?? EMPTY_READS;
+              const valid = current.filter((read) => read.snapshotSequence >= cut);
+              reads.set(rows, valid);
+              return valid;
+            });
       // Most shell updates move only the cursor. With the same rows, removals and families, keep
       // the merged rows so thread lists skip their rebuild.
       let merged = snapshot;
@@ -240,11 +334,32 @@ export function createThreadFamilyAtoms<R, ER, E>(
         previous.removedAt === state.removedAt &&
         arrayElementsEqual(previous.families, families)
       ) {
-        if (previous.snapshot === snapshot) return previous;
+        if (previous.snapshot === snapshot && previous.mounts === mounts) return previous;
         if (previous.merged !== previous.snapshot) {
           merged = { ...snapshot, threads: previous.merged.threads };
         }
       } else if (families.length > 0) {
+        // A streaming tick replaces one shell row in place: the shell's ids, and so the extras,
+        // stay the same. Replace that row in the merged rows and keep the replacement visible.
+        const replaced =
+          previous !== null &&
+          previous.removedAt === state.removedAt &&
+          arrayElementsEqual(previous.families, families)
+            ? getShellArrayReplacementIndex(previous.snapshot.threads, snapshot.threads)
+            : undefined;
+        if (previous !== null && replaced !== undefined) {
+          if (previous.merged !== previous.snapshot) {
+            merged = {
+              ...snapshot,
+              threads: replaceShellArrayAt(
+                previous.merged.threads,
+                replaced,
+                snapshot.threads[replaced]!,
+              ),
+            };
+          }
+          return { snapshot, removedAt: state.removedAt, families, merged, mounts, reads };
+        }
         const extras = threadFamilyRowsMissingFromShell({
           shellThreads: snapshot.threads,
           removedAt: state.removedAt,
@@ -252,7 +367,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
         });
         if (extras.length > 0) merged = { ...snapshot, threads: [...snapshot.threads, ...extras] };
       }
-      return { snapshot, removedAt: state.removedAt, families, merged };
+      return { snapshot, removedAt: state.removedAt, families, merged, mounts, reads };
     });
     return view.pipe(
       Atom.map((value) => value?.merged ?? null),
@@ -271,6 +386,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
       mountAtom(JSON.stringify([environmentId, threadId, scope])),
     mount,
     mountRows,
+    readWithFamily,
     refresh,
   };
 }
