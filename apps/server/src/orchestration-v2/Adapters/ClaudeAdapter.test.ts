@@ -10391,10 +10391,9 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       });
       yield* h.finishTurn("Carrying on.");
       assert.equal(h.claude.processCount(), 1);
-      assert.match(
-        String(h.claude.offers().at(-1)?.message.content),
-        /Continue from where you left off\.$/,
-      );
+      assert.deepStrictEqual(h.claude.offers().at(-1)?.message.content, [
+        { type: "text", text: "Continue from where you left off." },
+      ]);
       assert.lengthOf(h.claude.offers(), 2);
       assert.isTrue(yield* h.hasPendingBackgroundWork);
     }).pipe(Effect.provide(layerAdapterTest)),

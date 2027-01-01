@@ -17671,11 +17671,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !(yield* existing.query.hasListeningServer);
           const canReuse =
             !startsUpdatedProgram &&
-            !turnInput.resume &&
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             existing.queryPolicyKey === queryPolicyKey &&
             !hasClaudeQueryEnded(existing) &&
+            // A resume opens a new process, unless that would end background work.
+            (!turnInput.resume || (yield* liveProcessRunsBackgroundWork(existing))) &&
             !replaceIdleProcess &&
             (existing.selection.queryIdentity === compiledSelection.queryIdentity ||
               (canApplyClaudeSelectionLive(existing.selection, compiledSelection) &&
@@ -18443,6 +18444,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ],
               { concurrency: "unbounded" },
             );
+            // A process kept for its background work takes the resume prompt like any other message.
+            const opensResume = turnInput.resume && querySession !== previousQuery;
             yield* applySessionTitle(
               querySession.query,
               querySession.nativeThreadId,
@@ -18520,7 +18523,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               subagentsByToolUseId: new Map(),
               promptUuid,
               promptEcho:
-                isClaudeProviderContinuationTurn(turnInput) || turnInput.resume
+                isClaudeProviderContinuationTurn(turnInput) || opensResume
                   ? "confirmed"
                   : "pending",
               promptStarted: false,
@@ -18670,7 +18673,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       ),
                     ),
                   );
-            if (userMessage !== null && !turnInput.resume) {
+            if (userMessage !== null && !opensResume) {
               yield* turnInput.onPromptOffer ?? Effect.void;
               yield* attachTurn;
               const command = claudeCommandName(userMessage);
@@ -20136,22 +20139,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ),
               ),
           ),
-          // A resume opens a new process, which would end background work. While some runs, the live
-          // process takes the resume prompt as an ordinary message instead.
-          resumeTurn: Effect.fnUntraced(function* (input) {
-            const turnInput = ProviderAdapter.resumeTurnInput(input);
-            const { resume: _resume, ...messageInput } = turnInput;
-            const live = yield* Ref.get(queryContext);
-            return yield* live !== null &&
-            live.nativeThreadId === input.providerThread.nativeThreadRef?.nativeId &&
-            !hasClaudeQueryEnded(live) &&
-            (yield* liveProcessRunsBackgroundWork(live))
-              ? startTurn({
-                  ...messageInput,
-                  message: { ...turnInput.message, text: CLAUDE_RESUME_PROMPT },
-                })
-              : startTurn(turnInput);
-          }),
+          resumeTurn: (input) => startTurn(ProviderAdapter.resumeTurnInput(input)),
           startTurn,
           compactThread: (turnInput) =>
             startTurn({
