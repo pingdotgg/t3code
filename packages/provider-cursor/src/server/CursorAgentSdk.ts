@@ -5,6 +5,7 @@ import type {
   Run,
   RunRecord,
   RunResult,
+  SDKConnectionState,
   SDKUserMessage,
   SendOptions,
   SteerAckOutcome,
@@ -24,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
+import { makeMcpLeaseCache } from "./mcpLeaseCache.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 
 export const CURSOR_AGENT_SDK_PROTOCOL = "cursor-agent-sdk.local" as const;
@@ -128,11 +130,16 @@ export interface CursorAgentSdkOpenInput {
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
 }
 
+/** The SDK's updates for a run, with its connection state in the same order. */
+export type CursorAgentSdkUpdate =
+  | InteractionUpdate
+  | ({ readonly type: "connection-state" } & SDKConnectionState);
+
 export interface CursorAgentSdkSendInput<Error> {
   readonly message: string | SDKUserMessage;
   readonly options?: Omit<SendOptions, "onDelta" | "signal">;
   readonly startSignal?: AbortSignal;
-  readonly onDelta?: (update: InteractionUpdate) => Effect.Effect<void, Error>;
+  readonly onDelta?: (update: CursorAgentSdkUpdate) => Effect.Effect<void, Error>;
   /** Runs `agent.summarize()` instead, which takes no message or options. */
   readonly summarize?: boolean;
   /** Continues the interrupted turn without sending a message. */
@@ -318,7 +325,7 @@ export type CursorAgentSdkProtocolLogEvent =
       readonly payload: {
         readonly type: "interaction.update";
         readonly runId: string;
-        readonly update: InteractionUpdate;
+        readonly update: CursorAgentSdkUpdate;
       };
     }
   | {
@@ -587,6 +594,23 @@ function listenForBackgroundShells(
   backgroundShellListeners.set(agentId, listener);
 }
 
+// The SDK keeps context summaries out of onDelta and reports them only on the run's stream,
+// which ends with the run. Reading it also keeps the SDK from buffering messages nobody reads.
+async function forwardSummaries(run: Run, forward: (update: InteractionUpdate) => void) {
+  for await (const message of run.stream()) {
+    if (message.type !== "summary") continue;
+    forward(
+      message.status === "running"
+        ? { type: "summary-started" }
+        : {
+            type: "summary-completed",
+            ...(message.status === "error" ? { failed: true } : {}),
+            ...(message.fallback === true ? { fallback: true } : {}),
+          },
+    );
+  }
+}
+
 export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(function* (
   protocolLoggerFor: (input: CursorAgentSdkOpenInput) => CursorAgentSdkProtocolLogger | undefined,
 ) {
@@ -719,16 +743,16 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             });
       const effectiveStore =
         ownedStoreLease === undefined ? input.options.local?.store : ownedStoreLease.store;
-      const effectiveOptions: AgentOptions =
-        effectiveStore === undefined || effectiveStore === input.options.local?.store
-          ? input.options
-          : {
-              ...input.options,
-              local: {
-                ...input.options.local,
-                store: effectiveStore,
-              },
-            };
+      // Set on the agent because `agent.summarize()` takes no options. An agent runs one turn at a time.
+      let connectionListener: ((state: SDKConnectionState) => void) | undefined;
+      const effectiveOptions: AgentOptions = {
+        ...input.options,
+        local: {
+          ...input.options.local,
+          ...(effectiveStore === undefined ? {} : { store: effectiveStore }),
+          onConnectionStateChange: (state) => connectionListener?.(state),
+        },
+      };
 
       const { storePlatform, agent } = yield* Effect.gen(function* () {
         const resolvedStorePlatform =
@@ -764,6 +788,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         return { storePlatform: resolvedStorePlatform, agent: openedAgent };
       }).pipe(Effect.onError(() => disposeOwnedStore));
       let shellListener: ((event: CursorBackgroundShellEvent) => void) | undefined;
+      const mcpLeases = makeMcpLeaseCache();
 
       const runOptions = {
         runtime: "local" as const,
@@ -807,11 +832,11 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           }
 
           let callbacksReady = false;
-          const pendingUpdates: Array<InteractionUpdate> = [];
+          const pendingUpdates: Array<CursorAgentSdkUpdate> = [];
           let callbackFailure: { readonly cause: unknown } | undefined;
           let callbackChain = Promise.resolve();
           let runId = "";
-          const dispatchUpdate = (update: InteractionUpdate): Promise<void> => {
+          const dispatchUpdate = (update: CursorAgentSdkUpdate): Promise<void> => {
             callbackChain = callbackChain
               .then(() => {
                 if (callbackFailure !== undefined) {
@@ -835,6 +860,18 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             return callbackChain;
           };
 
+          const receiveUpdate = async (update: CursorAgentSdkUpdate) => {
+            if (!callbacksReady) {
+              pendingUpdates.push(update);
+              return;
+            }
+            await dispatchUpdate(update);
+          };
+
+          connectionListener = (state) => {
+            void receiveUpdate({ type: "connection-state", ...state });
+          };
+
           const startSignalFor = (signal: AbortSignal) =>
             sendInput.startSignal ? AbortSignal.any([signal, sendInput.startSignal]) : signal;
           const startSdkRun = (signal: AbortSignal) => {
@@ -842,13 +879,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             const options: SendOptions = {
               ...sendInput.options,
               signal: startSignalFor(signal),
-              onDelta: async ({ update }) => {
-                if (!callbacksReady) {
-                  pendingUpdates.push(update);
-                  return;
-                }
-                await dispatchUpdate(update);
-              },
+              onDelta: ({ update }) => receiveUpdate(update),
             };
             if (sendInput.resume !== true) return agent.send(sendInput.message, options);
             if (agent.resumeTurn === undefined) {
@@ -857,15 +888,20 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             return agent.resumeTurn(options);
           };
           const { onStartupPhase, onPromptReady } = sendInput;
+          // `summarize` takes no servers and leaves the kept connections for the next turn.
+          const startLeasedRun = (signal: AbortSignal) =>
+            sendInput.summarize === true
+              ? startSdkRun(signal)
+              : mcpLeases.run(sendInput.options?.mcpServers, () => startSdkRun(signal));
           const startWhenReady = (signal: AbortSignal) =>
             onPromptReady === undefined
-              ? startSdkRun(signal)
+              ? startLeasedRun(signal)
               : listeningForPromptReady(
                   () =>
                     Effect.runPromiseWith(context)(onPromptReady, {
                       signal: startSignalFor(signal),
                     }),
-                  () => startSdkRun(signal),
+                  () => startLeasedRun(signal),
                 );
           const startRun = () =>
             Effect.tryPromise({
@@ -950,6 +986,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               catch: (cause) => runnerError(cause, "run.onDelta"),
             });
           }
+          const summariesForwarded = forwardSummaries(run, dispatchUpdate).catch(() => undefined);
 
           return {
             runId: run.id,
@@ -957,6 +994,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             wait: Effect.tryPromise({
               try: async () => {
                 const result = await run.wait();
+                await summariesForwarded;
                 await callbackChain;
                 if (callbackFailure !== undefined) {
                   throw callbackFailure.cause;
@@ -1169,6 +1207,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                 if (backgroundShellListeners.get(agent.agentId) === shellListener) {
                   backgroundShellListeners.delete(agent.agentId);
                 }
+                mcpLeases.close();
                 agent.close();
               },
               catch: (cause) => runnerError(cause, "agent.close"),

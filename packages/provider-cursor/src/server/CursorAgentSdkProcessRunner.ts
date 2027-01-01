@@ -1,4 +1,4 @@
-import type { AgentMessage, InteractionUpdate, RunResult, SteerAckOutcome } from "@cursor/sdk";
+import type { AgentMessage, RunResult, SteerAckOutcome } from "@cursor/sdk";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -43,7 +43,7 @@ export interface CursorSdkWorkerLaunch {
 }
 
 type RunQueueItem =
-  | { readonly _tag: "delta"; readonly update: InteractionUpdate }
+  | { readonly _tag: "delta"; readonly update: CursorAgentSdk.CursorAgentSdkUpdate }
   | { readonly _tag: "done"; readonly ok: true; readonly result: RunResult }
   | {
       readonly _tag: "done";

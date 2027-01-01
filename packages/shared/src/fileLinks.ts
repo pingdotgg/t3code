@@ -5,7 +5,6 @@ import {
   isNetworkPath,
   isPosixAbsolutePath,
   isWindowsAbsolutePath,
-  stripSlashPrefixedWindowsDrive,
 } from "./path.ts";
 
 // Agents also write a range with an en dash (`:42–64`), the way `fileLinkLabel` shows it.
@@ -13,6 +12,9 @@ const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|[-\u2013](\d+))?$/;
 
 // GitHub's selection anchors may carry columns on both ends: `#L12C5-L14C2`.
 const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+))?(?:[-\u2013]L?(\d+)(?:C\d+)?)?$/i;
+
+// The slash URL parsing puts before a drive. VS Code URIs encode the colon: `file:///c%3A/x`.
+const URL_WINDOWS_DRIVE_SLASH_PATTERN = /^\/(?=[a-z](?::|%3A)(?:[\\/]|%2F|%5C))/i;
 
 /**
  * Keeps paths percent-encoded to avoid double decoding. `localhost` and `localHostname` (the
@@ -44,7 +46,10 @@ export function parseFileUrlHref(
       ? `\\\\${uncHostname}${parsed.pathname.replaceAll("/", "\\")}`
       : parsed.pathname;
     if (path.length === 0) return null;
-    return { path: stripSlashPrefixedWindowsDrive(quoteStrayPercents(path)), hash: parsed.hash };
+    return {
+      path: quoteStrayPercents(path).replace(URL_WINDOWS_DRIVE_SLASH_PATTERN, ""),
+      hash: parsed.hash,
+    };
   } catch {
     return null;
   }
@@ -210,56 +215,51 @@ function fileLinkPathKey(path: string): string {
   return isPosixAbsolutePath(path) ? path : path.replaceAll("\\", "/");
 }
 
-function pathParentSegments(pathKey: string): string[] {
-  const segments = pathKey.split("/").filter((segment) => segment.length > 0);
-  return segments.slice(0, -1);
-}
-
 export function buildFileLinkParentSuffixByPath(
   filePaths: ReadonlyArray<string>,
 ): Map<string, string> {
-  const groups = new Map<string, Set<string>>();
+  const groups = new Map<string, Map<string, string>>();
   for (const filePath of filePaths) {
     const pathKey = fileLinkPathKey(filePath);
-    const pathSegments = pathKey.split("/").filter((segment) => segment.length > 0);
-    // Group by the composed name the label shows, so NFC and NFD spellings get suffixes.
-    const basename = pathSegments[pathSegments.length - 1]?.normalize("NFC");
+    // Compare names and folders as displayed, but keep distinct spellings as lookup keys.
+    const path = pathKey.includes("//") ? pathKey.replace(/\/+/g, "/") : pathKey;
+    const display = path.slice(path.startsWith("/") ? 1 : 0, path.endsWith("/") ? -1 : undefined);
+    const separator = display.lastIndexOf("/");
+    const basename = display.slice(separator + 1).normalize("NFC");
     if (!basename) continue;
-    const group = groups.get(basename) ?? new Set<string>();
-    group.add(pathKey);
-    groups.set(basename, group);
+    let group = groups.get(basename);
+    if (!group) {
+      group = new Map();
+      groups.set(basename, group);
+    }
+    group.set(pathKey, separator < 0 ? "" : display.slice(0, separator));
   }
 
   const suffixByPath = new Map<string, string>();
   for (const group of groups.values()) {
-    const uniquePaths = [...group];
-    if (uniquePaths.length < 2) continue;
+    if (group.size < 2) continue;
 
-    // Compare folders as displayed so canonically equivalent names reach a deeper suffix.
-    const parentSegmentsByPath = new Map(
-      uniquePaths.map((filePath) => [filePath, pathParentSegments(filePath.normalize("NFC"))]),
-    );
-    const suffixCounts = new Map<string, number>();
-    for (const segments of parentSegmentsByPath.values()) {
-      for (let depth = 1; depth <= segments.length; depth += 1) {
-        const suffix = segments.slice(-depth).join("/");
-        suffixCounts.set(suffix, (suffixCounts.get(suffix) ?? 0) + 1);
-      }
+    // Labels show at least two folders when available. Only ties need another folder.
+    let pending: { path: string; parent: string; start: number; suffix: string }[] = [];
+    for (const [path, folders] of group) {
+      if (!folders) continue;
+      const parent = folders.normalize("NFC");
+      const start = parent.lastIndexOf("/", parent.lastIndexOf("/") - 1) + 1;
+      pending.push({ path, parent, start, suffix: parent.slice(start) });
     }
 
-    for (const filePath of uniquePaths) {
-      const segments = parentSegmentsByPath.get(filePath) ?? [];
-      let resolvedDepth = segments.length;
-      for (let depth = 1; depth <= segments.length; depth += 1) {
-        const candidate = segments.slice(-depth).join("/");
-        if (suffixCounts.get(candidate) === 1) {
-          resolvedDepth = depth;
-          break;
-        }
+    while (pending.length > 0) {
+      const counts = new Map<string, number>();
+      for (const { path, suffix } of pending) {
+        suffixByPath.set(path, suffix);
+        counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
       }
-      if (segments.length === 0) continue;
-      const suffixDepth = Math.min(segments.length, Math.max(resolvedDepth, 2));
-      suffixByPath.set(filePath, segments.slice(-suffixDepth).join("/"));
+      pending = pending.filter((entry) => {
+        if (entry.start === 0 || counts.get(entry.suffix) === 1) return false;
+        entry.start = entry.parent.lastIndexOf("/", entry.start - 2) + 1;
+        entry.suffix = entry.parent.slice(entry.start);
+        return true;
+      });
     }
   }
 
