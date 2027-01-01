@@ -1404,6 +1404,34 @@ describe("document preview contents", () => {
     );
   });
 
+  it("leaves no number or bullet for an ODT list item whose text is hidden", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
+    const item = (content: string) => `<text:list-item>${content}</text:list-item>`;
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles><style:style style:name="P2" style:family="paragraph"><style:text-properties text:display="none"/></style:style><style:style style:name="T1" style:family="text"><style:text-properties text:display="none"/></style:style><text:list-style style:name="Steps"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="Steps">${[
+        "<text:p>One</text:p>",
+        '<text:p text:style-name="P2">Secret</text:p>',
+        '<text:p text:style-name="P2">Secret</text:p><text:p>Shown</text:p>',
+        '<text:p text:style-name="P2">Secret</text:p><text:list><text:list-item><text:p>Sub</text:p></text:list-item></text:list>',
+        '<text:p><text:span text:style-name="T1">Sec</text:span>ret</text:p>',
+        '<text:p>Six</text:p><text:p text:style-name="P2">Secret</text:p>',
+        "<text:p/>",
+      ]
+        .map(item)
+        .join("")}</text:list></office:text></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    // Writer still counts the hidden items: it shows 1, 5, 6 and 7.
+    expect(result.pages[0]!.html).toBe(
+      "<ol><li><p>One</p></li><li data-odf-unmarked></li><li data-odf-unmarked><p>Shown</p></li>" +
+        "<li data-odf-unmarked><ul><li><p>Sub</p></li></ul></li><li><p>ret</p></li>" +
+        "<li><p>Six</p></li><li><p><br></p></li></ol>",
+    );
+  });
+
   it("keeps an ODP slide's indented bullets at their own levels", async () => {
     const ns =
       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
