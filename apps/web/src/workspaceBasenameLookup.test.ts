@@ -1,4 +1,7 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FilesystemMetadataTimeoutError } from "@t3tools/contracts/filesystem";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -8,6 +11,7 @@ import {
   agentWorkingDirectories,
   findAgentDirectoryMatch,
   findAgentReplyFile,
+  firstConfirmedMetadataFile,
   findReplyFileBeyondWorkspacePath,
   pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
@@ -297,5 +301,57 @@ describe("findAgentDirectoryMatch", () => {
         }),
       ),
     ).toBe("/work/repo-b/server/config.test.yaml");
+  });
+});
+
+describe("agent file lookup with partial metadata", () => {
+  const paths = ["/first/report.txt", "/second/report.txt", "/third/report.txt"];
+
+  it("keeps the first confirmed file when only a later folder times out", () => {
+    const cause = Cause.fail(
+      new FilesystemMetadataTimeoutError({
+        entries: [null, { kind: "file" }, null],
+        timedOut: [2],
+      }),
+    );
+    expect(firstConfirmedMetadataFile(paths, AsyncResult.failure(cause))).toBe(paths[1]);
+  });
+
+  it("stops before later matches and fallback searches when an earlier folder times out", async () => {
+    const cause = Cause.fail(
+      new FilesystemMetadataTimeoutError({
+        entries: [null, { kind: "file" }, null],
+        timedOut: [0],
+      }),
+    );
+    const search = vi.fn();
+    const laterGroup = vi.fn();
+    await expect(
+      findAgentReplyFile(
+        "report.txt",
+        [() => ["/first", "/second", "/third"], laterGroup],
+        async () => firstConfirmedMetadataFile(paths, AsyncResult.failure(cause)),
+        search,
+      ),
+    ).rejects.toBe(cause);
+    expect(search).not.toHaveBeenCalled();
+    expect(laterGroup).not.toHaveBeenCalled();
+  });
+
+  it("preserves successful results and propagates other failures", () => {
+    expect(
+      firstConfirmedMetadataFile(
+        paths,
+        AsyncResult.success({ entries: [null, { kind: "directory" }, { kind: "file" }] }),
+      ),
+    ).toBe(paths[2]);
+    expect(
+      firstConfirmedMetadataFile(
+        paths,
+        AsyncResult.success({ entries: [null, { kind: "directory" }, null] }),
+      ),
+    ).toBeNull();
+    const cause = Cause.fail(new Error("disconnected"));
+    expect(() => firstConfirmedMetadataFile(paths, AsyncResult.failure(cause))).toThrow();
   });
 });

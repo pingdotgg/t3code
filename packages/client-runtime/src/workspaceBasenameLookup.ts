@@ -1,6 +1,14 @@
-import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts/filesystem";
+import {
+  FILESYSTEM_METADATA_BATCH_LIMIT,
+  type FilesystemGetMetadataResult,
+  FilesystemMetadataTimeoutError,
+} from "@t3tools/contracts/filesystem";
+import type { AtomCommandResult } from "./state/runtime.ts";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
   gitBashPathToWindows,
@@ -11,6 +19,8 @@ import {
 } from "@t3tools/shared/path";
 
 export const WORKSPACE_BASENAME_LOOKUP_LIMIT = 25;
+
+const isMetadataTimeout = Schema.is(FilesystemMetadataTimeoutError);
 
 export interface WorkspaceEntryCandidate {
   readonly path: string;
@@ -446,6 +456,23 @@ export function agentDelegateWorktrees(
       return [path];
     })
     .slice(0, FILESYSTEM_METADATA_BATCH_LIMIT);
+}
+
+/** The first confirmed file, unless an earlier folder's lookup is still unanswered. */
+export function firstConfirmedMetadataFile(
+  paths: ReadonlyArray<string>,
+  metadata: AtomCommandResult<FilesystemGetMetadataResult, unknown>,
+): string | null {
+  if (metadata._tag === "Success") {
+    return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
+  }
+  const error = Option.getOrUndefined(Cause.findErrorOption(metadata.cause));
+  if (!isMetadataTimeout(error)) throw metadata.cause;
+  const index = paths.findIndex(
+    (_, index) => error.timedOut.includes(index) || error.entries[index]?.kind === "file",
+  );
+  if (error.timedOut.includes(index)) throw metadata.cause;
+  return paths[index] ?? null;
 }
 
 /** Folders to look in together, read only once every earlier group missed. */
