@@ -2,6 +2,7 @@ import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewRecordingInput,
 } from "@t3tools/contracts/ipc";
+import { webFrame } from "electron";
 
 import {
   DEFAULT_RECORDING_INPUT_OPTIONS,
@@ -24,9 +25,11 @@ export function installRecordingCursor(
   options: RecordingInputOptions = DEFAULT_RECORDING_INPUT_OPTIONS,
   emit: (input: DesktopPreviewRecordingInput) => void = () => {},
 ) {
-  const style = document.createElement("style");
-  style.textContent =
-    "html, html * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; } @media (prefers-reduced-motion: reduce) { [data-t3code-recording-agent-cursor] { transition: none !important; } }";
+  // The page's CSP can block a <style> element, and the page can overwrite adoptedStyleSheets.
+  // insertCSS sorts before the page's sheets, so :root outranks its `button { cursor: … !important }`.
+  const cssKey = webFrame.insertCSS(
+    ":root, :root * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; } @media (prefers-reduced-motion: reduce) { [data-t3code-recording-agent-cursor] { transition: none !important; } }",
+  );
   const cursor = document.createElement("div");
   cursor.setAttribute("aria-hidden", "true");
   cursor.setAttribute("data-t3code-recording-cursor", "");
@@ -82,7 +85,7 @@ export function installRecordingCursor(
   ]);
   agentArrow.style.transform = "translate(-2px,-2px)";
   agentCursor.appendChild(agentArrow);
-  document.documentElement.append(style, cursor, agentCursor);
+  document.documentElement.append(cursor, agentCursor);
   const cursors = [cursor, agentCursor];
   const raise = () => {
     for (const element of cursors) {
@@ -264,7 +267,7 @@ export function installRecordingCursor(
       window.clearTimeout(agentTimer);
       cursor.remove();
       agentCursor.remove();
-      style.remove();
+      webFrame.removeInsertedCSS(cssKey);
     },
   };
 }

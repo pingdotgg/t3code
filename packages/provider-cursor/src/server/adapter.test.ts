@@ -1785,6 +1785,10 @@ describe("CursorAdapter", () => {
         );
         yield* endShell("7", { stopped: true });
         assert.deepStrictEqual(yield* nextThreadUpdate(), { tasks: [], sessionScoped: true });
+        // The server can still list the shells when the live session is resumed.
+        assert.lengthOf(providerThread.pendingBackgroundTasks ?? [], 2);
+        const resumed = yield* harness.session.resumeThread({ providerThread });
+        assert.deepStrictEqual(resumed.pendingBackgroundTasks, []);
 
         yield* turn.interrupt({
           providerTurnId: terminal.providerTurnId,
@@ -1995,6 +1999,18 @@ describe("CursorAdapter", () => {
       ),
       "secret-cursor-mcp-token",
     );
+  });
+
+  it("keeps the agent from switching modes, whichever mode it opens in", () => {
+    for (const interactionMode of ["default", "plan"] as const) {
+      const options = makeCursorAgentOptions({
+        modelSelection: { instanceId: CURSOR_INSTANCE, model: "composer-2.5" },
+        runtimePolicy: { runtimeMode: "full-access", interactionMode, cwd: "/workspace" },
+        threadId: ThreadId.make("cursor-mode-lock"),
+        platform: "linux",
+      });
+      assert.include(options.disallowedTools ?? [], "switchMode");
+    }
   });
 
   it("loads project settings only when runtime policy permits unrestricted execution", () => {
