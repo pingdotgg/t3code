@@ -2241,6 +2241,75 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each(["captured", "sparse", "clean"] as const)(
+  "a restore over several turns removes the recorded files they moved and edited (%s start)",
+  (start) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-moved-" }));
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const write = (file: string, contents: string) =>
+        fs.writeFileString(path.join(cwd, file), contents);
+      const move = (from: string, to: string) =>
+        fs.rename(path.join(cwd, from), path.join(cwd, to));
+      const ref = (turn: number) => CheckpointRef.make(`${checkpointRef}/${turn}`);
+      const capture = (turn: number) =>
+        driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(turn) });
+      for (const name of ["a", "b", "c"]) yield* write(`${name}.ts`, `${name}\n`);
+      yield* write(".gitignore", "*.local\n");
+      yield* git(["add", "-A"]);
+      yield* git(["commit", "-qm", "source"]);
+      if (start === "sparse") yield* git(["sparse-checkout", "set", "--cone", "src"]);
+      yield* write("mine.local", "mine\n");
+      yield* setClockAfterWrites;
+      const head = yield* driver.checkpoints.resolveCleanHead(cwd);
+      if (start !== "clean") yield* capture(0);
+
+      yield* move("a.ts", "moved.ts");
+      yield* write("moved.ts", "rewritten\n");
+      // What `sed -i.bak` leaves of a file it had nothing to change in.
+      yield* move("b.ts", "b.ts.bak");
+      yield* write("b.ts", "b\n");
+      yield* write("c.ts", "edited\n");
+      if (start === "clean") {
+        assert.isNotNull(head);
+        yield* driver.checkpoints.captureHeadCheckpoint({
+          cwd,
+          checkpointRef: ref(0),
+          head: head!,
+          seenAt: Math.floor((yield* Clock.currentTimeMillis) / 1000) + 1,
+        });
+      }
+      yield* capture(1);
+      yield* move("c.ts", "late.ts");
+      yield* write("late.ts", "edited again\n");
+      yield* move("mine.local", "mine.txt");
+      yield* capture(2);
+      yield* write("file.txt", "turn\n");
+      yield* capture(3);
+      yield* capture(4);
+      assert.isTrue(
+        yield* driver.checkpoints.restoreCheckpoint({
+          cwd,
+          checkpointRef: ref(0),
+          currentCheckpointRef: ref(4),
+        }),
+      );
+      assert.sameMembers(yield* fs.readDirectory(cwd), [
+        ".git",
+        ".gitignore",
+        "a.ts",
+        "b.ts",
+        "c.ts",
+        "file.txt",
+        "mine.txt",
+      ]);
+      assert.equal(yield* fs.readFileString(path.join(cwd, "mine.txt")), "mine\n");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect.each([
   { workspace: ".", restore: "full", rules: ".gitignore", staged: true, turn: "" },
   { workspace: "pkg", restore: "prepared", rules: ".gitignore", staged: true, turn: "" },
@@ -2808,6 +2877,10 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
     );
     const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/submodules");
     yield* fileSystem.writeFileString(files[1]!, "captured\n");
+    yield* fileSystem.writeFileString(path.join(root, "library/.gitignore"), "data/\n");
+    yield* fileSystem.makeDirectory(path.join(root, "library/data"));
+    yield* fileSystem.writeFileString(path.join(root, "library/data/app.db"), "rows\n");
+    yield* setClockAfterWrites;
     yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef });
     // The root ref alone would not carry the submodules' own refs.
     const copyRef = CheckpointRef.make("refs/t3/checkpoints/submodules-copy");
@@ -2895,12 +2968,16 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* fileSystem.writeFileString(file, "changed\n");
       yield* fileSystem.writeFileString(`${file}.added`, "new\n");
     }
+    yield* fileSystem.rename(path.join(root, "library/data"), path.join(root, "library/data-v2"));
+    const currentCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/submodules-now");
+    yield* driver.checkpoints.captureCheckpoint({ cwd: root, checkpointRef: currentCheckpointRef });
     yield* fileSystem.remove(path.join(root, ".gitmodules"));
     assert.isTrue(
       yield* driver.checkpoints.restoreCheckpoint({
         cwd: root,
         excludePaths: [".gitmodules"],
         checkpointRef,
+        currentCheckpointRef,
         fallbackToHead: false,
       }),
     );
@@ -2910,6 +2987,11 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       ["original\n", "captured\n", "original\n"],
     );
     for (const file of files) assert.isFalse(yield* fileSystem.exists(`${file}.added`));
+    assert.isTrue(yield* fileSystem.exists(path.join(root, "library/data-v2/app.db")));
+    yield* driver.checkpoints.deleteCheckpointRefs({
+      cwd: root,
+      checkpointRefs: [currentCheckpointRef],
+    });
 
     // Under submodule.recurse, a submodule removed since the capture comes back with its edits.
     const libraryCheckout = path.join(root, "library");
