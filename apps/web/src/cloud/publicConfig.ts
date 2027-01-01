@@ -133,8 +133,21 @@ export function resolveRelayTracingConfig() {
     : null;
 }
 
+function hasCloudPublicConfigValues(config: CloudPublicConfig): boolean {
+  return Boolean(config.clerkPublishableKey && config.clerkJwtTemplate && config.relayUrl);
+}
+
+/**
+ * Whether this build embeds T3 Connect's public configuration. True on browser origins where
+ * production Clerk cannot load too, so the UI can point at `t3 connect link` on the host.
+ */
+export function hasCloudDeploymentConfig(config = resolveCloudPublicConfig()): boolean {
+  return hasCloudPublicConfigValues(config);
+}
+
 export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boolean {
-  if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
+  const { clerkPublishableKey, clerkJwtTemplate, relayUrl } = config;
+  if (!clerkPublishableKey || !clerkJwtTemplate || !relayUrl) {
     return false;
   }
 
@@ -142,14 +155,14 @@ export function hasCloudPublicConfig(config = resolveCloudPublicConfig()): boole
   if (
     typeof window === "undefined" ||
     window.desktopBridge !== undefined ||
-    !config.clerkPublishableKey.startsWith("pk_live_")
+    !clerkPublishableKey.startsWith("pk_live_")
   ) {
     return true;
   }
 
   try {
     // Custom Frontend API hosts use clerk.<production domain>.
-    const domain = clerkFrontendApiHostnameFromPublishableKey(config.clerkPublishableKey).replace(
+    const domain = clerkFrontendApiHostnameFromPublishableKey(clerkPublishableKey).replace(
       /^clerk\./u,
       "",
     );

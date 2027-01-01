@@ -58,7 +58,7 @@ import {
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { hasCloudDeploymentConfig, hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 import { accessSettingTarget, tunnelOffQuestion } from "@t3tools/client-runtime/access-settings";
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -85,6 +85,7 @@ import {
 } from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
+import { T3ConnectHostGuidanceRow } from "./T3ConnectHostGuidanceRow";
 
 type SavedBackendListRowProps = {
   environment: EnvironmentPresentation;
@@ -911,10 +912,7 @@ function ConfiguredCloudLinkRow({
           description={gt`This environment was removed from T3 Connect. Run \`t3 connect link\` on the host to link it again.`}
         />
       ) : (
-        <SettingsRow
-          title={setting("t3-connect").title}
-          description={gt`Run \`t3 connect link\` on the host, then restart T3 Code there.`}
-        />
+        <T3ConnectHostGuidanceRow />
       )}
       {signedOut && showSwitch ? null : (
         <SettingsRow
@@ -1000,7 +998,10 @@ export function CloudLinkRow({
   readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
 }) {
   const gt = useGT();
-  if (!hasCloudPublicConfig()) return null;
+  if (!hasCloudDeploymentConfig()) return null;
+  // Production Clerk cannot load on private browser origins such as http://127.0.0.1:3773, so
+  // linking here cannot sign in. Point at the host command instead of hiding T3 Connect.
+  if (!hasCloudPublicConfig()) return <T3ConnectHostGuidanceRow />;
   if (!canReadRelay) {
     return (
       <SettingsRow
