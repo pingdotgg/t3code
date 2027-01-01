@@ -397,6 +397,12 @@ const isProviderCompactionUnsupportedError = Schema.is(
 const refusedWithSessionIntact = (cause: unknown) =>
   isAcpModelSelectionError(cause) || isProviderCompactionUnsupportedError(cause);
 
+/** Token counts that an agent reports outside the ACP fields for them. */
+export interface AcpPromptUsage {
+  readonly usage?: EffectAcpSchema.Usage;
+  readonly contextUsage?: ThreadTokenUsageSnapshot;
+}
+
 /** A prompt-steered turn spans several prompts, each reporting its own usage. */
 function addAcpUsage(
   total: EffectAcpSchema.Usage | undefined,
@@ -880,6 +886,11 @@ export interface AcpAdapterFlavor {
     readonly isStart: (update: EffectAcpSchema.SessionUpdate) => boolean;
     readonly bound: Duration.Input;
   };
+  /** Reads fallback token or context counts from a prompt response when standard ACP fields did not report them. */
+  readonly readPromptUsage?: (
+    result: EffectAcpSchema.PromptResponse,
+    models: EffectAcpSchema.SessionModelState | null | undefined,
+  ) => AcpPromptUsage;
   /** Antigravity 1.5+ usage: inputTokens leaves out cachedReadTokens, while outputTokens already includes thoughtTokens. */
   readonly geminiPromptUsage?: boolean;
   /**
@@ -2231,6 +2242,8 @@ interface ActiveAcpTurn {
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
   promptUsageCount: number;
+  /** Latest `promptSequence` that received a standard ACP `usage_update`. */
+  usageUpdatePromptSequence: number;
   /** Model output came after the prompt settled, or in a continuation, which has no prompt. */
   outputOutsidePrompt: boolean;
   /** Where `readTurnUsage` starts for this turn. */
@@ -8481,12 +8494,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
+              if (context?.nativeThreadId === notification.sessionId) {
+                context.contextUsage = stateEvent.usage;
+                context.usageUpdatePromptSequence = context.promptSequence;
+              }
               yield* Ref.update(contextUsageBySessionId, (current) =>
                 new Map(current).set(notification.sessionId, stateEvent.usage),
               );
-              if (context?.nativeThreadId === notification.sessionId) {
-                context.contextUsage = stateEvent.usage;
-              }
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
                 const merged = {
@@ -12654,13 +12668,55 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // captures usage from `state_update` idle in `settleIdleWork` instead.
             Effect.tap((result) =>
               Effect.suspend(() => {
-                if (!context.finalized && !followsAgentWorkState && result.usage != null) {
-                  context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
-                  context.promptUsageCount += 1;
+                const readPromptUsage = flavor.readPromptUsage;
+                const canRecord = !context.finalized && !followsAgentWorkState;
+                const needsContextFallback =
+                  canRecord && !superseded() && context.usageUpdatePromptSequence !== sequence;
+                const needsUsageFallback = canRecord && result.usage == null;
+                if (
+                  readPromptUsage === undefined ||
+                  (!needsUsageFallback && !needsContextFallback)
+                ) {
+                  if (canRecord && result.usage != null) {
+                    context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
+                    context.promptUsageCount += 1;
+                  }
+                  return superseded()
+                    ? Effect.void
+                    : Deferred.succeed(context.promptWireSettled, undefined).pipe(Effect.asVoid);
                 }
-                return superseded()
-                  ? Effect.void
-                  : Deferred.succeed(context.promptWireSettled, undefined).pipe(Effect.asVoid);
+                return Effect.flatMap(Ref.get(activeSessionSetup), (setup) => {
+                  const active = !context.finalized && !followsAgentWorkState;
+                  const wantsContext =
+                    active && !superseded() && context.usageUpdatePromptSequence !== sequence;
+                  const wantsUsage = active && result.usage == null;
+                  const fallback =
+                    wantsUsage || wantsContext
+                      ? readPromptUsage(
+                          result,
+                          setup?.sessionId === context.nativeThreadId
+                            ? setup.sessionSetupResult.models
+                            : undefined,
+                        )
+                      : undefined;
+                  const usage = active ? (result.usage ?? fallback?.usage) : undefined;
+                  if (usage !== undefined) {
+                    context.promptUsage = addAcpUsage(context.promptUsage, usage);
+                    context.promptUsageCount += 1;
+                  }
+                  const contextUsage = wantsContext ? fallback?.contextUsage : undefined;
+                  if (contextUsage !== undefined) context.contextUsage = contextUsage;
+                  return Effect.andThen(
+                    contextUsage === undefined
+                      ? Effect.void
+                      : Ref.update(contextUsageBySessionId, (current) =>
+                          new Map(current).set(context.nativeThreadId, contextUsage),
+                        ),
+                    superseded()
+                      ? Effect.void
+                      : Deferred.succeed(context.promptWireSettled, undefined).pipe(Effect.asVoid),
+                  );
+                });
               }),
             ),
             Effect.flatMap((result) =>
@@ -13262,6 +13318,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               promptStarted,
               promptUsage: undefined,
               promptUsageCount: 0,
+              usageUpdatePromptSequence: 0,
               outputOutsidePrompt: isContinuationTurn,
               usageStart: isContinuationTurn
                 ? continuationUsageStarts.get(requestedSessionId)

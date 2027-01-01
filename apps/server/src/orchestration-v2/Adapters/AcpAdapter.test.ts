@@ -693,6 +693,100 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "accumulates readPromptUsage across steered prompts without letting a superseded prompt overwrite contextUsage",
+    () =>
+      Effect.gen(function* () {
+        const firstStarted = yield* Deferred.make<void>();
+        const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const firstUsageRead = yield* Deferred.make<void>();
+        const steerSent = yield* Deferred.make<void>();
+        const releaseSteer = yield* Deferred.make<void>();
+        let promptOrdinal = 0;
+        const acp = yield* openAcpHarness({
+          flavor: {
+            steersWithPrompt: () => true,
+            steerPromptMeta: { agent: { steer: true } },
+            readPromptUsage: (result) => {
+              const meta = result._meta as
+                | {
+                    readonly inputTokens?: number;
+                    readonly outputTokens?: number;
+                    readonly usedTokens?: number;
+                  }
+                | undefined;
+              if (meta?.usedTokens === 99_999) {
+                Deferred.doneUnsafe(firstUsageRead, Exit.void);
+              }
+              return {
+                ...(meta?.inputTokens !== undefined && meta?.outputTokens !== undefined
+                  ? {
+                      usage: {
+                        inputTokens: meta.inputTokens,
+                        outputTokens: meta.outputTokens,
+                        totalTokens: meta.inputTokens + meta.outputTokens,
+                      },
+                    }
+                  : {}),
+                ...(meta?.usedTokens !== undefined
+                  ? { contextUsage: { usedTokens: meta.usedTokens, maxTokens: 500_000 } }
+                  : {}),
+              };
+            },
+          },
+          runtime: {
+            onPrompt: Effect.fn("steerFallbackUsage.onPrompt")(function* (payload) {
+              promptOrdinal += 1;
+              if (promptOrdinal === 1) {
+                yield* Deferred.succeed(firstStarted, undefined);
+                return yield* Deferred.await(firstGate);
+              }
+              if (payload._meta !== undefined) {
+                yield* Deferred.succeed(steerSent, undefined);
+                yield* Deferred.await(releaseSteer);
+                // Omit usedTokens so the steer reply cannot mask a stale write from Prompt 1.
+                return {
+                  ...END_TURN,
+                  _meta: { inputTokens: 400, outputTokens: 25 },
+                };
+              }
+              return END_TURN;
+            }),
+          },
+        });
+
+        const turn = yield* acp.thread.startTurn("Start");
+        yield* Deferred.await(firstStarted);
+        yield* turn.steer("Finish");
+        yield* Deferred.await(steerSent);
+        yield* Deferred.succeed(firstGate, {
+          stopReason: "cancelled",
+          _meta: { inputTokens: 300, outputTokens: 10, usedTokens: 99_999 },
+        });
+        yield* Deferred.await(firstUsageRead);
+        yield* Deferred.succeed(releaseSteer, undefined);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const id = yield* turn.providerTurnId;
+        assert.deepEqual(
+          acp
+            .eventsOf("provider_turn.updated")
+            .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+            ?.providerTurn.turnTokenUsage ?? null,
+          {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 700,
+            outputTokens: 35,
+          },
+        );
+        assert.equal(
+          acp.eventsOf("provider_thread.updated").at(-1)?.providerThread.contextUsage ?? null,
+          null,
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("fails an end_turn the outcome check rejects and restarts before the next turn", () =>
     Effect.gen(function* () {
       const checking = yield* Deferred.make<void>();

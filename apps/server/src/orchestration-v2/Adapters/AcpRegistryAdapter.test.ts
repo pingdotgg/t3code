@@ -2954,6 +2954,270 @@ describe("AcpRegistryAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("records the token counts Grok Build puts in _meta", () =>
+    Effect.gen(function* () {
+      // As Grok Build 1.0.122 answers; without `_meta` the turn stays without counts.
+      const meta = {
+        modelId: "grok-4.7",
+        totalTokens: 14_688,
+        usage: {
+          inputTokens: 14_650,
+          outputTokens: 31,
+          totalTokens: 14_681,
+          cachedReadTokens: 1_152,
+          cacheCreationTokens: 0,
+          reasoningTokens: 30,
+        },
+      };
+      const responses = [{ ...END_TURN, _meta: meta }, END_TURN];
+      const run = Effect.fn("run")(function* (settings: string | Record<string, unknown>) {
+        let promptOrdinal = 0;
+        const reg = yield* openRegistryHarness({
+          settings,
+          continuationEnabled: false,
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentCapabilities: {},
+            }),
+            models: {
+              currentModelId: "grok-4.7",
+              availableModels: [
+                {
+                  modelId: "grok-4.7",
+                  name: "Grok 4.7",
+                  _meta: { totalContextTokens: 500_000 },
+                },
+              ],
+            },
+            onPrompt: () => Effect.succeed(responses[promptOrdinal++] ?? END_TURN),
+          },
+        });
+        const usage = Effect.fn("usage")(function* (text: string) {
+          const { turn } = yield* reg.thread.turn(text);
+          const id = yield* turn.providerTurnId;
+          return reg.harness
+            .eventsOf("provider_turn.updated")
+            .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+            ?.providerTurn.turnTokenUsage;
+        });
+        const first = yield* usage("with counts");
+        const context = reg.harness
+          .eventsOf("provider_thread.updated")
+          .findLast((e) => e.providerThread.contextUsage != null)?.providerThread.contextUsage;
+        return { first, context, second: yield* usage("without counts") };
+      }, Effect.scoped);
+
+      const unavailable = {
+        usageScope: "main_agent",
+        usageStatus: "unavailable",
+        hasSubagents: false,
+      } as const;
+      const expected = {
+        first: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 14_650,
+          outputTokens: 31,
+          cachedInputTokens: 1_152,
+          cacheCreationTokens: 0,
+          reasoningTokens: 30,
+        },
+        context: { usedTokens: 14_688, maxTokens: 500_000 },
+        second: unavailable,
+      } as const;
+      assert.deepEqual(
+        yield* run({
+          source: "local",
+          commandPath: "/opt/grok/bin/grok",
+          commandArgs: ["agent", "stdio"],
+        }),
+        expected,
+      );
+      assert.deepEqual(yield* run("grok-build"), expected);
+      // Another agent's `_meta` is its own business.
+      assert.deepEqual(
+        yield* run({
+          source: "local",
+          commandPath: "custom-acp-agent",
+          commandArgs: ["agent", "stdio"],
+        }),
+        {
+          first: unavailable,
+          context: undefined,
+          second: unavailable,
+        },
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "preserves standard ACP usage_update and result.usage over Grok _meta fallback and handles partial _meta payloads",
+    () =>
+      Effect.gen(function* () {
+        let promptOrdinal = 0;
+
+        const reg = yield* openRegistryHarness({
+          settings: {
+            source: "local",
+            commandPath: "/opt/grok/bin/grok",
+            commandArgs: ["agent", "stdio"],
+          },
+          continuationEnabled: false,
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentCapabilities: {},
+            }),
+            models: {
+              currentModelId: "grok-4.7",
+              availableModels: [
+                {
+                  modelId: "grok-4.7",
+                  name: "Grok 4.7",
+                  _meta: { totalContextTokens: 500_000 },
+                },
+                {
+                  modelId: "grok-zero-window",
+                  name: "Grok Zero",
+                  _meta: { totalContextTokens: 0 },
+                },
+              ],
+            },
+            onPrompt: (_p, _o, ctrl) =>
+              Effect.gen(function* () {
+                const ordinal = ++promptOrdinal;
+                if (ordinal === 1) {
+                  // Standard usage_update arrives during the prompt; _meta must not clobber it,
+                  // while _meta.usage still supplies turn usage because result.usage is absent.
+                  yield* emit(ctrl, u.usage(16_000, 500_000, { amount: 0.05, currency: "USD" }));
+                  return {
+                    ...END_TURN,
+                    _meta: {
+                      modelId: "grok-4.7",
+                      totalTokens: 14_688,
+                      usage: { inputTokens: 1_000, outputTokens: 20 },
+                    },
+                  };
+                }
+                if (ordinal === 2) {
+                  // Standard result.usage wins over _meta.usage; missing meta.modelId falls back
+                  // to models.currentModelId for maxTokens, and usedTokens: 0 is preserved.
+                  return {
+                    ...END_TURN,
+                    usage: { inputTokens: 500, outputTokens: 10, totalTokens: 510 },
+                    _meta: {
+                      totalTokens: 0,
+                      usage: { inputTokens: 9_999, outputTokens: 99 },
+                    },
+                  };
+                }
+                if (ordinal === 3) {
+                  // Partial _meta (missing outputTokens) omits turn usage, and totalContextTokens: 0
+                  // omits maxTokens while keeping valid usedTokens.
+                  return {
+                    ...END_TURN,
+                    _meta: {
+                      modelId: "grok-zero-window",
+                      totalTokens: 4_200,
+                      usage: { inputTokens: 100 },
+                    },
+                  };
+                }
+                if (ordinal === 4) {
+                  // Unknown meta.modelId does not borrow currentModelId's window.
+                  return {
+                    ...END_TURN,
+                    _meta: {
+                      modelId: "grok-unknown",
+                      totalTokens: 5_100,
+                    },
+                  };
+                }
+                // Usage without totalTokens records turn usage and leaves contextUsage untouched.
+                return {
+                  ...END_TURN,
+                  _meta: {
+                    modelId: "grok-4.7",
+                    usage: { inputTokens: 200, outputTokens: 15, reasoningTokens: 5 },
+                  },
+                };
+              }),
+          },
+        });
+
+        const runTurn = Effect.fn("runTurn")(function* (text: string) {
+          const { turn } = yield* reg.thread.turn(text);
+          const id = yield* turn.providerTurnId;
+          return {
+            turnUsage: reg.harness
+              .eventsOf("provider_turn.updated")
+              .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+              ?.providerTurn.turnTokenUsage,
+            contextUsage: reg.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+              .contextUsage,
+          };
+        });
+
+        assert.deepEqual(yield* runTurn("usage_update wins"), {
+          turnUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 1_000,
+            outputTokens: 20,
+          },
+          contextUsage: {
+            usedTokens: 16_000,
+            maxTokens: 500_000,
+            cost: { amount: 0.05, currency: "USD" },
+          },
+        });
+
+        assert.deepEqual(yield* runTurn("result.usage wins and zero usedTokens preserved"), {
+          turnUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 500,
+            outputTokens: 10,
+          },
+          contextUsage: { usedTokens: 0, maxTokens: 500_000 },
+        });
+
+        assert.deepEqual(yield* runTurn("partial usage and zero window"), {
+          turnUsage: {
+            usageScope: "main_agent",
+            usageStatus: "unavailable",
+            hasSubagents: false,
+          },
+          contextUsage: { usedTokens: 4_200 },
+        });
+
+        assert.deepEqual(yield* runTurn("unknown modelId omits maxTokens"), {
+          turnUsage: {
+            usageScope: "main_agent",
+            usageStatus: "unavailable",
+            hasSubagents: false,
+          },
+          contextUsage: { usedTokens: 5_100 },
+        });
+
+        assert.deepEqual(yield* runTurn("usage without totalTokens"), {
+          turnUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 200,
+            outputTokens: 15,
+            reasoningTokens: 5,
+          },
+          contextUsage: { usedTokens: 5_100 },
+        });
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "records ACP v2 state_update idle usage once regardless of prompt-response ordering",
     () =>
