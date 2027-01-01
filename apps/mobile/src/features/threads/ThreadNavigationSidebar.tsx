@@ -46,6 +46,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { useBarInset } from "../../components/ui/useBarInset";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { useProjects } from "../../state/entities";
 import {
   searchThreadShellsAtom,
@@ -55,6 +56,7 @@ import {
 import { useThreadListShelfPreferences } from "./use-thread-list-shelf-preferences";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
+import type { ThreadMoveDestination } from "./threadOrder";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
 import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
@@ -294,6 +296,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     selectedThreadKey,
   });
   const selectedProjectKey = selectedProjectScope?.key ?? null;
+  const moveListedThread = useStableCallback(
+    (thread: EnvironmentThreadShell, direction: ThreadMoveDestination) =>
+      moveThread(thread, direction, {
+        scope: {
+          environmentId: options.selectedEnvironmentId,
+          projectRefs: selectedProjectScope?.projectRefs,
+        },
+      }),
+  );
   const projectByKey = useMemo(() => {
     const map = new Map<string, EnvironmentProject>();
     for (const project of projects) {
@@ -712,7 +723,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onPinThread={pinThread}
             onUnpinThread={unpinThread}
             onSetThreadAutoSettle={setThreadAutoSettle}
-            onMoveThread={moveThread}
+            onMoveThread={moveListedThread}
             onSwipeableClose={handleSwipeableClose}
             onSwipeableWillOpen={handleSwipeableWillOpen}
             simultaneousSwipeGesture={sidebarScrollGesture}

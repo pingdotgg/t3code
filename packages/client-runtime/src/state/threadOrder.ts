@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -114,7 +114,21 @@ function resolveStep(
     : { movedId, destination: { targetId: rowId(ordered[last]!), placement: "after" } };
 }
 
+/** The environment and project filter a list shows; moves plan against the rows it leaves. */
+export interface ThreadListScope {
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly projectRefs?:
+    | ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly projectId: ProjectId;
+      }>
+    | null
+    | undefined;
+}
+
 export interface PendingThreadOrder {
+  /** The filter the move was planned under. */
+  readonly scope?: ThreadListScope | undefined;
   readonly section: "pinned" | "active";
   readonly orderedIds: readonly string[];
   readonly before: ReadonlyMap<string, ReturnType<typeof savedOrder>>;
@@ -401,6 +415,7 @@ export function threadArrangementPreviewTops(input: {
 }
 
 export function createPendingThreadOrder(input: {
+  readonly scope?: ThreadListScope | undefined;
   readonly section: PendingThreadOrder["section"];
   readonly ordered: readonly OrderRow[];
   readonly movedId: string;
@@ -413,6 +428,7 @@ export function createPendingThreadOrder(input: {
   if (!orderedIds) throw new Error("Cannot begin an invalid thread move");
   const assignments = new Map(input.assignments.map(({ id, orderKey }) => [id, orderKey]));
   return {
+    scope: input.scope,
     section: input.section,
     orderedIds:
       input.section === "pinned"

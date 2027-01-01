@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import type { ThreadMoveDestination } from "../threads/threadOrder";
+import type { ThreadListScope, ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
@@ -288,7 +288,7 @@ export function useThreadListActions(): {
   readonly moveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
-    options?: { readonly skipActiveReorder?: boolean },
+    options?: { readonly skipActiveReorder?: boolean; readonly scope?: ThreadListScope },
   ) => Promise<boolean>;
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -827,7 +827,7 @@ export function useThreadListActions(): {
   const moveThread = async (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
-    options?: { readonly skipActiveReorder?: boolean },
+    options?: { readonly skipActiveReorder?: boolean; readonly scope?: ThreadListScope },
   ) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not move thread")))) return false;
     if (getPendingThreadOrder() !== null || appAtomRegistry.get(threadDropBusyAtom)) return false;
@@ -883,6 +883,7 @@ export function useThreadListActions(): {
       return false;
     }
     const ordered = getThreadListOrderedSection({
+      ...options?.scope,
       threads: shells,
       section,
       now: new Date().toISOString(),
@@ -915,6 +916,7 @@ export function useThreadListActions(): {
       ? null
       : beginPendingThreadOrder(
           createPendingThreadOrder({
+            scope: options?.scope,
             section,
             ordered,
             movedId: scopedThreadKey(thread.environmentId, thread.id),

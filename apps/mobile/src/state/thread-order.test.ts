@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as Atom from "effect/reactivity/Atom";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -88,5 +89,36 @@ describe("shared mobile pending move", () => {
     move.cancel();
     expect(next.isPending()).toBe(true);
     next.cancel();
+  });
+
+  it("holds a move planned on a filtered list beside another environment's rows", () => {
+    const { rows } = fixture();
+    const hidden = makeThreadShellFixture({
+      id: ThreadId.make("hidden"),
+      environmentId: EnvironmentId.make("other"),
+      createdAt: "2026-06-01T01:30:00.000Z",
+    });
+    const threads = [rows[0]!, hidden, rows[1]!];
+    appAtomRegistry.set(shellsAtom, threads);
+    const scope = { environmentId: EnvironmentId.make("env") };
+    const ordered = getThreadListOrderedSection({
+      ...scope,
+      threads,
+      section: "active",
+      now: "2026-06-02T00:00:00.000Z",
+    });
+    expect(ordered.map((row) => row.id)).toEqual(["a", "b"]);
+    const move = beginPendingThreadOrder(
+      createPendingThreadOrder({
+        scope,
+        section: "active",
+        ordered,
+        movedId: "env:b",
+        direction: "up",
+        assignments: [{ id: "env:b", orderKey: "aa" }],
+      }),
+    );
+    expect(move.isPending()).toBe(true);
+    move.cancel();
   });
 });

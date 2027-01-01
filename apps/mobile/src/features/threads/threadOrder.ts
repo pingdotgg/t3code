@@ -12,6 +12,7 @@ export {
   type OrderRow,
   type PendingThreadOrder,
   type ThreadDragSection,
+  type ThreadListScope,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
 

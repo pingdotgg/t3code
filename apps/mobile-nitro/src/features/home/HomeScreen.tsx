@@ -946,6 +946,13 @@ function ChatsContent() {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
   } = listEnvironments;
+  const listScope = useMemo(
+    () => ({
+      environmentId: environmentFilter === "all" ? null : environmentFilter,
+      projectRefs,
+    }),
+    [environmentFilter, projectRefs],
+  );
   const moveAvailability = useMemo(() => {
     const sections = activeReorderDisabled
       ? (["pinned"] as const)
@@ -959,6 +966,7 @@ function ChatsContent() {
             section === "pinned" ? pinReorderEnvironmentIds : activeReorderEnvironmentIds,
           pendingOrder,
           ordered: getThreadListOrderedSection({
+            ...listScope,
             threads,
             section,
             pendingOrder,
@@ -970,6 +978,7 @@ function ChatsContent() {
   }, [
     activeReorderDisabled,
     threads,
+    listScope,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     pendingOrder,
@@ -1321,6 +1330,7 @@ function ChatsContent() {
         reorderSupported: pinned
           ? pinReorderEnvironmentIds.has(environmentId)
           : !activeReorderDisabled && activeReorderEnvironmentIds.has(environmentId),
+        listScope,
         searchMatch,
         // Only rows that show the query get it, so a new one does not render the others.
         searchQuery: searchMatch ? rowSearchQuery : "",
@@ -1350,6 +1360,7 @@ function ChatsContent() {
       pinReorderEnvironmentIds,
       activeReorderDisabled,
       activeReorderEnvironmentIds,
+      listScope,
       layout.contentOnlyThreadKeys,
       searchMatches,
       rowSearchQuery,

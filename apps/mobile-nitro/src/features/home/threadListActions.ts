@@ -7,6 +7,7 @@ import {
   createPendingThreadOrder,
   createThreadMovePlanner,
   threadDropLifecycle,
+  type ThreadListScope,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
 import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -752,9 +753,13 @@ export function acknowledgeWoke(thread: Thread, wokeAt: string) {
 
 /**
  * Moves a thread within its section or across sections (pin, unpin, wake, unsettle, settle),
- * planned against the whole section. Keeps the row in place while commands are in flight.
+ * planned against the section's rows in `scope`. Keeps the row in place while commands are in flight.
  */
-export async function moveThread(input: Thread, direction: ThreadMoveDestination) {
+export async function moveThread(
+  input: Thread,
+  direction: ThreadMoveDestination,
+  scope?: ThreadListScope,
+) {
   const thread = liveThread(input);
   const title = m(msg("Could not move thread"));
   if (!checkPermission(thread, title) || thread.archivedAt !== null) return false;
@@ -809,6 +814,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
   const loaded = new Set(configs.keys());
   const nowIso = new Date().toISOString();
   const ordered = getThreadListOrderedSection({
+    ...scope,
     threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
     section,
     now: nowIso,
@@ -837,6 +843,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     ? null
     : beginPendingThreadOrder(
         createPendingThreadOrder({
+          scope,
           section,
           ordered,
           movedId: threadKey(thread),
