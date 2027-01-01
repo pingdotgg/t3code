@@ -49,7 +49,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type Ref, useLayoutEffect, useRef, useState } from "react";
+import { type Ref, useCallback, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
@@ -120,7 +120,10 @@ function Field(props: {
           placeholder={props.placeholder}
           onBeforeTextChange={({ text, proposedText }) => {
             if (props.disabled === true) return text;
-            return props.resolveEdit?.(text, proposedText) ?? proposedText;
+            const next = props.resolveEdit?.(text, proposedText) ?? proposedText;
+            // Nitro skips onTextChanged when a paste resolves back to the displayed path.
+            if (next === text && proposedText !== text) props.onChange(next);
+            return next;
           }}
           onTextChanged={(change) => props.onChange(change.text)}
           layout={{ height: 44 }}
@@ -409,11 +412,15 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
   const path = editedPath ?? seed;
   const inputRef = useRef<TextInputRef>(null);
 
-  // Nitro reads defaultValue only on mount. Follow late settings until the user types or browses.
-  const followingDefault = editedPath === undefined;
-  useLayoutEffect(() => {
-    if (followingDefault) inputRef.current?.setText(seed);
-  }, [seed, followingDefault]);
+  // A lazy list cell can mount with an older defaultValue after the host settings arrive.
+  const defaultPath = editedPath === undefined ? seed : undefined;
+  const attachInput = useCallback(
+    (input: TextInputRef | null) => {
+      inputRef.current = input;
+      if (defaultPath !== undefined) input?.setText(defaultPath);
+    },
+    [defaultPath],
+  );
 
   const commit = (next: string) => {
     if (environment === null) return;
@@ -425,7 +432,7 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
     inputRef.current?.setText(next);
   };
   const fieldProps = {
-    inputRef,
+    inputRef: attachInput,
     defaultValue: path,
     resolveEdit: resolvePastedPath,
     onChange: commit,
