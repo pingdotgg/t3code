@@ -7,6 +7,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 
@@ -382,6 +383,9 @@ export const make = Effect.gen(function* () {
     kind: SourceControlProviderKind.make("azure-devops"),
     capabilities: CAPABILITIES,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
+    get batchesReads(): boolean {
+      return Object.hasOwn(cli, "batchesReads") ? cli.batchesReads === true : false;
+    },
     // The bare repository name repeats across an organization; the project path does not.
     repositoryKey: ({ canonicalKey }) => canonicalKey,
 
@@ -430,6 +434,35 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestChecks: Effect.fn("AzureDevOpsPullRequestProvider.getChangeRequestChecks")(
       function* (input) {
+        const readPolicyPages = Object.hasOwn(cli, "readPolicyPages")
+          ? cli.readPolicyPages
+          : undefined;
+        const canParallelizePolicyRead = Object.hasOwn(cli, "canParallelizePolicyRead")
+          ? cli.canParallelizePolicyRead
+          : undefined;
+        const canParallelize =
+          readPolicyPages !== undefined &&
+          (canParallelizePolicyRead === undefined
+            ? true
+            : yield* canParallelizePolicyRead({ cwd: input.cwd, number: input.number }));
+        if (canParallelize && readPolicyPages !== undefined) {
+          const [pullRequestResult, policiesResult] = yield* Effect.all(
+            [
+              Effect.result(readPullRequest(input)),
+              Effect.result(readPolicyPages({ cwd: input.cwd, number: input.number })),
+            ],
+            { concurrency: 2 },
+          );
+          // Preserve sequential precedence: a missing/failed PR always beats a policy failure.
+          if (Result.isFailure(pullRequestResult)) {
+            return yield* pullRequestResult.failure;
+          }
+          if (Result.isFailure(policiesResult)) {
+            return yield* policiesResult.failure;
+          }
+          const { checks } = yield* policiesResult.success(pullRequestResult.success.isDraft);
+          return { state: pullRequestResult.success.state, checks };
+        }
         const pullRequest = yield* readPullRequest(input);
         const { checks } = yield* readPolicies(input, pullRequest);
         return { state: pullRequest.state, checks };
@@ -439,6 +472,42 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestSummary: Effect.fn("AzureDevOpsPullRequestProvider.getChangeRequestSummary")(
       function* (input) {
+        const readPolicyPages = Object.hasOwn(cli, "readPolicyPages")
+          ? cli.readPolicyPages
+          : undefined;
+        const canParallelizePolicyRead = Object.hasOwn(cli, "canParallelizePolicyRead")
+          ? cli.canParallelizePolicyRead
+          : undefined;
+        const canParallelize =
+          readPolicyPages !== undefined &&
+          (canParallelizePolicyRead === undefined
+            ? true
+            : yield* canParallelizePolicyRead({ cwd: input.cwd, number: input.number }));
+        if (canParallelize && readPolicyPages !== undefined) {
+          const [pullRequest, decodePolicies] = yield* Effect.all(
+            [
+              readPullRequest(input),
+              readPolicyPages({ cwd: input.cwd, number: input.number }).pipe(
+                Effect.orElseSucceed(() => undefined),
+              ),
+            ],
+            { concurrency: 2 },
+          );
+          // Undefined keeps the last known state; null would claim no checks exist.
+          const checksState =
+            decodePolicies === undefined
+              ? undefined
+              : yield* decodePolicies(pullRequest.isDraft).pipe(
+                  Effect.map(({ checks }) =>
+                    rollupCheckStatuses(checks.map((check) => check.status)),
+                  ),
+                  Effect.orElseSucceed(() => undefined),
+                );
+          return {
+            ...toSummary(pullRequest),
+            ...(checksState === undefined ? {} : { checksState }),
+          };
+        }
         const pullRequest = yield* readPullRequest(input);
         // Undefined keeps the last known state; null would claim no checks exist.
         const checksState = yield* readPolicies(input, pullRequest).pipe(

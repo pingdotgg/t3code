@@ -3,8 +3,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts/pullRequest";
 
+import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import { make, MAX_DIFF_SPAWNS } from "./AzureDevOpsPullRequestProvider.ts";
 import { MAX_DIFF_SLICE_BYTES } from "./azureDevOpsDiff.ts";
@@ -323,6 +325,102 @@ describe("policy checks", () => {
         const provider = yield* provide(() => Effect.succeed(policies(statuses.map(check))));
         const summary = yield* provider.getChangeRequestSummary!(REPOSITORY);
         expect(summary.checksState).toBe(expected);
+      }),
+  );
+
+  it.effect(
+    "reads PR and policy pages concurrently in getChangeRequestSummary when parallelization is allowed",
+    () =>
+      Effect.gen(function* () {
+        const prStarted = yield* Deferred.make<void>();
+        const policiesStarted = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let decodedDraft: boolean | undefined;
+
+        const provider = yield* make.pipe(
+          Effect.provide(
+            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+              batchesReads: true,
+              canParallelizePolicyRead: () => Effect.succeed(true),
+              getPullRequest: () =>
+                Deferred.succeed(prStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as({ ...PULL_REQUEST, isDraft: true }),
+                ),
+              readPolicyPages: () =>
+                Deferred.succeed(policiesStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as((isDraft: boolean) => {
+                    decodedDraft = isDraft;
+                    return Effect.succeed(policies([check("success")]));
+                  }),
+                ),
+            }),
+          ),
+        );
+
+        expect(provider.batchesReads).toBe(true);
+        const fiber = yield* Effect.forkChild(provider.getChangeRequestSummary!(REPOSITORY), {
+          startImmediately: true,
+        });
+        yield* Effect.all([Deferred.await(prStarted), Deferred.await(policiesStarted)], {
+          concurrency: "unbounded",
+        });
+        yield* Deferred.succeed(release, undefined);
+        const summary = yield* Fiber.join(fiber);
+        expect(summary.isDraft).toBe(true);
+        expect(summary.checksState).toBe("passing");
+        expect(decodedDraft).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "preserves getPullRequest not-found error precedence in parallel getChangeRequestChecks",
+    () =>
+      Effect.gen(function* () {
+        const releasePr = yield* Deferred.make<void>();
+        const provider = yield* make.pipe(
+          Effect.provide(
+            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+              canParallelizePolicyRead: () => Effect.succeed(true),
+              getPullRequest: () =>
+                Deferred.await(releasePr).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new AzureDevOpsCli.AzureDevOpsPullRequestNotFoundError({
+                        operation: "execute",
+                        command: "az",
+                        cwd: "/w",
+                        argumentCount: 3,
+                      }),
+                    ),
+                  ),
+                ),
+              readPolicyPages: () =>
+                Effect.fail(
+                  new AzureDevOpsPullRequestCli.AzureDevOpsPullRequestReadError({
+                    command: "az",
+                    cwd: "/w",
+                    operation: "readPolicies",
+                    cause: "policy boom",
+                  }),
+                ),
+            }),
+          ),
+        );
+
+        expect(provider.batchesReads).toBe(false);
+        const fiber = yield* Effect.forkChild(
+          Effect.result(provider.getChangeRequestChecks!(REPOSITORY)),
+          { startImmediately: true },
+        );
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(releasePr, undefined);
+        const result = yield* Fiber.join(fiber);
+        expect(Result.isFailure(result)).toBe(true);
+        if (Result.isFailure(result)) {
+          expect(result.failure.reason).toBe("not-found");
+        }
       }),
   );
 });

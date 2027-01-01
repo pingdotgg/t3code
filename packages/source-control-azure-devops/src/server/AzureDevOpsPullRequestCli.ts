@@ -192,6 +192,23 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
       readonly isDraft: boolean;
     }) => Effect.Effect<AzureDevOpsPolicies, AzureDevOpsPullRequestCliError>;
 
+    /** Fetches raw policy pages so draft decoding can wait on a concurrent PR read. */
+    readonly readPolicyPages?: (input: {
+      readonly cwd: string;
+      readonly number: number;
+    }) => Effect.Effect<
+      (isDraft: boolean) => Effect.Effect<AzureDevOpsPolicies, AzureDevOpsPullRequestCliError>,
+      AzureDevOpsPullRequestCliError
+    >;
+
+    readonly canParallelizePolicyRead?: (input: {
+      readonly cwd: string;
+      readonly number: number;
+    }) => Effect.Effect<boolean>;
+
+    /** Whether concurrent reads share REST or batched `az` subprocesses. */
+    readonly batchesReads?: boolean;
+
     readonly listThreads: (input: {
       readonly cwd: string;
       readonly location: AzureDevOpsRepositoryLocation;
@@ -342,12 +359,14 @@ export const make = Effect.gen(function* () {
     readonly args: ReadonlyArray<string>;
     readonly maxOutputBytes?: number;
     readonly stdin?: string | undefined;
+    readonly batchable?: boolean;
   }) =>
     azure.execute({
       cwd: input.cwd,
       args: [...input.args, "--only-show-errors", "--output", "json"],
       ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
+      ...(input.batchable === true ? { batchable: true } : {}),
     });
 
   /**
@@ -403,6 +422,7 @@ export const make = Effect.gen(function* () {
   }): Effect.Effect<A, AzureDevOpsPullRequestCliError> =>
     executeJson({
       cwd: input.cwd,
+      batchable: true,
       ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       args: [
         "devops",
@@ -549,48 +569,63 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  const readPolicies: AzureDevOpsPullRequestCli["Service"]["readPolicies"] = Effect.fn(
-    "AzureDevOpsPullRequestCli.readPolicies",
-  )(function* (input) {
-    const unreadable = (cause: unknown) =>
-      new AzureDevOpsPullRequestReadError({
-        command: "az",
-        cwd: input.cwd,
-        operation: "readPolicies",
-        cause,
-      });
-    const checks: PullRequestCheck[] = [];
-    const forbiddenMergeStrategies = new Set<AzureDevOpsMergeStrategy>();
-    for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
-      const result = yield* executeJson({
-        cwd: input.cwd,
-        args: [
-          "repos",
-          "pr",
-          "policy",
-          "list",
-          ...detectArgs,
-          "--id",
-          String(input.number),
-          "--top",
-          String(POLICY_EVALUATIONS_PER_PAGE),
-          "--skip",
-          String(skip),
-        ],
-      });
-      if (result.stdoutTruncated) return yield* unreadable("Policy output was truncated");
-      const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
-      if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
-      checks.push(...page.success.checks);
-      for (const strategy of page.success.forbiddenMergeStrategies) {
-        forbiddenMergeStrategies.add(strategy);
+  const readPolicyPages: NonNullable<AzureDevOpsPullRequestCli["Service"]["readPolicyPages"]> =
+    Effect.fn("AzureDevOpsPullRequestCli.readPolicies")(function* (input) {
+      const unreadable = (cause: unknown) =>
+        new AzureDevOpsPullRequestReadError({
+          command: "az",
+          cwd: input.cwd,
+          operation: "readPolicies",
+          cause,
+        });
+      const rawPages: Array<string> = [];
+      for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
+        const result = yield* executeJson({
+          cwd: input.cwd,
+          batchable: true,
+          args: [
+            "repos",
+            "pr",
+            "policy",
+            "list",
+            ...detectArgs,
+            "--id",
+            String(input.number),
+            "--top",
+            String(POLICY_EVALUATIONS_PER_PAGE),
+            "--skip",
+            String(skip),
+          ],
+        });
+        if (result.stdoutTruncated) return yield* unreadable("Policy output was truncated");
+        const trimmed = result.stdout.trim();
+        const probe = decodePolicyChecksJson(trimmed, { isDraft: false });
+        if (!Result.isSuccess(probe)) return yield* unreadable(probe.failure);
+        rawPages.push(trimmed);
+        if (probe.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) {
+          return (isDraft: boolean) =>
+            Effect.suspend(() => {
+              const checks: PullRequestCheck[] = [];
+              const forbiddenMergeStrategies = new Set<AzureDevOpsMergeStrategy>();
+              for (const raw of rawPages) {
+                const page = decodePolicyChecksJson(raw, { isDraft });
+                if (!Result.isSuccess(page)) return Effect.fail(unreadable(page.failure));
+                checks.push(...page.success.checks);
+                for (const strategy of page.success.forbiddenMergeStrategies) {
+                  forbiddenMergeStrategies.add(strategy);
+                }
+              }
+              return Effect.succeed({ checks: sortChecks(checks), forbiddenMergeStrategies });
+            });
+        }
       }
-      if (page.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) {
-        return { checks: sortChecks(checks), forbiddenMergeStrategies };
-      }
-    }
-    return yield* unreadable("Policy evaluations exceeded the read limit");
-  });
+      return yield* unreadable("Policy evaluations exceeded the read limit");
+    });
+
+  const readPolicies: AzureDevOpsPullRequestCli["Service"]["readPolicies"] = (input) =>
+    readPolicyPages({ cwd: input.cwd, number: input.number }).pipe(
+      Effect.flatMap((decode) => decode(input.isDraft)),
+    );
 
   /**
    * `az repos pr update` can only say squash or not, and drops a strategy already set when it
@@ -754,6 +789,7 @@ export const make = Effect.gen(function* () {
     getPullRequest: Effect.fn("AzureDevOpsPullRequestCli.getPullRequest")(function (input) {
       return executeJson({
         cwd: input.cwd,
+        batchable: true,
         args: ["repos", "pr", "show", ...detectArgs, "--id", String(input.number)],
       }).pipe(
         Effect.flatMap(
@@ -784,6 +820,14 @@ export const make = Effect.gen(function* () {
     }),
 
     readPolicies,
+    readPolicyPages,
+    get batchesReads(): boolean {
+      return Object.hasOwn(azure, "batchesReads") ? azure.batchesReads === true : false;
+    },
+    ...(Object.hasOwn(azure, "canParallelizePolicyRead") &&
+    azure.canParallelizePolicyRead !== undefined
+      ? { canParallelizePolicyRead: azure.canParallelizePolicyRead }
+      : {}),
 
     listThreads: Effect.fn("AzureDevOpsPullRequestCli.listThreads")(function (input) {
       return invoke({
