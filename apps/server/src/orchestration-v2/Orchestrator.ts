@@ -206,7 +206,7 @@ import {
   unattendedSteerAllowed,
 } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
-import { idleCompactionWindow, isStaleReturnCompaction } from "./IdleCompaction.ts";
+import { idleCompactionWindow, isPutAway, isStaleReturnCompaction } from "./IdleCompaction.ts";
 import {
   ContextHandoffServiceV2,
   readForkHistoryItems,
@@ -2910,6 +2910,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* offerDelegatedCompletionDelivery(parentThreadId, parentRunId);
       }
     });
+
+  /**
+   * Whether a delegate's parent may still continue it, and holds the result of every task it gave
+   * it: a /compact run must never become the result of an open task. True for other threads.
+   */
+  const delegateMayCompact = Effect.fn("Orchestrator.delegateMayCompact")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    const { parentThreadId, relationshipToParent } = thread.lineage;
+    if (relationshipToParent !== "subagent") return true;
+    if (parentThreadId === null) return false;
+
+    const parent = yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"], {
+      subagentChildThreadIds: [thread.id],
+    });
+    if (isPutAway(parent.thread)) return false;
+
+    const tasks = parent.subagents.filter((task) => task.origin === "app_owned");
+    const latestTask = tasks.reduce<OrchestrationV2Subagent | undefined>(
+      (latest, task) =>
+        latest === undefined ||
+        DateTime.toEpochMillis(task.startedAt ?? task.updatedAt) >=
+          DateTime.toEpochMillis(latest.startedAt ?? latest.updatedAt)
+          ? task
+          : latest,
+      undefined,
+    );
+    return (
+      latestTask?.status === "completed" &&
+      latestTask.cancelledRunId === undefined &&
+      tasks.every((task) => task.result !== null)
+    );
+  });
 
   /** Marks a wake the provider received delivered and reserves the next one for pending siblings. */
   const acceptDelegatedCompletionDelivery = Effect.fn(
@@ -6739,6 +6772,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
+            autoSettled: origin === "auto-settle",
             lastResultAt: null,
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
@@ -9672,7 +9706,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               !projection.messages.some(
                 (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
               )),
-        ))
+        ) ||
+        !(yield* delegateMayCompact(projection.thread).pipe(mapDispatchError(command))))
     ) {
       yield* emit(
         events,

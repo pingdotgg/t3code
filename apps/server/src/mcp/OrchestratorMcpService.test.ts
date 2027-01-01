@@ -637,6 +637,16 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
             startedAt: DateTime.makeUnsafe("2026-10-03T10:02:00Z"),
             completedAt: DateTime.makeUnsafe("2026-10-03T10:05:00Z"),
           }),
+          // T3 compacted the idle child since; that is not its latest result.
+          makeRun({
+            id: RunId.make("run:mcp-ack-idle-compaction"),
+            threadId: childThreadId,
+            ordinal: 3,
+            status: "completed",
+            userMessageId: MessageId.make("message:mcp-ack-idle-compaction"),
+            startedAt: DateTime.makeUnsafe("2026-10-03T11:00:00Z"),
+            completedAt: DateTime.makeUnsafe("2026-10-03T11:01:00Z"),
+          }),
         ],
         contextTransfers: [
           makeContextTransfer({
@@ -647,6 +657,16 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
           }),
         ],
         messages: [
+          makeMessage({
+            id: MessageId.make("message:mcp-ack-idle-compaction"),
+            threadId: childThreadId,
+            runId: RunId.make("run:mcp-ack-idle-compaction"),
+            role: "user",
+            text: "/compact",
+            createdBy: "agent",
+            creationSource: "server",
+            idleCompaction: "beforeCacheExpires",
+          }),
           makeMessage({
             id: MessageId.make("message:mcp-ack-result"),
             threadId: childThreadId,

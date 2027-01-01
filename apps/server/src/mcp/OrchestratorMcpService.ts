@@ -891,6 +891,23 @@ function followupWakesParent(
   );
 }
 
+/** T3's own `/compact` runs are upkeep: neither the child's work nor its latest result. */
+function withoutIdleCompactionRuns<
+  Child extends Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+>(child: Child): Child {
+  const compactionMessageIds = new Set(
+    child.messages.flatMap((message) =>
+      idleCompactionOf(message) === undefined ? [] : [message.id],
+    ),
+  );
+  if (compactionMessageIds.size === 0) return child;
+
+  return {
+    ...child,
+    runs: child.runs.filter((run) => !compactionMessageIds.has(run.userMessageId)),
+  };
+}
+
 function hasPendingChildRuns(
   childProjection: Pick<OrchestrationV2ThreadProjection, "runs">,
   delegatedRun: OrchestrationV2Run | undefined,
@@ -2640,7 +2657,7 @@ const make = Effect.gen(function* () {
     const { limitedRunIds, subagents } = yield* threadManagement
       .delegatedWaitState(task.childThreadId, records)
       .pipe(Effect.mapError(threadManagementFailure));
-    const childControls = { ...records, subagents };
+    const childControls = withoutIdleCompactionRuns({ ...records, subagents });
     const { childRun, progress, followupRuns, taskResultRun } = delegatedTaskWork(
       childControls,
       task,

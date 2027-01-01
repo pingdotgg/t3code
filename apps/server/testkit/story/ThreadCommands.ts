@@ -13,6 +13,7 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2Command,
+  OrchestrationV2IdleCompaction,
   OrchestrationV2LinkedSender,
   OrchestrationV2Notification,
   OrchestrationV2RemoteTaskChild,
@@ -122,7 +123,7 @@ interface SendOptions {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
   readonly explicitQueue?: true;
-  readonly idleCompaction?: "onReturn";
+  readonly idleCompaction?: OrchestrationV2IdleCompaction;
   readonly outputSchema?: OrchestrationV2Run["outputSchema"];
 }
 

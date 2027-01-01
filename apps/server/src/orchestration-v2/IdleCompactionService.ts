@@ -1,5 +1,5 @@
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { IDLE_COMPACTION_TEXT } from "@t3tools/contracts/orchestrationV2";
+import { IDLE_COMPACTION_TEXT, isDelegatedAppThread } from "@t3tools/contracts/orchestrationV2";
 import { type ScheduledTask, scheduledTaskThreadMode } from "@t3tools/contracts/scheduledTask";
 import {
   resolveIdleCompaction,
@@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { makeFindRemovedWorktree } from "../workspace/restoreMissingWorktree.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -44,6 +45,7 @@ export const make = Effect.gen(function* () {
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const findRemovedWorktree = yield* makeFindRemovedWorktree();
 
   /** When the task behind this message next continues the thread, or null to not compact for it. */
   const scheduledContinuation = Effect.fn("IdleCompactionService.scheduledContinuation")(function* (
@@ -199,6 +201,13 @@ export const make = Effect.gen(function* () {
           )
             return;
         }
+        // Starting the turn would check the worktree out again and rerun its setup, for a delegate
+        // whose worktree was cleaned up because its work is done.
+        if (
+          isDelegatedAppThread(records.thread) &&
+          Option.isSome(yield* findRemovedWorktree(records.thread))
+        )
+          return;
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           // One compaction per completed run, even across duplicate events.

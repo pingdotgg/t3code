@@ -63,6 +63,7 @@ const providerTurn = (
   status: OrchestrationV2ProviderTurn["status"],
   completedAt: DateTime.Utc | null,
   usedTokens?: number,
+  cacheExpiresInMs?: number,
 ): Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: "provider_turn.updated" }> => ({
   type: "provider_turn.updated",
   driver: turn.driver,
@@ -83,7 +84,19 @@ const providerTurn = (
     ...(turn.contextDeferred === true ? { contextDeferred: true } : {}),
     ...(usedTokens === undefined
       ? {}
-      : { tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(turn.startedAt) } }),
+      : {
+          tokenUsage: {
+            usedTokens,
+            updatedAt: DateTime.formatIso(turn.startedAt),
+            ...(cacheExpiresInMs === undefined
+              ? {}
+              : {
+                  promptCacheExpiresAt: DateTime.formatIso(
+                    DateTime.add(turn.startedAt, { milliseconds: cacheExpiresInMs }),
+                  ),
+                }),
+          },
+        }),
   },
 });
 
@@ -181,10 +194,10 @@ const childSubagentId = (child: ThreadId) => NodeId.make(`node:native:${child}`)
 
 /** Native provider events for `Story.emit`, aimed at the latest turn of a thread. */
 export const ProviderEvents = {
-  turnRunning: (threadId: ThreadId, usedTokens?: number) =>
+  turnRunning: (threadId: ThreadId, usedTokens?: number, cacheExpiresInMs?: number) =>
     builder(threadId, "turn running", (turn) =>
       Effect.succeed({
-        events: [providerTurn(turn, "running", null, usedTokens)],
+        events: [providerTurn(turn, "running", null, usedTokens, cacheExpiresInMs)],
         ingested: providerTurnIs(turn, "running"),
       }),
     ),
