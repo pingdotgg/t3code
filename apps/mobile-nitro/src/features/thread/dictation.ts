@@ -91,7 +91,7 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
       )
         return;
       // A kept recording is retried; choosing another place, as the alert suggests, would discard it.
-      const retries = state.errorCode === "transcription-failed";
+      const retries = retriesKeptDictation(snapshot, captured.ownerKey);
       if (!captured.recordingHandler && disconnectedDestination !== null && !retries) {
         // Never another machine or this device: the person chose where their audio goes.
         void showAlert(

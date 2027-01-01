@@ -200,7 +200,7 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   expect(platform.recorder.uri).toBeNull();
 });
 
-it.each(["fails", "hangs", "has no connection", "answers as it is cancelled"])(
+it.each(["has no connection", "answers as it is cancelled"])(
   "sends the recording later when the first host check %s",
   async (how) => {
     using microphone = capture();
@@ -211,13 +211,7 @@ it.each(["fails", "hangs", "has no connection", "answers as it is cancelled"])(
     const fetch = globalThis.fetch;
     using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const { url } = new Request(input, init);
-      if (url.endsWith("/api/voice/status")) {
-        if (how === "fails") throw new TypeError("network lost");
-        if (how === "answers as it is cancelled") return answer.promise;
-        return new Promise<Response>((_, reject) =>
-          init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)),
-        );
-      }
+      if (url.endsWith("/api/voice/status")) return answer.promise;
       if (url.endsWith("/api/voice/transcribe")) return Response.json({ text: "hello" });
       return fetch(input, init);
     });

@@ -124,7 +124,7 @@ type HookInput = {
   readonly projectName?: string | null | undefined;
   readonly ownerKey: string;
   readonly disabled?: boolean | undefined;
-  /** `disabled` only because the connection is down, which must not end a recording. */
+  /** `disabled` may only mean the connection is down, which must not end a recording. */
   readonly disconnected?: boolean | undefined;
   /**
    * Until a destination is chosen, voice input is offered and its first gesture opens Voice
@@ -161,9 +161,9 @@ type HookInput = {
 
 /**
  * Dictation audio leaves this device only for the environment the person chose, and the
- * recording is abandoned the moment that choice changes. Apple Speech
- * ("device") and `localDefaultEnvironmentId`, the environment on this same machine, keep audio
- * on the device; the latter becomes a grant only on a mic press.
+ * recording is abandoned the moment that choice changes. Apple Speech ("device") and
+ * `localDefaultEnvironmentId`, the environment on this same machine, keep audio on the device;
+ * the latter becomes a grant only on a mic press.
  */
 export function useVoiceTranscriptionDestination() {
   const gt = useGT();
