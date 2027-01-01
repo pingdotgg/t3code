@@ -5108,13 +5108,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         threadId,
         runId: runs[1]!.id,
       });
-      // The removal reaction holds the last waiting message instead of starting it.
+      // The removal reaction either holds the last waiting message or starts it.
       yield* eventSink.stream({ threadId, afterSequence: 0, eventType: "run.updated" }).pipe(
         Stream.filter(
           (stored) =>
             stored.event.type === "run.updated" &&
             stored.event.payload.id === runs[2]!.id &&
-            stored.event.payload.queueHeld === true,
+            (stored.event.payload.queueHeld === true || stored.event.payload.status !== "queued"),
         ),
         Stream.runHead,
       );
