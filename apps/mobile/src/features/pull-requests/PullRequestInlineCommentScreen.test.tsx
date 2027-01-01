@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -15,6 +16,9 @@ const mocks = vi.hoisted(() => {
     button: null as ButtonProps | null,
     saving: Promise.resolve() as Promise<unknown>,
     changeText: (_text: string) => {},
+    value: "",
+    cancel: () => {},
+    update: vi.fn(async (): Promise<unknown> => undefined),
     uuid: () => `comment-${++ids}`,
     loaded,
     markLoaded,
@@ -55,8 +59,9 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  AppTextInput: (props: { onChangeText: (text: string) => void }) => {
+  AppTextInput: (props: { value: string; onChangeText: (text: string) => void }) => {
     mocks.changeText = props.onChangeText;
+    mocks.value = props.value;
     return null;
   },
 }));
@@ -67,25 +72,42 @@ vi.mock("../../components/ui/Button", () => ({
   },
 }));
 vi.mock("./PullRequestSheetContent", () => ({
-  PullRequestSheetContent: (props: { children: ReactNode; footer: ReactNode }) => (
-    <>
-      {props.children}
-      {props.footer}
-    </>
-  ),
+  PullRequestSheetContent: (props: {
+    children: ReactNode;
+    footer: ReactNode;
+    onCancel?: () => void;
+  }) => {
+    mocks.cancel = () => props.onCancel?.();
+    return (
+      <>
+        {props.children}
+        {props.footer}
+      </>
+    );
+  },
 }));
-vi.mock("../../state/pull-requests", () => ({ composerPullRequests: { detail: () => null } }));
+vi.mock("../../state/pull-requests", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  const command = { permissionAtom: () => allowed };
+  const allowed = Atom.make(true);
+  return {
+    composerPullRequests: { detail: () => null, update: command, updateComment: command },
+  };
+});
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.update }));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({
-    data: { headSha: "head", capabilities: null },
+    data: { headSha: "head", capabilities: null, url: "https://host/pull/1", body: "Original" },
     isPending: false,
     error: null,
     refresh: () => {},
   }),
 }));
-vi.mock("./usePullRequestDiff", () => ({ pullRequestTarget: () => null }));
+vi.mock("./usePullRequestDiff", () => ({
+  pullRequestTarget: () => ({ environmentId: "environment", input: {} }),
+}));
 vi.mock("./usePullRequestPermissions", () => ({
-  usePullRequestPermissions: () => ({ canInlineComment: true }),
+  usePullRequestPermissions: () => ({ canInlineComment: true, canEditChangeRequest: true }),
 }));
 vi.mock("./PullRequestCompletionSuggestions", () => ({
   PullRequestCompletionSuggestions: () => null,
@@ -93,6 +115,7 @@ vi.mock("./PullRequestCompletionSuggestions", () => ({
 vi.mock("./usePullRequestCompletions", () => ({ usePullRequestCompletions: () => ({}) }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import { PullRequestEditScreen } from "./PullRequestEditScreen";
 import { PullRequestInlineCommentScreen } from "./PullRequestInlineCommentScreen";
 
 function renderScreen() {
@@ -147,4 +170,48 @@ it("keeps a new comment open after a failed save and saves it once on retry", as
   expect(
     Object.values(written.drafts).flatMap((draft) => (draft as { comments: unknown[] }).comments),
   ).toEqual([expect.objectContaining({ id: "comment-1", body: "Rename this" })]);
+});
+
+function renderDescription() {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(document.createElement("div"));
+  act(() =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <PullRequestEditScreen
+          route={{ params: { environmentId: "environment", field: "body" } } as never}
+        />
+      </RegistryContext.Provider>,
+    ),
+  );
+  return { [Symbol.dispose]: () => act(() => root.unmount()) };
+}
+
+it("keeps an unsaved description when its sheet is swiped away, until Cancel or Save", async () => {
+  {
+    using _sheet = renderDescription();
+    act(() => mocks.changeText("Typed"));
+  }
+  {
+    using _sheet = renderDescription();
+    expect(mocks.value).toBe("Typed");
+    act(() => {
+      mocks.cancel();
+      // A keyboard correction that lands after Cancel.
+      mocks.changeText("Typed.");
+    });
+  }
+  {
+    using _sheet = renderDescription();
+    expect(mocks.value).toBe("Original");
+    act(() => mocks.changeText("Again"));
+    mocks.update.mockResolvedValueOnce(AsyncResult.fail(new Error("offline")));
+    await act(async () => mocks.button?.onPress());
+    expect(mocks.value).toBe("Again");
+    mocks.update.mockResolvedValueOnce(AsyncResult.success(undefined));
+    await act(async () => mocks.button?.onPress());
+    act(() => mocks.changeText("Again."));
+  }
+  using _sheet = renderDescription();
+  expect(mocks.value).toBe("Original");
 });

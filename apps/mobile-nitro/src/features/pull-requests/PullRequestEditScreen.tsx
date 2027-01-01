@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isPullRequestEditValueValid } from "@t3tools/client-runtime/pull-request-editing";
+import {
+  clearPullRequestDescriptionEditsEnvironment,
+  editPullRequestDescription,
+  finishPullRequestDescriptionSave,
+  pullRequestDescriptionEditAtom,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, select } from "gt-i18n";
@@ -7,6 +13,7 @@ import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
+import { clearWhenEnvironmentRemoved } from "../../connection/environmentOwnedData.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
@@ -23,6 +30,10 @@ import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.t
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
+
+clearWhenEnvironmentRemoved((environmentId) =>
+  clearPullRequestDescriptionEditsEnvironment(appAtomRegistry, environmentId),
+);
 
 /** apps/mobile's PullRequestEditScreen: a pull request's title or description, or a comment. */
 export function PullRequestEditScreen() {
@@ -45,7 +56,17 @@ export function PullRequestEditScreen() {
       : params.field === "title"
         ? (pr?.title ?? null)
         : (pr?.body ?? null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [typed, setTyped] = useState<string | null>(null);
+  // A description outlives the sheet: swiping it away or going back keeps what was typed.
+  const editAtom = pullRequestDescriptionEditAtom(params.environmentId, pr?.url ?? "");
+  const edit = useAtomValue(editAtom);
+  const closed = useRef(false);
+  const draft = params.field === "body" ? (edit?.text ?? null) : typed;
+  const setDraft = (text: string) => {
+    if (params.field !== "body") return setTyped(text);
+    // The keyboard can deliver a correction after Save or Discard, which must not bring it back.
+    if (!closed.current) editPullRequestDescription(appAtomRegistry, editAtom, text, original);
+  };
   const value = draft ?? original ?? "";
   // Titles take no mentions or references, as in apps/mobile.
   const completions = usePullRequestCompletions({
@@ -54,7 +75,8 @@ export function PullRequestEditScreen() {
     support: params.field === "title" ? null : (pr?.capabilities ?? null),
     onChangeText: setDraft,
   });
-  const [busy, setBusy] = useState(false);
+  const [sending, setBusy] = useState(false);
+  const busy = sending || (params.field === "body" && edit?.saving === true);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const allowed =
@@ -77,8 +99,9 @@ export function PullRequestEditScreen() {
   const unchanged = draft === null || draft === original;
   const invalid = !isPullRequestEditValueValid(params.field, value);
   const save = () => {
-    if (!allowed || unchanged || invalid || inFlight.current) return;
+    if (!allowed || unchanged || invalid || busy || inFlight.current) return;
     inFlight.current = true;
+    if (params.field === "body") appAtomRegistry.set(editAtom, { text: value, saving: true });
     dismissKeyboard();
     setBusy(true);
     setError(null);
@@ -113,6 +136,14 @@ export function PullRequestEditScreen() {
     ).then((result) => {
       inFlight.current = false;
       setBusy(false);
+      if (params.field === "body") {
+        finishPullRequestDescriptionSave(
+          appAtomRegistry,
+          editAtom,
+          value,
+          result._tag === "Success",
+        );
+      }
       const failure = commandError(result);
       if (failure !== null) {
         setError(failure);
@@ -120,8 +151,18 @@ export function PullRequestEditScreen() {
       }
       if (params.field === "comment") appAtomRegistry.refresh(pullRequests.activity(target));
       else appAtomRegistry.refresh(pullRequests.detail(target));
-      if (navigation.isFocused()) navigation.goBack();
+      // Text typed while this save ran is still unsaved, so leave it on screen.
+      const newer = params.field === "body" && appAtomRegistry.get(editAtom) !== null;
+      if (!newer && navigation.isFocused()) {
+        closed.current = true;
+        navigation.goBack();
+      }
     });
+  };
+  const discard = () => {
+    closed.current = true;
+    appAtomRegistry.set(editAtom, null);
+    navigation.goBack();
   };
   const loadError =
     detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
@@ -178,6 +219,15 @@ export function PullRequestEditScreen() {
           enabled={allowed && !unchanged && !invalid && original !== null && !busy}
           onPress={save}
         />
+        {params.field === "body" && !unchanged && !busy ? (
+          <PrimaryButton
+            key="discard"
+            tone="secondary"
+            label={m(msg("Discard changes"))}
+            enabled
+            onPress={discard}
+          />
+        ) : null}
         {readOnlyReason === null ? null : (
           <Text key="readonly" fontSize={12} color={theme.secondary} numberOfLines={0}>
             {readOnlyReason}

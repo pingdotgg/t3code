@@ -2349,3 +2349,65 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     }),
   };
 }
+
+/** A description being edited and not yet saved. Lives for the session, outside the editor. */
+interface PullRequestDescriptionEdit {
+  readonly text: string;
+  readonly saving: boolean;
+}
+
+const descriptionEdits = Atom.make(new Map<string, PullRequestDescriptionEdit>()).pipe(
+  Atom.keepAlive,
+);
+const descriptionEditFamily = Atom.family((key: string) =>
+  Atom.writable(
+    (get) => get(descriptionEdits).get(key) ?? null,
+    (context, edit: PullRequestDescriptionEdit | null) => {
+      const edits = new Map(context.get(descriptionEdits));
+      if (edit === null) edits.delete(key);
+      else edits.set(key, edit);
+      context.set(descriptionEdits, edits);
+    },
+  ),
+);
+
+function descriptionEditEnvironmentPrefix(environmentId: EnvironmentId) {
+  return `${JSON.stringify(environmentId)}:`;
+}
+
+export function pullRequestDescriptionEditAtom(environmentId: EnvironmentId, url: string) {
+  return descriptionEditFamily(descriptionEditEnvironmentPrefix(environmentId) + url);
+}
+
+/** Text put back to the original is not an unsaved edit, so it leaves nothing behind. */
+export function editPullRequestDescription(
+  registry: AtomRegistry.AtomRegistry,
+  atom: ReturnType<typeof pullRequestDescriptionEditAtom>,
+  text: string,
+  original: string | null,
+) {
+  const saving = registry.get(atom)?.saving ?? false;
+  registry.set(atom, text === original && !saving ? null : { text, saving });
+}
+
+/** Settles a save even when its editor is gone. A cleared edit stays cleared, a newer one stays. */
+export function finishPullRequestDescriptionSave(
+  registry: AtomRegistry.AtomRegistry,
+  atom: ReturnType<typeof pullRequestDescriptionEditAtom>,
+  submitted: string,
+  saved: boolean,
+) {
+  const edit = registry.get(atom);
+  if (edit === null) return;
+  registry.set(atom, saved && edit.text === submitted ? null : { ...edit, saving: false });
+}
+
+export function clearPullRequestDescriptionEditsEnvironment(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+) {
+  const prefix = descriptionEditEnvironmentPrefix(environmentId);
+  const edits = registry.get(descriptionEdits);
+  const remaining = new Map([...edits].filter(([key]) => !key.startsWith(prefix)));
+  if (remaining.size !== edits.size) registry.set(descriptionEdits, remaining);
+}
