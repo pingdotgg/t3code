@@ -16,6 +16,7 @@ import type {
   CabriCodeWorkflowStateKind,
 } from "@t3tools/contracts/cabricodeAdmin";
 import type {
+  CabriCodeAccountProviderKind,
   CabriCodeAppearanceMode,
   CabriCodeBudgetScopeType,
   CabriCodeChatOpsProvider,
@@ -280,6 +281,7 @@ export const orgSettings = pgTable(
     requireMfaForPasswordUsers: boolean("require_mfa_for_password_users").notNull().default(false),
     /** Null leaves sessions as long as the instance allows. */
     sessionMaxAgeDays: integer("session_max_age_days"),
+    enforceSandboxOnlySharing: boolean("enforce_sandbox_only_sharing").notNull().default(false),
     updatedByUserId: text("updated_by_user_id").references(() => user.id, { onDelete: "set null" }),
     updatedAt: updatedAt(),
   },
@@ -846,6 +848,45 @@ export const mfaChallenges = pgTable(
     index("cabricode_mfa_challenges_user").on(table.userId),
     index("cabricode_mfa_challenges_expires").on(table.expiresAt),
     check("cabricode_mfa_challenges_purpose", sql`${table.purpose} = 'sign_in'`),
+  ],
+);
+
+/** Keys of AI providers that people keep for the sandboxes they launch. */
+export const accountProviderCredentials = pgTable(
+  "cabricode_account_provider_credentials",
+  {
+    /** Made before the row, because the secret is encrypted for it. */
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull().$type<CabriCodeAccountProviderKind>(),
+    label: text("label").notNull(),
+    envVarName: text("env_var_name").notNull(),
+    /** Encrypted with `BETTER_AUTH_SECRET`. */
+    secretEncrypted: text("secret_encrypted").notNull(),
+    secretHint: text("secret_hint").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    uniqueIndex("cabricode_account_provider_credentials_env").on(table.userId, table.envVarName),
+    check(
+      "cabricode_account_provider_credentials_provider",
+      sql`${table.provider} in ('anthropic', 'openai', 'google', 'openrouter', 'custom')`,
+    ),
+    check(
+      "cabricode_account_provider_credentials_label",
+      sql`char_length(${table.label}) between 1 and 80`,
+    ),
+    check(
+      "cabricode_account_provider_credentials_env_form",
+      sql`${table.envVarName} ~ '^[A-Z][A-Z0-9_]{1,63}$'`,
+    ),
+    check(
+      "cabricode_account_provider_credentials_hint",
+      sql`char_length(${table.secretHint}) between 1 and 5`,
+    ),
   ],
 );
 

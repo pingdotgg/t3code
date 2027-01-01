@@ -1,0 +1,315 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "db5699e7-9146-464a-8fdb-5185819728ad",
+  "prevIds": ["4e15406d-f776-4079-b0b5-a9aa943dbd79"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "cabricode_account_provider_credentials"],
+      "writes": [
+        "s|tbl|public.cabricode_account_provider_credentials",
+        "n|tbl|public.cabricode_account_provider_credentials",
+        "e|tbl|public.cabricode_account_provider_credentials",
+        "n|rel|public.cabricode_account_provider_credentials",
+        "n|type|public.cabricode_account_provider_credentials",
+        "n|rel|public.cabricode_account_provider_credentials_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "cabricode_account_provider_credentials",
+        "cabricode_account_provider_credentials_env"
+      ],
+      "writes": [
+        "s|idx|public.cabricode_account_provider_credentials_env",
+        "n|idx|public.cabricode_account_provider_credentials_env",
+        "e|idx|public.cabricode_account_provider_credentials_env",
+        "n|rel|public.cabricode_account_provider_credentials_env"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_account_provider_credentials",
+        "n|sch|public",
+        "n|col|public.cabricode_account_provider_credentials.user_id",
+        "n|col|public.cabricode_account_provider_credentials.env_var_name"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "cabricode_account_provider_credentials"],
+      "writes": [
+        "s|fk|public.cabricode_account_provider_credentials.cabricode_account_provider_credentials_user_id_user_id_fkey",
+        "n|fk|public.cabricode_account_provider_credentials.cabricode_account_provider_credentials_user_id_user_id_fkey",
+        "e|fk|public.cabricode_account_provider_credentials.cabricode_account_provider_credentials_user_id_user_id_fkey",
+        "n|con|public.cabricode_account_provider_credentials.cabricode_account_provider_credentials_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.cabricode_account_provider_credentials",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.cabricode_account_provider_credentials.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "cabricode_account_provider_credentials",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "label",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "env_var_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "secret_encrypted",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "secret_hint",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "created_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "updated_at",
+        "type": "timestamp(3) with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "cabricode_account_provider_credentials_env",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "env_var_name",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "cabricode_account_provider_credentials_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": ["user_id"],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "cabricode_account_provider_credentials_pkey",
+        "columns": ["id"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "cabricode_account_provider_credentials_provider",
+        "value": "\"provider\" in ('anthropic', 'openai', 'google', 'openrouter', 'custom')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "cabricode_account_provider_credentials_label",
+        "value": "char_length(\"label\") between 1 and 80",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "cabricode_account_provider_credentials_env_form",
+        "value": "\"env_var_name\" ~ '^[A-Z][A-Z0-9_]{1,63}$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "cabricode_account_provider_credentials",
+        "name": "cabricode_account_provider_credentials_hint",
+        "value": "char_length(\"secret_hint\") between 1 and 5",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

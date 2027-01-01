@@ -1,0 +1,1 @@
+ALTER TABLE "cabricode_org_settings" ADD COLUMN "enforce_sandbox_only_sharing" boolean DEFAULT false NOT NULL;

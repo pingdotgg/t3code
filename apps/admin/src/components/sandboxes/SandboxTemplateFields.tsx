@@ -48,6 +48,8 @@ export const sandboxTemplateOf = (
       maxLifetimeMinutes: Number(text(fields, "maxLifetimeMinutes")),
       ...(allowedRepos.length > 0 && { allowedRepos }),
       ...(variables.length > 0 && { envDefaults: Object.fromEntries(variables) }),
+      persistentUserVolume: fields.has("persistentUserVolume"),
+      injectRequesterCredentials: fields.has("injectRequesterCredentials"),
     },
     maxConcurrentPerUser: Number(text(fields, "maxConcurrentPerUser")),
     maxConcurrentPerOrg: Number(text(fields, "maxConcurrentPerOrg")),
@@ -255,6 +257,22 @@ export function SandboxTemplateFields({
           Not for secrets: every admin of the organization and its compliance tokens can read them.
         </p>
       </div>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="sr-only">Whoever launches it</legend>
+        <Checkbox
+          label="Keep each person's files from one sandbox to the next"
+          name="persistentUserVolume"
+          defaultChecked={config?.persistentUserVolume ?? true}
+        />
+        <Checkbox
+          label="Give it the provider keys of whoever launches it"
+          name="injectRequesterCredentials"
+          defaultChecked={config?.injectRequesterCredentials ?? true}
+        />
+        <p className="text-xs text-muted-foreground">
+          The keys are those that person saved in their account. The provisioner receives them.
+        </p>
+      </fieldset>
       <div className="flex flex-col gap-2">
         <Select
           label="Suggested access level"

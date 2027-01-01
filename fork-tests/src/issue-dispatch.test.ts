@@ -721,6 +721,32 @@ describe("the machine", () => {
     }
   });
 
+  it("gets no work of grantees once the org shares sandboxes alone", async () => {
+    const machine = await linkMachine(owner);
+    const who = await newColleague("member");
+    const grants = admin(owner, `environments/${machine.environmentId}/grants`);
+    const grant = { subjectType: "user", subjectId: who.id, accessLevel: "operate" };
+    await done(owner.api("POST", grants, grant));
+    const issueKey = await newIssue(await newScope());
+    const direct = { targetEnvironmentId: machine.environmentId };
+    const theirs = (await done(start(who, issueKey, direct))).json.id;
+    const owners = (await done(start(owner, issueKey, direct))).json.id;
+    const enforce = (enforceSandboxOnlySharing: boolean) =>
+      done(owner.api("PATCH", admin(owner, "settings"), { enforceSandboxOnlySharing }));
+    await enforce(true);
+    try {
+      expect((await instance.audit("issue.dispatch_cancelled"))[0]).toMatchObject({
+        actorUserId: owner.id,
+        metadata: { dispatchId: theirs },
+      });
+      expect((await machine.claim(theirs)).status).toBe(409);
+      expect((await start(who, issueKey, direct)).status).toBe(403);
+      await done(machine.claim(owners));
+    } finally {
+      await enforce(false);
+    }
+  });
+
   it("gets nothing that was cancelled, and what it has cannot be cancelled", async () => {
     const machine = await linkMachine(owner);
     const issueKey = await newIssue(await newScope());

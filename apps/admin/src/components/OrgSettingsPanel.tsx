@@ -157,6 +157,17 @@ function SettingsForm({
         </Setting>
         <Setting
           indent
+          hint="People run agents only on machines they own, such as a sandbox they launched. New Operate and Admin grants are refused on every machine, sandboxes included, and those that exist stop working until you turn this off again. Turning it on disconnects everyone who was given access to those machines; people with Connect, which is read-only, can come straight back."
+        >
+          <Checkbox
+            label="Enforce sandbox-only sharing"
+            checked={shown.enforceSandboxOnlySharing}
+            onChange={(event) => change({ enforceSandboxOnlySharing: event.target.checked })}
+            disabled={disabled}
+          />
+        </Setting>
+        <Setting
+          indent
           hint="Turning this off also stops the keys they already have from reaching this organization. Owners, admins and superadmins keep theirs."
         >
           <Checkbox

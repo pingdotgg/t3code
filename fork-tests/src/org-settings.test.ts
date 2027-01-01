@@ -234,6 +234,186 @@ describe("temporary access", () => {
   });
 });
 
+describe("sandbox-only sharing", () => {
+  const environmentPath = ({ environmentId }: Machine) =>
+    `/v1/admin/orgs/${owner.orgId}/environments/${environmentId}`;
+  const grant = (on: Machine, subjectType: string, subjectId: string, accessLevel: string) =>
+    owner.api("POST", `${environmentPath(on)}/grants`, { subjectType, subjectId, accessLevel });
+  const online = async () => {
+    const { machine, host } = await cloud.onlineMachine(owner);
+    // The request every connection starts with.
+    await vi.waitFor(() => expect(host.revocations).toHaveLength(1));
+    host.revocations.length = 0;
+    return { machine, host };
+  };
+  const ACTIONS = ["status", "connect"];
+  const enters = async (
+    who: CloudUser,
+    { machine, host }: { readonly machine: Machine; readonly host: HostConnection },
+  ) => {
+    const call = await cloud.dpopClient(who);
+    for (const action of ACTIONS) {
+      const path = `/v1/environments/${machine.environmentId}/${action}`;
+      const [reply] = await Promise.all([call(path), host.answerCloud(machine)]);
+      expect(reply.status, `${who.email} ${action}: ${reply.text}`).toBe(200);
+    }
+    expect(await listed(who)).toContain(machine.environmentId);
+  };
+  const isKeptOut = async (who: CloudUser, { environmentId }: Machine) => {
+    const call = await cloud.dpopClient(who);
+    for (const action of ACTIONS) {
+      const reply = await call(`/v1/environments/${environmentId}/${action}`);
+      expect(reply.status, `${who.email} ${action}`).toBe(403);
+    }
+    expect(await listed(who)).not.toContain(environmentId);
+  };
+  const listed = async (who: CloudUser) =>
+    (
+      (await done(who.api("GET", "/v1/environments"))).json.environments as Array<{
+        environmentId: string;
+      }>
+    ).map(({ environmentId }) => environmentId);
+  const pending = ({ environmentId }: Machine) =>
+    instance.rows(
+      `select actor, reason from cabricode_pending_actor_revocations where environment_id = '${environmentId}'`,
+    );
+
+  it("leaves a machine to its owner and its readers, until it is off again", async () => {
+    const shared = await online();
+    const readOnly = await online();
+    const offline = makeMachine();
+    await cloud.link(owner, offline);
+    const orgOwned = await online();
+    await done(
+      owner.api("PATCH", `${environmentPath(orgOwned.machine)}/ownership`, {
+        ownershipMode: "org",
+        ownerUserId: admin.id,
+      }),
+    );
+    const [byName, byTeam, byRole] = [
+      await newMember("Nina"),
+      await newMember("Theo"),
+      await newMember("Ravi", "admin"),
+    ];
+    const org = `/v1/admin/orgs/${owner.orgId}`;
+    const team = (await done(owner.api("POST", `${org}/teams`, { name: "Web" }))).json.id;
+    await done(owner.api("POST", `${org}/teams/${team}/members`, { userId: byTeam.id }));
+
+    // Off, as it is for every org that never touched it: each level opens the machine.
+    expect((await done(owner.api("GET", `${org}/settings`))).json).toMatchObject({
+      enforceSandboxOnlySharing: false,
+    });
+    await done(grant(shared.machine, "user", byName.id, "operate"));
+    await done(grant(shared.machine, "team", team, "operate"));
+    await done(grant(shared.machine, "role", "admin", "admin"));
+    await done(grant(shared.machine, "user", viewer.id, "connect"));
+    await done(grant(readOnly.machine, "user", viewer.id, "connect"));
+    await done(grant(offline, "user", byName.id, "operate"));
+    await done(grant(orgOwned.machine, "user", byName.id, "admin"));
+    for (const who of [byName, byTeam, byRole, viewer, owner]) await enters(who, shared);
+    for (const who of [byName, admin]) await enters(who, orgOwned);
+
+    for (const { host } of [shared, readOnly, orgOwned]) host.revocations.length = 0;
+    await setSettings({ enforceSandboxOnlySharing: true }, admin);
+    // Every grantee's sessions ended where someone could run things, and nowhere else.
+    for (const { machine, host } of [shared, orgOwned]) {
+      expect(host.revocations).toHaveLength(1);
+      expect(host.revocations[0]).not.toHaveProperty("actorUserId");
+      expect(await pending(machine)).toEqual([]);
+    }
+    expect(readOnly.host.revocations).toEqual([]);
+    expect(await pending(offline)).toEqual([
+      { actor: "all-grantees", reason: "org.settings_updated" },
+    ]);
+    expect((await instance.audit("org.settings_updated"))[0]).toMatchObject({
+      actorUserId: admin.id,
+      metadata: { enforceSandboxOnlySharing: { from: false, to: true } },
+    });
+
+    for (const who of [byName, byTeam, byRole]) await isKeptOut(who, shared.machine);
+    await isKeptOut(byName, orgOwned.machine);
+    await isKeptOut(byName, offline);
+    for (const who of [owner, viewer]) await enters(who, shared);
+    await enters(viewer, readOnly);
+    // Also an owner whom the machine itself knows only as a grantee.
+    await enters(admin, orgOwned);
+
+    // What is on already ends nobody's sessions again.
+    await setSettings({ enforceSandboxOnlySharing: true });
+    expect(shared.host.revocations).toHaveLength(1);
+
+    for (const [type, id] of [
+      ["user", member.id],
+      ["team", team],
+      ["role", "member"],
+    ] as const) {
+      for (const level of ["operate", "admin"]) {
+        expect(await grant(readOnly.machine, type, id, level), `${type} ${level}`).toMatchObject({
+          status: 403,
+          json: { detail: expect.stringContaining("sandbox-only sharing") },
+        });
+      }
+    }
+    await isKeptOut(member, readOnly.machine);
+    await done(grant(readOnly.machine, "user", member.id, "connect"));
+    await enters(member, readOnly);
+    // Whoever could operate it may be given read access instead.
+    await done(grant(shared.machine, "user", byName.id, "connect"));
+    await enters(byName, shared);
+
+    await setSettings({ enforceSandboxOnlySharing: false });
+    await enters(byTeam, shared);
+    await done(grant(readOnly.machine, "user", member.id, "operate"));
+    await enters(member, readOnly);
+  });
+
+  it("is not skipped for a machine that a sandbox's provisioner named", async () => {
+    const { machine } = await online();
+    await setSettings({ enforceSandboxOnlySharing: true });
+    await cloud.db.execute(
+      `insert into cabricode_sandbox_instances
+         (id, org_id, requested_by_user_id, label, environment_id, status,
+          idle_expires_at, max_expires_at, last_activity_at)
+       values ('sandbox-only', '${owner.orgId}', '${owner.id}', 'Box', '${machine.environmentId}', 'running',
+         now() + interval '1 hour', now() + interval '1 hour', now())`,
+    );
+    expect((await grant(machine, "user", member.id, "operate")).status).toBe(403);
+    await setSettings({ enforceSandboxOnlySharing: false });
+    await done(grant(machine, "user", member.id, "operate"));
+  });
+
+  it("is each org's own, and for its managers to set", async () => {
+    const other = await cloud.signUp("Otto");
+    const guest = await cloud.signUp("Gus");
+    await cloud.join(other, guest, "member");
+    await setSettings({ enforceSandboxOnlySharing: true });
+    const machine = makeMachine();
+    await cloud.link(other, machine);
+    await done(
+      other.api(
+        "POST",
+        `/v1/admin/orgs/${other.orgId}/environments/${machine.environmentId}/grants`,
+        {
+          subjectType: "user",
+          subjectId: guest.id,
+          accessLevel: "operate",
+        },
+      ),
+    );
+    await activate(guest, other.orgId);
+    expect(await listed(guest)).toContain(machine.environmentId);
+    for (const who of [member, viewer, other]) {
+      const path = `/v1/admin/orgs/${owner.orgId}/settings`;
+      const reply = await who.api("PATCH", path, { enforceSandboxOnlySharing: false });
+      expect([403, 404], who.email).toContain(reply.status);
+    }
+    expect(
+      (await done(owner.api("GET", `/v1/admin/orgs/${owner.orgId}/settings`))).json,
+    ).toMatchObject({ enforceSandboxOnlySharing: true });
+    await setSettings({ enforceSandboxOnlySharing: false });
+  });
+});
+
 describe("an account made for an org", () => {
   it("lives in that one alone", async () => {
     const email = "guest@example.com";

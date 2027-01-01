@@ -122,6 +122,12 @@ T3CODE_RELAY_URL=https://cloud.example.com \
 5. Take a clean Proxmox snapshot (`qm snapshot <VMID> clean-base`). Anytime an agent trashes the
    box, roll back in seconds (`qm rollback <VMID> clean-base`).
 
+### Docker sandboxes for your team
+
+To share a machine's hardware without its files and logins, run the
+[Docker sandbox provisioner](sandbox-provisioner/README.md) on it. Members launch their own container
+from CabriCode, each with a private home that keeps their logins.
+
 ### Local GitHub CI
 
 - **Pre-push local checks:** Install `nektos/act` + Docker on the Ally or a Proxmox VM and run

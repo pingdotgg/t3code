@@ -1,8 +1,15 @@
 /**
  * The signed-in person's own account on the CabriCode cloud: the active organization, password,
- * two-factor authentication and sessions, and signing in through a provider in the system browser.
+ * two-factor authentication, sessions and keys of AI providers, and signing in through a provider in
+ * the system browser.
  */
-import type { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
+import {
+  type CabriCodeAccountProviderCredential,
+  CabriCodeAccountProviderCredentialUpsertInput,
+  type CabriCodeAccountProviderKind,
+  type CabriCodeOrgId,
+  CabriCodeValidationError,
+} from "@t3tools/contracts/cabricodeCloud";
 import { CabriCodeMfaChallenge } from "@t3tools/contracts/cabricodeSignIn";
 import { pkceChallenge } from "@t3tools/shared/cabricodePkce";
 import * as Effect from "effect/Effect";
@@ -14,7 +21,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { msg } from "gt-i18n";
+import { type M, msg } from "gt-i18n";
 
 import { managedRelaySessionAtom } from "../relay/managedRelayState.ts";
 import { makeCloudClient, makeSignInClient, signedInTarget } from "./cabricodeCloudClient.ts";
@@ -113,6 +120,27 @@ const regenerateBackupCodes = Effect.fn("account.regenerateBackupCodes")(functio
   });
 });
 
+const listProviderCredentials = Effect.fn("account.listProviderCredentials")(function* (
+  target: AccountTarget,
+) {
+  return (yield* (yield* accountClient(target)).listProviderCredentials()).credentials;
+});
+
+/** Replaces the credential of the same environment variable, if there is one. */
+const saveProviderCredential = Effect.fn("account.saveProviderCredential")(function* (
+  target: AccountTarget,
+  payload: CabriCodeAccountProviderCredentialUpsertInput,
+) {
+  return yield* (yield* accountClient(target)).saveProviderCredential({ payload });
+});
+
+const deleteProviderCredential = Effect.fn("account.deleteProviderCredential")(function* (
+  target: AccountTarget,
+  credentialId: string,
+) {
+  yield* (yield* accountClient(target)).deleteProviderCredential({ params: { credentialId } });
+});
+
 /** Needs no session: the sign-in page asks. */
 export const fetchSsoProviders = Effect.fn("account.fetchSsoProviders")(function* (
   relayUrl: string,
@@ -144,6 +172,13 @@ export function createAccountAtoms<R, E>(
       signedInTarget(relayUrl(), get(managedRelaySessionAtom)).pipe(Effect.flatMap(fetchMfaStatus)),
     )
     .pipe(Atom.withLabel(`${label}:mfa-status`));
+  const providerCredentialsAtom = runtime
+    .atom((get) =>
+      signedInTarget(relayUrl(), get(managedRelaySessionAtom)).pipe(
+        Effect.flatMap(listProviderCredentials),
+      ),
+    )
+    .pipe(Atom.withLabel(`${label}:provider-credentials`));
   const ssoProvidersAtom = runtime
     .atom(() => fetchSsoProviders(relayUrl()))
     .pipe(Atom.withLabel(`${label}:sso-providers`));
@@ -170,6 +205,7 @@ export function createAccountAtoms<R, E>(
     activeOrgAtom,
     sessionsAtom,
     mfaStatusAtom,
+    providerCredentialsAtom,
     ssoProvidersAtom,
     setActiveOrg: command("set-active-org", activeOrgAtom, setActiveOrg),
     leaveOrg: command("leave-org", activeOrgAtom, leaveOrg),
@@ -179,7 +215,96 @@ export function createAccountAtoms<R, E>(
     verifyMfa: command("verify-mfa", mfaStatusAtom, verifyMfa),
     disableMfa: command("disable-mfa", mfaStatusAtom, disableMfa),
     regenerateBackupCodes: command("regenerate-backup-codes", mfaStatusAtom, regenerateBackupCodes),
+    saveProviderCredential: command(
+      "save-provider-credential",
+      providerCredentialsAtom,
+      saveProviderCredential,
+    ),
+    deleteProviderCredential: command(
+      "delete-provider-credential",
+      providerCredentialsAtom,
+      deleteProviderCredential,
+    ),
   };
+}
+
+/** In the order to offer them. Without an `envVarName`, the person names the variable. */
+export const PROVIDER_CREDENTIAL_PRESETS: Readonly<
+  Record<
+    CabriCodeAccountProviderKind,
+    { readonly name: string; readonly envVarName: string | null }
+  >
+> = {
+  anthropic: { name: "Anthropic", envVarName: "ANTHROPIC_API_KEY" },
+  openai: { name: "OpenAI", envVarName: "OPENAI_API_KEY" },
+  google: { name: "Google Gemini", envVarName: "GEMINI_API_KEY" },
+  openrouter: { name: "OpenRouter", envVarName: "OPENROUTER_API_KEY" },
+  custom: { name: msg("Custom"), envVarName: null },
+};
+
+export const PROVIDER_CREDENTIAL_KINDS = Object.keys(
+  PROVIDER_CREDENTIAL_PRESETS,
+) as ReadonlyArray<CabriCodeAccountProviderKind>;
+
+/** Only "Custom" has a translation: the others are product names. */
+export const providerCredentialName = (provider: CabriCodeAccountProviderKind, m: M): string => {
+  const { name, envVarName } = PROVIDER_CREDENTIAL_PRESETS[provider];
+  return envVarName === null ? m(name) : name;
+};
+
+/** What a form holds. Keep the secret nowhere else, and drop it once it is saved. */
+export interface ProviderCredentialDraft {
+  readonly provider: CabriCodeAccountProviderKind;
+  readonly label: string;
+  readonly envVarName: string;
+  readonly secret: string;
+}
+
+const savedEnvVarName = (draft: Pick<ProviderCredentialDraft, "envVarName">) =>
+  draft.envVarName.trim().toUpperCase();
+
+/** The saved credential that the draft would replace. */
+export const replacedProviderCredential = (
+  saved: ReadonlyArray<CabriCodeAccountProviderCredential>,
+  draft: Pick<ProviderCredentialDraft, "envVarName">,
+): CabriCodeAccountProviderCredential | undefined =>
+  saved.find(({ envVarName }) => envVarName === savedEnvVarName(draft));
+
+/** An empty form for a provider. A key that is there already keeps its label. */
+export function newProviderCredentialDraft(
+  provider: CabriCodeAccountProviderKind,
+  saved: ReadonlyArray<CabriCodeAccountProviderCredential>,
+): ProviderCredentialDraft {
+  const { name, envVarName } = PROVIDER_CREDENTIAL_PRESETS[provider];
+  if (envVarName === null) return { provider, label: "", envVarName: "", secret: "" };
+  const label = replacedProviderCredential(saved, { envVarName })?.label ?? name;
+  return { provider, label, envVarName, secret: "" };
+}
+
+const { fields } = CabriCodeAccountProviderCredentialUpsertInput;
+const isLabel = Schema.is(fields.label);
+const isEnvVarName = Schema.is(fields.envVarName);
+const isSecret = Schema.is(fields.secret);
+
+/** The draft as the cloud takes it. Throws what is wrong with it, in the person's language. */
+export function readProviderCredentialDraft(
+  draft: ProviderCredentialDraft,
+  m: M,
+): CabriCodeAccountProviderCredentialUpsertInput {
+  const label = draft.label.trim();
+  const envVarName = savedEnvVarName(draft);
+  const secret = Redacted.make(draft.secret);
+  const problem = !isLabel(label)
+    ? msg("Enter a label of at most 80 characters.")
+    : !isEnvVarName(envVarName)
+      ? msg(
+          "Enter an environment variable name of 2 to 64 letters, digits and underscores that starts with a letter.",
+        )
+      : !isSecret(secret)
+        ? msg("Enter a key of at most 4,096 characters.")
+        : null;
+  if (problem !== null) throw new CabriCodeValidationError({ detail: m(problem) });
+  return { provider: draft.provider, label, envVarName, secret };
 }
 
 const isMfaChallenge = Schema.is(CabriCodeMfaChallenge);

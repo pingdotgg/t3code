@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { lockSuperadmins } from "./admin/guards.ts";
 import { webhookSecretUse } from "./admin/WebhookService.ts";
+import { providerCredentialUse } from "./auth/AccountProviderCredentials.ts";
 import { decryptAuthDataWithFallback, encryptAuthData } from "./auth/authDataCrypto.ts";
 import { totpSecretOf } from "./auth/mfa.ts";
 import { lockMintKeys } from "./auth/mintKeys.ts";
@@ -15,6 +16,7 @@ import * as CloudDb from "./db.ts";
 import { chatOpsSecretUse } from "./issues/ChatOps.ts";
 import { account, jwks } from "./persistence/auth-schema.ts";
 import {
+  accountProviderCredentials,
   chatOpsEndpoints,
   mintKeys,
   orgPolicyKeys,
@@ -121,6 +123,14 @@ const reencryptAll = async (tx: CloudDb.CloudDatabase, secrets: CloudConfig.Auth
     .from(userMfa)
     .orderBy(userMfa.userId)
     .for(LOCK);
+  const providerCredentials = await tx
+    .select({
+      row: accountProviderCredentials.id,
+      encrypted: accountProviderCredentials.secretEncrypted,
+    })
+    .from(accountProviderCredentials)
+    .orderBy(accountProviderCredentials.id)
+    .for(LOCK);
   const signingKeys = await tx
     .select({ row: jwks.id, privateKey: jwks.privateKey })
     .from(jwks)
@@ -194,6 +204,18 @@ const reencryptAll = async (tx: CloudDb.CloudDatabase, secrets: CloudConfig.Auth
           tx.update(userMfa).set({ secretEncrypted }).where(eq(userMfa.userId, stored.row)),
       })),
       ours(totpSecretOf),
+    ),
+    cabricode_account_provider_credentials: await move(
+      "cabricode_account_provider_credentials",
+      providerCredentials.map((stored) => ({
+        ...stored,
+        write: (secretEncrypted) =>
+          tx
+            .update(accountProviderCredentials)
+            .set({ secretEncrypted })
+            .where(eq(accountProviderCredentials.id, stored.row)),
+      })),
+      ours(providerCredentialUse),
     ),
     // Better Auth keeps these as JSON strings.
     jwks: await move(

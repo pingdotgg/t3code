@@ -436,6 +436,7 @@ describe("an organization's settings", () => {
     maxGuestPermission: "prompt",
     requireMfaForPasswordUsers: false,
     sessionMaxAgeDays: null,
+    enforceSandboxOnlySharing: false,
     updatedAt: null,
   };
 

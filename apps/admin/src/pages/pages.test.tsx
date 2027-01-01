@@ -54,6 +54,7 @@ const settings = {
   maxGuestPermission: "prompt",
   requireMfaForPasswordUsers: false,
   sessionMaxAgeDays: null,
+  enforceSandboxOnlySharing: false,
   updatedAt: null,
 };
 const member = (name: string, role: string, banned = false) => ({
@@ -171,6 +172,25 @@ it("grants access, replaces nothing it was not told to, and revokes it", async (
 
   await page.mutate(() => revokeGrant(environment, "grant_1"));
   expect(await page.html()).toContain("Only its owner can reach it.");
+});
+
+it("offers read-only access alone under sandbox-only sharing", async () => {
+  const environment = { orgId, environmentId: EnvironmentId.make("env_1") };
+  const org = "/v1/admin/orgs/org_acme";
+  const shown = async (enforceSandboxOnlySharing: boolean) => {
+    fakeCloud({
+      ...asOrgAdmin,
+      [`GET ${org}/members`]: () => Response.json({ members: [] }),
+      [`GET ${org}/teams`]: () => Response.json({ teams: [] }),
+      [`GET ${org}/settings`]: () => Response.json({ ...settings, enforceSandboxOnlySharing }),
+      [`GET ${org}/environments/env_1/grants`]: () => Response.json({ grants: [] }),
+    });
+    return (
+      await openPage("/environments", () => <GrantsPanel environment={environment} />)
+    ).html();
+  };
+  expect(await shown(true)).toContain("only Connect can be granted");
+  expect(await shown(false)).not.toContain("only Connect can be granted");
 });
 
 it("names the team that a grant goes to", async () => {
@@ -440,13 +460,25 @@ describe("an organization's settings", () => {
     ));
     const checked = async () =>
       inputs(await page.html()).map((tag) => tag.includes('checked=""') || /value="8"/u.test(tag));
-    expect(await checked()).toEqual([true, false, true, false, false, false, true, false, false]);
+    expect(await checked()).toEqual([
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+    ]);
     expect(await page.html()).toContain("Guest sharing");
     expect(await page.html()).toContain("Save settings");
 
     const input = {
       allowPublicShareLinks: false,
       defaultGrantMaxHours: 8,
+      enforceSandboxOnlySharing: true,
       allowGuestLinks: false,
       maxGuestLinksPerEnv: 8,
       requireMfaForPasswordUsers: true,
@@ -454,7 +486,18 @@ describe("an organization's settings", () => {
     };
     await page.mutate(() => updateOrgSettings(orgId, input));
     expect(cloud.to(`PATCH ${path}`)).toMatchObject([{ body: input }]);
-    expect(await checked()).toEqual([false, true, true, true, true, false, false, true, false]);
+    expect(await checked()).toEqual([
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+    ]);
   });
 
   it("are read-only while it is suspended", async () => {

@@ -84,6 +84,12 @@ function TemplateRow({
         {!config.image && !machine && (
           <span className="text-muted-foreground">Provisioner decides</span>
         )}
+        {config.persistentUserVolume === false && (
+          <div className="text-xs text-muted-foreground">Files are not kept</div>
+        )}
+        {config.injectRequesterCredentials === false && (
+          <div className="text-xs text-muted-foreground">No personal provider keys</div>
+        )}
       </Cell>
       <Cell className="whitespace-nowrap tabular-nums">{config.idleTimeoutMinutes} min</Cell>
       <Cell className="whitespace-nowrap tabular-nums">

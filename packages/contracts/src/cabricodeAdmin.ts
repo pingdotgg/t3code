@@ -281,6 +281,11 @@ const OrgSettingsFields = {
   requireMfaForPasswordUsers: Schema.Boolean,
   /** The oldest sign-in the org accepts, in days; null is no limit of its own. */
   sessionMaxAgeDays: Schema.NullOr(PositiveInt.check(Schema.isLessThanOrEqualTo(90))),
+  /**
+   * Nobody runs anything on a machine through a grant: new `operate` and `admin` grants are refused,
+   * and those that exist open nothing until it is off again. Owners and `connect` grants are spared.
+   */
+  enforceSandboxOnlySharing: Schema.Boolean,
 };
 
 export const CabriCodeOrgSettings = Schema.Struct({
@@ -304,6 +309,7 @@ export const CabriCodeOrgSettingsUpdateInput = Schema.Struct({
   maxGuestPermission: Schema.optional(OrgSettingsFields.maxGuestPermission),
   requireMfaForPasswordUsers: Schema.optional(OrgSettingsFields.requireMfaForPasswordUsers),
   sessionMaxAgeDays: Schema.optional(OrgSettingsFields.sessionMaxAgeDays),
+  enforceSandboxOnlySharing: Schema.optional(OrgSettingsFields.enforceSandboxOnlySharing),
 });
 export type CabriCodeOrgSettingsUpdateInput = typeof CabriCodeOrgSettingsUpdateInput.Type;
 

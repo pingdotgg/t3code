@@ -136,6 +136,7 @@ describe("the sandboxes page", () => {
       maxLifetimeMinutes: "240",
       allowedRepos: "https://github.com/acme\n\n",
       envDefaults: "CI=1\nOPTIONS = --a=b",
+      persistentUserVolume: "on",
       maxConcurrentPerUser: "3",
       maxConcurrentPerOrg: "12",
       defaultGrantAccessLevel: "connect",
@@ -152,6 +153,8 @@ describe("the sandboxes page", () => {
         maxLifetimeMinutes: 240,
         allowedRepos: ["https://github.com/acme"],
         envDefaults: { CI: "1", OPTIONS: "--a=b" },
+        persistentUserVolume: true,
+        injectRequesterCredentials: false,
       },
       maxConcurrentPerUser: 3,
       maxConcurrentPerOrg: 12,
@@ -177,6 +180,19 @@ describe("the sandboxes page", () => {
     for (const value of ["node-24", "node:24", "https://github.com/acme", "OPTIONS=--a=b"]) {
       expect(html).toContain(value);
     }
+  });
+
+  it("opens with what a template says of files and keys, which are on unless it says no", () => {
+    const checked = (config: object) => {
+      const fields = { ...template, config: { ...template.config, ...config } };
+      const html = renderToString(<SandboxTemplateFields template={fields} />);
+      return ["persistentUserVolume", "injectRequesterCredentials"].map((name) =>
+        html.match(new RegExp(`<input[^>]*name="${name}"[^>]*>`, "u"))![0].includes('checked=""'),
+      );
+    };
+    expect(checked({})).toEqual([true, true]);
+    expect(checked({ persistentUserVolume: false })).toEqual([false, true]);
+    expect(checked({ injectRequesterCredentials: false })).toEqual([true, false]);
   });
 });
 

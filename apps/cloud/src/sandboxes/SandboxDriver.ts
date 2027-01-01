@@ -58,6 +58,11 @@ export interface CreateRequest {
   readonly branch: string | null;
   readonly config: CabriCodeSandboxConfig;
   readonly callbackUrl: string;
+  /**
+   * Keys of whoever launches, by environment variable. For the provisioner alone: never store or
+   * log it, nor an answer to it, which may quote it.
+   */
+  readonly providerEnv?: Readonly<Record<string, string>>;
 }
 
 export interface StopRequest {
@@ -94,6 +99,10 @@ const withoutAddress = (error: string, url: string) => {
   return `The provisioner could not be reached${code ? ` (${code})` : ""}.`;
 };
 
+/** What a provisioner answered with an error may hold anything. */
+export const withoutAnswer = (error: string) =>
+  error.replace(/\b(HTTP \d{3}(?:, a redirect, which is not followed)?): .*/s, "$1");
+
 /** Any provisioner that answers signed HTTPS requests, so no key to a host is kept here. */
 const makeWebhookSandboxDriver = (
   secrets: CloudConfig.AuthSecrets,
@@ -127,7 +136,11 @@ const makeWebhookSandboxDriver = (
       const { status, error, text, sent } = yield* send(to, payload, MAX_ANSWER_BYTES);
       if (error !== null) {
         // The last two come from whatever stands in front of the provisioner.
-        return { error, mayRun: sent && (status === null || status === 502 || status === 504) };
+        return {
+          // An error page may quote the request in any form, which no pattern finds for sure.
+          error: request.providerEnv ? withoutAnswer(error) : error,
+          mayRun: sent && (status === null || status === 502 || status === 504),
+        };
       }
       const answer = decodeAnswer(text);
       return Option.isSome(answer)

@@ -1,0 +1,37 @@
+# Guide: README.md
+name: cabricode-sandbox-provisioner
+
+services:
+  provisioner:
+    build: .
+    restart: unless-stopped
+    init: true
+    read_only: true
+    # The short-lived file with a sandbox's secrets stays in memory.
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      SANDBOX_WEBHOOK_SECRET: ${SANDBOX_WEBHOOK_SECRET:?Set it in .env}
+      SANDBOX_DEFAULT_IMAGE: ${SANDBOX_DEFAULT_IMAGE:-}
+      SANDBOX_NETWORK: ${SANDBOX_NETWORK:-cabricode-sandboxes}
+      PORT: "8787"
+    ports:
+      # For a tunnel or reverse proxy on this host, which adds https://.
+      - "127.0.0.1:${PORT:-8787}:8787"
+    volumes:
+      # Whoever controls this socket is root on the host. Sandboxes never get it.
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [provisioner, sandboxes]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8787/health"]
+
+networks:
+  provisioner:
+  sandboxes:
+    name: ${SANDBOX_NETWORK:-cabricode-sandboxes}
+    driver_opts:
+      # Sandboxes do not reach each other.
+      com.docker.network.bridge.enable_icc: "false"
+      # A fixed name for the firewall rules in README.md.
+      com.docker.network.bridge.name: cabricode-sbx0

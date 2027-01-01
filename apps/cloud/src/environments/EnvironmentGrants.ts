@@ -9,6 +9,9 @@ import {
   inArray,
   isNull,
   lte,
+  ne,
+  not,
+  notExists,
   or,
   type SQL,
   sql,
@@ -21,7 +24,13 @@ import { recordAudit } from "../auth/audit.ts";
 import { holdsRole, isActiveUser } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import { member, user } from "../persistence/auth-schema.ts";
-import { environmentGrants, environmentLinks, teamMembers, teams } from "../persistence/schema.ts";
+import {
+  environmentGrants,
+  environmentLinks,
+  orgSettings,
+  teamMembers,
+  teams,
+} from "../persistence/schema.ts";
 import { type ActiveLink, forOwner, selectActiveLinks } from "./EnvironmentLinks.ts";
 import * as EnvironmentSessions from "./EnvironmentSessions.ts";
 
@@ -37,6 +46,33 @@ export const isActiveGrant = and(
   isNull(environmentGrants.revokedAt),
   or(isNull(environmentGrants.expiresAt), gt(environmentGrants.expiresAt, sql`now()`)),
 )!;
+
+/** Lets its holder run things on the machine, as every level but `connect` does. */
+export const isOperatingGrant = ne(environmentGrants.accessLevel, "connect");
+
+/**
+ * An active grant that opens something now. An org with `enforceSandboxOnlySharing` honors none
+ * that lets its holder run things, on any machine: that one is a sandbox is only what its
+ * provisioner says.
+ */
+export const isHonoredGrant = (db: CloudDb.CloudDatabase) =>
+  and(
+    isActiveGrant,
+    or(
+      not(isOperatingGrant),
+      notExists(
+        db
+          .select({ orgId: orgSettings.orgId })
+          .from(orgSettings)
+          .where(
+            and(
+              eq(orgSettings.orgId, environmentGrants.orgId),
+              eq(orgSettings.enforceSandboxOnlySharing, true),
+            ),
+          ),
+      ),
+    ),
+  )!;
 const isOverdueGrant = and(
   isNull(environmentGrants.revokedAt),
   lte(environmentGrants.expiresAt, sql`now()`),
@@ -66,7 +102,7 @@ const selectHeldGrants = (db: CloudDb.CloudDatabase, userId: string, match: SQL)
     .where(
       and(
         match,
-        isActiveGrant,
+        isHonoredGrant(db),
         isActiveUser,
         or(
           and(

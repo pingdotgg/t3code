@@ -1,7 +1,16 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage, errorI18nMessage } from "@t3tools/client-runtime/errors";
+import {
+  newProviderCredentialDraft,
+  PROVIDER_CREDENTIAL_KINDS,
+  PROVIDER_CREDENTIAL_PRESETS,
+  providerCredentialName,
+  readProviderCredentialDraft,
+  replacedProviderCredential,
+} from "@t3tools/client-runtime/state/cabricodeAccount";
 import { sharedThreadErrorMessage } from "@t3tools/client-runtime/state/cabricodeSharedThreads";
 import type {
+  CabriCodeAccountProviderCredential,
   CabriCodeAccountSession,
   CabriCodeActiveOrgState,
   CabriCodeOrgRole,
@@ -351,7 +360,144 @@ function TwoFactor() {
   );
 }
 
-/** The password, two-factor authentication, and every device signed in to this account. */
+async function addProviderCredential(
+  saved: ReadonlyArray<CabriCodeAccountProviderCredential>,
+): Promise<void> {
+  const provider =
+    PROVIDER_CREDENTIAL_KINDS[
+      await chooseOption(
+        mNow(msg("Provider")),
+        PROVIDER_CREDENTIAL_KINDS.map((kind) => ({
+          title: providerCredentialName(kind, mNow),
+          selected: false,
+        })),
+      )
+    ];
+  if (provider === undefined) return;
+  const draft = newProviderCredentialDraft(provider, saved);
+  const title = providerCredentialName(provider, mNow);
+  const envVarName =
+    PROVIDER_CREDENTIAL_PRESETS[provider].envVarName ??
+    (await prompt({
+      title,
+      placeholder: mNow(msg("Environment variable")),
+      initialValue: "",
+      confirmText: mNow(msg("Continue")),
+    }));
+  if (!envVarName) return;
+  const replaced = replacedProviderCredential(saved, { envVarName });
+  const label = await prompt({
+    title,
+    message: mNow(msg("Label")),
+    placeholder: mNow(msg("Label")),
+    initialValue: replaced?.label ?? draft.label,
+    confirmText: mNow(msg("Continue")),
+  });
+  if (!label) return;
+  const secret = await promptSecret({
+    title,
+    message: replaced
+      ? mNow(msg`This replaces the key you saved as ${{ label: replaced.label }}.`)
+      : mNow(msg("The key is never shown again after you save it.")),
+    placeholder: mNow(msg("Key")),
+    confirmText: replaced ? mNow(msg("Replace key")) : mNow(msg("Save key")),
+  });
+  if (!secret) return;
+  await runAccountCommand(
+    cabricodeAccount.saveProviderCredential,
+    readProviderCredentialDraft({ provider, label, envVarName, secret }, mNow),
+  );
+}
+
+function ProviderCredentials() {
+  const theme = useTheme();
+  const m = useMessages();
+  const { pending, run } = useAccountRequest();
+  const result = useAtomValue(cabricodeAccount.providerCredentialsAtom);
+  const refresh = useAtomRefresh(cabricodeAccount.providerCredentialsAtom);
+  const saved = Option.getOrNull(AsyncResult.value(result));
+  const failed = AsyncResult.isFailure(result) && !result.waiting;
+  return (
+    <View>
+      <ProfileSectionHeader>{m(msg("AI provider keys"))}</ProfileSectionHeader>
+      {saved?.map((credential) => (
+        <ProviderCredentialRow key={credential.id} credential={credential} />
+      ))}
+      {failed ? (
+        <Pressable onPress={refresh}>
+          <ProfileRow
+            title={m(msg("Try again"))}
+            subtitle={m(msg("Could not load your AI provider keys."))}
+          />
+        </Pressable>
+      ) : null}
+      {saved !== null ? (
+        <ProfileButtonRow
+          label={m(msg("Add or replace key"))}
+          disabled={pending}
+          onPress={() =>
+            void run(mNow(msg("Could not save the key")), () => addProviderCredential(saved))
+          }
+        />
+      ) : failed ? null : (
+        <ProfileCell>
+          <Text fontSize={16} color={theme.muted}>
+            {m(msg("Loading…"))}
+          </Text>
+        </ProfileCell>
+      )}
+      <ProfileCell>
+        <Text fontSize={13} color={theme.muted} numberOfLines={0}>
+          {m(
+            msg`Keys are encrypted on your ${{ product: "CabriCode Cloud" }} account and never shown again after you save them. Sandboxes you launch get them automatically when their template permits it.`,
+          )}
+        </Text>
+      </ProfileCell>
+    </View>
+  );
+}
+
+function ProviderCredentialRow(props: { readonly credential: CabriCodeAccountProviderCredential }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { pending, run } = useAccountRequest();
+  const { id, provider, label, envVarName, secretHint } = props.credential;
+  const remove = async () => {
+    const confirmed = await confirmAlert({
+      title: mNow(msg`Delete the key ${{ label }}?`),
+      message: mNow(
+        msg(
+          "Sandboxes you launch from now on no longer get it. To use it again, you need the key itself.",
+        ),
+      ),
+      confirmTitle: mNow(msg("Delete key")),
+      destructive: true,
+    });
+    if (confirmed) await runAccountCommand(cabricodeAccount.deleteProviderCredential, id);
+  };
+  return (
+    <ProfileRow
+      title={label}
+      subtitle={[providerCredentialName(provider, m), envVarName, secretHint].join(" · ")}
+      accessory={
+        <Pressable
+          onPress={() => {
+            if (!pending) void run(mNow(msg("Could not delete the key")), remove);
+          }}
+          accessibilityTitle={m(msg`Delete the key ${{ label }}`)}
+          layout={{ minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" }}
+          style={{ opacity: pending ? 0.5 : 1 }}
+        >
+          <Text fontSize={16} color={theme.danger}>
+            {m(msg({ context: "verb, deletes a saved key" })`Delete`)}
+          </Text>
+        </Pressable>
+      }
+    />
+  );
+}
+
+/** The password, two-factor authentication, AI provider keys, and every device signed in to this account. */
 export function AccountSecurity() {
   const theme = useTheme();
   const m = useMessages();
@@ -396,6 +542,7 @@ export function AccountSecurity() {
           )}
         </Text>
       </ProfileCell>
+      <ProviderCredentials />
     </View>
   );
 }

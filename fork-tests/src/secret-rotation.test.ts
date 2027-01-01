@@ -114,6 +114,7 @@ describe("reading a secret", () => {
 describe("BETTER_AUTH_SECRET", () => {
   const publicOrigin = "http://127.0.0.1:8080";
   const slug = "olive-inc";
+  const PROVIDER_KEY = "the-key-of-a-provider";
   let instance: Instance;
   let owner: CloudUser;
   let idp: Awaited<ReturnType<typeof startOidcProvider>>;
@@ -181,6 +182,7 @@ describe("BETTER_AUTH_SECRET", () => {
     instance.rows(`
       select 'sso' as kind, provider_id as id, client_secret_encrypted as value from cabricode_sso_providers
       union all select 'access', id, access_token from account where access_token is not null
+      union all select 'provider', id, secret_encrypted from cabricode_account_provider_credentials
       union all select 'chatops', id::text, secret_encrypted from cabricode_chatops_endpoints
       union all select 'jwks', id, private_key from jwks
       union all select 'mint', key_id, private_key_encrypted from cabricode_mint_keys
@@ -259,6 +261,14 @@ describe("BETTER_AUTH_SECRET", () => {
       url: `/v1/integrations/chatops/${endpoint.json.endpoint.id}`,
       secret: endpoint.json.secret,
     };
+    await done(
+      owner.api("PUT", "/v1/account/provider-credentials", {
+        provider: "anthropic",
+        label: "Work",
+        envVarName: "ANTHROPIC_API_KEY",
+        secret: PROVIDER_KEY,
+      }),
+    );
     tess = await cloud.signUp("Tess");
     const setup = tess.api("POST", "/v1/account/mfa/setup", { currentPassword: PASSWORD });
     totpSecret = (await done(setup)).json.secret;
@@ -319,6 +329,8 @@ describe("BETTER_AUTH_SECRET", () => {
     expect(launched.json).toMatchObject({ status: "provisioning", errorMessage: null });
     const asked = await provisioner.next(({ json }) => json.instanceId === launched.json.id);
     expect(isSignedWith(template.secret, asked)).toBe(true);
+    // The provider credential of whoever launches.
+    expect(asked.json.providerEnv).toEqual({ ANTHROPIC_API_KEY: PROVIDER_KEY });
     const report = { instanceId: launched.json.id, status: "running" };
     const body = JSON.stringify(report);
     const timestamp = epochSeconds();
@@ -375,6 +387,7 @@ describe("BETTER_AUTH_SECRET", () => {
           "mfa",
           "mint",
           "policy",
+          "provider",
           "sandbox",
           "webhook",
         ]),
@@ -394,6 +407,7 @@ describe("BETTER_AUTH_SECRET", () => {
       expect(counts).toMatchObject({
         cabricode_sso_providers: { total: 1, reencrypted: 1 },
         cabricode_user_mfa: { total: 1, reencrypted: 1 },
+        cabricode_account_provider_credentials: { total: 1, reencrypted: 1 },
         jwks: { total: 1, reencrypted: 1 },
         cabricode_mint_keys: { total: 1, reencrypted: 1 },
         cabricode_org_policy_keys: { total: 1, reencrypted: 1 },

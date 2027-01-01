@@ -69,6 +69,8 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
   const [picked, setPicked] = useState<string | null>(null);
   const settings = useQuery(orgSettingsQuery(environment.orgId));
   const maxHours = settings.data?.defaultGrantMaxHours ?? null;
+  const sandboxOnly = settings.data?.enforceSandboxOnlySharing ?? false;
+  const level = sandboxOnly ? "connect" : accessLevel;
   const durations = durationOptions(maxHours);
   const duration = (durations.find(({ value }) => value === picked) ?? durations[0]!).value;
   const grant = useMutation({
@@ -81,7 +83,10 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
       className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs/5 dark:bg-input/32"
       onSubmit={(event) => {
         event.preventDefault();
-        const terms = { accessLevel, expiresInHours: duration === null ? null : Number(duration) };
+        const terms = {
+          accessLevel: level,
+          expiresInHours: duration === null ? null : Number(duration),
+        };
         if (subjectType === "role") {
           grant.mutate({ subjectType, subjectId: role, ...terms });
         } else if (subjectId !== null) {
@@ -127,8 +132,10 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
         )}
         <Select
           label="Access level"
-          options={ACCESS_LEVELS}
-          value={accessLevel}
+          options={
+            sandboxOnly ? ACCESS_LEVELS.filter(({ value }) => value === "connect") : ACCESS_LEVELS
+          }
+          value={level}
           onChange={setAccessLevel}
         />
         <Select label="Duration" options={durations} value={duration} onChange={setPicked} />
@@ -138,6 +145,8 @@ function GrantForm({ environment }: { readonly environment: Environment }) {
         <p className="text-xs text-muted-foreground">
           A new grant replaces the one they already have.
           {maxHours !== null && ` Grants in this organization expire within ${inWords(maxHours)}.`}
+          {sandboxOnly &&
+            " This organization enforces sandbox-only sharing, so only Connect can be granted, and Operate and Admin grants below do not work."}
         </p>
         <Button type="submit" variant="primary" disabled={grant.isPending || subjectId === null}>
           Grant access

@@ -29,6 +29,7 @@ import * as TeamAdminService from "./admin/TeamAdminService.ts";
 import * as WebhookService from "./admin/WebhookService.ts";
 import * as BudgetService from "./analytics/BudgetService.ts";
 import * as UsageIngestService from "./analytics/UsageIngestService.ts";
+import * as AccountProviderCredentials from "./auth/AccountProviderCredentials.ts";
 import * as AuthService from "./auth/AuthService.ts";
 import * as Bootstrap from "./auth/Bootstrap.ts";
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
@@ -98,6 +99,7 @@ export const layerServices = Layer.mergeAll(
   ScimService.layer,
   AccountService.layer,
   MfaService.layer,
+  AccountProviderCredentials.layer,
   SamlService.layer,
   SharedThreads.layer,
   OrgSkills.layer,

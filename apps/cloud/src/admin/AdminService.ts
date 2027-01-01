@@ -98,7 +98,7 @@ import {
 } from "../auth/organizations.ts";
 import { loadOrgSettings, lockOrgSettings } from "../auth/orgSettings.ts";
 import * as CloudDb from "../db.ts";
-import { actorOf, isActiveGrant } from "../environments/EnvironmentGrants.ts";
+import { actorOf, isActiveGrant, isOperatingGrant } from "../environments/EnvironmentGrants.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as EnvironmentSessions from "../environments/EnvironmentSessions.ts";
 import {
@@ -862,50 +862,86 @@ export const layer = Layer.effect(
         yield* requireOrg(caller, orgId);
         return yield* db.run("admin-get-org-settings", (tx) => loadOrgSettings(tx, orgId));
       }),
-      updateOrgSettings: Effect.fn("AdminService.updateOrgSettings")(
-        function* (caller, orgId, input) {
-          yield* requireOrg(caller, orgId);
-          return yield* transaction("admin-update-org-settings", async (tx) => {
-            // So the audit log names what each change replaced.
-            await lockOrgSettings(tx, orgId);
-            const refused = await lockActiveOrg(tx, orgId);
-            if (refused) return refused;
-            const current = await lockManager(tx, caller, orgId);
-            if (isForbidden(current)) return current;
-            const before = await loadOrgSettings(tx, orgId);
-            const changed = Object.fromEntries(
-              Object.entries(input).filter(
-                ([name, value]) => value !== undefined && value !== Reflect.get(before, name),
-              ),
-            ) as CabriCodeOrgSettingsUpdateInput;
-            if (Object.keys(changed).length === 0) return before;
-            const row = {
-              ...changed,
-              updatedByUserId: caller.principal.userId,
-              updatedAt: sql`now()`,
-            };
-            await tx
-              .insert(orgSettings)
-              .values({ orgId, ...row })
-              .onConflictDoUpdate({ target: orgSettings.orgId, set: row });
-            await recordAudit(tx, {
-              action: "org.settings_updated",
-              orgId,
-              actorUserId: caller.principal.userId,
-              targetType: "organization",
-              targetId: orgId,
-              metadata: Object.fromEntries(
-                Object.entries(changed).map(([name, to]) => [
-                  name,
-                  { from: Reflect.get(before, name), to },
-                ]),
-              ),
-              headers: caller.headers,
-            });
-            return loadOrgSettings(tx, orgId);
+      updateOrgSettings: Effect.fn("AdminService.updateOrgSettings")(function* (
+        caller,
+        orgId,
+        input,
+      ) {
+        yield* requireOrg(caller, orgId);
+        const outcome = yield* transaction("admin-update-org-settings", async (tx) => {
+          // So the audit log names what each change replaced.
+          await lockOrgSettings(tx, orgId);
+          const refused = await lockActiveOrg(
+            tx,
+            orgId,
+            // No grant may be under way that this would miss below.
+            input.enforceSandboxOnlySharing ? "no key update" : "share",
+          );
+          if (refused) return refused;
+          const current = await lockManager(tx, caller, orgId);
+          if (isForbidden(current)) return current;
+          const before = await loadOrgSettings(tx, orgId);
+          const changed = Object.fromEntries(
+            Object.entries(input).filter(
+              ([name, value]) => value !== undefined && value !== Reflect.get(before, name),
+            ),
+          ) as CabriCodeOrgSettingsUpdateInput;
+          if (Object.keys(changed).length === 0) return { settings: before, queued: [] };
+          const row = {
+            ...changed,
+            updatedByUserId: caller.principal.userId,
+            updatedAt: sql`now()`,
+          };
+          await tx
+            .insert(orgSettings)
+            .values({ orgId, ...row })
+            .onConflictDoUpdate({ target: orgSettings.orgId, set: row });
+          const enforced = changed.enforceSandboxOnlySharing === true;
+          // For every grantee of these machines. Whoever may still read connects again.
+          const queued = await EnvironmentSessions.queueRevocations(tx, {
+            hosts: enforced
+              ? await EnvironmentSessions.selectHosts(
+                  tx,
+                  and(
+                    eq(environmentLinks.orgId, orgId),
+                    inArray(
+                      environmentLinks.environmentId,
+                      tx
+                        .select({ environmentId: environmentGrants.environmentId })
+                        .from(environmentGrants)
+                        .where(
+                          and(eq(environmentGrants.orgId, orgId), isActiveGrant, isOperatingGrant),
+                        ),
+                    ),
+                  ),
+                )
+              : [],
+            reason: "org.settings_updated",
           });
-        },
-      ),
+          const cancelled = enforced ? await cancelRefusedDispatches(tx, { orgId }) : [];
+          await recordAudit(tx, {
+            action: "org.settings_updated",
+            orgId,
+            actorUserId: caller.principal.userId,
+            targetType: "organization",
+            targetId: orgId,
+            metadata: Object.fromEntries(
+              Object.entries(changed).map(([name, to]) => [
+                name,
+                { from: Reflect.get(before, name), to },
+              ]),
+            ),
+            headers: caller.headers,
+          });
+          await auditCancelled(tx, cancelled, {
+            actorUserId: caller.principal.userId,
+            headers: caller.headers,
+          });
+          return { settings: await loadOrgSettings(tx, orgId), queued };
+        });
+        yield* sessions.deliver({ queued: outcome.queued, ...by(caller) });
+        return outcome.settings;
+      }, EnvironmentSessions.finishAfterHangup),
 
       listMembers: Effect.fn("AdminService.listMembers")(function* (caller, orgId) {
         yield* requireOrg(caller, orgId);
@@ -1679,7 +1715,14 @@ export const layer = Layer.effect(
           // As it is stored: a uuid can be written in more than one way.
           const subjectId = team?.id ?? input.subjectId;
           if (suspended) return suspended;
-          const { defaultGrantMaxHours: maxHours } = await loadOrgSettings(tx, orgId);
+          const { defaultGrantMaxHours: maxHours, enforceSandboxOnlySharing } =
+            await loadOrgSettings(tx, orgId);
+          if (enforceSandboxOnlySharing && accessLevel !== "connect") {
+            return new CabriCodeForbiddenError({
+              detail:
+                "This organization allows sandbox-only sharing: nobody can be given operate or admin access to a machine. Ask them to launch a sandbox of their own, or grant connect, which is read-only.",
+            });
+          }
           if (maxHours !== null && (expiresInHours ?? Infinity) > maxHours) {
             return new CabriCodeForbiddenError({
               detail: `Access in this organization has to expire within ${maxHours} ${maxHours === 1 ? "hour" : "hours"}. Choose a shorter duration.`,

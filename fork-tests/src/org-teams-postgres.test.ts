@@ -469,6 +469,7 @@ describe.skipIf(SERVER === "")("on a real PostgreSQL", () => {
         pick(managers).api("PATCH", `${org}/settings`, {
           defaultGrantMaxHours: null,
           allowMemberApiKeys: pick([true, false]),
+          enforceSandboxOnlySharing: pick([true, false]),
         }),
       suspendAndUnsuspend: async () => {
         if (mostly()) return;

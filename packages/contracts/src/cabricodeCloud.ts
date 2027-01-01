@@ -310,6 +310,47 @@ export const CabriCodeAccountSession = Schema.Struct({
 });
 export type CabriCodeAccountSession = typeof CabriCodeAccountSession.Type;
 
+/** Whose key it is, for the clients to show. `envVarName` alone decides what a sandbox gets. */
+export const CabriCodeAccountProviderKind = Schema.Literals([
+  "anthropic",
+  "openai",
+  "google",
+  "openrouter",
+  "custom",
+]);
+export type CabriCodeAccountProviderKind = typeof CabriCodeAccountProviderKind.Type;
+
+/** An AI provider's key that someone keeps in their account. Nobody can read it back. */
+export const CabriCodeAccountProviderCredential = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  provider: CabriCodeAccountProviderKind,
+  label: Schema.String,
+  envVarName: Schema.String,
+  /** The last four characters at most. */
+  secretHint: Schema.String,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type CabriCodeAccountProviderCredential = typeof CabriCodeAccountProviderCredential.Type;
+
+/** Replaces the caller's credential of the same `envVarName`, if there is one. */
+export const CabriCodeAccountProviderCredentialUpsertInput = Schema.Struct({
+  provider: CabriCodeAccountProviderKind,
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^\P{Cc}*$/u)),
+  envVarName: Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]{1,63}$/)),
+  /** Never trimmed. It may have several lines, but no environment variable can hold a NUL. */
+  secret: Schema.RedactedFromValue(
+    Schema.String.check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(4_096),
+      Schema.isPattern(/\S/),
+      Schema.isPattern(/^[^\0]*$/),
+    ),
+  ),
+});
+export type CabriCodeAccountProviderCredentialUpsertInput =
+  typeof CabriCodeAccountProviderCredentialUpsertInput.Type;
+
 /** What the sign-in page needs to offer a provider, and nothing about its configuration. */
 export const CabriCodeSsoProviderSummary = Schema.Struct({
   providerId: TrimmedNonEmptyString,
@@ -1133,6 +1174,13 @@ export const CabriCodeSandboxConfig = Schema.Struct({
       Schema.String.check(Schema.isMaxLength(4_096), NoControlCharacters),
     ).check(Schema.isMaxProperties(50)),
   ),
+  /** Whether whoever launches keeps their files from one sandbox to the next. True when absent. */
+  persistentUserVolume: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Whether the provisioner gets the provider credentials of whoever launches, as `providerEnv`.
+   * True when absent.
+   */
+  injectRequesterCredentials: Schema.optionalKey(Schema.Boolean),
 });
 export type CabriCodeSandboxConfig = typeof CabriCodeSandboxConfig.Type;
 
@@ -1268,6 +1316,25 @@ const AccountGroup = HttpApiGroup.make("account")
       success: Schema.Struct({ revoked: Schema.Literal(true) }),
       error: ReadErrors,
     }),
+    HttpApiEndpoint.get("listProviderCredentials", "/v1/account/provider-credentials", {
+      success: Schema.Struct({
+        credentials: Schema.Array(CabriCodeAccountProviderCredential),
+      }),
+    }),
+    HttpApiEndpoint.put("saveProviderCredential", "/v1/account/provider-credentials", {
+      payload: CabriCodeAccountProviderCredentialUpsertInput,
+      success: CabriCodeAccountProviderCredential,
+      error: CabriCodeValidationError,
+    }),
+    HttpApiEndpoint.delete(
+      "deleteProviderCredential",
+      "/v1/account/provider-credentials/:credentialId",
+      {
+        params: { credentialId: TrimmedNonEmptyString },
+        success: HttpApiSchema.NoContent,
+        error: ReadErrors,
+      },
+    ),
   )
   .middleware(CabriCodeSessionAuth);
 

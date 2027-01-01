@@ -190,6 +190,30 @@ describe("a template", () => {
     expect(JSON.stringify(logged)).not.toContain("in-the-url");
   });
 
+  it("keeps what it says about files and keys, and says nothing of its own", async () => {
+    const choices = { persistentUserVolume: false, injectRequesterCredentials: false };
+    const { id, template: made } = await addTemplate(admin, owner.orgId, provisioner.url, {
+      config: choices,
+    });
+    expect(made.config).toMatchObject(choices);
+    const at = `${templatesOf(owner.orgId)}/${id}`;
+    const saved = async () =>
+      (await done(admin.api("GET", templatesOf(owner.orgId)))).json.templates.find(
+        (each: { id: string }) => each.id === id,
+      ).config;
+    await done(admin.api("PATCH", at, { name: "Renamed" }));
+    expect(await saved()).toMatchObject(choices);
+    const swapped = { persistentUserVolume: true, injectRequesterCredentials: false };
+    await done(admin.api("PATCH", at, { config: swapped }));
+    expect(await saved()).toMatchObject(swapped);
+    // Left out, both are on, which is for whoever reads it to know.
+    await done(admin.api("PATCH", at, { config: {} }));
+    expect(await saved()).toEqual({ idleTimeoutMinutes: 60, maxLifetimeMinutes: 480 });
+    const wrong = { config: { persistentUserVolume: "no" } };
+    expect((await admin.api("PATCH", at, wrong)).status).toBe(400);
+    expect((await member.api("PATCH", at, { config: choices })).status).toBe(404);
+  });
+
   it("refuses private addresses, misspelled fields, and values out of range", async () => {
     const good = { name: "x", slug: "x", driver: "webhook", provisionerUrl: provisioner.url };
     for (const bad of [

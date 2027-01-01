@@ -1,11 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
-import { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
+import {
+  type CabriCodeAccountProviderCredential,
+  CabriCodeOrgId,
+} from "@t3tools/contracts/cabricodeCloud";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Redacted from "effect/Redacted";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { mSource } from "gt-i18n";
 
 import { managedRelaySessionAtom } from "../relay/managedRelayState.ts";
 import {
@@ -16,8 +21,13 @@ import {
   createNativeSignIn,
   fetchSsoProviders,
   leaveOrg,
+  newProviderCredentialDraft,
   parseNativeSignInCallbackUrl,
+  PROVIDER_CREDENTIAL_KINDS,
+  providerCredentialName,
   readMfaChallenge,
+  readProviderCredentialDraft,
+  replacedProviderCredential,
   revokeAccountSession,
 } from "./cabricodeAccount.ts";
 
@@ -38,7 +48,10 @@ const fakeCloud = (answers: Record<string, () => readonly [number, unknown]>) =>
         body: body && JSON.parse(new TextDecoder().decode(body)),
       });
       const [status, answer] = answers[route]!();
-      return HttpClientResponse.fromWeb(request, Response.json(answer, { status }));
+      return HttpClientResponse.fromWeb(
+        request,
+        status === 204 ? new Response(null, { status }) : Response.json(answer, { status }),
+      );
     }),
   );
   return { requests, client };
@@ -170,6 +183,105 @@ describe("two-factor authentication", () => {
       yield* verifyMfa.run(registry, "123 456");
       expect(requests.at(-1)?.body ?? requests.at(-2)?.body).toEqual({ code: "123 456" });
       expect(yield* read).toMatchObject({ enabled: true, remainingBackupCodes: 10 });
+    }),
+  );
+});
+
+describe("provider credentials", () => {
+  const saved: CabriCodeAccountProviderCredential = {
+    id: "cred-1",
+    provider: "anthropic",
+    label: "Work",
+    envVarName: "ANTHROPIC_API_KEY",
+    secretHint: "…abcd",
+    createdAt: "2027-01-01T00:00:00.000Z",
+    updatedAt: "2027-01-01T00:00:00.000Z",
+  };
+
+  it("fills the form in from the provider", () => {
+    const drafts = PROVIDER_CREDENTIAL_KINDS.map((kind) => newProviderCredentialDraft(kind, []));
+    expect(drafts.map(({ label, envVarName }) => [label, envVarName])).toEqual([
+      ["Anthropic", "ANTHROPIC_API_KEY"],
+      ["OpenAI", "OPENAI_API_KEY"],
+      ["Google Gemini", "GEMINI_API_KEY"],
+      ["OpenRouter", "OPENROUTER_API_KEY"],
+      ["", ""],
+    ]);
+    expect(newProviderCredentialDraft("anthropic", [saved]).label).toBe("Work");
+    expect(providerCredentialName("custom", mSource)).toBe("Custom");
+  });
+
+  it("says which saved key a draft replaces, as the cloud will match it", () => {
+    expect(replacedProviderCredential([saved], { envVarName: " anthropic_api_key " })).toBe(saved);
+    expect(replacedProviderCredential([saved], { envVarName: "OPENAI_API_KEY" })).toBeUndefined();
+  });
+
+  it("tidies the names, never the secret, and refuses what the cloud would", () => {
+    const draft = {
+      provider: "custom",
+      label: " Mistral ",
+      envVarName: " mistral_api_key ",
+      secret: " key ",
+    } as const;
+    const input = readProviderCredentialDraft(draft, mSource);
+    expect(input).toMatchObject({ label: "Mistral", envVarName: "MISTRAL_API_KEY" });
+    expect(Redacted.value(input.secret)).toBe(" key ");
+    for (const [wrong, problem] of [
+      [{ label: " " }, /label/],
+      [{ label: "a".repeat(81) }, /label/],
+      [{ envVarName: "1KEY" }, /environment variable/],
+      [{ envVarName: "MY-KEY" }, /environment variable/],
+      [{ secret: "  " }, /key/],
+      [{ secret: "k".repeat(4_097) }, /key/],
+    ] as const) {
+      expect(() => readProviderCredentialDraft({ ...draft, ...wrong }, mSource)).toThrow(problem);
+    }
+  });
+
+  it.effect("are read again once one was saved or deleted", () =>
+    Effect.gen(function* () {
+      let credentials: ReadonlyArray<CabriCodeAccountProviderCredential> = [];
+      const { client, requests } = fakeCloud({
+        "GET /v1/account/provider-credentials": () => [200, { credentials }],
+        "PUT /v1/account/provider-credentials": () => {
+          credentials = [saved];
+          return [200, saved];
+        },
+        "DELETE /v1/account/provider-credentials/cred-1": () => {
+          credentials = [];
+          return [204, null];
+        },
+      });
+      const atoms = createAccountAtoms(Atom.runtime(Layer.succeed(HttpClient.HttpClient, client)), {
+        label: "test",
+        relayUrl: () => relayUrl,
+      });
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      registry.set(managedRelaySessionAtom, {
+        accountId: "user-1",
+        readClerkToken: () => Effect.succeed("jwt-1"),
+        signIn: Effect.succeedNone,
+      });
+      registry.mount(atoms.providerCredentialsAtom);
+      const read = AtomRegistry.getResult(registry, atoms.providerCredentialsAtom, {
+        suspendOnWaiting: true,
+      });
+      expect(yield* read).toEqual([]);
+
+      const draft = { ...newProviderCredentialDraft("anthropic", []), secret: "sk-ant-abcd" };
+      yield* atoms.saveProviderCredential.run(
+        registry,
+        readProviderCredentialDraft(draft, mSource),
+      );
+      expect(yield* read).toEqual([saved]);
+      expect(requests.find(({ route }) => route.startsWith("PUT"))).toMatchObject({
+        authorization: "Bearer jwt-1",
+        body: draft,
+      });
+
+      yield* atoms.deleteProviderCredential.run(registry, saved.id);
+      expect(yield* read).toEqual([]);
     }),
   );
 });

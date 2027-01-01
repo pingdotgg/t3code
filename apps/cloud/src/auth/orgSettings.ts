@@ -17,6 +17,7 @@ const DEFAULTS: CabriCodeOrgSettings = {
   ...CABRICODE_DEFAULT_GUEST_POLICY,
   requireMfaForPasswordUsers: false,
   sessionMaxAgeDays: null,
+  enforceSandboxOnlySharing: false,
   updatedAt: null,
 };
 
@@ -45,6 +46,7 @@ export const loadOrgSettings = async (
       maxGuestPermission: orgSettings.maxGuestPermission,
       requireMfaForPasswordUsers: orgSettings.requireMfaForPasswordUsers,
       sessionMaxAgeDays: orgSettings.sessionMaxAgeDays,
+      enforceSandboxOnlySharing: orgSettings.enforceSandboxOnlySharing,
       updatedAt: orgSettings.updatedAt,
     })
     .from(orgSettings)

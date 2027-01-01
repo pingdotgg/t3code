@@ -26,6 +26,7 @@ import * as AccountService from "../account/AccountService.ts";
 import * as OrgThemeService from "../admin/OrgThemeService.ts";
 import * as BudgetService from "../analytics/BudgetService.ts";
 import * as UsageIngestService from "../analytics/UsageIngestService.ts";
+import * as AccountProviderCredentials from "../auth/AccountProviderCredentials.ts";
 import { type AuditHeaders, requestHeaders } from "../auth/audit.ts";
 import { findPendingInvitation } from "../auth/auth.ts";
 import * as Bootstrap from "../auth/Bootstrap.ts";
@@ -250,6 +251,7 @@ const layerAccount = HttpApiBuilder.group(
   "account",
   Effect.fnUntraced(function* (handlers) {
     const account = yield* AccountService.AccountService;
+    const providerCredentials = yield* AccountProviderCredentials.AccountProviderCredentials;
     return handlers
       .handle("getActiveOrg", () => asAccount(account.getActiveOrg))
       .handle("setActiveOrg", ({ payload }) =>
@@ -267,6 +269,24 @@ const layerAccount = HttpApiBuilder.group(
       .handle("revokeSession", ({ params }) =>
         asAccount((caller) => account.revokeSession(caller, params.sessionId)).pipe(
           Effect.as({ revoked: true as const }),
+        ),
+      )
+      .handle("listProviderCredentials", () =>
+        neverCache.pipe(
+          Effect.andThen(asAccount(providerCredentials.list)),
+          Effect.map((credentials) => ({ credentials })),
+        ),
+      )
+      .handle("saveProviderCredential", ({ payload }) =>
+        neverCache.pipe(
+          Effect.andThen(asAccount((caller) => providerCredentials.save(caller, payload))),
+        ),
+      )
+      .handle("deleteProviderCredential", ({ params }) =>
+        neverCache.pipe(
+          Effect.andThen(
+            asAccount((caller) => providerCredentials.delete(caller, params.credentialId)),
+          ),
         ),
       );
   }),

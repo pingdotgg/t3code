@@ -214,16 +214,18 @@ export const cancelDispatchesOf = (tx: CloudDatabase, userId: string, orgId?: st
     () => "Whoever asked for this, or set up its rule, lost access to the organization.",
   );
 
-/** What nobody may send to a machine any more, after grants on it ended. */
+/** What nobody may send to a machine, or to any of the org's, after grants on it ended. */
 export const cancelRefusedDispatches = (
   tx: CloudDatabase,
-  { orgId, environmentId }: { readonly orgId: string; readonly environmentId: string },
+  { orgId, environmentId }: { readonly orgId: string; readonly environmentId?: string },
 ) =>
   cancelQueued(
     tx,
     and(
       eq(issueDispatches.orgId, orgId),
-      eq(issueDispatches.environmentId, environmentId as EnvironmentId),
+      environmentId === undefined
+        ? undefined
+        : eq(issueDispatches.environmentId, environmentId as EnvironmentId),
     )!,
     (row) => dispatchProblem(tx, row),
   );

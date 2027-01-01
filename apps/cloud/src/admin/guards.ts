@@ -177,13 +177,20 @@ export const lockTeam = async (
   return team;
 };
 
-/** Refuses a suspended org, and keeps it from being suspended until the transaction ends. */
-export const lockActiveOrg = async (tx: CloudDb.CloudDatabase, orgId: string) => {
+/**
+ * Refuses a suspended org, and keeps it from being suspended until the transaction ends. With
+ * `no key update`, it also waits for everyone who shares the lock, and keeps them out.
+ */
+export const lockActiveOrg = async (
+  tx: CloudDb.CloudDatabase,
+  orgId: string,
+  strength: "share" | "no key update" = "share",
+) => {
   const [org] = await tx
     .select({ suspendedAt: organization.suspendedAt })
     .from(organization)
     .where(eq(organization.id, orgId))
-    .for("share");
+    .for(strength);
   if (!org) return notFound("Organization");
   return org.suspendedAt === null ? undefined : conflict("The organization is suspended.");
 };

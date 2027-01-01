@@ -41,7 +41,7 @@ import {
 } from "../admin/guards.ts";
 import { recordAudit } from "../auth/audit.ts";
 import * as CloudDb from "../db.ts";
-import { isActiveGrant } from "../environments/EnvironmentGrants.ts";
+import { isHonoredGrant } from "../environments/EnvironmentGrants.ts";
 import * as IssueAccess from "../issues/IssueAccess.ts";
 import { likePattern, Uuid } from "../persistence/paging.ts";
 import {
@@ -371,7 +371,7 @@ export const layer = Layer.effect(
                               eq(environmentGrants.environmentId, environment.environmentId),
                               eq(environmentGrants.subjectType, "team"),
                               sql`${environmentGrants.subjectId} = ${orgSkills.teamId}::text`,
-                              isActiveGrant,
+                              isHonoredGrant(tx),
                             ),
                           ),
                       ),

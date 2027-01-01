@@ -38,6 +38,7 @@ import {
   notFound,
   within,
 } from "../admin/guards.ts";
+import { readProviderEnv } from "../auth/AccountProviderCredentials.ts";
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import { findRefusingOrgs, orgPolicyError } from "../auth/orgAccessPolicy.ts";
 import { highestOrgRole, isActiveUser } from "../auth/organizations.ts";
@@ -49,7 +50,13 @@ import { member, organization, user } from "../persistence/auth-schema.ts";
 import { decodeCursor, encodeCursor, InstantCursor } from "../persistence/paging.ts";
 import { sandboxInstances, sandboxTemplates } from "../persistence/schema.ts";
 import { isAllowedRepo, parseRepoUrl } from "./repositories.ts";
-import { isSignedCallback, makeSandboxDrivers, type Provisioner } from "./SandboxDriver.ts";
+import {
+  type CreateRequest,
+  isSignedCallback,
+  makeSandboxDrivers,
+  type Provisioner,
+  withoutAnswer,
+} from "./SandboxDriver.ts";
 import {
   isActiveSandbox,
   parseConfig,
@@ -156,10 +163,6 @@ const selectSandboxes = (tx: CloudDb.CloudDatabase, match: SQL | undefined) =>
     .leftJoin(sandboxTemplates, eq(sandboxTemplates.id, sandboxInstances.templateId))
     .where(match);
 
-/** What a provisioner answered with an error may hold anything, and is for administrators alone. */
-const withoutAnswer = (error: string) =>
-  error.replace(/\b(HTTP \d{3}(?:, a redirect, which is not followed)?): .*/s, "$1");
-
 const toSandbox = (
   row: Awaited<ReturnType<typeof selectSandboxes>>[number],
   forAdmin: boolean,
@@ -180,6 +183,7 @@ const toSandbox = (
   idleExpiresAt: row.idleExpiresAt.toISOString(),
   maxExpiresAt: row.maxExpiresAt.toISOString(),
   lastActivityAt: row.lastActivityAt.toISOString(),
+  // What the provisioner answered is for administrators alone.
   errorMessage:
     forAdmin || row.errorMessage === null ? row.errorMessage : withoutAnswer(row.errorMessage),
   stoppedAt: row.stoppedAt?.toISOString() ?? null,
@@ -330,11 +334,11 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const db = yield* CloudDb.CloudDb;
     const access = yield* IssueAccess.IssueAccess;
-    const config = yield* CloudConfig.CloudConfig;
-    const { publicOrigin } = config;
+    const cloudConfig = yield* CloudConfig.CloudConfig;
+    const { publicOrigin } = cloudConfig;
     const transaction = makeTransaction(db);
     const resolveScope = makeResolveScope(db);
-    const drivers = makeSandboxDrivers(config, {
+    const drivers = makeSandboxDrivers(cloudConfig, {
       loopback: placeOf(new URL(publicOrigin)) === "loopback",
     });
 
@@ -388,8 +392,9 @@ export const layer = Layer.effect(
       readonly template: Provisioner & { readonly configJson: string };
       readonly orgSlug: string;
       readonly by: By;
+      readonly providerEnv: CreateRequest["providerEnv"];
     }) {
-      const { row, template, orgSlug, by } = launched;
+      const { row, template, orgSlug, by, providerEnv } = launched;
       const config = parseConfig(template.configJson);
       const outcome = yield* drivers[template.driver].create(template, {
         instanceId: row.id,
@@ -401,6 +406,7 @@ export const layer = Layer.effect(
         branch: row.branch,
         config,
         callbackUrl: `${publicOrigin}/v1/sandboxes/${row.id}/callback`,
+        ...(providerEnv && { providerEnv }),
       });
       const settled = yield* db.transaction("settle-sandbox-launch", async (tx) => {
         const current = await lockSandbox(tx, row.id);
@@ -609,6 +615,11 @@ export const layer = Layer.effect(
               `The organization has ${active!.inOrg} active sandboxes, and this template allows ${template.maxConcurrentPerOrg}.`,
             );
           }
+          const providerEnv =
+            config.injectRequesterCredentials === false
+              ? undefined
+              : await readProviderEnv(tx, cloudConfig, caller.userId);
+          if (isRefusal(providerEnv)) return providerEnv;
           const lifetime = inMinutes(config.maxLifetimeMinutes);
           const [row] = await tx
             .insert(sandboxInstances)
@@ -627,7 +638,7 @@ export const layer = Layer.effect(
             })
             .returning();
           await audit(tx, "launched", row!, caller, { repoUrl, branch: row!.branch });
-          return { row: row!, template, orgSlug: held.orgSlug, by: caller };
+          return { row: row!, template, orgSlug: held.orgSlug, by: caller, providerEnv };
         });
         const launched = yield* launch.pipe(Effect.tap(provision), Effect.uninterruptible);
         return yield* load(launched.row.id);
@@ -688,7 +699,7 @@ export const layer = Layer.effect(
             .innerJoin(sandboxTemplates, eq(sandboxTemplates.id, sandboxInstances.templateId))
             .where(eq(sandboxInstances.id, instanceId)),
         );
-        if (!found || !(yield* isSignedCallback(config, found.template, signed))) {
+        if (!found || !(yield* isSignedCallback(cloudConfig, found.template, signed))) {
           return yield* new CabriCodeAuthError({
             detail: "The callback's signature or timestamp is not valid.",
           });
