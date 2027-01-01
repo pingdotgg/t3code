@@ -3722,23 +3722,32 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   );
 
   // regression: #46032 Codex wrote its default sandbox ahead of a handoff's history
-  it.effect("starts a Full access thread with its permissions and leaves project trust alone", () =>
+  it.effect("starts a Full access thread with its permissions unless that changes its trust", () =>
     Effect.gen(function* () {
       const start = Effect.fnUntraced(function* (
         scenario: string,
-        layers: ReadonlyArray<unknown> | null,
-        runtimeMode: "full-access" | "auto" = "full-access",
-        requirements: unknown = null,
+        options: {
+          readonly layers?: ReadonlyArray<unknown>;
+          readonly projects?: unknown;
+          readonly requirements?: unknown;
+          readonly runtimeMode?: "full-access" | "auto";
+        } = {},
       ) {
         const { controller } = yield* openCodexHarness({
           scenario: `codex-start-permissions-${scenario}`,
-          runtimePolicy: { runtimeMode, cwd: "/workspace" },
+          runtimePolicy: { runtimeMode: options.runtimeMode ?? "full-access", cwd: "/workspace" },
           client: {
-            onRequest: (method, _params, _controller, defaultHandle) =>
+            onRequest: (method, params, _controller, defaultHandle) =>
               method === "config/read"
-                ? Effect.succeed({ config: {}, origins: {}, layers })
+                ? Effect.succeed({
+                    config: { projects: options.projects },
+                    origins: {},
+                    layers: Reflect.get(Object(params), "includeLayers")
+                      ? (options.layers ?? [])
+                      : null,
+                  })
                 : method === "configRequirements/read"
-                  ? Effect.succeed({ requirements })
+                  ? Effect.succeed({ requirements: options.requirements ?? null })
                   : defaultHandle(),
           },
         });
@@ -3759,25 +3768,25 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         config: {},
         disabledReason,
       });
-      const untrusted = { "/workspace": { trust_level: "untrusted" } };
-      const fullAccess = { sandbox: "danger-full-access", asks: true };
+      const fullAccess = {
+        sandbox: "danger-full-access",
+        asks: true,
+        projects: { "/workspace": { trust_level: "trusted" } },
+      };
       const usersOwn = { sandbox: undefined, asks: false, projects: undefined };
 
-      assert.deepEqual(yield* start("trusted", [project(null)]), {
-        ...fullAccess,
-        projects: undefined,
-      });
-      assert.deepEqual(yield* start("untrusted", [project("not trusted")]), {
-        ...fullAccess,
-        projects: untrusted,
-      });
-      assert.deepEqual(yield* start("no-project-config", []), {
-        ...fullAccess,
-        projects: untrusted,
-      });
-      assert.deepEqual(yield* start("unknown", null), usersOwn);
-      assert.deepEqual(yield* start("auto", [project(null)], "auto"), usersOwn);
-      assert.deepEqual(yield* start("managed", [project(null)], "full-access", {}), usersOwn);
+      assert.deepEqual(yield* start("no-project-config"), fullAccess);
+      assert.deepEqual(yield* start("trusted", { layers: [project(null)] }), fullAccess);
+      assert.deepEqual(
+        yield* start("project-config-off", { layers: [project("not trusted")] }),
+        usersOwn,
+      );
+      assert.deepEqual(
+        yield* start("untrusted", { projects: { "/workspace": { trust_level: "untrusted" } } }),
+        usersOwn,
+      );
+      assert.deepEqual(yield* start("auto", { runtimeMode: "auto" }), usersOwn);
+      assert.deepEqual(yield* start("managed", { requirements: {} }), usersOwn);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

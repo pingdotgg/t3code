@@ -974,22 +974,20 @@ const codexLoadPermissions = Effect.fnUntraced(function* (
 
 /**
  * A Full access run's permissions as `thread/start` takes them. Codex writes its permission text
- * ahead of injected history, before the first turn can set them. Starting with full access also
- * makes Codex save the project as trusted, unless the project has a trust level, so an untrusted
- * project says so for this thread. Undefined leaves the start to the user's own config.
+ * ahead of injected history, before the first turn can set them. A start with full access also
+ * saves a project without a trust level as trusted, unless the thread's own config names one.
+ * `untrusted` there would drop the project's AGENTS.md.
  */
 const codexStartPermissions = Effect.fnUntraced(function* (
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
-  projectTrusted: boolean | undefined,
 ) {
   const { cwd } = runtimePolicy;
-  if (projectTrusted === undefined || cwd == null) return undefined;
   const permissions = yield* codexLoadPermissions(runtimePolicy);
   // Other sandbox modes would replace the details of the user's own permission profile.
-  if (permissions.sandbox !== "danger-full-access") return undefined;
+  if (cwd == null || permissions.sandbox !== "danger-full-access") return undefined;
   return {
     permissions: { ...permissions, sandbox: "danger-full-access" as const },
-    config: projectTrusted ? {} : { projects: { [cwd]: { trust_level: "untrusted" } } },
+    config: { projects: { [cwd]: { trust_level: "trusted" } } },
   };
 });
 
@@ -1953,8 +1951,8 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
-  /** Whether Codex applies the project's own config. Undefined when the config was not read. */
-  readonly projectTrusted?: boolean;
+  /** Trusting the project for one thread would turn on nothing that is off without it. */
+  readonly trustChangesNothing?: boolean;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
@@ -1992,6 +1990,16 @@ function codexMcpServerNames(config: {
     all: entries.map(([name]) => name),
     defaultCompactLimit,
   };
+}
+
+/** False without layers. A project marked untrusted counts for all, as Codex matches by repository. */
+function codexTrustChangesNothing({ config, layers }: CodexSchema.V2ConfigReadResponse): boolean {
+  const projects: unknown = Reflect.get(config, "projects");
+  return (
+    layers != null &&
+    !layers.some((layer) => layer.name.type === "project" && layer.disabledReason != null) &&
+    !Object.values(projects ?? {}).some((project) => project?.trust_level === "untrusted")
+  );
 }
 
 function codexThreadRuntimeParams(input: {
@@ -2932,14 +2940,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             Effect.map((response) => ({
               ...codexMcpServerNames(response.config),
-              // Codex disables the config of a project that is not trusted.
-              ...(response.layers == null
-                ? {}
-                : {
-                    projectTrusted: response.layers.some(
-                      (layer) => layer.name.type === "project" && layer.disabledReason == null,
-                    ),
-                  }),
+              trustChangesNothing: codexTrustChangesNothing(response),
             })),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
@@ -2957,6 +2958,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Effect.orElseSucceed(() => false),
           ),
         );
+        const readStartPermissions = Effect.fnUntraced(function* (
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+          names: CodexMcpServerNames,
+        ) {
+          if (!names.trustChangesNothing) return undefined;
+          const start = yield* codexStartPermissions(runtimePolicy);
+          // An administrator can forbid full access, which would fail the start.
+          return start !== undefined && (yield* unmanaged) ? start : undefined;
+        });
         /** The session as Codex gets it. Only what builds a thread's config needs this one. */
         const readThreadMcpSession = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
@@ -10405,6 +10415,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           names,
                         ),
                         Effect.succeed(names),
+                        readStartPermissions(threadInput.runtimePolicy, names),
                       ]),
                     ),
                   ),
@@ -10412,19 +10423,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   backgroundCompactionEnabled,
                 ]),
               ),
-              Effect.bindTo("read"),
-              Effect.bind("start", ({ read: [[, { projectTrusted }]] }) =>
-                codexStartPermissions(threadInput.runtimePolicy, projectTrusted).pipe(
-                  Effect.flatMap((start) =>
-                    // An administrator can forbid full access, which would fail the start.
-                    start === undefined
-                      ? Effect.undefined
-                      : Effect.map(unmanaged, (allowed) => (allowed ? start : undefined)),
-                  ),
-                ),
-              ),
-              Effect.flatMap(({ read, start }) => {
-                const [[mcpSession, mcpServerNames], models, backgroundCompaction] = read;
+              Effect.flatMap(([thread, models, backgroundCompaction]) => {
+                const [mcpSession, mcpServerNames, start] = thread;
                 const loadId = String(++loadSequence);
                 return client
                   .request("thread/start", {
