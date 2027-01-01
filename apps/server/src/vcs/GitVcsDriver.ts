@@ -4380,27 +4380,42 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? undefined
           : capturedRefTrees.get(refTreeKey(input.cwd, input.currentCheckpointRef));
       let older: ReadonlySet<string> = new Set();
+      const diffTreeArgs = (from: string, to: string, ...format: ReadonlyArray<string>) => [
+        "-c",
+        "core.quotePath=true",
+        "-c",
+        "diff.relative=false",
+        "diff-tree",
+        "-r",
+        "--raw",
+        "--no-renames",
+        ...format,
+        from,
+        to,
+        "--",
+        ...scope,
+      ];
+      if (
+        prepared !== undefined &&
+        currentTree === undefined &&
+        input.currentCheckpointRef !== undefined
+      ) {
+        // An incomplete capture cannot plan the restore, but it still names files to keep.
+        older = yield* listOlderUnrecorded(
+          operation,
+          input.cwd,
+          prepared,
+          diffTreeArgs(input.currentCheckpointRef, prepared.targetTreeOid, "--find-renames=100%"),
+        );
+      }
       if (
         prepared !== undefined &&
         currentTree !== undefined &&
         // Git reports a held lock before it changes anything; the full restore leaves that to it.
         !(yield* fileSystem.exists(prepared.indexLockPath).pipe(Effect.orElseSucceed(() => true)))
       ) {
-        const diffTree = (...format: ReadonlyArray<string>) => [
-          "-c",
-          "core.quotePath=true",
-          "-c",
-          "diff.relative=false",
-          "diff-tree",
-          "-r",
-          "--raw",
-          "--no-renames",
-          ...format,
-          currentTree,
-          prepared.targetTreeOid,
-          "--",
-          ...scope,
-        ];
+        const diffTree = (...format: ReadonlyArray<string>) =>
+          diffTreeArgs(currentTree, prepared.targetTreeOid, ...format);
         const diff =
           currentTree === prepared.targetTreeOid
             ? undefined

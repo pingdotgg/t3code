@@ -2129,9 +2129,13 @@ it.effect.each(["full", "targeted"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.each([{ staged: false }, { staged: true }])(
-  "a restore keeps ignored files the turn renamed out of their rule (staged: $staged)",
-  ({ staged }) =>
+it.effect.each([
+  { staged: false, incomplete: false },
+  { staged: true, incomplete: false },
+  { staged: false, incomplete: true },
+])(
+  "a restore keeps ignored files the turn renamed out of their rule (staged: $staged, incomplete capture: $incomplete)",
+  ({ staged, incomplete }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -2176,6 +2180,8 @@ it.effect.each([{ staged: false }, { staged: true }])(
       // An installed package is a hard link to an older file, which stays where it came from.
       yield* fs.link(path.join(cwd, ".git/config"), path.join(cwd, "linked.txt"));
       if (staged) yield* git(["add", "-A"]);
+      // Git cannot add a repository without a commit, so the capture leaves it out.
+      if (incomplete) yield* git(["init", "-q", "nested"]);
 
       const currentCheckpointRef = CheckpointRef.make(`${checkpointRef}-now`);
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });
@@ -2184,7 +2190,7 @@ it.effect.each([{ staged: false }, { staged: true }])(
       );
 
       const files = (yield* fs.readDirectory(cwd, { recursive: true })).filter(
-        (file) => file.includes(".") && !file.startsWith(".git"),
+        (file) => file.includes(".") && !/^(?:\.git|nested)/.test(file),
       );
       assert.sameMembers(files, [
         "config.txt",
