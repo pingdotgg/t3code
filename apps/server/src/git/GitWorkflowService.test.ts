@@ -118,6 +118,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow())),
   );
 
+  it.effect("an abandoned switch writes every file but does not wait for a stuck hook", () =>
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const cwd = path.join(root, "repo");
+      const run = (...args: string[]) => git.execute({ operation: "test.git", cwd, args });
+      const [filtering, resume, stuck] = ["filtering", "resume", "stuck"].map((name) =>
+        path.join(root, name),
+      ) as [string, string, string];
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      yield* spawner.exitCode(ChildProcess.make("mkfifo", [filtering, resume, stuck]));
+      yield* fs.makeDirectory(cwd);
+      yield* run("init", "-b", "main");
+      yield* run("config", "user.email", "test@example.com");
+      yield* run("config", "user.name", "Test");
+      const commit = Effect.fnUntraced(function* (content: string) {
+        yield* fs.writeFileString(path.join(cwd, "a.txt"), content);
+        yield* fs.writeFileString(path.join(cwd, "z.slow"), content);
+        yield* fs.writeFileString(path.join(cwd, ".gitattributes"), "*.slow filter=slow\n");
+        yield* run("add", ".");
+        yield* run("commit", "-m", content);
+      });
+      yield* commit("main");
+      yield* run("checkout", "-b", "topic");
+      yield* commit("topic");
+      yield* run("checkout", "main");
+      yield* run(
+        "config",
+        "filter.slow.smudge",
+        `echo started > '${filtering}'; cat '${resume}' > /dev/null; cat`,
+      );
+      const hook = path.join(cwd, ".git/hooks/post-checkout");
+      yield* fs.writeFileString(hook, `#!/bin/sh\ncat '${stuck}'\n`);
+      yield* fs.chmod(hook, 0o755);
+
+      const refreshed = yield* Deferred.make<void>();
+      const active = yield* Effect.forkChild(
+        workflow.switchRef(
+          { cwd, refName: "topic" },
+          { afterCheckout: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid) },
+        ),
+      );
+      yield* fs.readFileString(filtering);
+      yield* Fiber.interrupt(active);
+      yield* fs.writeFileString(resume, "go");
+
+      yield* withGitCheckoutLease(cwd, Effect.void);
+      yield* Deferred.await(refreshed);
+      assert.equal((yield* run("branch", "--show-current")).stdout.trim(), "topic");
+      assert.equal((yield* run("status", "--porcelain")).stdout, "");
+      assert.equal(yield* fs.readFileString(path.join(cwd, "z.slow")), "topic");
+      assert.isFalse(yield* fs.exists(path.join(cwd, ".git/index.lock")));
+    }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow()), TestClock.withLive),
+  );
+
   it.effect("finds a name among the refs of every namespace", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -280,15 +281,16 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     checkoutRoot(rootPath).pipe(Effect.flatMap((cwd) => withGitCheckoutLease(cwd, effect)));
 
   const checkoutScope = yield* Effect.scope;
-  // A disconnect cancels a switch that is still waiting. Once Git starts, it finishes with the
-  // lease held: killing it between file writes can leave HEAD and the index on the old branch.
+  // A disconnect cancels a switch that is still waiting. Once Git starts, it keeps the lease until
+  // HEAD has moved: killing it between file writes can leave HEAD and the index on the old branch.
   const runBranchSwitch = <A>(
     rootPath: string,
-    checkout: Effect.Effect<A, GitCommandError>,
+    checkout: (options: GitVcsDriver.GitSwitchRefOptions) => Effect.Effect<A, GitCommandError>,
     options?: GitWorkflowCheckoutOptions,
   ) =>
     Effect.suspend(() => {
       const refresh = options?.afterCheckout ?? Effect.void;
+      const abandoned = Deferred.makeUnsafe<void>();
       let state: "waiting" | "started" | "cancelled" = "waiting";
       const job = withCheckoutLease(
         rootPath,
@@ -296,7 +298,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           Effect.andThen(() => {
             if (state === "cancelled") return Effect.interrupt;
             state = "started";
-            return checkout;
+            return checkout({ abandoned: Deferred.await(abandoned) });
           }),
         ),
       ).pipe(
@@ -307,7 +309,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         ),
       );
       return Effect.acquireUseRelease(Effect.forkIn(job, checkoutScope), Fiber.join, (fiber) => {
-        if (state === "started") return Effect.void;
+        if (state === "started") return Deferred.succeed(abandoned, undefined);
         state = "cancelled";
         return Fiber.interrupt(fiber);
       });
@@ -733,7 +735,11 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       return ensureGitCommand("GitWorkflowService.createRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
           input.switchRef
-            ? runBranchSwitch(handle.repository.rootPath, git.createRef(input), options)
+            ? runBranchSwitch(
+                handle.repository.rootPath,
+                (abandon) => git.createRef(input, abandon),
+                options,
+              )
             : git.createRef(input),
         ),
       );
@@ -741,7 +747,11 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     switchRef: Effect.fn("GitWorkflowService.switchRef")(function (input, options) {
       return ensureGitCommand("GitWorkflowService.switchRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
-          runBranchSwitch(handle.repository.rootPath, Effect.scoped(git.switchRef(input)), options),
+          runBranchSwitch(
+            handle.repository.rootPath,
+            (abandon) => git.switchRef(input, abandon),
+            options,
+          ),
         ),
       );
     }),

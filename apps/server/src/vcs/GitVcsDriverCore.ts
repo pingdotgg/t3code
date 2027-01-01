@@ -1244,6 +1244,24 @@ function trace2ChildKey(record: Record<string, unknown>): string | null {
 const Trace2Record = Schema.Record(Schema.String, Schema.Unknown);
 const decodeTrace2Record = decodeJsonResult(Trace2Record);
 
+// Git starts this hook after the files, the index and HEAD are written. A filter or hook can run
+// its own checkout, which traces to the same file under another session.
+function startedPostCheckoutHook(trace: string): boolean {
+  const lines = trace.split("\n");
+  const first = decodeTrace2Record(lines[0] ?? "");
+  if (Result.isFailure(first)) return false;
+  return lines.some((line) => {
+    if (!line.includes('"post-checkout"')) return false;
+    const record = decodeTrace2Record(line);
+    return (
+      Result.isSuccess(record) &&
+      record.success.event === "child_start" &&
+      record.success.hook_name === "post-checkout" &&
+      record.success.sid === first.success.sid
+    );
+  });
+}
+
 const createTrace2Monitor = Effect.fnUntraced(function* (
   input: Pick<GitVcsDriver.ExecuteGitInput, "operation" | "cwd" | "args">,
   progress: GitVcsDriver.ExecuteGitProgress | undefined,
@@ -12956,7 +12974,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   const switchRef: GitVcsDriver.GitVcsDriver["Service"]["switchRef"] = Effect.fn("switchRef")(
-    function* (input) {
+    function* (input, options) {
       const [localInputExists, remoteExists] = yield* Effect.all(
         [
           executeGit(
@@ -13083,12 +13101,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
       }
 
+      // Without a trace file the switch still works; it then waits for the hook once abandoned.
+      const traceFile = options?.abandoned
+        ? yield* Effect.acquireRelease(
+            fileSystem.makeTempFile({ prefix: "t3code-git-switch-", suffix: ".json" }),
+            (file) => Effect.ignore(fileSystem.remove(path.dirname(file), { recursive: true })),
+          ).pipe(Effect.orElseSucceed(() => null))
+        : null;
       // A stale ref must not turn into a path checkout that discards local edits.
-      const checkoutResult = yield* executeGitWithStableDiagnostics(
+      const checkout = executeGitWithStableDiagnostics(
         "GitVcsDriver.switchRef.checkout",
         input.cwd,
         [...checkoutArgs, "--"],
         {
+          ...(traceFile === null ? {} : { env: { GIT_TRACE2_EVENT: traceFile } }),
           // Killing a checkout midway (large or LFS repos) leaves a half-updated working tree.
           timeoutMs: null,
           appendTruncationMarker: true,
@@ -13097,7 +13123,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           writesSharedConfig: checkoutArgs[1] === "--track" || (!localInputExists && !remoteExists),
         },
       );
-      if (checkoutResult.exitCode !== 0) {
+      const checkoutResult =
+        options?.abandoned && traceFile !== null
+          ? yield* Effect.raceFirst(
+              checkout,
+              options.abandoned.pipe(
+                Effect.andThen(
+                  fileSystem.readFileString(traceFile).pipe(
+                    Effect.map(startedPostCheckoutHook),
+                    Effect.orElseSucceed(() => false),
+                    Effect.repeat({
+                      until: (started) => started,
+                      schedule: Schedule.spaced("250 millis"),
+                    }),
+                  ),
+                ),
+                Effect.as(null),
+              ),
+            )
+          : yield* checkout;
+      if (checkoutResult !== null && checkoutResult.exitCode !== 0) {
         const reason = classifyGitFailure(checkoutResult.stderr);
         // Git prints control characters in a folder name as `?`, so such a name proves nothing.
         const holder =
@@ -13138,10 +13183,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
       return { refName };
     },
+    Effect.scoped,
   );
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
-    function* (input) {
+    function* (input, options) {
       yield* refuseRevisionAsNewBranchName("GitVcsDriver.createRef", input.cwd, input.refName);
       yield* executeGit(
         "GitVcsDriver.createRef",
@@ -13155,7 +13201,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         },
       );
       if (input.switchRef) {
-        yield* switchRef({ cwd: input.cwd, refName: input.refName });
+        yield* switchRef({ cwd: input.cwd, refName: input.refName }, options);
       }
 
       return { refName: input.refName };
@@ -13470,11 +13516,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     renameBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, renameBranch(input));
     }),
-    createRef: Effect.fnUntraced(function* (input) {
-      return yield* withListRefsInvalidation(input.cwd, createRef(input));
+    createRef: Effect.fnUntraced(function* (input, options) {
+      return yield* withListRefsInvalidation(input.cwd, createRef(input, options));
     }),
-    switchRef: Effect.fnUntraced(function* (input) {
-      return yield* withListRefsInvalidation(input.cwd, switchRef(input));
+    switchRef: Effect.fnUntraced(function* (input, options) {
+      return yield* withListRefsInvalidation(input.cwd, switchRef(input, options));
     }),
     initRepo: initRepoWithListRefsInvalidation,
     invalidateRefs: Effect.fn("GitVcsDriver.invalidateRefs")(function* (cwd) {
