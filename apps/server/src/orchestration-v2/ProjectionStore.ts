@@ -750,6 +750,8 @@ export interface ProjectionRecordFilter {
      * A source turn without a native ref also gets the turns back to the last one that has one.
      */
     readonly withLaterWork?: true;
+    /** The turns `withLaterWork` reads, without the ones after the source turn. */
+    readonly withEarlierTurn?: true;
   };
   readonly providerTurnThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly runningProviderTurnsOnly?: true;
@@ -7068,7 +7070,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${
                 forkSource === undefined
                   ? sql``
-                  : forkSource.withLaterWork === true
+                  : forkSource.withLaterWork === true || forkSource.withEarlierTurn === true
                     ? sql`AND provider_turn_id IN (
                       SELECT provider_turn_id FROM orchestration_v2_projection_provider_turns AS turn
                       WHERE provider_thread_id = ${sourceTurn("provider_thread_id")}
@@ -7087,7 +7089,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                             AND ${turnNotRolledBack}
                           ORDER BY ordinal DESC LIMIT 1
                         ), ${sourceTurn("ordinal")})
-                        AND (ordinal = ${sourceTurn("ordinal")} OR ${turnNotRolledBack}))`
+                        AND (ordinal = ${sourceTurn("ordinal")} OR ${turnNotRolledBack})
+                        ${forkSource.withEarlierTurn === true ? sql`AND ordinal <= ${sourceTurn("ordinal")}` : sql``})`
                     : sql`AND provider_turn_id = ${sourceTurn("provider_turn_id")}`
               }
               ${filter?.providerTurnAttemptId === undefined ? sql`` : sql`AND run_attempt_id IS ${filter.providerTurnAttemptId}`}
