@@ -4283,16 +4283,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return `${key.slice(0, firstDot).toLowerCase()}${key.slice(firstDot, lastDot)}${key.slice(lastDot).toLowerCase()}`;
   };
 
-  type GitConfigListFormat = "plain" | "scope" | "scope-origin";
+  type GitConfigListFormat = "plain" | "scope-origin";
+
+  const splitGitConfigListZ = (stdout: string, format: GitConfigListFormat) => {
+    const parts = stdout.split("\0");
+    if (parts.at(-1) === "") parts.pop();
+    const entries: Array<{
+      readonly scope: string | null;
+      readonly origin: string | null;
+      readonly key: string;
+      readonly value: string | null;
+    }> = [];
+    const width = format === "plain" ? 1 : 3;
+    for (let index = 0; index + width <= parts.length; index += width) {
+      const entry = parts[index + width - 1]!;
+      if (entry.length === 0) continue;
+      const newline = entry.indexOf("\n");
+      entries.push({
+        scope: format === "plain" ? null : parts[index]!,
+        origin: format === "plain" ? null : parts[index + 1]!,
+        key: newline < 0 ? entry : entry.slice(0, newline),
+        value: newline < 0 ? null : entry.slice(newline + 1),
+      });
+    }
+    return entries;
+  };
 
   const parseGitConfigListZ = (
     stdout: string,
     format: GitConfigListFormat,
-    cwd?: string,
+    // Git prints relative origins against the worktree root, even when it runs in a subfolder.
+    originRoot?: string,
     hostEnv?: NodeJS.ProcessEnv,
   ) => {
-    const hasScope = format !== "plain";
-    const hasOrigin = format === "scope-origin";
     const values = new Map<string, string | null>();
     const nonEmptyKeys = new Set<string>();
     const originFiles = new Set<string>();
@@ -4300,16 +4323,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let lastLocalOriginUrl: string | null | undefined;
     let hasAmbiguousOriginUrlScope = false;
     let hasConditionalInclude = false;
-    const parts = stdout.split("\0");
-    if (parts.at(-1) === "") parts.pop();
-    const recordEntry = (scope: string | null, origin: string | null, entry: string) => {
-      if (entry.length === 0) return;
+    for (const { scope, origin, key, value } of splitGitConfigListZ(stdout, format)) {
       let resolvedOrigin: string | null = null;
       if (origin !== null) {
         if (origin.startsWith("file:")) {
           const rawFile = origin.slice("file:".length);
           if (rawFile.length > 0) {
-            resolvedOrigin = cwd !== undefined ? path.resolve(cwd, rawFile) : rawFile;
+            resolvedOrigin = originRoot !== undefined ? path.resolve(originRoot, rawFile) : rawFile;
             originFiles.add(resolvedOrigin);
           } else {
             hasNonFileOrigin = true;
@@ -4318,9 +4338,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           hasNonFileOrigin = true;
         }
       }
-      const newline = entry.indexOf("\n");
-      const key = newline < 0 ? entry : entry.slice(0, newline);
-      const value = newline < 0 ? null : entry.slice(newline + 1);
       // Track declared include.path targets relative to their declaring file too, so even a
       // not-yet-created include file is stat-monitored before it first appears. Preserve exact
       // whitespace (Git honors trailing spaces in quoted include paths).
@@ -4361,22 +4378,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           hasAmbiguousOriginUrlScope = true;
         }
       }
-    };
-    if (hasOrigin) {
-      for (let index = 0; index + 2 < parts.length; index += 3) {
-        recordEntry(parts[index]!, parts[index + 1]!, parts[index + 2]!);
-      }
-    } else if (hasScope) {
-      for (let index = 0; index + 1 < parts.length; index += 2) {
-        recordEntry(parts[index]!, null, parts[index + 1]!);
-      }
-    } else {
-      for (const entry of parts) {
-        recordEntry(null, null, entry);
-      }
     }
     const hasLocalOriginUrl =
-      hasScope &&
       !hasAmbiguousOriginUrlScope &&
       lastLocalOriginUrl !== undefined &&
       lastLocalOriginUrl !== null &&
@@ -4395,32 +4398,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const extractHostingConfigEntries = (
     stdout: string,
     format: GitConfigListFormat,
-  ): ReadonlyArray<readonly [key: string, value: string | undefined]> => {
-    const entries: Array<readonly [key: string, value: string | undefined]> = [];
-    const parts = stdout.split("\0");
-    if (parts.at(-1) === "") parts.pop();
-    const recordEntry = (entry: string) => {
-      if (entry.length === 0) return;
-      const newline = entry.indexOf("\n");
-      const key = newline < 0 ? entry : entry.slice(0, newline);
-      if (!HOSTING_CONFIG_KEY_PATTERN.test(key)) return;
-      entries.push([key, newline < 0 ? undefined : entry.slice(newline + 1)]);
-    };
-    if (format === "scope-origin") {
-      for (let index = 0; index + 2 < parts.length; index += 3) {
-        recordEntry(parts[index + 2]!);
-      }
-    } else if (format === "scope") {
-      for (let index = 0; index + 1 < parts.length; index += 2) {
-        recordEntry(parts[index + 1]!);
-      }
-    } else {
-      for (const entry of parts) {
-        recordEntry(entry);
-      }
-    }
-    return entries;
-  };
+  ): ReadonlyArray<readonly [key: string, value: string | undefined]> =>
+    splitGitConfigListZ(stdout, format)
+      .filter(({ key }) => HOSTING_CONFIG_KEY_PATTERN.test(key))
+      .map(({ key, value }) => [key, value ?? undefined] as const);
 
   const readSnapshotConfigValue = (
     snapshot: BaseBranchInputsSnapshot,
@@ -4735,6 +4716,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   >();
   const sha256Hex = (text: string) =>
     Effect.map(digest.digest(Digest.sha256, new TextEncoder().encode(text)), Hex.encode);
+  // FileSystem.stat rounds mtime to milliseconds and has no ctime, so it can miss a quick rewrite.
   const preciseStatToken = (target: string) =>
     Effect.tryPromise({
       try: () => NodeFS.promises.stat(target, { bigint: true }),
@@ -6371,6 +6353,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }
+    const fields = paths.stdout.replace(/\n$/, "").split("\n");
+    const pinnedHead =
+      pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
+        ? fields.pop()
+        : undefined;
+    // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
+    // --path-format, and paths can contain newlines, so keep the separate lookups.
+    const [index, commonDir, root, gitDir] =
+      (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
+      fields.length === 4 &&
+      fields.every(path.isAbsolute)
+        ? fields
+        : [];
     const wave1ScopedStdout =
       wave1Config.kind === "scoped-origin" && wave1Config.result !== null
         ? wave1Config.result.stdout
@@ -6383,7 +6378,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // an explicitly empty one as "", which Git treats as false.
     const parsedWave1ScopedConfig =
       wave1ScopedStdout !== null
-        ? parseGitConfigListZ(wave1ScopedStdout, "scope-origin", cwd, hostEnv)
+        ? parseGitConfigListZ(wave1ScopedStdout, "scope-origin", root ?? cwd, hostEnv)
         : null;
     const wave1HasConditionalInclude = parsedWave1ScopedConfig?.hasConditionalInclude === true;
     const configValues: ReadonlyMap<string, string | null> =
@@ -6421,19 +6416,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       configLookupOk &&
       /^true$/i.test(configValues.get("core.trustctime")?.trim() ?? "true") &&
       /^default$/i.test(configValues.get("core.checkstat")?.trim() ?? "default");
-    const fields = paths.stdout.replace(/\n$/, "").split("\n");
-    const pinnedHead =
-      pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
-        ? fields.pop()
-        : undefined;
-    // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
-    // --path-format, and paths can contain newlines, so keep the separate lookups.
-    const [index, commonDir, root, gitDir] =
-      (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
-      fields.length === 4 &&
-      fields.every(path.isAbsolute)
-        ? fields
-        : [];
     const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
     if (indexResult === null) return NON_REPOSITORY_STATUS_DETAILS;
     const indexPath =
@@ -6795,7 +6777,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ),
               ),
           speculativeHeadBranch !== null && pinnedHead !== undefined && statusCacheKey !== undefined
-            ? resolveReviewMergeBaseWithComparisonRef(
+            ? resolveReviewMergeBase(
                 speculativeTotalsCwd,
                 speculativeHeadBranch,
                 undefined,
@@ -9460,7 +9442,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       listed,
     ).pipe(Effect.map((result) => ("unavailable" in result ? null : result)));
 
-  const resolveReviewMergeBaseWithComparisonRef = Effect.fn("resolveReviewMergeBase")(function* (
+  const resolveReviewMergeBase = Effect.fn("resolveReviewMergeBase")(function* (
     cwd: string,
     branch: string | null,
     explicitBaseRef?: string,
@@ -9516,21 +9498,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     return { baseRef, mergeBase, comparisonRef, comparisonRefState };
   });
-
-  const resolveReviewMergeBase = (
-    cwd: string,
-    branch: string | null,
-    explicitBaseRef?: string,
-    preloadedSnapshot: BaseBranchInputsSnapshot | null = null,
-    headTarget = "HEAD",
-  ) =>
-    resolveReviewMergeBaseWithComparisonRef(
-      cwd,
-      branch,
-      explicitBaseRef,
-      preloadedSnapshot,
-      headTarget,
-    ).pipe(Effect.map(({ baseRef, mergeBase }) => ({ baseRef, mergeBase })));
 
   const readBranchChangeTotals = Effect.fn("readBranchChangeTotals")(function* (
     cwd: string,

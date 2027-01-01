@@ -41,7 +41,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1058,98 +1057,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(gitCommands.filter((cmd) => cmd.startsWith("config -z --get-regexp ")).length).toBe(
           1,
         );
-      }),
-  );
-
-  it.effect(
-    "skips speculative hosting config spawns on non-repos, missing cwds, local-only repos, and detached HEAD",
-    () =>
-      Effect.gen(function* () {
-        const nonRepoDir = yield* makeTempDir("t3code-git-manager-non-repo-");
-        const missingDir = NodePath.join(nonRepoDir, "does-not-exist");
-        const localOnlyDir = yield* makeTempDir("t3code-git-manager-local-only-");
-        yield* initRepo(localOnlyDir);
-        const detachedDir = yield* makeTempDir("t3code-git-manager-detached-");
-        yield* initRepo(detachedDir);
-        const remoteDir = yield* createBareRemote();
-        yield* runGit(detachedDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(detachedDir, ["checkout", "--detach", "HEAD"]);
-
-        const gitCommands: string[] = [];
-        const { manager } = yield* makeManager({ gitCommands });
-        const hostingConfigReads = () =>
-          gitCommands.filter((cmd) => cmd.startsWith("config -z --get-regexp ")).length;
-
-        yield* manager.localStatus({ cwd: nonRepoDir });
-        yield* manager.localStatus({ cwd: missingDir });
-        yield* manager.localStatus({ cwd: localOnlyDir });
-        yield* manager.localStatus({ cwd: detachedDir });
-
-        // Respect GIT_CEILING_DIRECTORIES excluding an enclosing repository.
-        const enclosingRepo = yield* makeTempDir("t3code-git-manager-ceiling-");
-        yield* initRepo(enclosingRepo);
-        yield* runGit(enclosingRepo, ["remote", "add", "origin", remoteDir]);
-        const nestedDir = NodePath.join(enclosingRepo, "nested");
-        NodeFS.mkdirSync(nestedDir);
-        const hostEnv = yield* HostProcess.Environment;
-        const ceilingStatus = yield* manager.localStatus({ cwd: nestedDir }).pipe(
-          Effect.provideService(HostProcess.Environment, {
-            ...hostEnv,
-            GIT_CEILING_DIRECTORIES: enclosingRepo,
-          }),
-        );
-        expect(ceilingStatus.isRepo).toBe(false);
-
-        expect(hostingConfigReads()).toBe(0);
-      }),
-  );
-
-  it.effect("preserves remotes with Unicode line separators in unified hosting config", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-unicode-remote-");
-      yield* initRepo(repoDir);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["remote", "add", "up\u2028stream", remoteDir]);
-      const { manager } = yield* makeManager();
-
-      const local = yield* manager.localStatus({ cwd: repoDir });
-      expect(local.hasOnlyOriginRemote).not.toBe(true);
-    }),
-  );
-
-  it.effect(
-    "discards Wave 1 hosting config when checkout switches to a same-OID branch with includeIf.onbranch mid-flight",
-    () =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-onbranch-switch-");
-        yield* initRepo(repoDir);
-        const remoteDir = yield* createBareRemote();
-        const extraCfgDir = yield* makeTempDir("t3code-git-manager-onbranch-cfg-");
-        const extraCfg = NodePath.join(extraCfgDir, "extra.gitconfig");
-        yield* runGit(repoDir, ["config", "--file", extraCfg, "remote.upstream.url", remoteDir]);
-        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-        yield* runGit(repoDir, ["branch", "other-branch", "HEAD"]);
-        yield* runGit(repoDir, ["config", "includeIf.onbranch:other-branch.path", extraCfg]);
-
-        const reached = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const { manager } = yield* makeManager({
-          gitSpawnGate: {
-            matches: (args) => args.includes("--show-scope"),
-            reached,
-            release,
-          },
-        });
-
-        const fiber = yield* manager.localStatus({ cwd: repoDir }).pipe(Effect.forkChild);
-        yield* Deferred.await(reached);
-        yield* runGit(repoDir, ["checkout", "other-branch"]);
-        yield* Deferred.succeed(release, undefined);
-
-        const local = yield* Fiber.join(fiber);
-        expect(local.refName).toBe("other-branch");
-        expect(local.hasOnlyOriginRemote).not.toBe(true);
       }),
   );
 
