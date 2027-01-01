@@ -3767,6 +3767,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             "always",
             "a cancelled blocking delegation left the task settled_only, so its result never reaches the still-live parent run",
           );
+          const nextFor = (runtimeMode: "approval-required" | "auto" | "inherit" | undefined) =>
+            service
+              .delegateTask(scope, {
+                task: "Review the change.",
+                title: "Review change",
+                ...(placement === "remote"
+                  ? { target: { environmentId: remoteChild.environmentId } }
+                  : {}),
+                ...(runtimeMode === undefined ? {} : { runtimeMode }),
+                clientRequestId: `delegate-mode-${runtimeMode}`,
+              })
+              .pipe(Effect.map(({ next }) => next));
+          const narrowed = (yield* nextFor("approval-required")) ?? "";
+          assert.match(narrowed, /^This child runs in approval-required, below your full-access/);
+          assert.isTrue(narrowed.endsWith(` ${ORCHESTRATOR_MCP_RUNNING_TASK_NEXT}`));
+          for (const mode of [undefined, "inherit", "auto"] as const) {
+            assert.equal(yield* nextFor(mode), ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+          }
         }).pipe(Effect.provide(layerTest));
       }),
   );

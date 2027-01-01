@@ -64,7 +64,7 @@ import {
   openQuestionsText,
   remoteQuestionNotice,
 } from "../../apps/server/src/peer/remoteQuestion.ts";
-import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+import { taskPrompt, withNarrowedModeNote } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -2246,6 +2246,7 @@ const withOutsideLaunchNext = (
 /** Fields T3 adds to real thread and task results, applied to mocks and defaults alike. */
 const withProductFields = (
   name: string,
+  input: Readonly<Record<string, unknown>>,
   value: unknown,
   child: boolean,
   hereLabel?: string,
@@ -2287,7 +2288,11 @@ const withProductFields = (
     case "task_status": {
       const task = linked(value, "childThreadId") as Record<string, unknown>;
       const running = task.status === "running" && task.next === undefined;
-      return running ? { ...task, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : task;
+      const shown = running ? { ...task, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : task;
+      // Every case that delegates runs its parent in full-access.
+      return name === "delegate_task"
+        ? withNarrowedModeNote(shown, "full-access", valueText(input.runtimeMode))
+        : shown;
     }
     case "t3_thread_read":
       return { ...value, thread: withReadOnly(linked(value.thread)) };
@@ -2939,6 +2944,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         ? capabilities(sample, mock)
         : withProductFields(
             name,
+            input,
             name === "t3_theme_read" && isRecord(mock) && sample.sidebarRowLayout !== undefined
               ? {
                   ...mock,
@@ -2989,6 +2995,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         ? capabilities(sample, value)
         : withProductFields(
             name,
+            input,
             withOutsideLaunchNext(sample, name, input, withQueueSendNext(name, input, value)),
             testCase.setup.role === "delegated-child",
             testCase.setup.linkedSender?.receiverLabel,

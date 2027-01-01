@@ -192,6 +192,7 @@ import {
   resolveRuntimeMode,
   runtimeModeRank,
   taskPrompt,
+  withNarrowedModeNote,
   withoutAgentModePicks,
 } from "./delegatedTaskModes.ts";
 import {
@@ -3791,17 +3792,17 @@ const make = Effect.gen(function* () {
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
-        yield* requireCapability(callerScope);
-        const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
           ...(title === undefined ? {} : { title }),
           target: { ...input.target, environmentId },
         });
-        return yield* input.mode === "wait"
+        const answer = yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, "delegate_task");
+        return withNarrowedModeNote(answer, parent.thread.runtimeMode, input.runtimeMode);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       const otherProject =
@@ -4021,9 +4022,10 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          return yield* input.mode === "wait"
+          const answer = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, "delegate_task"));
+          return withNarrowedModeNote(answer, parent.thread.runtimeMode, input.runtimeMode);
         }),
       );
     }),

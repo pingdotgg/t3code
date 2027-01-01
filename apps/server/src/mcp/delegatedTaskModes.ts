@@ -73,6 +73,24 @@ export function resolveRuntimeMode(
   );
 }
 
+/**
+ * Agents narrow a child for "read-only" work nobody asked to supervise, and it then stops at every
+ * approval. The note leads `next` only when the caller itself asked for the narrower mode.
+ */
+export const withNarrowedModeNote = <A extends { readonly next?: unknown }>(
+  result: A,
+  parentMode: RuntimeMode,
+  requested: string | undefined,
+): A =>
+  typeof result.next === "string" &&
+  (requested === "approval-required" || requested === "auto-accept-edits") &&
+  runtimeModeRank(requested) < runtimeModeRank(parentMode)
+    ? {
+        ...result,
+        next: `This child runs in ${requested}, below your ${parentMode}, so it may stop until the user approves. If the user asked to supervise it, leave it running. Otherwise cancel it with task_cancel and start it again without runtimeMode, with limits such as read-only in \`task\`. ${result.next}`,
+      }
+    : result;
+
 /** The same, for interaction modes. */
 export function resolveInteractionMode(
   parentMode: ProviderInteractionMode,
