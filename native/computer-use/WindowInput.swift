@@ -146,30 +146,49 @@ struct WindowInput {
             }
             try await key(0, text: chunk)
         case "key":
+            guard let name = request.key else { throw Refusal("Unsupported key.") }
+            let shortcuts = ["cmd+a": "a", "cmd+l": "l", "cmd+z": "z"]
+            if let letter = shortcuts[name] {
+                try await shortcut(letter)
+                return
+            }
             let codes = ["enter": kVK_Return, "tab": kVK_Tab, "escape": kVK_Escape,
                          "backspace": kVK_Delete, "space": kVK_Space, "left": kVK_LeftArrow,
-                         "right": kVK_RightArrow, "up": kVK_UpArrow, "down": kVK_DownArrow,
-                         "cmd+a": kVK_ANSI_A, "cmd+l": kVK_ANSI_L, "cmd+z": kVK_ANSI_Z]
-            guard let name = request.key, let code = codes[name] else {
-                throw Refusal("Unsupported key.")
-            }
-            try await key(CGKeyCode(code), command: name.hasPrefix("cmd+"))
+                         "right": kVK_RightArrow, "up": kVK_UpArrow, "down": kVK_DownArrow]
+            guard let code = codes[name] else { throw Refusal("Unsupported key.") }
+            try await key(CGKeyCode(code))
         default:
             throw Refusal("Unsupported action.")
         }
     }
 
-    private func key(_ code: CGKeyCode, text: [UniChar] = [], command: Bool = false) async throws {
+    private func shortcut(_ letter: String) async throws {
+        // Search the main typing block with Command held. The US A position
+        // produces Command-Q on French AZERTY, and some layouts change under Command.
+        for code in 0...CGKeyCode(kVK_ANSI_Grave) {
+            if let probe = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+               probe.commandLetter == letter {
+                try await key(code, command: letter)
+                return
+            }
+        }
+        throw Refusal("This shortcut is unavailable on the current keyboard layout.")
+    }
+
+    private func key(_ code: CGKeyCode, text: [UniChar] = [], command: String? = nil) async throws {
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) else {
             throw Refusal("Could not create a key event.")
         }
-        down.flags = command ? .maskCommand : []
+        down.flags = command == nil ? [] : .maskCommand
         up.flags = down.flags
         if !text.isEmpty {
             down.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
         }
         try requireInputFocus()
+        if let command, down.commandLetter != command {
+            throw Refusal("The keyboard layout changed. Check the window before continuing.")
+        }
         down.postToPid(pid)
         do {
             try requireInputFocus()
@@ -182,6 +201,12 @@ struct WindowInput {
             throw Refusal("Input interrupted. The key was released. Check the window before continuing.")
         }
         up.postToPid(pid)
+    }
+}
+
+private extension CGEvent {
+    var commandLetter: String? {
+        NSEvent(cgEvent: self)?.characters(byApplyingModifiers: .command)
     }
 }
 
