@@ -59,6 +59,7 @@ import {
   openCodeProviderModels,
   readSettledOpenCode2Catalog,
   withOpenCode2Catalog,
+  withOpenCodeGoKeyRejection,
   type OpenCode2Model,
 } from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
@@ -678,7 +679,11 @@ export const OpenCodeDriver: ProviderDriver<
       { concurrency: "unbounded" },
     ).pipe(
       Effect.map(({ provider, usageLimits, installedVersion }) => ({
-        ...provider,
+        // A configured server owns its credentials, so its usage error must
+        // not degrade the snapshot as a local Go key rejection.
+        ...(effectiveConfig.serverUrl.trim()
+          ? provider
+          : withOpenCodeGoKeyRejection(provider, usageLimits)),
         usageLimits,
         ...(installedVersion === undefined ? {} : { installedVersion }),
       })),

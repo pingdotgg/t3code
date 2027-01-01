@@ -148,13 +148,17 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
         ),
       );
     let response = yield* readUsage(apiKey);
+    // A 403 proves a valid key without a Go subscription; a later stale
+    // key's 401 must not turn that into a rejection of every key.
+    let sawForbidden = response.status === 403;
     for (const key of keys.slice(1)) {
       if (response.status !== 401 && response.status !== 403) break;
       apiKey = key;
       response = yield* readUsage(apiKey);
+      sawForbidden ||= response.status === 403;
     }
     // A valid Zen key can exist without a Go subscription.
-    if (response.status === 403) return unsupported;
+    if (response.status === 403 || (response.status === 401 && sawForbidden)) return unsupported;
     if (response.status < 200 || response.status >= 300)
       return failed(
         `OpenCode Go usage request failed (HTTP ${response.status}).${
