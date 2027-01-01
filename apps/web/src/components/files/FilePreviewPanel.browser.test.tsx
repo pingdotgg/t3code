@@ -1536,6 +1536,9 @@ describe("source file highlight quoting", () => {
       return cell!;
     });
     await userEvent.click(lineTwo);
+    await box(2).fill("Sent first");
+    await userEvent.click(screen.getByRole("button", { name: "Comment", exact: true }));
+    await userEvent.click(lineTwo);
     await box(2).fill("Rename this");
 
     await screen.rerender(show("b.ts", other));
@@ -1554,9 +1557,33 @@ describe("source file highlight quoting", () => {
     await expect.element(box(3)).toHaveValue("Rename this");
     // A new element would take the caret from someone typing.
     expect(anyBox()).toBe(element);
+    // Line 2 still holds the code the sent comment quotes.
+    const annotation = (line: number) =>
+      screen.container.querySelector(`[slot="annotation-${line}"]`)?.textContent;
+    expect(annotation(2)).toContain("Sent first");
+    expect(annotation(3)).not.toContain("Sent first");
+
+    // Its line is rewritten, then the old code comes back below. Reopening must not move the box.
+    const rewritten = "// new\nconst two = 2;\nconst two = 3;\n";
+    await screen.rerender(show("a.ts", `${rewritten}const one = 1;\n`));
+    await shows("two = 3");
+    const latest = `${rewritten}const two = 2;\nconst one = 1;\n`;
+    await screen.rerender(show("a.ts", latest));
+    await expect.element(box(3)).toHaveValue("Rename this");
+    await screen.rerender(show("b.ts", other));
+    await shows("other");
+    await screen.rerender(show("a.ts", latest));
+    await expect.element(box(3)).toHaveValue("Rename this");
+
+    // The sent comment goes with its line. The box below must not be mounted again.
+    const reopened = anyBox();
+    await screen.rerender(show("a.ts", latest.replace("two = 2", "two = 1")));
+    await vi.waitFor(() => expect(annotation(2) ?? "").not.toContain("Sent first"));
+    expect(anyBox()).toBe(reopened);
     await userEvent.click(screen.getByRole("button", { name: "Comment", exact: true }));
     expect(useComposerDraftStore.getState().getComposerDraft(thread)?.reviewComments).toEqual([
-      expect.objectContaining({ text: "Rename this", diff: "const two = 2;", startIndex: 2 }),
+      expect.objectContaining({ text: "Sent first", diff: "const two = 2;", startIndex: 1 }),
+      expect.objectContaining({ text: "Rename this", diff: "const two = 3;", startIndex: 2 }),
     ]);
 
     await screen.rerender(show("b.ts", other));

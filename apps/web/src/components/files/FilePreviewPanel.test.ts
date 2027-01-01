@@ -135,6 +135,24 @@ describe("file comment annotations", () => {
       expected && { ...draft, startLine: expected[0], endLine: expected[1] },
     );
   });
+
+  it.each([
+    ["a rewrite too large to follow", "old\n".repeat(1200), [2, 5], "a\nb\nc", [2, 3]],
+    ["its line, the last one, deleted", "a\nb\nc\n", [3, 3], "a\nb\n", [3, 3]],
+  ] as const)("keeps an unfinished comment in view through %s", (_label, before, at, after, to) => {
+    const draft = {
+      id: "draft",
+      kind: "draft" as const,
+      startLine: at[0],
+      endLine: at[1],
+      text: "",
+    };
+    expect(moveDraftEntry(draft, before, after)).toEqual({
+      ...draft,
+      startLine: to[0],
+      endLine: to[1],
+    });
+  });
 });
 
 describe("resolveFilePreviewPath", () => {

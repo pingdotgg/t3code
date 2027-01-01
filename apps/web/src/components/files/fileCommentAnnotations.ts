@@ -227,7 +227,7 @@ export function restoreFileCommentAnnotations(
   }));
 }
 
-// A diff costs lines times edits. Past this, the box keeps its line numbers.
+// A diff costs lines times edits. Past this, the box keeps the line numbers the file still has.
 const MAX_LINE_EDITS = 1000;
 
 /**
@@ -244,12 +244,13 @@ export function moveDraftEntry(
   const runs = diffArrays(fileLineRange(before, 1, Infinity), lines, {
     maxEditLength: MAX_LINE_EDITS,
   });
-  const { startLine, endLine, deleted } = mapRangeThroughEdits(draft, wholeLineEdits(runs ?? []));
+  const { startLine, deleted, ...moved } = mapRangeThroughEdits(draft, wholeLineEdits(runs ?? []));
+  const endLine = Math.min(moved.endLine, lines.length);
   // A file cut above the comment can still end with an empty line, which is not its line.
   const isCutOff = deleted && startLine === lines.length && draft.endLine > lines.length;
   if (isCutOff || startLine > lines.length) return null;
   if (startLine === draft.startLine && endLine === draft.endLine) return draft;
-  return { ...draft, startLine, endLine: Math.min(endLine, lines.length) };
+  return { ...draft, startLine, endLine };
 }
 
 function wholeLineEdits(runs: ReadonlyArray<ChangeObject<string[]>>): LineChange[] {

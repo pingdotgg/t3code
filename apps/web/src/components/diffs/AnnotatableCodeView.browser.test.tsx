@@ -141,7 +141,12 @@ function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
   reset();
   range = nextRange;
   container = document.createElement("div");
-  return { [Symbol.dispose]: reset };
+  return {
+    [Symbol.dispose]: () => {
+      reset();
+      container.remove();
+    },
+  };
 }
 
 describe("diff comment drafts", () => {
@@ -186,6 +191,7 @@ describe("diff comment drafts", () => {
   it("comes back on its line after the view closes, until it is cancelled", async () => {
     using _drafts = setup();
     const textarea = () => container.querySelector("textarea");
+    document.body.append(container);
     await using screen = await render(view([file("a.ts")], "thread-a"), { container });
     await click("Comment on a.ts");
     await typeComment("Keep this draft");
@@ -203,8 +209,21 @@ describe("diff comment drafts", () => {
     expect(editor().value).toBe("Keep this draft");
     expect(container.querySelector("mark")?.textContent).toBe("Line 2");
 
+    // The same code now also sits where the comment started.
+    const repeated = file("a.ts", 3, "change", undefined, "@@ -1 +1,2 @@\n-old\n+new\n+new\n");
+    await screen.rerender(view([file("b.ts"), repeated], "thread-a"));
+    await screen.rerender(null);
+    await screen.rerender(view([file("b.ts"), repeated], "thread-a"));
+    expect(editor().value).toBe("Keep this draft");
+    expect(container.querySelector("mark")?.textContent).toBe("Line 2");
+
+    // The viewer drops a box that is scrolled away. Back in view, it must not take the keyboard.
+    await screen.rerender(view([file("b.ts")], "thread-a"));
+    await screen.rerender(view([file("b.ts"), repeated], "thread-a"));
+    expect(document.activeElement).not.toBe(editor());
+
     // Its line left the diff, so the box has nowhere to show and must not block another comment.
-    const reverted = file("a.ts", 3, "change", undefined, "@@ -9 +9 @@\n-two\n+three\n");
+    const reverted = file("a.ts", 4, "change", undefined, "@@ -9 +9 @@\n-two\n+three\n");
     await screen.rerender(null);
     await screen.rerender(view([file("b.ts"), reverted], "thread-a"));
     expect(button("Comment on b.ts").disabled).toBe(false);

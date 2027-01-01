@@ -1324,8 +1324,17 @@ function EditableFileSurface({
             if (entry === openDraft) return movedDraft ? [movedDraft] : [];
             return isStale(entry) ? [] : [entry];
           });
-          const last = entries.at(-1);
-          return last ? [{ lineNumber: last.endLine, metadata: { entries } }] : [];
+          // Pierre keys annotations by index. An emptied one stays while a box is open, or the box
+          // would be mounted again and take the keyboard.
+          if (entries.length === 0)
+            return movedDraft ? [{ ...annotation, metadata: { entries } }] : [];
+          // A box comes last in its group. The comments it moved away from stay on their line.
+          const lineNumber = entries.at(-1)!.endLine;
+          const stayed = entries.filter((entry) => entry.endLine !== lineNumber);
+          const moved = entries.filter((entry) => entry.endLine === lineNumber);
+          return [moved, stayed].flatMap((group) =>
+            group[0] ? [{ lineNumber: group[0].endLine, metadata: { entries: group } }] : [],
+          );
         }),
       );
     }
@@ -1374,13 +1383,7 @@ function EditableFileSurface({
     setLineAnnotations(remapped);
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
-        if (entry.kind === "draft") {
-          const unsent = unsentFileComments.get(viewKey);
-          const anchor = { draft: entry, contents: nextContents };
-          if (unsent) unsentFileComments.set(viewKey, { ...unsent, anchor });
-          continue;
-        }
-        if (!promptCommentIds.has(entry.id)) continue;
+        if (entry.kind === "draft" || !promptCommentIds.has(entry.id)) continue;
         addReviewComment(
           composerDraftTarget,
           buildFileReviewComment({
@@ -1673,10 +1676,10 @@ function EditableFileSurface({
                         unsent={unsentFileComments}
                         viewKey={viewKey}
                         restored={restored}
-                        getAnchor={() => ({
+                        anchor={{
                           draft: entry,
                           contents: editedContents ?? externalFile.contents,
-                        })}
+                        }}
                         onQuote={(text) => quoteAnnotationEntry(entry.id, text)}
                       />
                     ) : (

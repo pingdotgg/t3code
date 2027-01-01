@@ -427,7 +427,7 @@ export function AnnotatableCodeView({
                     unsent={unsentDiffComments}
                     viewKey={viewKey}
                     restored={restored}
-                    getAnchor={() => draft}
+                    anchor={draft}
                     environmentId={environmentId}
                     projectId={projectId}
                     ownerKey={ownerKey}
