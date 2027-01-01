@@ -576,7 +576,7 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect("refreshes a disabled provider without resolving maintenance", () =>
+  it.effect("refreshes a disabled provider without running its driver", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const disabledSnapshot = { ...initialSnapshot, enabled: false };
@@ -586,7 +586,7 @@ describe("makeManagedServerProvider", () => {
           streamSettings: Stream.empty,
           haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
           initialSnapshot: () => Effect.succeed(disabledSnapshot),
-          checkProvider: Effect.succeed(disabledSnapshot),
+          checkProvider: Effect.die("disabled providers must not run their check"),
           refreshInterval: "1 hour",
         });
 

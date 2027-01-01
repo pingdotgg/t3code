@@ -99,6 +99,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
       ),
     ),
   );
+  yield* installation.prepare;
   return {
     installation,
     fs,
