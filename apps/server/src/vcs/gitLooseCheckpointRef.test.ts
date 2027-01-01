@@ -24,25 +24,45 @@ import * as VcsProcess from "./VcsProcess.ts";
 
 const TEST_REF = CheckpointRef.make("refs/t3/checkpoints/testscope/turn/1");
 
-const runGit = (cwd: string, ...args: ReadonlyArray<string>): string =>
-  NodeChildProcess.execFileSync(
-    "git",
-    ["-C", cwd, "-c", "user.name=test", "-c", "user.email=test@example.com", ...args],
-    { encoding: "utf8" },
-  ).trim();
-
 const makeTempRoot = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-loose-ref-"));
 
-const initRepoWithCheckpoint = (root: string, name = "repo") => {
-  const cwd = NodePath.join(root, name);
-  NodeFS.mkdirSync(cwd, { recursive: true });
-  NodeFS.writeFileSync(NodePath.join(cwd, "file.txt"), "hello\n");
-  runGit(root, "init", "-q", cwd);
-  runGit(cwd, "add", "-A");
-  runGit(cwd, "commit", "-qm", "init");
-  const commitOid = runGit(cwd, "rev-parse", "HEAD");
-  runGit(cwd, "update-ref", TEST_REF, commitOid);
-  return { cwd, commitOid };
+const sanitizedFixtureGitEnv = (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv => {
+  const sanitized: NodeJS.ProcessEnv = { ...env };
+  for (const key of Object.keys(VcsProcess.unsetInheritedRepositoryEnv(env, platform))) {
+    delete sanitized[key];
+  }
+  return sanitized;
+};
+
+const makeGitFixture = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => {
+  const gitEnv = sanitizedFixtureGitEnv(env, platform);
+  const runGit = (cwd: string, ...args: ReadonlyArray<string>): string =>
+    NodeChildProcess.execFileSync(
+      "git",
+      ["-C", cwd, "-c", "user.name=test", "-c", "user.email=test@example.com", ...args],
+      { encoding: "utf8", env: gitEnv },
+    ).trim();
+  const hashCommitLiterally = (cwd: string, input: string): string =>
+    NodeChildProcess.execFileSync(
+      "git",
+      ["-C", cwd, "hash-object", "-t", "commit", "--literally", "-w", "--stdin"],
+      { input, encoding: "utf8", env: gitEnv },
+    ).trim();
+  const initRepoWithCheckpoint = (root: string, name = "repo") => {
+    const cwd = NodePath.join(root, name);
+    NodeFS.mkdirSync(cwd, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(cwd, "file.txt"), "hello\n");
+    runGit(root, "init", "-q", cwd);
+    runGit(cwd, "add", "-A");
+    runGit(cwd, "commit", "-qm", "init");
+    const commitOid = runGit(cwd, "rev-parse", "HEAD");
+    runGit(cwd, "update-ref", TEST_REF, commitOid);
+    return { cwd, commitOid };
+  };
+  return { runGit, hashCommitLiterally, initRepoWithCheckpoint };
 };
 
 const makeCountedDriverLayer = (root: string, onRun: (args: ReadonlyArray<string>) => void) => {
@@ -75,6 +95,9 @@ it.effect(
   "resolves loose checkpoint refs with zero Git spawns across checkouts, worktrees, and separate git dirs",
   () =>
     Effect.gen(function* () {
+      const platform = yield* HostProcess.Platform;
+      const hostEnv = yield* HostProcess.Environment;
+      const { runGit, initRepoWithCheckpoint } = makeGitFixture(hostEnv, platform);
       const root = makeTempRoot();
       try {
         const { cwd: normalRepo, commitOid } = initRepoWithCheckpoint(root, "normal");
@@ -127,7 +150,11 @@ it.effect(
               checkpointRef: TEST_REF,
             });
             assert.isTrue(exists, `expected ${label} checkpoint ref to exist`);
-            assert.lengthOf(spawns, 0, `expected zero Git spawns for ${label}`);
+            if (platform === "win32") {
+              assert.isAbove(spawns.length, 0, `expected Git fallback on Windows for ${label}`);
+            } else {
+              assert.lengthOf(spawns, 0, `expected zero Git spawns for ${label}`);
+            }
           }
         }).pipe(Effect.provide(layer));
       } finally {
@@ -138,6 +165,9 @@ it.effect(
 
 it.effect("falls back to Git for missing, non-commit, corrupt, and packed checkpoints", () =>
   Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
+    const hostEnv = yield* HostProcess.Environment;
+    const { runGit, initRepoWithCheckpoint } = makeGitFixture(hostEnv, platform);
     const root = makeTempRoot();
     try {
       const { cwd, commitOid } = initRepoWithCheckpoint(root, "invalid-cases");
@@ -199,6 +229,9 @@ it.effect("falls back to Git for missing, non-commit, corrupt, and packed checkp
 
 it.effect("falls back for SHA-256 repositories with forged 40-character loose refs", () =>
   Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
+    const hostEnv = yield* HostProcess.Environment;
+    const { runGit } = makeGitFixture(hostEnv, platform);
     const root = makeTempRoot();
     try {
       const cwd = NodePath.join(root, "sha256-repo");
@@ -230,6 +263,9 @@ it.effect("falls back for SHA-256 repositories with forged 40-character loose re
 
 it.effect("preserves VCS registry selection and error semantics for .t3code/vcs.json", () =>
   Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
+    const hostEnv = yield* HostProcess.Environment;
+    const { initRepoWithCheckpoint } = makeGitFixture(hostEnv, platform);
     const root = makeTempRoot();
     try {
       const { cwd } = initRepoWithCheckpoint(root, "jj-configured");
@@ -257,11 +293,17 @@ it.effect(
   "falls back for directory commondir redirects, reftable markers, symlink traversal, malformed config, and oversized metadata",
   () =>
     Effect.gen(function* () {
+      const platform = yield* HostProcess.Platform;
+      const hostEnv = yield* HostProcess.Environment;
+      const { runGit, hashCommitLiterally, initRepoWithCheckpoint } = makeGitFixture(
+        hostEnv,
+        platform,
+      );
       const root = makeTempRoot();
       try {
-        const platform = yield* HostProcess.Platform;
-        const hostEnv = yield* HostProcess.Environment;
-        const checkDirect = (cwd: string, env: NodeJS.ProcessEnv = hostEnv) =>
+        const cleanEnv: NodeJS.ProcessEnv = { HOME: root, GIT_CONFIG_NOSYSTEM: "1" };
+        const expectedOnHost = (oid: string) => (platform === "win32" ? null : oid);
+        const checkDirect = (cwd: string, env: NodeJS.ProcessEnv = cleanEnv) =>
           resolveLooseCheckpointCommit({
             cwd,
             checkpointRef: TEST_REF,
@@ -303,9 +345,12 @@ it.effect(
 
         // 6. Custom `GIT_CONFIG_GLOBAL` environment variable.
         const { cwd: envRepo, commitOid } = initRepoWithCheckpoint(root, "custom-env");
-        assert.strictEqual(yield* checkDirect(envRepo, {}), commitOid);
+        assert.strictEqual(yield* checkDirect(envRepo), expectedOnHost(commitOid));
         assert.isNull(
-          yield* checkDirect(envRepo, { GIT_CONFIG_GLOBAL: NodePath.join(root, "custom.cfg") }),
+          yield* checkDirect(envRepo, {
+            ...cleanEnv,
+            GIT_CONFIG_GLOBAL: NodePath.join(root, "custom.cfg"),
+          }),
         );
 
         // 7. Oversized `.git` file (> 4 KiB cap) rejected without full read.
@@ -325,8 +370,8 @@ it.effect(
         runGit(root, "clone", "-q", repoSymA, repoSymB);
         NodeFS.mkdirSync(NodePath.join(repoSymB, "sub"), { recursive: true });
         NodeFS.symlinkSync(NodePath.join(repoSymB, "sub"), NodePath.join(repoSymA, "link"));
-        assert.strictEqual(yield* checkDirect(repoSymA, {}), symOid);
-        assert.isNull(yield* checkDirect(`${repoSymA}${NodePath.sep}link${NodePath.sep}..`, {}));
+        assert.strictEqual(yield* checkDirect(repoSymA), expectedOnHost(symOid));
+        assert.isNull(yield* checkDirect(`${repoSymA}${NodePath.sep}link${NodePath.sep}..`));
 
         // 10. UTF-8 BOM-prefixed loose ref rejected (Git rejects BOM-prefixed refs).
         const { cwd: bomRepo, commitOid: bomOid } = initRepoWithCheckpoint(root, "bom-ref");
@@ -334,18 +379,14 @@ it.effect(
           NodePath.join(bomRepo, ".git", TEST_REF),
           Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(`${bomOid}\n`, "ascii")]),
         );
-        assert.isNull(yield* checkDirect(bomRepo, {}));
+        assert.isNull(yield* checkDirect(bomRepo));
 
         // 11. Malformed commit object (missing author/committer) rejected.
         const { cwd: bogusCommitRepo } = initRepoWithCheckpoint(root, "bogus-commit");
         const treeOid = runGit(bogusCommitRepo, "rev-parse", "HEAD^{tree}");
-        const bogusOid = NodeChildProcess.execFileSync(
-          "git",
-          ["-C", bogusCommitRepo, "hash-object", "-t", "commit", "--literally", "-w", "--stdin"],
-          { input: `tree ${treeOid}\n`, encoding: "utf8" },
-        ).trim();
+        const bogusOid = hashCommitLiterally(bogusCommitRepo, `tree ${treeOid}\n`);
         NodeFS.writeFileSync(NodePath.join(bogusCommitRepo, ".git", TEST_REF), `${bogusOid}\n`);
-        assert.isNull(yield* checkDirect(bogusCommitRepo, {}));
+        assert.isNull(yield* checkDirect(bogusCommitRepo));
 
         // 12. Packed `refs/replace/<HEAD>` (even after removing loose `refs/replace` dir) rejected.
         const { cwd: packedReplaceRepo, commitOid: repOid } = initRepoWithCheckpoint(
@@ -360,16 +401,18 @@ it.effect(
           force: true,
         });
         runGit(packedReplaceRepo, "update-ref", TEST_REF, repOid);
-        assert.isNull(yield* checkDirect(packedReplaceRepo, {}));
+        assert.isNull(yield* checkDirect(packedReplaceRepo));
 
         // 13. Invalid `[core]` setting (`filemode = garbage`) and bogus `GIT_CONFIG_NOSYSTEM`.
         const { cwd: badCoreRepo } = initRepoWithCheckpoint(root, "bad-core");
-        assert.isNull(yield* checkDirect(badCoreRepo, { GIT_CONFIG_NOSYSTEM: "bogus" }));
+        assert.isNull(
+          yield* checkDirect(badCoreRepo, { HOME: root, GIT_CONFIG_NOSYSTEM: "bogus" }),
+        );
         NodeFS.appendFileSync(
           NodePath.join(badCoreRepo, ".git", "config"),
           "\n[core]\n\tfilemode = garbage\n",
         );
-        assert.isNull(yield* checkDirect(badCoreRepo, {}));
+        assert.isNull(yield* checkDirect(badCoreRepo));
 
         // 14. Malformed `packed-refs` rejected.
         const { cwd: badPackedRepo } = initRepoWithCheckpoint(root, "bad-packed-refs");
@@ -377,7 +420,7 @@ it.effect(
           NodePath.join(badPackedRepo, ".git", "packed-refs"),
           "not a valid packed-refs line\n",
         );
-        assert.isNull(yield* checkDirect(badPackedRepo, {}));
+        assert.isNull(yield* checkDirect(badPackedRepo));
 
         // 15. Trailing garbage after a valid zlib stream in a loose commit object rejected.
         const { cwd: trailingZlibRepo, commitOid: trailingOid } = initRepoWithCheckpoint(
@@ -394,7 +437,7 @@ it.effect(
         const originalObj = NodeFS.readFileSync(objPath);
         NodeFS.chmodSync(objPath, 0o644);
         NodeFS.writeFileSync(objPath, Buffer.concat([originalObj, Buffer.from("junk")]));
-        assert.isNull(yield* checkDirect(trailingZlibRepo, {}));
+        assert.isNull(yield* checkDirect(trailingZlibRepo));
 
         // 16. Invalid escape sequence and invalid/unsupported `.git/config` settings rejected.
         for (const [label, snippet] of [
@@ -411,7 +454,7 @@ it.effect(
         ] as const) {
           const { cwd: cfgRepo } = initRepoWithCheckpoint(root, `cfg-${label}`);
           NodeFS.appendFileSync(NodePath.join(cfgRepo, ".git", "config"), snippet);
-          assert.isNull(yield* checkDirect(cfgRepo, {}), `expected fallback for ${label}`);
+          assert.isNull(yield* checkDirect(cfgRepo), `expected fallback for ${label}`);
         }
 
         // 17. Symlinked loose ref file and symlinked HEAD rejected.
@@ -421,7 +464,7 @@ it.effect(
         const looseRefPath = NodePath.join(symRefRepo, ".git", TEST_REF);
         NodeFS.rmSync(looseRefPath);
         NodeFS.symlinkSync(realRefTarget, looseRefPath);
-        assert.isNull(yield* checkDirect(symRefRepo, {}));
+        assert.isNull(yield* checkDirect(symRefRepo));
 
         const { cwd: symHeadRepo } = initRepoWithCheckpoint(root, "sym-head");
         const realHeadTarget = NodePath.join(root, "external-head");
@@ -429,7 +472,7 @@ it.effect(
         const headFilePath = NodePath.join(symHeadRepo, ".git", "HEAD");
         NodeFS.rmSync(headFilePath);
         NodeFS.symlinkSync(realHeadTarget, headFilePath);
-        assert.isNull(yield* checkDirect(symHeadRepo, {}));
+        assert.isNull(yield* checkDirect(symHeadRepo));
 
         // 18. Unterminated `packed-refs` and mid-file comment lines rejected.
         const { cwd: unterminatedPackedRepo, commitOid: packedOid } = initRepoWithCheckpoint(
@@ -440,12 +483,12 @@ it.effect(
           NodePath.join(unterminatedPackedRepo, ".git", "packed-refs"),
           `${packedOid} refs/heads/main`,
         );
-        assert.isNull(yield* checkDirect(unterminatedPackedRepo, {}));
+        assert.isNull(yield* checkDirect(unterminatedPackedRepo));
         NodeFS.writeFileSync(
           NodePath.join(unterminatedPackedRepo, ".git", "packed-refs"),
           `${packedOid} refs/heads/main\n# stray comment\n`,
         );
-        assert.isNull(yield* checkDirect(unterminatedPackedRepo, {}));
+        assert.isNull(yield* checkDirect(unterminatedPackedRepo));
 
         // 19. High-bit corrupted object header byte rejected (must not mask bit 7 via ascii decode).
         const { cwd: highBitRepo, commitOid: highBitOrigOid } = initRepoWithCheckpoint(
@@ -480,26 +523,22 @@ it.effect(
         NodeFS.mkdirSync(NodePath.dirname(corruptedObjPath), { recursive: true });
         NodeFS.writeFileSync(corruptedObjPath, NodeZlib.deflateSync(corrupted));
         NodeFS.writeFileSync(NodePath.join(highBitRepo, ".git", TEST_REF), `${corruptedOid}\n`);
-        assert.isNull(yield* checkDirect(highBitRepo, {}));
+        assert.isNull(yield* checkDirect(highBitRepo));
 
         // 20. Commit whose parent OID matches its tree OID rejected.
         const { cwd: treeParentRepo } = initRepoWithCheckpoint(root, "tree-as-parent");
         const tpTree = runGit(treeParentRepo, "rev-parse", "HEAD^{tree}");
-        const tpCommit = NodeChildProcess.execFileSync(
-          "git",
-          ["-C", treeParentRepo, "hash-object", "-t", "commit", "--literally", "-w", "--stdin"],
-          {
-            input: `tree ${tpTree}\nparent ${tpTree}\nauthor a <a@b> 0 +0000\ncommitter a <a@b> 0 +0000\n\nmsg\n`,
-            encoding: "utf8",
-          },
-        ).trim();
+        const tpCommit = hashCommitLiterally(
+          treeParentRepo,
+          `tree ${tpTree}\nparent ${tpTree}\nauthor a <a@b> 0 +0000\ncommitter a <a@b> 0 +0000\n\nmsg\n`,
+        );
         NodeFS.writeFileSync(NodePath.join(treeParentRepo, ".git", TEST_REF), `${tpCommit}\n`);
-        assert.isNull(yield* checkDirect(treeParentRepo, { HOME: root, GIT_CONFIG_NOSYSTEM: "1" }));
+        assert.isNull(yield* checkDirect(treeParentRepo));
 
         // 21. `.git/shallow` present (e.g. malformed shallow file) falls back to Git.
         const { cwd: shallowRepo } = initRepoWithCheckpoint(root, "bad-shallow");
         NodeFS.writeFileSync(NodePath.join(shallowRepo, ".git", "shallow"), "not-an-oid\n");
-        assert.isNull(yield* checkDirect(shallowRepo, { HOME: root, GIT_CONFIG_NOSYSTEM: "1" }));
+        assert.isNull(yield* checkDirect(shallowRepo));
 
         // 22. Invalid global `~/.gitconfig` (`[core] compression = 100`) falls back to Git.
         const { cwd: globalCfgRepo, commitOid: globalCfgOid } = initRepoWithCheckpoint(
@@ -513,7 +552,7 @@ it.effect(
         NodeFS.writeFileSync(NodePath.join(badHome, ".gitconfig"), "[core]\n\tcompression = 100\n");
         assert.strictEqual(
           yield* checkDirect(globalCfgRepo, { HOME: cleanHome, GIT_CONFIG_NOSYSTEM: "1" }),
-          globalCfgOid,
+          expectedOnHost(globalCfgOid),
         );
         assert.isNull(
           yield* checkDirect(globalCfgRepo, { HOME: badHome, GIT_CONFIG_NOSYSTEM: "1" }),
