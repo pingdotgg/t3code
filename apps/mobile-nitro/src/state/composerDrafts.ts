@@ -30,13 +30,13 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 import { m } from "../i18n/messages.ts";
-import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
 import {
   discardAttachmentFiles,
   keepAttachmentFiles,
   SavedDraftAttachment,
 } from "./attachmentCache.ts";
+import { DRAFTS_FILE, readComposerDraftsFile } from "./preferencesFile.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
@@ -46,7 +46,6 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
  * OS purging the cache. Attachments stay in `composerAttachments.ts`, except a new chat's, which are
  * saved with its picks so the unsent thread reopens whole after a relaunch.
  */
-const DRAFTS_FILE = "composer-drafts.json";
 const SAVE_DELAY_MS = 300;
 
 const NewChat = Schema.Struct({
@@ -183,10 +182,15 @@ function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
 }
 
 function load() {
-  loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
-    .catch(() => void (readFailed = true))
+  loading ??= readComposerDraftsFile()
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
+      if (raw && document?._tag === "None") {
+        // The next save replaces the file, so its text stays beside it.
+        void t3Platform()
+          .writeDocumentFile(`${DRAFTS_FILE}.unreadable`, raw)
+          .catch(() => undefined);
+      }
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
@@ -243,6 +247,11 @@ function load() {
       // Earlier builds left these files in the cache.
       keepDraftFiles(Object.values(drafts));
       void keepAttachmentFiles(unreadableDrafts.flatMap(({ draft }) => unreadableFiles(draft)));
+    })
+    .catch(() => {
+      // The app waits for this at launch, so no draft file may keep it from opening.
+      readFailed = true;
+      appAtomRegistry.set(state, { ...appAtomRegistry.get(state), ready: true });
     });
   return loading;
 }

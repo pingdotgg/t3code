@@ -16,7 +16,7 @@ import {
   onFirstThreadRowsLoaded,
   onLiveThreadShellDrawn,
 } from "./platform/startupTrace.ts";
-import { readPreferencesFile } from "./state/preferencesFile.ts";
+import { readComposerDraftsFile, readPreferencesFile } from "./state/preferencesFile.ts";
 
 // Pool simulators do not stream app logs back, so startup failures render on screen.
 function FailureScreen(props: { readonly error: unknown }) {
@@ -61,6 +61,7 @@ class Boundary extends Component<{ readonly children: ReactNode }, { error: unkn
 
 // Started ahead of the modules below, so it is done by the time they need it.
 void readPreferencesFile();
+void readComposerDraftsFile().catch(() => undefined);
 
 type AppLoad = { App: ComponentType; stopPrewarming: () => void } | { error: unknown };
 
@@ -79,7 +80,6 @@ const appLoad = import("./platform/intlPolyfills.ts")
       import("./state/relaySessionRestore.ts"),
       import("./state/threadList.ts"),
       import("./state/threads.ts"),
-      import("./state/composerDrafts.ts"),
     ]),
   )
   .then(
@@ -90,9 +90,7 @@ const appLoad = import("./platform/intlPolyfills.ts")
       { restoreRelaySession },
       { shownEnvironmentOperateScopesAtom, threadListEnvironmentsAtom, workspaceStateAtom },
       { environmentProjects, steadyNavigationThreadShellsAtom },
-      { waitForComposerDraftsLoaded },
     ]): Promise<AppLoad> => {
-      const draftsLoaded = waitForComposerDraftsLoaded();
       const prewarmStops: Array<() => void> = [];
       const prewarmedShells = new Set<string>();
       let cloudStarted = false;
@@ -189,9 +187,13 @@ const appLoad = import("./platform/intlPolyfills.ts")
         }
         // Before the first render, so Chats lays out its shelves and filters once.
         await (await import("./state/preferences.ts")).loadPreferences();
-        // So nobody edits a draft before the saved one is there.
-        await draftsLoaded;
-        const { App } = await import("./App.tsx");
+        // With the saved drafts, so nobody edits one before it is there.
+        const [{ App }] = await Promise.all([
+          import("./App.tsx"),
+          import("./state/composerDrafts.ts").then((drafts) =>
+            drafts.waitForComposerDraftsLoaded(),
+          ),
+        ]);
         markStartupPhase("App module evaluated");
         return { App, stopPrewarming };
       } catch (error) {

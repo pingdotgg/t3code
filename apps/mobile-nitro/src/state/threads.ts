@@ -47,7 +47,7 @@ import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts"
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
-import { setComposerDraftModel } from "./composerDrafts.ts";
+import { composerDraftsAtom, setComposerDraftModel } from "./composerDrafts.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -374,10 +374,14 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
 
 // A successful answer may have steered a running turn instead of consuming the pick.
 // Wait for its commit in the live shell, even if the user has left the thread. A restored pick,
-// without a sequence, follows the thread until that has it or is gone.
+// without a sequence, follows the thread until that has it or is deleted.
 export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence?: number) {
+  const key = scopedThreadKey(ref);
+  const hasDraft = Atom.map(composerDraftsAtom, (drafts) => key in drafts);
   const outcome = Atom.make((get) => {
     if (get(composerSettingsAtom(ref)).modelSelection !== pick) return "superseded";
+    // Only removing the environment takes the draft away.
+    if (!get(hasDraft)) return "release";
     const shell = get(environmentShell.stateValueAtom(ref.environmentId));
     const snapshot = Option.getOrNull(shell.snapshot);
     if (
@@ -392,15 +396,19 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
     const thread =
       snapshot.threads.find(isThread) ??
       get(threadFamilies.snapshotAtom(ref.environmentId))?.threads.find(isThread);
-    if (thread && draftModelPickMatchesThread(pick, thread.modelSelection)) return "saved";
-    const gone = !thread && shell.removedAt.has(ref.threadId);
-    return sequence !== undefined || gone ? "unused" : "pending";
+    if (
+      thread
+        ? draftModelPickMatchesThread(pick, thread.modelSelection)
+        : shell.deletedThreads?.has(ref.threadId)
+    )
+      return "release";
+    return sequence === undefined ? "pending" : "unused";
   });
   const reconcile = () => {
     const state = appAtomRegistry.get(outcome);
     if (state === "pending") return;
     unsubscribe();
-    if (state === "saved") releaseSavedModelPick(ref, pick);
+    if (state === "release") releaseSavedModelPick(ref, pick);
   };
   const unsubscribe = appAtomRegistry.subscribe(outcome, reconcile);
   reconcile();
