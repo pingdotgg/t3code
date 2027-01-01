@@ -49,6 +49,7 @@ describe("cloneUrlForProtocol", () => {
     ["ssh://git@ssh.github.com:443/a/b.git", "https://github.com/a/b.git"],
     ["ssh://git@ssh.github.com:0443/a/b.git", "https://github.com/a/b.git"],
     ["ssh://git@ALTSSH.GitLab.com:443/a/b.git", "https://gitlab.com/a/b.git"],
+    ["ssh://git@altssh.bitbucket.org:443/w/r.git", "https://bitbucket.org/w/r.git"],
     ["ssh://git@host.example:22/a/b.git", "https://host.example/a/b.git"],
     ["ssh://git@host.example:443/a/b.git", null],
     ["ssh://git@ssh.github.com:2222/a/b.git", null],
