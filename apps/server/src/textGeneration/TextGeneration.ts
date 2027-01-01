@@ -1,6 +1,8 @@
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TextGenerationError } from "@t3tools/contracts/git";
@@ -67,13 +69,46 @@ const resolveInstance = (
     ),
   );
 
+// Each Codex usage read can start an app-server, so reread an account at most this often.
+const EXHAUSTED_LIMIT_REREAD_INTERVAL = Duration.minutes(5);
+// A slower read continues for later requests while this one falls back.
+const EXHAUSTED_LIMIT_REREAD_TIMEOUT = Duration.seconds(5);
+
 /** @public */
 export const make = Effect.gen(function* () {
+  const scope = yield* Effect.scope;
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
+  const limitRereads = new Map<
+    ProviderInstanceId,
+    { readonly startedAt: number; readonly fiber: Fiber.Fiber<void> }
+  >();
+  // A limit can reset before its saved time. Codex does not reread healthy accounts on its own.
+  const rereadExhaustedLimit = Effect.fn("TextGeneration.rereadExhaustedLimit")(function* (
+    instance: ProviderInstance,
+    now: number,
+  ) {
+    const refreshUsage = instance.snapshot.refreshUsage;
+    if (!refreshUsage) return;
+    const interval = Duration.toMillis(EXHAUSTED_LIMIT_REREAD_INTERVAL);
+    let reread = limitRereads.get(instance.instanceId);
+    // A failed read keeps the old checkedAt, so the last attempt limits retries too.
+    if (!reread || now - reread.startedAt >= interval) {
+      const fiber = yield* refreshUsage().pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(scope),
+      );
+      reread = { startedAt: now, fiber };
+      limitRereads.set(instance.instanceId, reread);
+    }
+    // Later requests share the same deadline, so a stuck read delays naming only once.
+    const remaining = reread.startedAt + Duration.toMillis(EXHAUSTED_LIMIT_REREAD_TIMEOUT) - now;
+    if (remaining <= 0) return;
+    yield* Fiber.join(reread.fiber).pipe(Effect.timeoutOption(remaining));
+  });
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -98,7 +133,10 @@ export const make = Effect.gen(function* () {
         (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
       );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
+    const selectedIndex = snapshots.findIndex(
+      (provider) => provider.instanceId === selection.instanceId,
+    );
+    let selected = snapshots[selectedIndex];
     const selectedDisabled = selected?.enabled === false;
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
     const cannotInvestigate =
@@ -115,6 +153,19 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
+    const selectedInstance = instances[selectedIndex];
+    if (
+      !unusable &&
+      selectedInstance &&
+      selected?.usageLimits &&
+      exhaustedUsageWindow(selected, now, selection.model) &&
+      now - Date.parse(selected.usageLimits.checkedAt) >=
+        Duration.toMillis(EXHAUSTED_LIMIT_REREAD_INTERVAL)
+    ) {
+      yield* rereadExhaustedLimit(selectedInstance, now);
+      selected = yield* selectedInstance.snapshot.getSnapshot;
+      snapshots[selectedIndex] = selected;
+    }
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
@@ -159,7 +210,7 @@ export const make = Effect.gen(function* () {
           "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex, Claude or Grok Build as the review guide model in Settings → Source control & issues.",
       });
     }
-    if (selectedDisabled && selection.instanceId === selected.instanceId) {
+    if (selectedDisabled && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
         operation,
         detail:
