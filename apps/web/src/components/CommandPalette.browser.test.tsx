@@ -188,7 +188,7 @@ describe("CommandPalette open intents", () => {
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/parent"));
   });
 
-  it("numbers New thread in... pins in saved order below the current project, and filtered rows from 1", async () => {
+  it("numbers New thread in... pins in saved order with the current pinned project in place, and filtered rows from 1", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const pinnedAt = "2026-03-01T00:00:00.000Z";
     const lima = { ...makeProject("lima"), pinnedAt };
@@ -202,8 +202,8 @@ describe("CommandPalette open intents", () => {
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     openCommandPalette({ open: "new-thread-in" });
-    await expect.element(page.getByRole("option").first()).toMatchTextContent(/lima.*Ctrl2/);
-    await expect.element(page.getByRole("option", { name: /server/ })).toMatchTextContent("Ctrl1");
+    await expect.element(page.getByRole("option").first()).toMatchTextContent(/server.*Ctrl1/);
+    await expect.element(page.getByRole("option", { name: /lima/ })).toMatchTextContent("Ctrl2");
     await userEvent.fill(page.getByPlaceholder("Search..."), "li");
     await expect.element(page.getByRole("option", { name: /server/ })).not.toBeInTheDocument();
     await expect.element(page.getByRole("option", { name: /lima/ })).toMatchTextContent("Ctrl1");

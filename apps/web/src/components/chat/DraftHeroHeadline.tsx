@@ -336,8 +336,8 @@ function DraftHeroProjectPicker({
           !isScratchProject(targetProject, scratchWorkspaceRootFor(targetProject.environmentId)),
       )
     : [];
-  // The active project always leads buildSidebarProjectPickerEntries, so seeding it while closed
-  // lets Base UI resolve selectedIndex = 0 before open without building every picker entry.
+  // Seeding the active project while closed lets Base UI resolve its selection before open
+  // without building every picker entry.
   const baseKeys: readonly string[] = hasPopupContent
     ? [...menuEntries.map(({ group }) => group.projectKey), ADD_PROJECT_VALUE]
     : activeProjectKey.length > 0
