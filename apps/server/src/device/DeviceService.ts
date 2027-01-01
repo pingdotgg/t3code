@@ -732,18 +732,20 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           devices: [
             ...state.devices.filter(
               (device) =>
-                device.hostId !== ready.hostId || incompletePlatforms.includes(device.platform),
+                device.hostId !== ready.hostId ||
+                (incompletePlatforms.includes(device.platform) &&
+                  !devices.some(
+                    (listed) => listed.id === device.id && listed.platform === device.platform,
+                  )),
             ),
-            ...devices
-              .filter((device) => !incompletePlatforms.includes(device.platform))
-              .map((device) => {
-                // The listing may have read a device before a boot or shutdown that finished since.
-                const booted = findDevice(state, ready.hostId, device.id)?.booted;
-                return booted === undefined ||
-                  booted === findDevice(startState, ready.hostId, device.id)?.booted
-                  ? device
-                  : { ...device, booted };
-              }),
+            ...devices.map((device) => {
+              // The listing may have read a device before a boot or shutdown that finished since.
+              const booted = findDevice(state, ready.hostId, device.id)?.booted;
+              return booted === undefined ||
+                booted === findDevice(startState, ready.hostId, device.id)?.booted
+                ? device
+                : { ...device, booted };
+            }),
           ],
           // A host that ends devices itself (Expo stops sessions at their limits)
           // leaves sessions on devices it no longer lists with nothing to stream.

@@ -43,7 +43,12 @@ it.effect("keeps hosts independent when serials collide and another host fails",
     const host = (id: string, failed = false): DeviceHost.DeviceHost["Service"] => {
       const run = (command: string) =>
         Effect.succeed({
-          stdout: command === "emulator" ? "" : " V....D libx264",
+          stdout:
+            command === "emulator"
+              ? ""
+              : command === "xcrun"
+                ? '{"devices":{}}'
+                : " V....D libx264",
           stderr: "",
           code: 0,
         });

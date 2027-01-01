@@ -85,6 +85,38 @@ const IosGridDeviceList = Schema.Struct({
     }),
   ),
 });
+const SimctlDeviceList = Schema.Struct({
+  devices: Schema.Record(
+    Schema.String,
+    Schema.Array(
+      Schema.Struct({
+        udid: Schema.String,
+        name: Schema.String,
+        state: Schema.String,
+        isAvailable: Schema.optional(Schema.Boolean),
+      }),
+    ),
+  ),
+});
+const decodeSimctlDeviceList = Schema.decodeUnknownSync(Schema.fromJsonString(SimctlDeviceList));
+const simctlIosDevices = (stdout: string) =>
+  Object.entries(decodeSimctlDeviceList(stdout).devices).flatMap(([runtime, entries]) => {
+    const version = /(?:^|\.)(iOS-\d+(?:-\d+)*)$/.exec(runtime)?.[1];
+    return version === undefined
+      ? []
+      : entries.flatMap((simulator) =>
+          simulator.isAvailable === false
+            ? []
+            : [
+                {
+                  id: simulator.udid,
+                  name: simulator.name,
+                  version: version.replace("iOS-", "iOS ").replaceAll("-", "."),
+                  booted: simulator.state === "Booted",
+                },
+              ],
+        );
+  });
 const HubActionResult = Schema.Struct({
   ok: Schema.Boolean,
   id: Schema.optional(Schema.String),
@@ -273,32 +305,59 @@ export const makeDeviceHubOperations = (options: {
         IosGridDeviceList,
         "list",
       ).pipe(Effect.result);
-      if (grid._tag === "Failure") {
-        iosDiscoveryIncomplete = true;
-        details.push(
-          "Could not list all iOS simulators. Recently used simulators remain available.",
-        );
-      } else {
-        for (const device of grid.success.devices) {
+      const addMissingIos = (
+        extras: ReadonlyArray<{ id: string; name: string; version: string; booted: boolean }>,
+      ) => {
+        for (const device of extras) {
           if (
-            !/^iOS-\d+(?:-\d+)*$/.test(device.runtime) ||
             devices.some(
               (listed) =>
-                listed.platform === "ios" &&
-                listed.id.toUpperCase() === device.device.toUpperCase(),
+                listed.platform === "ios" && listed.id.toUpperCase() === device.id.toUpperCase(),
             )
           ) {
             continue;
           }
-          devices.push({
-            id: device.device,
-            name: device.name,
-            version: device.runtime.replace("iOS-", "iOS ").replaceAll("-", "."),
-            platform: "ios",
-            booted: device.state === "Booted",
-            physical: false,
-          });
+          devices.push({ ...device, platform: "ios", physical: false });
         }
+      };
+      const markIosIncomplete = () => {
+        iosDiscoveryIncomplete = true;
+        details.push(
+          "Could not list all iOS simulators. Recently used simulators remain available.",
+        );
+      };
+      if (grid._tag === "Failure") {
+        markIosIncomplete();
+      } else if (grid.success.devices.length === 0) {
+        // serve-sim returns HTTP 200 with [] when `simctl list` fails, times out, or cannot parse.
+        const listed = yield* run("xcrun", ["simctl", "list", "devices", "-j"], {
+          timeoutMs: 10_000,
+        });
+        if (listed.code !== 0) {
+          markIosIncomplete();
+        } else {
+          const simulators = yield* Effect.try({
+            try: () => simctlIosDevices(listed.stdout),
+            catch: () => "invalid" as const,
+          }).pipe(Effect.result);
+          if (simulators._tag === "Failure") markIosIncomplete();
+          else addMissingIos(simulators.success);
+        }
+      } else {
+        addMissingIos(
+          grid.success.devices.flatMap((device) =>
+            /^iOS-\d+(?:-\d+)*$/.test(device.runtime)
+              ? [
+                  {
+                    id: device.device,
+                    name: device.name,
+                    version: device.runtime.replace("iOS-", "iOS ").replaceAll("-", "."),
+                    booted: device.state === "Booted",
+                  },
+                ]
+              : [],
+          ),
+        );
       }
     }
     let androidDiscoveryIncomplete = false;
