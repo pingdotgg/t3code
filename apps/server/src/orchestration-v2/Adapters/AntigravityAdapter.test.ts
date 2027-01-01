@@ -64,6 +64,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { commandStep } from "../../provider/acp/AntigravityChildWork.testkit.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
@@ -404,6 +405,7 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
     seedSubagent,
     seedSwarmWorker,
     appendStep,
+    writeStep,
     writePlannerStep,
     writeCommandStep,
     writeCompactionSteps,
@@ -590,7 +592,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly detachedChild?: boolean;
     readonly agentVersion?: string;
     readonly holdsFirstPrompt?: boolean;
-    readonly beforeFirstPromptEnds?: Effect.Effect<void>;
+    readonly beforeFirstPromptEnds?: Effect.Effect<void, EffectAcpErrors.AcpError>;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
@@ -2193,6 +2195,174 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       assert.equal(completed.turnItem.id, original!.id);
       assert.include(encodeJson(completed.turnItem), "Command exited with code 0.");
       assert.lengthOf(agy.offers, 1);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps background output, SQLite summary, and awaited hold across detachment and completion",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile();
+        const cmd = {
+          toolCallId: "call_bg_capture",
+          kind: "execute",
+          title: "Run command",
+          rawInput: { CommandLine: "python3 capture.py", WaitMsBeforeAsync: 5000 },
+        } as const;
+        const toolSummary = "Capture 60 frames if sky is clean";
+        yield* profile.writeStep(
+          17,
+          132,
+          2,
+          commandStep({
+            callId: cmd.toolCallId,
+            commandLine: cmd.rawInput.CommandLine,
+            toolSummary,
+          }),
+        );
+        const writeLog = (body: string) =>
+          profile.writeFile(SESSION_ID, "tasks", "task-17.log", body);
+        const initial = "adu 412\n";
+        yield* writeLog(initial);
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            profileDirectory: profile.dir,
+            initialToolCalls: [{ sessionUpdate: "tool_call", ...cmd, status: "in_progress" }],
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+          },
+        );
+        const turn = yield* agy.thread.startTurn("capture");
+        const running = yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.type === "command_execution" &&
+            e.turnItem.status === "running" &&
+            e.turnItem.title === toolSummary,
+        );
+        const itemId = running.turnItem.id;
+        const live = yield* agy.harness.awaitEventOf(
+          "command_output.delta",
+          (e) => e.itemId === itemId,
+        );
+        assert.equal(live.chunk, initial);
+
+        yield* profile.writePlannerStep(18);
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+
+        // Task-log chunks refresh the detached awaited-command silence hold past 30 minutes.
+        yield* TestClock.adjust("20 minutes");
+        const progress = initial + "30/60\n";
+        yield* writeLog(progress);
+        yield* TestClock.adjust("500 millis");
+        yield* agy.harness.awaitEventOf(
+          "command_output.delta",
+          (e) => e.itemId === itemId && e.chunk.includes("30/60"),
+        );
+        yield* TestClock.adjust("20 minutes");
+        yield* Effect.yieldNow;
+        const latestThread = agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread;
+        assert.isTrue(
+          latestThread?.pendingBackgroundTasks?.some((task) => task.taskId === cmd.toolCallId) ??
+            false,
+        );
+
+        // A delayed ACP snapshot must not replace newer output from the task log.
+        yield* agy.send(u.tcu(cmd.toolCallId, "in_progress", { rawOutput: { output: initial } }));
+        // Final stdout is shorter than ACP's default "Command exited with code 0." summary.
+        const output = progress + "60/60\n";
+        yield* writeLog(output);
+        yield* agy.send(u.cmdDone(cmd));
+        const completed = yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.id === itemId && e.turnItem.status === "completed",
+        );
+        assert.equal(completed.turnItem.title, toolSummary);
+        assert.equal(
+          completed.turnItem.type === "command_execution" ? completed.turnItem.output : undefined,
+          output,
+        );
+        assert.equal(
+          agy.harness
+            .eventsOf("command_output.delta")
+            .filter((e) => e.itemId === itemId)
+            .reduce((text, e) => (e.replace ? e.chunk : text + e.chunk), ""),
+          output,
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("persists tailed task-log output when a turn fails before a terminal tool update", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-fail-tail-");
+      const cmd = {
+        toolCallId: "call_bg_fail",
+        kind: "execute",
+        title: "Run command",
+        rawInput: { CommandLine: "python3 capture.py", WaitMsBeforeAsync: 5000 },
+      } as const;
+      const toolSummary = "Capture frames before crash";
+      yield* profile.writeStep(
+        19,
+        132,
+        2,
+        commandStep({ callId: cmd.toolCallId, commandLine: cmd.rawInput.CommandLine, toolSummary }),
+      );
+      const writeLog = (body: string) =>
+        profile.writeFile(SESSION_ID, "tasks", "task-19.log", body);
+      const partial = "frame 1 captured\nframe 2 captured\n";
+      yield* writeLog(partial);
+      const failNow = yield* Deferred.make<void>();
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          initialToolCalls: [{ sessionUpdate: "tool_call", ...cmd, status: "in_progress" }],
+          agentVersion: "1.5.29",
+          skipInitialReply: true,
+          skipInitialUsage: true,
+          beforeFirstPromptEnds: Deferred.await(failNow).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new EffectAcpErrors.AcpRequestError({
+                  method: "session/prompt",
+                  code: -32000,
+                  errorMessage: "agent crashed",
+                }),
+              ),
+            ),
+          ),
+        },
+      );
+      const turn = yield* agy.thread.startTurn("capture");
+      const running = yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.type === "command_execution" &&
+          e.turnItem.status === "running" &&
+          e.turnItem.title === toolSummary,
+      );
+      const itemId = running.turnItem.id;
+      yield* agy.harness.awaitEventOf(
+        "command_output.delta",
+        (e) => e.itemId === itemId && e.chunk.includes("frame 2 captured"),
+      );
+      const finalChunk = partial + "frame 3 before crash\n";
+      yield* writeLog(finalChunk);
+      yield* Deferred.succeed(failNow, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      const persisted = agy.harness
+        .eventsOf("turn_item.updated")
+        .filter((e) => e.turnItem.id === itemId && e.turnItem.type === "command_execution")
+        .at(-1);
+      assert.equal(
+        persisted?.turnItem.type === "command_execution" ? persisted.turnItem.output : undefined,
+        finalChunk,
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 
