@@ -17487,10 +17487,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ((child.thread.forkedFrom?.type === "node" &&
           child.thread.forkedFrom.nodeId === subagent.id) ||
           (yield* projectionStore
-            .getThreadRecords(childThreadId, ["runs"])
-            .pipe(Effect.mapError(projectionError))).runs.some(
-            (childRun) => childRun.delegatedTaskId === subagent.id,
-          ))
+            .hasRunForDelegatedTask(childThreadId, subagent.id)
+            .pipe(Effect.mapError(projectionError))))
       )
         return;
       const records = yield* loadProjectionForCommand(command, ["nodes", "turnItems"], {

@@ -2572,6 +2572,7 @@ it.effect("ending a wait on or stopping a subagent does not read old records", (
       (run) => run.userMessageId === "message:ended-wait-follow-up",
     )!;
     yield* addOldRun(parentThreadId);
+    yield* addOldRun(childThreadId);
     assert.deepEqual(yield* stop("stop-follow-up", followUp.delegatedTaskId!), []);
     const { delegatedTaskId, ...unboundRun } = followUp;
     const event = { threadId: parentThreadId, runId: parentRun.id, occurredAt: now };
