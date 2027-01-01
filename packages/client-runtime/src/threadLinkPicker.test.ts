@@ -12,8 +12,9 @@ it.each([
   ["café", "Café planning", undefined],
   ["ışık", "Işık planı", "tr-TR"],
   ["ΒΑΣ", "ΒΑΣΗ", undefined],
+  ["demo redirect login", "Fix login redirect demo", undefined],
 ])("matches %s against %s", (query, text, locale) => {
-  expect(threadLinkMatcher(query, locale)(text)).toBe(true);
+  expect(threadLinkMatcher(query, locale)(text)).toBeTruthy();
 });
 
 it("tells when the only matching active threads are on other environments", () => {
@@ -40,6 +41,16 @@ it("tells when the only matching active threads are on other environments", () =
   expect(search("old plan")).toEqual({ candidates: [], matchesElsewhere: false });
   expect(search("release")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
   expect(search("  ")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
+});
+
+it("lists a phrase match before a newer thread that only shares the words", () => {
+  const environmentId = EnvironmentId.make("environment-here");
+  const phrase = { environmentId, title: "Fix login", updatedAt: "2026-12-01T00:00:00.000Z" };
+  const words = { environmentId, title: "Login fix", updatedAt: "2026-12-02T00:00:00.000Z" };
+  const matches = threadLinkMatcher("fix login");
+  expect(
+    threadLinkCandidates([words, phrase], environmentId, ({ title }) => matches(title)).candidates,
+  ).toEqual([phrase, words]);
 });
 
 it("keeps searching until other environments answer, unless a match there already explains it", () => {

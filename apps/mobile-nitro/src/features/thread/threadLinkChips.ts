@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { createThreadLinksAtom } from "@t3tools/client-runtime/state/thread-links";
 import { threadLinkRefs } from "@t3tools/shared/threadLinks";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -96,19 +97,23 @@ export function useThreadLinkChips(
   const theme = useTheme();
   const typography = useAppearanceTypography();
   const m = useMessages();
+  const parsed = useAtomValue(useMemo(() => createThreadLinksAtom(text), [text]));
   const key = useMemo(
     () =>
-      JSON.stringify([environmentId, ...threadLinkRefs(text, environmentId).map(threadLinkKey)]),
-    [text, environmentId],
+      JSON.stringify([
+        environmentId,
+        ...(parsed ? threadLinkRefs(parsed, environmentId).map(threadLinkKey) : []),
+      ]),
+    [parsed, environmentId],
   );
   const titles = useAtomValue(threadLinkTitlesAtom(key));
   const { regular, medium } = typography.nativeUiFonts;
   return useMemo(() => {
-    const live = liveThreadLinkMarkdown(text, environmentId, titles, m);
+    const live = parsed ? liveThreadLinkMarkdown(parsed, environmentId, titles, m) : text;
     const entries = threadLinkEntries(live, {
       color: messageChipColor(theme, THREAD_CHIP_ACCENT, messageTextColor(theme, variant)),
       fontFamily: medium === regular ? "" : medium,
     });
     return { text: live, linksJson: entries.length === 0 ? "" : JSON.stringify(entries) };
-  }, [text, environmentId, titles, m, theme, variant, regular, medium]);
+  }, [parsed, text, environmentId, titles, m, theme, variant, regular, medium]);
 }

@@ -57,6 +57,8 @@ const FOCUS_IDLE = "5 seconds";
 const CAPTURE_DRAW_WAIT = "1 second";
 /** Most waits settle within a frame or two of this, so a quick one is never prodded. */
 const PAINT_NUDGE_FIRST_MS = 250;
+/** A hidden guest draws no frame of a new document by itself, so the agent's first wait there is prodded soon. */
+const PAINT_NUDGE_UNDRAWN_MS = 25;
 /** A long wait, such as a page awaiting a timer, is prodded less often as it goes on. */
 const PAINT_NUDGE_LONGEST_MS = 2_000;
 /** Electron's capture has no deadline and a cold guest can stall one, so a second may follow. */
@@ -198,6 +200,8 @@ interface AttachedTab {
   /** Input sent to a frame session, waiting to learn if the frame detaches first. */
   readonly frameDetachListeners: Map<string, Set<() => void>>;
   nudging: Fiber.Fiber<void> | null;
+  /** The document has not been prodded, so while hidden it has probably drawn nothing. */
+  undrawn: boolean;
   /** A wait outlasted its first nudge, so the guest is painted and unthrottled like a capture. */
   frameStalled: boolean;
   /** Whether the client keeps the guest painting, as published on `painting`. */
@@ -450,7 +454,10 @@ export const make = Effect.gen(function* () {
   /** By guest rather than attachment, since reopening DevTools reattaches the same guest. */
   const nativeCaptures = new WeakMap<Electron.WebContents, number>();
   const startNudging = (tab: AttachedTab) => {
-    tab.nudging ??= runFork(nudgePaint(tab, PAINT_NUDGE_FIRST_MS));
+    const undrawn = tab.undrawn && tab.agentUsed && !isShown(tab.key);
+    tab.nudging ??= runFork(
+      nudgePaint(tab, undrawn ? PAINT_NUDGE_UNDRAWN_MS : PAINT_NUDGE_FIRST_MS),
+    );
   };
 
   const endNudging = (tab: AttachedTab) => {
@@ -478,6 +485,7 @@ export const make = Effect.gen(function* () {
             endNudging(tab);
             return Effect.void;
           }
+          tab.undrawn = false;
           // On Windows a hidden window's throttled guest draws nothing, and capturePage cannot wake it.
           if (!tab.frameStalled) {
             tab.frameStalled = true;
@@ -491,7 +499,10 @@ export const make = Effect.gen(function* () {
             };
             webContents.capturePage().then(settled, settled);
           }
-          return nudgePaint(tab, Math.min(delayMs * 2, PAINT_NUDGE_LONGEST_MS));
+          return nudgePaint(
+            tab,
+            Math.min(Math.max(delayMs * 2, PAINT_NUDGE_FIRST_MS), PAINT_NUDGE_LONGEST_MS),
+          );
         }),
       ),
     );
@@ -955,6 +966,7 @@ export const make = Effect.gen(function* () {
       frameSessions: new Map(),
       frameDetachListeners: new Map(),
       nudging: null,
+      undrawn: true,
       frameStalled: false,
       painting: false,
       agentUsed: false,
@@ -1018,6 +1030,7 @@ export const make = Effect.gen(function* () {
       onNewDocument: () => {
         // Before the next screenshot starts, so its own holds survive.
         tab.capturing.clear();
+        tab.undrawn = true;
         dropFocusHolds(tab);
         // A press taken after the navigation started still aimed at the document it replaced.
         tab.navigation++;

@@ -19,6 +19,7 @@ import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -475,7 +476,18 @@ it.effect("a link answer holds only the follow-up that requested it", () =>
         timeoutMs: 1_000,
       });
     const earlier = yield* wait(runId).pipe(Effect.forkChild);
-    const owner = yield* wait(askingRun.id).pipe(Effect.forkChild);
+    // The wait's timeout starts after its first read, so the clock moves only once it is set.
+    const clock = yield* Clock.Clock;
+    const timeoutSet = yield* Deferred.make<void>();
+    const owner = yield* wait(askingRun.id).pipe(
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        sleep: (duration) =>
+          Deferred.succeed(timeoutSet, undefined).pipe(Effect.andThen(clock.sleep(duration))),
+      }),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(timeoutSet);
     yield* TestClock.adjust("1 second");
     expect(yield* Fiber.join(earlier)).toMatchObject({
       timedOut: false,
@@ -865,6 +877,14 @@ it.effect("naming a machine that is already linked returns the link at once, wit
         access: "auto",
       });
       expect(yield* cardOf(a)).toBeUndefined();
+      const same = yield* a.call({ environmentId: box.environmentId, requestedAccess: "auto" });
+      expect(same.structuredContent).toMatchObject({ status: "linked" });
+      // More access than the link allows asks the user.
+      const more = yield* a.call({
+        environmentId: box.environmentId,
+        requestedAccess: "full-access",
+      });
+      expect(more.structuredContent).toMatchObject({ status: "pending" });
 
       // Not both: the address could name another machine than the id.
       const both = yield* a.call({ environmentId: box.environmentId, url: b.url });

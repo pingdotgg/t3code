@@ -44,6 +44,7 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "Environment", environmentId: "env" },
     });
+    expect(parseAppLink("t3nitro://wrapped")).toEqual({ kind: "wrapped" });
     expect(parseAppLink("t3nitro://workflows")).toEqual({ kind: "workflows" });
     expect(parseAppLink("t3nitro://workflows/env/run")).toEqual({
       kind: "workflow-run",
@@ -137,7 +138,7 @@ describe("parseAppLink", () => {
     });
   });
 
-  it("parses settings routes including diagnostics, scheduled-tasks/new, and direct language", () => {
+  it("parses settings routes including web page names, licenses, and scheduled-tasks/new", () => {
     expect(parseAppLink("t3nitro://settings/language")).toEqual({
       kind: "settings",
       screen: { name: "Language" },
@@ -145,6 +146,16 @@ describe("parseAppLink", () => {
     expect(parseAppLink("https://app.t3.codes/settings/diagnostics")).toEqual({
       kind: "settings",
       screen: { name: "Diagnostics" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/storage")).toEqual({
+      kind: "settings",
+      screen: { name: "ServerSettings", page: "maintenance" },
+    });
+    expect(
+      parseAppLink("t3code://settings/open-source-licenses/%40effect%2Fatom-react%404.1.5"),
+    ).toEqual({
+      kind: "settings",
+      screen: { name: "LicenseDetail", entryKey: "@effect/atom-react@4.1.5" },
     });
     expect(parseAppLink("t3code://settings/scheduled-tasks/new")).toEqual({
       kind: "settings",
