@@ -3,12 +3,24 @@
 const MARKUP =
   /```[\s\S]*?```|`[^`\n]*`|(<!--[\s\S]*?-->)|(<details\b(?:[^<>"']|(?:"[^"\n]*"|'[^'\n]*')(?=[\s/>]))*>|<details\b[^>]*>)|(<\/details\s*>)/gi;
 
+// Quoted values are read whole so text like alt="Passed" in a title cannot supply the status. The tag
+// and its attributes are matched apart: one pattern for both is quadratic on a tag that never closes.
+const IMAGE = /<img(?=\s)((?:[^<>"']|"[^"]*"|'[^']*')*)>/gi;
+const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
+
+const altOf = (attributes: string) => {
+  for (const [, name, double, single, bare] of attributes.matchAll(ATTRIBUTE)) {
+    if (name?.toLowerCase() === "alt") return double ?? single ?? bare ?? "";
+  }
+  return "";
+};
+
 const summaryOf = (details: string) =>
   /<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i
     .exec(details)?.[1]
     ?.replace(/<!--[\s\S]*?-->/g, " ")
     // An icon's alt text can be the only thing that says "failed".
-    .replace(/<img\b[^>]*\balt="([^"]*)"[^>]*>/gi, " $1 ")
+    .replace(IMAGE, (_, attributes: string) => ` ${altOf(attributes)} `)
     .replace(/<[^>]*>|&nbsp;/g, " ")
     .replace(/\s+/g, " ")
     .trim() || "Details";

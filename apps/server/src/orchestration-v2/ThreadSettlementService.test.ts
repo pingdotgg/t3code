@@ -107,17 +107,37 @@ describe("isAutoSettlementCandidate", () => {
         NOW_MS,
       ),
     ).toBe(true);
-    // A pull request watch whose checks finished holds nothing, yet still keeps the thread.
+    // A pull request watch whose checks finished holds nothing, yet still keeps the thread, also
+    // while a queued run hides it from the pending tasks.
+    const watched = {
+      ...persistedLink("open", at(-DAY_MS)),
+      watch: {
+        startedAt: DateTime.formatIso(at(-DAY_MS)),
+        headSha: "abc123",
+        failedChecks: [],
+        passed: true,
+        passedChecks: [],
+        checksPending: false,
+        remarksThrough: DateTime.formatIso(at(-DAY_MS)),
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      },
+    };
+    for (const status of ["completed", "queued"] as const) {
+      expect(
+        ThreadSettlementService.isAutoSettlementCandidate(
+          shell({ status, pullRequests: [watched] }),
+          NOW_MS,
+        ),
+      ).toBe(false);
+    }
     expect(
       ThreadSettlementService.isAutoSettlementCandidate(
-        shell({
-          pendingBackgroundTasks: [
-            { taskId: "pull-request-watch:github.com/acme/app#1", kind: "monitor" },
-          ],
-        }),
+        shell({ status: "queued", pullRequests: [{ ...watched, source: "stack-dismissed" }] }),
         NOW_MS,
       ),
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("keeps snoozed threads snoozed until a fresh failure or timer wake", () => {
@@ -453,6 +473,23 @@ describe("isSnoozed", () => {
         NOW_MS,
       ),
     ).toBe(false);
+  });
+  it("defers existing user-action waits while newly marked ones wake the thread", () => {
+    const waiting = (markedAt: DateTime.Utc) =>
+      shell({
+        ...snoozed,
+        pendingBackgroundTasks: [
+          {
+            taskId: "login",
+            kind: "command",
+            awaited: true,
+            needsUserAction: true,
+            needsUserActionAt: DateTime.formatIso(markedAt),
+          },
+        ],
+      });
+    expect(ThreadSettlementService.isSnoozed(waiting(snoozed.snoozedAt), NOW_MS)).toBe(true);
+    expect(ThreadSettlementService.isSnoozed(waiting(at(-DAY_MS)), NOW_MS)).toBe(false);
   });
   it("keeps a run completed after snoozing parked until the timer or a merge", () => {
     const thread = shell({
