@@ -7,6 +7,7 @@ import {
   type SideThreadOpenIntent,
 } from "@t3tools/client-runtime/side-thread";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { differingExecutedModel } from "@t3tools/shared/model";
 import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
@@ -386,6 +387,19 @@ function RemoteSubagentRow(props: {
     .get(remoteChild.environmentId)
     ?.find((entry) => entry.instanceId === subagent.providerInstanceId);
   const preview = formatCompactPreview(subagentDetailPreview(subagent));
+  // The preview drops the note naming a model that ran in place of the requested one.
+  const modelLabel =
+    differingExecutedModel(
+      subagent.modelSelection?.model ?? subagent.model,
+      subagent.executedModel,
+    ) === undefined
+      ? null
+      : resolveSubagentMetadata({
+          model: subagent.model,
+          executedModel: subagent.executedModel,
+          modelSelection: subagent.modelSelection,
+          provider,
+        }).modelLabel;
 
   return (
     <div role="listitem">
@@ -418,16 +432,21 @@ function RemoteSubagentRow(props: {
           />
         }
         meta={
-          preview ? (
-            <span
-              dir="auto"
-              className={cn(
-                "min-w-0 flex-1 truncate",
-                row.status === "failed" ? "text-destructive/90" : "text-muted-foreground/85",
-              )}
-            >
-              {preview}
-            </span>
+          modelLabel || preview ? (
+            <>
+              {modelLabel ? <span className="shrink-0">{modelLabel}</span> : null}
+              {preview ? (
+                <span
+                  dir="auto"
+                  className={cn(
+                    "min-w-0 flex-1 truncate",
+                    row.status === "failed" ? "text-destructive/90" : "text-muted-foreground/85",
+                  )}
+                >
+                  {modelLabel ? `· ${preview}` : preview}
+                </span>
+              ) : null}
+            </>
           ) : null
         }
         updatedAt={!row.active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null}
@@ -435,6 +454,7 @@ function RemoteSubagentRow(props: {
         tooltip={
           <TooltipPopup side="left">
             <span className="block font-medium">{title}</span>
+            {modelLabel ? <span className="block text-muted-foreground">{modelLabel}</span> : null}
             <span className="block text-muted-foreground">
               {opener?.mode === "linked"
                 ? gt`Read the thread on ${{ label: remoteChild.label }}`
@@ -489,6 +509,7 @@ function SubagentRowItem(props: {
   const metadata = resolveSubagentMetadata(
     {
       model: subagent?.model ?? null,
+      executedModel: subagent?.executedModel,
       modelSelection: metadataSelection,
       provider,
       parentThread: ctx.currentThread,
@@ -720,6 +741,7 @@ function SubagentRowItem(props: {
               <SubagentTooltipContent
                 title={title}
                 model={subagent.model ?? null}
+                executedModel={subagent.executedModel}
                 providerInstanceId={providerInstanceId}
                 origin={subagent.origin}
                 modelSelection={metadataSelection}

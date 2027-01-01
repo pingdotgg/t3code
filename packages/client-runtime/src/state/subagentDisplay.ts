@@ -5,7 +5,12 @@ import type {
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
+import {
+  differingExecutedModel,
+  executedModelNote,
+  formatModelSlugName,
+  resolveSelectableModel,
+} from "@t3tools/shared/model";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
@@ -83,6 +88,8 @@ export function formatSubagentDisplayTitle(title: string): string {
 export function resolveSubagentMetadata(
   input: {
     readonly model: string | null;
+    /** The model the provider reported running, shown in place of a different requested one. */
+    readonly executedModel?: string | undefined;
     readonly modelSelection?: Pick<ModelSelection, "model"> | undefined;
     readonly provider?: Pick<ServerProvider, "driver" | "models"> | null | undefined;
     readonly parentThread?:
@@ -101,15 +108,20 @@ export function resolveSubagentMetadata(
   },
   resolve: M = mSource,
 ) {
-  const model = input.model?.trim() || input.modelSelection?.model.trim();
-  // A reported ID outside the catalog (e.g. one encoding the effort) can still have a catalog selection.
+  const requested = input.model?.trim() || input.modelSelection?.model.trim();
+  const executed = differingExecutedModel(requested, input.executedModel);
+  const model = executed ?? requested;
+  // A reported ID outside the catalog (e.g. one encoding the effort) can still have a catalog
+  // selection. A different model that ran is never shown as the selection it replaced.
   const slug = input.provider
     ? (resolveSelectableModel(input.provider.driver, model, input.provider.models) ??
-      resolveSelectableModel(
-        input.provider.driver,
-        input.modelSelection?.model,
-        input.provider.models,
-      ))
+      (executed === undefined
+        ? resolveSelectableModel(
+            input.provider.driver,
+            input.modelSelection?.model,
+            input.provider.models,
+          )
+        : null))
     : model;
   const catalogModel = input.provider?.models.find((candidate) => candidate.slug === slug);
   const reportedLabel = catalogModel
@@ -232,6 +244,25 @@ function markdownText(markdown: string): string {
       )
       .join("")
   );
+}
+
+/**
+ * A timeline row's label for the model that ran in place of the requested one. Rows are narrow,
+ * so the provider path is left to the task's details.
+ */
+export function subagentRowModelLabel(model: string | null | undefined): string | null {
+  const name = model?.trim();
+  return name ? formatModelSlugName(name.slice(name.lastIndexOf("/") + 1)) : null;
+}
+
+/** `result` without the note that leads it when `model` ran in place of the requested one. */
+export function withoutExecutedModelNote(result: string, model: string): string {
+  const end = result.indexOf("\n");
+  const line = end === -1 ? result : result.slice(0, end);
+  const requested = line.slice("Requested model ".length, line.indexOf(";"));
+  return line === executedModelNote(requested, model)
+    ? result.slice(line.length).trimStart()
+    : result;
 }
 
 export function subagentCardDetail(detail: string | null | undefined): string | null {

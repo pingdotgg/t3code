@@ -87,6 +87,7 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.turnStarts(child),
       Story.emit(Provider.turnCompleted(parent)),
       Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+      Story.emit(Provider.turnCompletedSnapshot(child, "routed-model")),
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(parent, /DIFF_REVIEWED/),
       Story.emit(Provider.turnCompleted(parent)),
@@ -101,6 +102,14 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.projection(parent, (p) => {
         assert.lengthOf(p.subagents, 2);
         assert.isNull(p.subagents[1]?.result);
+        // The follow-up starts without the model its predecessor reported.
+        assert.equal(p.subagents[0]?.executedModel, "routed-model");
+        assert.isUndefined(p.subagents[1]?.executedModel);
+        // The timeline rows carry it too, with no parsing of the result text.
+        assert.deepEqual(
+          p.turnItems.flatMap((item) => (item.type === "subagent" ? [item.substitutedModel] : [])),
+          ["routed-model", undefined],
+        );
       }),
       Story.emit(Provider.assistantMessage(child, "TESTS_REVIEWED")),
       Story.emit(Provider.turnCompleted(child)),

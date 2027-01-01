@@ -189,14 +189,19 @@ export const ProviderEvents = {
       }),
     ),
 
-  turnCompletedSnapshot: (threadId: ThreadId) =>
+  /** `model` is the one the provider reports having run. */
+  turnCompletedSnapshot: (threadId: ThreadId, model?: string) =>
     builder(
       threadId,
       "turn completed snapshot",
       Effect.fn("Story.Provider.turnCompletedSnapshot")(function* (turn) {
-        const now = yield* DateTime.now;
+        const event = providerTurn(turn, "completed", yield* DateTime.now);
         return {
-          events: [providerTurn(turn, "completed", now)],
+          events: [
+            model === undefined
+              ? event
+              : { ...event, providerTurn: { ...event.providerTurn, model } },
+          ],
           ingested: providerTurnIs(turn, "completed"),
         };
       }),

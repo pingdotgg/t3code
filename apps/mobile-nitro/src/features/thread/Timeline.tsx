@@ -10,6 +10,7 @@ import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplat
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
+import { subagentRowModelLabel } from "@t3tools/client-runtime/state/subagent-display";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -316,6 +317,7 @@ const COPY_LAYOUT_30 = {
 const FLEX_ONE = { flex: 1 } as const;
 const FLEX_ONE_MIN_ZERO = { flex: 1, minWidth: 0 } as const;
 const FLEX_SHRINK = { flexShrink: 1 } as const;
+const AGENT_MODEL_LAYOUT = { maxWidth: "40%", flexShrink: 1 } as const;
 const FLEX_SHRINK_MIN_ZERO = { flexShrink: 1, minWidth: 0 } as const;
 const NO_SHRINK = { flexShrink: 0 } as const;
 // A sender's thread title leaves at least half the header to the message's first line.
@@ -2060,6 +2062,7 @@ function Subagents({
           reach.isLinked,
         );
         const presentation = resolveSubagentRowPresentation(agent, target !== null, m);
+        const modelLabel = subagentRowModelLabel(agent.substitutedModel);
         return (
           <Pressable
             key={agent.id}
@@ -2081,6 +2084,17 @@ function Subagents({
             >
               {presentation.title}
             </Text>
+            {modelLabel ? (
+              <Text
+                fontSize={12}
+                color={theme.muted}
+                numberOfLines={1}
+                iosRenderer="label"
+                layout={AGENT_MODEL_LAYOUT}
+              >
+                {modelLabel}
+              </Text>
+            ) : null}
             <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
               {presentation.statusLabel}
             </Text>

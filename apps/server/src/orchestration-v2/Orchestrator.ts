@@ -123,7 +123,7 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { differingExecutedModel, modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -316,6 +316,7 @@ import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
   makeSubagentChildThread,
+  providerTurnForRun,
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
   delegatedTaskProgress,
@@ -1886,25 +1887,6 @@ function providerThreadForRun(
   return run.providerThreadId === null
     ? undefined
     : projection.providerThreads.find((candidate) => candidate.id === run.providerThreadId);
-}
-
-function providerTurnForRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts">,
-  run: OrchestrationV2Run,
-): OrchestrationV2ProviderTurn | undefined {
-  if (run.activeAttemptId === null) {
-    return undefined;
-  }
-  const latest = latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId);
-  if (latest !== undefined) {
-    return latest;
-  }
-  const namedTurnId = projection.attempts.find(
-    (candidate) => candidate.id === run.activeAttemptId,
-  )?.providerTurnId;
-  return namedTurnId === undefined || namedTurnId === null
-    ? undefined
-    : projection.providerTurns.find((turn) => turn.id === namedTurnId);
 }
 
 function contextSourcePointForRun(
@@ -13101,6 +13083,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: run.status === "queued" ? (run.queueHeld === true ? "idle" : "pending") : "running",
       progress: undefined,
       cancelledRunId: undefined,
+      executedModel: undefined,
       result: null,
       startedAt: now,
       completedAt: null,
@@ -13760,6 +13743,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
     );
     if (item !== undefined) {
+      const substitutedModel = differingExecutedModel(
+        task.modelSelection?.model ?? task.model,
+        command.executedModel,
+      );
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.parentThreadId,
@@ -13771,6 +13758,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...item,
           status: command.status,
           result: command.result,
+          ...(substitutedModel === undefined ? {} : { substitutedModel }),
           completedAt: now,
           updatedAt: now,
         } as OrchestrationV2TurnItem,
@@ -19734,6 +19722,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,
+        executedModel: result.executedModel,
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.
@@ -19829,6 +19818,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ...parentTurnItem,
                   status: terminalStatus,
                   result: result.text,
+                  ...(result.substitutedModel === undefined
+                    ? {}
+                    : { substitutedModel: result.substitutedModel }),
                   completedAt: now,
                   updatedAt: now,
                 },

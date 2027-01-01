@@ -6,6 +6,8 @@ import {
   MessageId,
   NodeId,
   ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -617,6 +619,98 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(missingCaller.message).toContain(`Unable to read thread ${parentThreadId}:`);
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect("readThread reports the model of a turn a steered run joined", () =>
+    Effect.gen(function* () {
+      const shell = makeShell({ threadId: parentThreadId, title: "Steered", status: "completed" });
+      const steered = makeRun({
+        id: activeRunId,
+        ordinal: 2,
+        status: "completed",
+        rootNodeId: NodeId.make("node-mcp-steered"),
+        activeAttemptId: RunAttemptId.make("attempt-mcp-steered"),
+      });
+      const original = makeRun({
+        id: RunId.make("run-mcp-original"),
+        ordinal: 1,
+        status: "completed",
+        activeAttemptId: RunAttemptId.make("attempt-mcp-original"),
+      });
+      const providerThreadId = ProviderThreadId.make("provider-thread-mcp-steered");
+      const joined: OrchestrationV2ThreadProjection["providerTurns"][number] = {
+        id: ProviderTurnId.make("turn-mcp-joined"),
+        providerThreadId,
+        nodeId: steered.rootNodeId!,
+        runAttemptId: original.activeAttemptId!,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "completed",
+        model: "gpt-5.4-mini",
+        startedAt: now,
+        completedAt: now,
+      };
+      const attempt: OrchestrationV2ThreadProjection["attempts"][number] = {
+        id: steered.activeAttemptId!,
+        runId: steered.id,
+        attemptOrdinal: 1,
+        rootNodeId: steered.rootNodeId!,
+        providerInstanceId: parentInstanceId,
+        providerThreadId,
+        providerTurnId: joined.id,
+        reason: "initial",
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      };
+      let runs = [steered];
+      const reads: Array<ReadonlyArray<string>> = [];
+      // Filters as the store applies them: a turn is found by its own attempt or by its ID.
+      const layer = layerService({
+        getTimelinePage: () =>
+          Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+        getThreadRecords: () => Effect.succeed(makeProjection(shell, { runs })),
+        getThreadShell: () => Effect.succeed(shell),
+        getRunCount: () => Effect.succeed(runs.length),
+        getProjectThreadRecords: (_input, fields, filter) => {
+          reads.push(fields ?? []);
+          return Effect.succeed(
+            makeProjection(shell, {
+              runs,
+              attempts: [attempt],
+              providerTurns:
+                filter?.providerTurnIds?.includes(joined.id) === true ||
+                filter?.providerTurnAttemptIds?.includes(joined.runAttemptId!) === true
+                  ? [joined]
+                  : [],
+            }),
+          );
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const linked = {
+          ...makeScope(),
+          thread: undefined,
+          client: { sessionId: "peer", label: "peer", access: "auto" as const, linked: true },
+        };
+        const read = yield* service.readThread(linked, { threadId: parentThreadId });
+        expect(read.recentRuns).toMatchObject([{ runId: steered.id, executedModel: joined.model }]);
+
+        // Only a linked task's follower needs it; a read made here loads no attempts.
+        reads.length = 0;
+        yield* service.readThread(makeScope(), { threadId: parentThreadId });
+        expect(reads.flat()).not.toContain("attempts");
+
+        // Nor does a linked read of a run with a turn of its own.
+        runs = [original];
+        reads.length = 0;
+        const own = yield* service.readThread(linked, { threadId: parentThreadId });
+        expect(own.recentRuns).toMatchObject([{ runId: original.id, executedModel: joined.model }]);
+        expect(reads.flat()).not.toContain("attempts");
+      }).pipe(Effect.provide(layer));
+    }),
   );
 
   it.effect("readThread preserves emoji and pages the user reply before quoted excerpts", () =>

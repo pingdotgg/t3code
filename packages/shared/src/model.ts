@@ -524,6 +524,31 @@ export function codexModelFamily(slug: string): string {
   return slug.startsWith("openai.gpt-") ? slug.slice("openai.".length) : slug;
 }
 
+const THINKING_LEVEL_SUFFIXES = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
+
+/**
+ * The model a provider reported running when it is not the requested one. Some agents (e.g.
+ * Antigravity) report the requested model ID with its thinking level appended.
+ */
+export function differingExecutedModel(
+  requestedModel: string | null | undefined,
+  executedModel: string | null | undefined,
+): string | undefined {
+  const model = executedModel?.trim();
+  if (!model || model === requestedModel) return undefined;
+  const prefix = `${requestedModel}-`;
+  return requestedModel &&
+    model.startsWith(prefix) &&
+    THINKING_LEVEL_SUFFIXES.has(model.slice(prefix.length))
+    ? undefined
+    : model;
+}
+
+/** The sentence that leads a delegated result when `model` ran instead of `requestedModel`. */
+export function executedModelNote(requestedModel: string, model: string): string {
+  return `Requested model ${requestedModel}; the provider reported running ${model}.`;
+}
+
 export function formatModelSlugName(slug: string): string {
   const separator = slug.lastIndexOf("/") + 1;
   const prefix = slug.slice(0, separator);

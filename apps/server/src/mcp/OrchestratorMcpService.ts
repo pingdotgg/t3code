@@ -16,7 +16,6 @@ import {
   sideChatContextThreadId,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
-  latestProviderTurnForAttempt,
   liveQuestionRequestIds,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
@@ -138,6 +137,7 @@ import * as ContextHandoffService from "../orchestration-v2/ContextHandoffServic
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  providerTurnForRun,
   subagentResultForRun,
   subagentStopNotice,
   delegatedTaskProgress,
@@ -1555,19 +1555,16 @@ function threadDetail(
   };
 }
 
+type RunTurnRecords = Parameters<typeof providerTurnForRun>[0];
+
 function runExecutedModel(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
+  projection: RunTurnRecords,
   run: Pick<OrchestrationV2Run, "activeAttemptId"> | undefined,
 ): string | null {
-  return run === undefined
-    ? null
-    : (latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.model ?? null);
+  return run === undefined ? null : (providerTurnForRun(projection, run)?.model ?? null);
 }
 
-function threadRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
-  run: OrchestrationV2Run,
-): OrchestratorMcpThreadRun {
+function threadRun(projection: RunTurnRecords, run: OrchestrationV2Run): OrchestratorMcpThreadRun {
   const executedModel = runExecutedModel(projection, run);
   return {
     runId: run.id,
@@ -2223,6 +2220,30 @@ const make = Effect.gen(function* () {
     return { parent, target, shell, runCount } as const;
   });
 
+  /**
+   * A steered run's attempt starts no provider turn and names the one it joined, which only
+   * its attempt can resolve.
+   */
+  const withJoinedTurn = Effect.fn("OrchestratorMcpService.withJoinedTurn")(function* (
+    input: { readonly projectId: ProjectId; readonly threadId: ThreadId },
+    run: OrchestrationV2Run,
+    providerTurns: OrchestrationV2ThreadProjection["providerTurns"],
+  ) {
+    const attemptId = run.completedAt === null ? null : run.activeAttemptId;
+    if (attemptId === null || providerTurns.some((turn) => turn.runAttemptId === attemptId))
+      return { providerTurns };
+    const { attempts } = yield* threadManagement.getProjectThreadRecords(input, ["attempts"], {
+      attemptIds: [attemptId],
+    });
+    const turnId = attempts[0]?.providerTurnId;
+    if (turnId == null || providerTurns.some((turn) => turn.id === turnId))
+      return { providerTurns, attempts };
+    const joined = yield* threadManagement.getProjectThreadRecords(input, ["providerTurns"], {
+      providerTurnIds: [turnId],
+    });
+    return { providerTurns: [...providerTurns, ...joined.providerTurns], attempts };
+  }, Effect.mapError(threadManagementFailure));
+
   const loadProviders = providerRegistry.getProviders;
 
   /** The folder the composer's model picker scans for this thread. */
@@ -2789,7 +2810,10 @@ const make = Effect.gen(function* () {
       hasPendingChildRuns: hasPendingChildRuns(childControls, childRun, limitedRunIds),
       providerInstanceId: modelSelection.instanceId,
       model: modelSelection.model,
-      executedModel: runExecutedModel(childControls, executionRun),
+      // A settled task recorded the model of the turn its result came from.
+      executedModel:
+        (task.result === null ? undefined : task.executedModel) ??
+        runExecutedModel(childControls, executionRun),
       options: modelSelection.options ?? [],
       summary: derivedResult,
       resultContextTransferId,
@@ -4781,13 +4805,32 @@ const make = Effect.gen(function* () {
         firstPage,
       );
       const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
-      const recentRuns =
+      const shownRuns =
         effectiveRunLimit === 0
           ? []
           : target.runs
               .toSorted((left, right) => right.ordinal - left.ordinal)
-              .slice(0, effectiveRunLimit)
-              .map((run) => threadRun(target, run));
+              .slice(0, effectiveRunLimit);
+      const ownTurnRuns = shownRuns.map((run) => threadRun(target, run));
+      const newest = shownRuns[0];
+      // A linked task's follower takes its answer's model from the newest run. Nothing more is
+      // read unless that run finished without a model on a turn of its own.
+      const recentRuns =
+        scope.client?.linked === true &&
+        newest !== undefined &&
+        ownTurnRuns[0]?.executedModel === undefined
+          ? [
+              threadRun(
+                yield* withJoinedTurn(
+                  { projectId: shell.projectId, threadId: shell.id },
+                  newest,
+                  target.providerTurns,
+                ),
+                newest,
+              ),
+              ...ownTurnRuns.slice(1),
+            ]
+          : ownTurnRuns;
       const pageFor = (read: OrchestratorMcpThreadReadResult) =>
         threadReadPageFor(scope, input, read);
       const { items, start } = timelineItemsWithinBudget(

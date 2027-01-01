@@ -309,7 +309,11 @@ function LineageSubagentTooltip({
   );
   const child =
     props.childThread ?? family.data?.threads.find((thread) => thread.id === childRef.threadId);
-  const selection = props.origin === "app_owned" ? child?.modelSelection : undefined;
+  // The child's selection can have changed since the task ran; a reported model is the task's own.
+  const selection =
+    props.origin === "app_owned" && !props.executedModel?.trim()
+      ? child?.modelSelection
+      : undefined;
   const providerInstanceId = selection?.instanceId ?? props.providerInstanceId;
   const provider = props.providers?.find((provider) => provider.instanceId === providerInstanceId);
   return (
@@ -656,6 +660,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           nativeTaskRef: subagent.nativeTaskRef,
           nativeStatus: subagent.status,
           parked: subagent.status === "idle" && subagent.parked === true,
+          executedModel: subagent.executedModel,
           driver: subagent.driver,
           providerInstanceId: subagent.providerInstanceId,
           origin: subagent.origin,
@@ -1033,6 +1038,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         childRef={scopeThreadRef(props.environmentId, threadId)}
         title={threadTitle}
         model={agent.model}
+        executedModel={agent.executedModel}
         providerInstanceId={agent.providerInstanceId}
         origin={agent.origin}
         modelSelection={agent.modelSelection}

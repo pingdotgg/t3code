@@ -15,7 +15,11 @@ import {
   resolveWorkflowOpening,
   workflowMemberModelSelection,
 } from "./subagentRuntime.ts";
-import { resolveSubagentMetadata } from "./subagentDisplay.ts";
+import {
+  resolveSubagentMetadata,
+  subagentRowModelLabel,
+  withoutExecutedModelNote,
+} from "./subagentDisplay.ts";
 import { formatSubagentEffort } from "./threadExecution.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
@@ -155,6 +159,35 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     expect(resolveSubagentMetadata({ model: "gemini-4-neon-high", provider }).modelSlug).toBe(
       "gemini-4-neon-high",
     );
+  });
+
+  it("shows a routed delegate's reported model even if only Auto is in the catalog", () => {
+    const provider = {
+      driver: ProviderDriverKind.make("pi"),
+      models: [{ slug: "router/auto", name: "Auto", isCustom: false, capabilities: null }],
+    };
+    const selected = { model: "router/auto" };
+    const input = { ...selected, modelSelection: selected, provider };
+    const model = "claude-code/claude-sonnet-5-5";
+    expect(resolveSubagentMetadata({ ...input, executedModel: model })).toMatchObject({
+      modelSlug: model,
+      modelLabel: "claude-code/Claude Sonnet 5.5",
+    });
+    // A blank report, or the requested model with its thinking level, is the requested model.
+    expect(resolveSubagentMetadata({ ...input, executedModel: "  " }).modelLabel).toBe("Auto");
+    expect(
+      resolveSubagentMetadata({ ...input, executedModel: "router/auto-high" }).modelLabel,
+    ).toBe("Auto");
+  });
+
+  it("labels a row with the short model name and strips only the note for that model", () => {
+    const model = "claude-code/claude-sonnet-5-5";
+    expect(subagentRowModelLabel(model)).toBe("Claude Sonnet 5.5");
+    const note = `Requested model router/auto; the provider reported running ${model}.`;
+    expect(withoutExecutedModelNote(`${note}\n\nDone.`, model)).toBe("Done.");
+    // A reply that quotes such a sentence about another model is the delegate's own text.
+    const quoted = `Requested model router/auto; the provider reported running gpt-5.4.\n\nDone.`;
+    expect(withoutExecutedModelNote(quoted, model)).toBe(quoted);
   });
 
   it.each(["completed"] as const)(

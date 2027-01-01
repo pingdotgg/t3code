@@ -33,9 +33,12 @@ import {
   type HandoffTimelineRun,
   resolveModelSwitchLabel,
 } from "@t3tools/client-runtime/handoff";
+import { differingExecutedModel } from "@t3tools/shared/model";
 import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
+  subagentRowModelLabel,
+  withoutExecutedModelNote,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
@@ -470,6 +473,10 @@ export function SubagentNotificationLink(props: {
       driver={agent.driver}
       title={formatSubagentDisplayTitle(agent.title ?? gt`Subagent`)}
       result={agent.result}
+      substitutedModel={differingExecutedModel(
+        agent.modelSelection?.model ?? agent.model,
+        agent.executedModel,
+      )}
       progress={agent.progress}
       startedAt={agent.startedAt}
       completedAt={agent.completedAt}
@@ -515,6 +522,7 @@ export function SubagentTurnItemLink({
       driver={item.driver}
       title={formatSubagentDisplayTitle(item.title || background?.fallbackTitle || gt`Subagent`)}
       result={item.result}
+      substitutedModel={item.substitutedModel}
       progress={item.progress}
       startedAt={item.startedAt}
       completedAt={item.completedAt}
@@ -543,6 +551,8 @@ function SubagentTimelineLink(props: {
   readonly driver: ProviderDriverKind;
   readonly title: string;
   readonly result: string | null;
+  /** The model that ran in place of the requested one. */
+  readonly substitutedModel?: string | undefined;
   readonly progress: string | undefined;
   readonly status: OrchestrationV2TurnItem["status"];
   readonly startedAt: DateTime.Utc | null;
@@ -587,7 +597,13 @@ function SubagentTimelineLink(props: {
   const request = !props.event && threadId ? timeline?.subagentRequests?.get(threadId) : undefined;
   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
-  const result = (agent?.result ?? props.result)?.trim();
+  const reported = (agent?.result ?? props.result)?.trim();
+  // The row is too narrow for the note that leads the result, so the model sits beside the title.
+  const modelLabel = subagentRowModelLabel(props.substitutedModel);
+  const result =
+    props.substitutedModel && reported
+      ? withoutExecutedModelNote(reported, props.substitutedModel)
+      : reported;
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
   const rawDetail = settled ? result || progress : progress || result;
@@ -612,7 +628,8 @@ function SubagentTimelineLink(props: {
           />
         ) : null
       }
-      model={agent?.executedModel ?? agent?.model ?? null}
+      model={agent?.model ?? null}
+      executedModel={agent?.executedModel}
       modelSelection={agent?.modelSelection}
       status={liveStatus}
       result={agent?.result ?? props.result}
@@ -706,6 +723,11 @@ function SubagentTimelineLink(props: {
             {gt`on ${{ environment: remote.label }}`}
           </span>
         ) : null}
+        {modelLabel ? (
+          <span className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">
+            {modelLabel}
+          </span>
+        ) : null}
         {attention ? (
           <span className="shrink-0 text-xs text-warning-foreground">{attention}</span>
         ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
@@ -780,6 +802,7 @@ function SubagentTimelineTooltip(
   props: Parameters<typeof SubagentTimelineLink>[0] & {
     hideActivity: boolean;
     model: string | null;
+    executedModel: OrchestrationV2Subagent["executedModel"];
     modelSelection: OrchestrationV2Subagent["modelSelection"];
     elapsed: ReactNode;
   },
@@ -798,7 +821,9 @@ function SubagentTimelineTooltip(
   const child = useThreadShell(childRef)?.source;
   const modelSelection =
     props.modelSelection ??
-    (props.origin === "app_owned" && !props.model?.trim() ? child?.modelSelection : undefined);
+    (props.origin === "app_owned" && !props.model?.trim() && !props.executedModel?.trim()
+      ? child?.modelSelection
+      : undefined);
   const providerInstanceId = modelSelection?.instanceId ?? props.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
@@ -811,6 +836,7 @@ function SubagentTimelineTooltip(
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
       hideActivity={props.hideActivity}
       model={props.model}
+      executedModel={props.executedModel}
       providerInstanceId={providerInstanceId}
       origin={props.origin}
       modelSelection={modelSelection}
