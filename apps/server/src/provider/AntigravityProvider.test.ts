@@ -157,6 +157,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly refreshModels?: Effect.Effect<void>;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly clearUsage?: Effect.Effect<void>;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
@@ -177,6 +178,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       ...(options.auth ? { auth: options.auth } : {}),
       refreshModels: options.refreshModels ?? Effect.void,
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.clearUsage ? { clearUsage: options.clearUsage } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
@@ -634,6 +636,55 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         status: "warning",
         auth: { status: "unauthenticated" },
       });
+    }),
+  );
+
+  it.effect("keeps the CLI email and limits when live recovery interrupts retry cleanup", () =>
+    Effect.gen(function* () {
+      const stopping = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const email = "cached@example.com";
+      let cached: string | undefined = email;
+      const limits = {
+        checkedAt: "2026-10-09T12:00:00.000Z",
+        windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: 20 }],
+      } satisfies ServerProviderUsageLimits;
+      let reads = 0;
+      const harness = yield* makeHarness({
+        readAccountEmail: Effect.sync(() => cached),
+        clearUsage: Effect.sync(() => {
+          cached = undefined;
+        }),
+        probeUsage: Effect.suspend(() =>
+          reads++ === 0
+            ? Effect.succeed(limits)
+            : Effect.never.pipe(
+                Effect.ensuring(
+                  Deferred.succeed(stopping, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                  ),
+                ),
+              ),
+        ),
+        refreshModels: Effect.suspend((): Effect.Effect<void> => harness.provider.onAuthRequired),
+      });
+      const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
+      yield* harness.initialize;
+      yield* initial;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+      yield* TestClock.adjust("30 seconds");
+      yield* Deferred.await(stopping);
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* Deferred.succeed(release, undefined);
+      yield* TestClock.adjust("1 second");
+      yield* harness.provider.snapshot.refresh;
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        auth: { status: "authenticated", email },
+        usageLimits: limits,
+      });
+      yield* harness.provider.onSignedOut;
+      expect(cached).toBeUndefined();
     }),
   );
 

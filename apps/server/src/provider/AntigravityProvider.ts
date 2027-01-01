@@ -488,15 +488,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       { onlyIfMissing: true, startImmediately: false },
     );
   });
-  const resetUsage = Effect.gen(function* () {
+  const resetUsage = Effect.fnUntraced(function* (retryRevision?: number) {
+    if (isStaleRetry(retryRevision)) return;
     lastUsageReadAt = undefined;
     yield* FiberHandle.clear(usageRead);
-    if (options.clearUsage) yield* options.clearUsage;
+    // A live session can restore the CLI email while the usage read is stopping.
+    if (options.clearUsage && !isStaleRetry(retryRevision)) yield* options.clearUsage;
   });
   // Publishes directly: the health check that publishes a read can hang for 90 seconds or fail.
   // Also resets the throttle, so a new grant reads at once.
   const denyUsage = Effect.gen(function* () {
-    yield* resetUsage;
+    yield* resetUsage();
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const denied = { checkedAt, windows: [], needsUsageAccess: true } as const;
     const changed = yield* SubscriptionRef.modify(metadata, (state) => {
@@ -539,7 +541,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const email = yield* readAccountEmail;
     const accountChanged = isOtherAccount(before.draft, email);
     // A read already running belongs to the previous account; stop it before the address changes.
-    if (accountChanged) yield* resetUsage;
+    if (accountChanged) yield* resetUsage();
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
@@ -675,7 +677,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
     const accountChanged = isOtherAccount(before.draft, sessionEmail);
-    if (accountChanged) yield* resetUsage;
+    if (accountChanged) yield* resetUsage(retryRevision);
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
         isStaleRetry(retryRevision) ||
@@ -854,12 +856,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* (
     retryRevision?: number,
   ) {
-    if (isStaleRetry(retryRevision)) return;
-    yield* resetUsage;
+    yield* resetUsage(retryRevision);
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const previousModes = yield* SubscriptionRef.modifySome(metadata, (state) => {
-      // A live session can restore the catalog while the usage read is stopping.
       if (isStaleRetry(retryRevision)) return [null, Option.none()] as const;
       const cleared = {
         authRevision: state.authRevision + 1,
@@ -957,7 +957,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     // The new sign-in may be another account. Clear and republish its limits so a failed read
     // cannot fall back to them; the session start then reads the new account's limits.
     onSignedIn: FiberHandle.clear(catalogRetry).pipe(
-      Effect.andThen(resetUsage),
+      Effect.andThen(resetUsage()),
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
