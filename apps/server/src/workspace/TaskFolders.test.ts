@@ -1001,6 +1001,14 @@ it.live("starts each repository from the base branch where it has one", () =>
           yield* head(web, `refs/remotes/upstream/${base}`),
         );
       }
+
+      // Deleted on the remote by someone else: the tracking ref stays here, but is stale.
+      yield* run(tmp, "--git-dir=web-origin.git", "branch", "-D", "published");
+      const gone = yield* create("from-deleted", [{ path: web }], "published", true);
+      assert.equal(
+        yield* head(path.join(gone.taskFolder.root, "web"), "HEAD"),
+        yield* head(web, "refs/remotes/upstream/main"),
+      );
     }),
   ),
 );

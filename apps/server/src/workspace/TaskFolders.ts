@@ -899,6 +899,8 @@ const make = Effect.gen(function* () {
             baseRefName: `refs/remotes/${fetched.remoteRefName}`,
           };
         }
+        // The remote no longer has the branch, so its tracking ref is stale.
+        if (!local) return null;
       }
       const refName = local ? localRef : `refs/remotes/${remoteName}/${branchName}`;
       return { refName, baseRefName: refName };
