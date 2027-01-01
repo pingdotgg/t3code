@@ -323,6 +323,45 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("one failed recovery write on startup does not strand any interrupted task", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    const ids = ["task-1", "task-2", "task-3", "task-4"];
+    for (const id of ids) {
+      yield* insertRow(sql, { id, next: now, enabled: 1, status: "running", prompt: id }, now);
+    }
+    yield* sql`UPDATE scheduled_tasks SET last_run_at = ${now}`;
+    yield* sql`CREATE TRIGGER disk_full BEFORE UPDATE OF last_run_status ON scheduled_tasks
+      WHEN OLD.task_id = 'task-2'
+      BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`;
+
+    yield* TestClock.setTime(Date.parse(now) + 1_000);
+    const launched = yield* Ref.make<ReadonlySet<string>>(new Set());
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          makeScheduledTaskServiceLayer({
+            sql,
+            decorateLaunch: (real) => ({
+              ...real,
+              launch: (input) =>
+                Ref.update(launched, (all) =>
+                  new Set(all).add(input.initialMessage?.text ?? ""),
+                ).pipe(
+                  Effect.as(makeStubLaunchResult(ThreadId.make(`thread:${input.title}`), input)),
+                ),
+            }),
+          }),
+        );
+        yield* sql`DROP TRIGGER disk_full`;
+        for (let step = 0; step < 30; step++) yield* TestClock.adjust("10 seconds");
+      }),
+    );
+    assert.deepEqual([...(yield* Ref.get(launched))].sort(), ids);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 const restartAfterInterruptedRun = (
   accepted: boolean,
   schedule: "once" | "interval" = "once",
