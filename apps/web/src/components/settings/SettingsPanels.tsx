@@ -125,6 +125,7 @@ import {
   syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
 import {
+  MixedSwitchNote,
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
   SettingResetButton,
   SettingsPageContainer,
@@ -2154,6 +2155,7 @@ export function ThreadsSettingsPanel() {
   const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const mixedAutoSettleDays = useScopedSettingsMixed(["sidebarAutoSettleAfterDays"]);
   const navigate = useNavigate();
   const { environment, connectedEnvironments, target, scope, configPending } = useSettingsScope();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
@@ -2353,6 +2355,11 @@ export function ThreadsSettingsPanel() {
             settingKeys={["sidebarAutoSettleAfterDays"]}
             {...setting("auto-settle-inactive-threads")}
             description={gt`Sidebar threads with no activity for this long settle automatically.`}
+            status={
+              mixedAutoSettleDays ? (
+                <MixedSwitchNote isOn={(target) => target.sidebarAutoSettleAfterDays !== null} />
+              ) : undefined
+            }
             resetAction={
               settings.sidebarAutoSettleAfterDays !==
               DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ? (

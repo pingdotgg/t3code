@@ -9,7 +9,7 @@ import {
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import type { ModelSettingKey } from "@t3tools/client-runtime/settings-models";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
-import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
+import { mixedSettingNote, settingSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   TEXT_SETTINGS,
@@ -579,10 +579,20 @@ export function ServerSettingsScreen() {
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey)
         ? m(msg("Environment-wide setting. Select All projects to change it."))
         : description;
+    const mixedNote = mixedSettingNote(
+      displayTargets.map(({ environment, projectId, settings }) => ({
+        environmentId: environment.environmentId,
+        projectId,
+        label: environment.label,
+        on: settings[key],
+      })),
+      projectMembers ?? [],
+      m,
+    );
     return (
       <ToggleRow
         title={title}
-        description={lockedReason ?? envOnlyNote}
+        description={[lockedReason ?? envOnlyNote, mixedNote].filter(Boolean).join("\n")}
         value={uniform(key)}
         disabled={disabledFor(key)}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}

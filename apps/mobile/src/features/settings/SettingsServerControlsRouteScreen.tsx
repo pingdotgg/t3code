@@ -74,6 +74,7 @@ import {
   planMobileScopedSettingsClear,
   planServerSettingsWrites,
   uniformMobileSetting,
+  withMixedNote,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
 import { MERGE_METHODS } from "../pull-requests/pullRequestActions";
@@ -362,10 +363,16 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   };
   const disabled = !canWriteSettings || pendingWrites > 0 || !hasConnectedSelection;
   const managed = (...keys: string[]) => managedSettingReason(targets, keys, m);
-  // A locked row keeps its explanation and says who manages it.
-  const managedSubtitle = (key: string, subtitle: string) => {
+  // A locked row keeps its explanation and says who manages it; a mixed one says where it differs.
+  const switchSubtitle = (key: keyof ServerSettings, subtitle: string) => {
     const reason = managed(key);
-    return reason === undefined ? subtitle : gt`${{ subtitle }} ${{ reason }}`;
+    return withMixedNote(
+      reason === undefined ? subtitle : gt`${{ subtitle }} ${{ reason }}`,
+      key,
+      displayTargets,
+      selectedProject?.members.map((member) => member.project) ?? [],
+      m,
+    );
   };
   const runtimeModeChoices = withManagedRuntimeModeLimits(
     RUNTIME_MODE_CHOICES,
@@ -890,7 +897,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SettingsSwitchRow
                     icon="arrow.clockwise"
                     label={gt`Check provider updates`}
-                    subtitle={managedSubtitle(
+                    subtitle={switchSubtitle(
                       "enableProviderUpdateChecks",
                       projectSelected
                         ? gt`Environment-wide setting. Select All projects to change it.`
@@ -904,7 +911,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     <SettingsSwitchRow
                       icon="arrow.uturn.forward"
                       label={gt`Continue after restart`}
-                      subtitle={managedSubtitle(
+                      subtitle={switchSubtitle(
                         "continueThreadsAfterServerUpdate",
                         gt`Resume interrupted threads after an update or restart.`,
                       )}
@@ -917,7 +924,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     <SettingsSwitchRow
                       icon="bolt.circle"
                       label={gt`Keep awake while agents work`}
-                      subtitle={managedSubtitle(
+                      subtitle={switchSubtitle(
                         "keepAwakeWhileAgentsWork",
                         projectSelected
                           ? gt`Environment-wide setting. Select All projects to change it.`
