@@ -5,7 +5,7 @@ import {
   isTailnetHost,
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
-import { parseUrl } from "@t3tools/shared/url";
+import { parseUrl, readPlainHttpUrl } from "@t3tools/shared/url";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import * as Option from "effect/Option";
 
@@ -112,11 +112,14 @@ export function routeHttpBaseUrl(route: ConnectionRoute): string | null {
   return profile?._tag === "BearerConnectionProfile" ? profile.httpBaseUrl : null;
 }
 
+const hostnameOf = (httpBaseUrl: string): string =>
+  readPlainHttpUrl(httpBaseUrl)?.hostname ?? new URL(httpBaseUrl).hostname;
+
 function routeHostname(route: ConnectionRoute): string | null {
   const httpBaseUrl = routeHttpBaseUrl(route);
   if (httpBaseUrl === null) return null;
   try {
-    return new URL(httpBaseUrl).hostname;
+    return hostnameOf(httpBaseUrl);
   } catch {
     return null;
   }
@@ -175,7 +178,7 @@ export function isDirectUploadConnection(
   const tag = connection?.target._tag;
   if (tag !== "PrimaryConnectionTarget" && tag !== "BearerConnectionTarget") return false;
   try {
-    const kind = directAddressKind(new URL(connection!.httpBaseUrl).hostname, tailscalePeer);
+    const kind = directAddressKind(hostnameOf(connection!.httpBaseUrl), tailscalePeer);
     return kind === "loopback" || kind === "lan" || kind === "tailnet" || kind === "vpn";
   } catch {
     return false;
@@ -196,7 +199,7 @@ export function indirectUploadRoute(
 /** A loopback or LAN host answers within a few seconds or is not there. */
 export function isNearbyAddress(httpBaseUrl: string): boolean {
   try {
-    const kind = directAddressKind(new URL(httpBaseUrl).hostname);
+    const kind = directAddressKind(hostnameOf(httpBaseUrl));
     return kind === "loopback" || kind === "lan";
   } catch {
     return false;
