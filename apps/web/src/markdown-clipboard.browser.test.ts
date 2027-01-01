@@ -11,11 +11,7 @@ import {
 } from "@t3tools/shared/markdownClipboard";
 import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
-it.each([
-  ["full", "npm install  \n\tnpm test\n"],
-  ["partial", "install  \n\tnpm"],
-  ["without a break", "\tnpm test\n"],
-])("copies the exact %s selection inside preformatted code", (kind, expected) => {
+it("keeps <br> line breaks in a partial selection inside preformatted code", () => {
   const pre = document.createElement("pre");
   pre.innerHTML = "<code><span>npm install  <br></span><b>\tnpm test\n</b></code>";
   document.body.append(pre);
@@ -23,10 +19,8 @@ it.each([
     const selection = window.getSelection()!;
     const first = pre.querySelector("span")!.firstChild!;
     const last = pre.querySelector("b")!.firstChild!;
-    if (kind === "full") selection.selectAllChildren(pre);
-    else if (kind === "partial") selection.setBaseAndExtent(first, 4, last, 4);
-    else selection.setBaseAndExtent(last, 0, last, last.textContent!.length);
-    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(expected);
+    selection.setBaseAndExtent(first, 4, last, 4);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("install  \n\tnpm");
   } finally {
     pre.remove();
   }

@@ -143,20 +143,17 @@ function outsideCode(markdown: string, tidy: (prose: string) => string): string 
     .join("");
 }
 
-function preformattedText(root: Element, range?: Range): string {
-  if (!root.querySelector("br")) return range?.toString() ?? root.textContent ?? "";
-
-  function read(node: Node): string {
-    if (isTextNode(node)) return node.textContent ?? "";
-    if (!isElementNode(node)) return "";
-    if (node.tagName === "BR") return "\n";
-    return Array.from(node.childNodes, read).join("");
-  }
-  return read(root);
+// textContent and Range.toString() skip <br>, which raw HTML code uses to break its lines.
+function codeText(node: Node): string {
+  if (isTextNode(node)) return node.textContent ?? "";
+  if (!isElementNode(node)) return "";
+  if (node.tagName === "BR") return "\n";
+  if (!node.querySelector("br")) return node.textContent ?? "";
+  return Array.from(node.childNodes, codeText).join("");
 }
 
 function serializeCodeBlock(pre: Element): string {
-  const text = preformattedText(pre);
+  const text = codeText(pre);
   if (pre.closest("[data-footnotes]")) {
     const language = pre.closest("[data-language]")?.getAttribute("data-language") ?? null;
     return protectVerbatim(serializeCodeBlockToMarkdown(text, language));
@@ -759,10 +756,7 @@ function serializeNodes(
             startsLine(group.node) ? "" : precedings[i]!,
           )
         : group.marker === "`"
-          ? serializeInlineCode(
-              group.nodes.map((element) => element.textContent ?? "").join(""),
-              inTableCell,
-            )
+          ? serializeInlineCode(group.nodes.map(codeText).join(""), inTableCell)
           : wrapInlineMarker(
               serializeNodes(
                 group.nodes.flatMap((element) => [...element.childNodes]),
@@ -860,7 +854,7 @@ function serializeNode(
     case "PRE":
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
-      const content = element.textContent ?? "";
+      const content = codeText(element);
       return content ? protectVerbatim(escapeTablePipes(content, inTableCell)) : "";
     }
     case "SUP":
@@ -975,8 +969,8 @@ export function serializeRenderedMarkdownFragment(container: Node): string {
   const scan: SoleCodeScan = { code: null, other: false };
   scanForSoleCode(container, scan, true);
   if (!scan.other && scan.code) {
-    if (scan.code.tagName === "PRE") return preformattedText(scan.code).replace(/\n$/, "");
-    return scan.code.textContent ?? "";
+    const text = codeText(scan.code);
+    return scan.code.tagName === "PRE" ? text.replace(/\n$/, "") : text;
   }
   return tidyMarkdown(serializeChildren(container));
 }
@@ -1717,11 +1711,9 @@ export function chatMarkdownClipboardPayload(
       htmls.push(`<meta charset="utf-8">${mathSourceElement(math).outerHTML}`);
       continue;
     }
-    // Range.toString() skips <br>. Keep the exact selection, including any final newline.
+    // A range inside one code element clones only its text, which would otherwise be escaped as prose.
     if (ancestorElement?.closest("pre, code")) {
-      const text = ancestorElement.closest("pre")
-        ? preformattedText(container, range)
-        : range.toString();
+      const text = codeText(container);
       if (text) {
         texts.push(text);
         htmls.push(sanitizedHtmlFrom(container));
