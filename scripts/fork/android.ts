@@ -217,7 +217,7 @@ extensions.getByType(com.facebook.react.ReactExtension).extraPackagerArgs.addAll
     path.join(android, "gradlew"),
     [
       "--no-daemon",
-      "--max-workers=30",
+      "--max-workers=8",
       "--build-cache",
       "--console=plain",
       "-Pkotlin.compiler.execution.strategy=in-process",
