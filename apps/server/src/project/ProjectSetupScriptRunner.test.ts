@@ -443,6 +443,34 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
+  it.effect("keeps a fish parse error and exit status without the line editor's redraws", () =>
+    Effect.gen(function* () {
+      const invalid = 'node "${HOME:-.}/x.mjs" setup';
+      // Fits a canonical TTY line as written, but not once its quotes are escaped.
+      const quoted = `count${" 'item'".repeat(130)}`;
+      const { writes, emitOutput, outputLines, completion } = yield* setup({
+        shell: "/usr/bin/fish",
+        command: `${quoted}\n${invalid}\ntrue`,
+      });
+      yield* emitOutput("> \x1b[?2004h");
+      const submitted = yield* Queue.take(writes);
+      for (const line of submitted.split("\r")) {
+        expect(new TextEncoder().encode(`${line}\r`).byteLength).toBeLessThanOrEqual(1_023);
+      }
+      expect(submitted.replaceAll("'\\\r'", "").replaceAll("\\'", "'")).toContain(
+        `eval '${quoted}\r${invalid}\rtrue'; end; printf `,
+      );
+      const marker = submitted.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+      assert.isDefined(marker);
+      yield* emitOutput(`begin;\r\x1b[16Ceval \r\n${marker}\r\n`);
+      yield* emitOutput(
+        `fish: invalid variable\r\n${invalid}\r\n${marker}121\r\n⏎\r\n> \x1b[?2004h`,
+      );
+      expect(yield* completion).toMatchObject({ exitCode: 121 });
+      expect(yield* Queue.takeAll(outputLines)).toEqual(["fish: invalid variable", invalid]);
+    }),
+  );
+
   it.effect("skips the setup command if permission changes while the shell starts", () =>
     Effect.gen(function* () {
       let permitted = true;
