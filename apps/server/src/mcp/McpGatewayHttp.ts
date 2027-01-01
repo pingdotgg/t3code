@@ -272,19 +272,13 @@ const makeHandler = Effect.gen(function* () {
     const token = yield* whileRouted(oauth.accessToken(upstream));
     if (token === undefined) return revokedResponse;
     if (!(yield* authorized)) return revokedResponse;
-    // Without a sign-in only an answer counts: the server may have stopped asking for one.
-    const sent = yield* whileRouted(
-      token.value === undefined
-        ? send(undefined).pipe(Effect.orElseSucceed(() => undefined))
-        : send(token.value),
-    );
+    // Sent without a token too: the server may have stopped asking for a sign-in.
+    const sent = yield* whileRouted(send(token.value));
     if (sent === undefined) return revokedResponse;
-    if (sent.value === undefined || (token.value === undefined && sent.value.status >= 300)) {
-      return yield* signInRequired;
-    }
     let response = sent.value;
-    if (token.value !== undefined && response.status === 401) {
-      // The upstream may have revoked it early: refresh once, then ask for a new sign-in.
+    if (response.status === 401) {
+      // The upstream may have revoked it early, or a sign-in finished meanwhile: read it once more,
+      // then ask for a new sign-in.
       const next = yield* whileRouted(oauth.accessToken(upstream, token.value));
       if (next === undefined) return revokedResponse;
       if (next.value === undefined || next.value === token.value) return yield* signInRequired;

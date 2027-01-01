@@ -130,6 +130,7 @@ const mockUpstream = Effect.acquireRelease(
                 },
               );
             }
+            if (request.method === "GET") return json(405, {});
             const message = JSON.parse(body) as {
               id?: number;
               method: string;
@@ -906,10 +907,14 @@ it.live("a session opened after the sign-in ended takes the next one without a r
     );
     assert.strictEqual((yield* initialize).status, 401);
 
-    // A server that stopped asking for a sign-in is reached without one.
+    // A server that stopped asking for a sign-in is reached without one, its refusals included.
     upstream.refused.delete("");
     assert.strictEqual((yield* initialize).status, 200);
     assert.isUndefined(upstream.hits.at(-1)?.headers.authorization);
+    const listen = new Request("http://t3.local/mcp/up/logs", {
+      headers: { authorization: "Bearer session-a" },
+    });
+    assert.strictEqual((yield* Effect.promise(() => handler(listen))).status, 405);
 
     upstream.refused.add("");
     upstream.refused.delete("first");
