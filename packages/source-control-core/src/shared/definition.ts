@@ -357,6 +357,11 @@ export interface SourceControlDefinition {
    */
   readonly changeRequestCloseCommand?: RegExp;
   /**
+   * Matches the flag that makes that command leave the merge to the host, as `--auto` does, or
+   * that only takes such a request back. Unanchored, bounded by whitespace.
+   */
+  readonly changeRequestCloseLaterFlag?: RegExp;
+  /**
    * Matches a shell command that opens a change request with this host's CLI and prints its URL
    * on a line of its own. Absent for a host with no such CLI.
    */

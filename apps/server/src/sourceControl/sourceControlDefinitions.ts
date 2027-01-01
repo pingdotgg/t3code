@@ -21,11 +21,26 @@ const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_req
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
 const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
 
+const CLOSE_COMMANDS = sourceControlDefinitions.definitions.flatMap(
+  ({ changeRequestCloseCommand: close, changeRequestCloseLaterFlag: later }) =>
+    close === undefined
+      ? []
+      : [
+          {
+            close: new RegExp(close.source, `${close.flags}g`),
+            later,
+            laterWord: later && new RegExp(`^(?:${later.source})$`, later.flags),
+          },
+        ],
+);
+
 /**
  * The change request numbers a merge or close command names, or "any" when one names none, as a
- * bare `gh pr merge` on the checked-out branch or `gh stack merge` does.
+ * bare `gh pr merge` on the checked-out branch or `gh stack merge` does. A command that leaves the
+ * merge to the host, as `gh pr merge 19 --auto` does, ends none itself: undefined when every
+ * command in the input is one.
  */
-export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "any" {
+export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "any" | undefined {
   const [, script] = SHELL_WRAPPER.exec(input) ?? [];
   const command =
     script === undefined
@@ -35,11 +50,14 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
           ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
         ).join("");
   const named = new Set<number>();
-  for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
-    if (close === undefined) continue;
-    for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
+  let left = false;
+  for (const { close, later, laterWord } of CLOSE_COMMANDS) {
+    for (const match of command.matchAll(close)) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
       const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
+      // The words past the target are read only when the flag's text is somewhere in them.
+      const mayLeave = later?.test(args) === true;
+      let leaves = false;
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
       let end = -1;
@@ -53,13 +71,22 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
         const word = double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
+        if (mayLeave && laterWord?.test(word) === true) {
+          leaves = true;
+          break;
+        }
+        if (target !== undefined) continue;
         const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
         target = number ?? url;
-        if (target !== undefined) break;
+        if (target !== undefined && !mayLeave) break;
+      }
+      if (leaves) {
+        left = true;
+        continue;
       }
       if (target === undefined) return "any";
       named.add(Number(target));
     }
   }
-  return named.size === 0 ? "any" : named;
+  return named.size > 0 ? named : left ? undefined : "any";
 }
