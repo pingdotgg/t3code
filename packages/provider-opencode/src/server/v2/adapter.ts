@@ -1218,6 +1218,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
     const threads = new Map<string, ThreadState>();
+    type McpTarget = { readonly name: string; readonly directory: string };
+    const mcpKey = (mcp: McpTarget) => `${mcp.directory}\0${mcp.name}`;
+    // Native sessions of one app thread share its servers in a directory, as after a fresh context.
+    const mcpUsers = new Map<string, Set<ThreadState>>();
+    const claimMcp = (state: ThreadState, mcp: McpTarget) => {
+      const users = mcpUsers.get(mcpKey(mcp));
+      if (users === undefined) mcpUsers.set(mcpKey(mcp), new Set([state]));
+      else users.add(state);
+    };
+    /** True when no other loaded session uses the server. */
+    const releaseMcp = (state: ThreadState, mcp: McpTarget) => {
+      const users = mcpUsers.get(mcpKey(mcp));
+      users?.delete(state);
+      if (users?.size === 0) mcpUsers.delete(mcpKey(mcp));
+      return !mcpUsers.has(mcpKey(mcp));
+    };
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
@@ -5674,6 +5690,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // The user's stay tracked for removal: a server that only dropped its stream still holds them.
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
+        if (state.mcp !== undefined) releaseMcp(state, state.mcp);
         state.mcp = undefined;
         state.directoryInvalidation = Symbol();
         // The gap may have hidden a compaction.
@@ -6278,8 +6295,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return images;
     });
 
-    type McpTarget = { readonly name: string; readonly directory: string };
-
     // Gone counts as removed: OpenCode forgets runtime servers when it restarts or evicts a Location.
     const deleteMcp = (mcp: McpTarget, limit: Duration.Input) =>
       client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }).pipe(
@@ -6305,7 +6320,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       string,
       { readonly fiber: Fiber.Fiber<unknown, unknown>; removal?: Fiber.Fiber<boolean> }
     >();
-    const mcpWriteKey = (mcp: McpTarget) => `${mcp.directory}\0${mcp.name}`;
     // Longer than OpenCode holds a change back, so one it never answers does not block the next.
     const MCP_WRITE_TIMEOUT = "1 minute";
 
@@ -6313,7 +6327,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       mcp: McpTarget,
       request: Effect.Effect<A, E>,
     ) {
-      const key = mcpWriteKey(mcp);
+      const key = mcpKey(mcp);
       const previous = mcpWrites.get(key);
       const fiber = yield* Effect.suspend(() =>
         previous === undefined ? Effect.void : Fiber.await(previous.fiber),
@@ -6326,12 +6340,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return fiber;
     });
 
-    const addMcp = (mcp: McpTarget, config: Mcp.LocalConfig | Mcp.RemoteConfig) =>
+    /** `wanted` is asked once earlier changes to the server are done; false interrupts the caller. */
+    const addMcp = (
+      mcp: McpTarget,
+      config: Mcp.LocalConfig | Mcp.RemoteConfig,
+      wanted = () => true,
+    ) =>
       writeMcp(
         mcp,
-        client.mcp
-          .add({ server: mcp.name, location: { directory: mcp.directory }, config })
-          .pipe(Effect.timeout(MCP_WRITE_TIMEOUT)),
+        Effect.suspend(() =>
+          wanted()
+            ? client.mcp.add({ server: mcp.name, location: { directory: mcp.directory }, config })
+            : Effect.interrupt,
+        ).pipe(Effect.timeout(MCP_WRITE_TIMEOUT)),
       ).pipe(Effect.flatMap(Fiber.join));
 
     /** False when OpenCode refused or has not answered in time; the removal then goes on by itself. */
@@ -6339,10 +6360,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       mcp: McpTarget & { readonly start?: { readonly fiber: Fiber.Fiber<unknown> } },
     ) {
       if (mcp.start) yield* Fiber.interrupt(mcp.start.fiber);
-      let removal = mcpWrites.get(mcpWriteKey(mcp))?.removal;
+      let removal = mcpWrites.get(mcpKey(mcp))?.removal;
       if (removal === undefined) {
         removal = yield* writeMcp(mcp, deleteMcp(mcp, MCP_WRITE_TIMEOUT));
-        const write = mcpWrites.get(mcpWriteKey(mcp));
+        const write = mcpWrites.get(mcpKey(mcp));
         if (write?.fiber === removal) write.removal = removal;
       }
       return yield* Fiber.join(removal).pipe(
@@ -6394,10 +6415,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // One whose removal fails stays tracked, so the next turn or Stop retries it.
       state.userMcp = yield* Effect.filter(
         state.userMcp,
-        (mcp) =>
-          mcp.directory === directory && wanted.has(mcp.name)
-            ? Effect.succeed(true)
-            : removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
+        (mcp) => {
+          if (mcp.directory === directory && wanted.has(mcp.name)) return Effect.succeed(true);
+          releaseMcp(state, mcp);
+          return removeMcp(mcp).pipe(Effect.map((removed) => !removed));
+        },
         { concurrency: 8 },
       );
       let fresh = false;
@@ -6412,6 +6434,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.userMcp.push(mcp);
           fresh = true;
         }
+        claimMcp(state, mcp);
         return { server, mcp };
       });
       yield* Effect.forEach(
@@ -6438,11 +6461,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   });
             const target = { server: mcp.name, location: { directory } };
             const reconnecting = yield* Deferred.make<void>();
-            const fiber = yield* addMcp(mcp, config).pipe(
+            // With a shared server a start can outlive its session. It must not add the server back
+            // after the last user removed it, or touch the one a newer session added since.
+            const stillUsed = () => mcpUsers.get(mcpKey(mcp))?.has(state) === true;
+            const fiber = yield* addMcp(mcp, config, stillUsed).pipe(
               Effect.andThen(client.mcp.list({ location: { directory } })),
               // The answer can get lost, and asking again changes nothing.
               Effect.retry({ times: 2 }),
               Effect.flatMap(({ data }) => {
+                if (!stillUsed()) return Effect.void;
                 // Re-adding an unchanged config keeps its connection, or its failure.
                 const status = data.find(({ name }) => name === mcp.name)?.status.status;
                 if (status === "disabled") return client.mcp.connect(target);
@@ -6561,12 +6588,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.mcp.directory !== wanted.directory ||
           state.mcp.credential !== wanted.credential)
       ) {
+        releaseMcp(state, state.mcp);
         yield* removeMcp(state.mcp);
         state.mcp = undefined;
       }
       let mcpAvailable = false;
       if (wanted !== undefined) {
         const mcp: NonNullable<ThreadState["mcp"]> = (state.mcp ??= wanted);
+        claimMcp(state, mcp);
         if (mcp.start === undefined || mcp.start.fiber.pollUnsafe() !== undefined) {
           mcp.start = {
             fiber: yield* startT3Mcp(mcp, mcpSession!.endpoint).pipe(
@@ -7419,7 +7448,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     }),
                   },
                   "broken",
-                ).pipe(Effect.andThen(Effect.sync(() => threads.delete(sessionId)))),
+                ).pipe(
+                  Effect.andThen(
+                    Effect.sync(() => {
+                      threads.delete(sessionId);
+                      if (state.mcp !== undefined) releaseMcp(state, state.mcp);
+                      for (const mcp of state.userMcp) releaseMcp(state, mcp);
+                    }),
+                  ),
+                ),
             }),
             Effect.tapError((cause) =>
               state.active === turn
@@ -7879,9 +7916,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // Together: OpenCode can hold back every removal in a directory, and an unload is cut short.
         const [, stranded] = yield* Effect.all(
           [
-            state.mcp === undefined ? Effect.void : removeMcp(state.mcp),
+            state.mcp !== undefined && releaseMcp(state, state.mcp)
+              ? removeMcp(state.mcp)
+              : Effect.void,
             Effect.filter(
-              state.userMcp,
+              state.userMcp.filter((mcp) => releaseMcp(state, mcp)),
               (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
               { concurrency: 8 },
             ),

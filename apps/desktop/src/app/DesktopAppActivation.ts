@@ -82,8 +82,8 @@ function requestIdFromUnknown(value: unknown): string {
 async function prepareUnixDirectory(input: {
   readonly directory: string;
   readonly userId: number | undefined;
-}): Promise<boolean> {
-  const created = await NodeFSP.mkdir(input.directory, { recursive: true, mode: 0o700 });
+}): Promise<void> {
+  await NodeFSP.mkdir(input.directory, { recursive: true, mode: 0o700 });
   const stat = await NodeFSP.lstat(input.directory);
   if (!stat.isDirectory() || stat.isSymbolicLink()) {
     throw new Error(`${input.directory} is not a directory.`);
@@ -92,7 +92,6 @@ async function prepareUnixDirectory(input: {
     throw new Error(`${input.directory} is owned by another user.`);
   }
   await NodeFSP.chmod(input.directory, 0o700);
-  return created !== undefined;
 }
 
 async function inodeAt(path: string): Promise<number | null> {
@@ -227,13 +226,12 @@ export async function startDesktopAppControlServer(input: {
   const controller = new AbortController();
   const { signal } = controller;
   const reclaimOnce = async () => {
+    if (signal.aborted || input.directory === null) return;
     // Replacing an existing socket would let two apps trade the path indefinitely.
-    if (signal.aborted || input.directory === null || (await inodeAt(input.address)) !== null)
-      return;
-    if (await prepareUnixDirectory({ directory: input.directory, userId: input.userId })) {
-      // Directory watches follow inodes, so recreate the watch after directory replacement.
-      watchDirectory(input.directory);
-    }
+    if (!directoryReplaced && (await inodeAt(input.address)) !== null) return;
+    await prepareUnixDirectory({ directory: input.directory, userId: input.userId });
+    // Directory watches follow inodes, so recreate the watch after directory replacement.
+    watchDirectory(input.directory);
     const next = await bindUnix(input.directory, "claim-free").catch(
       (error: NodeJS.ErrnoException) => {
         if (error.code === "EEXIST") return null;
@@ -252,16 +250,23 @@ export async function startDesktopAppControlServer(input: {
     return run;
   };
   let watcher: NodeFS.FSWatcher | null = null;
+  let directoryReplaced = false;
   const watchDirectory = (directory: string) => {
     // Closing a directory watch can block Electron's main thread on the macOS FSEvents daemon.
     if (input.platform === "darwin") return;
     watcher?.close();
     watcher = null;
     try {
-      watcher = NodeFS.watch(directory, { persistent: false }, () => {
+      watcher = NodeFS.watch(directory, { persistent: false }, (event, filename) => {
+        // A watch reports its own directory being moved or deleted under the directory's name.
+        // Inodes cannot tell: ext4 gives a deleted directory's inode to its replacement.
+        if (event === "rename" && filename === NodePath.basename(directory)) {
+          directoryReplaced = true;
+        }
         reclaim().catch(input.onReclaimError);
       });
       watcher.on("error", input.onReclaimError);
+      directoryReplaced = false;
     } catch (error) {
       input.onReclaimError(error);
     }
