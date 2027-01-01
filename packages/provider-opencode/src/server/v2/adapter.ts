@@ -3457,8 +3457,40 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       const completedAt = yield* DateTime.now;
+      const history = [...turn.texts.values()].some((open) => open.replay?.pending)
+        ? yield* client.message
+            .list({ sessionID: Session.ID.make(state.sessionId), order: "desc", limit: 50 })
+            .pipe(
+              Effect.timeout("1 second"),
+              Effect.map((page) => page.data),
+              Effect.orElseSucceed(() => []),
+            )
+        : [];
       for (const open of turn.texts.values()) {
-        yield* emitText(state, turn, open.block, open.kind, (text) => text, true);
+        yield* emitText(
+          state,
+          turn,
+          open.block,
+          open.kind,
+          (text) => {
+            const replay = open.replay;
+            if (!replay?.pending) return text;
+            const message = history.find((item) => item.id === open.block.assistantMessageID);
+            if (message?.type === "assistant") {
+              const part = message.content.filter((item) => item.type === open.kind)[
+                open.block.ordinal
+              ];
+              if (
+                (part?.type === "text" || part?.type === "reasoning") &&
+                part.text.startsWith(text)
+              )
+                return part.text;
+            }
+            // Without newer history, the pending prefix may already be in the snapshot.
+            return text;
+          },
+          true,
+        );
       }
       for (const id of turn.tools.keys()) {
         if ([...state.imageJobs.values()].some((job) => job.turn === turn && job.toolId === id))
@@ -5427,10 +5459,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   block,
                   part.type,
                   (text, entry) => {
-                    entry.replay = undefined;
                     if (open && !part.text.startsWith(text)) return text;
                     const gap = part.text.slice(text.length);
-                    if (open && gap !== "") entry.replay = { gap, pending: "" };
+                    if (!open) entry.replay = undefined;
+                    else if (entry.replay?.pending) {
+                      // pastReplay has aligned the gap with the buffered prefix.
+                      entry.replay.gap += gap;
+                    } else if (gap !== "") entry.replay = { gap, pending: "" };
                     return part.text;
                   },
                   !open,
