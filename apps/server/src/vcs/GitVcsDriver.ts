@@ -649,7 +649,7 @@ export class GitVcsDriver extends Context.Service<
     ) => Effect.Effect<void, GitCommandError>;
     /**
      * Forgets the worktree at `path` when its folder is missing or empty, and the one on `branch`
-     * when its folder is missing.
+     * when its folder is missing. Keeps registrations whose index cannot be verified clean.
      */
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
