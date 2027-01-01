@@ -271,6 +271,7 @@ function AddTrackedFolderDialog(props: {
   readonly onClose: () => void;
 }) {
   const inputId = useId();
+  // `props.busy` is also true while the folder list refreshes, which must not lock the path field.
   const [submitting, setSubmitting] = useState(false);
   const busy = submitting || props.busy;
   const m = useMessages();
