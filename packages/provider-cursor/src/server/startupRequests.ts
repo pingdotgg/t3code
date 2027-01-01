@@ -5,7 +5,6 @@ interface PluginResponse {
 }
 
 export interface CursorStartupRequests {
-  readonly signal: AbortSignal;
   readonly plugins: <Response extends PluginResponse>(
     transport: object,
     load: () => Promise<Response>,
@@ -13,57 +12,47 @@ export interface CursorStartupRequests {
   ) => Promise<Response>;
 }
 
+// While the SDK prepares a run, several of its services read the same plugin list. The @cursor/sdk
+// patch sends those reads through this hook. The hook is global: async context finds the send.
 const STARTUP_REQUESTS_HOOK = Symbol.for("@cursor/sdk.startupRequests");
 const startupRequests = new NodeAsyncHooks.AsyncLocalStorage<{
-  readonly requests: CursorStartupRequests;
-  active: boolean;
+  requests: CursorStartupRequests | undefined;
 }>();
 
-/** Shares dashboard reads only while this local send prepares its prompt. */
+function makeStartupRequests(): CursorStartupRequests {
+  const plugins = new Map<object, Promise<PluginResponse>>();
+  return {
+    plugins: async <Response extends PluginResponse>(
+      transport: object,
+      load: () => Promise<Response>,
+      refresh = false,
+    ) => {
+      let read = plugins.get(transport) as Promise<Response> | undefined;
+      if (read === undefined || refresh) {
+        const pending = load().catch((cause: unknown) => {
+          if (plugins.get(transport) === pending) plugins.delete(transport);
+          throw cause;
+        });
+        plugins.set(transport, pending);
+        read = pending;
+      }
+      return (await read).clone() as Response;
+    },
+  };
+}
+
+/** Shares plugin list reads until `close` is called or `start` settles. */
 export async function withCursorStartupRequests<A>(
-  signal: AbortSignal,
   start: (close: () => void) => Promise<A>,
 ): Promise<A> {
   const hooks = globalThis as Record<symbol, unknown>;
-  hooks[STARTUP_REQUESTS_HOOK] ??= () => {
-    const scope = startupRequests.getStore();
-    return scope?.active ? scope.requests : undefined;
-  };
-  const controller = new AbortController();
-  const plugins = new Map<object, Promise<PluginResponse>>();
-  const scope = {
-    active: !signal.aborted,
-    requests: {
-      signal: controller.signal,
-      plugins: async <Response extends PluginResponse>(
-        transport: object,
-        load: () => Promise<Response>,
-        refresh = false,
-      ): Promise<Response> => {
-        if (!scope.active) return (await load()).clone() as Response;
-        let read = plugins.get(transport);
-        if (read === undefined || refresh) {
-          const pending = Promise.resolve()
-            .then(load)
-            .catch((cause: unknown) => {
-              if (plugins.get(transport) === pending) plugins.delete(transport);
-              throw cause;
-            });
-          plugins.set(transport, pending);
-          read = pending;
-        }
-        return (await read).clone() as Response;
-      },
-    } satisfies CursorStartupRequests,
+  hooks[STARTUP_REQUESTS_HOOK] ??= () => startupRequests.getStore()?.requests;
+  const scope: { requests: CursorStartupRequests | undefined } = {
+    requests: makeStartupRequests(),
   };
   const close = () => {
-    scope.active = false;
-    plugins.clear();
-    signal.removeEventListener("abort", close);
-    controller.abort(signal.reason);
+    scope.requests = undefined;
   };
-  signal.addEventListener("abort", close, { once: true });
-  if (signal.aborted) close();
   try {
     return await startupRequests.run(scope, () => start(close));
   } finally {

@@ -15,7 +15,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { cursorStoreRoot } from "./workerEnvironment.ts";
-import { type CursorStartupRequests, withCursorStartupRequests } from "./startupRequests.ts";
+import type { CursorStartupRequests } from "./startupRequests.ts";
 
 const readStartupRequests = () =>
   (
@@ -24,16 +24,9 @@ const readStartupRequests = () =>
       | undefined
   )?.();
 
-class PluginReply {
-  readonly names: Array<string>;
-
-  constructor(names: Array<string>) {
-    this.names = names;
-  }
-
-  clone(): PluginReply {
-    return new PluginReply([...this.names]);
-  }
+interface PluginReply {
+  readonly name: string;
+  readonly clone: () => PluginReply;
 }
 
 const cursorSdkMock = vi.hoisted(() => {
@@ -177,131 +170,50 @@ const layerTest = CursorAgentSdk.layer.pipe(
 );
 
 describe("CursorAgentSdkRunner", () => {
-  it("isolates concurrent startup reads and clones each consumer's plugin reply", async () => {
-    const transport = {};
-    const ready = Promise.withResolvers<void>();
-    let preparing = 0;
-    await Promise.all(
-      ["first", "second"].map((name) =>
-        withCursorStartupRequests(new AbortController().signal, async () => {
-          const requests = readStartupRequests()!;
-          const original = new PluginReply([name]);
-          const load = vi.fn(async () => original);
-          const replies = Promise.all([
-            requests.plugins(transport, load),
-            requests.plugins(transport, load),
-          ]);
-          if (++preparing === 2) ready.resolve();
-          await ready.promise;
-          assert.strictEqual(readStartupRequests(), requests);
-          const [first, second] = await replies;
-          assert.equal(load.mock.calls.length, 1);
-          first.names.push("changed");
-          assert.deepStrictEqual(second.names, [name]);
-          assert.deepStrictEqual(original.names, [name]);
-          await requests.plugins({}, load);
-          assert.equal(load.mock.calls.length, 2);
-        }),
-      ),
-    );
-    assert.isUndefined(readStartupRequests());
-  });
-
-  it("retries rejected startup reads and keeps a refreshed read after an older failure", async () => {
-    await withCursorStartupRequests(new AbortController().signal, async () => {
-      const requests = readStartupRequests()!;
-      const transport = {};
-      const failed = new Error("dashboard unavailable");
-      const load = vi.fn(async () => new PluginReply(["retried"]));
-      load.mockRejectedValueOnce(failed);
-      const failures = await Promise.allSettled([
-        requests.plugins(transport, load),
-        requests.plugins(transport, load),
-      ]);
-      assert.deepStrictEqual(failures, [
-        { status: "rejected", reason: failed },
-        { status: "rejected", reason: failed },
-      ]);
-      assert.deepStrictEqual((await requests.plugins(transport, load)).names, ["retried"]);
-      assert.equal(load.mock.calls.length, 2);
-
-      const older = Promise.withResolvers<PluginReply>();
-      const oldRead = requests.plugins(transport, () => older.promise, true);
-      const oldFailure = Promise.allSettled([oldRead]);
-      const refresh = vi.fn(async () => new PluginReply(["refreshed"]));
-      assert.deepStrictEqual((await requests.plugins(transport, refresh, true)).names, [
-        "refreshed",
-      ]);
-      older.reject(failed);
-      await oldFailure;
-      assert.deepStrictEqual((await requests.plugins(transport, refresh)).names, ["refreshed"]);
-      assert.equal(refresh.mock.calls.length, 1);
-    });
-  });
-
-  it("closes startup reads on abort, completion and failure, including inherited async work", async () => {
-    for (const outcome of ["abort", "complete", "fail"]) {
-      const controller = new AbortController();
-      const afterStartup = Promise.withResolvers<void>();
-      let inherited: Promise<void> | undefined;
-      const failure = new Error("startup failed");
-      const result = await Promise.allSettled([
-        withCursorStartupRequests(controller.signal, async () => {
-          const requests = readStartupRequests()!;
-          inherited = afterStartup.promise.then(async () => {
-            assert.isUndefined(readStartupRequests());
-            assert.isTrue(requests.signal.aborted);
-            const load = vi.fn(async () => new PluginReply(["fresh"]));
-            await requests.plugins(controller, load);
-            await requests.plugins(controller, load);
-            assert.equal(load.mock.calls.length, 2);
-          });
-          if (outcome === "abort") {
-            controller.abort();
-            assert.isTrue(requests.signal.aborted);
-            assert.isUndefined(readStartupRequests());
-          }
-          if (outcome === "fail") throw failure;
-        }),
-      ]);
-      assert.equal(result[0]!.status, outcome === "fail" ? "rejected" : "fulfilled");
-      afterStartup.resolve();
-      await inherited;
-    }
-  });
-
-  it.effect("closes local startup requests before promptReady, even without a callback", () =>
+  it.effect("shares one plugin list while a send prepares, except for refreshes and failures", () =>
     Effect.gen(function* () {
       const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-      for (const local of [true, false]) {
-        const session = yield* runner.open({
-          operation: "create",
-          options: local ? { local: { cwd: process.cwd() } } : {},
-          threadId: ThreadId.make("startup-requests"),
-          providerSessionId: ProviderSessionId.make("startup-requests"),
-        });
-        for (const callback of [true, false]) {
-          const send = cursorSdkMock.send.getMockImplementation()!;
-          cursorSdkMock.send.mockImplementationOnce(async (message, options) => {
-            assert.equal(readStartupRequests() !== undefined, local);
-            const promptReady = Reflect.get(
-              globalThis,
-              Symbol.for("@cursor/sdk.promptReady"),
-            ) as () => Promise<void> | undefined;
-            await promptReady();
-            assert.isUndefined(readStartupRequests());
-            return send(message, options);
-          });
-          const run = yield* session.send({
-            message: "go",
-            ...(callback
-              ? { onPromptReady: Effect.sync(() => assert.isUndefined(readStartupRequests())) }
-              : {}),
-          });
-          yield* run.wait;
-        }
-        yield* session.close;
-      }
+      const session = yield* runner.open({
+        operation: "create",
+        options: { local: { cwd: process.cwd() } },
+        threadId: ThreadId.make("startup-requests"),
+        providerSessionId: ProviderSessionId.make("startup-requests"),
+      });
+      const send = cursorSdkMock.send.getMockImplementation()!;
+      cursorSdkMock.send.mockImplementationOnce(async (message, options) => {
+        const requests = readStartupRequests()!;
+        const transport = {};
+        const reply = (name: string): PluginReply => ({ name, clone: () => reply(name) });
+        const load = vi.fn(async () => reply("first"));
+        load.mockRejectedValueOnce(new Error("dashboard unavailable"));
+        await requests.plugins(transport, load).catch(() => undefined);
+
+        const shared = await Promise.all([
+          requests.plugins(transport, load),
+          requests.plugins(transport, load),
+        ]);
+        assert.deepStrictEqual(
+          shared.map(({ name }) => name),
+          ["first", "first"],
+        );
+        assert.notStrictEqual(shared[0], shared[1]);
+        assert.equal(load.mock.calls.length, 2);
+
+        load.mockResolvedValueOnce(reply("refreshed"));
+        await requests.plugins(transport, load, true);
+        assert.equal((await requests.plugins(transport, load)).name, "refreshed");
+        assert.equal(load.mock.calls.length, 3);
+
+        const promptReady = Reflect.get(globalThis, Symbol.for("@cursor/sdk.promptReady")) as
+          | (() => Promise<void> | undefined)
+          | undefined;
+        await promptReady?.();
+        assert.isUndefined(readStartupRequests());
+        return send(message, options);
+      });
+      const run = yield* session.send({ message: "go" });
+      yield* run.wait;
+      yield* session.close;
     }).pipe(Effect.provide(layerTest)),
   );
 

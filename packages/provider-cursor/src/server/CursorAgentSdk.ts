@@ -1089,24 +1089,19 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             sendInput.summarize === true
               ? startSdkRun(signal)
               : mcpLeases.run(sendInput.options?.mcpServers, () => startSdkRun(signal));
-          const startWhenReady = (signal: AbortSignal) => {
-            const start = (closeStartupRequests = () => {}) =>
+          const startWhenReady = (signal: AbortSignal) =>
+            withCursorStartupRequests((closeStartupRequests) =>
               listeningForPromptReady(
-                () => {
+                async () => {
                   closeStartupRequests();
-                  return onPromptReady === undefined
-                    ? Promise.resolve()
-                    : Effect.runPromiseWith(context)(onPromptReady, {
-                        signal: startSignalFor(signal),
-                      });
+                  if (onPromptReady === undefined) return;
+                  await Effect.runPromiseWith(context)(onPromptReady, {
+                    signal: startSignalFor(signal),
+                  });
                 },
                 () => startLeasedRun(signal),
-              );
-            if (input.options.local !== undefined) {
-              return withCursorStartupRequests(startSignalFor(signal), start);
-            }
-            return onPromptReady === undefined ? startLeasedRun(signal) : start();
-          };
+              ),
+            );
           const startRun = () =>
             Effect.tryPromise({
               try: (signal) =>
