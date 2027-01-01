@@ -2003,6 +2003,18 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     if (thoughtAnchor !== null && lastUserMessage?.key !== thoughtAnchor.lastUserMessageKey) {
       // A sent message takes the view back from the thought, wherever the thread opens.
       setThoughtAnchor(null);
+    } else if (
+      thoughtAnchor?.rowId != null &&
+      !presented.findLast(
+        (entry) =>
+          entry.type === "work-toggle" && entry.live && entry.groupId === thoughtAnchor.groupId,
+      )
+    ) {
+      // Release before publishing the reply, without restoring an older opening or jump anchor.
+      setThoughtAnchor((current) =>
+        current === thoughtAnchor ? { ...current, rowId: null } : current,
+      );
+      return;
     }
     if (jumpId !== null) {
       const step = threadMessageJumpStep({
