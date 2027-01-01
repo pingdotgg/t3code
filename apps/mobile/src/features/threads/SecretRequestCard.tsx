@@ -212,7 +212,7 @@ function PendingSecretRequestForm(props: {
         </Text>
         {item.reason.trim() ? (
           <Text
-            className="font-sans text-sm leading-5 text-foreground-muted"
+            className="font-sans text-sm text-foreground-muted"
             selectable
             style={{ writingDirection: textDirection(item.reason) }}
           >

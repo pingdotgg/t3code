@@ -160,14 +160,14 @@ function LinkSeveralSheet(props: {
         contentContainerClassName="gap-5 p-5"
         contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
       >
-        <Text className="font-sans text-sm leading-5 text-foreground-muted">
+        <Text className="font-sans text-sm text-foreground-muted">
           <T>
             Agents here can then launch, message and wait on threads on each machine you pick. Each
             appears under Clients in that machine's Sharing & access, where it can be revoked.
           </T>
         </Text>
         {candidates.length === 0 ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted">
+          <Text className="font-sans text-sm text-foreground-muted">
             <T>This app knows no other machines. Add them under Environments first.</T>
           </Text>
         ) : (
@@ -175,7 +175,7 @@ function LinkSeveralSheet(props: {
             {linksState === "loading" ? (
               <Text
                 accessibilityLiveRegion="polite"
-                className="font-sans text-sm leading-5 text-foreground-muted"
+                className="font-sans text-sm text-foreground-muted"
               >
                 <T>Checking which machines are already linked…</T>
               </Text>
@@ -183,7 +183,7 @@ function LinkSeveralSheet(props: {
               <View className="gap-2">
                 <Text
                   accessibilityLiveRegion="polite"
-                  className="font-sans text-sm leading-5 text-danger-foreground"
+                  className="font-sans text-sm text-danger-foreground"
                 >
                   {gt`Could not check which machines are already linked, so none can be picked: ${{ error: links.error ?? "" }}`}
                 </Text>
@@ -297,7 +297,7 @@ function LinkSeveralSheet(props: {
         {outcomes.size > 0 && !busy ? (
           <Text
             accessibilityLiveRegion="polite"
-            className="font-sans text-sm leading-5 text-foreground-muted"
+            className="font-sans text-sm text-foreground-muted"
           >
             {summary.failed.length === 0
               ? gt`${plural(

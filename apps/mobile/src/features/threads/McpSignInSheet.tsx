@@ -179,7 +179,7 @@ export function McpSignInSheet(props: {
         contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
         keyboardShouldPersistTaps="handled"
       >
-        <Text className="font-sans text-sm leading-5 text-foreground-muted">
+        <Text className="font-sans text-sm text-foreground-muted">
           <T>
             Approve access in your browser. It then opens a page that may not load: copy that page's
             address and paste it here.
