@@ -748,7 +748,9 @@ export class VoiceInputController {
           live?.text ??
           (await runTranscriptionOperation(async () => {
             try {
-              if (transcription.streaming) return await transcription.streaming.finish({ signal });
+              // A retry already has its file; its stream failed before.
+              if (transcription.streaming && !completedUri)
+                return await transcription.streaming.finish({ signal });
             } catch (error) {
               // The web recorder saves a streamed recording only once its stream has failed.
               recordingUri ??= this.dependencies.recorder.uri;

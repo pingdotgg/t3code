@@ -101,8 +101,9 @@ vi.mock("../state/presentation", async () => {
       presentationAtom: (environmentId: string) =>
         Atom.make((get) => {
           const refresh = () => get.refreshSelf();
-          mocks.refreshPresentations.add(refresh);
-          get.addFinalizer(() => mocks.refreshPresentations.delete(refresh));
+          const { refreshPresentations } = mocks;
+          refreshPresentations.add(refresh);
+          get.addFinalizer(() => refreshPresentations.delete(refresh));
           return mocks.connected.has(environmentId)
             ? {
                 entry: { target: { label: environmentId } },
@@ -299,6 +300,8 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.microphoneRequests = [];
   mocks.transcribeCalls = [];
   mocks.sentOn = [];
+  mocks.refreshPresentations = new Set();
+  mocks.onStatus = undefined;
   mocks.cleanupCalls = [];
   mocks.cleanupDraft.mockClear();
   mocks.cleanupOptions = [];
