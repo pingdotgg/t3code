@@ -410,6 +410,42 @@ export const DeviceSettings = Schema.Struct({
 });
 export type DeviceSettings = typeof DeviceSettings.Type;
 
+/** The extra key that ISO keyboards have next to the left Shift. */
+export const ISO_KEY_USAGE = 0x64;
+/** The HID usages behind the characters of each `DeviceKeyboardKeys` level, in order. */
+export const DEVICE_KEYBOARD_USAGES: ReadonlyArray<number> = [
+  ...Array.from({ length: 36 }, (_, index) => 0x04 + index),
+  0x2d,
+  0x2e,
+  0x2f,
+  0x30,
+  0x31,
+  0x33,
+  0x34,
+  0x35,
+  0x36,
+  0x37,
+  0x38,
+  ISO_KEY_USAGE,
+];
+
+/** What the keys of a hardware keyboard layout type. */
+export const DeviceKeyboardKeys = Schema.Struct({
+  /**
+   * One string each for no modifier, Shift, Option, and Option+Shift. Each has one character per
+   * key, in the order of `DEVICE_KEYBOARD_USAGES`. A space is a key that types nothing or is a
+   * dead key.
+   */
+  levels: Schema.Array(Schema.String),
+  /** By index into the joined levels: each base character, followed by its accented character. */
+  deadKeys: Schema.Record(Schema.String, Schema.String),
+});
+export type DeviceKeyboardKeys = typeof DeviceKeyboardKeys.Type;
+
+/** An iOS simulator's hardware keyboard layout. Null when it, or its keys, are not known. */
+export const DeviceKeyboardLayout = Schema.NullOr(DeviceKeyboardKeys);
+export type DeviceKeyboardLayout = typeof DeviceKeyboardLayout.Type;
+
 export const DeviceForegroundApp = Schema.Struct({
   id: Schema.String,
   name: Schema.optional(Schema.String),

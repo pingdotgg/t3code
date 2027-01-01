@@ -21,6 +21,7 @@ import {
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
   type DeviceHostSummary,
+  type DeviceKeyboardLayout,
   DeviceHostId,
   DeviceId,
   DeviceHostUnavailableError,
@@ -71,7 +72,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ServerSettings from "../serverSettings.ts";
 import { isLocalSshDeviceHost, remoteSshDeviceHosts } from "./localSshDeviceHost.ts";
 
-import { readDeviceDetail, runDeviceAction } from "./DeviceActions.ts";
+import { readDeviceDetail, readIosKeyboardLayout, runDeviceAction } from "./DeviceActions.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -247,6 +248,10 @@ export class DeviceService extends Context.Service<
     readonly stopLocalHelpers: Effect.Effect<void>;
     readonly shutdown: (input: DeviceShutdownInput) => Effect.Effect<void, DeviceError>;
     readonly detail: (input: DeviceDetailInput) => Effect.Effect<DeviceDetail, DeviceError>;
+    readonly keyboardLayout: (input: {
+      readonly hostId: DeviceHostId;
+      readonly deviceId: DeviceId;
+    }) => Effect.Effect<DeviceKeyboardLayout, DeviceError>;
     readonly action: (input: DeviceActionInput) => Effect.Effect<DeviceDetail, DeviceError>;
     readonly screenshot: (input: {
       readonly hostId?: DeviceHostId | undefined;
@@ -1371,6 +1376,15 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     },
   );
 
+  const keyboardLayout: DeviceService["Service"]["keyboardLayout"] = Effect.fn(
+    "DeviceService.keyboardLayout",
+  )(function* (input) {
+    const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
+    // Cloud hosts, which have an upstream, cannot run the commands that read it.
+    if (device.platform !== "ios" || ready.upstream) return null;
+    return yield* readIosKeyboardLayout(ready.run, device.id);
+  });
+
   const action: DeviceService["Service"]["action"] = Effect.fn("DeviceService.action")(
     function* (input) {
       const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
@@ -1656,6 +1670,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       ),
       shutdown,
       detail,
+      keyboardLayout,
       action,
       screenshot,
       locateDevice,

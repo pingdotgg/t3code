@@ -15,6 +15,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type { DeviceHostReady } from "./DeviceHost.ts";
+import { decodeIosKeyboardLayout } from "./iosKeyboardLayout.ts";
 
 type Runner = DeviceHostReady["run"];
 
@@ -480,6 +481,16 @@ export const readDeviceDetail = Effect.fn("DeviceActions.readDetail")(function* 
 const quiet = <A, E>(effect: Effect.Effect<A, E>) =>
   effect.pipe(Effect.orElseSucceed((): A | undefined => undefined));
 
+const isOperationError = Schema.is(DeviceOperationError);
+/** The command timed out, did not start, or lost its SSH connection. */
+const NOT_RUN_EXIT_CODES = new Set<number | undefined>([124, 127, 255]);
+const isNotRunError = (error: unknown): error is DeviceOperationError =>
+  isOperationError(error) && NOT_RUN_EXIT_CODES.has(error.exitCode);
+
+/** Like `quiet`, but still fails when the host did not run the command. */
+const quietIfRun = <A>(effect: Effect.Effect<A, DeviceOperationError | Schema.SchemaError>) =>
+  effect.pipe(Effect.catchIf(isNotRunError, Effect.fail, () => Effect.undefined));
+
 const readIos = Effect.fn("DeviceActions.readIos")(function* (
   ready: DeviceHostReady,
   udid: string,
@@ -528,6 +539,115 @@ const readIos = Effect.fn("DeviceActions.readIos")(function* (
       : {}),
   };
   return { settings, foregroundApp: null };
+});
+
+const decodeInputModes = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      UIKeyboardDefaultLanguageInputModes: Schema.optional(
+        Schema.Record(Schema.String, Schema.Array(Schema.String)),
+      ),
+      UIKeyboardSupportedInputModes: Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          Hardware: Schema.optional(Schema.Struct({ Layout: Schema.optional(Schema.String) })),
+          HWLayouts: Schema.optional(Schema.Array(Schema.String)),
+        }),
+      ),
+    }),
+  ),
+);
+
+const modeOf = (keyboard: string | undefined) => keyboard?.split("@")[0];
+
+/** The layout iOS picks for a keyboard, or for a language's default keyboard. */
+const readDefaultLayoutName = Effect.fn("DeviceActions.readDefaultLayoutName")(function* (
+  run: Runner,
+  root: string,
+  { listedMode, language }: { listedMode: string | undefined; language: string | undefined },
+) {
+  const parts = (listedMode ?? language ?? "").split(/[_-]/);
+  const base = parts[0] ?? "";
+  if (!/^[a-z]+$/.test(base)) return undefined;
+  const plist = `${root}/System/Library/TextInput/TextInput_${base}.bundle/InputMode_${base}.plist`;
+  const modes = yield* run("plutil", ["-convert", "json", "-o", "-", plist]).pipe(
+    Effect.flatMap(ok("readKeyboard")),
+    Effect.flatMap(decodeInputModes),
+  );
+  const mode =
+    listedMode ??
+    parts
+      .map((_, i) => parts.slice(0, parts.length - i).join("_"))
+      .map((key) => modeOf(modes.UIKeyboardDefaultLanguageInputModes?.[key]?.[0]))
+      .find((value) => value !== undefined);
+  const supported = mode ? modes.UIKeyboardSupportedInputModes[mode] : undefined;
+  return supported?.Hardware?.Layout ?? supported?.HWLayouts?.[0];
+});
+
+const readLayoutKeys = Effect.fn("DeviceActions.readLayoutKeys")(function* (
+  run: Runner,
+  root: string,
+  layout: string,
+) {
+  const bundle = `${root}/System/Library/KeyboardLayouts/USBKeyboardLayouts.bundle`;
+  const file = yield* run("plutil", [
+    "-extract",
+    `${layout}.KeyLayoutFileName`,
+    "raw",
+    "-o",
+    "-",
+    `${bundle}/USBKeyboardLayouts.plist`,
+  ]).pipe(Effect.flatMap(ok("readKeyboard")));
+  const encoded = yield* run("base64", ["-i", `${bundle}/uchrs/${file.trim()}`]).pipe(
+    Effect.flatMap(ok("readKeyboard")),
+  );
+  return yield* Effect.try({
+    try: () => decodeIosKeyboardLayout(Buffer.from(encoded, "base64")),
+    catch: (cause) =>
+      new DeviceOperationError({ operation: "readKeyboard", reason: "command_failed", cause }),
+  });
+});
+
+/** What an iOS simulator's hardware keyboard types, or null when its settings do not tell. */
+// Measured on iOS 27: iOS reads AppleKeyboards only when AppleKeyboardsExpanded is 1. The keyboard
+// in use is the one KeyboardsCurrentAndNext names first, which can still name a removed keyboard,
+// else the first one. Without a list it is the default keyboard of the first language.
+// hw=Automatic, or no list, means the keyboard's default layout in the runtime's InputMode plist.
+export const readIosKeyboardLayout = Effect.fn("DeviceActions.readIosKeyboardLayout")(function* (
+  run: Runner,
+  udid: string,
+) {
+  const read = (...args: Array<string>) => quietIfRun(simctl(run, udid, args, "readKeyboard"));
+  const defaults = (domain: string, key: string) => read("spawn", "defaults", "read", domain, key);
+  const items = (list: string | undefined) =>
+    [...(list ?? "").matchAll(/^\s+"?([^",\n]+)/gm)].map((match) => match[1] ?? "");
+
+  // The panel takes no input until this answers, and each command takes a noticeable moment.
+  const [expanded, current, keyboards, languages, simulatorRoot] = yield* Effect.all(
+    [
+      defaults("-g", "AppleKeyboardsExpanded"),
+      defaults("com.apple.keyboard.preferences", "KeyboardsCurrentAndNext"),
+      defaults("-g", "AppleKeyboards"),
+      defaults("-g", "AppleLanguages"),
+      read("getenv", "SIMULATOR_ROOT"),
+    ],
+    { concurrency: "unbounded" },
+  );
+  const root = simulatorRoot?.trim();
+  if (!root) return null;
+
+  const listed = expanded?.trim() === "1" ? items(keyboards) : [];
+  const currentMode = modeOf(items(current)[0]);
+  const keyboard = listed.find((item) => modeOf(item) === currentMode) ?? listed[0];
+  const [, listedMode, listedLayout] = keyboard?.match(/^([^@]+)@.*hw=([^;]+)/) ?? [];
+  const layout =
+    listedLayout && listedLayout !== "Automatic"
+      ? listedLayout
+      : yield* quietIfRun(
+          readDefaultLayoutName(run, root, { listedMode, language: items(languages)[0] }),
+        );
+  if (!layout) return null;
+  return (yield* quietIfRun(readLayoutKeys(run, root, layout))) ?? null;
 });
 
 const isColorFilter = (value: unknown): value is DeviceSettings["colorFilter"] & string =>

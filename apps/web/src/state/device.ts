@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { createDeviceEnvironmentAtoms } from "@t3tools/client-runtime/state/device";
 import {
   type DeviceHubAccess,
+  readDeviceHubAccess,
   resolveDeviceHubAccess,
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
@@ -13,7 +14,6 @@ import { useMessages } from "gt-react";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -60,7 +60,7 @@ export function useDeviceState(environmentId: EnvironmentId | null): {
   };
 }
 
-const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+const createDeviceHubAccessAtom = (environmentId: EnvironmentId) =>
   connectionAtomRuntime
     .atom((get) => {
       const prepared = Option.getOrNull(
@@ -69,7 +69,10 @@ const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
       if (prepared === null) return Effect.never;
       return resolveDeviceHubAccess({ prepared, hubBasePath: EMPTY_DEVICE_STATE.hubBasePath });
     })
-    .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`device-hub-access:${environmentId}`)),
+    .pipe(Atom.withLabel(`device-hub-access:${environmentId}`));
+
+const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+  createDeviceHubAccessAtom(environmentId).pipe(Atom.setIdleTTL(60_000)),
 );
 
 export function useDeviceHubAccess(
@@ -99,13 +102,15 @@ export function renewDeviceHubAccess(
 ): Promise<DeviceHubAccess | null> {
   const atom = deviceHubAccessAtom(environmentId);
   appAtomRegistry.refresh(atom);
-  return Effect.runPromise(
-    AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true }).pipe(
-      Effect.map((access) => ({ ...access, query: { ...access.query, hostId } })),
-      Effect.timeout("10 seconds"),
-      Effect.orElseSucceed(() => null),
-    ),
-  );
+  return readDeviceHubAccess(appAtomRegistry, atom, hostId);
+}
+
+/** Like `renewDeviceHubAccess`, but streams that use the shared access keep running. */
+export function mintDeviceHubAccess(
+  environmentId: EnvironmentId,
+  hostId: string,
+): Promise<DeviceHubAccess | null> {
+  return readDeviceHubAccess(appAtomRegistry, createDeviceHubAccessAtom(environmentId), hostId);
 }
 
 export interface DeviceDetailKey {

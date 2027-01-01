@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { start, stop } from "./device-stream.browser";
+import { accessRenewed, start, stop } from "./device-stream.browser";
 
 const envelope = (tag: number, payload: number[]) => {
   const length = 1 + payload.length;
@@ -34,20 +34,31 @@ function viewerFixture(supported: boolean) {
     },
   );
   vi.stubGlobal("EncodedVideoChunk", vi.fn());
-  vi.stubGlobal(
-    "WebSocket",
-    class {
-      static OPEN = 1;
-      readyState = 0;
-      send() {}
-      close() {}
-    },
-  );
+  const sockets: Socket[] = [];
+  class Socket {
+    static OPEN = 1;
+    readyState = 1;
+    onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
+    constructor() {
+      sockets.push(this);
+    }
+    send() {}
+    close() {}
+  }
+  vi.stubGlobal("WebSocket", Socket);
   const videoBodies: ReadableStreamDefaultController<Uint8Array>[] = [];
   const requested: string[] = [];
-  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
-    requested.push(new URL(url).pathname);
-    if (!url.includes("stream.avcc")) return Promise.resolve(new Response(null));
+  const posted: unknown[] = [];
+  vi.stubGlobal("fetch", (input: string, init: RequestInit) => {
+    const url = new URL(input);
+    requested.push(url.pathname);
+    if (url.pathname.endsWith("/foreground")) {
+      const renewed = url.searchParams.get("wsTicket") === "renewed";
+      return Promise.resolve(
+        renewed ? Response.json({ pid: 1 }) : new Response(null, { status: 401 }),
+      );
+    }
+    if (!url.pathname.endsWith("stream.avcc")) return Promise.resolve(new Response(null));
     return Promise.resolve(
       new Response(
         new ReadableStream<Uint8Array>({
@@ -59,7 +70,9 @@ function viewerFixture(supported: boolean) {
       ),
     );
   });
-  vi.stubGlobal("ReactNativeWebView", { postMessage() {} });
+  vi.stubGlobal("ReactNativeWebView", {
+    postMessage: (message: string) => posted.push(JSON.parse(message)),
+  });
   start({
     platform: "ios",
     deviceId: "sim",
@@ -82,7 +95,7 @@ function viewerFixture(supported: boolean) {
       reconnectingControls: "Reconnecting device controls...",
     },
   });
-  return { configured, requested, videoBodies };
+  return { configured, posted, requested, sockets, videoBodies };
 }
 
 describe("native iOS simulator viewer", () => {
@@ -106,6 +119,36 @@ describe("native iOS simulator viewer", () => {
       }
     },
   );
+
+  it("asks React Native for new access when the lookup of the app in front is refused", async () => {
+    const any = vi.spyOn(AbortSignal, "any").mockImplementation(() => {
+      throw new Error("Safari before 17.4 does not have this.");
+    });
+    try {
+      const { posted, requested, sockets } = viewerFixture(true);
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[0]!.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+      const screen = document.querySelector<HTMLElement>('[role="application"]')!;
+      screen.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA" }));
+      await vi.waitFor(() => expect(posted).toContainEqual({ type: "renewAccess" }));
+      expect(posted).not.toContainEqual({ type: "unauthorized" });
+      const layoutReads = () =>
+        requested.filter((path) => path.endsWith("/keyboard-layout")).length;
+      expect(layoutReads()).toBe(1);
+      accessRenewed({
+        httpBase: "https://environment.test/api/device-hub",
+        wsBase: "wss://environment.test/api/device-hub",
+        credentials: false,
+        query: { wsTicket: "renewed" },
+      });
+      await vi.waitFor(() => expect(layoutReads()).toBe(2));
+    } finally {
+      any.mockRestore();
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("lets Tab and Shift+Tab leave the screen before input connects", async () => {
     try {

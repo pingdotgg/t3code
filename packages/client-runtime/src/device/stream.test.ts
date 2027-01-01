@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import type { DeviceKeyboardKeys } from "@t3tools/contracts/device";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createDeviceStreamClient,
@@ -6,6 +7,7 @@ import {
   avcCodecString,
   parseSemuPacket,
   scanAccessUnit,
+  type DeviceStreamEvents,
 } from "./stream.ts";
 
 const envelope = (tag: number, payload: number[]) => {
@@ -147,11 +149,39 @@ describe("native device stream transport", () => {
   );
 });
 
-describe("iOS keypad protocol", () => {
-  afterEach(() => vi.unstubAllGlobals());
+const US_KEYS: DeviceKeyboardKeys = {
+  levels: [
+    "abcdefghijklmnopqrstuvwxyz1234567890-=[]\\;'`,./§",
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()_+{}|:"~<>?±',
+  ],
+  deadKeys: { 104: " ˆeêEÊ" },
+};
+const FRENCH_KEYS: DeviceKeyboardKeys = {
+  levels: [
+    "qbcdefghijkl,noparstuvzxyw&é\"'(§è!çà)- $ mù<;:=@",
+    "QBCDEFGHIJKL?NOPARSTUVZXYW1234567890°_ *£M%>./+#",
+  ],
+  deadKeys: { 38: " ^aâAÂeêEÊ" },
+};
 
-  it("encodes keypad presses and releases as HID key packets", async () => {
+describe("iOS key protocol", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  let lastPid = 0;
+  const connectKeyboard = async (initialKeys: DeviceKeyboardKeys | null) => {
+    type Keys = DeviceKeyboardKeys | null;
+    let keys: Keys | Promise<Keys> = initialKeys;
+    const pid = (lastPid += 1);
+    const deviceId = `keypad-${pid}`;
+    let foregroundPid = pid;
     const packets: Uint8Array[] = [];
+    let packetSent = () => {};
     let opened!: (socket: Socket) => void;
     const connected = new Promise<Socket>((resolve) => {
       opened = resolve;
@@ -166,71 +196,549 @@ describe("iOS keypad protocol", () => {
       }
       send(packet: Uint8Array) {
         packets.push(packet);
+        packetSent();
       }
       close() {}
     }
     vi.stubGlobal("WebSocket", Socket);
-    vi.stubGlobal("fetch", async () => new Response("frame"));
+    let answerLayout!: () => void;
+    const layoutAsked = new Promise<void>((resolve) => {
+      answerLayout = resolve;
+    });
+    let ticket = "first";
+    const createAccess = () => ({
+      httpBase: "https://device.test",
+      wsBase: "wss://device.test",
+      credentials: false,
+      query: { wsTicket: ticket },
+    });
+    const onUnauthorized = vi.fn();
+    const renewAccess = vi.fn<NonNullable<DeviceStreamEvents["renewAccess"]>>(async () =>
+      createAccess(),
+    );
+    vi.stubGlobal("fetch", async (input: string) => {
+      const url = new URL(input);
+      const isForeground = url.pathname.endsWith(`/helper/${deviceId}/foreground`);
+      const isLayout =
+        url.pathname === "/keyboard-layout" && url.searchParams.get("device") === deviceId;
+      if (!isForeground && !isLayout) return new Response("frame");
+      if (url.searchParams.get("wsTicket") !== ticket) return new Response(null, { status: 401 });
+      if (!isForeground) await layoutAsked;
+      const answer = isForeground ? { pid: foregroundPid } : await keys;
+      // Reading a real body takes timers, which these tests move by hand.
+      return { status: 200, json: async () => answer };
+    });
     const client = createDeviceStreamClient(
       {
         platform: "ios",
-        deviceId: "keypad-device",
+        deviceId,
         preferMjpeg: true,
-        access: {
-          httpBase: "https://device.test",
-          wsBase: "wss://device.test",
-          credentials: false,
-          query: {},
-        },
+        access: createAccess(),
       },
       { getContext: () => null } as unknown as HTMLCanvasElement,
       {
         onStatus() {},
         onScreen() {},
-        onUnauthorized() {},
+        onUnauthorized,
+        renewAccess,
         onMjpegFallback() {},
         onInputConnected() {},
       },
     );
-    try {
-      client.start();
-      const socket = await connected;
-      socket.onmessage?.({ data: Uint8Array.of(0x83).buffer });
-      const keys = [
-        ["NumpadDivide", 0x54],
-        ["NumpadMultiply", 0x55],
-        ["NumpadSubtract", 0x56],
-        ["NumpadAdd", 0x57],
-        ["NumpadEnter", 0x58],
-        ["Numpad1", 0x59],
-        ["Numpad2", 0x5a],
-        ["Numpad3", 0x5b],
-        ["Numpad4", 0x5c],
-        ["Numpad5", 0x5d],
-        ["Numpad6", 0x5e],
-        ["Numpad7", 0x5f],
-        ["Numpad8", 0x60],
-        ["Numpad9", 0x61],
-        ["Numpad0", 0x62],
-        ["NumpadDecimal", 0x63],
-        ["NumpadEqual", 0x67],
-        ["Digit1", 0x1e],
-        ["Enter", 0x28],
-      ] as const;
-      for (const [code] of keys) {
-        for (const phase of ["down", "up"] as const) {
-          client.sendKey({ code } as KeyboardEvent, phase);
-        }
-      }
-      const decoder = new TextDecoder();
-      expect(
-        packets.map((packet) => [packet[0], JSON.parse(decoder.decode(packet.subarray(1)))]),
-      ).toEqual(
-        keys.flatMap(([, usage]) => [
-          [0x06, { type: "down", usage }],
-          [0x06, { type: "up", usage }],
-        ]),
+    client.start();
+    const socket = await connected;
+    const setInputAvailable = (available: boolean) => {
+      const config = JSON.stringify({
+        width: 1,
+        height: 1,
+        orientation: "portrait",
+        inputUnavailable: !available,
+      });
+      socket.onmessage?.({ data: Uint8Array.of(0x82, ...new TextEncoder().encode(config)).buffer });
+    };
+    socket.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+    /** Sends one key event and returns the packets it caused, as "+usage" and "-usage" in hex. */
+    const key = (
+      phase: "down" | "press" | "up",
+      code: string,
+      character: string,
+      held: ReadonlyArray<string> = [],
+    ) => {
+      packets.length = 0;
+      client.sendKey(
+        {
+          code,
+          key: character,
+          shiftKey: held.includes("Shift"),
+          ctrlKey: held.includes("Control"),
+          altKey: held.includes("Alt"),
+          metaKey: held.includes("Meta"),
+          isComposing: held.includes("Composing"),
+          repeat: held.includes("Repeat"),
+          getModifierState: (name: string) => held.includes(name),
+        } as KeyboardEvent,
+        phase,
       );
+      return readPackets();
+    };
+    const readPackets = () =>
+      packets.map((packet) => {
+        if (packet[0] === 0x03) return "touch";
+        expect(packet[0]).toBe(0x06);
+        const { type, usage } = JSON.parse(new TextDecoder().decode(packet.subarray(1)));
+        return `${type === "down" ? "+" : "-"}${usage.toString(16)}`;
+      });
+    /** Waits for the packets that a layout lookup holds back. */
+    const expectPackets = async (expected: ReadonlyArray<string>) => {
+      await new Promise<void>((resolve) => {
+        packetSent = () => {
+          if (packets.length >= expected.length) resolve();
+        };
+        packetSent();
+      });
+      expect(readPackets()).toEqual(expected);
+    };
+    const tap = (code: string, character: string, held?: ReadonlyArray<string>) => {
+      key("down", code, character, held);
+      const downPackets = [...packets];
+      key("up", code, character, held);
+      packets.unshift(...downPackets);
+      return readPackets();
+    };
+    client.sendTouch("begin", 0, 0);
+    expect(readPackets()).toEqual(["touch"]);
+    expect(key("down", "KeyB", "b")).toEqual([]);
+    vi.advanceTimersByTime(100);
+    expect(key("up", "KeyB", "b")).toEqual([]);
+    client.sendTouch("end", 0, 0);
+    expect(readPackets()).toEqual([]);
+    answerLayout();
+    await expectPackets(["+5", "-5"]);
+    vi.advanceTimersByTime(100);
+    expect(readPackets()).toEqual(["+5", "-5", "touch"]);
+    vi.advanceTimersByTime(200);
+    // The touch could have opened another app, which is looked up without holding the key back.
+    expect(tap("Tab", "Tab")).toEqual(["+2b", "-2b"]);
+    await vi.advanceTimersByTimeAsync(0);
+    const bringToFront = (app: number) => {
+      foregroundPid = app;
+    };
+    const openApp = (app: number) => {
+      bringToFront(app);
+      vi.advanceTimersByTime(200);
+      client.sendTouch("begin", 0, 0);
+    };
+    const setKeys = (changed: Keys | Promise<Keys>) => {
+      keys = changed;
+    };
+    const expireTicket = () => {
+      ticket = `${ticket}-renewed`;
+    };
+    return {
+      client,
+      key,
+      tap,
+      readPackets,
+      expectPackets,
+      setInputAvailable,
+      bringToFront,
+      openApp,
+      setKeys,
+      pid,
+      createAccess,
+      expireTicket,
+      onUnauthorized,
+      renewAccess,
+    };
+  };
+
+  it("sends the keypad and named keys by position", async () => {
+    const { client, tap } = await connectKeyboard(US_KEYS);
+    try {
+      for (const [code, character, usage] of [
+        ["NumpadDivide", "/", "54"],
+        ["NumpadMultiply", "*", "55"],
+        ["NumpadSubtract", "-", "56"],
+        ["NumpadAdd", "+", "57"],
+        ["Numpad1", "1", "59"],
+        ["Numpad2", "2", "5a"],
+        ["Numpad3", "3", "5b"],
+        ["Numpad4", "4", "5c"],
+        ["Numpad5", "5", "5d"],
+        ["Numpad6", "6", "5e"],
+        ["Numpad7", "7", "5f"],
+        ["Numpad8", "8", "60"],
+        ["Numpad9", "9", "61"],
+        ["Numpad0", "0", "62"],
+        ["NumpadDecimal", ".", "63"],
+        ["NumpadEqual", "=", "67"],
+      ] as const) {
+        expect(tap(code, character)).toEqual([`+${usage}`, `-${usage}`]);
+      }
+      expect(tap("NumpadDecimal", ",")).toEqual(["+36", "-36"]);
+      expect(tap("NumpadEnter", "Enter")).toEqual(["+58", "-58"]);
+      expect(tap("Enter", "Enter")).toEqual(["+28", "-28"]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("types another layout's characters on US keys", async () => {
+    const { client, key, tap, readPackets, expectPackets, setInputAvailable } =
+      await connectKeyboard(US_KEYS);
+    try {
+      expect(tap("KeyQ", "a")).toEqual(["+4", "-4"]);
+
+      key("down", "ControlLeft", "Control", ["Control"]);
+      expect(tap("KeyQ", "a", ["Control"])).toEqual(["+4", "-4"]);
+      expect(tap("Digit1", "&", ["Control"])).toEqual(["+1e", "-1e"]);
+      expect(key("up", "ControlLeft", "Control")).toEqual(["-e0"]);
+      // macOS fires no keyup for a key pressed with Cmd.
+      expect(key("down", "KeyQ", "a", ["Meta"])).toEqual(["+e3", "+4", "-4"]);
+
+      expect(key("down", "BracketLeft", "Dead")).toEqual([]);
+      expect(key("down", "KeyE", "e")).toEqual([]);
+      key("press", "KeyE", "\u00ea");
+      await expectPackets(["-e3", "+e2", "+c", "-c", "-e2", "+8", "-8"]);
+      expect(key("down", "KeyE", "\u00ea", ["Repeat"])).toEqual([]);
+      expect(key("down", "KeyE", "e", ["Repeat"])).toEqual([]);
+      expect(key("up", "KeyE", "e")).toEqual([]);
+
+      expect(key("down", "KeyE", "e")).toEqual(["+8"]);
+      expect(tap("Digit2", "\u00ea")).toEqual(["+e2", "+c", "-c", "-8", "-e2", "+8"]);
+      expect(key("up", "KeyE", "e")).toEqual(["-8"]);
+
+      key("down", "ShiftLeft", "Shift", ["Shift"]);
+      expect(key("down", "Comma", ".", ["Shift"])).toEqual(["-e1", "+37"]);
+      expect(key("up", "Comma", ".", ["Shift"])).toEqual(["-37", "+e1"]);
+      key("down", "ShiftRight", "Shift", ["Shift"]);
+      expect(key("up", "ShiftLeft", "Shift", ["Shift"])).toEqual(["-e1"]);
+      expect(tap("KeyQ", "A", ["Shift"])).toEqual(["+4", "-4"]);
+      expect(tap("Space", " ", ["Shift"])).toEqual(["+2c", "-2c"]);
+      expect(key("up", "ShiftRight", "Shift")).toEqual(["-e5"]);
+
+      // Windows reports AltGr as Ctrl and Alt too.
+      key("down", "ControlLeft", "Control", ["Control"]);
+      key("down", "AltRight", "AltGraph", ["Control", "Alt", "AltGraph"]);
+      expect(key("down", "Digit0", "@", ["Control", "Alt", "AltGraph"])).toEqual([
+        "-e0",
+        "-e6",
+        "+e1",
+        "+1f",
+      ]);
+      expect(key("up", "Digit0", "@", ["Control", "Alt", "AltGraph"])).toEqual([
+        "-1f",
+        "-e1",
+        "+e6",
+      ]);
+      expect(key("up", "AltRight", "AltGraph")).toEqual(["-e6"]);
+
+      key("down", "ShiftLeft", "Shift", ["Shift"]);
+      key("down", "KeyQ", "A", ["Shift"]);
+      setInputAvailable(false);
+      expect(key("up", "KeyQ", "A", ["Shift"])).toEqual([]);
+      expect(key("up", "ShiftLeft", "Shift")).toEqual([]);
+      expect(tap("KeyW", "z")).toEqual([]);
+      setInputAvailable(true);
+      expect(readPackets()).toEqual(["-e1", "-4"]);
+
+      key("down", "ShiftLeft", "Shift", ["Shift"]);
+      expect(key("down", "KeyQ", "A", ["Shift"])).toEqual(["+4"]);
+      client.releaseKeys();
+      expect(readPackets()).toEqual(["+4", "-4", "-e1"]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("types on the keys of the simulator's own layout", async () => {
+    const { client, key, tap, readPackets } = await connectKeyboard(FRENCH_KEYS);
+    try {
+      expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
+      expect(tap("Digit1", "1")).toEqual(["+e1", "+1e", "-1e", "-e1"]);
+      expect(tap("KeyE", "\u00e9")).toEqual(["+1f", "-1f"]);
+      expect(tap("KeyE", "\u00ea")).toEqual(["+2f", "-2f", "+8", "-8"]);
+      // An iPhone reports an accent that does not combine together with the next key.
+      expect(tap("KeyB", "^b")).toEqual(["+2f", "-2f", "+2c", "-2c", "+5", "-5"]);
+      key("down", "ControlLeft", "Control", ["Control"]);
+      expect(tap("Semicolon", "\u00ea", ["Control"])).toEqual(["+33", "-33"]);
+      expect(key("up", "ControlLeft", "Control")).toEqual(["-e0"]);
+
+      vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+      expect(tap("BracketLeft", "Dead")).toEqual([]);
+      expect(key("down", "KeyB", "b")).toEqual([]);
+      client.typeText("^b");
+      expect(readPackets()).toEqual(["+2f", "-2f", "+2c", "-2c", "+5", "-5"]);
+      expect(key("up", "KeyB", "b")).toEqual([]);
+
+      vi.stubGlobal("navigator", { platform: "MacIntel" });
+      for (const typed of ["\u00ea", "e"]) {
+        expect(tap("BracketLeft", "Dead")).toEqual([]);
+        expect(key("down", "KeyE", "e")).toEqual([]);
+        expect(key("press", "KeyE", typed)).toEqual([
+          "+2f",
+          "-2f",
+          "+8",
+          ...(typed === "e" ? [] : ["-8"]),
+        ]);
+        key("up", "KeyE", "e");
+      }
+      // Losing focus drops the accent.
+      tap("BracketLeft", "Dead");
+      client.releaseKeys();
+      expect(tap("KeyE", "e")).toEqual(["+8", "-8"]);
+      await vi.advanceTimersByTimeAsync(0);
+      tap("BracketLeft", "Dead");
+      expect(tap("KeyB", "^b")).toEqual([]);
+      // A Korean input method: its keys go out, and the text it makes of them does not.
+      expect(tap("KeyH", "\u3157", ["Composing"])).toEqual(["+b", "-b"]);
+      client.typeText("a");
+      expect(readPackets()).toEqual(["+b", "-b"]);
+      tap("BracketLeft", "Dead");
+      expect(tap("Backspace", "Backspace")).toEqual(["+2a", "-2a"]);
+      key("down", "AltLeft", "Alt", ["Alt"]);
+      expect(key("down", "KeyA", "a", ["Alt"])).toEqual(["-e2", "+14"]);
+      expect(key("up", "AltLeft", "Alt")).toEqual(["-14"]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("types on the layout each app got its first key with", async () => {
+    const {
+      client,
+      key,
+      tap,
+      readPackets,
+      expectPackets,
+      setInputAvailable,
+      bringToFront,
+      openApp,
+      setKeys,
+      pid,
+    } = await connectKeyboard(FRENCH_KEYS);
+    const newApp = (lastPid += 1);
+    const newerApp = (lastPid += 1);
+    const expectTyped = async (packets: ReadonlyArray<string>) => {
+      expect(readPackets()).toEqual([]);
+      await expectPackets(packets);
+    };
+    try {
+      expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
+      setKeys(US_KEYS);
+      openApp(newApp);
+      // Both layouts have B in the same place, so only A waits for the new app's layout.
+      expect(tap("KeyB", "b")).toEqual(["+5", "-5"]);
+      expect(tap("KeyA", "a")).toEqual([]);
+      await expectPackets(["+4", "-4"]);
+      openApp(pid);
+      tap("KeyA", "a");
+      await expectTyped(["+14", "-14"]);
+
+      setKeys(FRENCH_KEYS);
+      openApp(newApp);
+      tap("KeyA", "a");
+      await expectTyped(["+4", "-4"]);
+
+      // Spotlight opens an app without a touch.
+      expect(key("down", "Enter", "Enter")).toEqual(["+28"]);
+      bringToFront(pid);
+      expect(key("down", "KeyA", "a")).toEqual([]);
+      expect(key("up", "Enter", "Enter")).toEqual(["-28"]);
+      await expectPackets(["-28", "+14"]);
+      expect(key("up", "KeyA", "a")).toEqual(["-14"]);
+
+      expect(key("down", "Enter", "Enter", ["Shift"])).toEqual(["+e1", "+28"]);
+      expect(key("down", "KeyA", "A", ["Shift"])).toEqual([]);
+      client.releaseKeys();
+      expect(readPackets()).toEqual(["-28", "-e1"]);
+      await expectPackets(["-28", "-e1", "+e1", "+14", "-14", "-e1"]);
+
+      // The same while Enter still waits, so it goes down with its release already waiting.
+      openApp(pid);
+      key("down", "Enter", "Enter");
+      key("down", "KeyA", "a");
+      key("up", "Enter", "Enter");
+      expect(key("up", "KeyA", "a")).toEqual([]);
+      await expectPackets(["+28", "-28", "+14", "-14"]);
+      openApp(pid);
+      key("down", "Enter", "Enter", ["Shift"]);
+      expect(key("down", "KeyA", "A", ["Shift"])).toEqual([]);
+      client.releaseKeys();
+      await expectPackets(["+e1", "+28", "-28", "-e1", "+e1", "+14", "-14", "-e1"]);
+
+      // iOS saves a keyboard picked just before the first key only once it gets a character.
+      setKeys(US_KEYS);
+      openApp(newerApp);
+      // CapsLock is not sent, so the app has no layout yet when the user picks another keyboard.
+      setKeys(FRENCH_KEYS);
+      tap("CapsLock", "CapsLock");
+      await vi.advanceTimersByTimeAsync(0);
+      setKeys(US_KEYS);
+      openApp(newerApp);
+      key("down", "ShiftLeft", "Shift", ["Shift"]);
+      await expectTyped(["+e1"]);
+      // iOS does not get these characters, so its setting is still the old one.
+      client.typeText("\u4e2d");
+      expect(tap("", "\u4e2d", ["Shift"])).toEqual([]);
+      await vi.advanceTimersByTimeAsync(0);
+      setInputAvailable(false);
+      expect(tap("KeyA", "A", ["Shift"])).toEqual([]);
+      await vi.advanceTimersByTimeAsync(0);
+      setInputAvailable(true);
+      setKeys(FRENCH_KEYS);
+      expect(tap("KeyA", "A", ["Shift"])).toEqual(["+4", "-4"]);
+      key("up", "ShiftLeft", "Shift");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tap("KeyA", "a", ["Control"])).toEqual(["+e0", "+14", "-14"]);
+      key("up", "ControlLeft", "Control");
+      openApp(newerApp);
+      tap("KeyA", "a");
+      await expectTyped(["+14", "-14"]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reads a new app's layout after the stream's ticket expired", async () => {
+    const {
+      client,
+      key,
+      tap,
+      expectPackets,
+      openApp,
+      setKeys,
+      pid,
+      createAccess,
+      expireTicket,
+      onUnauthorized,
+      renewAccess,
+    } = await connectKeyboard(US_KEYS);
+    try {
+      expireTicket();
+      renewAccess.mockImplementationOnce(async () => ({
+        ...createAccess(),
+        httpBase: "https://relay.test",
+      }));
+      openApp((lastPid += 1));
+      tap("KeyA", "q");
+      await expectPackets(["+14", "-14"]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(renewAccess).toHaveBeenCalledOnce();
+      expect(onUnauthorized).not.toHaveBeenCalled();
+
+      // The new access can go over another connection, and the apps keep their layouts.
+      setKeys(FRENCH_KEYS);
+      openApp(pid);
+      tap("KeyA", "q");
+      await expectPackets(["+14", "-14"]);
+
+      const us = ["+14", "-14"];
+      const french = ["+4", "-4"];
+      const compose = () => {
+        key("down", "BracketLeft", "Dead");
+        key("down", "KeyA", "q", ["Composing"]);
+        client.typeText("q");
+      };
+      for (const { typeQ, keys, packets, nextPackets } of [
+        { typeQ: () => tap("KeyA", "q"), keys: FRENCH_KEYS, packets: us, nextPackets: french },
+        { typeQ: compose, keys: US_KEYS, packets: french, nextPackets: us },
+      ]) {
+        // Without new access, typing goes on with the layout it had.
+        expireTicket();
+        renewAccess.mockResolvedValueOnce(null);
+        renewAccess.mockResolvedValueOnce(null);
+        openApp((lastPid += 1));
+        typeQ();
+        await expectPackets(packets);
+        expect(onUnauthorized).not.toHaveBeenCalled();
+
+        // Typing asks again, without a touch.
+        setKeys(keys);
+        await vi.advanceTimersByTimeAsync(0);
+        tap("KeyA", "q");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(tap("KeyA", "q")).toEqual(nextPackets);
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("keeps key positions for a simulator whose layout is not known", async () => {
+    const { client, key, tap, readPackets, expectPackets, openApp, setKeys } =
+      await connectKeyboard(null);
+    try {
+      expect(tap("KeyQ", "a")).toEqual(["+14", "-14"]);
+      expect(tap("BracketLeft", "Dead")).toEqual(["+2f", "-2f"]);
+      expect(key("down", "KeyE", "e")).toEqual(["+8"]);
+      key("up", "KeyE", "e");
+
+      const accentOrders = [
+        () => [...key("down", "KeyE", "e"), ...key("press", "KeyE", "\u00ea")],
+        () => {
+          key("down", "KeyE", "e");
+          client.typeText("\u00ea");
+          return readPackets();
+        },
+        // WebKit
+        () => {
+          const before = readPackets().length;
+          client.typeText("\u00ea");
+          return [...readPackets().slice(before), ...key("down", "KeyE", "e")];
+        },
+      ];
+      // Once an app has another layout, typing waits for the app in front.
+      setKeys(US_KEYS);
+      openApp((lastPid += 1));
+      expect(tap("KeyQ", "a")).toEqual(["+14", "-14"]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tap("KeyQ", "a")).toEqual(["+4", "-4"]);
+      for (const typeAccentedE of accentOrders) {
+        setKeys(US_KEYS);
+        openApp((lastPid += 1));
+        tap("KeyQ", "a");
+        await expectPackets(["+4", "-4"]);
+        // This key goes down before the app's layout is asked for.
+        setKeys(null);
+        openApp((lastPid += 1));
+        expect(tap("BracketLeft", "Dead")).toEqual([]);
+        expect(typeAccentedE()).toEqual([]);
+        key("up", "KeyE", "e");
+        await expectPackets(["+2f", "-2f", "+8", "-8"]);
+
+        // The text field also reports accents whose keys already went out by position.
+        expect(tap("BracketLeft", "Dead")).toEqual(["+2f", "-2f"]);
+        expect(key("down", "KeyE", "e", ["Composing"])).toEqual(["+8"]);
+        client.typeText("\u00ea");
+        expect(readPackets()).toEqual(["+8"]);
+        expect(key("up", "KeyE", "e")).toEqual(["-8"]);
+
+        // The lookup for "a" ends between the dead key and its letter.
+        openApp((lastPid += 1));
+        expect(tap("KeyQ", "a")).toEqual([]);
+        expect(tap("BracketLeft", "Dead")).toEqual([]);
+        await expectPackets(["+14", "-14", "+2f", "-2f"]);
+        expect(typeAccentedE()).toEqual(["+8", "-8"]);
+        expect(key("up", "KeyE", "e")).toEqual([]);
+
+        setKeys(US_KEYS);
+        openApp((lastPid += 1));
+        expect(tap("BracketLeft", "Dead")).toEqual([]);
+        expect(typeAccentedE()).toEqual([]);
+        key("up", "KeyE", "e");
+        await expectPackets(["+e2", "+c", "-c", "-e2", "+8", "-8"]);
+      }
+
+      // The second dead key types the first one's accent, then waits for the letter.
+      setKeys(null);
+      openApp((lastPid += 1));
+      expect(tap("BracketLeft", "Dead")).toEqual([]);
+      expect(tap("BracketLeft", "Dead")).toEqual([]);
+      client.typeText("^");
+      expect(tap("KeyE", "e")).toEqual([]);
+      client.typeText("\u00ea");
+      await expectPackets(["+2f", "-2f", "+2f", "-2f", "+8", "-8"]);
     } finally {
       client.stop();
     }
@@ -592,6 +1100,11 @@ describe("WebRTC device streams", () => {
     sockets[0]!.onopen?.();
     client.pressButton("back");
     expect(sockets[0]!.send).toHaveBeenCalledWith(JSON.stringify({ type: "back" }));
+    client.sendKey(
+      { code: "KeyB", key: "^b", getModifierState: () => false } as unknown as KeyboardEvent,
+      "down",
+    );
+    expect(sockets[0]!.send).toHaveBeenLastCalledWith(JSON.stringify({ type: "text", text: "^b" }));
     events.onStatus.mockClear();
     sockets[0]!.onclose?.({ code: 1001, reason: "going away" });
     await vi.advanceTimersByTimeAsync(1_000);

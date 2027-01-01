@@ -1,3 +1,4 @@
+import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
 import {
   createDeviceStreamClient,
   type DeviceScreenSize,
@@ -12,6 +13,7 @@ declare global {
 }
 
 let activeClient: ReturnType<typeof createDeviceStreamClient> | null = null;
+let receiveAccess: ((access: DeviceHubAccess | null) => void) | null = null;
 
 // The WebView has no catalogs: status details leave marked, and React Native resolves them.
 const keepMarked = ((message: string) => message) as NonNullable<
@@ -26,6 +28,12 @@ export function stop() {
 export function command(button: "home" | "back" | "appSwitcher" | "rotate") {
   if (button === "rotate") activeClient?.rotate();
   else activeClient?.pressButton(button);
+}
+
+/** React Native's answer to "renewAccess". */
+export function accessRenewed(access: DeviceHubAccess | null) {
+  receiveAccess?.(access);
+  receiveAccess = null;
 }
 
 export function start(configuration: DeviceStreamConfiguration) {
@@ -147,6 +155,11 @@ export function start(configuration: DeviceStreamConfiguration) {
         canvas.style.display = "";
       },
       onUnauthorized: unauthorized,
+      renewAccess: () =>
+        new Promise((resolve) => {
+          receiveAccess = resolve;
+          post({ type: "renewAccess" });
+        }),
       onInputConnected: (connected) => {
         inputConnected = connected;
         inputStatus.style.display = streaming && !connected ? "block" : "none";
@@ -186,10 +199,13 @@ export function start(configuration: DeviceStreamConfiguration) {
   frame.addEventListener("lostpointercapture", endTouch);
   frame.addEventListener("keydown", (event) => {
     if (!inputConnected) return;
-    event.preventDefault();
-    client.sendKey(event, "down");
+    if (client.sendKey(event, "down")) event.preventDefault();
+  });
+  frame.addEventListener("keypress", (event) => {
+    if (client.sendKey(event, "press")) event.preventDefault();
   });
   frame.addEventListener("keyup", (event) => client.sendKey(event, "up"));
+  frame.addEventListener("blur", client.releaseKeys);
   window.addEventListener("pagehide", stop, { once: true });
   post({ type: "input", connected: false });
   client.start();

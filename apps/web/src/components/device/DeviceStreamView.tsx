@@ -7,7 +7,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
@@ -38,6 +38,18 @@ const NO_AX_ATOM = Atom.make(AsyncResult.initial<ReadonlyArray<DeviceAxElement>,
   Atom.withLabel("device-ax-elements:none"),
 );
 const CONTROLS_RAIL_WIDTH = 56;
+
+// iPads also call themselves Macs.
+const IS_MAC = isMacPlatform(navigator.platform) && navigator.maxTouchPoints === 0;
+// These browsers report a dead key's accent only as text typed into an editable element.
+const NEEDS_TEXT_FIELD = IS_MAC || /Linux.*Firefox\//.test(navigator.userAgent);
+// macOS opens its accent popup over a focused text field once a held key repeats, which is 225 ms
+// after the key press at the fastest. No event comes before that first repeat.
+const LEAVE_TEXT_FIELD_AFTER_MS = 150;
+
+/** Whether a key event is for the device rather than for a control drawn over it. */
+const isDeviceKeyEvent = (event: React.SyntheticEvent<HTMLElement>) =>
+  event.target === event.currentTarget || event.target instanceof HTMLTextAreaElement;
 
 function screenAspect(platform: DevicePlatform, screen: DeviceScreenSize | null): number {
   if (!screen) return platform === "ios" ? 9 / 19.5 : 9 / 20;
@@ -84,6 +96,12 @@ export interface DeviceStreamHandle {
   readonly rotate: () => void;
   readonly inputConnected: boolean;
 }
+
+/** Moves focus inside the panel without showing or hiding the focus ring. */
+const moveFocus = (element: HTMLElement | null) =>
+  element?.focus({
+    focusVisible: element.ownerDocument.activeElement?.matches(":focus-visible") ?? false,
+  });
 
 export function DeviceStreamView(props: {
   readonly environmentId: EnvironmentId;
@@ -187,6 +205,14 @@ export function DeviceStreamView(props: {
     return observeResize(element, update);
   };
   const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);
+  const textFieldRef = useRef<HTMLTextAreaElement>(null);
+  const heldCharacter = useRef<{ code: string; timer: number; leftTextField: boolean }>(null);
+  const forgetHeldCharacter = () => {
+    clearTimeout(heldCharacter.current?.timer);
+    heldCharacter.current = null;
+  };
+  const screenLabel =
+    props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`;
 
   const rotation = screenRotation(props.platform, screen);
 
@@ -334,15 +360,25 @@ export function DeviceStreamView(props: {
           "relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-[inherit] outline-none",
           // Overlay so the ring paints above the stream canvas.
           "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring",
+          "has-[>textarea:focus-visible]:after:ring-2 has-[>textarea:focus-visible]:after:ring-inset has-[>textarea:focus-visible]:after:ring-ring",
           controlsInset && "pr-14",
         )}
-        tabIndex={0}
+        tabIndex={NEEDS_TEXT_FIELD ? -1 : 0}
         role="application"
-        aria-label={
-          props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`
-        }
+        aria-label={screenLabel}
+        onFocus={(event) => {
+          if (event.target === event.currentTarget && !heldCharacter.current?.leftTextField)
+            textFieldRef.current?.focus({ focusVisible: false });
+        }}
+        onBlur={(event) => {
+          const next = event.relatedTarget;
+          if (next !== null && (next === event.currentTarget || next === textFieldRef.current))
+            return;
+          forgetHeldCharacter();
+          client?.releaseKeys();
+        }}
         onKeyDown={(event) => {
-          if (event.target !== event.currentTarget || !client || !inputState.connected) return;
+          if (!isDeviceKeyEvent(event) || !client || !inputState.connected) return;
           if (event.metaKey && !["r", "R"].includes(event.key)) return;
           // Let browser paste chords fire the paste event.
           if (
@@ -351,19 +387,61 @@ export function DeviceStreamView(props: {
           ) {
             return;
           }
-          event.preventDefault();
-          client.sendKey(event.nativeEvent, "down");
+          if (IS_MAC && !event.repeat && !event.metaKey && event.key.length === 1) {
+            const host = event.currentTarget;
+            // Another key can still be down that moved focus here.
+            const leftTextField = heldCharacter.current?.leftTextField ?? false;
+            forgetHeldCharacter();
+            const held = {
+              code: event.code,
+              leftTextField,
+              timer: window.setTimeout(() => {
+                held.leftTextField = true;
+                moveFocus(host);
+              }, LEAVE_TEXT_FIELD_AFTER_MS),
+            };
+            heldCharacter.current = held;
+          }
+          if (client.sendKey(event.nativeEvent, "down")) event.preventDefault();
+        }}
+        onKeyPress={(event) => {
+          // The text field types what `sendKey` left to it.
+          if (event.target !== event.currentTarget) return;
+          if (client?.sendKey(event.nativeEvent, "press")) event.preventDefault();
         }}
         onPaste={(event) => {
-          if (event.target !== event.currentTarget) return;
+          if (!isDeviceKeyEvent(event)) return;
           event.preventDefault();
           client?.sendText(event.clipboardData.getData("text/plain"));
         }}
         onKeyUp={(event) => {
-          if (event.target !== event.currentTarget) return;
+          if (!isDeviceKeyEvent(event)) return;
           client?.sendKey(event.nativeEvent, "up");
+          // A key held with Cmd gets no keyup of its own.
+          const held = heldCharacter.current;
+          if (!held || (event.code !== held.code && event.key !== "Meta")) return;
+          forgetHeldCharacter();
+          if (held.leftTextField) moveFocus(textFieldRef.current);
         }}
       >
+        {NEEDS_TEXT_FIELD ? (
+          <textarea
+            ref={textFieldRef}
+            aria-label={screenLabel}
+            inputMode="none"
+            className="pointer-events-none absolute size-px resize-none opacity-0 [ime-mode:disabled]"
+            onInput={(event) => {
+              const { isComposing, inputType, data } = event.nativeEvent as InputEvent;
+              if (isComposing) return;
+              if (inputType === "insertText" && data) client?.typeText(data);
+              event.currentTarget.value = "";
+            }}
+            onCompositionEnd={(event) => {
+              client?.typeText(event.data);
+              event.currentTarget.value = "";
+            }}
+          />
+        ) : null}
         <div
           className={cn("relative select-none", showPhone && "invisible pointer-events-none")}
           style={{ width: frame.width, height: frame.height }}

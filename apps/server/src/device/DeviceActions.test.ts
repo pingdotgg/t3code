@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { readDeviceDetail, runDeviceAction } from "./DeviceActions.ts";
+import { readDeviceDetail, readIosKeyboardLayout, runDeviceAction } from "./DeviceActions.ts";
 import type { DeviceHostReady } from "./DeviceHost.ts";
 
 type Call = { command: string; args: ReadonlyArray<string>; stdin?: string };
@@ -122,6 +122,156 @@ describe("readDeviceDetail", () => {
         liquidGlass: "tinted",
         colorFilter: "grayscale",
       });
+    }),
+  );
+
+  const list = (...items: Array<string>) =>
+    `(\n${items.map((item) => `    "${item}",\n`).join("")})\n`;
+  const inputModes: Record<string, unknown> = {
+    en: {
+      UIKeyboardDefaultLanguageInputModes: { en: ["en_US"] },
+      UIKeyboardSupportedInputModes: {
+        en_US: { HWLayouts: ["US"] },
+      },
+    },
+    fr: {
+      UIKeyboardDefaultLanguageInputModes: { fr: ["fr_FR"] },
+      UIKeyboardSupportedInputModes: { fr_FR: { Hardware: { Layout: "French" } } },
+    },
+  };
+
+  /** A layout file with only the French A, Q, E and ^ keys. */
+  const layoutFile = () => {
+    const file = Buffer.alloc(924);
+    const [modifiers, tables, firstTable, tableSize, states] = [40, 60, 84, 0x65, 892];
+    file.writeUInt32LE(1, 8);
+    file.writeUInt32LE(modifiers, 20);
+    file.writeUInt32LE(tables, 24);
+    file.writeUInt32LE(states, 28);
+
+    file.writeUInt32LE(11, modifiers + 4);
+    for (const [table, modifier] of [0, 2, 8, 10].entries())
+      file.writeUInt8(table, modifiers + 8 + modifier);
+
+    file.writeUInt16LE(tableSize, tables + 2);
+    file.writeUInt32LE(4, tables + 4);
+    file.fill(0xff, firstTable, states);
+    for (const table of [0, 1, 2, 3])
+      file.writeUInt32LE(firstTable + table * tableSize * 2, tables + 8 + table * 4);
+    const setKey = (table: number, usage: number, output: number) =>
+      file.writeUInt16LE(output, firstTable + (table * tableSize + usage) * 2);
+    setKey(0, 0x04, "q".charCodeAt(0));
+    setKey(1, 0x04, "Q".charCodeAt(0));
+    setKey(0, 0x14, "a".charCodeAt(0));
+    setKey(0, 0x2f, 0x4000);
+    setKey(0, 0x08, 0x4001);
+
+    file.writeUInt16LE(2, states + 2);
+    file.writeUInt32LE(904, states + 4);
+    file.writeUInt32LE(912, states + 8);
+    // The ^ key types nothing and starts state 1, in which E types ê.
+    file.writeUInt16LE(0xffff, 904);
+    file.writeUInt16LE(1, 906);
+    file.writeUInt16LE("e".charCodeAt(0), 912);
+    file.writeUInt16LE(1, 916);
+    file.writeUInt16LE(1, 918);
+    file.writeUInt16LE(1, 920);
+    file.writeUInt16LE("ê".charCodeAt(0), 922);
+    return file.toString("base64");
+  };
+
+  it.effect.each([
+    { name: "a French language with no keyboard list", languages: list("fr-FR"), layout: "French" },
+    { name: "an English language in France", languages: list("en-FR", "fr-FR"), layout: "US" },
+    {
+      name: "a keyboard list that iOS ignores",
+      languages: list("en-FR"),
+      keyboards: list("fr_FR@sw=AZERTY;hw=Automatic"),
+      layout: "US",
+    },
+    {
+      name: "a French keyboard first in the list",
+      languages: list("en-FR"),
+      expanded: true,
+      keyboards: list("fr_FR@sw=AZERTY;hw=Automatic", "en_US@sw=QWERTY;hw=Automatic"),
+      layout: "French",
+    },
+    {
+      name: "a French keyboard with a US hardware layout",
+      languages: list("fr-FR"),
+      expanded: true,
+      keyboards: list("fr_FR@sw=AZERTY;hw=US"),
+      layout: "US",
+    },
+    {
+      name: "a current keyboard before the first keyboard in the list",
+      languages: list("ru-RU"),
+      expanded: true,
+      keyboards: list("ru_RU@sw=Russian;hw=Russian", "en_US@sw=QWERTY;hw=Automatic"),
+      current: list("en_US@sw=QWERTY;hw=Automatic", "ru_RU@sw=Russian;hw=Russian"),
+      layout: "US",
+    },
+    {
+      name: "a current keyboard that was removed from the list",
+      languages: list("fr-CH"),
+      expanded: true,
+      keyboards: list("fr_CH@sw=QWERTZ;hw=Swiss French"),
+      current: list("fr_FR@sw=AZERTY-French;hw=French"),
+      layout: "Swiss French",
+    },
+    { name: "a language whose keyboards cannot be read", languages: list("de-DE"), layout: null },
+  ])("reads the iOS hardware keyboard layout for $name", (simulator) =>
+    Effect.gen(function* () {
+      const { ready } = makeReady((call) => {
+        const key = call.args.join(" ");
+        if (key.endsWith("-g AppleKeyboardsExpanded") && simulator.expanded)
+          return { stdout: "1\n" };
+        if (key.endsWith("-g AppleKeyboards") && simulator.keyboards) {
+          return { stdout: simulator.keyboards };
+        }
+        if (key.endsWith("KeyboardsCurrentAndNext") && simulator.current) {
+          return { stdout: simulator.current };
+        }
+        if (key.endsWith("-g AppleLanguages")) return { stdout: simulator.languages };
+        if (key === "simctl getenv SIM-1 SIMULATOR_ROOT") return { stdout: "/runtime\n" };
+        if (key.startsWith(`-extract ${simulator.layout}.KeyLayoutFileName raw`))
+          return { stdout: "Layout-ISO.uchr\n" };
+        if (call.command === "base64" && key.endsWith("/uchrs/Layout-ISO.uchr"))
+          return { stdout: layoutFile() };
+        const language =
+          call.command === "plutil" ? call.args.at(-1)?.match(/InputMode_(\w+)/)?.[1] : undefined;
+        if (language && inputModes[language])
+          return { stdout: JSON.stringify(inputModes[language]) };
+        return { code: 1 };
+      });
+      const keys = yield* readIosKeyboardLayout(ready.run, udid);
+      expect(keys).toEqual(
+        simulator.layout && {
+          levels: [
+            expect.stringMatching(/^q {3}e {11}a {31}$/),
+            expect.stringMatching(/^Q {47}$/),
+            expect.stringMatching(/^ {48}$/),
+            expect.stringMatching(/^ {48}$/),
+          ],
+          deadKeys: { 38: "eê" },
+        },
+      );
+    }),
+  );
+
+  it.effect("fails when the host cannot run a command that reads the keyboard layout", () =>
+    Effect.gen(function* () {
+      const { ready } = makeReady((call) => {
+        const key = call.args.join(" ");
+        if (key.endsWith("-g AppleLanguages")) return { stdout: list("fr-FR") };
+        if (key.endsWith("SIMULATOR_ROOT")) return { stdout: "/runtime\n" };
+        if (key.includes("InputMode_fr")) return { stdout: JSON.stringify(inputModes.fr) };
+        if (key.startsWith("-extract")) return { stdout: "Layout-ISO.uchr\n" };
+        // ssh's own exit code, for a lost connection.
+        return { code: call.command === "base64" ? 255 : 1 };
+      });
+      const error = yield* Effect.flip(readIosKeyboardLayout(ready.run, udid));
+      expect(error).toMatchObject({ _tag: "DeviceOperationError", exitCode: 255 });
     }),
   );
 

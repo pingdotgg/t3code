@@ -23,6 +23,10 @@ Restart the environment server after installing SDK tools or changing `PATH` / `
 
 On macOS and Windows, T3 Code requests the host GPU for smoother Android emulator graphics. If the emulator fails to start or shows a black screen, set `EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS="-gpu auto"` on the host to restore automatic selection. Restart the environment server (for SSH devices, turn device support off and on), then power off and restart any running emulator.
 
+## Typing in an iOS Simulator
+
+Your keyboard types the same characters in the simulator, even when the two use different layouts. iOS keeps the layout an app had at its first key press, so if an app types wrong characters after you switch the simulator's keyboard, restart that app. T3 Code cannot read the layout of Expo and Simlock simulators, so set those to the same layout as your keyboard.
+
 ## Agents and devices
 
 Enable **Settings → Devices → Agents can use devices** so agents can drive devices through `agent-device` (restart existing agent sessions after enabling). First iOS tap builds a small test runner once per server (~2 minutes).
