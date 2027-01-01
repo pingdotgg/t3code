@@ -856,7 +856,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                 openRejected = true;
               },
             },
-          )) as { readonly agentId: string };
+          )) as { readonly agentId: string; readonly editsRequestContext?: boolean };
           opened = true;
 
           const agentId = openedAgent.agentId;
@@ -882,8 +882,12 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
 
           const session = {
             agentId,
+            editsRequestContext: openedAgent.editsRequestContext === true,
             send: Effect.fn("CursorAgentSdkSession.send")(function* (sendInput) {
-              const loggedOptions = CursorAgentSdk.loggedCursorSendOptions(sendInput.options);
+              const loggedOptions = CursorAgentSdk.loggedCursorSendOptions(
+                sendInput.options,
+                sendInput.requestContext,
+              );
               yield* sendInput.resume === true
                 ? log({
                     direction: "outgoing",
@@ -942,6 +946,9 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                       ? {}
                       : { summarize: sendInput.summarize }),
                     ...(sendInput.resume === undefined ? {} : { resume: sendInput.resume }),
+                    ...(sendInput.requestContext === undefined
+                      ? {}
+                      : { requestContext: sendInput.requestContext }),
                     ...(sendInput.onBackgroundShell === undefined
                       ? {}
                       : { listenBackgroundShells: true }),

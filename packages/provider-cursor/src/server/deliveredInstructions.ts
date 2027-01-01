@@ -1,31 +1,35 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Pure synchronous hashing keeps delivery records small without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
 import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
-import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  t3OrchestrationPrompt,
+  t3PendingOrchestrationInstructions,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 
 const CURSOR_BACKGROUND_WAIT_INSTRUCTIONS =
   'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
 
 /** The optional T3 tools a turn with T3's MCP server can use. */
-interface ToolAccess {
+export interface ToolAccess {
   readonly device: boolean;
   readonly browser: boolean;
 }
 
+const instructionInput = (access: ToolAccess, delivered?: ToolAccess) => ({
+  hasT3Mcp: true,
+  hasDeviceTools: access.device,
+  hasBrowserTools: access.browser,
+  orchestrationDelivered: delivered !== undefined,
+  deviceInstructionsDelivered: delivered?.device === true,
+  browserInstructionsDelivered: delivered?.browser === true,
+  // Cursor's own subagents block the turn, hold steers and restart when a run reconnects.
+  nativeSubagents: false,
+  providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
+  providerInstructionsDelivered: delivered !== undefined,
+});
+
 const withInstructions = (prompt: string, access: ToolAccess, delivered?: ToolAccess) =>
-  t3OrchestrationPrompt({
-    prompt,
-    hasT3Mcp: true,
-    hasDeviceTools: access.device,
-    hasBrowserTools: access.browser,
-    orchestrationDelivered: delivered !== undefined,
-    deviceInstructionsDelivered: delivered?.device === true,
-    browserInstructionsDelivered: delivered?.browser === true,
-    // Cursor's own subagents block the turn, hold steers and restart when a run reconnects.
-    nativeSubagents: false,
-    providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
-    providerInstructionsDelivered: delivered !== undefined,
-  });
+  t3OrchestrationPrompt({ prompt, ...instructionInput(access, delivered) });
 
 // A saved digest names the sections delivered. One from older wording matches no variant, so the
 // whole block is sent again.
@@ -72,6 +76,18 @@ export class CursorDeliveredInstructions {
     }
     const delivered = VARIANTS.find(({ digest }) => digest === this.instructions);
     return { text: withInstructions(prompt, variant, delivered), added: variant.digest };
+  }
+
+  /**
+   * Every instruction, for a run that carries them in Cursor's request context in place of
+   * `prepare`. Forgets what earlier prompts delivered, so `prepare` sends them all if that
+   * context stops carrying them.
+   */
+  durable(access: ToolAccess | undefined) {
+    this.instructions = undefined;
+    return access === undefined
+      ? undefined
+      : t3PendingOrchestrationInstructions(instructionInput(access));
   }
 
   confirm(added: string) {

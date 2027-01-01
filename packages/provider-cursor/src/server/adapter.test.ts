@@ -740,6 +740,8 @@ describe("CursorAdapter", () => {
       let teamBlocksT3 = false;
       let outage = false;
       let checkpointed = true;
+      let durable = false;
+      let durableInstructions: string | undefined;
 
       const setDeviceAccess = (device: boolean) =>
         seedMcpSession(threadId, { capabilities: device ? ["device", "preview"] : [] });
@@ -753,6 +755,7 @@ describe("CursorAdapter", () => {
             listMessages: Effect.succeed([]),
             close: Effect.void,
             runCheckpointed: () => Effect.succeed(checkpointed),
+            editsRequestContext: durable,
             rewindAfterRun: (runId) =>
               rewindFails
                 ? Effect.fail(
@@ -768,6 +771,7 @@ describe("CursorAdapter", () => {
                   typeof input.message === "string" ? input.message : input.message.text,
                 );
                 sentServers.push(input.options?.mcpServers);
+                durableInstructions = input.requestContext?.instructions;
                 // Team policy covers both the agent's and turn's servers and wraps in UnknownAgentError.
                 if (
                   teamBlocksT3 &&
@@ -1027,6 +1031,20 @@ describe("CursorAdapter", () => {
         yield* send(),
         told(false, false, true),
         "turns without T3's tools keep what was delivered before",
+      );
+
+      durable = true;
+      yield* reopen();
+      assert.deepEqual(yield* send(), told(false, false, true));
+      assert.deepEqual(yield* send(), told(false, false, false));
+      assert.include(durableInstructions, "Use `delegate_task` for subagents");
+      assert.include(durableInstructions, "## T3 Code devices");
+      durable = false;
+      yield* reopen();
+      assert.deepEqual(
+        yield* send(),
+        told(true, true, true),
+        "the prompt carries them again once the request context cannot",
       );
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
@@ -2192,6 +2210,55 @@ describe("CursorAdapter", () => {
       assert.isTrue(context.includes("Ancestor Cursor fixture."));
       assert.isFalse(context.includes("Unrelated fixture."));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("keeps T3 instructions in the request context and out of the user message", () =>
+    Effect.gen(function* () {
+      const { home, backend } = yield* liveCursorEnv("cursor-request-context-");
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const threadId = ThreadId.make("cursor-request-context-thread");
+      yield* seedMcpSession(threadId, { capabilities: ["preview"] });
+      const sent: Array<string> = [];
+      const { thread } = yield* openCursorHarness({
+        threadId,
+        model: "composer-2",
+        cwd: home,
+        environment: { CURSOR_API_KEY: "synthetic-cursor-api-key" },
+        open: (openInput) =>
+          runner
+            .open({
+              ...openInput,
+              // No sandbox choice: skips the prewarm store and needs no sandbox support.
+              options: { ...openInput.options, local: { cwd: home, settingSources: [] } },
+            })
+            .pipe(
+              Effect.map((session) => ({
+                ...session,
+                send: (input) => {
+                  sent.push(typeof input.message === "string" ? input.message : input.message.text);
+                  // The seeded MCP endpoint is not served.
+                  const { options: _options, ...withoutMcp } = input;
+                  return session.send(withoutMcp);
+                },
+              })),
+            ),
+      });
+      yield* thread.startTurn("What is 17 + 25?");
+
+      const context = yield* Deferred.await(backend.requestContext);
+      assert.isTrue(context.includes("## T3 Code orchestration"));
+      assert.isTrue(context.includes("## T3 Code browser"));
+      assert.isFalse(context.includes("## T3 Code devices"));
+      // Global type (3), user source (4) and isSavedUserRule (18): Cursor rereads only such
+      // rules on every turn, so a change in tool access applies before the next compaction.
+      assert.isTrue(
+        protoGet(context, 2)?.subarray(-9).equals(Buffer.from("1a020a002002900101", "hex")),
+      );
+      assert.include(sent[0], "What is 17 + 25?");
+      assert.notInclude(sent[0], "## T3 Code orchestration");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.live("opens a model added to the account after its workspace already ran an agent", () =>
