@@ -1699,7 +1699,9 @@ function groupFeedEntriesByRun(
         }
         steerGroup.steerSegments.push({ startIndex: steerGroup.entries.length, steer: entry });
       }
-      if (!isSteerMessage(entry.message) || responseKey !== entry.message.runId) {
+      const steersPendingResponse =
+        isSteerMessage(entry.message) && responseKey === entry.message.runId;
+      if (!steersPendingResponse || pendingUserBoundary === null) {
         pendingUserBoundary = entry.message.createdAt;
       }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
