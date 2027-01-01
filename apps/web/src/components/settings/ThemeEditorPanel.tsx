@@ -1,4 +1,13 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  getManagedEditorColors,
+  hasValidSimpleEditorColors,
+  isThemeEditorColor,
+  THEME_EDITOR_COLOR_FAMILY_BY_ROLE,
+  THEME_EDITOR_ROLE_GROUPS,
+  THEME_EDITOR_SIMPLE_ROLES,
+  type ThemeEditorColorFamily,
+} from "@t3tools/client-runtime/theme-editor";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   MousePointer2Icon,
@@ -14,13 +23,11 @@ import {
   applyThemeColorPreview,
   THEME_COLOR_ROLES,
   THEME_FILE_VERSION,
-  createVividThemeColors,
   getCustomThemes,
   getStandardThemeColors,
   getThemeColorsForMode,
   getThemeModes,
   installCustomTheme,
-  isThemeColor,
   parseThemeFile,
   removeCustomTheme,
   themeIdFromName,
@@ -32,6 +39,7 @@ import {
   type ThemeDefinition,
 } from "../../themePalette";
 import { useViewportSize } from "../../hooks/useViewportSize";
+import { isPressMove } from "../../lib/pressPointer";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -51,209 +59,8 @@ import {
   showThemeInspectorHover,
   type ThemeElementInspection,
 } from "./themeInspector";
-import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { mSource, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
-
-const THEME_EDITOR_SIMPLE_ROLES: ReadonlyArray<ThemeColorRole> = ["canvas", "accent"];
-
-type ThemeEditorColorFamily = Readonly<{
-  id: string;
-  label: string | Msg;
-  role: ThemeColorRole;
-  roles: ReadonlyArray<ThemeColorRole>;
-}>;
-
-const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
-  id: string;
-  title: string;
-  families: ReadonlyArray<ThemeEditorColorFamily>;
-}> = [
-  {
-    id: "foundation",
-    title: msg("Foundation"),
-    families: [
-      {
-        id: "background",
-        label: msg("Background"),
-        role: "canvas",
-        roles: ["canvas", "chrome", "toolbar"],
-      },
-      { id: "surface", label: msg("Surface"), role: "surface", roles: ["surface"] },
-      {
-        id: "raised-surface",
-        label: msg("Raised surface"),
-        role: "surfaceRaised",
-        roles: ["surfaceRaised"],
-      },
-      {
-        id: "overlay",
-        label: msg("Overlay"),
-        role: "surfaceOverlay",
-        roles: ["surfaceOverlay"],
-      },
-      {
-        id: "text",
-        label: msg("Text"),
-        role: "text",
-        roles: ["text", "toolbarForeground", "toolbarControlForeground"],
-      },
-      {
-        id: "muted-text",
-        label: msg("Muted text"),
-        role: "mutedForeground",
-        roles: [
-          "textMuted",
-          "mutedForeground",
-          "placeholder",
-          "secondaryLabel",
-          "iconMuted",
-          "sidebarMutedForeground",
-        ],
-      },
-      {
-        id: "border",
-        label: msg("Border"),
-        role: "border",
-        roles: ["border", "toolbarBorder", "sidebarBorder"],
-      },
-      {
-        id: "input",
-        label: msg({ context: "theme color for text fields" })`Input`,
-        role: "input",
-        roles: ["input"],
-      },
-    ],
-  },
-  {
-    id: "brand-content",
-    title: msg("Brand & content"),
-    families: [
-      {
-        id: "subtle-surface",
-        label: msg("Subtle surface"),
-        role: "secondary",
-        roles: ["secondary", "secondaryForeground", "muted", "toolbarControl"],
-      },
-      {
-        id: "highlight-surface",
-        label: msg("Highlight surface"),
-        role: "accentSurface",
-        roles: ["accentSurface", "accentSurfaceForeground", "toolbarControlHover"],
-      },
-      {
-        id: "accent",
-        label: msg("Accent"),
-        role: "accent",
-        roles: [
-          "accent",
-          "accentForeground",
-          "focus",
-          "update",
-          "updateForeground",
-          "updateSurface",
-          "terminalCursor",
-        ],
-      },
-      {
-        id: "action",
-        label: msg("Action"),
-        role: "messageAction",
-        roles: ["messageAction", "messageActionForeground", "messageActionHover"],
-      },
-      {
-        id: "message-surface",
-        label: msg("Message surface"),
-        role: "messageSurface",
-        roles: ["messageSurface", "messageForeground"],
-      },
-      {
-        id: "code-surface",
-        label: msg("Code surface"),
-        role: "codeBackground",
-        roles: ["codeBackground", "codeForeground"],
-      },
-    ],
-  },
-  {
-    id: "search",
-    title: msg("Search"),
-    families: [
-      {
-        id: "search-matches",
-        label: msg("Search matches"),
-        role: "searchMatchBackground",
-        roles: ["searchMatchBackground", "searchMatchForeground"],
-      },
-      {
-        id: "current-match",
-        label: msg("Current match"),
-        role: "searchMatchActiveBackground",
-        roles: ["searchMatchActiveBackground", "searchMatchActiveForeground"],
-      },
-    ],
-  },
-  {
-    id: "context",
-    title: msg("Context"),
-    families: [
-      {
-        id: "sidebar-background",
-        label: msg("Sidebar background"),
-        role: "sidebar",
-        roles: ["sidebar", "sidebarForeground"],
-      },
-      {
-        id: "sidebar-controls",
-        label: msg("Sidebar controls"),
-        role: "sidebarControlSurface",
-        roles: ["sidebarControlSurface"],
-      },
-      {
-        id: "sidebar-selection",
-        label: msg("Sidebar selection"),
-        role: "sidebarRowSelected",
-        roles: ["sidebarRowHover", "sidebarRowActive", "sidebarRowSelected"],
-      },
-      {
-        id: "terminal-background",
-        label: msg("Terminal background"),
-        role: "terminalBackground",
-        roles: [
-          "terminalBackground",
-          "terminalForeground",
-          "terminalSelection",
-          "terminalScrollbar",
-          "terminalScrollbarHover",
-        ],
-      },
-    ],
-  },
-  {
-    id: "status",
-    title: msg("Status"),
-    families: [
-      {
-        id: "error",
-        label: msg("Error"),
-        role: "error",
-        roles: ["error", "errorForeground", "errorSurface"],
-      },
-      {
-        id: "warning",
-        label: msg("Warning"),
-        role: "warning",
-        roles: ["warning", "warningForeground", "warningSurface"],
-      },
-    ],
-  },
-];
-
-const THEME_EDITOR_COLOR_FAMILIES = THEME_EDITOR_ROLE_GROUPS.flatMap((group) => group.families);
-const THEME_EDITOR_COLOR_FAMILY_BY_ROLE = new Map(
-  THEME_EDITOR_COLOR_FAMILIES.flatMap((family) =>
-    family.roles.map((role) => [role, family] as const),
-  ),
-);
 
 function getThemeEditorColorFamily(role: ThemeColorRole): ThemeEditorColorFamily | null {
   return THEME_EDITOR_COLOR_FAMILY_BY_ROLE.get(role) ?? null;
@@ -278,26 +85,6 @@ function getThemeEditorColorsByAppearance(): ThemeEditorColorsByAppearance {
   };
 }
 
-function isThemeEditorColor(value: string): boolean {
-  return isThemeColor(value.trim());
-}
-
-function hasValidSimpleEditorColors(colors: ThemeEditorColors): boolean {
-  return isThemeEditorColor(colors.canvas) && isThemeEditorColor(colors.accent);
-}
-
-function getManagedEditorColors(
-  appearance: ThemeAppearance,
-  colors: ThemeEditorColors,
-): ThemeEditorColors {
-  const defaults = getStandardThemeColors(appearance);
-  return createVividThemeColors(
-    appearance,
-    isThemeEditorColor(colors.canvas) ? colors.canvas : defaults.canvas,
-    isThemeEditorColor(colors.accent) ? colors.accent : defaults.accent,
-  );
-}
-
 const PANEL_MARGIN = 8;
 const PANEL_MIN_WIDTH = 280;
 const PANEL_MIN_HEIGHT = 220;
@@ -319,6 +106,8 @@ function clampPanelPosition(
 }
 
 const readWindowViewport = () => ({ width: window.innerWidth, height: window.innerHeight });
+
+type DragOffset = { pointerId: number; pointerType: string; dx: number; dy: number; width: number };
 
 // Kept out of the component: the compiler cannot lower a throw inside try/catch.
 function retireMergedTheme(retired: ThemeDefinition, mergeTarget: ThemeDefinition) {
@@ -395,8 +184,10 @@ export function ThemeEditorPanel({
     editedAppearances: Record<ThemeAppearance, boolean>;
     shouldRegenerateGuidedColors: boolean;
   } | null>(null);
-  const dragOffsetRef = useRef<{ dx: number; dy: number; width: number } | null>(null);
+  const dragOffsetRef = useRef<DragOffset | null>(null);
   const resizeStartRef = useRef<{
+    pointerId: number;
+    pointerType: string;
     pointerX: number;
     pointerY: number;
     left: number;
@@ -1170,10 +961,13 @@ export function ThemeEditorPanel({
     clampPanelPosition(viewport, position.x, position.y, shownSize?.width ?? position.width);
 
   const handleDragPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     if ((event.target as HTMLElement).closest("button, input, a")) return;
     const rect = panelRef.current?.getBoundingClientRect();
     if (!rect) return;
     dragOffsetRef.current = {
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
       dx: event.clientX - rect.x,
       dy: event.clientY - rect.y,
       width: rect.width,
@@ -1183,7 +977,7 @@ export function ThemeEditorPanel({
 
   const handleDragPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const offset = dragOffsetRef.current;
-    if (!offset) return;
+    if (!offset || !isPressMove(offset, event)) return;
     const next = clampPanelPosition(
       readWindowViewport(),
       event.clientX - offset.dx,
@@ -1193,11 +987,12 @@ export function ThemeEditorPanel({
     setPosition({ ...next, width: offset.width });
   };
 
-  const endDrag = () => {
-    dragOffsetRef.current = null;
+  const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragOffsetRef.current?.pointerId === event.pointerId) dragOffsetRef.current = null;
   };
 
   const handleResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     const rect = panelRef.current?.getBoundingClientRect();
     if (!rect) return;
     event.preventDefault();
@@ -1206,6 +1001,8 @@ export function ThemeEditorPanel({
     const next = clampPanelPosition(readWindowViewport(), rect.x, rect.y, rect.width);
     setPosition({ ...next, width: rect.width });
     resizeStartRef.current = {
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
       pointerX: event.clientX,
       pointerY: event.clientY,
       left: rect.x,
@@ -1218,7 +1015,7 @@ export function ThemeEditorPanel({
 
   const handleResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const start = resizeStartRef.current;
-    if (!start) return;
+    if (!start || !isPressMove(start, event)) return;
     const maxWidth = Math.max(PANEL_MIN_WIDTH, window.innerWidth - PANEL_MARGIN - start.left);
     const maxHeight = Math.max(PANEL_MIN_HEIGHT, window.innerHeight - PANEL_MARGIN - start.top);
     setSize({
@@ -1233,8 +1030,8 @@ export function ThemeEditorPanel({
     });
   };
 
-  const endResize = () => {
-    resizeStartRef.current = null;
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (resizeStartRef.current?.pointerId === event.pointerId) resizeStartRef.current = null;
   };
 
   return (
@@ -1267,6 +1064,7 @@ export function ThemeEditorPanel({
     >
       <div
         className="flex cursor-grab touch-none select-none items-center gap-1 border-b border-border/70 px-3 py-2 active:cursor-grabbing"
+        onLostPointerCapture={endDrag}
         onPointerCancel={endDrag}
         onPointerDown={handleDragPointerDown}
         onPointerMove={handleDragPointerMove}
@@ -1405,6 +1203,7 @@ export function ThemeEditorPanel({
           <div
             aria-hidden
             className="absolute bottom-0 right-0 z-10 flex size-5 cursor-se-resize touch-none select-none items-end justify-end p-1 text-muted-foreground/70"
+            onLostPointerCapture={endResize}
             onPointerCancel={endResize}
             onPointerDown={handleResizePointerDown}
             onPointerMove={handleResizePointerMove}

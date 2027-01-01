@@ -1,3 +1,4 @@
+import * as NodeSqlite from "node:sqlite";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -47,6 +48,7 @@ import * as Result from "effect/Result";
 import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -197,6 +199,45 @@ it.effect("guards sparse provider rows without ignoring changes or unknown field
       ${original} WHERE provider_thread_id = ${empty.id}`;
     assert.isTrue((yield* clearTasks).committed);
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.effect.each(["thread.background-work.settle", "run.interrupt", "thread.stop"] as const)(
+  "keeps a goal stored after the %s snapshot was read",
+  (commandType) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const before = DateTime.subtract(now, { seconds: 1 });
+      const threadId = ThreadId.make("thread:settle-goal-race");
+      const providerThreadId = ProviderThreadId.make("provider-thread:settle-goal-race");
+      const snapshot = makeProviderThread(threadId, providerThreadId, before, { goal: null });
+      const stored = makeProviderThread(threadId, providerThreadId, now, {
+        goal: { objective: "Ship it", status: "active" },
+      });
+
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("event:settle-goal-race:thread", makeThread(threadId, before)),
+          providerThreadUpdatedEvent("event:settle-goal-race:snapshot", snapshot),
+        ],
+      });
+      yield* sink.write({
+        events: [providerThreadUpdatedEvent("event:settle-goal-race:stored", stored)],
+      });
+
+      yield* sink.commitCommand({
+        commandId: CommandId.make("command:settle-goal-race"),
+        threadId,
+        commandType,
+        acceptedAt: now,
+        effects: [],
+        events: [providerThreadUpdatedEvent("event:settle-goal-race:settle", snapshot)],
+      });
+
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.deepEqual(projection.providerThreads[0]?.goal, stored.goal);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
 it.effect("keeps usage reported after a turn settled over the run's older snapshots", () =>
@@ -504,6 +545,45 @@ const isLiveStreamBufferError = Schema.is(LiveStreamBufferError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("EventSinkV2 batching and isolation", () => {
+  it.effect("does not start a provider batch while another process locks the database", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-provider-batch-" });
+      const filename = path.join(directory, "statev2.sqlite");
+      const layerDatabase = SqlitePersistence.layerFromPath(filename);
+      const layerSink = EventSink.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            EventStore.layer,
+            ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          ),
+        ),
+        Layer.provideMerge(layerDatabase),
+      );
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA busy_timeout = 0`;
+        const other = yield* Effect.acquireRelease(
+          Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+          (database) => Effect.sync(() => database.close()),
+        );
+        yield* Effect.sync(() => other.exec("BEGIN IMMEDIATE"));
+        let runs = 0;
+        const batch = sink.withProviderBatch(Effect.sync(() => ++runs));
+        const error = yield* Effect.flip(batch);
+        assert.isTrue(
+          SqlError.isSqlError(error.cause) && error.cause.reason._tag === "LockTimeoutError",
+        );
+        // Normalization mutates run-local state, so a retry is only safe before it starts.
+        assert.equal(runs, 0);
+        yield* Effect.sync(() => other.exec("ROLLBACK"));
+        assert.equal(yield* batch, 1);
+      }).pipe(Effect.provide(layerSink));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "commits an ordered provider batch atomically and publishes only after the outer commit",
     () =>
@@ -2165,6 +2245,52 @@ describe("EventSinkV2 background roster of a starting run", () => {
   );
 });
 
+// The atomic batches run on the SQLite worker, which an in-memory database does not have.
+const layerWorkerSink = (layerOutbox = EffectOutbox.layer) =>
+  EventSink.layerFromStores.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        EventStore.layer,
+        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+        CommandReceiptStore.layer,
+        layerOutbox,
+        ProjectStore.layer,
+        TurnItemPositionStore.layer,
+        ThreadViewers.layer,
+      ),
+    ),
+    Layer.provideMerge(
+      Layer.unwrap(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const dir = yield* fs.makeTempDirectoryScoped({ prefix: "event-sink-" });
+          return SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"));
+        }),
+      ),
+    ),
+  );
+
+/** Calls `onRequest` with every statement or batch sent to a SQLite worker. */
+const observeWorkerRequests = (
+  onRequest: (request: { readonly batch?: unknown; readonly atomic?: boolean }) => void,
+) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const post = NodeWorkerThreads.Worker.prototype.postMessage;
+      return vi
+        .spyOn(NodeWorkerThreads.Worker.prototype, "postMessage")
+        .mockImplementation(function (this: NodeWorkerThreads.Worker, ...args) {
+          post.apply(this, args);
+          // The checkpoint worker gets a bare 0 on a timer after a write; it is not a SQLite request.
+          if (typeof args[0] !== "object") return;
+          const request = args[0] as Parameters<typeof onRequest>[0] & { readonly type?: string };
+          if (request.type !== "close" && request.type !== "check") onRequest(request);
+        });
+    }),
+    (spy) => Effect.sync(() => spy.mockRestore()),
+  );
+
 describe("EventSinkV2 commit ordering and interruption consistency", () => {
   it.effect.each(["direct", "provider-batch", "cancel-provider-batch"] as const)(
     "publishes live events in commit order across concurrent writers with %s",
@@ -2282,12 +2408,12 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
             const delegate = yield* EffectOutbox.EffectOutboxV2;
             return EffectOutbox.EffectOutboxV2.of({
               ...delegate,
-              enqueue: (effects) =>
+              prepareEnqueue: (effects) =>
                 delegate
-                  .enqueue(effects)
+                  .prepareEnqueue(effects)
                   .pipe(
-                    Effect.andThen(!committed && effects.length > 0 ? pause : Effect.void),
-                    Effect.andThen(
+                    Effect.tap(!committed && effects.length > 0 ? pause : Effect.void),
+                    Effect.tap(
                       scenario === "fail transaction" && effects.length > 0
                         ? Effect.die("Injected transaction failure")
                         : Effect.void,
@@ -2338,6 +2464,8 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
                   request: { type: "terminal.cleanup" },
                 },
               ],
+              // A guarded write runs in a transaction the test can pause.
+              onlyIf: Effect.succeed(true),
             })
             .pipe(Effect.forkScoped);
           yield* Deferred.await(paused);
@@ -2361,5 +2489,532 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
           );
         }).pipe(Effect.provide(Layer.mergeAll(layerEventSink, layerStores, layerEffectOutbox)));
       }).pipe(Effect.provide(layerDatabase)),
+  );
+
+  it.effect("commits commands and multi-event writes in one atomic round trip", () =>
+    Effect.gen(function* () {
+      const posted: Array<{ readonly batch?: unknown; readonly atomic?: boolean }> = [];
+      yield* observeWorkerRequests((request) => posted.push(request));
+
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const later = DateTime.add(now, { seconds: 5 });
+        const threadId = ThreadId.make("thread:batch-commit");
+        const ptId = ProviderThreadId.make("provider-thread:batch-commit");
+        const thread = makeThread(threadId, now, {
+          title: "Keep Me",
+          branch: "feat/keep-branch",
+          tags: ["important"],
+        });
+        const providerThread = makeProviderThread(threadId, ptId, later);
+
+        yield* sink.write({
+          events: [threadCreatedEvent("event:batch-commit:init", thread)],
+        });
+
+        posted.length = 0;
+        const commandId = CommandId.make("command:batch-commit:1");
+        const res = yield* sink.commitCommand({
+          commandId,
+          threadId,
+          commandType: "thread.turn.start",
+          acceptedAt: now,
+          events: [providerThreadUpdatedEvent("event:batch-commit:pt", providerThread)],
+          effects: [
+            {
+              id: "effect:batch-commit:1",
+              commandId,
+              threadId,
+              request: { type: "terminal.cleanup" },
+            },
+            {
+              id: "effect:batch-commit:2",
+              commandId,
+              threadId,
+              request: { type: "preview.cleanup" },
+            },
+          ],
+        });
+        assert.isTrue(res.committed);
+        assert.deepEqual(
+          posted.map((request) => request.atomic),
+          [true],
+        );
+
+        // A repeated command returns the first result and stores nothing.
+        const dup = yield* sink.commitCommand({
+          commandId,
+          threadId,
+          commandType: "thread.turn.start",
+          acceptedAt: now,
+          events: [providerThreadUpdatedEvent("event:batch-commit:pt-dup", providerThread)],
+          effects: [],
+        });
+        assert.isFalse(dup.committed);
+        assert.equal(dup.receipt.resultSequence, res.receipt.resultSequence);
+        assert.equal(dup.storedEvents.length, res.storedEvents.length);
+
+        posted.length = 0;
+        const runId = RunId.make("run:batch-commit:1");
+        const writeRes = yield* sink.writeWithEffects({
+          events: [
+            providerThreadUpdatedEvent(
+              "event:batch-commit:pt2",
+              makeProviderThread(threadId, ptId, DateTime.add(later, { seconds: 1 })),
+            ),
+            runEvent(
+              "event:batch-commit:run",
+              "run.created",
+              makeRun(threadId, runId, DateTime.add(later, { seconds: 1 })),
+            ),
+          ],
+          effects: [
+            {
+              id: "effect:batch-commit:3",
+              commandId: CommandId.make("command:batch-commit:write"),
+              threadId,
+              request: { type: "preview.cleanup" },
+            },
+          ],
+        });
+        assert.equal(writeRes.length, 2);
+        assert.deepEqual(
+          posted.map((request) => request.atomic),
+          [true],
+        );
+
+        const storedThread = yield* projections.getThread(threadId);
+        assert.equal(storedThread.activeProviderThreadId, ptId);
+        assert.equal(
+          DateTime.toEpochMillis(storedThread.updatedAt),
+          DateTime.toEpochMillis(DateTime.add(later, { seconds: 1 })),
+        );
+        assert.equal(storedThread.title, "Keep Me");
+        assert.equal(storedThread.branch, "feat/keep-branch");
+        assert.deepEqual(storedThread.tags, ["important"]);
+        assert.isTrue(Option.isSome(yield* outbox.get("effect:batch-commit:1")));
+        assert.isTrue(Option.isSome(yield* outbox.get("effect:batch-commit:2")));
+        assert.isTrue(Option.isSome(yield* outbox.get("effect:batch-commit:3")));
+        assert.equal(
+          (yield* receipts.getByCommandId(commandId)).pipe(Option.getOrUndefined)?.resultSequence,
+          res.receipt.resultSequence,
+        );
+
+        // A failing outbox write rolls back the event, its projection and the receipt.
+        yield* sql.unsafe(`
+            CREATE TRIGGER fail_batch_outbox BEFORE INSERT ON orchestration_v2_effect_outbox
+            WHEN NEW.effect_id = 'effect:batch-commit:fail'
+            BEGIN
+              SELECT RAISE(ABORT, 'simulated outbox failure');
+            END;
+          `);
+        const failedCmdId = CommandId.make("command:batch-commit:fail");
+        const failedPtId = ProviderThreadId.make("provider-thread:batch-commit:fail");
+        const failed = yield* sink
+          .commitCommand({
+            commandId: failedCmdId,
+            threadId,
+            commandType: "thread.turn.start",
+            acceptedAt: later,
+            events: [
+              providerThreadUpdatedEvent(
+                "event:batch-commit:fail",
+                makeProviderThread(threadId, failedPtId, DateTime.add(later, { seconds: 5 })),
+              ),
+            ],
+            effects: [
+              {
+                id: "effect:batch-commit:fail",
+                commandId: failedCmdId,
+                threadId,
+                request: { type: "terminal.cleanup" },
+              },
+            ],
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(failed));
+        assert.equal((yield* projections.getThread(threadId)).activeProviderThreadId, ptId);
+        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(failedCmdId)));
+        assert.isEmpty(
+          yield* sink.readByCommandId({ commandId: failedCmdId }).pipe(Stream.runCollect),
+        );
+      }).pipe(Effect.provide(layerWorkerSink()));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("batched writes store the same prompts, watermarks, timestamps and positions", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const eventStore = yield* EventStore.EventStoreV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:atomic-reg");
+      const run1Id = RunId.make("run:atomic-reg:1");
+      const attempt1Id = RunAttemptId.make("attempt:atomic-reg:1");
+      const run1 = makeRun(threadId, run1Id, now, {
+        status: "running",
+        ordinal: 1,
+        activeAttemptId: attempt1Id,
+      });
+      const ptId = ProviderThreadId.make("pt:atomic-reg");
+
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("ev:reg:thread", makeThread(threadId, now)),
+          runEvent("ev:reg:run1", "run.created", run1),
+        ],
+      });
+
+      // The event log stores a repeated prompt once; the projection keeps it in full.
+      const subagentItemId = TurnItemId.make("item:reg:subagent");
+      const prompt = "Audit the repository.";
+      const makeSubagentUpdate = (suffix: string, progress: string) =>
+        ({
+          id: EventId.make(`ev:reg:subagent:${suffix}`),
+          type: "turn-item.updated" as const,
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: subagentItemId,
+            type: "subagent" as const,
+            threadId,
+            runId: run1Id,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "running" as const,
+            title: "Audit",
+            subagentId: "subagent:reg:1" as never,
+            origin: "provider_native" as const,
+            driver: TEST_PROVIDER_DRIVER,
+            providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+            childThreadId: null,
+            prompt,
+            progress,
+            result: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+          },
+        }) satisfies OrchestrationV2DomainEvent;
+
+      const sub1 = yield* sink.write({ events: [makeSubagentUpdate("1", "Reading files")] });
+      const sub2 = yield* sink.write({ events: [makeSubagentUpdate("2", "Running tests")] });
+      assert.equal(sub1[0]?.event.type, "turn-item.updated");
+      assert.equal(sub2[0]?.event.type, "turn-item.updated");
+      if (
+        sub2[0]?.event.type === "turn-item.updated" &&
+        sub2[0].event.payload.type === "subagent"
+      ) {
+        assert.equal(sub2[0].event.payload.prompt, prompt);
+      }
+      const projectedSubagent = yield* projections.getTurnItem({
+        threadId,
+        itemId: subagentItemId,
+      });
+      assert.equal(projectedSubagent?.type, "subagent");
+      if (projectedSubagent?.type === "subagent") {
+        assert.equal(projectedSubagent.prompt, prompt);
+        assert.equal(projectedSubagent.progress, "Running tests");
+      }
+      const replayed = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
+      const replayedSecond = Array.from(replayed).find(
+        (stored) => stored.event.id === EventId.make("ev:reg:subagent:2"),
+      );
+      assert.isDefined(replayedSecond);
+      if (
+        replayedSecond?.event.type === "turn-item.updated" &&
+        replayedSecond.event.payload.type === "subagent"
+      ) {
+        assert.equal(replayedSecond.event.payload.prompt, prompt);
+      }
+
+      // A provider batch writes the high-water mark and thread touches once, at its end.
+      const t1 = DateTime.add(now, { seconds: 10 });
+      const t2 = DateTime.add(now, { seconds: 20 });
+      const nodeId = NodeId.make("node:reg:1");
+      let lastBatchSeq = 0;
+      yield* sink.withProviderBatch(
+        Effect.gen(function* () {
+          yield* sink.write({
+            events: [
+              runEvent(
+                "ev:reg:pb-run",
+                "run.updated",
+                makeRun(threadId, run1Id, t1, {
+                  status: "running",
+                  ordinal: 1,
+                  activeAttemptId: attempt1Id,
+                }),
+              ),
+            ],
+          });
+          const nodeStored = yield* sink.write({
+            events: [
+              nodeUpdatedEvent(
+                "ev:reg:pb-node",
+                makeNode(threadId, nodeId, t2, { runId: run1Id, status: "running" }),
+              ),
+            ],
+          });
+          const guarded = yield* sink.writeIfRunCurrent({
+            threadId,
+            runId: run1Id,
+            expectedStatus: "running",
+            activeAttemptId: attempt1Id,
+            events: [
+              providerThreadUpdatedEvent(
+                "ev:reg:pb-guarded",
+                makeProviderThread(threadId, ptId, t2),
+              ),
+            ],
+          });
+          assert.isTrue(guarded.committed);
+          lastBatchSeq = Math.max(
+            nodeStored.at(-1)?.sequence ?? 0,
+            guarded.storedEvents.at(-1)?.sequence ?? 0,
+          );
+        }),
+      );
+      const metaRows = yield* sql<{ readonly last_sequence: number }>`
+            SELECT last_sequence FROM orchestration_v2_projection_metadata
+            WHERE projection_name = 'thread-projections'
+          `;
+      assert.equal(metaRows[0]?.last_sequence, lastBatchSeq);
+      assert.equal(
+        DateTime.toEpochMillis((yield* projections.getThread(threadId)).updatedAt),
+        DateTime.toEpochMillis(t2),
+      );
+
+      // A message outside any run goes to the run that was newest before this write.
+      const run2Id = RunId.make("run:atomic-reg:2");
+      const msgItemId = TurnItemId.make("item:reg:runless-user-msg");
+      const combined = yield* sink.write({
+        events: [
+          runEvent(
+            "ev:reg:run2",
+            "run.created",
+            makeRun(threadId, run2Id, DateTime.add(now, { seconds: 30 }), {
+              status: "running",
+              ordinal: 2,
+            }),
+          ),
+          turnItemUpdatedEvent(
+            "ev:reg:runless-msg",
+            makeTurnItem(threadId, msgItemId, DateTime.add(now, { seconds: 30 }), {
+              type: "user_message",
+              runId: null,
+              nodeId,
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make("msg:reg:runless"),
+              inputIntent: "turn_start",
+              text: "hello",
+              attachments: [],
+            }),
+          ),
+        ],
+      });
+      const msgEvent = combined.find((s) => s.event.id === EventId.make("ev:reg:runless-msg"));
+      assert.isDefined(msgEvent);
+      if (msgEvent?.event.type === "turn-item.updated") {
+        assert.isBelow(msgEvent.event.payload.ordinal, 2_000_000);
+        assert.isAtLeast(msgEvent.event.payload.ordinal, 1_000_000);
+      }
+
+      // A command id that a project command took is an error, not a duplicate.
+      const sharedProjectCmd = CommandId.make("cmd:reg:project-collision");
+      const projectId = ProjectId.make("project:reg:collision");
+      const plannedProject = planProjectCommand({
+        command: {
+          type: "project.create",
+          commandId: sharedProjectCmd,
+          projectId,
+          title: "Collision",
+          workspaceRoot: "/tmp/collision",
+        },
+        state: { project: undefined, workspaceOwner: undefined },
+        eventId: EventId.make("ev:reg:project-created"),
+        now,
+      });
+      assert.isTrue(Result.isSuccess(plannedProject));
+      if (Result.isSuccess(plannedProject)) {
+        yield* sink.commitProjectCommand({
+          commandId: sharedProjectCmd,
+          projectId,
+          commandType: "project.create",
+          acceptedAt: now,
+          event: plannedProject.success,
+        });
+        const collisionExit = yield* sink
+          .commitCommand({
+            commandId: sharedProjectCmd,
+            threadId,
+            commandType: "thread.turn.start",
+            acceptedAt: now,
+            events: [
+              providerThreadUpdatedEvent(
+                "ev:reg:project-collision",
+                makeProviderThread(threadId, ptId, DateTime.add(now, { seconds: 40 })),
+              ),
+            ],
+            effects: [],
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(collisionExit));
+        if (Exit.isFailure(collisionExit)) {
+          assert.include(Cause.pretty(collisionExit.cause), "already used by a project command");
+        }
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "still publishes live events and notifies outbox when interrupted immediately after atomic batch dispatch",
+    () =>
+      Effect.gen(function* () {
+        let notifyCalls = 0;
+        const wrappedOutbox = Layer.effect(
+          EffectOutbox.EffectOutboxV2,
+          Effect.gen(function* () {
+            const base = yield* EffectOutbox.EffectOutboxV2;
+            return EffectOutbox.EffectOutboxV2.of({
+              ...base,
+              notifyAvailable: (lanes, count) =>
+                Effect.sync(() => {
+                  notifyCalls += 1;
+                }).pipe(Effect.andThen(base.notifyAvailable(lanes, count))),
+            });
+          }),
+        ).pipe(Layer.provide(EffectOutbox.layer));
+        let onAtomicBatchPosted: (() => void) | undefined;
+        yield* observeWorkerRequests((request) => {
+          if (request.atomic !== true) return;
+          const callback = onAtomicBatchPosted;
+          onAtomicBatchPosted = undefined;
+          callback?.();
+        });
+
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          const threadId = ThreadId.make("thread:post-dispatch");
+          const ptId = ProviderThreadId.make("pt:post-dispatch");
+
+          yield* sink.write({
+            events: [threadCreatedEvent("ev:pd:init", makeThread(threadId, now))],
+          });
+
+          const markerEventId = EventId.make("ev:pd:marker");
+          const published = yield* sink
+            .stream({ afterSequence: yield* sink.latestSequence() })
+            .pipe(
+              Stream.takeUntil((stored) => stored.event.id === markerEventId),
+              Stream.runCollect,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+
+          const runInterruptedAfterDispatch = <A, E>(effect: Effect.Effect<A, E>) =>
+            Effect.gen(function* () {
+              let fiber: Fiber.Fiber<A, E> | undefined;
+              onAtomicBatchPosted = () => {
+                fiber?.interruptUnsafe();
+              };
+              fiber = yield* effect.pipe(Effect.forkChild);
+              const exit = yield* Fiber.await(fiber);
+              assert.isTrue(Exit.isFailure(exit));
+              assert.isUndefined(onAtomicBatchPosted);
+            });
+
+          notifyCalls = 0;
+          const cmdId = CommandId.make("cmd:pd:1");
+          yield* runInterruptedAfterDispatch(
+            sink.commitCommand({
+              commandId: cmdId,
+              threadId,
+              commandType: "thread.turn.start",
+              acceptedAt: now,
+              events: [
+                providerThreadUpdatedEvent(
+                  "ev:pd:cmd",
+                  makeProviderThread(threadId, ptId, DateTime.add(now, { seconds: 1 })),
+                ),
+              ],
+              effects: [
+                {
+                  id: "eff:pd:cmd",
+                  commandId: cmdId,
+                  threadId,
+                  request: { type: "terminal.cleanup" },
+                },
+              ],
+            }),
+          );
+          yield* runInterruptedAfterDispatch(
+            sink.writeWithEffects({
+              events: [
+                providerThreadUpdatedEvent(
+                  "ev:pd:wwe",
+                  makeProviderThread(threadId, ptId, DateTime.add(now, { seconds: 2 })),
+                ),
+              ],
+              effects: [
+                {
+                  id: "eff:pd:wwe",
+                  commandId: CommandId.make("cmd:pd:wwe"),
+                  threadId,
+                  request: { type: "preview.cleanup" },
+                },
+              ],
+            }),
+          );
+          yield* sink.write({
+            events: [
+              providerThreadUpdatedEvent(
+                "ev:pd:marker",
+                makeProviderThread(threadId, ptId, DateTime.add(now, { seconds: 3 })),
+              ),
+            ],
+          });
+
+          const receivedIds = Array.from(yield* Fiber.join(published), (stored) => stored.event.id);
+          assert.deepEqual(receivedIds, [
+            EventId.make("ev:pd:cmd"),
+            EventId.make("ev:pd:wwe"),
+            markerEventId,
+          ]);
+          assert.equal(notifyCalls, 2);
+          const persistedIds = Array.from(
+            yield* (yield* EventStore.EventStoreV2).read({ threadId }).pipe(Stream.runCollect),
+            (stored) => stored.event.id,
+          );
+          assert.deepEqual(persistedIds, [
+            EventId.make("ev:pd:init"),
+            EventId.make("ev:pd:cmd"),
+            EventId.make("ev:pd:wwe"),
+            markerEventId,
+          ]);
+          assert.isTrue(
+            Option.isSome(
+              yield* (yield* CommandReceiptStore.CommandReceiptStoreV2).getByCommandId(cmdId),
+            ),
+          );
+          assert.isTrue(
+            Option.isSome(yield* (yield* EffectOutbox.EffectOutboxV2).get("eff:pd:cmd")),
+          );
+          assert.isTrue(
+            Option.isSome(yield* (yield* EffectOutbox.EffectOutboxV2).get("eff:pd:wwe")),
+          );
+        }).pipe(Effect.provide(layerWorkerSink(wrappedOutbox)));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
