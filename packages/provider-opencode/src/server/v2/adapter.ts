@@ -926,6 +926,20 @@ const turnPromptId = (sessionId: string, attemptId: string, sentAt: DateTime.Utc
 const steerPromptId = (sessionId: string, messageId: string) =>
   SessionMessage.ID.make(`msg_t3_steer_${sessionId}:${messageId}`);
 const isOwnPrompt = (inboxId: string) => inboxId.startsWith("msg_t3_");
+/**
+ * Whether a script's report says it ran to its end. OpenCode reports one its restart cut off as
+ * cancelled, or as an error with this text when the old server was still able to record it.
+ */
+const scriptEnded = (report: {
+  readonly text: string;
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined;
+}) => {
+  const state = stringField(report.metadata, "state");
+  return (
+    state === "completed" ||
+    (state === "error" && !report.text.includes("Interrupted by server restart."))
+  );
+};
 
 const promptOf = (turn: OrchestrationV2ProviderTurn) => {
   const nativeId = turn.nativeTurnRef?.nativeId;
@@ -4453,11 +4467,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const id = stringField(payload.metadata, "jobID");
         if (id === undefined) return;
         // A restarted server's notice that it cut the script off arrives as a report too.
-        yield* settleExitedScript(
-          state,
-          id,
-          stringField(payload.metadata, "state") === "completed",
-        );
+        yield* settleExitedScript(state, id, scriptEnded(payload));
         state.scriptJobs.delete(id);
         state.pendingScriptDiscovery?.add(id);
         state.reports.set(inboxId, {
@@ -5219,15 +5229,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRoster(state);
     });
 
-    /** Ends the wait for a script whose server exited, telling the agent unless it had finished. */
+    /** Ends the wait for a script whose server exited, telling the agent unless it ran to its end. */
     const settleExitedScript = Effect.fnUntraced(function* (
       state: ThreadState,
       id: string,
-      completed: boolean,
+      ended: boolean,
     ) {
       if (!state.exitedScripts.delete(id) || !state.scriptJobs.delete(id)) return;
       const root = rootOf(state);
-      if (!completed) root.lostTasks.push(scriptTask(id));
+      if (!ended) root.lostTasks.push(scriptTask(id));
       yield* syncRosterAncestors(state);
       yield* emitLost(root);
     });
@@ -5241,21 +5251,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
       ids: ReadonlyArray<string>,
     ) {
-      const completed = yield* Effect.gen(function* () {
+      const reports = yield* Effect.gen(function* () {
         const sessionID = Session.ID.make(state.sessionId);
-        const found = new Set<string>();
-        const read = (metadata: Readonly<Record<string, unknown>> | undefined) => {
-          const id = stringField(metadata, "jobID");
-          if (
-            id !== undefined &&
-            stringField(metadata, "source") === "codemode" &&
-            stringField(metadata, "state") === "completed"
-          )
-            found.add(id);
+        const found = new Map<string, boolean>();
+        const read = (report: Parameters<typeof scriptEnded>[0]) => {
+          const id = stringField(report.metadata, "jobID");
+          if (id !== undefined && stringField(report.metadata, "source") === "codemode")
+            found.set(id, scriptEnded(report));
         };
         // Delivery moves a report from the inbox to history, so this order cannot miss one.
         for (const item of yield* client.session.inbox.list({ sessionID })) {
-          if (item.type === "synthetic") read(item.payload.metadata);
+          if (item.type === "synthetic") read(item.payload);
         }
         if (ids.every((id) => found.has(id))) return found;
         yield* OpenCode2Client.paginate(
@@ -5264,7 +5270,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ).pipe(
           Stream.runForEachWhile((message) =>
             Effect.sync(() => {
-              if (message.type === "synthetic") read(message.metadata);
+              if (message.type === "synthetic") read(message);
               return ids.some((id) => !found.has(id));
             }),
           ),
@@ -5284,8 +5290,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           for (const id of ids) resolvingScripts.delete(id);
           if (threads.get(state.sessionId) !== state) return;
           for (const id of ids) {
-            if (completed !== undefined) {
-              yield* settleExitedScript(state, id, completed.has(id));
+            if (reports !== undefined) {
+              yield* settleExitedScript(state, id, reports.get(id) === true);
             } else if (state.exitedScripts.delete(id)) {
               // A failed read proves neither end, so the script leaves the list unreported.
               state.scriptJobs.delete(id);

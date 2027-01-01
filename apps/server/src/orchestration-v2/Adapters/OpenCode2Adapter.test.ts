@@ -4379,7 +4379,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // regression: #70622
-  it.effect.each(["lost", "completed", "unread", "dropped"] as const)(
+  it.effect.each(["lost", "completed", "failed", "cut off", "unread", "dropped"] as const)(
     "tells a background script lost with the OpenCode server from a finished one: %s",
     (outcome) =>
       Effect.gen(function* () {
@@ -4392,8 +4392,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           id: "msg_script",
           time: { created: 3 },
           type: "synthetic",
-          text: "Script done",
-          metadata: { source: "codemode", jobID: id, state: "completed" },
+          // A script's own failure is its result; only the restart's notice means it was cut off.
+          text: outcome === "cut off" ? "Interrupted by server restart." : "Script done",
+          metadata: {
+            source: "codemode",
+            jobID: id,
+            state: outcome === "failed" || outcome === "cut off" ? "error" : "completed",
+          },
         };
         const { harness, thread } = yield* openResumed(
           [
@@ -4453,7 +4458,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           harness
             .eventsOf("background_work.lost")
             .flatMap((e) => e.tasks.map((task) => task.taskId)),
-          outcome === "lost" ? [id] : [],
+          outcome === "lost" || outcome === "cut off" ? [id] : [],
         );
       }),
   );
