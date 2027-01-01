@@ -2750,6 +2750,174 @@ describe("MessagesTimeline thread find", () => {
   });
 });
 
+describe("MessagesTimeline reopened thread", () => {
+  function ReopenTimeline({
+    entries,
+    routeThreadKey,
+    isWorking,
+    syncing,
+    awaitingSync = false,
+  }: {
+    entries: Entry[];
+    routeThreadKey: string;
+    isWorking: boolean;
+    syncing: boolean;
+    awaitingSync?: boolean;
+  }) {
+    const [staticProps] = useState(baseProps);
+    const listRef = useRef<LegendListRef | null>(null);
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey,
+      activeThreadKey: routeThreadKey,
+      isServerThread: false,
+      detailLoaded: false,
+      conversationRows: [],
+      workRows: [],
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: null,
+      setTimelineAnchor: () => {},
+    });
+    return (
+      <div className="relative flex h-[900px] w-[900px] flex-col">
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          routeThreadKey={routeThreadKey}
+          displayThreadKey={routeThreadKey}
+          timelineEntries={entries}
+          isWorking={isWorking}
+          syncing={syncing}
+          awaitingSync={awaitingSync}
+          liveFollowEnabled={follow.timelineLiveFollowEnabled}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+        />
+        {follow.showScrollToBottom ? (
+          <ScrollToEndButton
+            summary={null}
+            bottom={4}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  it.each([
+    { left: "at its end", atEnd: true, isWorking: true, copy: "syncing" },
+    // Reopened from memory: the copy reads as live until its sync answers.
+    { left: "at its end", atEnd: true, isWorking: true, copy: "unconfirmed" },
+    { left: "scrolled up", atEnd: false, isWorking: true, copy: "syncing" },
+    { left: "scrolled up", atEnd: false, isWorking: false, copy: "syncing" },
+  ])(
+    "opens a thread left $left where it stays when a short $copy copy catches up (working: $isWorking)",
+    async ({ atEnd, isWorking, copy }) => {
+      setup();
+      using _timers = fakeTimers();
+      const routeThreadKey = `environment-local:thread-reopen-${Math.random().toString(36).slice(2)}`;
+      const prompt = message("Do the task", {}, "reopen-prompt");
+      rememberTimelinePosition(
+        routeThreadKey,
+        { rowId: prompt.id, offsetWithinRow: 0, scrollOffset: 0, atEnd },
+        atEnd,
+      );
+      const timeline = (entries: Entry[], working: boolean, stale: boolean) => (
+        <ReopenTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          isWorking={working}
+          syncing={stale && copy === "syncing"}
+          awaitingSync={stale && copy === "unconfirmed"}
+        />
+      );
+      await using screen = await renderElement(
+        <ReopenTimeline
+          entries={[message("Other", {}, "reopen-other")]}
+          routeThreadKey={`${routeThreadKey}-other`}
+          isWorking={false}
+          syncing={false}
+        />,
+      );
+      const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+      const layOut = () => act(() => vi.advanceTimersByTimeAsync(200));
+      await layOut();
+      await screen.rerender(timeline([prompt], false, true));
+      await layOut();
+      const note = message("Looking", { role: "assistant" }, "reopen-note");
+      await screen.rerender(timeline([prompt, note], isWorking, true));
+      await layOut();
+
+      const reply = message(
+        "A long paragraph of the answer.\n\n".repeat(140),
+        { role: "assistant" },
+        "reopen-reply",
+      );
+      const followUp = message("Look again", {}, "reopen-follow-up");
+      const positions = new Set<number>();
+      viewport.addEventListener("scroll", () => positions.add(Math.round(viewport.scrollTop)));
+      await screen.rerender(timeline([prompt, reply, followUp], isWorking, false));
+
+      await vi.waitFor(
+        () => {
+          const end = viewport.scrollHeight - viewport.clientHeight;
+          expect(end).toBeGreaterThan(1000);
+          // The row's own top padding may be scrolled away.
+          expect(Math.abs(viewport.scrollTop - (atEnd ? end : 0))).toBeLessThanOrEqual(16);
+          expect(screen.buttons("Scroll to end")).toHaveLength(atEnd ? 0 : 1);
+        },
+        { timeout: 3_000 },
+      );
+      // Measuring new rows may correct the offset once or twice; a glide passes through dozens.
+      expect(positions.size).toBeLessThanOrEqual(3);
+    },
+  );
+
+  it("follows live growth smoothly after a sync that brought nothing new", async () => {
+    setup();
+    const routeThreadKey = `environment-local:thread-resync-${Math.random().toString(36).slice(2)}`;
+    const entries = [
+      message("Do the task", {}, "resync-prompt"),
+      message(
+        "A long paragraph of the answer.\n\n".repeat(60),
+        { role: "assistant" },
+        "resync-reply",
+      ),
+    ];
+    const timeline = (syncing: boolean) => (
+      <ReopenTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        isWorking
+        syncing={syncing}
+      />
+    );
+    await using screen = await renderElement(timeline(true));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight - viewport.clientHeight).toBeGreaterThan(1000);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+    await screen.rerender(timeline(false));
+    using scrollTo = vi.spyOn(viewport, "scrollTo");
+
+    // Streamed text grows its row in place; the timeline keeps the same rows.
+    const rows = viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]");
+    rows[rows.length - 1]!.style.paddingBottom = "180px";
+
+    await vi.waitFor(() => {
+      expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: "smooth" }));
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
+  });
+});
+
 describe("compact reasoning math", () => {
   it.each([
     [
