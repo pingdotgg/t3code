@@ -26,7 +26,11 @@ import {
   type DeviceStreamSession,
   IDLE_DEVICE_STREAM_STATE,
 } from "./deviceStreamSession";
-import type { DeviceHardwareButton, DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
+import {
+  isDevicePasteChord,
+  type DeviceHardwareButton,
+  type DeviceScreenSize,
+} from "@t3tools/client-runtime/device/stream";
 import { observeResize } from "~/lib/observeResize";
 import { isPressMove } from "~/lib/pressPointer";
 
@@ -187,8 +191,9 @@ export function DeviceStreamView(props: {
     const stopResize = observeResize(element, update);
     const { ownerDocument } = element;
     const onPaste = (event: ClipboardEvent) => {
+      if (ownerDocument.activeElement !== element) return;
       const text = event.clipboardData?.getData("text/plain");
-      if (!text || ownerDocument.activeElement !== element) return;
+      if (!text) return;
       event.preventDefault();
       event.stopPropagation();
       client?.sendText(text);
@@ -359,12 +364,7 @@ export function DeviceStreamView(props: {
           if (event.target !== event.currentTarget || !client || !inputState.connected) return;
           if (event.metaKey && !["r", "R"].includes(event.key)) return;
           // Let browser paste chords fire the paste event.
-          if (
-            (event.ctrlKey && (event.key === "v" || event.key === "V")) ||
-            (event.shiftKey && event.key === "Insert")
-          ) {
-            return;
-          }
+          if (isDevicePasteChord(event)) return;
           event.preventDefault();
           client.sendKey(event.nativeEvent, "down");
         }}

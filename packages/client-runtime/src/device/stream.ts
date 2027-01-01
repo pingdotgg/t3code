@@ -326,6 +326,12 @@ export class AvccDemuxer {
   }
 }
 
+export const isDevicePasteChord = (
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "shiftKey">,
+) =>
+  ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") ||
+  (event.shiftKey && event.key === "Insert");
+
 export interface DeviceStreamClient {
   readonly start: () => void;
   readonly stop: () => void;
