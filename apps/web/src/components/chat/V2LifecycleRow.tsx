@@ -211,14 +211,16 @@ export function V2LifecycleRow(props: {
           )
         }
         trailing={
-          <InlineButton
-            aria-label={
-              item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
-            }
-            onClick={() => props.onOpenThread(item.targetThreadId)}
-          >
-            <T>Open chat</T>
-          </InlineButton>
+          canOpenThreads ? (
+            <InlineButton
+              aria-label={
+                item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
+              }
+              onClick={() => props.onOpenThread(item.targetThreadId)}
+            >
+              <T>Open chat</T>
+            </InlineButton>
+          ) : null
         }
       />
     );
