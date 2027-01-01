@@ -1450,6 +1450,7 @@ describe("AcpAdapter", () => {
             u.compact("reported-after", "in_progress"),
             usage(0),
             u.compact("reported-after", "completed"),
+            usage(180_000),
             usage(24_000),
             usage(30_000),
             u.compact("reported-after", "completed"),
@@ -1468,6 +1469,18 @@ describe("AcpAdapter", () => {
           ],
           expected: ["completed", 150_000, 18_000],
           contextTokens: 21_000,
+        },
+        {
+          updates: [
+            usage(24_000),
+            u.compact("no-drop", "completed"),
+            usage(30_000),
+            u.compact("next", "in_progress"),
+            usage(12_000),
+            u.compact("next", "failed", { error: "overflow" }),
+          ],
+          expected: ["completed", 24_000, undefined],
+          contextTokens: 12_000,
         },
         {
           updates: [
@@ -1491,7 +1504,8 @@ describe("AcpAdapter", () => {
       });
       for (const { expected, contextTokens } of turns) {
         const { turn } = yield* acp.thread.turn("Continue.");
-        const item = acp.harness.turnItems(turn).findLast((i) => i.type === "compaction");
+        const items = acp.harness.turnItems(turn).filter((i) => i.type === "compaction");
+        const item = items.findLast((i) => i.id === items[0]?.id);
         assert.deepEqual(
           item?.type === "compaction"
             ? [item.status, item.beforeTokenCount, item.afterTokenCount]

@@ -2199,7 +2199,7 @@ interface ActiveAcpTurn {
     string,
     { readonly before: number | undefined; after: number | undefined; completed: boolean }
   >;
-  /** Completed compaction whose ending count the next usage report supplies. */
+  /** Completed compaction whose ending count the next lower usage report supplies. */
   pendingAfterCompaction: Extract<OrchestrationV2TurnItem, { type: "compaction" }> | undefined;
   /** Running command rows. `streaming` ones hold output the stored row does not have yet. */
   readonly liveCommandRows: Map<string, "stored" | "streaming">;
@@ -7272,12 +7272,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const summary =
               (status === "failed" ? textFromUnknown(toolCall.data.compactionError) : undefined) ||
               textFromUnknown(rawOutput);
-            const counts = context.compactionCounts.get(toolCall.toolCallId) ?? {
-              before: positiveTokenCount(context.contextUsage),
-              after: undefined,
-              completed: false,
-            };
-            context.compactionCounts.set(toolCall.toolCallId, counts);
+            let counts = context.compactionCounts.get(toolCall.toolCallId);
+            if (counts === undefined) {
+              counts = {
+                before: positiveTokenCount(context.contextUsage),
+                after: undefined,
+                completed: false,
+              };
+              context.compactionCounts.set(toolCall.toolCallId, counts);
+              // Later usage describes this compaction, not the one still waiting for its count.
+              context.pendingAfterCompaction = undefined;
+            }
             // ACP may patch a completed compaction again, after unrelated usage has arrived.
             const firstCompletion = status === "completed" && !counts.completed;
             if (firstCompletion) {
@@ -8530,13 +8535,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (context?.nativeThreadId === notification.sessionId) {
                 context.contextUsage = stateEvent.usage;
                 const pending = context.pendingAfterCompaction;
-                const after = positiveTokenCount(stateEvent.usage);
-                if (!context.finalized && pending !== undefined && after !== undefined) {
+                const counts = context.compactionCounts.get(pending?.nativeItemRef?.nativeId ?? "");
+                const after = compactedTokenCount(counts?.before, stateEvent.usage);
+                if (
+                  !context.finalized &&
+                  pending !== undefined &&
+                  counts !== undefined &&
+                  after !== undefined
+                ) {
                   context.pendingAfterCompaction = undefined;
-                  const counts = context.compactionCounts.get(
-                    pending.nativeItemRef?.nativeId ?? "",
-                  );
-                  if (counts !== undefined) counts.after = after;
+                  counts.after = after;
                   yield* emitProviderEvent({
                     type: "turn_item.updated",
                     driver,
