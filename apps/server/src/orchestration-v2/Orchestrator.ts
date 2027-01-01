@@ -9881,9 +9881,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // keeps that name instead of a title generated from a terse prompt such as "work on this".
     const seedsUntitledThread =
       command.titleSeed !== undefined &&
-      (yield* projectionStore.getMessageCount(command.threadId).pipe(mapDispatchError(command))) ===
-        0 &&
-      !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed);
+      !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed) &&
+      !(yield* projectionStore.hasMessages(command.threadId).pipe(mapDispatchError(command)));
     if (
       !isNativeMaintenanceCommand(command) &&
       (seedsUntitledThread ||
