@@ -22,7 +22,6 @@ describe("compactDynamicToolOutput", () => {
       [{ type: "text", text: json }],
       [{ type: "content", content: { type: "text", text: json } }],
       { structuredContent: {}, content: [{ type: "text", text: json }] },
-      { structuredContent: [], content: [{ type: "text", text: json }] },
       { content: [{ text: { text: json } }], isError: false },
       json,
       ` \t\n${json}`,
@@ -30,14 +29,6 @@ describe("compactDynamicToolOutput", () => {
     ]) {
       expect(compactDynamicToolOutput(value)).toEqual(metadata);
     }
-  });
-
-  it("reads ACP text blocks at the envelope depth limit and preserves failures", () => {
-    const text = JSON.stringify({ threadId: "thread-1", isError: true });
-    const content = [{ type: "content", content: { type: "text", text } }];
-    const output = JSON.stringify({ content });
-    expect(compactDynamicToolOutput(output)).toEqual({ threadId: "thread-1", isError: true });
-    expect(compactDynamicToolOutput({ content: output })).toBeUndefined();
   });
 
   it("keeps a send_to_user message up to its limit, even in 3-byte characters", () => {

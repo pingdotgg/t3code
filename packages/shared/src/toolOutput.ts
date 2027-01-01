@@ -71,7 +71,8 @@ interface CompactToolOutput {
   homeWidgetId?: string;
 }
 
-function nonEmptyStructuredContent(value: unknown): unknown {
+/** MCP servers can send empty `structuredContent` beside the real result in `content`. */
+export function nonEmptyStructuredContent(value: unknown): unknown {
   if (Array.isArray(value)) return value.length === 0 ? undefined : value;
   return Predicate.isObject(value) && Object.keys(value).length === 0 ? undefined : value;
 }
