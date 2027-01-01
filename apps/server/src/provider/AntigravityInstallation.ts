@@ -1875,6 +1875,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                       }
                     : {}),
                   phase: cancelled ? "cancelled" : "failed",
+                  canRemove: yield* holdsManagedRuntime.pipe(
+                    Effect.orElseSucceed(() => value.canRemove),
+                  ),
                   message: cancelled
                     ? "Installation cancelled. The previous runtime is unchanged."
                     : Option.isSome(error)

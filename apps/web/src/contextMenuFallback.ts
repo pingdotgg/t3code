@@ -62,6 +62,18 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "line", attrs: { x1: "10", x2: "8", y1: "3", y2: "21" } },
     { tag: "line", attrs: { x1: "16", x2: "14", y1: "3", y2: "21" } },
   ],
+  "ship-wheel": [
+    { tag: "circle", attrs: { cx: "12", cy: "12", r: "8" } },
+    { tag: "path", attrs: { d: "M12 2v7.5" } },
+    { tag: "path", attrs: { d: "m19 5-5.23 5.23" } },
+    { tag: "path", attrs: { d: "M22 12h-7.5" } },
+    { tag: "path", attrs: { d: "m19 19-5.23-5.23" } },
+    { tag: "path", attrs: { d: "M12 14.5V22" } },
+    { tag: "path", attrs: { d: "M10.23 13.77 5 19" } },
+    { tag: "path", attrs: { d: "M9.5 12H2" } },
+    { tag: "path", attrs: { d: "M10.23 10.23 5 5" } },
+    { tag: "circle", attrs: { cx: "12", cy: "12", r: "2.5" } },
+  ],
   "list-tree": [
     { tag: "path", attrs: { d: "M21 12h-8" } },
     { tag: "path", attrs: { d: "M21 6H8" } },
