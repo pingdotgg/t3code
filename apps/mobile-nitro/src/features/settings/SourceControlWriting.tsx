@@ -241,6 +241,7 @@ function ModelRow(props: {
                 environmentId: target.environment.environmentId,
                 projectId: target.projectId,
                 selection: mixed ? null : selection,
+                textGeneration: true,
                 offersProvider: (provider) => providerFitsModelSetting(setting, provider),
                 onSelectModel: pick,
               });

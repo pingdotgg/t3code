@@ -119,6 +119,7 @@ export function targetsWithoutModel<Target extends ModelTarget>(
     provider.availability === "unavailable" ||
     !providerFitsModelSetting(setting, provider) ||
     !resolveReportedProviderEnabled(target.settings, target.projectId, provider) ||
+    findModel(provider, selection.model)?.supportsTextGeneration === false ||
     findModel(provider, selection.model) === undefined
       ? [target]
       : [],
