@@ -4374,7 +4374,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           if (!found || !ref) return;
           markdownLinkRequest.current?.abort();
           void Haptics.selectionAsync();
-          setReviewSelectedSectionIdForThread(ref, getReviewSectionIdForCheckpoint(found.summary));
+          setReviewSelectedSectionIdForThread(
+            ref,
+            getReviewSectionIdForCheckpoint(found.summary),
+            found.path,
+          );
           navigation.navigate("ThreadReview", {
             ...ref,
             turnCount: found.summary.checkpointTurnCount,

@@ -123,9 +123,18 @@ export function useReviewCacheForThread(input: {
 export function setReviewSelectedSectionIdForThread(
   ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
   sectionId: string,
+  openedPath?: string,
 ): void {
   const threadKey = buildThreadKey(ref);
-  if (threadKey) setReviewSelectedSectionId(threadKey, sectionId);
+  if (!threadKey) return;
+  setReviewSelectedSectionId(threadKey, sectionId);
+  if (openedPath === undefined) return;
+  // Without stored folds the sheet opens this file itself. The key is useReviewFileVisibility's.
+  updateReviewExpandedFileIds(
+    threadKey,
+    sectionId,
+    (stored) => stored && [...new Set([...stored, `0:${openedPath}`])],
+  );
 }
 
 export function setReviewSelectedSectionId(threadKey: string, sectionId: string | null): void {
