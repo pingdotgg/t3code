@@ -1,7 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Updates from "expo-updates";
 // Metro namespace imports evaluate unrelated React Native getters, including unavailable native modules.
-import { AppState } from "react-native";
+import { AppState, type AppStateStatus } from "react-native";
 import { type M, getMessages, msg } from "gt-react-native";
 
 import {
@@ -33,13 +33,15 @@ export interface AppUpdateClient {
   readonly reloadAsync: () => Promise<void>;
 }
 
+type BackgroundInstall = (signal: AbortSignal) => Promise<void>;
+
 export interface AppUpdateEnvironment {
   readonly confirmInstallNow: () => Promise<boolean>;
   readonly flushPendingWrites: () => Promise<void>;
   /** Check for foreground handoffs and app state changes before and after flushing. */
   readonly isSafeToRestartInBackground: () => Promise<boolean>;
   /** includeCurrent covers module-load backgrounding; omit after failure to prevent tight same-session retries. */
-  readonly onNextBackground: (apply: () => void, includeCurrent: boolean) => void;
+  readonly onNextBackground: (apply: BackgroundInstall, includeCurrent: boolean) => void;
   readonly onForegroundStay: (apply: () => void) => void;
 }
 
@@ -351,15 +353,17 @@ function scheduleDeferredAppUpdateInstall(
   deferral: AppUpdateDeferral,
   includeCurrent: boolean,
 ): void {
-  environment.onNextBackground(() => {
-    void applyDeferredAppUpdateInstall(client, environment, deferral);
-  }, includeCurrent);
+  environment.onNextBackground(
+    (signal) => applyDeferredAppUpdateInstall(client, environment, deferral, signal),
+    includeCurrent,
+  );
 }
 
 async function applyDeferredAppUpdateInstall(
   client: AppUpdateClient,
   environment: AppUpdateEnvironment,
   deferral: AppUpdateDeferral,
+  signal: AbortSignal,
 ): Promise<void> {
   const m = await getMessages();
   if (!deferral.pendingInstall || deferral.installInProgress) return;
@@ -370,7 +374,7 @@ async function applyDeferredAppUpdateInstall(
   };
   const safeToRestart = async () => {
     const safe = await settlePromise(() => environment.isSafeToRestartInBackground());
-    return safe._tag === "Success" && safe.value;
+    return !signal.aborted && safe._tag === "Success" && safe.value;
   };
   // A transcript can land after the flush has read the draft but before it finishes.
   if (!(await safeToRestart())) return defer();
@@ -430,16 +434,20 @@ async function defaultIsSafeToRestartInBackground(): Promise<boolean> {
   return AppState.currentState === "background";
 }
 
-function defaultOnNextBackground(apply: () => void, includeCurrent: boolean): void {
-  const subscription = AppState.addEventListener("change", (state) => {
-    if (state !== "background") return;
-    subscription.remove();
-    apply();
-  });
-  if (includeCurrent && AppState.currentState === "background") {
-    subscription.remove();
-    apply();
-  }
+function defaultOnNextBackground(apply: BackgroundInstall, includeCurrent: boolean): void {
+  let attempt: AbortController | undefined;
+  const onChange = (state: AppStateStatus) => {
+    if (state !== "background") {
+      // A second app switch can hide a return to the draft while the first save is in flight.
+      attempt?.abort();
+      return;
+    }
+    if (attempt) return;
+    attempt = new AbortController();
+    void apply(attempt.signal).finally(() => subscription.remove());
+  };
+  const subscription = AppState.addEventListener("change", onChange);
+  if (includeCurrent && AppState.currentState === "background") onChange("background");
 }
 
 const DEFERRED_INSTALL_PROMPT_AFTER_MS = 30 * 60 * 1000;

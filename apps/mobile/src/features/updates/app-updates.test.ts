@@ -40,12 +40,14 @@ function makeUpdateClient(overrides: Partial<AppUpdateClient> = {}): AppUpdateCl
   };
 }
 
+type BackgroundInstall = Parameters<AppUpdateEnvironment["onNextBackground"]>[0];
+
 function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
-  readonly backgroundCallbacks: Array<() => void>;
+  readonly backgroundCallbacks: BackgroundInstall[];
   readonly environment: AppUpdateEnvironment;
   readonly foregroundStayCallbacks: Array<() => void>;
 } {
-  const backgroundCallbacks: Array<() => void> = [];
+  const backgroundCallbacks: BackgroundInstall[] = [];
   const foregroundStayCallbacks: Array<() => void> = [];
   return {
     backgroundCallbacks,
@@ -54,7 +56,7 @@ function makeUpdateEnvironment(overrides: Partial<AppUpdateEnvironment> = {}): {
       confirmInstallNow: vi.fn(async () => true),
       flushPendingWrites: vi.fn(async () => {}),
       isSafeToRestartInBackground: vi.fn(async () => true),
-      onNextBackground: vi.fn((apply: () => void, _includeCurrent: boolean) => {
+      onNextBackground: vi.fn((apply: BackgroundInstall, _includeCurrent: boolean) => {
         backgroundCallbacks.push(apply);
       }),
       onForegroundStay: vi.fn((apply: () => void) => {
@@ -76,33 +78,30 @@ function makeAvailableUpdateClient(overrides: Partial<AppUpdateClient> = {}): Ap
 }
 
 describe("runAppUpdateCheck", () => {
-  it.each(["before", "during"] as const)(
-    "defers a restart if unsafe %s the draft flush",
+  it.each(["unsafe before", "unsafe after", "foregrounded during"] as const)(
+    "defers a restart if %s the draft flush",
     async (when) => {
+      const attempt = new AbortController();
       const safe = vi.fn(async () => true);
-      if (when === "during") safe.mockResolvedValueOnce(true);
-      safe.mockResolvedValueOnce(false);
-      const deferred = Promise.withResolvers<void>();
-      const installed = Promise.withResolvers<void>();
-      const client = makeAvailableUpdateClient({
-        reloadAsync: vi.fn(async () => installed.resolve()),
-      });
+      if (when === "unsafe before") safe.mockResolvedValueOnce(false);
+      if (when === "unsafe after") safe.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const client = makeAvailableUpdateClient();
       const { environment, backgroundCallbacks } = makeUpdateEnvironment({
         isSafeToRestartInBackground: safe,
       });
+      if (when === "foregrounded during") {
+        // The app can return to the background with the new transcript still waiting to be saved.
+        vi.mocked(environment.flushPendingWrites).mockImplementationOnce(async () =>
+          attempt.abort(),
+        );
+      }
       await runAppUpdateCheck({ client, environment, deferral: createAppUpdateDeferral() });
-      vi.mocked(environment.onNextBackground).mockImplementationOnce((apply) => {
-        backgroundCallbacks.push(apply);
-        deferred.resolve();
-      });
-      backgroundCallbacks[0]!();
-      await Promise.race([deferred.promise, installed.promise]);
+      await backgroundCallbacks[0]!(attempt.signal);
       expect(client.reloadAsync).not.toHaveBeenCalled();
       expect(environment.onNextBackground).toHaveBeenLastCalledWith(expect.any(Function), false);
-      const flushes = when === "during" ? 1 : 0;
+      const flushes = when === "unsafe before" ? 0 : 1;
       expect(environment.flushPendingWrites).toHaveBeenCalledTimes(flushes);
-      backgroundCallbacks[1]!();
-      await installed.promise;
+      await backgroundCallbacks[1]!(new AbortController().signal);
       expect(environment.flushPendingWrites).toHaveBeenCalledTimes(flushes + 1);
       expect(client.reloadAsync).toHaveBeenCalledOnce();
     },
