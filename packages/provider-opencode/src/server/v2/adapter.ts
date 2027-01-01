@@ -820,6 +820,8 @@ const executionFailure = (error: EventOf<"session.execution.failed">["data"]["er
   });
 
 const INTERRUPT_TIMEOUT = 10_000;
+// A server being stopped gets one second before it is killed.
+const SERVER_EXIT_TIMEOUT = "3 seconds";
 const INSTRUCTIONS_KEY = "t3-code";
 const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY = "2 seconds";
@@ -7129,7 +7131,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
       retireProcess: Effect.suspend(() => connection.retire ?? Effect.void),
-      ...(connection.external ? { processOutlivesSession: true as const } : {}),
+      // Other sessions can share an owned server, and an idle one stays up for the next borrow.
+      processOutlivesSession: Effect.suspend(() =>
+        connection.processExit === undefined
+          ? Effect.succeed(true)
+          : connection.processExit.pipe(
+              Effect.timeoutOption(SERVER_EXIT_TIMEOUT),
+              Effect.map(Option.isNone),
+            ),
+      ),
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,

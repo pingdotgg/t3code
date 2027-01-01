@@ -1137,6 +1137,26 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([
+    { server: "external", outlives: true },
+    { server: "owned and still running", outlives: true },
+    { server: "owned and stopped", outlives: false },
+  ])("reports whether its server outlives a closed session ($server)", ({ server, outlives }) =>
+    Effect.gen(function* () {
+      const exit = yield* Deferred.make<void>();
+      const { session } = yield* openResumed([], {
+        external: server === "external",
+        processExit: Deferred.await(exit),
+      });
+      if (!outlives) yield* Deferred.succeed(exit, undefined);
+      const reported = yield* session.processOutlivesSession!.pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("5 seconds");
+      assert.strictEqual(yield* Fiber.join(reported), outlives);
+    }),
+  );
+
   it.effect.each([false, "failed", "burst", "thread", "poll", "stream"] as const)(
     "tracks native background shells after turn settlement (stop=%s)",
     (stop) =>

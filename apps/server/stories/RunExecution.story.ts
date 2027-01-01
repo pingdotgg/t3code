@@ -990,7 +990,9 @@ describe("Regressions: Run Execution", () => {
       const t1 = Thread.ref(name);
       const externalStory = Story.make({
         name,
-        providers: { opencode: { driver: "opencode", processOutlivesSession: true } },
+        providers: {
+          opencode: { driver: "opencode", processOutlivesSession: Effect.succeed(true) },
+        },
       });
       return externalStory(
         Story.runningTurn(t1, "build"),

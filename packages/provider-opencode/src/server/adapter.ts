@@ -4918,7 +4918,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           providerSessionId: input.providerSessionId,
           providerSession: sessionEntity,
           events: Stream.fromEffectRepeat(Queue.take(events)),
-          ...(connection.external ? { processOutlivesSession: true as const } : {}),
+          ...(connection.external ? { processOutlivesSession: Effect.succeed(true) } : {}),
           hasPendingBackgroundWork: Effect.sync(
             () =>
               busySessionIds.size > 0 ||

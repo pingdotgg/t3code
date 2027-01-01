@@ -3020,11 +3020,15 @@ export const layer: Layer.Layer<
                       ? yield* input.loadDroppedInlineHandoffs()
                       : undefined;
                   // The releaser of a session T3 closed ends these calls only when they end with the process.
-                  // On a process that outlives the session, only a confirmed interrupt proves they ended.
+                  // While the process runs on, only a confirmed interrupt proves they ended.
                   const closedWithSession =
+                    streamError?.raisedByT3 === true &&
                     openRootToolCalls.size > 0 &&
                     input.session.backgroundTasksEndWithProcess !== true &&
-                    !(interruptUnconfirmed && input.session.processOutlivesSession === true);
+                    !(
+                      interruptUnconfirmed &&
+                      (yield* input.session.processOutlivesSession ?? Effect.succeed(false))
+                    );
                   // After a failed write, the interrupt above ends the open turn's tool calls unrecorded.
                   // A turn that had already ended keeps its background work for the next run to track.
                   const toolCallsLost =
