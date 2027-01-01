@@ -2600,6 +2600,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           listing(yield* capabilitiesWith("open"))[1],
           listing(yield* capabilitiesWith())[1],
         );
+        assert.deepEqual(listing(yield* capabilitiesWith("oc/m10-previous"))[1], {
+          id: opencodeInstanceId,
+          models: ["oc/m10"],
+          omitted: 0,
+        });
         assert.deepEqual(listing(yield* capabilitiesWith("codex gpt 5"))[0], {
           id: codexInstanceId,
           models: ["gpt-5"],
@@ -4492,6 +4497,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
     it.effect.each([
       {
+        name: "no remote, only trunk",
+        remote: null,
+        remoteDefault: null,
+        refs: ["refs/heads/trunk"],
+        baseRef: "trunk",
+      },
+      {
         name: "no remote, only master",
         remote: null,
         remoteDefault: null,
@@ -4548,6 +4560,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   remote === null
                     ? Effect.fail(gitFailure(cwd, "No git remote is configured."))
                     : Effect.succeed(remote),
+                listLocalBranchNames: () =>
+                  Effect.succeed([
+                    "(HEAD detached at 1234567)",
+                    ...refs
+                      .filter((ref) => ref.startsWith("refs/heads/"))
+                      .map((ref) => ref.slice(11)),
+                  ]),
                 resolveDefaultBranchName: () => Effect.succeed(remoteDefault),
                 resolveCommit: ({ cwd, revision }) =>
                   refs.includes(revision)

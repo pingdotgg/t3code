@@ -438,6 +438,16 @@ const run = Effect.fn("Story.run")(function* (
         );
         return yield* settle;
       }
+      case "CloseSession": {
+        const turn = turns.get(resolve(step.threadId));
+        if (turn === undefined) {
+          return yield* new StepFailed({ message: `no turn has started on ${step.threadId}` });
+        }
+        yield* sessions
+          .close(turn.providerSessionId)
+          .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+        return yield* settle;
+      }
       case "FailWrites": {
         if (step.failing === "refused") {
           yield* sql`CREATE TRIGGER story_fail_writes BEFORE INSERT ON orchestration_events
