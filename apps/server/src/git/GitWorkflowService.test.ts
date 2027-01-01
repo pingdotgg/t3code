@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -13,6 +14,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
+import { GitCommandError } from "@t3tools/contracts/git";
+import { withGitCheckoutLease } from "../workspace/workspaceLease.ts";
 import * as ServerConfig from "../config.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
@@ -34,6 +37,85 @@ const layerGitWorkflow = (platformLayer: Layer.Layer<never> = Layer.empty) =>
   );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowService", (it) => {
+  it.effect("a disconnect cancels a waiting branch switch but lets a started one finish", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      yield* git.execute({ operation: "test.init", cwd, args: ["init", "-b", "main"] });
+      for (const action of ["switch", "create and switch"]) {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const events: string[] = [];
+        const checkout = (refName: string) =>
+          Effect.gen(function* () {
+            events.push(refName);
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(release);
+            events.push("finished");
+            return { refName };
+          });
+        const services = yield* Layer.build(
+          GitWorkflowService.layerGitOnly.pipe(Layer.provide(VcsDriverRegistry.layer), Layer.fresh),
+        ).pipe(
+          Effect.provideService(GitVcsDriver.GitVcsDriver, {
+            ...git,
+            switchRef: ({ refName }) => checkout(refName),
+            // A post-checkout hook can fail after HEAD has moved.
+            createRef: ({ refName }) =>
+              Effect.gen(function* () {
+                yield* checkout(refName);
+                return yield* new GitCommandError({
+                  operation: "test.createRef",
+                  command: "git checkout",
+                  cwd,
+                  detail: "hook failed",
+                });
+              }),
+          }),
+        );
+        const workflow = Context.get(services, GitWorkflowService.GitWorkflowService);
+        const run = (refName: string, options: GitWorkflowService.GitWorkflowCheckoutOptions) =>
+          action === "switch"
+            ? workflow.switchRef({ cwd, refName }, options)
+            : workflow.createRef({ cwd, refName, switchRef: true }, options);
+        const refreshed = yield* Deferred.make<void>();
+        const active = yield* Effect.forkChild(
+          run("topic", {
+            afterCheckout: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),
+          }),
+        );
+        yield* Effect.raceFirst(Deferred.await(started), Fiber.join(active));
+        yield* Fiber.interrupt(active);
+        const next = yield* Effect.forkChild(
+          withGitCheckoutLease(
+            cwd,
+            Effect.sync(() => events.push("next")),
+          ),
+          { startImmediately: true },
+        );
+        assert.deepEqual(events, ["topic"]);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(next);
+        assert.deepEqual(events, ["topic", "finished", "next"]);
+        yield* Deferred.await(refreshed);
+
+        const checking = yield* Deferred.make<void>();
+        const waiting = yield* Effect.forkChild(
+          run("cancelled", {
+            beforeCheckout: Deferred.succeed(checking, undefined).pipe(
+              Effect.andThen(Effect.never),
+            ),
+          }),
+        );
+        yield* Deferred.await(checking);
+        yield* Fiber.interrupt(waiting);
+        yield* withGitCheckoutLease(cwd, Effect.void);
+        assert.deepEqual(events, ["topic", "finished", "next"]);
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow())),
+  );
+
   it.effect("finds a name among the refs of every namespace", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
