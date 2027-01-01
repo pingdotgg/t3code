@@ -7,11 +7,17 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
+import {
+  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+  SERVER_EXIT_CODE_STATE_DIR_OWNED,
+} from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import {
@@ -742,6 +748,75 @@ process.exit(0);
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
       assert.strictEqual(spawnCount, 2);
+    }),
+  );
+
+  it.effect("keeps waiting for a freed T3 home while a desktop update is in progress", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-service-reclaim-desktop-update-",
+      });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
+      yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
+      yield* writeFakeRuntime(
+        fs,
+        path,
+        path.join(root, "runtime", "versions", "1.0.0"),
+        [
+          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
+          `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
+          `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
+          'process.send("owner");',
+          "setInterval(() => {}, 1_000);",
+        ].join("\n"),
+      );
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        }),
+      );
+      using otherOwner = new NodeSqlite.DatabaseSync(ownerPath);
+      otherOwner.exec("BEGIN EXCLUSIVE;");
+      const refused = Promise.withResolvers<void>();
+      const owned = Promise.withResolvers<void>();
+      let spawnCount = 0;
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          stateDirOwnerPollMs: 10,
+          writeLog: (line) => {
+            if (line.includes("owns this T3 home")) refused.resolve();
+          },
+          onChildSpawn: (child) => {
+            spawnCount += 1;
+            child.once("message", () => owned.resolve());
+          },
+        },
+      );
+      const markerPath = path.join(root, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
+      const startedAt = yield* TestClock.withLive(Clock.currentTimeMillis);
+      yield* fs.writeFileString(
+        markerPath,
+        JSON.stringify({ startedAt, expiresAt: startedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS }),
+      );
+      const running = launcher.run();
+      yield* Effect.promise(() => refused.promise);
+      otherOwner.close();
+      // Two free polls are enough to claim the home; waiting 50 leaves ample opportunity.
+      const claimed = yield* Effect.promise(() => owned.promise).pipe(
+        Effect.as(true),
+        Effect.timeoutOrElse({ duration: 500, orElse: () => Effect.succeed(false) }),
+        TestClock.withLive,
+      );
+      yield* Effect.promise(() => launcher.stop("SIGTERM"));
+      yield* Effect.promise(() => running);
+      assert.isFalse(claimed, "the service took the T3 home during a desktop update");
+      assert.strictEqual(spawnCount, 1);
     }),
   );
 
