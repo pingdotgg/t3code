@@ -26,7 +26,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
@@ -213,6 +215,46 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
   }
 });
 
+/** A finished subagent of `threadId` whose provider thread can't be decoded. */
+const seedUnreadableSubagent = Effect.fn("seedUnreadableSubagent")(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const childThreadId = ThreadId.make("thread-subagent");
+  const childProviderThreadId = ProviderThreadId.make("provider-thread-subagent");
+  yield* seedThread({ id: childThreadId, providerThreadId: childProviderThreadId });
+  yield* projections.apply({
+    id: EventId.make("seed:subagent"),
+    type: "subagent.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: NodeId.make("node:subagent"),
+      threadId,
+      runId: null,
+      parentNodeId: NodeId.make("node:parent"),
+      origin: "provider_native",
+      createdBy: "agent",
+      driver,
+      providerInstanceId: claude,
+      providerThreadId: childProviderThreadId,
+      childThreadId,
+      nativeTaskRef: null,
+      prompt: "Child work",
+      title: null,
+      model: null,
+      status: "completed",
+      result: "Done",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    },
+  });
+  yield* sql`UPDATE orchestration_v2_projection_provider_threads
+    SET payload_json = '{"pendingBackgroundTasks":[{}]}' WHERE provider_thread_id = ${childProviderThreadId}`;
+  // The thread does see it: reading all of its provider threads fails.
+  yield* Effect.flip(projections.getThreadRecords(threadId, ["providerThreads"]));
+});
+
 const gatewayOffPolicy = {
   organization: "Acme",
   lockedSettings: [],
@@ -238,6 +280,8 @@ const withHarness = <A, E>(
     readonly noReconnect?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
+    /** The thread has a finished subagent whose provider thread can't be decoded. */
+    readonly unreadableSubagent?: boolean;
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
@@ -354,7 +398,7 @@ const withHarness = <A, E>(
       ),
     ),
   );
-  const layerAll = Layer.mergeAll(layerCore, layerGateway, layerSignIn);
+  const layerAll = Layer.mergeAll(layerDb, layerCore, layerGateway, layerSignIn);
   return Effect.gen(function* () {
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const gateway = yield* McpGateway.McpGateway;
@@ -402,6 +446,7 @@ const withHarness = <A, E>(
         ),
       });
     }
+    if (options.unreadableSubagent) yield* seedUnreadableSubagent();
     const service = yield* McpSignIn.McpSignIn;
     return yield* body({ service, calls });
   }).pipe(Effect.provide(layerAll));
@@ -523,6 +568,44 @@ it.effect("keeps a provider session another thread still works on", () =>
     }),
   ),
 );
+
+it.effect("signs in reading only the card's provider thread, not those of other subagents", () => {
+  const logs: Array<unknown> = [];
+  const logger = Logger.make(({ message }) => void logs.push(message));
+  return Effect.gen(function* () {
+    for (const options of [{ enabled: false }, { enabled: true, t3CantSignIn: true }]) {
+      yield* withHarness({ ...options, unreadableSubagent: true }, ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.start(input);
+          yield* service.complete({ ...input, callbackUrl });
+          assert.deepStrictEqual(calls.native, ["start", "complete"]);
+        }),
+      );
+    }
+
+    const routed = { enabled: true, routed: true, unreadableSubagent: true };
+    yield* withHarness(routed, ({ service, calls }) =>
+      Effect.gen(function* () {
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+        assert.deepStrictEqual(calls.reconnected, ["logs"]);
+      }),
+    );
+
+    // A failed reopen doesn't fail the sign-in, so it only shows in the log.
+    for (const options of [{ noReconnect: true }, { unrouted: true }]) {
+      yield* withHarness({ ...routed, ...options }, ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.start(input);
+          yield* service.complete({ ...input, callbackUrl });
+          assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+        }),
+      );
+    }
+    assert.notInclude(logs.flat(), "mcp-sign-in.reopen-failed");
+  }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+});
 
 /** Settings → Tools: the environment's servers, with an OAuth double that remembers sign-ins. */
 const withToolsHarness = <A, E, R = never>(
