@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -205,6 +206,69 @@ it.effect("reports a guest request sent after restart without announcing it agai
     );
     assert.deepInclude(events[0], { resolution: "sent", shareId, threadId });
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps telling of guest requests after the first read of the events fails", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.redeem",
+      commandId: CommandId.make("redeem"),
+      threadId,
+      shareId,
+      guestName: "Sam",
+    });
+    const failed = yield* Deferred.make<void>();
+    let reads = 0;
+    const services = yield* Layer.build(
+      OrchestrationMilestones.layer.pipe(
+        Layer.provideMerge(MilestoneHub.layer),
+        Layer.provide(
+          Layer.succeed(Orchestrator.OrchestratorV2, {
+            ...orchestrator,
+            streamDomainEventsFrom: (afterSequence) =>
+              Stream.suspend(() => {
+                reads += 1;
+                return reads > 1
+                  ? orchestrator.streamDomainEventsFrom(afterSequence)
+                  : Stream.fail(
+                      new Orchestrator.OrchestratorDomainEventStreamError({
+                        cause: "database is locked",
+                      }),
+                    ).pipe(Stream.ensuring(Deferred.succeed(failed, undefined)));
+              }),
+          }),
+        ),
+      ),
+    );
+    const requests = yield* Context.get(services, MilestoneHub.MilestoneHub).subscribe({
+      types: ["thread.guest_request"],
+    });
+    yield* Context.get(services, OrchestrationMilestones.OrchestrationMilestones).start();
+    yield* Deferred.await(failed);
+    const ids = ["a", "b", "c"].map((id) => GuestMessageId.make(id));
+    for (const id of ids) {
+      yield* orchestrator.dispatch({
+        type: "thread.guest-message.submit",
+        commandId: CommandId.make(`submit:${id}`),
+        threadId,
+        shareId,
+        guestMessageId: id,
+        text: "Please check the docs",
+      });
+    }
+    yield* TestClock.adjust("1 minute");
+    const told = yield* requests.pipe(
+      Stream.take(ids.length),
+      Stream.runCollect,
+      Effect.timeoutOption("10 seconds"),
+      TestClock.withLive,
+    );
+    assert.deepEqual(
+      Option.getOrElse(told, () => []).map((event) => event.id),
+      ids.map((id) => `thread.guest_request:${id}`),
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
 it.effect("lists a shared thread, used or not, until its link expires or is closed", () =>
