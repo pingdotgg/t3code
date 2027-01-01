@@ -2037,11 +2037,13 @@ export const layerWithOptions = (
           if (candidate === undefined) {
             return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
           }
+          const opened = new Set(candidate.openScopes);
           const remove = (keepRequested: boolean) =>
             Effect.zip(
               Ref.modify(sessions, (current) => {
                 const existing = current.get(key);
-                if (existing !== candidate) {
+                // An attached thread that opens again only adds its scope; the entry stays the same.
+                if (existing !== candidate || !existing.openScopes.isSubsetOf(opened)) {
                   return [existing === undefined ? "gone" : "changed", current] as const;
                 }
                 if (
