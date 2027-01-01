@@ -457,7 +457,14 @@ describe("absoluteFilePathMatches", () => {
         path,
       ]);
     }
-    expect(absoluteFilePathMatches("/tmp/main.ts’s exports")[0]?.path).toBe("/tmp/main.ts");
+    for (const [text, path] of [
+      ["/tmp/main.ts’s exports", "/tmp/main.ts"],
+      ["/tmp/a.md—b.md’s exports", "/tmp/a.md—b.md"],
+      ["/tmp/a.ts—it’s here", "/tmp/a.ts"],
+      ["/tmp/O’Brien/a.ts，然后", "/tmp/O’Brien/a.ts"],
+    ]) {
+      expect(absoluteFilePathMatches(text!)[0]?.path).toBe(path);
+    }
   });
 
   it("ends a path at an ellipsis", () => {

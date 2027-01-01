@@ -1467,7 +1467,7 @@ export function scriptPunctuationAfterAscii(text: string): number {
 // Curly quotes and guillemets wrap a path in prose like straight quotes do, as German writes ‚…‘.
 const TYPOGRAPHIC_QUOTES = `“”‘’‚‛«»„‟‹›`;
 const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
-const NAME_APOSTROPHE = /(?<=\p{L})['’](?=\p{L})/u;
+const NAME_APOSTROPHE = /(?<=[\p{L}\p{M}])['’](?=\p{L})/u;
 // A separator right before a root starts the next path, so `/a.md,/b.md` is two paths.
 const pathFrom = (root: string, nextRoot: string) =>
   `${root}(?:(?!(?:${PATH_SEPARATOR})(?:${nextRoot}))(?:${NAME_APOSTROPHE.source}|[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`]))+`;
@@ -1561,17 +1561,17 @@ function throughFullWidthGroups(candidate: string, cut: number): string {
 function bareFilePathBeforeDash(source: string): string | null {
   const start = nameStart(source, isWindowsDrivePath(source));
   let path = bareFilePath(source);
+  // A possessive after the extension still ends the link at the file name.
+  if (path === null) {
+    const apostrophe = Math.max(source.lastIndexOf("'"), source.lastIndexOf("’"));
+    if (apostrophe > start) path = bareFilePath(source.slice(0, apostrophe));
+  }
   if (path === null) {
     const dashes = [...source.slice(start).matchAll(/[\u2013\u2014]/gu)];
     const tries = dashes.length > 8 ? [dashes[0]!, ...dashes.slice(-8)] : dashes;
     for (let i = tries.length - 1; path === null && i >= 0; i -= 1) {
       path = bareFilePath(source.slice(0, start + tries[i]!.index));
     }
-  }
-  // A possessive after the extension still ends the link at the file name.
-  if (path === null) {
-    const apostrophe = Math.max(source.lastIndexOf("'"), source.lastIndexOf("’"));
-    if (apostrophe > start) return bareFilePath(source.slice(0, apostrophe));
   }
   return path;
 }
@@ -1601,7 +1601,8 @@ export function absoluteFilePathMatches(
   const pattern = windowsDrivePaths === false ? BARE_ABSOLUTE_PATH : BARE_ABSOLUTE_OR_DRIVE_PATH;
   for (const match of text.matchAll(pattern)) {
     const candidate = match[2]!;
-    const cut = scriptPunctuationAfterAscii(candidate);
+    // A curly apostrophe in a name is not ASCII, so it would hide the punctuation after it.
+    const cut = scriptPunctuationAfterAscii(candidate.replaceAll("’", "'"));
     const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
     const path =
       bareFilePathBeforeDash(source) ??
