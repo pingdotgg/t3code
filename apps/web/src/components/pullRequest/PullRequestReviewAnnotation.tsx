@@ -29,6 +29,7 @@ import {
   TextFieldSpeechControls,
 } from "~/speech/useTextFieldSpeech";
 
+import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { PullRequestEditButton } from "./PullRequestEditButton";
@@ -431,8 +432,12 @@ export function ReviewThreadCard({
             size="compact"
             variant="ghost"
             className={onFix || onAddToChat ? undefined : "ml-auto"}
-            disabled={pending}
-            onClick={onToggleResolved}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && event.repeat) event.preventDefault();
+            }}
+            onClick={(event) => {
+              if (!isTrailingDoubleClick(event.detail)) onToggleResolved();
+            }}
           >
             {thread.isResolved ? gt`Unresolve` : gt`Resolve`}
           </Button>
