@@ -9,7 +9,7 @@ import {
   markdownHtmlContent,
   markdownHtmlTags,
   splitLeadingBom,
-} from "./markdownDocument";
+} from "@t3tools/client-runtime/markdown-html";
 
 export type MarkdownDetailsSegment =
   | { readonly kind: "markdown"; readonly markdown: string; readonly sourceOffset: number }

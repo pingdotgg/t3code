@@ -1,10 +1,10 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { splitMarkdownAlignment } from "@t3tools/client-runtime/markdown-html";
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import * as Haptics from "expo-haptics";
 import {
   markdownReferenceDefinitions,
   markdownTaskItemCount,
-  splitMarkdownAlignment,
   withReferenceDefinitions,
 } from "../lib/markdownDocument";
 import { MarkdownImageAlignContext } from "../features/threads/ThreadMarkdownImage";

@@ -21,6 +21,7 @@ import {
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
+  markdownWithoutFileLinks,
   markdownWithHtmlScriptNumbers,
   preparedMarkdown,
   rewriteInlineMarkdownImageUrls,
@@ -712,6 +713,8 @@ describe("a streaming reply", () => {
       "- then /tmp/out.json:3\n- and `/tmp/code.ts`",
       "Done with [a link](/tmp/linked.ts) and /tmp/last.md",
     ].join("\n\n"),
+    "inline HTML, then a block of it":
+      'See `src/c.ts`.\n\nPress <kbd>Ctrl</kbd><br>or <a href="https://example.com">read</a>.\n\n- a<br>b\n\nEnd <!-- x -->here.\n\n<p>Block</p>',
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
@@ -722,11 +725,8 @@ describe("a streaming reply", () => {
     ({ reply, nativeAutolinks }) => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
-        const images = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
         const whole = markdownWithProseFileLinks(
-          markdownWithMultilineFileLinks(
-            nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
-          ),
+          markdownWithMultilineFileLinks(markdownWithoutFileLinks(text, nativeAutolinks)),
         );
         expect(preparedMarkdown(text, nativeAutolinks)).toBe(whole);
         expect([...markdownLinkUrls(whole)]).toEqual([
@@ -751,4 +751,48 @@ describe("a streaming reply", () => {
       "src/other.ts",
     ]);
   });
+});
+
+it.each([
+  ["> one<br>two", "> one  \n> two"],
+  ["$a<b>c$ <kbd>x</kbd>", "$a<b>c$ x"],
+  ["<p>$a<b>c$ <kbd>x</kbd></p>", "\n\n$a<b>c$ x\n\n"],
+  ["[$a*b*c$](https://x.dev) <kbd>x</kbd>", "[$a*b*c$](https://x.dev) x"],
+  ["\uE000 [$a*b*c$](https://x.dev) <kbd>x</kbd>", "\uE000 [$a*b*c$](https://x.dev) x"],
+  ["[&#xE000;0&#xE001;](https://x.dev) $z$ <kbd>x</kbd>", "[\uE0000\uE001](https://x.dev) $z$ x"],
+  ["- one<br>two", "- one  \n  two"],
+  ['<a href="https://x.dev/?a=1&amp;b=2">one<br>two</a>', "[one two](<https://x.dev/?a=1&b=2>)"],
+  ["[one<br>two](https://x.dev)", "[one two](https://x.dev)"],
+  [
+    '<a href="https://x.dev">[1]</a> [a [b]](https://x.dev)',
+    "[[1\\]](<https://x.dev>) [a [b\\]](https://x.dev)",
+  ],
+  ['<a href="https://x.dev">[1]</a>\n\n[1]: b.md', "[[1\\]](<https://x.dev>)\n\n[1]: b.md"],
+  ['> <a href="https://x.dev">\n>   Docs\n>   </a>', "> [Docs](<https://x.dev>)"],
+  ['<a href="https://x.dev">`a]b` &amp; c</a>', "[a\\]b & c](<https://x.dev>)"],
+  ['<a href="https://x.dev"><img src="a.png" alt="Build"></a>', "[Build](<https://x.dev>)"],
+  ['before <a href="https://x.dev"></a>after', "before after"],
+  ['<a href="https://x.dev"><img src="/tmp/a.png"></a>', "[https://x.dev](<https://x.dev>)"],
+  ['<a href="https://x.dev">**![](a.png)**</a>', "[https://x.dev](<https://x.dev>)"],
+  [
+    "[![CI][a]](https://x.dev) [![][a]](https://x.dev) <kbd>x</kbd>\n\n[a]: a.png",
+    "[CI](https://x.dev) [https://x.dev](https://x.dev) x\n\n[a]: a.png",
+  ],
+  [
+    "[![CI][a]](https://x.dev) <kbd>x</kbd>\n\n- [a]:\n  a.png",
+    "[CI](https://x.dev) x\n\n- [a]:\n  a.png",
+  ],
+  ["[![CI][a]](https://x.dev) <kbd>x</kbd>", "[![CI][a]](https://x.dev) x"],
+  ["<kbd>x</kbd> <https://x.dev/?a=![&b=](1>", "x <https://x.dev/?a=![&b=](1>"],
+  ["<kbd>x</kbd> [`![`](https://x.dev)", "x [\\![](https://x.dev)"],
+  ["<kbd>x</kbd> [foo](<https://x.dev/?q=](1>)", "x [foo](<https://x.dev/?q=](1>)"],
+  ['<a href="https://x.dev/a\\">one</a> two', "[one](<https://x.dev/a%5C>) two"],
+])("writes the HTML in %j for Android's line-based renderer", (markdown, expected) => {
+  expect(preparedMarkdown(markdown, false)).toBe(expected);
+});
+
+it("prepares a finished block the same whatever HTML follows it", () => {
+  const finished = "[one\\&two](<https://x.dev/?a=1\\&b=2>)\n\n";
+  for (const later of ["plain", "a <kbd>b</kbd>", "<p>block</p>"])
+    expect(preparedMarkdown(finished + later, false).startsWith(finished)).toBe(true);
 });

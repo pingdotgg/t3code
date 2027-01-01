@@ -5,11 +5,8 @@ import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
-import {
-  markdownForNativeRendering,
-  markdownWithInlineFileLinks,
-  markdownWithHtml,
-} from "./markdownDocument";
+import { markdownWithHtml } from "@t3tools/client-runtime/markdown-html";
+import { markdownForNativeRendering, markdownWithInlineFileLinks } from "./markdownDocument";
 
 const rewrite = (markdown: string) =>
   markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);

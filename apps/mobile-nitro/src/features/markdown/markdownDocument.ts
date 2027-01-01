@@ -1,4 +1,13 @@
 import { appLinkIcon } from "@t3tools/client-runtime/app-links";
+import {
+  applyMarkdownEdits,
+  type MarkdownEdit,
+  markdownHasHtml,
+  type MarkdownNode,
+  markdownWithHtml,
+  parseMarkdownSource,
+  splitLeadingBom,
+} from "@t3tools/client-runtime/markdown-html";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { splitCodexArtifactTemplateMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
@@ -1560,19 +1569,151 @@ const HTML_IMAGE = /<img\b/i;
 /** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
 
+function plainText(node: MarkdownNode): string {
+  if ("children" in node) return node.children.map(plainText).join("");
+  if (node.type === "image" || node.type === "imageReference") return node.alt ?? "";
+  return node.type === "break" ? " " : "value" in node ? node.value : "";
+}
+
+function holdsImage(node: MarkdownNode): boolean {
+  return (
+    node.type === "image" ||
+    node.type === "imageReference" ||
+    ("children" in node && node.children.some(holdsImage))
+  );
+}
+
+/** A block's converted HTML as Android's line-based renderer reads it: a link is one flat, literal line. */
+function markdownForAndroid(markdown: string, definitions: string, block: string): string {
+  // Formulas stand aside, so flattening a link cannot read `$a*b*c$` as emphasis.
+  // A label's brackets, which the conversion escaped as `\[1\]`, are none.
+  const formulas = markdownMathRanges(markdown).filter(({ source }) => block.includes(source));
+  // The marker is a character the text does not hold, also not as an entity the parser decodes.
+  const text = decodeMarkdownString(markdown);
+  let code = 0xe000;
+  while (text.includes(String.fromCharCode(code))) code += 1;
+  const marker = String.fromCharCode(code);
+  const source = applyMarkdownEdits(
+    markdown,
+    formulas.map(({ start, end }, index) => ({
+      start,
+      end,
+      content: `${marker}${index}${marker}`,
+    })),
+  );
+  const edits: MarkdownEdit[] = [];
+  const visit = (node: MarkdownNode) => {
+    const start = node.position?.start.offset ?? 0;
+    const end = node.position?.end.offset ?? 0;
+    if (node.type === "image") {
+      edits.push({ start, end, content: source.slice(start, end).replace(/\\&/g, "&") });
+    } else if (node.type === "link" && source[start] === "[") {
+      // An image whose definition is in another part of the reply stays as written.
+      const isUnresolvedImage = (child: MarkdownNode) =>
+        child.type === "text" &&
+        /!\[[^\]]*\]/.test(
+          source.slice(child.position?.start.offset ?? 0, child.position?.end.offset ?? 0),
+        );
+      if (node.children.some(isUnresolvedImage)) return;
+      const words = plainText(node).replace(/\s+/g, " ").trim();
+      // An image without a name leaves the address, and a link with nothing in it goes.
+      // The renderer takes a bare "[" in a label, and `\[1\]` would be a formula.
+      const label = (words || (holdsImage(node) ? node.url : "")).replace(
+        /[\\\]`|]|!(?=\[)/g,
+        "\\$&",
+      );
+      // The parsed label ends before the indent or quote marker of a "]" on its own line.
+      const labelEnd = node.children.at(-1)?.position?.end.offset ?? start + 1;
+      const destination = source.slice(source.indexOf("](", labelEnd), end);
+      const content = label && `[${label}${destination.replace(/\\&|&amp;/g, "&")}`;
+      edits.push({ start, end, content });
+    } else if ("children" in node) node.children.forEach(visit);
+  };
+  // Only an image needs them: with `[1]` defined, `[[1]](address)` would be no link.
+  visit(parseMarkdownSource(source.includes("![") ? source + definitions : source));
+  return applyMarkdownEdits(source, edits).replace(
+    new RegExp(`${marker}(\\d+)${marker}`, "g"),
+    (_, index) => formulas[index]!.source,
+  );
+}
+
+/** One block's HTML as Markdown. It is read with the reply's definitions, or `[a<b>b</b>]` would lose its address. */
+function blockWithHtml(markdown: string, definitions: string, nativeAutolinks: boolean): string {
+  const convert = (block: string) => {
+    const read = block.includes("[") ? markdownWithHtml(block + definitions) : "";
+    return read && read.endsWith(definitions)
+      ? read.slice(0, read.length - definitions.length)
+      : markdownWithHtml(block);
+  };
+  if (nativeAutolinks) return convert(markdown);
+  if (!markdownHasHtml(markdown)) return markdown;
+  const edits = parseMarkdownSource(markdown).children.flatMap((node): MarkdownEdit[] => {
+    const start = node.position!.start.offset! - node.position!.start.column + 1;
+    const end = node.position!.end.offset!;
+    const block = splitLeadingBom(markdown)[1].slice(start, end);
+    const converted = convert(block);
+    return converted === block
+      ? []
+      : [{ start, end, content: markdownForAndroid(converted, definitions, block) }];
+  });
+  return applyMarkdownEdits(markdown, edits);
+}
+
+const blockConverters = [false, true].map((nativeAutolinks) =>
+  cached((definitions) => cached((block) => blockWithHtml(block, definitions, nativeAutolinks))),
+);
+
+/** Only the names: a definition is needed to read a block, never written into it. */
+const blockDefinitions = cached((block) => {
+  let definitions = "";
+  const visit = (node: MarkdownNode) => {
+    if (node.type === "definition") definitions += `\n\n[${node.identifier}]: x`;
+    else if ("children" in node) node.children.forEach(visit);
+  };
+  if (block.includes("]:")) visit(parseMarkdownSource(markdownWithHtml(block)));
+  return definitions;
+});
+
+/** Cut where a block starts, so while a reply streams only the block being written is parsed. */
+function topLevelBlocks(markdown: string): string[] {
+  // Formulas and these tags run past the blank lines a cut is made at.
+  if (/\$\$|\\\[|<(?:\?|!(?!--)|pre|script|style|textarea)/i.test(markdown)) return [markdown];
+  const blocks: string[] = [];
+  let from = 0;
+  let previousEnd = 0;
+  const visit = (line: string, start: number, code: boolean) => {
+    const afterBlank = start > previousEnd + 1 && !markdown.slice(previousEnd, start).trim();
+    if (!code && afterBlank && !/^(?:\s|[-*+](?:\s|$)|\d+[.)])/.test(line)) {
+      blocks.push(markdown.slice(from, start));
+      from = start;
+    }
+    previousEnd = start + line.length;
+  };
+  visitMarkdownLines(markdown, visit, true);
+  return [...blocks, markdown.slice(from)];
+}
+
+function markdownWithNativeHtml(text: string, nativeAutolinks: boolean): string {
+  if (!text.includes("<")) return text;
+  const blocks = topLevelBlocks(text);
+  const convert = blockConverters[Number(nativeAutolinks)]!(blocks.map(blockDefinitions).join(""));
+  const markdown = blocks.map((block) => (block.includes("<") ? convert(block) : block)).join("");
+  // remark leaves an `<img>` whose attribute holds a table's `|` as text.
+  return HTML_IMAGE.test(markdown) ? markdownWithHtmlImages(markdown) : markdown;
+}
+
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
-  const markdown = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
+  const markdown = markdownWithNativeHtml(markdownWithHtmlScriptNumbers(text), nativeAutolinks);
   return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
+  // The fold leaves a reply with block HTML whole, so the tags a block holds are inline.
   const prepared = (block: string) => {
     const scripted = htmlScriptNumbers(block);
-    const linked = multilineFileLinks(
-      nativeAutolinks ? wrapNativeAutolinks(scripted.markdown) : scripted.markdown,
-      fileLink,
-    );
+    const html = markdownWithNativeHtml(scripted.markdown, nativeAutolinks);
+    const linked = multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(html) : html, fileLink);
     return {
       markdown: prepareProseFileLinks(linked.markdown, windowsDrivePaths),
       closed: scripted.closed && linked.closed,
@@ -1617,7 +1758,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
 const preparedByOptions = new Map<string, (text: string) => string>();
 
 /**
- * The Markdown the native view is given: HTML images as Markdown images, multiline and bare file
+ * The Markdown the native view is given: HTML as the Markdown it stands for, multiline and bare file
  * paths as links, and bare URLs as `<url>` where the renderer parses with md4c (`nativeAutolinks`). A
  * reply's finished blocks are prepared once, so while it streams each update prepares only the
  * block still being written.
