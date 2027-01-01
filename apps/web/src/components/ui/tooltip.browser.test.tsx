@@ -473,3 +473,30 @@ it("opens a workflow member's tooltip on hover after the member gets a thread", 
   // The row shows the title too; the tooltip repeats it.
   await expect.element(page.getByText("Check the links").nth(1)).toBeVisible();
 });
+
+it("closes a tooltip when the pointer leaves the page from the trigger's edge", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="p-20">
+        <SharedTooltipTrigger label="Copy message" render={<button type="button" />}>
+          Copy
+        </SharedTooltipTrigger>
+      </div>
+    </SharedTooltipProvider>,
+  );
+  const trigger = screen.getByRole("button", { name: "Copy" });
+  await userEvent.hover(trigger);
+  await expect.element(page.getByText("Copy message")).toBeVisible();
+
+  const rect = trigger.element().getBoundingClientRect();
+  trigger.element().dispatchEvent(
+    new PointerEvent("pointerout", {
+      bubbles: true,
+      pointerType: "mouse",
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top,
+      relatedTarget: null,
+    }),
+  );
+  await expect.element(page.getByText("Copy message")).not.toBeInTheDocument();
+});
