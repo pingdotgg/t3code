@@ -15,6 +15,7 @@ import {
   remoteWebOrigin,
   type SourceControlAppSignIn,
 } from "@t3tools/source-control-core/shared/definition";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 
 import { gitHubMediaUrl, gitHubRawFileUrl } from "./gitHubMedia.ts";
 import { icon } from "./icon.ts";
@@ -23,8 +24,7 @@ import { gitHubReferenceAutolinks } from "./referenceAutolinks.ts";
 const CHECKOUT_COMMAND = /^gh\s+(?:pr\s+(?:checkout|co)|co)\s+(.+)$/i;
 
 function checkoutCommandArgument(input: string) {
-  const args = CHECKOUT_COMMAND.exec(input)?.[1]?.trim().split(/\s+/u).values();
-  if (!args) return null;
+  const args = tokenizeCliArgs(CHECKOUT_COMMAND.exec(input)?.[1]).values();
   let reference: string | null = null;
   for (const arg of args) {
     if (arg === "-f" || arg === "--force" || arg === "--detach" || arg === "--recurse-submodules")
