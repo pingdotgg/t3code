@@ -1007,23 +1007,28 @@ export const layer: Layer.Layer<
       steers: Effect.Success<ReturnType<typeof joinWaitingSteers>>["steers"],
     ) {
       const { threadId, providerInstanceId } = run;
+      const settledSteers = [];
       const { runs, attempts, nodes, messages } = yield* projectionStore.getThreadRecords(
         threadId,
         ["runs", "attempts", "nodes", "messages"],
         {
-          runStatuses: ["queued"],
+          runIds: [run.id, ...steers.map(({ queued }) => queued.id)],
           attemptIds: steers.flatMap(({ queued }) => queued.activeAttemptId ?? []),
           nodeIds: steers.flatMap(({ queued }) => queued.rootNodeId ?? []),
           messageIds: steers.map(({ message }) => message.id),
         },
       );
+      // A rewind discarded the prompt, and the steers wait in the queue.
+      if (runs.some(({ id, status }) => id === run.id && status === "rolled_back")) return [];
       const now = yield* DateTime.now;
       const settled = { status: "cancelled" as const, completedAt: now };
       const events: Array<OrchestrationV2DomainEvent> = [];
       for (const steer of steers) {
         const queued = runs.find(
           (candidate) =>
-            candidate.id === steer.queued.id && candidate.steerWhenReadyRunId === run.id,
+            candidate.id === steer.queued.id &&
+            candidate.status === "queued" &&
+            candidate.steerWhenReadyRunId === run.id,
         );
         const attempt = attempts.find((candidate) => candidate.id === queued?.activeAttemptId);
         const node = nodes.find((candidate) => candidate.id === queued?.rootNodeId);
@@ -1040,7 +1045,7 @@ export const layer: Layer.Layer<
           nodeId: run.rootNodeId,
           updatedAt: now,
         };
-        const item: OrchestrationV2TurnItem = {
+        const item: Extract<OrchestrationV2TurnItem, { type: "user_message" }> = {
           ...Struct.omit(delivered, ["role", "streaming", "createdAt"]),
           id: idAllocator.derive.userTurnItem({ messageId: message.id }),
           providerThreadId: run.providerThreadId,
@@ -1057,11 +1062,13 @@ export const layer: Layer.Layer<
           messageId: message.id,
           inputIntent: "promoted_queued_to_steer",
         };
+        // Keeps `steerWhenReadyRunId`: a Stop holds it by that, in case the prompt is dropped.
         const cancelled = {
-          ...Struct.omit(queued, ["steerWhenReadyRunId"]),
+          ...queued,
           ...settled,
           queuePosition: null,
         };
+        settledSteers.push({ queued, attempt, node, message, item });
         for (const update of [
           { type: "run.updated", runId: queued.id, payload: cancelled },
           { type: "run-attempt.updated", runId: queued.id, payload: { ...attempt, ...settled } },
@@ -1078,7 +1085,66 @@ export const layer: Layer.Layer<
           });
       }
       if (events.length > 0) yield* eventSink.write({ events });
+      return settledSteers;
     });
+
+    const requeueDroppedSteers = Effect.fn("ProviderTurnStartService.requeueDroppedSteers")(
+      function* (
+        { id: runId, threadId, providerInstanceId }: OrchestrationV2Run,
+        steers: Effect.Success<ReturnType<typeof settleJoinedSteers>>,
+      ) {
+        const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+          runIds: [runId, ...steers.map(({ queued }) => queued.id)],
+        });
+        const now = yield* DateTime.now;
+        const updates = steers.flatMap(({ queued, attempt, node, message, item }) => {
+          const settled = runs.find(({ id }) => id === queued.id);
+          // A rewind can discard them before the late report.
+          if (settled?.status !== "cancelled") return [];
+          const waiting = {
+            ...item,
+            runId: queued.id,
+            nodeId: queued.rootNodeId,
+            providerThreadId: queued.providerThreadId,
+            status: "pending" as const,
+            startedAt: null,
+            completedAt: null,
+            updatedAt: now,
+            inputIntent: "queued_turn" as const,
+          };
+          const restored = { ...queued, queueHeld: settled.queueHeld };
+          return [
+            { type: "run.updated", runId: queued.id, payload: restored },
+            { type: "run-attempt.updated", runId: queued.id, payload: attempt },
+            { type: "node.updated", runId: queued.id, payload: node },
+            {
+              type: "message.updated",
+              runId: queued.id,
+              payload: { ...message, updatedAt: now },
+            },
+            { type: "turn-item.updated", runId: queued.id, payload: waiting },
+          ] as const;
+        });
+        if (updates.length === 0) return;
+        // Stop already ended the run, so repeat its end to start what Resume released.
+        const ended = runs.filter(({ id, completedAt }) => id === runId && completedAt !== null);
+        const events = yield* Effect.forEach(
+          [
+            ...updates,
+            ...ended.map((payload) => ({ type: "run.updated" as const, runId, payload })),
+          ],
+          (update) =>
+            Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
+              ...update,
+              id,
+              threadId,
+              providerInstanceId,
+              occurredAt: now,
+            })),
+        );
+        yield* eventSink.write({ events });
+      },
+    );
 
     /**
      * Moves the provider thread onto a compaction prepared while it worked. A compaction run then
@@ -4420,6 +4486,7 @@ export const layer: Layer.Layer<
               Effect.orElseSucceed(() => alone),
             )
           : alone;
+      let settledSteers: Effect.Success<ReturnType<typeof settleJoinedSteers>> = [];
       const launch = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -4483,7 +4550,14 @@ export const layer: Layer.Layer<
         loadOpenStreamedSteps: runControls.loadOpenStreamedSteps,
         ...(prompt.steers.length === 0
           ? {}
-          : { onPromptAccepted: settleJoinedSteers(run, prompt.steers) }),
+          : {
+              onPromptAccepted: settleJoinedSteers(run, prompt.steers).pipe(
+                Effect.map((settled) => {
+                  settledSteers = settled;
+                }),
+              ),
+              onPromptDropped: Effect.suspend(() => requeueDroppedSteers(run, settledSteers)),
+            }),
         message: {
           messageId: message.id,
           text: prompt.promptText,
