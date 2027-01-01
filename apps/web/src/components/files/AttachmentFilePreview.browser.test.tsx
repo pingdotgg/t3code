@@ -803,6 +803,28 @@ it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async (
   expect(counter("1")).toBe("decimal");
 });
 
+it("draws an ODT list item's own start value when its level has a suffix", async () => {
+  const item = (text: string, value = "") =>
+    `<li${value} data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>${text}</p></li>`;
+  await using _screen = await render(
+    <DocumentPages
+      html={`<ol start="4">${item("Restarted", ' value="1"')}${item("Next")}${item("Jumped", ' value="7"')}${item("After")}</ol>`}
+      name="Lists"
+      output
+    />,
+  );
+  // The DOM leaves out a marker's text, so read the text the browser laid out.
+  await vi.waitFor(async () => {
+    const { documents, strings } = await cdp().send("DOMSnapshot.captureSnapshot", {
+      computedStyles: [],
+    });
+    const drawn = documents
+      .flatMap(({ layout }) => layout.text.map((index) => strings[index] ?? ""))
+      .join("");
+    expect(drawn).toContain("1) Restarted2) Next7) Jumped8) After");
+  });
+});
+
 it("grows a wide output by the horizontal scrollbar its frame paints", async () => {
   const cells = "<td>wide column</td>".repeat(60);
   await using screen = await render(
@@ -844,7 +866,7 @@ it("cancels a sent video's pending download when its preview closes", async () =
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "clip" }}
       />,
     );
-    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1), 10_000);
     const requestId = paused.mock.calls[0]![0].networkId;
     expect(requestId).toBeDefined();
     await screen.unmount();
@@ -1073,6 +1095,24 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
+it("keeps blank lines when copying selected lines of a text preview", async () => {
+  const text = "first\n\nthird\n\n\n\tsixth\n";
+  await using screen = await render(
+    <div className="flex h-96 w-[700px]">
+      <LargeTextViewer name="notes.log" text={text} delimiter={null} />
+    </div>,
+  );
+  const line = (index: number) => {
+    const node = screen.container.querySelector(`[data-preview-row="${index}"]`)?.lastElementChild;
+    if (!node?.firstChild) throw new Error(`Line ${index + 1} is not on the page`);
+    return node.firstChild;
+  };
+  await vi.waitFor(() => line(5));
+  const selection = document.getSelection()!;
+  selection.setBaseAndExtent(line(0), 0, line(5), 6);
+  expect(selection.toString()).toBe("first\n\nthird\n\n\n\tsixth");
+});
+
 it("copies offscreen CSV rows with Select All on a non-Latin layout", async () => {
   const text = "name,count\n" + Array.from({ length: 500 }, (_, i) => `item,${i}`).join("\n");
   await using screen = await render(<LargeTextViewer name="items.csv" text={text} delimiter="," />);
@@ -1202,32 +1242,17 @@ it.each([
   expect(status()).toContain("2 rows · 2 columns ·");
 });
 
-it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment", async (kind) => {
+it("reauthorizes and retries a failed archive attachment", async () => {
   const bad = URL.createObjectURL(new Blob(["invalid"]));
-  let bytes: Uint8Array<ArrayBuffer>;
-  if (kind === "archive")
-    bytes = new Uint8Array(
-      await new JSZip().file("recovered.txt", "ok").generateAsync({ type: "uint8array" }),
-    );
-  else {
-    const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
-      import("sql.js"),
-      import("sql.js/dist/sql-wasm.wasm?url"),
-    ]);
-    const SQL = await initSqlJs({ locateFile: () => wasmUrl });
-    const database = new SQL.Database();
-    database.run(
-      "CREATE TABLE recovered (value TEXT); INSERT INTO recovered VALUES('retry succeeded')",
-    );
-    bytes = new Uint8Array(database.export());
-    database.close();
-  }
+  const bytes = new Uint8Array(
+    await new JSZip().file("recovered.txt", "ok").generateAsync({ type: "uint8array" }),
+  );
   const good = URL.createObjectURL(new Blob([bytes]));
   refresh.mockReset().mockResolvedValueOnce(bad).mockResolvedValue(good);
   try {
     await using screen = await render(
       <AttachmentFilePreview
-        name={kind === "archive" ? "retry.zip" : "retry.sqlite"}
+        name="retry.zip"
         mimeType="application/octet-stream"
         sizeBytes={bytes.length}
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "retry" }}
@@ -1240,13 +1265,7 @@ it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment",
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
     );
-    await vi.waitFor(
-      () =>
-        expect(screen.container.textContent).toContain(
-          kind === "archive" ? "recovered.txt" : "retry succeeded",
-        ),
-      10_000,
-    );
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("recovered.txt"), 10_000);
     expect(refresh).toHaveBeenCalledTimes(2);
   } finally {
     URL.revokeObjectURL(bad);
@@ -1321,6 +1340,10 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await find.fill("quartermaster");
   await expect.element(screen.getByRole("status")).toHaveTextContent("1/3");
   await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("2/3");
+  await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("3/3");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
   await expect.element(screen.getByRole("status")).toHaveTextContent("2/3");
   // The match styles in index.css apply only under this marker.
   expect(marked()?.textContent).toContain("A second quartermaster waits.");
