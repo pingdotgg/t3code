@@ -1986,10 +1986,20 @@ it.effect("stopDelegatedTasks stops a finished child that running work wakes mea
       commandId: CommandId.make("stop"),
       remoteDispatch: (command) =>
         sink
-          .write({ events: [runEvent("woken-run", "run.created", woken)] })
+          .write({
+            events: [
+              runEvent("woken-run", "run.created", woken),
+              delegatedTaskEvent("woken", now, {
+                childThreadId: childId,
+                status: "running",
+                result: null,
+                completedAt: null,
+              }),
+            ],
+          })
           .pipe(Effect.orDie, Effect.andThen(orchestrator.dispatch(command))),
     });
-    const stopped = yield* receipts.getByCommandId(CommandId.make(`stop:stop:${childId}`));
+    const stopped = yield* receipts.getByCommandId(CommandId.make("stop:stop:woken"));
     expect(Option.isSome(stopped)).toBe(true);
   }).pipe(Effect.provide(makeLayer())),
 );

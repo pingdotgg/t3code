@@ -2787,21 +2787,20 @@ const make = Effect.gen(function* () {
           : [],
       ),
     );
-    let idleChildThreadIds: ReadonlySet<ThreadId> | undefined;
-    let idleListOutdated = false;
-    const idleTasks: Array<(typeof subagents)[number]> = [];
-    // A child can message a finished one until it stops, so idle ones are checked after the others.
-    const tasksToStop = function* () {
-      yield* subagents.filter((task) => isOrchestrationV2WorkActive(task.status));
-      yield* subagents.filter((task) => !isOrchestrationV2WorkActive(task.status));
-      while (idleListOutdated) {
-        idleListOutdated = false;
-        idleChildThreadIds = undefined;
-        yield* idleTasks.splice(0);
-      }
-    };
+    // A coordinator can have thousands of finished children; checking each one costs several reads.
+    const idleChildThreadIds = new Set(
+      subagents.some(
+        (task) =>
+          task.origin === "app_owned" &&
+          task.childThreadId !== null &&
+          !activeChildThreadIds.has(task.childThreadId),
+      )
+        ? yield* orchestrator.listIdleAppOwnedChildThreadIds(input.threadId)
+        : [],
+    );
     const stoppedChildThreadIds = new Set<ThreadId>();
-    for (const task of tasksToStop()) {
+    let mayHaveWokenSibling = false;
+    for (const task of subagents) {
       if (task.origin !== "app_owned") continue;
       if (task.childThreadId === null) {
         // A task in a linked environment ends here; its follower then stops it there.
@@ -2811,6 +2810,7 @@ const make = Effect.gen(function* () {
           walk.finishedRemoteTasks.push({ ...input, taskId: task.id });
           continue;
         }
+        mayHaveWokenSibling = true;
         yield* (input.remoteDispatch ?? dispatch)({
           type: "delegated_task.remote.complete",
           commandId: CommandId.make(`${input.commandId}:stop:${task.id}`),
@@ -2835,18 +2835,9 @@ const make = Effect.gen(function* () {
       const threadId = task.childThreadId;
       // Follow-up tasks reuse a child thread; walk its subtree only once.
       if (stoppedChildThreadIds.has(threadId)) continue;
-      if (!activeChildThreadIds.has(threadId)) {
-        // A coordinator can have thousands of finished children; checking each one costs several reads.
-        idleChildThreadIds ??= new Set(
-          yield* orchestrator.listIdleAppOwnedChildThreadIds(input.threadId),
-        );
-        if (idleChildThreadIds.has(threadId)) {
-          idleTasks.push(task);
-          continue;
-        }
-        idleListOutdated = true;
-      }
       stoppedChildThreadIds.add(threadId);
+      if (idleChildThreadIds.has(threadId) && !activeChildThreadIds.has(threadId)) continue;
+      mayHaveWokenSibling = true;
       yield* Effect.gen(function* () {
         let shouldStop = activeChildThreadIds.has(threadId);
         let hasAppOwnedChildren = true;
@@ -2904,6 +2895,45 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
         ),
       );
+    }
+    // Until its own stop, a child can message a sibling passed above, which adds a task here.
+    const seenTaskIds = new Set(subagents.map((task) => task.id));
+    for (let pass = 0; mayHaveWokenSibling && pass < 10; pass += 1) {
+      mayHaveWokenSibling = false;
+      const { subagents: unsettled } = yield* orchestrator.getThreadRecords(
+        input.threadId,
+        ["subagents"],
+        { omitSettledSubagents: true },
+      );
+      for (const task of unsettled) {
+        const threadId = task.childThreadId;
+        if (
+          seenTaskIds.has(task.id) ||
+          threadId === null ||
+          !stoppedChildThreadIds.has(threadId) ||
+          // The user or the parent asked for this work after the Stop.
+          task.completionWake !== undefined ||
+          !isOrchestrationV2WorkActive(task.status)
+        )
+          continue;
+        seenTaskIds.add(task.id);
+        mayHaveWokenSibling = true;
+        yield* dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make(`${input.commandId}:stop:${task.id}`),
+          threadId,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Unable to stop a delegated task", {
+              parentThreadId: input.threadId,
+              threadId,
+              error,
+            }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
+          ),
+        );
+      }
     }
   });
 
