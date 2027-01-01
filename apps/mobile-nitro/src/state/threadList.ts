@@ -1,3 +1,4 @@
+import { groupUpdates } from "@t3tools/client-runtime/state/grouped-updates";
 import { useAtomValue } from "@effect/atom-react";
 import { deadlineStore, minuteTick } from "@t3tools/client-runtime/clock";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
@@ -57,6 +58,9 @@ export const environmentOperateScopesAtom = Atom.make((get) => {
   }
   return scopes;
 });
+
+/** For the list, which redraws once for machines whose sessions load together. */
+export const shownEnvironmentOperateScopesAtom = groupUpdates(environmentOperateScopesAtom);
 
 export const environmentServerConfigsAtom = createEnvironmentServerConfigsAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
