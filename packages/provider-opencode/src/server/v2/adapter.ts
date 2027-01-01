@@ -826,6 +826,8 @@ const INTERRUPT_TIMEOUT = 10_000;
 const INSTRUCTIONS_KEY = "t3-code";
 const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY = Duration.seconds(2);
+/** OpenCode starts the run after a failed one at once; this only spares that case the check. */
+const NEXT_RUN_GRACE = "100 millis";
 const RECONCILE_TIMEOUT = "15 seconds";
 const RECONNECT_WAIT = "30 seconds";
 const MAX_REOPEN_DELAY = Duration.seconds(15);
@@ -3268,13 +3270,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return reconciliation === undefined ? Effect.void : Fiber.interrupt(reconciliation);
       });
 
-    const clearHeldEnd = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
+    // For a turn that goes on or ends another way, so its terminal does not carry the held failure.
+    const reportHeldFailure = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
       const end = turn.heldEnd;
-      turn.heldEnd = undefined;
-      turn.serverExits = serverExits;
-      yield* stopSteerReconciliation(turn);
       if (end?.status !== "failed") return;
-      // The turn goes on with a steer, so its terminal no longer carries this failure.
+      turn.heldEnd = undefined;
       if (turn.retry !== undefined) {
         yield* emitRetry(state, turn, "failed", end.failure);
         turn.retry = undefined;
@@ -3297,6 +3297,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           occurredAt: yield* DateTime.now,
         }),
       });
+    });
+
+    const clearHeldEnd = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
+      yield* reportHeldFailure(state, turn);
+      turn.heldEnd = undefined;
+      turn.serverExits = serverExits;
+      yield* stopSteerReconciliation(turn);
     });
 
     // Child sessions are announced before call progress names them; use announcements to stop unnamed children.
@@ -3390,6 +3397,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
       }
+      if (terminal !== turn.heldEnd) yield* reportHeldFailure(state, turn);
       const promptDropped = terminal.status !== "completed" && turn.unsent;
       // Background subagents have their own sessions, so only losing OpenCode's session ends them.
       const endsBackground = terminal.status === "failed" && threadDisposition === "broken";
@@ -4567,8 +4575,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (end.status === "failed" && marker !== undefined && shouldHoldEnd(state, turn, end)) {
         yield* stopSteerReconciliation(turn);
         turn.heldEnd = { ...end, marker };
-        // The next run normally starts at once, so only its absence needs a check.
-        if (streamFailure === undefined) yield* reconcileSteers(state, turn, RECONNECT_DELAY);
+        if (streamFailure === undefined) yield* reconcileSteers(state, turn, NEXT_RUN_GRACE);
         return;
       }
       if (end.status === "completed" && shouldHoldTurn(state, turn)) {
@@ -5272,7 +5279,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return true;
     });
 
-    const backfill = Effect.fnUntraced(function* (sessionId: string, state: ThreadState) {
+    const backfill = Effect.fnUntraced(function* (
+      sessionId: string,
+      state: ThreadState,
+      running: boolean,
+    ) {
       const turn = state.active;
       if (turn === undefined) return undefined;
       const promptId = turn.promptId ?? promptOf(turn.providerTurn);
@@ -5296,6 +5307,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!found) return undefined;
           const recent = before !== undefined && before !== null ? read.slice(0, -1) : read;
           const idle = recent.find((message) => message.type === "idle");
+          // Another run followed the failed one, and its answer is replayed below.
+          if (running || (idle !== undefined && idle.id !== turn.heldEnd?.marker?.idleID)) {
+            yield* reportHeldFailure(state, turn);
+          }
           const assistant = recent.find((message) => message.type === "assistant");
           if (assistant !== undefined) {
             turn.reportedModel = `${assistant.model.providerID}/${assistant.model.id}`;
@@ -5626,7 +5641,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const turn = state.active;
         if (turn === undefined) continue;
         turn.missedEvents = true;
-        const ended = yield* backfill(sessionId, state);
+        const ended = yield* backfill(sessionId, state, sessionId in active);
         yield* placeRemainingShells([state]);
         if (ended?.outcome === "missing") {
           delete active[Session.ID.make(sessionId)];
@@ -5650,12 +5665,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               return;
             }
             if (settlesLost) yield* settleLost(state, turn);
+            // Still held after the read, so history has no later end.
+            const held = turn.heldEnd?.status === "failed" ? turn.heldEnd : undefined;
             if (ended?.outcome === "missing") {
-              yield* finishTurn(state, { status: "interrupted" }, "broken");
+              yield* finishTurn(state, held ?? { status: "interrupted" }, "broken");
               return yield* emitLost(state);
             }
             const terminal: TurnTerminal =
-              ended?.outcome === "succeeded" && !ended.cutOff
+              held ??
+              (ended?.outcome === "succeeded" && !ended.cutOff
                 ? { status: turn.interrupted ? "interrupted" : "completed" }
                 : ended?.outcome === "failed"
                   ? {
@@ -5669,7 +5687,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                             })
                           : executionFailure(ended.error),
                     }
-                  : { status: "interrupted" };
+                  : { status: "interrupted" });
             if (
               ended?.outcome === "succeeded" &&
               ended.cutOff &&
