@@ -8595,5 +8595,8 @@
   "090873a9148d7a14": "Utilisez 48 caractères au maximum.",
   "e16b34af251301d1": "Un autre thème porte déjà ce nom.",
   "b1735c6043d3add0": ["Saisissez une couleur, par exemple ", ["example"], "."],
-  "3bc863e1b606f92e": "Coller le JSON"
+  "3bc863e1b606f92e": "Coller le JSON",
+  "c3b0cbe2d8f3bd88": "Exécuter une fois si manqué",
+  "28802448438c2f76": "Exécuter une fois si manqué",
+  "08be609613f1be70": [" ", "« Exécuter une fois si manqué » rattrape l’exécution si l’environnement était éteint ou en veille à ce moment-là."]
 }

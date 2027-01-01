@@ -8539,5 +8539,8 @@
   "090873a9148d7a14": "Use no máximo 48 caracteres.",
   "e16b34af251301d1": "Outro tema já tem este nome.",
   "b1735c6043d3add0": ["Insira uma cor, como ", ["example"], "."],
-  "3bc863e1b606f92e": "Colar JSON"
+  "3bc863e1b606f92e": "Colar JSON",
+  "c3b0cbe2d8f3bd88": "Executar uma vez se perdido",
+  "28802448438c2f76": "Executar uma vez se perdido",
+  "08be609613f1be70": [" ", "“Executar uma vez se perdido” recupera a execução se o ambiente estava desligado ou em suspensão nesse horário."]
 }

@@ -8575,5 +8575,8 @@
   "090873a9148d7a14": "Usa 48 caracteres o menos.",
   "e16b34af251301d1": "Otro tema ya tiene este nombre.",
   "b1735c6043d3add0": ["Introduce un color como ", ["example"], "."],
-  "3bc863e1b606f92e": "Pegar JSON"
+  "3bc863e1b606f92e": "Pegar JSON",
+  "c3b0cbe2d8f3bd88": "Ejecutar una vez si se omitió",
+  "28802448438c2f76": "Ejecutar una vez si se omitió",
+  "08be609613f1be70": [" ", "«Ejecutar una vez si se omitió» recupera la ejecución si el entorno estaba apagado o en reposo a esa hora."]
 }

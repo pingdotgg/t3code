@@ -13240,5 +13240,7 @@
   "b6a3887f9f88accc": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "48f84d1e9a268072": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "e093287cf174e3bb": "Sem permissão para alterar",
-  "2b2a670d42a82cb0": "Desativado"
+  "2b2a670d42a82cb0": "Desativado",
+  "28802448438c2f76": "Executar uma vez se perdido",
+  "cb6a9fca98dcf52b": "Se o T3 Code estava desligado ou em suspensão nesse horário, executa uma vez quando voltar em vez de esperar o próximo horário."
 }

@@ -8341,5 +8341,8 @@
   "090873a9148d7a14": "Använd högst 48 tecken.",
   "e16b34af251301d1": "Ett annat tema har redan det namnet.",
   "b1735c6043d3add0": ["Ange en färg, till exempel ", ["example"], "."],
-  "3bc863e1b606f92e": "Klistra in JSON"
+  "3bc863e1b606f92e": "Klistra in JSON",
+  "c3b0cbe2d8f3bd88": "Kör en gång om missad",
+  "28802448438c2f76": "Kör en gång om missad",
+  "08be609613f1be70": [" ", "”Kör en gång om missad” tar igen körningen om miljön var avstängd eller i viloläge vid den tiden."]
 }

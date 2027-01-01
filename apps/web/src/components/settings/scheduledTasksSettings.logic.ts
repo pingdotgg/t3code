@@ -139,6 +139,8 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly runAt: string;
   readonly savedRunAt: { readonly iso: string; readonly local: string } | null;
   readonly weekdays: ReadonlySet<number>;
+  readonly runMissedOnce: boolean;
+  readonly savedRunMissedOnce?: boolean | undefined;
   readonly projectId: string;
   readonly threadId: string;
   readonly threadMode: ScheduledTaskThreadMode;
@@ -312,6 +314,9 @@ export function scheduleFromDraft(
     type: "fixed_time",
     timeOfDay: draft.timeOfDay,
     ...(selectedEveryDay ? {} : { weekdays: [...draft.weekdays].toSorted() }),
+    ...(draft.runMissedOnce === draft.savedRunMissedOnce
+      ? {}
+      : { missedRun: draft.runMissedOnce ? ("run_once" as const) : ("skip" as const) }),
   };
 }
 
@@ -345,6 +350,9 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
     ...scheduledRunAtDraft(schedule.type === "once" ? schedule.runAt : undefined),
     weekdays,
+    runMissedOnce: schedule.type === "fixed_time" && schedule.missedRun === "run_once",
+    savedRunMissedOnce:
+      schedule.type === "fixed_time" ? schedule.missedRun === "run_once" : undefined,
     projectId: task.projectId,
     threadId: task.threadId ?? "",
     threadMode: scheduledTaskThreadMode(task),

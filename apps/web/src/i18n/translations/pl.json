@@ -14153,5 +14153,7 @@
   "b6a3887f9f88accc": ["Różnie · połączono na ", ["count"], " z ", ["total"]],
   "48f84d1e9a268072": ["Różnie · zalogowano na ", ["count"], " z ", ["total"]],
   "e093287cf174e3bb": "Brak uprawnień do zmiany",
-  "2b2a670d42a82cb0": "Wyłączone"
+  "2b2a670d42a82cb0": "Wyłączone",
+  "28802448438c2f76": "Uruchom raz, jeśli pominięto",
+  "cb6a9fca98dcf52b": "Jeśli T3 Code był wtedy wyłączony lub uśpiony, uruchom zadanie raz po jego powrocie zamiast czekać na następny termin."
 }

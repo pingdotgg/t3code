@@ -13534,5 +13534,7 @@
   "b6a3887f9f88accc": ["Gemischt · verbunden auf ", ["count"], " von ", ["total"]],
   "48f84d1e9a268072": ["Gemischt · angemeldet auf ", ["count"], " von ", ["total"]],
   "e093287cf174e3bb": "Keine Berechtigung zum Ändern",
-  "2b2a670d42a82cb0": "Ausgeschaltet"
+  "2b2a670d42a82cb0": "Ausgeschaltet",
+  "28802448438c2f76": "Einmal nachholen, falls verpasst",
+  "cb6a9fca98dcf52b": "Wenn T3 Code zu diesem Zeitpunkt aus war oder geschlafen hat, läuft die Aufgabe einmal, sobald es wieder läuft, statt auf den nächsten Termin zu warten."
 }

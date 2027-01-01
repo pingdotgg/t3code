@@ -9217,5 +9217,8 @@
   "090873a9148d7a14": "Użyj najwyżej 48 znaków.",
   "e16b34af251301d1": "Inny motyw ma już tę nazwę.",
   "b1735c6043d3add0": ["Wpisz kolor, na przykład ", ["example"], "."],
-  "3bc863e1b606f92e": "Wklej JSON"
+  "3bc863e1b606f92e": "Wklej JSON",
+  "c3b0cbe2d8f3bd88": "Uruchom raz, jeśli pominięto",
+  "28802448438c2f76": "Uruchom raz, jeśli pominięto",
+  "08be609613f1be70": [" ", "„Uruchom raz, jeśli pominięto” nadrabia uruchomienie, gdy środowisko było wtedy wyłączone lub uśpione."]
 }

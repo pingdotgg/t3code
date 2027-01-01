@@ -13339,5 +13339,7 @@
   "b6a3887f9f88accc": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "48f84d1e9a268072": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "e093287cf174e3bb": "Pas d'autorisation de le modifier",
-  "2b2a670d42a82cb0": "Désactivé"
+  "2b2a670d42a82cb0": "Désactivé",
+  "28802448438c2f76": "Exécuter une fois si manqué",
+  "cb6a9fca98dcf52b": "Si T3 Code était éteint ou en veille à ce moment-là, la tâche s’exécute une fois à son retour au lieu d’attendre la prochaine fois."
 }

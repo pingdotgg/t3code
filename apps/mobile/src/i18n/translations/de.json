@@ -8735,5 +8735,8 @@
   "090873a9148d7a14": "Verwende höchstens 48 Zeichen.",
   "e16b34af251301d1": "Ein anderes Design hat diesen Namen.",
   "b1735c6043d3add0": ["Gib eine Farbe ein, zum Beispiel ", ["example"], "."],
-  "3bc863e1b606f92e": "JSON einfügen"
+  "3bc863e1b606f92e": "JSON einfügen",
+  "c3b0cbe2d8f3bd88": "Einmal nachholen, falls verpasst",
+  "28802448438c2f76": "Einmal nachholen, falls verpasst",
+  "08be609613f1be70": [" ", "„Einmal nachholen, falls verpasst“ holt den Lauf nach, wenn die Umgebung zu diesem Zeitpunkt aus war oder geschlafen hat."]
 }

@@ -12752,5 +12752,7 @@
   "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]],
   "48f84d1e9a268072": ["Mixed · signed in on ", ["count"], " of ", ["total"]],
   "e093287cf174e3bb": "No permission to change it",
-  "2b2a670d42a82cb0": "Turned off"
+  "2b2a670d42a82cb0": "Turned off",
+  "28802448438c2f76": "Run once if missed",
+  "cb6a9fca98dcf52b": "If T3 Code was off or asleep at that time, run once when it is back instead of waiting for the next time."
 }
