@@ -63,6 +63,24 @@ describe("mobile activity filters", () => {
     expect(visible("gitlab")).toEqual(["approved", "changes", "withdrawn", "human"]);
   });
 
+  it("shows only open discussions even when resolved comments are usually visible", () => {
+    const open = {
+      ...activity.reviewThreads[0]!,
+      id: "open",
+      isResolved: false,
+      comments: [comment("finding")],
+    };
+    const filtered = filterPullRequestActivity(
+      { ...activity, commentsTruncated: true, reviewThreads: [...activity.reviewThreads, open] },
+      { ...DEFAULT_ACTIVITY_FILTER, kind: "unresolved", resolved: true },
+    );
+    expect(filtered.activity.reviewThreads).toEqual([open]);
+    expect(filtered.activity.comments).toEqual([]);
+    expect(filtered.activity.commits).toEqual([]);
+    expect(filtered.activity.commentsTruncated).toBe(true);
+    expect(filtered.hiddenCount).toBe(5);
+  });
+
   it("counts hidden comments, threads, and commits", () => {
     expect(filterPullRequestActivity(activity, DEFAULT_ACTIVITY_FILTER).hiddenCount).toBe(3);
     expect(

@@ -8,7 +8,7 @@ import {
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 export interface ActivityFilter {
-  readonly kind: "all" | "comments" | "commits";
+  readonly kind: "all" | "comments" | "unresolved" | "commits";
   readonly bots: boolean;
   readonly resolved: boolean;
   readonly newestFirst: boolean;
@@ -46,14 +46,26 @@ export function matchesPullRequestCommentFilter(
   );
 }
 
+export function pullRequestActivityVisibility({
+  kind,
+  resolved,
+}: Pick<ActivityFilter, "kind" | "resolved">) {
+  return {
+    comments: kind === "all" || kind === "comments",
+    commits: kind === "all" || kind === "commits",
+    resolved: kind !== "unresolved" && resolved,
+  };
+}
+
 export function filterPullRequestActivity(
   activity: PullRequestActivity,
   filter: ActivityFilter,
   provider?: SourceControlProviderKind,
 ) {
+  const visible = pullRequestActivityVisibility(filter);
   const shown = (thread: PullRequestConversationThread) =>
     filter.kind !== "commits" &&
-    (filter.resolved || !thread.isResolved) &&
+    (visible.resolved || !thread.isResolved) &&
     (filter.bots ||
       (thread.commentCount ?? 0) > thread.comments.length ||
       thread.nextCommentsCursor != null ||
@@ -65,20 +77,19 @@ export function filterPullRequestActivity(
       thread.comments.map((comment) => comment.id),
     ),
   );
-  const comments =
-    filter.kind === "commits"
-      ? []
-      : activity.comments.filter(
-          (comment) =>
-            !allDiscussionIds.has(comment.id) &&
-            matchesPullRequestCommentFilter(comment, filter, provider),
-        );
+  const comments = !visible.comments
+    ? []
+    : activity.comments.filter(
+        (comment) =>
+          !allDiscussionIds.has(comment.id) &&
+          matchesPullRequestCommentFilter(comment, filter, provider),
+      );
   const filtered = {
     ...activity,
     comments,
     reviewThreads,
     ...(overviewThreads === undefined ? {} : { overviewThreads }),
-    commits: filter.kind === "comments" ? [] : activity.commits,
+    commits: visible.commits ? activity.commits : [],
     commentsTruncated: filter.kind !== "commits" && activity.commentsTruncated,
     reviewThreadsTruncated: filter.kind !== "commits" && activity.reviewThreadsTruncated,
   };
