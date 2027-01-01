@@ -373,11 +373,20 @@ export function useThreadList(input: {
         (searchQuery.length === 0 || foldSearchText(pendingTask.title).includes(searchQuery)),
     );
   }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);
-  const visibleReorderMask = visibleReorderSupportMask(
-    layout.items,
-    input.pinReorderEnvironmentIds,
-    input.activeReorderEnvironmentIds,
-    activeReorderDisabled,
+  const visibleReorderMask = useMemo(
+    () =>
+      visibleReorderSupportMask(
+        layout.items,
+        input.pinReorderEnvironmentIds,
+        input.activeReorderEnvironmentIds,
+        activeReorderDisabled,
+      ),
+    [
+      layout.items,
+      input.pinReorderEnvironmentIds,
+      input.activeReorderEnvironmentIds,
+      activeReorderDisabled,
+    ],
   );
   const items = useMemo(() => {
     const visibleReorderEnvironmentIds = visibleReorderEnvironmentIdsForMask(
@@ -450,10 +459,13 @@ export function useThreadListProjectFolders(input: {
       showAllKeys,
     };
   }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys]);
-  const selectedThread =
-    selectedThreadKey === null
-      ? undefined
-      : threads.find((t) => scopedThreadKey(t.environmentId, t.id) === selectedThreadKey);
+  const selectedThread = useMemo(
+    () =>
+      selectedThreadKey === null
+        ? undefined
+        : threads.find((t) => scopedThreadKey(t.environmentId, t.id) === selectedThreadKey),
+    [selectedThreadKey, threads],
+  );
   const preferredProjectRef = selectedThread
     ? { environmentId: selectedThread.environmentId, projectId: selectedThread.projectId }
     : null;

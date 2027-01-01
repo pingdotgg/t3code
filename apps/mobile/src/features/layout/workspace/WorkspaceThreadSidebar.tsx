@@ -9,6 +9,7 @@ import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { use } from "react";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
+import { useStableCallback } from "../../../lib/useStableCallback";
 import { uuidv4 } from "../../../lib/uuid";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { usePendingTaskListActions } from "../../home/usePendingTaskListActions";
@@ -53,9 +54,55 @@ export function WorkspaceThreadSidebar() {
   const selectDetail = useSelectWorkspaceDetail();
   const openThreadPullRequests = useOpenThreadPullRequests();
   const selectedThread = useNavigationState(selectedThreadKey);
-  const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) =>
-    selectDetail({ name: "Thread", params });
+  const selectThreadRoute = useStableCallback((params: ReactNavigation.RootParamList["Thread"]) =>
+    selectDetail({ name: "Thread", params }),
+  );
   const { openPendingTask } = usePendingTaskListActions(selectThreadRoute);
+  const openSettingsPage = useStableCallback(() => openWorkspaceTab("settings"));
+  const openEnvironmentSettings = useStableCallback(() =>
+    openSettings(navigation, "SettingsEnvironments"),
+  );
+  const handleNewThreadInGroup = useStableCallback(
+    (group: ThreadGroup, projectRef: ScopedProjectRef) =>
+      selectThreadRoute({
+        draft: {
+          requestId: uuidv4(),
+          environmentId: String(projectRef.environmentId),
+          projectId: String(projectRef.projectId),
+          group,
+        },
+      }),
+  );
+  const handleNewThreadInProject = useStableCallback((folderProject: EnvironmentProject) => {
+    const project = readNewThreadProject(folderProject);
+    selectThreadRoute({
+      draft: {
+        requestId: uuidv4(),
+        environmentId: String(project.environmentId),
+        projectId: String(project.id),
+        title: project.title,
+      },
+    });
+  });
+  const handleNewThreadOnBranch = useStableCallback((thread: EnvironmentThreadShell) =>
+    selectThreadRoute({
+      draft: {
+        requestId: uuidv4(),
+        environmentId: String(thread.environmentId),
+        projectId: String(thread.projectId),
+        branch: thread.branch,
+        worktreePath: thread.worktreePath,
+      },
+    }),
+  );
+  const handleSelectThread = useStableCallback((thread: EnvironmentThreadShell) =>
+    selectThreadRoute({
+      environmentId: String(thread.environmentId),
+      threadId: String(thread.id),
+    }),
+  );
+  const handleOpenPendingTask = useStableCallback(openPendingTask);
+  const handleSearchQueryChange = useStableCallback(setPrimarySidebarSearchQuery);
   // A retained Android tab pane keeps this list mounted while another tab is shown.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   return (
@@ -64,50 +111,16 @@ export function WorkspaceThreadSidebar() {
       visible={panes.primarySidebarVisible && tabActive}
       onRequestVisibility={revealPrimarySidebar}
       selectedThreadKey={selectedThread}
-      onOpenSettings={() => openWorkspaceTab("settings")}
-      onOpenEnvironmentSettings={() => openSettings(navigation, "SettingsEnvironments")}
-      onNewThreadInGroup={(group: ThreadGroup, projectRef: ScopedProjectRef) =>
-        selectThreadRoute({
-          draft: {
-            requestId: uuidv4(),
-            environmentId: String(projectRef.environmentId),
-            projectId: String(projectRef.projectId),
-            group,
-          },
-        })
-      }
-      onNewThreadInProject={(folderProject: EnvironmentProject) => {
-        const project = readNewThreadProject(folderProject);
-        selectThreadRoute({
-          draft: {
-            requestId: uuidv4(),
-            environmentId: String(project.environmentId),
-            projectId: String(project.id),
-            title: project.title,
-          },
-        });
-      }}
-      onNewThreadOnBranch={(thread: EnvironmentThreadShell) =>
-        selectThreadRoute({
-          draft: {
-            requestId: uuidv4(),
-            environmentId: String(thread.environmentId),
-            projectId: String(thread.projectId),
-            branch: thread.branch,
-            worktreePath: thread.worktreePath,
-          },
-        })
-      }
-      onOpenPendingTask={openPendingTask}
-      onSelectThread={(thread) =>
-        selectThreadRoute({
-          environmentId: String(thread.environmentId),
-          threadId: String(thread.id),
-        })
-      }
+      onOpenSettings={openSettingsPage}
+      onOpenEnvironmentSettings={openEnvironmentSettings}
+      onNewThreadInGroup={handleNewThreadInGroup}
+      onNewThreadInProject={handleNewThreadInProject}
+      onNewThreadOnBranch={handleNewThreadOnBranch}
+      onOpenPendingTask={handleOpenPendingTask}
+      onSelectThread={handleSelectThread}
       onOpenThread={selectThreadRoute}
       onOpenThreadPullRequests={openThreadPullRequests}
-      onSearchQueryChange={setPrimarySidebarSearchQuery}
+      onSearchQueryChange={handleSearchQueryChange}
       searchQuery={primarySidebarSearchQuery}
     />
   );
