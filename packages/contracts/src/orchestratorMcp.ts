@@ -153,7 +153,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
   projectId: Schema.optional(
     ProjectId.annotate({
       description:
-        "With `environmentId`: its project to run in. Default: the one with this project's repository.",
+        "Project to run in. Default: this one, or the one with its repository in `environmentId`.",
     }),
   ),
 });
@@ -814,6 +814,8 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),
   /** What the run returned against the `outputSchema` it was sent with. Absent until submitted. */
   output: Schema.optional(Schema.Json),
+  /** The failed run's failure code. Only for linked environments, and missing from older peers. */
+  failureCode: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadWaitResult = typeof OrchestratorMcpThreadWaitResult.Type;
 
@@ -1007,6 +1009,36 @@ export const OrchestratorMcpThreadImportResult = Schema.Struct({
   runId: Schema.NullOr(RunId),
 });
 export type OrchestratorMcpThreadImportResult = typeof OrchestratorMcpThreadImportResult.Type;
+
+/** A thread whose `delegatedFrom` names `parentThreadId`. */
+export const OrchestratorMcpDelegationClaim = Schema.Struct({
+  threadId: ThreadId,
+  parentThreadId: ThreadId,
+});
+export type OrchestratorMcpDelegationClaim = typeof OrchestratorMcpDelegationClaim.Type;
+
+export const MAX_DELEGATION_CLAIMS_RELEASED = 100;
+
+export const OrchestratorMcpDelegationClaimsInput = Schema.Struct({
+  /** Not `environmentId`: forwarding strips that one. */
+  parentEnvironmentId: EnvironmentId,
+  /** Claims to release. Omitted, the call lists them. */
+  release: Schema.optional(
+    Schema.Array(OrchestratorMcpDelegationClaim).check(
+      Schema.isMaxLength(MAX_DELEGATION_CLAIMS_RELEASED),
+    ),
+  ),
+});
+export type OrchestratorMcpDelegationClaimsInput = typeof OrchestratorMcpDelegationClaimsInput.Type;
+
+export const OrchestratorMcpDelegationClaimsResult = Schema.Struct({
+  /** The claims listed, or those released. */
+  claims: Schema.Array(OrchestratorMcpDelegationClaim),
+  /** Listed claims of threads too new to release. */
+  recentClaims: Schema.Array(OrchestratorMcpDelegationClaim),
+});
+export type OrchestratorMcpDelegationClaimsResult =
+  typeof OrchestratorMcpDelegationClaimsResult.Type;
 
 export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
   environmentId: Schema.optional(

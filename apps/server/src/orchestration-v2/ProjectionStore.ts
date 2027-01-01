@@ -31,6 +31,7 @@ import {
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
   OrchestrationV2DelegatedCompletionTaskDeliveryState as OrchestrationV2DelegatedCompletionTaskDeliveryStateSchema,
   OrchestrationV2Subagent as OrchestrationV2SubagentSchema,
+  OrchestrationV2RemoteTaskChild,
   OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema,
   OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
   OrchestrationV2ContextHandoffJson as OrchestrationV2ContextHandoffJsonSchema,
@@ -695,6 +696,8 @@ export interface ProjectionRecordFilter {
   readonly supersededAttemptsOnly?: boolean;
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
+  /** Only messages, of any role, that carry this attachment. */
+  readonly messageAttachmentId?: string;
   readonly recentMessageLimit?: number;
   readonly monitorNotificationsOnly?: boolean;
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
@@ -742,6 +745,7 @@ export interface ProjectionRecordFilter {
     /**
      * Also the later runs with their attempts, and the provider thread's turns from the one before
      * the source turn on, without rolled-back ones. An adapter may fork from that earlier turn.
+     * A source turn without a native ref also gets the turns back to the last one that has one.
      */
     readonly withLaterWork?: true;
   };
@@ -953,6 +957,7 @@ export interface ProjectionStoreV2Shape {
     options: ProjectionTimelinePageOptions,
   ) => Effect.Effect<ProjectionTimelinePage, ProjectionStoreV2Error>;
   readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly hasMessages: (threadId: ThreadId) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** Bytes of tool output a transcript export is sure to hold, or 0 when it can fit in `limit`. */
   readonly getTranscriptByteFloor: (
     threadId: ThreadId,
@@ -972,10 +977,13 @@ export interface ProjectionStoreV2Shape {
     taskId: NodeId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
   /** Undeleted subagents and side chats in the thread's root family, archived or not, with their parent. */
-  readonly listLiveNestedThreads: (
-    threadId: ThreadId,
-  ) => Effect.Effect<
-    ReadonlyArray<{ readonly threadId: ThreadId; readonly parentThreadId: ThreadId }>,
+  readonly listLiveNestedThreads: (threadId: ThreadId) => Effect.Effect<
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly parentThreadId: ThreadId;
+      readonly projectId: ProjectId;
+      readonly sideChat: boolean;
+    }>,
     ProjectionStoreV2Error
   >;
   readonly hasPendingDelegatedCompletion: (
@@ -1193,6 +1201,25 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly parentThreadId: ThreadId; readonly taskId: NodeId }>,
     ProjectionStoreV2Error
   >;
+  /** Undeleted threads, archived ones included, whose `delegatedFrom` names this environment. */
+  readonly listThreadsDelegatedFrom: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, ProjectionStoreV2Error>;
+  /**
+   * Which of `childThreadIds` a task of this parent runs in. Null when that cannot be told: the
+   * parent is missing or deleted, or one of its task rows cannot be read.
+   */
+  readonly findRecordedRemoteChildren: (
+    parentThreadId: ThreadId,
+    childThreadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<ReadonlySet<ThreadId> | null, ProjectionStoreV2Error>;
+  /** Whether the one-time recovery of false delegation claims finished for this environment. */
+  readonly hasRecoveredDelegationClaims: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  readonly markDelegationClaimsRecovered: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<void, ProjectionStoreV2Error>;
   readonly getTurnStartContext: (
     threadId: ThreadId,
     runId: RunId,
@@ -1949,6 +1976,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "projectId"
     | "creationSource"
     | "latestRunCompletedAt"
+    | "lastVisitedAt"
     | "archivedAt"
     | "snoozedUntil"
     | "snoozedAt"
@@ -2273,6 +2301,11 @@ const decodeRunAttemptPayload = Schema.decodeUnknownEffect(
 const decodeNodePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ExecutionNodeJsonSchema),
 );
+const decodeRemoteTaskChild = Schema.decodeUnknownOption(
+  Schema.fromJsonString(OrchestrationV2RemoteTaskChild),
+);
+const delegationRecoveryMark = (environmentId: EnvironmentId) =>
+  `delegation-recovery:${environmentId}`;
 const decodeSubagentPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2SubagentJsonSchema),
 );
@@ -7027,6 +7060,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           WHERE provider_thread_id = ${sourceTurn("provider_thread_id")}
                             AND ordinal < ${sourceTurn("ordinal")}
                             AND ${turnNotRolledBack}
+                            AND (json_type(${sourceTurn("payload_json")}, '$.nativeTurnRef') = 'object'
+                              OR json_type(turn.payload_json, '$.nativeTurnRef') = 'object')
+                          ORDER BY ordinal DESC LIMIT 1
+                        ), (
+                          SELECT ordinal FROM orchestration_v2_projection_provider_turns AS turn
+                          WHERE provider_thread_id = ${sourceTurn("provider_thread_id")}
+                            AND ordinal < ${sourceTurn("ordinal")}
+                            AND ${turnNotRolledBack}
                           ORDER BY ordinal DESC LIMIT 1
                         ), ${sourceTurn("ordinal")})
                         AND (ordinal = ${sourceTurn("ordinal")} OR ${turnNotRolledBack}))`
@@ -7107,6 +7148,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${inRecentRuns("run_id")}
                   ${filter?.messageIds === undefined ? sql`` : sql`AND message_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageIds)}))`}
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
+                  ${
+                    filter?.messageAttachmentId === undefined
+                      ? sql``
+                      : sql`AND EXISTS (
+                    SELECT 1 FROM json_each(payload_json, '$.attachments') AS attachment
+                    WHERE json_extract(attachment.value, '$.id') = ${filter.messageAttachmentId}
+                  )`
+                  }
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
@@ -10568,6 +10617,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+
+    const hasMessages: ProjectionStoreV2Shape["hasMessages"] = (threadId) =>
+      sql<{
+        found: number;
+      }>`SELECT 1 AS found FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId} LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(controlReadError(threadId)),
+      );
     // Settled tool output reaches the export unchanged, so its text bytes are a floor (active
     // commands are excluded because live-tail overlay can shorten them). Other stored bytes are not
     // a floor: decoding drops fields; rolled-back runs hide rows; inherited fork rows only add.
@@ -10695,8 +10752,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         );
     // Subagents and side chats share their parent's root, so the root index bounds the read.
     const listLiveNestedThreads: ProjectionStoreV2Shape["listLiveNestedThreads"] = (threadId) =>
-      sql<{ readonly thread_id: string; readonly parent_thread_id: string }>`SELECT
+      sql<{
+        readonly thread_id: string;
+        readonly parent_thread_id: string;
+        readonly project_id: string;
+        readonly side_chat: number | null;
+      }>`SELECT
           t.thread_id,
+          t.project_id,
+          json_extract(t.payload_json, '$.lineage.sideChat') AS side_chat,
           json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id
         FROM orchestration_v2_projection_threads t
         WHERE CASE WHEN json_valid(t.payload_json)
@@ -10714,6 +10778,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           rows.map((row) => ({
             threadId: ThreadId.make(row.thread_id),
             parentThreadId: ThreadId.make(row.parent_thread_id),
+            projectId: ProjectId.make(row.project_id),
+            sideChat: row.side_chat === 1,
           })),
         ),
         Effect.mapError(controlReadError(threadId)),
@@ -14436,6 +14502,76 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
+    const findRecordedRemoteChildren: ProjectionStoreV2Shape["findRecordedRemoteChildren"] =
+      Effect.fn("ProjectionStore.findRecordedRemoteChildren")(
+        function* (parentThreadId, childThreadIds) {
+          const [parent] = yield* sql<ThreadPayloadRow>`
+            SELECT payload_json, updated_at FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${parentThreadId} AND deleted_at IS NULL
+          `;
+          if (parent === undefined) return null;
+          const thread = yield* Effect.option(decodeThreadRow(parent));
+          if (Option.isNone(thread) || thread.value.deletedAt !== null) return null;
+          // Only where each remote task runs leaves SQLite: a parent's whole task list can
+          // exhaust memory. A damaged row of any kind comes back as null.
+          const rows = yield* sql<{ readonly remote_child: string | null }>`
+            SELECT CASE WHEN json_valid(payload_json) THEN
+              CASE WHEN json_type(payload_json, '$.remoteChild') = 'object'
+                THEN json_extract(payload_json, '$.remoteChild') END
+            END AS remote_child
+            FROM orchestration_v2_projection_subagents
+            WHERE thread_id = ${parentThreadId}
+              AND CASE
+                WHEN NOT json_valid(payload_json) THEN 1
+                WHEN json_type(payload_json) <> 'object' THEN 1
+                ELSE child_thread_id IS NULL AND origin <> 'provider_native'
+              END
+          `;
+          const wanted = new Set(childThreadIds);
+          const recorded = new Set<ThreadId>();
+          for (const row of rows) {
+            const child = decodeRemoteTaskChild(row.remote_child);
+            if (Option.isNone(child)) return null;
+            if (wanted.has(child.value.threadId)) recorded.add(child.value.threadId);
+          }
+          return recorded;
+        },
+        // One snapshot, so a parent deleted meanwhile is not read as one without tasks.
+        sql.withTransaction,
+        (effect, threadId) =>
+          effect.pipe(
+            Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+          ),
+      );
+
+    const hasRecoveredDelegationClaims: ProjectionStoreV2Shape["hasRecoveredDelegationClaims"] =
+      Effect.fn("ProjectionStore.hasRecoveredDelegationClaims")(
+        function* (environmentId) {
+          const rows = yield* sql`
+            SELECT 1 FROM orchestration_v2_projection_metadata
+            WHERE projection_name = ${delegationRecoveryMark(environmentId)}
+          `;
+          return rows.length > 0;
+        },
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
+    const markDelegationClaimsRecovered: ProjectionStoreV2Shape["markDelegationClaimsRecovered"] =
+      Effect.fn("ProjectionStore.markDelegationClaimsRecovered")(
+        function* (environmentId) {
+          const now = yield* DateTime.now;
+          yield* sql`
+            INSERT OR IGNORE INTO orchestration_v2_projection_metadata (
+              projection_name, schema_version, last_sequence, updated_at
+            ) VALUES (
+              ${delegationRecoveryMark(environmentId)},
+              ${ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION}, 0, ${DateTime.formatIso(now)}
+            )
+          `;
+        },
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
     // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload digest matches.
     const textEncoder = new TextEncoder();
     const decodedPullRequestThreads = new Map<
@@ -15183,6 +15319,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               projectId: state.thread.projectId,
               creationSource: state.thread.creationSource,
               archivedAt: state.thread.archivedAt,
+              lastVisitedAt: state.thread.lastVisitedAt,
               snoozedUntil: state.thread.snoozedUntil ?? null,
               snoozedAt: state.thread.snoozedAt ?? null,
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
@@ -15443,6 +15580,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         mayBeLive: row.may_be_live === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
       }));
+    }, Effect.mapError(shellSnapshotReadError));
+
+    const listThreadsDelegatedFrom: ProjectionStoreV2Shape["listThreadsDelegatedFrom"] = Effect.fn(
+      "ProjectionStore.listThreadsDelegatedFrom",
+    )(function* (environmentId) {
+      // This index holds the claim of every thread, archived ones too.
+      const rows = yield* sql<ThreadPayloadRow>`
+        SELECT t.payload_json, t.updated_at
+        FROM orchestration_v2_projection_threads t
+          INDEXED BY orchestration_v2_projection_threads_project_settled_idx
+        WHERE t.deleted_at IS NULL
+          AND ${indexedField("$.delegatedFrom.environmentId")} = ${environmentId}
+      `;
+      const threads: Array<OrchestrationV2AppThread> = [];
+      for (const row of rows) {
+        const thread = yield* Effect.option(decodeThreadRow(row));
+        if (Option.isSome(thread)) threads.push(thread.value);
+      }
+      return threads;
     }, Effect.mapError(shellSnapshotReadError));
 
     const listActiveThreadPage: ProjectionStoreV2Shape["listActiveThreadPage"] = Effect.fn(
@@ -15881,6 +16037,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getWorktreeUse: readOnReader(getWorktreeUse),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
+      listThreadsDelegatedFrom: readOnReader(listThreadsDelegatedFrom),
+      findRecordedRemoteChildren: readOnReader(findRecordedRemoteChildren),
+      hasRecoveredDelegationClaims: readOnReader(hasRecoveredDelegationClaims),
+      markDelegationClaimsRecovered,
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getHandoffItems: readOnReader(getHandoffItems),
@@ -15915,6 +16075,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRunCardRecords: readOnReader(getRunCardRecords),
       isNodeStored: readOnReader(isNodeStored),
       getMessageCount: readOnReader(getMessageCount),
+      hasMessages: readOnReader(hasMessages),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getRunCount: readOnReader(getRunCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
