@@ -4699,8 +4699,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             },
           ),
           ...interruptSeq(),
-          ...interruptSeq(CHILD),
           ...openRequests(),
+          ...interruptSeq(CHILD),
           execInt(),
         ],
         {
@@ -4724,6 +4724,79 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         TestClock.withLive,
       );
       assert.isTrue(Option.isSome(stopped), "the subagent was never interrupted");
+    }),
+  );
+
+  it.effect("[#70640] a subagent that reports before its stop is sent is left alone", () =>
+    Effect.gen(function* () {
+      const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const [reported, lastStopped] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      let parentStops = 0;
+      const launch = (id: string, sessionID: string) => ({
+        type: "tool",
+        id,
+        name: "subagent",
+        executed: true,
+        state: {
+          status: "completed",
+          input: { description: "Sleep", prompt: "work", background: true },
+          content: [{ type: "text", text: "Working." }],
+          metadata: { sessionID, status: "running" },
+        },
+        time: { created: 2, ran: 2, completed: 2 },
+      });
+      const running = { type: "running" };
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          execStart(),
+          ...reconnected(
+            { [SESSION]: running, [CHILD]: running, [MIDDLE]: running, [DEEP]: running },
+            undefined,
+            {
+              content: [launch("call-a", CHILD), launch("call-b", MIDDLE), launch("call-c", DEEP)],
+            },
+          ),
+          ...interruptSeq(),
+          ...openRequests(),
+          // Held until the second subagent's report has stopped the run it started.
+          ...interruptSeq(CHILD),
+          execInt(),
+          subagentReport("msg_report", "Done.", { child: MIDDLE }),
+          execStart(),
+          ...interruptSeq(),
+          execInt(),
+          ...interruptSeq(DEEP),
+        ],
+        {
+          beforeResponse: (path) => {
+            if (path.endsWith("/message")) {
+              return Deferred.succeed(reading, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+              );
+            }
+            if (path.endsWith(`/${CHILD}/interrupt`)) return Deferred.await(reported);
+            if (path.endsWith(`/${DEEP}/interrupt`)) {
+              return Deferred.succeed(lastStopped, undefined).pipe(Effect.asVoid);
+            }
+            if (path.endsWith(`/${SESSION}/interrupt`) && ++parentStops === 2) {
+              return Deferred.succeed(reported, undefined).pipe(Effect.asVoid);
+            }
+            return Effect.void;
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reading);
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      yield* Deferred.succeed(resume, undefined);
+      // The replay holds no stop for the second subagent, so one sent to it fails here.
+      const stopped = yield* Deferred.await(lastStopped).pipe(
+        Effect.timeoutOption("2 seconds"),
+        TestClock.withLive,
+      );
+      assert.isTrue(Option.isSome(stopped), "the last subagent was never interrupted");
     }),
   );
 
