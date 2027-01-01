@@ -31,6 +31,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["src\\main.ts", "src/main.ts"],
     ["allocator.cc:217", "allocator.cc:217"],
     ["src/http.ts:42-64", "src/http.ts:42-64"],
+    ["src/http.ts:42–64", "src/http.ts:42–64"],
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
     ["docker/Dockerfile", "docker/Dockerfile"],
