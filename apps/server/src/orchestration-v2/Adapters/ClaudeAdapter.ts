@@ -3172,6 +3172,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly onPreToolUse?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -3352,7 +3353,10 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.onPreToolUse !== undefined
       ? {
           hooks: {
             ...(deviceInstructions || browserInstructions
@@ -3374,6 +3378,9 @@ export function makeClaudeQueryOptions(input: {
                 }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.onPreToolUse === undefined
+              ? {}
+              : { PreToolUse: [{ hooks: [input.onPreToolUse] }] }),
           },
         }
       : {}),
@@ -6679,6 +6686,10 @@ interface ActiveClaudeTurnContext {
   readonly movedForSteer: Set<string>;
   // Top-level tool uses without a result yet, in arrival order, keyed to their assistant message id.
   readonly unresolvedToolUseBatches: Map<string, string>;
+  // Top-level calls Claude asked to start. Its hook can arrive before the call's own frames.
+  readonly startedToolUseIds: Set<string>;
+  // Set while a steer interrupt is decided and sent; tool calls wait for it.
+  steerInterrupt?: Latch.Latch | undefined;
   // Calls Claude Code blocked, by notice: a retry shares its row. One stands until Claude gets past
   // it. `batch` is the assistant message id.
   readonly blockedToolCalls: Map<
@@ -12540,6 +12551,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const canSteerThinking = (context: ActiveClaudeTurnContext) =>
           context.assistant.streamBlocks.size === 0 &&
           context.unresolvedToolUseBatches.size === 0 &&
+          context.startedToolUseIds.size === 0 &&
           context.toolCalls.size === 0;
 
         // A final thinking delta and the first tool frame can arrive together. Give Claude
@@ -12558,20 +12570,35 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (context.reasoning.steer?.uuid === uuid) context.reasoning.steer = undefined;
           };
           const live = steer.liveQuery;
-          if (
-            context.steersClosed ||
-            live.stopping ||
-            (yield* Ref.get(activeTurn)) !== context ||
-            (yield* Ref.get(queryContext)) !== live ||
-            (yield* Ref.get(interruptedTurns)).has(context.providerTurnId) ||
-            !canSteerThinking(context) ||
-            context.reasoning.messageId === null ||
-            context.reasoning.streamBlocks.values().next().value !== block ||
-            // A CLI interrupt also stops background agents.
-            (yield* liveProcessRunsBackgroundWork(live))
-          )
-            return release();
-          yield* live.query.interrupt("steer").pipe(Effect.tapError(() => Effect.sync(release)));
+          const handled = Latch.makeUnsafe(false);
+          context.steerInterrupt = handled;
+          yield* Effect.gen(function* () {
+            if (
+              context.steersClosed ||
+              live.stopping ||
+              (yield* Ref.get(activeTurn)) !== context ||
+              (yield* Ref.get(queryContext)) !== live ||
+              (yield* Ref.get(interruptedTurns)).has(context.providerTurnId) ||
+              !canSteerThinking(context) ||
+              context.reasoning.messageId === null ||
+              context.reasoning.streamBlocks.values().next().value !== block ||
+              // A CLI interrupt also stops background agents.
+              (yield* liveProcessRunsBackgroundWork(live))
+            )
+              return release();
+            // Claude reads its input in order, so it handles this before a hook answer sent later.
+            yield* live.query.interrupt("steer").pipe(
+              Effect.timeoutOption("10 seconds"),
+              Effect.tapError(() => Effect.sync(release)),
+            );
+          }).pipe(
+            Effect.ensuring(
+              Effect.suspend(() => {
+                context.steerInterrupt = undefined;
+                return handled.open;
+              }),
+            ),
+          );
         });
 
         const markSteersAccepted = Effect.fnUntraced(function* (
@@ -15833,6 +15860,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               passClaudeBlockedCalls(context, batch);
             }
             context.unresolvedToolUseBatches.delete(toolResult.tool_use_id);
+            context.startedToolUseIds.delete(toolResult.tool_use_id);
             const subagent = yield* resolveSubagentByToolUseId(context, toolResult.tool_use_id);
             const runHandles = parseClaudeWorkflowRunHandles(claudeNativeToolOutputValue(output));
             if (subagent !== undefined && runHandles !== undefined) {
@@ -17484,6 +17512,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
               }),
             );
+          // Claude starts no tool before this answers. A call that asks first blocks the interrupt;
+          // one that asks later waits until Claude has handled it, and then never starts.
+          const onPreToolUse: HookCallback = (hookInput) =>
+            runPromise(
+              Effect.gen(function* () {
+                const context = yield* Ref.get(activeTurn);
+                if (
+                  context === null ||
+                  hookInput.hook_event_name !== "PreToolUse" ||
+                  hookInput.agent_id !== undefined
+                )
+                  return {};
+                context.startedToolUseIds.add(hookInput.tool_use_id);
+                if (context.steerInterrupt !== undefined) yield* context.steerInterrupt.await;
+                return {};
+              }),
+            );
           const mcpOverrides = claudeMcpQueryOverrides({
             mcpSession,
             readOnlySandbox:
@@ -17825,6 +17870,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            onPreToolUse,
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
@@ -18485,6 +18531,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               steerBackgroundMoves: new Map(),
               movedForSteer: new Set(),
               unresolvedToolUseBatches: new Map(),
+              startedToolUseIds: new Set(),
               blockedToolCalls: new Map(),
               heldResult: undefined,
               executedModel: undefined,

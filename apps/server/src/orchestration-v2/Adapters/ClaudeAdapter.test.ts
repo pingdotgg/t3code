@@ -5474,6 +5474,76 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a steer interrupt never reaches a tool that Claude has started", () =>
+    Effect.gen(function* () {
+      const interrupting = yield* Deferred.make<void>();
+      const handled = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        query: {
+          onInterrupt: () =>
+            Deferred.succeed(interrupting, undefined).pipe(Effect.andThen(Deferred.await(handled))),
+        },
+      });
+      const turn = yield* h.startTurn("Plan the migration.");
+      const startTool = (toolUseId: string) =>
+        Effect.promise((signal) =>
+          h.claude.latestOptions()!.hooks!.PreToolUse![0]!.hooks[0]!(
+            {
+              hook_event_name: "PreToolUse",
+              session_id: NATIVE_SESSION,
+              transcript_path: "/tmp/transcript.jsonl",
+              cwd: "/tmp",
+              tool_name: "mcp__db__migrate",
+              tool_input: {},
+              tool_use_id: toolUseId,
+            },
+            toolUseId,
+            { signal },
+          ),
+        );
+      const steerThought = (text: string, prompt: number) =>
+        Effect.gen(function* () {
+          yield* h.steerTurn(turn, text);
+          yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(prompt), "queued"));
+          yield* h.claude.emitAndWait(
+            F.streamDelta({
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "thinking_delta", thinking: "Planning" },
+            }),
+          );
+        });
+      yield* h.claude.emit(F.streamDelta({ type: "message_start", message: { id: "plan" } }));
+      yield* h.claude.emitAndWait(
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        }),
+      );
+
+      // The tool starts before any of its frames arrive, so only the hook shows it.
+      yield* steerThought("Just review the schema.", 1);
+      yield* startTool("toolu_running");
+      yield* TestClock.adjust("100 millis");
+      assert.equal(h.claude.interrupts(), 0);
+      yield* h.claude.emitAndWait(
+        F.toolResult({ toolUseId: "toolu_running", content: "Migrated." }),
+      );
+
+      // A tool that asks while the interrupt is in transit waits until Claude has handled it.
+      yield* steerThought("Only review the indexes.", 2);
+      yield* TestClock.adjust("50 millis");
+      yield* Deferred.await(interrupting);
+      const late = yield* Effect.forkChild(startTool("toolu_late"), { startImmediately: true });
+      yield* Effect.yieldNow;
+      assert.isUndefined(late.pollUnsafe());
+      yield* Deferred.succeed(handled, undefined);
+      yield* Fiber.join(late);
+      assert.equal(h.claude.interrupts(), 1);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #23948 steers stay pending until command_lifecycle: started and keep the turn open
   it.effect("keeps a steer pending until Claude starts it", () =>
     Effect.gen(function* () {
