@@ -1,4 +1,5 @@
 import * as NodeUtil from "node:util";
+import { listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -372,6 +373,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly keepIf?: Effect.Effect<boolean>;
     /** Also ends a process the provider would keep for its next session. */
     readonly retireProcess?: boolean;
+    /** Also kills the commands the session's agent runs for this thread, even if it is frozen. */
+    readonly killCommandsOf?: ThreadId;
     readonly reason: ProviderSessionReleaseReason;
     readonly detail?: string;
   }) => Effect.Effect<boolean, ProviderSessionManagerV2Error>;
@@ -2159,6 +2162,7 @@ export const layerWithOptions = (
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly retireProcess?: boolean;
+        readonly killCommandsOf?: ThreadId;
         readonly gracefulSubscribers?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
       }) =>
@@ -2199,13 +2203,22 @@ export const layerWithOptions = (
                   } else if (input.reason === "server_shutdown") {
                     interrupted = yield* interruptSubscribers(entry);
                   } else {
-                    yield* failSubscribers(
+                    const fail = failSubscribers(
                       entry,
                       input.detail ?? `Provider session released: ${input.reason}.`,
                       afterDrain,
                       input.eventStreamCause,
                       input.detachedThreadId,
                     );
+                    yield* input.killCommandsOf === undefined ||
+                    agentScope.killCommands === undefined
+                      ? fail
+                      : agentScope.killCommands({
+                          threadId: input.killCommandsOf,
+                          owner: listenerOwner(input.providerSessionId),
+                          // The agent must not report them as failed.
+                          beforeKill: fail,
+                        });
                   }
                   const [closeExit] = yield* Effect.all(
                     [
@@ -4663,6 +4676,7 @@ export const layerWithOptions = (
             },
             ...(input.keepIf === undefined ? {} : { keepIf: input.keepIf }),
             ...(input.retireProcess === undefined ? {} : { retireProcess: input.retireProcess }),
+            ...(input.killCommandsOf === undefined ? {} : { killCommandsOf: input.killCommandsOf }),
           });
           // Scope, not presence: open can install a replacement under the same id meanwhile, and
           // a kept entry is rewritten with the same scope.
