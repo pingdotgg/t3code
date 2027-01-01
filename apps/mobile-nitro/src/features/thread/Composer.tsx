@@ -1420,32 +1420,42 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     const approvalDraft = approvals.length > 0 ? readComposerDraft(draftKey) : null;
+    if (approvalDraft !== null && approvalDraft.text !== typed) return;
+    if (
+      approvals[0]?.supportsFeedback &&
+      (!text ||
+        sending.length > 0 ||
+        records.length > 0 ||
+        sendingReviewCommentIds.size > 0 ||
+        collectAssistantCitations(text).length > 0)
+    ) {
+      void showAlert(
+        m(msg("Approval feedback")),
+        m(msg("Send approval feedback without attachments or added context.")),
+      );
+      return;
+    }
     const pendingReviews =
       approvalDraft && appAtomRegistry.get(pendingReviewCommentsAtom(props.threadRef));
-    const redirectChanged = () =>
-      latestDraftKey.current !== draftKey ||
-      readComposerDraft(draftKey) !== approvalDraft ||
-      !attachmentsCurrent() ||
-      appAtomRegistry.get(pendingReviewCommentsAtom(props.threadRef)) !== pendingReviews ||
-      hasNewLiveApproval(props.threadRef, approvals);
-    if (approvalDraft !== null) {
-      // File mentions and assistant quotes can be chips without a separate context record.
-      if (
-        approvals[0]?.supportsFeedback &&
-        (!text ||
-          sending.length > 0 ||
-          records.length > 0 ||
-          sendingReviewCommentIds.size > 0 ||
-          collectAssistantCitations(text).length > 0 ||
-          inlineTokens.current.some((token) => token.type === "mention"))
-      ) {
-        void showAlert(
-          m(msg("Approval feedback")),
-          m(msg("Send approval feedback without attachments or added context.")),
-        );
+    let references: ReadonlyArray<ChatAttachment> = [];
+    if (sending.length > 0 && props.onSend === undefined) {
+      setUploading(true);
+      const uploaded = await uploadAttachmentsForSend(environmentId, sending);
+      setUploading(false);
+      if (uploaded._tag === "Failed") {
+        setError(uploaded.message);
         return;
       }
-      if (approvalDraft.text !== typed) return;
+      references = uploaded.references;
+    }
+    if (approvalDraft !== null) {
+      const redirectChanged = () =>
+        latestDraftKey.current !== draftKey ||
+        readComposerDraft(draftKey) !== approvalDraft ||
+        !attachmentsCurrent() ||
+        appAtomRegistry.get(pendingReviewCommentsAtom(props.threadRef)) !== pendingReviews ||
+        hasNewLiveApproval(props.threadRef, approvals);
+      if (redirectChanged()) return;
       const declined = await declineForSend(props.threadRef, approvals, text);
       if (declined === "responded") {
         if (readComposerDraft(draftKey) === approvalDraft) {
@@ -1456,19 +1466,6 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       if (!declined || redirectChanged()) return;
-    }
-    let references: ReadonlyArray<ChatAttachment> = [];
-    if (sending.length > 0 && props.onSend === undefined) {
-      setUploading(true);
-      const uploaded = await uploadAttachmentsForSend(environmentId, sending);
-      setUploading(false);
-      if (uploaded._tag === "Failed") {
-        setError(uploaded.message);
-        return;
-      }
-      // Another request can arrive while the redirect waits for its uploads.
-      if (approvalDraft !== null && redirectChanged()) return;
-      references = uploaded.references;
     }
     const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
     // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
