@@ -36,8 +36,10 @@ const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
 const LOCAL_PRESS = new Set<string>(["mouseDown", "keyDown", "touchStart"]);
-/** As Electron and as CDP name them. Releases count: pages open file pickers on them. */
-const PRESS = /^(?:mouse|key|rawKey|touch)(?:Down|Up|Pressed|Released|Start|End)$/;
+/** The relayed input Electron reports as one of those. */
+const RELAYED_PRESS = new Set<unknown>(["mousePressed", "keyDown", "rawKeyDown", "touchStart"]);
+/** As Electron and as CDP name them. Pages open file pickers on these too. */
+const RELEASE = new Set<unknown>(["mouseUp", "mouseReleased", "keyUp", "touchEnd"]);
 /**
  * Commands that can leave work running in the page. The server's own reads run in a world of
  * their own or fetch a plain value, and Playwright's calls look the same whoever they are for.
@@ -173,10 +175,11 @@ interface AttachedTab {
   /** The agent drove the page and no person has since, so what it still does is the agent's. */
   agentOwnsPage: boolean;
   /**
-   * Relayed presses and releases sent and not answered. Electron reports each before its answer,
+   * Relayed presses sent and not answered. Electron reports each as a press before its answer,
    * but over some cross-site frames, such as a rounded one, only after the send has returned.
    */
   relayedPresses: number;
+  relayedReleases: number;
   /** The guest's last press was made at this window, not relayed for the agent or a viewer. */
   pressedLocally: boolean;
   /** Chromium lets input open a picker for 5 seconds, so until then one may be the person's. */
@@ -708,13 +711,14 @@ export const make = Effect.gen(function* () {
           );
         }
       };
-      let pressSent = false;
+      let sent: "relayedPresses" | "relayedReleases" | null = null;
       const beforeDispatch = () => {
         checkInput();
         if (fromAgent(owner) && claimsPage(method, params)) tab.agentOwnsPage = true;
-        if (pressSent || !PRESS.test(String(params["type"]))) return;
-        pressSent = true;
-        tab.relayedPresses += 1;
+        if (sent || !method.startsWith("Input.")) return;
+        if (RELAYED_PRESS.has(params["type"])) sent = "relayedPresses";
+        else if (RELEASE.has(params["type"])) sent = "relayedReleases";
+        if (sent) tab[sent] += 1;
       };
       // Input can wait its turn or be refused, and a person's press until then is still theirs.
       checkInput();
@@ -751,7 +755,7 @@ export const make = Effect.gen(function* () {
             beforeDispatch,
             routeKeys,
           ).finally(() => {
-            if (pressSent) tab.relayedPresses -= 1;
+            if (sent) tab[sent] -= 1;
           }));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
@@ -969,15 +973,18 @@ export const make = Effect.gen(function* () {
       agentLedAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
       relayedPresses: 0,
+      relayedReleases: 0,
       pressedLocally: false,
       personPickerUntil: 0,
       onLocalInput: (_event, input) => {
-        const local = tab.relayedPresses === 0;
-        if (LOCAL_PRESS.has(input.type)) tab.pressedLocally = local;
-        if (!local || !PRESS.test(input.type)) return;
+        const press = LOCAL_PRESS.has(input.type);
+        if (!press && !RELEASE.has(input.type)) return;
+        const local = (press ? tab.relayedPresses : tab.relayedReleases) === 0;
+        if (press) tab.pressedLocally = local;
+        if (!local) return;
         tab.personPickerUntil = performance.now() + 5_000;
-        if (tab.agentOwnsPage) tab.relay?.event("T3.localInput", {}, "");
         tab.agentOwnsPage = false;
+        tab.relay?.event("T3.localInput", {}, "");
       },
       focusEmulated: false,
       focusChange: null,
@@ -996,8 +1003,11 @@ export const make = Effect.gen(function* () {
       focusReleasing: false,
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
-        if (method === "Page.fileChooserOpened" && performance.now() < tab.personPickerUntil)
-          return tab.relay?.event("T3.localInput", {}, "");
+        if (method === "Page.fileChooserOpened" && performance.now() < tab.personPickerUntil) {
+          tab.relay?.event("T3.localInput", {}, "");
+          // A viewer in control is offered the picker; only the server knows who controls the tab.
+          if (tab.screencasts.size === 0) return;
+        }
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
           tab.pendingDownloadGuid = typeof guid === "string" ? guid : null;

@@ -3440,7 +3440,11 @@ const make = Effect.gen(function* () {
           return await executeTabOperation(tab, request, deadlineMs, signal);
         } finally {
           tab.agentOperating = false;
-          if (request.operation === "click" || request.operation === "press") {
+          // A person's input meanwhile cleared the mark, and the next picker may be theirs.
+          if (
+            tab.agentPickers &&
+            (request.operation === "click" || request.operation === "press")
+          ) {
             tab.pickerUntil = Date.now() + 1_000;
             void sleepUntil(tab.pickerUntil + 1).then(() => updateFileChooserInterception(tab));
           }
