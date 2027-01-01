@@ -3582,6 +3582,15 @@ function claudeUserMcpServers(
   );
 }
 
+/** Unlike the tools fingerprint, leaves out `eager`, which only matters when a process starts. */
+function claudeMcpToolsKey(
+  tools: McpProviderSession.McpProviderSessionTools | undefined,
+): string | undefined {
+  return (
+    tools && JSON.stringify([claudeUserMcpServers(tools.servers), claudeToolSwitchSettings(tools)])
+  );
+}
+
 type ClaudeHttpMcpServer = Extract<
   NonNullable<ClaudeQueryOptions["mcpServers"]>[string],
   { type: "http" }
@@ -6803,7 +6812,7 @@ interface ClaudeLiveQueryContext {
   readonly queryPolicyKey: string;
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
   readonly backgroundWorkPolicyKey: string;
-  readonly mcpToolsFingerprint: string | undefined;
+  readonly mcpToolsKey: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -17502,8 +17511,33 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
+          const live = yield* Ref.get(queryContext);
+          // Continuations keep the live process regardless of selection; one the process can
+          // run live still applies, so a thread that only wakes follows its model change.
+          if (
+            live !== null &&
+            live.nativeThreadId === nativeThreadId &&
+            !hasClaudeQueryEnded(live) &&
+            isClaudeProviderContinuationTurn(turnInput)
+          ) {
+            const continuationSelection = compileClaudeModelSelection(
+              turnInput.modelSelection,
+              yield* routedCatalogFor(live),
+            );
+            yield* awaitSelectionApply;
+            if (
+              live.selection.queryIdentity !== continuationSelection.queryIdentity &&
+              canApplyClaudeSelectionLive(live.selection, continuationSelection) &&
+              (live.selection.apiModelId === continuationSelection.apiModelId ||
+                live.openedPermissionMode === queryPolicy.permissionMode)
+            ) {
+              // The wake is already in flight on the process's model; this applies to later wakes.
+              yield* applySelectionBeforeWake(live, continuationSelection);
+            }
+            return live;
+          }
           let mcpSession = yield* mcpSessions.read(turnInput.threadId);
-          if (mcpSession?.refreshGatewayTools && !isClaudeProviderContinuationTurn(turnInput)) {
+          if (mcpSession?.refreshGatewayTools) {
             mcpSession = yield* mcpSession.refreshGatewayTools(turnInput.appThread);
           }
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
@@ -17571,32 +17605,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               turnInput.runtimePolicy,
             ),
           });
+          const mcpToolsKey = claudeMcpToolsKey(mcpSession?.tools);
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
-          // Continuations keep the live process regardless of selection; one the process can
-          // run live still applies, so a thread that only wakes follows its model change.
-          if (
-            existing !== null &&
-            existing.nativeThreadId === nativeThreadId &&
-            !hasClaudeQueryEnded(existing) &&
-            isClaudeProviderContinuationTurn(turnInput)
-          ) {
-            const continuationSelection = compileClaudeModelSelection(
-              turnInput.modelSelection,
-              yield* routedCatalogFor(existing),
-            );
-            yield* awaitSelectionApply;
-            if (
-              existing.selection.queryIdentity !== continuationSelection.queryIdentity &&
-              canApplyClaudeSelectionLive(existing.selection, continuationSelection) &&
-              (existing.selection.apiModelId === continuationSelection.apiModelId ||
-                existing.openedPermissionMode === queryPolicy.permissionMode)
-            ) {
-              // The wake is already in flight on the process's model; this applies to later wakes.
-              yield* applySelectionBeforeWake(existing, continuationSelection);
-            }
-            return existing;
-          }
           // A changed folder list or a renewed token alone must not end background work, including a
           // finished task whose notification has not arrived yet; a later process picks them up.
           const queryPolicyKey =
@@ -17756,8 +17767,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               existing.lastTurn?.input.threadId === turnInput.threadId) &&
             !hasClaudeQueryEnded(existing) &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              ((existing.query.lostStdioRoute?.() ||
-                existing.mcpToolsFingerprint !== mcpSession?.tools?.fingerprint) &&
+              ((existing.query.lostStdioRoute?.() || existing.mcpToolsKey !== mcpToolsKey) &&
                 (yield* holdsScheduledWork(existing.nativeThreadId))))
           ) {
             return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
@@ -18025,7 +18035,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
-            mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
+            mcpToolsKey,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,
