@@ -317,7 +317,8 @@ export function BranchPickerScreen(props: {
   const theme = useTheme();
   const m = useMessages();
   const [query, setQuery] = useState("");
-  const pages = useBranchPages(project, sanitizeNewRefName(query.trim()), m);
+  const sanitizedQuery = sanitizeNewRefName(query);
+  const pages = useBranchPages(project, sanitizedQuery, m);
   const branches = pages.branches;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -336,7 +337,7 @@ export function BranchPickerScreen(props: {
                 ? m(msg("Loading branches…"))
                 : pages.error !== null
                   ? m(msg("Couldn't load branches"))
-                  : query.trim().length > 0
+                  : sanitizedQuery.length > 0
                     ? m(msg("No matching branches"))
                     : m(msg("No branches available"))
             }
