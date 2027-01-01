@@ -2201,6 +2201,16 @@ it.effect.each([{ staged: false }, { staged: true }])(
         "settings.sample",
         "src/a.ts",
       ]);
+      const kept = [
+        "config.txt",
+        "data-v2/app \u00e9.db",
+        "data-v2/copy.db",
+        "data-v2/copy.db-wal",
+      ];
+      assert.deepEqual(
+        yield* Effect.forEach(kept, (file) => fs.readFileString(path.join(cwd, file))),
+        [`${source}mine\n`, "rows\n", "seed\n", "recent rows\n"],
+      );
       assert.equal((yield* git(["diff", "--cached", "--name-only"])).stdout, "");
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
