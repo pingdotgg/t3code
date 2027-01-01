@@ -736,9 +736,10 @@ private constructor(
     private val HR_RE = Regex("^(\\s*[-*_]\\s*){3,}$")
     private val UL_RE = Regex("^(\\s*)[-*+]\\s+(.*)$")
     private val OL_RE = Regex("^(\\s*)(\\d+)[.)]\\s+(.*)$")
-    // Items that may also be a marker alone, which starts or continues a list but never ends a paragraph.
-    private val UL_ITEM_RE = Regex("^(\\s*)[-*+](?:\\s+(.*))?$")
-    private val OL_ITEM_RE = Regex("^(\\s*)(\\d+)[.)](?:\\s+(.*))?$")
+    // A marker alone is an empty item of a list but never ends a paragraph. Its empty last group is the
+    // item's text, as in the patterns above.
+    private val UL_BARE_RE = Regex("^(\\s*)[-*+]()$")
+    private val OL_BARE_RE = Regex("^(\\s*)(\\d+)[.)]()$")
     private val TASK_RE = Regex("^\\[([ xX])]\\s+(.*)$")
     private val TABLE_SEP_RE = Regex("^\\|?(\\s*:?-+:?\\s*\\|)+(\\s*:?-+:?\\s*)?\\|?$")
     private val ESCAPE_RE = Regex("\\\\([!-/:-@\\[-`{-~])")
@@ -1320,7 +1321,7 @@ private constructor(
 
         // Unordered or ordered list block
         if (UL_RE.matches(line) || OL_RE.matches(line) ||
-          (!isIndentedCode(line) && (UL_ITEM_RE.matches(line) || OL_ITEM_RE.matches(line)))
+          (!isIndentedCode(line) && (UL_BARE_RE.matches(line) || OL_BARE_RE.matches(line)))
         ) {
           beginText()
           val listStart = sb.length
@@ -1338,14 +1339,16 @@ private constructor(
             val next = lines.getOrNull(at) ?: return false
             return next.isNotBlank() &&
               next.startsWith("  ") &&
-              !UL_ITEM_RE.matches(next) &&
-              !OL_ITEM_RE.matches(next) &&
+              !UL_RE.matches(next) &&
+              !OL_RE.matches(next) &&
+              !UL_BARE_RE.matches(next) &&
+              !OL_BARE_RE.matches(next) &&
               !startsBlock(next.trim())
           }
           while (i < lines.size) {
             val cur = lines[i]
-            val u = UL_ITEM_RE.matchEntire(cur)
-            val o = if (u == null) OL_ITEM_RE.matchEntire(cur) else null
+            val u = UL_RE.matchEntire(cur) ?: UL_BARE_RE.matchEntire(cur)
+            val o = if (u == null) OL_RE.matchEntire(cur) ?: OL_BARE_RE.matchEntire(cur) else null
             if (u == null && o == null) {
               if (itemStart < 0 || !continuesItem(i)) break
               if (itemBreak || context.softBreaks) {
