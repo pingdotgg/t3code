@@ -994,11 +994,16 @@ it.live("starts each repository from the base branch where it has one", () =>
       yield* run(web, "switch", "-c", "unrelated");
       yield* run(web, "commit", "--allow-empty", "-m", "unrelated work");
       yield* run(web, "branch", "-D", "main");
-      for (const base of ["HEAD", "published"]) {
+      // The branch picker sends a remote branch with its remote's name.
+      for (const [base, expected] of [
+        ["HEAD", "HEAD"],
+        ["published", "published"],
+        ["upstream/published", "published"],
+      ] as const) {
         const result = yield* create(`from-${base}`, [{ path: web }], base, true);
         assert.equal(
           yield* head(path.join(result.taskFolder.root, "web"), "HEAD"),
-          yield* head(web, `refs/remotes/upstream/${base}`),
+          yield* head(web, `refs/remotes/upstream/${expected}`),
         );
       }
 

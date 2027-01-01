@@ -899,8 +899,7 @@ const make = Effect.gen(function* () {
             baseRefName: `refs/remotes/${fetched.remoteRefName}`,
           };
         }
-        // The remote no longer has the branch, so its tracking ref is stale.
-        if (!local) return null;
+        if (!local) return null; // Gone from the remote, so the tracking ref is stale.
       }
       const refName = local ? localRef : `refs/remotes/${remoteName}/${branchName}`;
       return { refName, baseRefName: refName };
@@ -914,7 +913,9 @@ const make = Effect.gen(function* () {
         .resolvePrimaryRemoteName(cwd)
         .pipe(Effect.orElseSucceed(() => "origin"));
       if (remoteName !== "origin") {
-        const fromPrimary = yield* startAt(wanted);
+        const fromPrimary = yield* startAt(
+          wanted?.startsWith(`${remoteName}/`) ? wanted.slice(remoteName.length + 1) : wanted,
+        );
         if (fromPrimary) return fromPrimary;
         defaultBranch = yield* gitDriver.resolveDefaultBranchName(cwd, remoteName);
       }
