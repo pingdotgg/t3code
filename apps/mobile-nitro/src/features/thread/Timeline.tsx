@@ -1598,8 +1598,8 @@ export function CommandOutputNotice({ path }: { path: string | null }) {
   );
 }
 
-/** Whether a retry was sent for one stop of a setup. A row forgets it when its thread is closed. */
-const setupRetrySentFamily = Atom.family((_stop: string) => Atom.make(false).pipe(Atom.keepAlive));
+// A row unmounts when its thread is closed, so a sent retry is kept here until its outcome shows.
+const sentSetupRetriesAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
 
 /** apps/mobile's Retry under a worktree setup that failed or was stopped, while it can still run. */
 function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
@@ -1607,19 +1607,36 @@ function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
   const { threadRef } = useActions();
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   // Each failure or stop has its own completedAt, so it names the attempt this button retries.
-  const stoppedAt = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef), (thread) => {
-    const run = thread?.projection.runs.find((candidate) => candidate.id === runId);
-    return thread && run && workspacePreparationRetryRunIds([run], thread.projection.turnItems).size
-      ? (run.completedAt?.epochMilliseconds ?? null)
-      : null;
-  });
-  // A sent retry stays locked until the thread shows its outcome, which can be after the reply.
-  const sentAtom = setupRetrySentFamily(`${scopedThreadKey(threadRef)}:${runId}:${stoppedAt}`);
-  const sent = useAtomValue(sentAtom);
+  const stoppedAtAtom = useMemo(
+    () =>
+      Atom.make((get) => {
+        const thread = get(environmentThreadDetails.quietThreadAtom(threadRef));
+        const run = thread?.projection.runs.find((candidate) => candidate.id === runId);
+        return thread &&
+          run &&
+          workspacePreparationRetryRunIds([run], thread.projection.turnItems).size
+          ? (run.completedAt?.epochMilliseconds ?? null)
+          : null;
+      }),
+    [threadRef, runId],
+  );
+  const stoppedAt = useAtomValue(stoppedAtAtom);
+  const stop = `${scopedThreadKey(threadRef)}:${runId}:${stoppedAt}`;
+  const sent = useAtomValue(sentSetupRetriesAtom, (stops) => stops.has(stop));
   if (!canOperate || stoppedAt === null) return null;
   const retry = async () => {
-    if (appAtomRegistry.get(sentAtom)) return;
-    appAtomRegistry.set(sentAtom, true);
+    const stops = appAtomRegistry.get(sentSetupRetriesAtom);
+    if (stops.has(stop)) return;
+    appAtomRegistry.set(sentSetupRetriesAtom, new Set([...stops, stop]));
+    const unlock = () => {
+      unsubscribe();
+      appAtomRegistry.update(
+        sentSetupRetriesAtom,
+        (current) => new Set([...current].filter((sentStop) => sentStop !== stop)),
+      );
+    };
+    // The thread can show the outcome after the reply, so a sent retry stays locked until then.
+    const unsubscribe = appAtomRegistry.subscribe(stoppedAtAtom, unlock);
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.retryWorkspacePreparation,
@@ -1627,7 +1644,7 @@ function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
       { reportFailure: false },
     );
     if (result._tag !== "Failure") return;
-    appAtomRegistry.set(sentAtom, false);
+    unlock();
     if (isAtomCommandInterrupted(result)) return;
     alert(
       mNow(msg("Could not resume thread")),
