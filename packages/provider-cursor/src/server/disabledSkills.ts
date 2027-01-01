@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Pure synchronous hashing keeps skill names out of the request.
+import * as NodeCrypto from "node:crypto";
 import type { SDKJsonValue } from "@cursor/sdk";
 import { isSkillDisabled } from "@t3tools/shared/agentTools";
 
@@ -47,8 +49,12 @@ export async function hideDisabledCursorSkills(
  * Cursor leaves rules disabled for `local` out of the prompt.
  */
 export function disabledCursorSkillsMarker(disabledSkills: ReadonlyArray<string>): SDKJsonValue {
+  // The list can name other agents' skills, so only its digest leaves the machine.
+  const digest = NodeCrypto.createHash("sha256")
+    .update(JSON.stringify(disabledSkills))
+    .digest("base64url");
   return {
-    fullPath: `t3-code-disabled-skills:${disabledSkills.join(",")}`,
+    fullPath: `t3-code-disabled-skills:${digest}`,
     content: "",
     type: { global: {} },
     source: "CURSOR_RULE_SOURCE_USER",
