@@ -77,6 +77,7 @@ describe("upgradeLegacyContextMessage", () => {
       "foo:@shell:4",
       "@shell:4/path",
       "@shell:4\\path",
+      "```text\n@shell:4\n```",
     ]) {
       expect(upgradeLegacyContextMessage(`${text}${block("line 4")}`).text).toBe(
         `${text}\n\n${ref("line 4")}`,
@@ -86,6 +87,7 @@ describe("upgradeLegacyContextMessage", () => {
       upgradeLegacyContextMessage(`See src/@shell:4 and @shell:4${block("line 4")}`).text,
     ).toBe(`See src/@shell:4 and ${ref("line 4")}`);
     for (const [text, range, expected] of [
+      ["~~~\n@shell:4\n~~~\nSee @shell:4", "line 4", `~~~\n@shell:4\n~~~\nSee ${ref("line 4")}`],
       ["See @shell:4: it crashed", "line 4", `See ${ref("line 4")}: it crashed`],
       ["(@shell:4)", "line 4", `(${ref("line 4")})`],
       ["Check @shell:4-8, please", "lines 4-8", `Check ${ref("lines 4-8")}, please`],
