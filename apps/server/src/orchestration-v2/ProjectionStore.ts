@@ -7862,8 +7862,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const limitResetAt = sql`CASE WHEN r.status = 'completed'
       THEN json_extract(r.payload_json, '$.limitedSubagents.resetAt')
       ELSE json_extract(item.payload_json, '$.failure.resetAt') END`;
-    // The latest run's usage-limit reset is after the run ended.
-    const laterReset = sql`COALESCE(julianday(${limitResetAt}) > julianday(COALESCE(r.completed_at, r.requested_at)), 0)`;
+    // The latest run's usage-limit reset is after the run ended. A completed run can outlast its
+    // subagent's reset, which the adapter checked when the subagent failed.
+    const laterReset = sql`(r.status = 'completed' OR COALESCE(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, r.requested_at)), 0))`;
     const refusedContinuation = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
     )`;

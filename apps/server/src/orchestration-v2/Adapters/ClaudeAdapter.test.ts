@@ -2153,6 +2153,26 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       yield* h.startWakeTurn("Background task completed.");
       yield* h.claude.emitAll([F.init(), F.assistantText("It hit a limit."), F.result()]);
       assert.equal(yield* resetOf(h, 2), reset);
+
+      // A reset counts if it was ahead when the agent failed, however long the parent then works.
+      for (const [beforeFailure, expected] of [
+        ["1 hour", reset],
+        ["3 hours", undefined],
+      ] as const) {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            yield* h.startTurn("Count the words.");
+            for (const frame of [...launch, limited]) yield* h.claude.emitAndWait(frame);
+            yield* TestClock.adjust(beforeFailure);
+            yield* h.claude.emitAndWait(failed);
+            yield* TestClock.adjust("2 hours");
+            yield* h.claude.emitAll([F.result()]);
+            assert.equal((yield* resetOf(h, 1)) ?? undefined, expected);
+          }),
+        );
+        yield* TestClock.setTime(0);
+      }
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

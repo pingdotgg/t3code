@@ -15738,9 +15738,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (registeredTask === undefined || limit === undefined) {
               context.limitedSubagents.delete(message.task_id);
             } else {
+              // A reset already past when the subagent failed is stale; resuming on it could loop.
+              const failedAt = registeredTask.completedAt ?? (yield* DateTime.now);
               context.limitedSubagents.set(message.task_id, {
                 id: registeredTask.id,
-                resetAt: limit.resetAt,
+                resetAt:
+                  limit.resetAt !== null &&
+                  Date.parse(limit.resetAt) > DateTime.toEpochMillis(failedAt)
+                    ? limit.resetAt
+                    : null,
               });
             }
             // A task whose start is still held for the next wake drain has no

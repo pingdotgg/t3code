@@ -224,6 +224,9 @@ describe("limitRecoveryCommand arming", () => {
     assert(arm?.type === "thread.metadata.update");
     assert.include(arm.limitRecovery, { autoResume: true, snooze: false });
     assert.isNull(limitRecoveryCommand(thread, false, nowMs, true));
+    // The parent kept working past the reset of its subagent's limit.
+    const outlasted = { ...failedThread(0, HOUR_MS), status: "completed" as const };
+    assert.equal(limitRecoveryCommand(outlasted, true, nowMs)?.type, "thread.metadata.update");
   });
 
   it.effect.each([
@@ -741,7 +744,8 @@ it.effect("finds completed runs with a limited subagent, except in delegated thr
         completedAt: now,
         limitedSubagents: {
           ids: [NodeId.make("node:limited")],
-          resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+          // The parent outlasted the reset.
+          resetAt: DateTime.formatIso(DateTime.subtract(now, { minutes: 5 })),
         },
       });
       yield* sink.write({
