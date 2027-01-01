@@ -1,5 +1,5 @@
 import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
@@ -95,7 +95,7 @@ export function LinkedThread(props: {
   const gt = useGT();
   const m = useMessages();
   const via = useEnvironmentLabel(surface.viaEnvironmentId) ?? gt`this environment`;
-  const { view, error, retry } = useLinkedThreadView(panelRef, surface, props.visible);
+  const { view, syncing, error, retry } = useLinkedThreadView(panelRef, surface, props.visible);
   const [turnItemSource] = useState(() => linkedThreadItemSource(surface));
   const label = surface.label;
   const projection = view?.thread.projection ?? null;
@@ -230,6 +230,7 @@ export function LinkedThread(props: {
           // No ":" so the timeline finds no environment thread behind the key.
           threadKey={`linked-${encodeURIComponent(surface.id)}`}
           projection={projection}
+          syncing={syncing}
           historyControls={historyControls}
           turnItemSource={turnItemSource}
           attachmentUrls={noAttachmentUrls}

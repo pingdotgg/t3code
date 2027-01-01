@@ -1,7 +1,7 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { readAloudText } from "@t3tools/shared/read-aloud";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -115,7 +115,7 @@ vi.mock(import("../state/server"), async (original) => {
   };
 });
 vi.mock(import("../state/session"), async (original) => {
-  const { AuthStandardClientScopes } = await import("@t3tools/contracts");
+  const { AuthStandardClientScopes } = await import("@t3tools/contracts/auth");
   const granted = new Set<string>(AuthStandardClientScopes);
   const hasScope = (environmentId: unknown, scope: string) =>
     environmentId !== null && granted.has(scope);
@@ -242,6 +242,7 @@ vi.mock(import("../speech/readAloud"), async () => {
 
 import ChatMarkdown from "./ChatMarkdown";
 import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
+import { markdownPieces } from "./files/markdownPieces";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
@@ -963,7 +964,7 @@ describe("ChatMarkdown workspace file opens", () => {
     await using screen = await renderText("`./src/newFile.ts:12` and `././src/newFile.ts`", {
       cwd: "/repo",
       threadRef,
-      agentDirectories: () => [() => ["/child"]],
+      agentDirectories: () => ({ worked: [() => ["/child"]] }),
     });
     const opened = [];
     for (const link of screen.container.querySelectorAll("a")) {
@@ -977,6 +978,30 @@ describe("ChatMarkdown workspace file opens", () => {
       ["/child/src/newFile.ts", undefined],
     ]);
     expect(workspaceSearch).not.toHaveBeenCalled();
+  });
+  // regression: #63956 a Windows host finds a file under any case, in a folder `git -C` named too
+  it("opens the workspace's file under another case before one where git -C ran", async () => {
+    setup();
+    filesystemMetadata.mockImplementation(async ({ input }: { input: { paths: string[] } }) =>
+      AsyncResult.success({
+        entries: input.paths.map((path) =>
+          path.startsWith("C:\\other") ? { kind: "file" } : null,
+        ),
+      }),
+    );
+    workspaceSearch.mockResolvedValue(
+      AsyncResult.success({ entries: [{ path: "packages/app/SRC/utils.ts", kind: "file" }] }),
+    );
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("`src/utils.ts`", {
+      cwd: "C:\\chat",
+      threadRef,
+      agentDirectories: () => ({ worked: [], git: () => ["C:\\other"] }),
+    });
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["packages/app/SRC/utils.ts", undefined]);
   });
 });
 
@@ -992,7 +1017,7 @@ describe("ChatMarkdown media previews", () => {
     await using screen = await renderText("[Shot](shot.png)", {
       cwd: "/repo",
       threadRef,
-      agentDirectories: () => [() => ["/agent"]],
+      agentDirectories: () => ({ worked: [() => ["/agent"]] }),
     });
     contextMenuChoice.value = "preview-media";
     await act(async () =>
@@ -1043,6 +1068,23 @@ describe("ChatMarkdown model mentions", () => {
     expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(buttonsLabelled(cell, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(cell.textContent).not.toContain("model:codex/gpt-6.1");
+  });
+
+  it("renders a model in curly quotes or before ’s as a chip and keeps the punctuation", async () => {
+    setup();
+    await using screen = await renderText(
+      "Ask “model:codex/gpt-6.1” for model:codex/gpt-6.1’s view.",
+      {
+        environmentId: EnvironmentId.make("models"),
+      },
+    );
+
+    const paragraph = screen.container.querySelector("p")!;
+    await vi.waitFor(() =>
+      expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(2),
+    );
+    expect(paragraph.textContent).toMatch(/^Ask “.*” for .*’s view\.$/);
+    expect(paragraph.textContent).not.toContain("model:");
   });
 
   it("reclassifies chips only when the skills change, not on every renderer update", async () => {
@@ -1380,14 +1422,14 @@ describe("ChatMarkdown copy", () => {
 
   it("copies matching footnote labels from separate rendered file chunks", async () => {
     setup();
-    const markdown = splitMarkdown(
-      `Claim[^1].\n\n<!-- ${"x".repeat(4096)} -->\n\nAgain[^note].\n\n[^1]: First.\n[^note]: Second.`,
-    );
-    expect(markdown.chunks.length).toBeGreaterThan(1);
+    const text = `Claim[^1].\n\n${"Words. ".repeat(1300)}\n\nAgain[^note].\n\n[^1]: First.\n[^note]: Second.`;
+    const pieces = markdownPieces(text, false);
+    expect(pieces.length).toBeGreaterThan(1);
     await using screen = await render(
       <div className="flex h-[600px] flex-col">
         <ChunkedMarkdown
-          {...markdown}
+          text={text}
+          pieces={pieces}
           cwd="/tmp/project"
           relativePath="notes.md"
           threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
@@ -1722,6 +1764,25 @@ describe("ChatMarkdown copy", () => {
       expect(pasted.querySelectorAll("table th, table td")).toHaveLength(cells);
     },
   );
+
+  it.each([
+    {
+      label: "a raw HTML image and the paragraph after it",
+      source: '<img alt="Shot" src="https://example.com/shot.png">\n\nText after',
+      text: "![Shot](https://example.com/shot.png)\n\nText after",
+    },
+    {
+      label: "a raw HTML image and the rule after it",
+      source: '<img alt="Shot" src="https://example.com/shot.png">\n\n---\n\nText after',
+      text: "![Shot](https://example.com/shot.png)\n\n---\n\nText after",
+    },
+  ])("keeps $label apart when copied", async ({ source, text }) => {
+    setup();
+    await using screen = await renderText(source);
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(screen.container);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(text);
+  });
 
   it("keeps a checkbox cell the selection ends at", async () => {
     setup();

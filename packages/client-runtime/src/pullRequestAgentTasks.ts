@@ -2,9 +2,9 @@ import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   ComposerContextId,
   type PullRequestContextMetadata,
-  type PullRequestLinkedThreadsResult,
   type ReviewCommentContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type { PullRequestLinkedThreadsResult } from "@t3tools/contracts/pullRequest";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
@@ -77,7 +77,7 @@ export function pullRequestComposerContext(
     headBranch: pullRequest.headBranch.slice(0, 2048),
     baseBranch: pullRequest.baseBranch.slice(0, 2048),
   };
-  const path = filePath?.trim().slice(0, 2048).trim();
+  const path = filePath?.slice(0, 2048);
   const { singular } = (
     sourceControlClients.findByChangeRequestUrl(metadata.url) ?? sourceControlClients.get(undefined)
   ).changeRequest;

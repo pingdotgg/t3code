@@ -1,19 +1,20 @@
-import { SpeechSynthesisError } from "@t3tools/contracts";
-import { hasM4aHeader } from "@t3tools/shared/m4a";
-import { decodeSpeechUpload } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import {
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
-  type EnvironmentSpeechModels,
-  type SpeechSynthesisCatalog,
   EnvironmentVoiceBodyLimit,
-  requiredScopesForServerSettingsPatch,
-  TextGenerationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { SpeechSynthesisError, type SpeechSynthesisCatalog } from "@t3tools/contracts/readAloud";
+import { requiredScopesForServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { EnvironmentSpeechModels } from "@t3tools/contracts/speech";
+import { hasM4aHeader } from "@t3tools/shared/m4a";
+import { decodeSpeechUpload } from "@t3tools/shared/speech";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

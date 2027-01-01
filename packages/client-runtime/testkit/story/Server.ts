@@ -1,25 +1,26 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
-  ProviderDriverKind,
-  ProviderInstanceId,
   ServerLifecycleStreamEvent,
   ServerSelfUpdateError,
   ServerSelfUpdateProgressEvent,
-  ServerSettings,
+  type ServerConfig,
+  type ServerLifecycleStreamEvent as ServerLifecycleStreamEventType,
+  type ServerLifecycleStreamReadyEvent,
+  type ServerSelfUpdateOutcome,
+} from "@t3tools/contracts/server";
+import { ServerSettings } from "@t3tools/contracts/settings";
+import {
   USAGE_CONTRACT_VERSION,
   UsageDay,
   UsagePricing,
   UsageReadError,
   UsageSummary,
   UsageSummaryInput,
-  WS_METHODS,
-  type EnvironmentId,
-  type ExecutionEnvironmentDescriptor,
-  type ServerConfig,
-  type ServerLifecycleStreamEvent as ServerLifecycleStreamEventType,
-  type ServerLifecycleStreamReadyEvent,
-  type ServerSelfUpdateOutcome,
   type UsageSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { expect } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -29,7 +30,9 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
@@ -998,6 +1001,21 @@ export const Server = {
           ctx.configGate = null;
         }
         yield* state.awaitState(host.environmentId, (s) => s.phase === "connected");
+      }),
+    );
+  },
+
+  expectConfigCacheRead(host: HostRef, read: boolean): StoryStep {
+    return expectStep(`${host.environmentId} config cache is ${read ? "" : "not "}read`, (state) =>
+      Effect.gen(function* () {
+        const { registry, atoms } = booted(state);
+        const atom = atoms.configCacheReadAtom(host.environmentId);
+        yield* AtomRegistry.mount(registry, atom);
+        yield* AtomRegistry.mount(registry, atoms.hiddenThreadTagsUnreadAtom(host.environmentId));
+        // Long enough for a value that should not come.
+        yield* TestClock.adjust("1 second");
+        expect(registry.get(atom)).toBe(read);
+        expect(registry.get(atoms.hiddenThreadTagsUnreadAtom(host.environmentId))).toBe(!read);
       }),
     );
   },

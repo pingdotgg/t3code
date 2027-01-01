@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { isSettingsScopeConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { useLocale, useMessages } from "gt-react-native";
@@ -124,13 +124,17 @@ export function SettingsEnvironmentFilterProvider(props: {
   );
 }
 
-export function useSettingsEnvironmentFilter() {
+const NO_PROJECTS: ReturnType<typeof useProjects> = [];
+
+/** Has no project groups without `withProjects`. */
+export function useSettingsEnvironmentFilter(withProjects = true) {
   const selection = useContext(SettingsEnvironmentSelectionContext);
   if (selection === null) throw new Error("Settings environment filter provider is missing.");
   const { selectedIds, selectedProjectKey, setSelectedIds, selectProject, getSelectedProjectKey } =
     selection;
   const { environments } = useEnvironments();
-  const projects = useProjects();
+  const allProjects = useProjects();
+  const projects = withProjects ? allProjects : NO_PROJECTS;
   const groupingSettings = useMobileProjectGroupingSettings();
   const groupingMode = groupingSettings.sidebarProjectGroupingMode;
   const messages = useMessages();
@@ -179,6 +183,7 @@ export function useSettingsEnvironmentFilter() {
       selectProject,
       getSelectedProjectKey,
       selectAll: () => setSelectedIds(null),
+      selectOnly: (environmentId: EnvironmentId) => setSelectedIds(new Set([environmentId])),
       toggleEnvironment: (environmentId: EnvironmentId) =>
         setSelectedIds((current) =>
           toggleSettingsEnvironment(current, availableTargets, environmentId, environments),

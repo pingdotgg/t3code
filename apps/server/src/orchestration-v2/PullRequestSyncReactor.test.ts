@@ -1,26 +1,32 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import * as Stream from "effect/Stream";
 import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
-  PullRequestOperationError,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2Command as OrchestrationCommand,
-  type OrchestrationV2InternalCommand,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2AppThread,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Command as OrchestrationCommand,
+  OrchestrationV2InternalCommand,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2AppThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  PullRequestOperationError,
   type PullRequestRef,
   type PullRequestStack,
   type PullRequestSummary,
-  type ThreadPullRequestKey,
-  type ThreadPullRequestLink,
-  type ThreadPullRequestSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type {
+  ThreadPullRequestKey,
+  ThreadPullRequestLink,
+  ThreadPullRequestSnapshot,
+} from "@t3tools/contracts/threadPullRequest";
+import * as Stream from "effect/Stream";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -30,7 +36,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -831,6 +837,47 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("saves a merged link once when the host reports another address", () =>
+    Effect.gen(function* () {
+      const linkUrl = (number: number) => `http://127.0.0.1:3000/owner/repository/pulls/${number}`;
+      const subpathUrl = "http://127.0.0.1:3000/gitea/owner/repository/pulls/6";
+      const linkedThread = (id: string, number: number) =>
+        makeSyncThread(id, {
+          pullRequests: [makeLink(number, null, { host: "127.0.0.1:3000", url: linkUrl(number) })],
+        });
+      const fixture = yield* makeHarness({
+        threads: [linkedThread("other-host", 5), linkedThread("subpath", 6)],
+        summary: (input) =>
+          Effect.succeed(
+            makeSummary(input, {
+              provider: SourceControlProviderKind.make("forgejo"),
+              url: input.number === 5 ? "http://forgejo:3000/owner/repository/pulls/5" : subpathUrl,
+              state: "merged",
+              mergedAt: "2026-08-27T00:00:00.000Z",
+            }),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        yield* sweepAgain(fixture, reactor);
+
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const savedLink = (id: string) =>
+          projections
+            .getThread(ThreadId.make(id))
+            .pipe(
+              Effect.map(({ pullRequests }) =>
+                pullRequests?.map((link) => [link.url, link.snapshot?.state]),
+              ),
+            );
+        assert.deepStrictEqual(yield* savedLink("other-host"), [[linkUrl(5), "merged"]]);
+        assert.deepStrictEqual(yield* savedLink("subpath"), [[subpathUrl, "merged"]]);
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 2);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("keeps existing snapshots and continues when the host fails", () =>
     Effect.gen(function* () {
       const fixture = yield* makeHarness({
@@ -1070,6 +1117,49 @@ describe("PullRequestSyncReactor", () => {
       output:
         "!3 Fix the thing (feature)\n https://gitlab.com/owner/repository/-/merge_requests/3\n",
       linked: [3],
+    },
+    {
+      name: "a create that unsets a token for the command",
+      input: "env -u GITHUB_TOKEN gh pr create --fill",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a token read by a command",
+      input: "GH_TOKEN=$(gh auth token --user work) gh pr create --fill",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a create that runs every command by its full path",
+      input: "/opt/homebrew/bin/gh api user && /usr/bin/env /opt/homebrew/bin/gh pr create --fill",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a create after reading the signed-in user",
+      input: "gh api user -q .login && gh pr create --fill",
+      output: "octocat\nhttps://github.com/owner/repository/pull/124",
+      linked: [124],
+    },
+    {
+      name: "a hidden create after printing the signed-in user's website",
+      input: "gh api user --jq .blog && gh pr create --fill >/dev/null",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "a hidden create after filtering a captured account response",
+      input:
+        'profile=$(\n  gh api user\n)\njq -r .blog <<< "$profile" && gh pr create --fill >/dev/null',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "a create alongside a gh api endpoint under user",
+      input: "gh api user/repos && gh pr create --fill",
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
     },
     {
       name: "a create whose quoted heredoc body has a lone quote and mentions a listing command",

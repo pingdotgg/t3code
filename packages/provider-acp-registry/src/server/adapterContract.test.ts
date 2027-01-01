@@ -1,4 +1,4 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { makeAcpContractDriver } from "@t3tools/provider-acp/testing";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";

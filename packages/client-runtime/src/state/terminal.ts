@@ -1,7 +1,9 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   chunkTerminalWrite,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-  type EnvironmentId,
+  terminalWritePhase,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalCloseInput,
@@ -9,15 +11,14 @@ import {
   type TerminalResizeInput,
   type TerminalSummary,
   type TerminalWriteInput,
-  terminalWritePhase,
-  type ThreadId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   type AtomCommand,
@@ -37,7 +38,7 @@ import {
   nextTerminalAttachSeedState,
   type TerminalBufferState,
 } from "./terminalSession.ts";
-import { terminalOutputText } from "./terminalOutput.ts";
+import { terminalOutputText, withoutTerminalQueries } from "./terminalOutput.ts";
 
 interface TerminalMetadataFeed {
   readonly terminals: ReadonlyArray<TerminalSummary>;
@@ -94,7 +95,10 @@ export function createTerminalEnvironmentAtoms<R, E>(
     if (!cached) return undefined;
     cachedBuffers.delete(key);
     cachedBuffers.set(key, cached);
-    return cached;
+    return {
+      ...cached,
+      buffer: { ...cached.buffer, output: withoutTerminalQueries(cached.buffer.output) },
+    };
   };
   const writeCachedBuffer = (
     key: string,

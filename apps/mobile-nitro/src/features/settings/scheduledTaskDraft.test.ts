@@ -2,11 +2,11 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   ProjectId,
   EnvironmentId,
-  ProviderInstanceId,
-  type ScheduledTask,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { cannotInheritWebhookSettings } from "@t3tools/client-runtime/scheduled-task-webhook";
 
 import {
@@ -137,6 +137,25 @@ describe("scheduledTaskDraft", () => {
       prompt: "Check all open tickets",
       title: "Review issues",
       enabled: false,
+    });
+  });
+
+  it("keeps a value put back to what the form opened with once it was changed elsewhere", () => {
+    const opened = editorSession(task);
+    const elsewhere = {
+      ...task,
+      title: "Morning report",
+      runtimeMode: "approval-required",
+    } satisfies ScheduledTask;
+    const edited = rebaseScheduledTaskEditorSession(
+      { ...opened, draft: { ...opened.draft, title: "Team summary" } },
+      elsewhere,
+    );
+    const restored = { ...edited, draft: { ...edited.draft, title: opened.draft.title } };
+    // Any task's run sends the list again.
+    expect(rebaseScheduledTaskEditorSession(restored, { ...elsewhere }).draft).toMatchObject({
+      title: opened.draft.title,
+      runtimeMode: "approval-required",
     });
   });
 
