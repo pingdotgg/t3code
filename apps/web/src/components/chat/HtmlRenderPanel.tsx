@@ -7,13 +7,17 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon, MinusIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { observeResize } from "~/lib/observeResize";
-import type { HtmlRenderSurface } from "~/rightPanelStore";
+import {
+  type HtmlRenderSurface,
+  selectActiveRightPanelSurface,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { textDirection } from "~/textDirection";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
@@ -45,6 +49,8 @@ export function HtmlRenderPanel(props: {
   const [page, setPage] = useState<{ src: string; reconnects: number } | null>(null);
   const [completeSrc, setCompleteSrc] = useState<string | null>(null);
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const fullscreenRequestRef = useRef(0);
   const resource = {
     _tag: "attachment" as const,
     attachmentId,
@@ -72,7 +78,7 @@ export function HtmlRenderPanel(props: {
   const failed = page === null && assetUrl._tag === "Failure";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
+    <div ref={panelRef} className="flex min-h-0 flex-1 flex-col bg-background">
       <div
         className="flex h-10 min-h-10 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-2 text-xs text-muted-foreground in-data-[preview-panel-mode=inline]:mb-1 in-data-[preview-panel-mode=inline]:h-9 in-data-[preview-panel-mode=inline]:min-h-9 in-data-[preview-panel-mode=inline]:border-b-transparent"
         data-surface-subheader
@@ -135,7 +141,26 @@ export function HtmlRenderPanel(props: {
                 size="icon-xs"
                 variant="ghost"
                 onClick={async () => {
+                  const requestId = (fullscreenRequestRef.current += 1);
+                  const storeAtStart = useRightPanelStore.getState();
+                  const userActionRevision = storeAtStart.getUserActionRevision(props.threadRef);
+                  const storeSelectedAtStart =
+                    selectActiveRightPanelSurface(storeAtStart.byThreadKey, props.threadRef)?.id ===
+                    props.surface.id;
                   const url = await refresh().catch(() => null);
+                  const panel = panelRef.current;
+                  const currentStore = useRightPanelStore.getState();
+                  if (
+                    fullscreenRequestRef.current !== requestId ||
+                    !panel?.isConnected ||
+                    panel.closest("[inert]") !== null ||
+                    currentStore.getUserActionRevision(props.threadRef) !== userActionRevision ||
+                    (storeSelectedAtStart &&
+                      selectActiveRightPanelSurface(currentStore.byThreadKey, props.threadRef)
+                        ?.id !== props.surface.id)
+                  ) {
+                    return;
+                  }
                   if (url !== null) {
                     setExpandedSrc(htmlRenderPreviewSrc(url, true));
                   } else {
