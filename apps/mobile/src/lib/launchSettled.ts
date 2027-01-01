@@ -7,11 +7,20 @@ const LAUNCH_QUIET_MS = 2_000;
 /** Most machines have answered by the first frame, and their live rows follow it within this. */
 const LAUNCH_FRESH_MS = 500;
 
+const appState = {
+  current: () => AppState.currentState,
+  onChange: (listener: (state: string) => void) => {
+    const subscription = AppState.addEventListener("change", listener);
+    return () => subscription.remove();
+  },
+};
+
 interface LaunchSettledState {
   readonly settled: Promise<void>;
   isSettled: boolean;
   readonly settle: () => void;
   readonly quiet: Promise<void>;
+  readonly fresh: Promise<void>;
 }
 
 // Kept on globalThis so a Fast Refresh of this module after the splash hid does not leave
@@ -24,19 +33,16 @@ function createState(): LaunchSettledState {
     settle = resolve;
   });
   const quiet = settled.then(() => new Promise<void>((end) => setTimeout(end, LAUNCH_QUIET_MS)));
-  return { settled, settle, isSettled: false, quiet };
+  const fresh = quietOrLeft(
+    settled.then(() => new Promise<void>((end) => setTimeout(end, LAUNCH_FRESH_MS))),
+    // Only a change counts: an Android launch starts in the background, until its screen attaches.
+    { ...appState, current: () => null },
+  );
+  return { settled, settle, isSettled: false, quiet, fresh };
 }
 
 const globalState = globalThis as { [stateKey]?: LaunchSettledState };
 const state = (globalState[stateKey] ??= createState());
-
-const appState = {
-  current: () => AppState.currentState,
-  onChange: (listener: (state: string) => void) => {
-    const subscription = AppState.addEventListener("change", listener);
-    return () => subscription.remove();
-  },
-};
 
 /**
  * Resolves after the launch splash screen hides and the first frame behind it has drawn. Startup
@@ -67,11 +73,11 @@ export function whenLaunchQuiet(): Promise<void> {
 
 /**
  * Resolves once the first live rows had their time on the thread, for what the list shows too but
- * can do without at first. An app that is left sooner, after its first frame, does not wait.
+ * can do without at first. An app that is left sooner does not wait, also before its first frame:
+ * Android then stops the frames and timers that end a launch.
  */
-export async function whenLaunchFresh(): Promise<void> {
-  await state.settled;
-  await quietOrLeft(new Promise((end) => setTimeout(end, LAUNCH_FRESH_MS)), appState);
+export function whenLaunchFresh(): Promise<void> {
+  return state.fresh;
 }
 
 /** The same for work that only matters on screen, which goes on waiting in the background. */

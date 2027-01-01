@@ -47,6 +47,20 @@ describe("quietOrLeft", () => {
     expect(app.listeners.size).toBe(0);
   });
 
+  it("does not take an unknown state for an app that was left", async () => {
+    const app = launch("unknown");
+    let ended = false;
+    void app.wait.then(() => {
+      ended = true;
+    });
+    app.moveTo("active");
+    await Promise.resolve();
+    expect(ended).toBe(false);
+    app.moveTo("background");
+    await app.wait;
+    expect(app.listeners.size).toBe(0);
+  });
+
   it("does not wait in an app that is already in the background", async () => {
     await launch("background").wait;
   });

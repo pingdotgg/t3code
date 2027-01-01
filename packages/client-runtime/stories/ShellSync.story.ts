@@ -220,6 +220,36 @@ describe("Spec: Environment Shell Synchronization", () => {
     );
   });
 
+  it.effect("saves HTTP rows as soon as their links are in when the app was left before", () => {
+    const relay = Shell.familyBox("env-shell-left-links");
+    return Story.make({
+      name: "shell-left-links",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [relay],
+    })(
+      Shell.setClock(NOW),
+      Activity.setAppState("background"),
+      Shell.open(relay, {
+        transport: "relay",
+        http: {
+          kind: "custom",
+          snapshot: {
+            ...v2ShellSnapshot,
+            snapshotSequence: HTTP_SEQUENCE,
+            threads: [{ ...v2ThreadShell, pullRequests: [TEST_PR_LINK] }],
+          },
+        },
+      }),
+      // No clock moves from here: Android stops its timers.
+      Shell.acceptSub(relay, { match: { afterSequence: HTTP_SEQUENCE } }),
+      Story.settle(),
+      Shell.expectDiskCache(relay, {
+        sequence: HTTP_SEQUENCE,
+        threadPullRequests: [TEST_PR_LINK],
+      }),
+    );
+  });
+
   it.effect("publishes only meaningful status transitions across reconnects", () => {
     const box = Shell.box("env-shell-status");
     return Story.make({ name: "shell-status-transitions", hosts: [box] })(
