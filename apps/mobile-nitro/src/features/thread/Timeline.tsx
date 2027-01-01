@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -1597,6 +1598,9 @@ export function CommandOutputNotice({ path }: { path: string | null }) {
   );
 }
 
+/** Whether a retry was sent for one stop of a setup. A row forgets it when its thread is closed. */
+const setupRetrySentFamily = Atom.family((_stop: string) => Atom.make(false).pipe(Atom.keepAlive));
+
 /** apps/mobile's Retry under a worktree setup that failed or was stopped, while it can still run. */
 function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
   const m = useMessages();
@@ -1610,13 +1614,12 @@ function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
       : null;
   });
   // A sent retry stays locked until the thread shows its outcome, which can be after the reply.
-  const [sentFor, setSentFor] = useState<number | null>(null);
-  const inFlightFor = useRef<number | null>(null);
+  const sentAtom = setupRetrySentFamily(`${scopedThreadKey(threadRef)}:${runId}:${stoppedAt}`);
+  const sent = useAtomValue(sentAtom);
   if (!canOperate || stoppedAt === null) return null;
   const retry = async () => {
-    if (inFlightFor.current === stoppedAt) return;
-    inFlightFor.current = stoppedAt;
-    setSentFor(stoppedAt);
+    if (appAtomRegistry.get(sentAtom)) return;
+    appAtomRegistry.set(sentAtom, true);
     const result = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.retryWorkspacePreparation,
@@ -1624,10 +1627,7 @@ function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
       { reportFailure: false },
     );
     if (result._tag !== "Failure") return;
-    if (inFlightFor.current === stoppedAt) {
-      inFlightFor.current = null;
-      setSentFor(null);
-    }
+    appAtomRegistry.set(sentAtom, false);
     if (isAtomCommandInterrupted(result)) return;
     alert(
       mNow(msg("Could not resume thread")),
@@ -1640,7 +1640,7 @@ function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
         label={m(msg("Retry"))}
         icon="arrow.clockwise"
         compact
-        disabled={sentFor === stoppedAt}
+        disabled={sent}
         onPress={() => void retry()}
       />
     </View>
