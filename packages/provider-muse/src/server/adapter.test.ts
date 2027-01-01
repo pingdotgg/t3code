@@ -904,14 +904,19 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
-  it.effect("reports an earlier turn's workflow as running after Stop, until it ends", () =>
+  it.effect.each([
+    { workflow: "an earlier turn's workflow", joined: false },
+    { workflow: "the workflow of a follow-up an earlier turn joined", joined: true },
+  ])("reports $workflow as running after Stop, until it ends", ({ joined }) =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
       const { harness, thread } = yield* openMuse(fake);
       const first = yield* startTurn(thread, fake);
-      const workflow = { itemId: "flow-1", kind: "workflow", turnId: first.nativeId };
+      const turnId = joined ? "follow-up" : first.nativeId;
+      if (joined) yield* fake.emit("turn/started", { turnId });
+      const workflow = { itemId: "flow-1", kind: "workflow", turnId };
       yield* fake.emit("item/started", {
-        turnId: first.nativeId,
+        turnId,
         item: { ...workflow, revision: 1, status: "inProgress" },
       });
       yield* fake.emit("turn/completed", { turnId: first.nativeId, terminal: "completed" });
@@ -931,7 +936,7 @@ describe("MuseAdapter", () => {
       assert.isTrue(isTaskRunning("flow-1"));
 
       yield* fake.emit("item/completed", {
-        turnId: first.nativeId,
+        turnId,
         item: { ...workflow, revision: 2, status: "completed" },
       });
       yield* harness.awaitEventOf(
