@@ -7832,7 +7832,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!reply.value.interrupted && state.active === turn && turn.unsent) {
             return yield* lock.withPermit(finishTurn(state, { status: "interrupted" }));
           }
-          if (unread.has(turn)) busy.add(sessionId);
+          if (state.active === turn && unread.has(turn)) busy.add(sessionId);
           // OpenCode can drop a run without an end event, such as when its disk is full.
           // Before the run's start is seen, an idle session may still be about to run the prompt.
           if (!reply.value.interrupted && state.active === turn && busy.has(sessionId)) {
