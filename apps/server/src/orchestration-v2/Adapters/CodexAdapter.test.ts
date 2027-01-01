@@ -4123,44 +4123,55 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   );
 
   // regression: #27018 a deleted thread's MCP servers kept its worktree in use on Windows
-  it.effect("ends a deleted thread's processes and keeps restoring it until Codex lets it", () =>
-    Effect.gen(function* () {
-      let refusals = 5;
-      let archived = false;
-      const { harness, thread, controller } = yield* openCodexHarness({
-        scenario: "codex-end-processes",
-        client: {
-          onRequest: (method, _params, _ctrl, fallback) => {
-            if (method === "thread/archive") {
-              archived = true;
-              return Effect.succeed({});
-            }
-            if (method === "thread/unarchive") {
-              if (refusals-- > 0) return Effect.fail(codexRpcError(method, -32603, "busy"));
-              archived = false;
-              return Effect.succeed({});
-            }
-            return fallback();
+  it.effect(
+    "ends what Codex still runs in a folder being removed and keeps restoring the thread",
+    () =>
+      Effect.gen(function* () {
+        let refusals = 5;
+        let archived = false;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: "codex-release-folder",
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              const threadId = (params as { readonly threadId?: string }).threadId;
+              if (method === "thread/loaded/list")
+                return Effect.succeed({ data: ["held", "elsewhere"], nextCursor: null });
+              if (method === "thread/read" && threadId !== undefined)
+                return Effect.succeed({
+                  thread: { id: threadId, cwd: threadId === "held" ? "/wt/a/src" : "/wt/ab" },
+                });
+              if (method === "thread/archive") {
+                archived = true;
+                return Effect.succeed({});
+              }
+              if (method === "thread/unarchive") {
+                if (refusals-- > 0) return Effect.fail(codexRpcError(method, -32603, "busy"));
+                archived = false;
+                return Effect.succeed({});
+              }
+              return fallback();
+            },
           },
-        },
-      });
-      yield* thread.turn("Finish.");
-      const count = (method: string) =>
-        controller.requests().filter((request) => request.method === method).length;
-      const unload = harness.session.unloadThread!({
-        providerThread: thread.currentProviderThread(),
-        endProcesses: true,
-      });
-      yield* unload;
-      // The effect that deletes a thread can run again.
-      yield* unload;
-      assert.isTrue(archived);
-      // Each wait starts when the refusal before it arrives.
-      for (const _ of Array.from({ length: 5 })) yield* TestClock.adjust("1 minute");
-      assert.equal(count("thread/archive"), 1);
-      assert.equal(count("thread/unarchive"), 6);
-      assert.isFalse(archived);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+        });
+        yield* thread.turn("Finish.");
+        const sent = (method: string) =>
+          controller.requests().filter((request) => request.method === method);
+        // Stopping or deleting the thread first only unsubscribes, which leaves it loaded in Codex.
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        yield* harness.session.releaseFolder!("/wt/a");
+        yield* harness.session.releaseFolder!("/wt/a");
+        assert.deepEqual(
+          sent("thread/archive").map((request) => request.params),
+          [{ threadId: "held" }],
+        );
+        assert.isTrue(archived);
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+        // Each wait starts when the refusal before it arrives.
+        for (const _ of Array.from({ length: 5 })) yield* TestClock.adjust("1 minute");
+        assert.equal(sent("thread/unarchive").length, 6);
+        assert.isFalse(archived);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #60618 one thread's slow resume held every other thread's rename and turn/start

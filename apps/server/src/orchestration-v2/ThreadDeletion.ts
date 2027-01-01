@@ -255,9 +255,6 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
         providerSessionId: session.id,
         detail: "Thread deleted.",
         revokeMcpCredential: true,
-        // The client removes an orphaned worktree right after, and Windows refuses a folder that
-        // a process the provider left running still has as its working directory.
-        ...(projection.thread.worktreePath === null ? {} : { endProcesses: true }),
       },
     });
   }

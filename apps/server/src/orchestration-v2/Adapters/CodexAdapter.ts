@@ -118,6 +118,7 @@ import {
 } from "@t3tools/shared/generatedImageMarkdown";
 import { parseSemver } from "@t3tools/shared/semver";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { mcpToolResultOutput } from "@t3tools/shared/toolOutput";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
@@ -3095,7 +3096,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
         // Archived only to end their processes (see `endNativeThreadProcesses`), so each is owed a
-        // thread/unarchive whatever happens to its load or to the request that archived it.
+        // thread/unarchive whatever happens to its load or to the request that archived it. The
+        // session stays open while one is owed (see `hasPendingBackgroundWork`).
         const owedUnarchive = new Set<string>();
         // Codex allocates the native ID after start/fork, too late to put it in the environment.
         let loadSequence = 0;
@@ -9608,8 +9610,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         /**
          * Codex keeps an unsubscribed thread's MCP servers running, in the thread's folder, for
-         * half an hour. thread/archive is its only request that ends them at once, so the thread
-         * is archived and then unarchived. Both run in the session's scope: a caller that gives
+         * half an hour, and Windows cannot remove that folder meanwhile. thread/archive is its
+         * only request that ends them at once, so the thread is archived and then unarchived. Both run in the session's scope: a caller that gives
          * up must not leave the user's conversation archived. False when Codex refused to archive.
          */
         const endNativeThreadProcesses = Effect.fn("CodexAdapter.endNativeThreadProcesses")(
@@ -9653,6 +9655,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         ),
                         times: 60,
                       }),
+                      // A session that closes anyway, as on shutdown, asks once more on its way out.
+                      Effect.onInterrupt(() =>
+                        unarchive.pipe(Effect.timeout("2 seconds"), Effect.ignore),
+                      ),
                       Effect.ensuring(Effect.sync(() => owedUnarchive.delete(nativeThreadId))),
                       Effect.catch((cause) =>
                         Effect.logWarning(
@@ -10394,7 +10400,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return true;
               }
             }
-            if (undeliveredResults.size > 0) return true;
+            if (undeliveredResults.size > 0 || owedUnarchive.size > 0) return true;
             // Start-Process can finish while its worker still belongs to the app-server's kill job.
             if (client.windowsShellThreads !== undefined) {
               const threads = yield* client.windowsShellThreads;
@@ -10904,6 +10910,44 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const threadId = providerThread.nativeThreadRef?.nativeId;
             if (threadId != null) yield* applyServiceTier(threadId, modelSelection);
           }),
+          // Asks Codex rather than T3's own records: a thread T3 detached or unsubscribed long ago,
+          // or a subagent's, is still loaded there with its MCP servers in the folder.
+          releaseFolder: Effect.fn("CodexAdapter.releaseFolder")(
+            function* (folder) {
+              const busy = new Set(
+                [...(yield* Ref.get(activeTurns)).values()].map(
+                  (context) => context.providerThread.nativeThreadRef?.nativeId,
+                ),
+              );
+              const { data } = yield* client.request("thread/loaded/list", {});
+              for (const nativeThreadId of data) {
+                if (
+                  busy.has(nativeThreadId) ||
+                  archivedThreads.has(nativeThreadId) ||
+                  owedUnarchive.has(nativeThreadId)
+                )
+                  continue;
+                const read = yield* client
+                  .request("thread/read", { threadId: nativeThreadId, includeTurns: false })
+                  .pipe(Effect.option);
+                if (
+                  Option.isNone(read) ||
+                  !isSameOrInsideProjectPath(folder, read.value.thread.cwd)
+                )
+                  continue;
+                if (yield* endNativeThreadProcesses(nativeThreadId))
+                  yield* endOrphanTurn(nativeThreadId);
+              }
+            },
+            (effect) =>
+              effect.pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not end the Codex processes in a folder being removed", {
+                    cause,
+                  }),
+                ),
+              ),
+          ),
           isThreadArchived: (providerThread) =>
             archivedThreads.has(providerThread.nativeThreadRef?.nativeId ?? ""),
           releaseOnNetworkChange: Effect.succeed(true),
@@ -10943,14 +10987,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }
                 loadedConfig.delete(nativeThreadId);
                 endMcpStartupLoad(nativeThreadId);
-              } else if (
-                unloadInput.endProcesses !== true ||
-                // Nothing runs for a thread that is not loaded, and one archived for good stays so.
-                !(loadedConfig.has(nativeThreadId) || threadClosings.has(nativeThreadId)) ||
-                archivedThreads.has(nativeThreadId) ||
-                owedUnarchive.has(nativeThreadId) ||
-                !(yield* endNativeThreadProcesses(nativeThreadId))
-              ) {
+              } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
               }

@@ -343,8 +343,6 @@ export interface ProviderSessionManagerV2Shape {
     readonly threadId: ThreadId;
     readonly detail?: string;
     readonly revokeMcpCredential?: boolean;
-    /** See `unloadThread` in ProviderAdapter.ts. Only Windows keeps a folder a process is in. */
-    readonly endProcesses?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
@@ -383,6 +381,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly threadId: ThreadId;
   }) => Effect.Effect<ReadonlyArray<ThreadId>>;
+  /** Asks every live session to end what its provider still runs in `folder` (see `releaseFolder` in ProviderAdapter.ts). */
+  readonly releaseFolder: (folder: string) => Effect.Effect<void>;
   /**
    * Forgets that the thread has this provider thread loaded, so its next resume reaches the
    * adapter. Leaves the attachment, idle unload and MCP credential alone, unlike detach.
@@ -2904,11 +2904,9 @@ export const layerWithOptions = (
         readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
         /** Unloading kills background terminals, so a handoff keeps a busy child loaded. */
         readonly keepWithPendingWork: boolean;
-        readonly endProcesses?: boolean;
       }) {
         const unloadThread = input.unloadThread;
         if (unloadThread === undefined) return;
-        const endProcesses = input.endProcesses === true && (yield* HostProcess.isWindows);
         const key = sessionKey(input.providerSessionId);
         for (const providerThread of input.providerThreads) {
           if (providerThread.nativeThreadRef === null) continue;
@@ -2938,11 +2936,9 @@ export const layerWithOptions = (
               // Every parent detach walks every child it ever had; an archived one is done.
               if (archive && entry.runtime.isThreadArchived?.(providerThread) === true) return;
               const unload = (archiveThread: boolean) =>
-                unloadThread({
-                  providerThread,
-                  archive: archiveThread,
-                  ...(endProcesses ? { endProcesses } : {}),
-                }).pipe(Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS));
+                unloadThread({ providerThread, archive: archiveThread }).pipe(
+                  Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
+                );
               yield* unload(archive).pipe(
                 Effect.catch((cause) =>
                   archive
@@ -4621,6 +4617,24 @@ export const layerWithOptions = (
           if (!released) yield* scheduleIdleReleaseInternal(input.providerSessionId);
           return released;
         }),
+        releaseFolder: Effect.fn("ProviderSessionManager.releaseFolder")(function* (folder) {
+          yield* Effect.forEach(
+            [...(yield* Ref.get(sessions)).entries()],
+            ([providerSessionId, entry]) =>
+              entry.exposedRuntime.releaseFolder === undefined
+                ? Effect.void
+                : entry.exposedRuntime.releaseFolder(folder).pipe(
+                    Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("orchestration-v2.driver-session.release-folder-failed", {
+                        providerSessionId,
+                        cause,
+                      }),
+                    ),
+                  ),
+            { concurrency: "unbounded", discard: true },
+          );
+        }),
         otherWorkingThreads: Effect.fn("ProviderSessionManager.otherWorkingThreads")(
           function* (input) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
@@ -4821,7 +4835,6 @@ export const layerWithOptions = (
                   (providerThread) => providerThread.id !== handoff?.id,
                 ),
                 keepWithPendingWork: handoff !== undefined,
-                ...(input.endProcesses === true ? { endProcesses: true } : {}),
               });
             }
             yield* scheduleIdleRelease(input.providerSessionId);

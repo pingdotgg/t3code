@@ -266,6 +266,11 @@ export class TaskFolders extends Context.Service<
       readonly path: string;
       readonly force: boolean;
       readonly projectCommands: ProjectCommandsNow;
+      /**
+       * Ends what agents still run in the folder. Called on Windows once nothing uses the
+       * worktree: a process left in it would outlast the wait and keep the folder.
+       */
+      readonly releaseFolder?: (folder: string) => Effect.Effect<void>;
     }) => Effect.Effect<void, TaskFolderError | GitCommandError>;
     /**
      * Threads using the worktree at `worktreePath`, archived ones included: at it or in a folder
@@ -1084,6 +1089,8 @@ const make = Effect.gen(function* () {
     taskFolder: TaskFolder,
     input: Omit<Parameters<TaskFolders["Service"]["remove"]>[0], "root"> & {
       readonly checkUnused?: Effect.Effect<void, TaskFolderError>;
+      /** Run once nothing uses the folder any more, before the first checkout goes. */
+      readonly release?: Effect.Effect<void>;
       readonly waitForRelease?: boolean;
     },
   ) {
@@ -1160,6 +1167,7 @@ const make = Effect.gen(function* () {
     }
     // Teardown can take minutes. A thread may have joined before Git gets its turn.
     if (input.checkUnused) yield* input.checkUnused;
+    if (input.release) yield* input.release;
     const removeOne = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (!(yield* exists(checkout.worktreePath))) {
         // Before layout, a missing checkout is one Git never made. A prune then could delete a
@@ -2030,8 +2038,13 @@ const make = Effect.gen(function* () {
         });
       }
     });
+    const release =
+      input.releaseFolder !== undefined && (yield* HostProcess.isWindows)
+        ? input.releaseFolder(found?.root ?? target)
+        : Effect.void;
     if (taskFolder === null) {
       yield* checkUnused;
+      yield* release;
       return yield* git.removeWorktree({
         cwd: input.cwd,
         path: input.path,
@@ -2041,6 +2054,7 @@ const make = Effect.gen(function* () {
     }
     const { kept } = yield* removeLocked(taskFolder, {
       checkUnused,
+      release,
       waitForRelease: true,
       force: input.force,
       forget: true,

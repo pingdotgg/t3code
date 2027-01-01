@@ -5030,6 +5030,7 @@ const layerWsRpc = (
                 path: input.path,
                 force: input.force === true,
                 projectCommands,
+                releaseFolder: providerSessionsV2.releaseFolder,
               })
               .pipe(
                 Effect.mapError((cause) =>

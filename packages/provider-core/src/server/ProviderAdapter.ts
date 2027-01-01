@@ -1163,12 +1163,13 @@ export interface ProviderAdapterSessionRuntime {
     readonly awaitClosed?: boolean;
     /** Also hide it from the provider's own clients where it can; resuming it must restore it. */
     readonly archive?: boolean;
-    /**
-     * The thread is gone and its folder may be deleted next: end its processes now instead of
-     * whenever the provider unloads it. What the provider's own clients list must end up unchanged.
-     */
-    readonly endProcesses?: boolean;
   }) => Effect.Effect<void, ProviderAdapterError>;
+  /**
+   * `folder` is about to be deleted and no thread uses it any more: end the processes the provider
+   * still runs in or below it, such as the MCP servers of a thread it has not unloaded yet. What
+   * the provider's own clients list must end up unchanged.
+   */
+  readonly releaseFolder?: (folder: string) => Effect.Effect<void, ProviderAdapterError>;
   /** True while an archive by `unloadThread` holds, so the thread is unloaded and asking again is futile. */
   readonly isThreadArchived?: (providerThread: OrchestrationV2ProviderThread) => boolean;
   readonly respondToRuntimeRequest: (
