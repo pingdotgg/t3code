@@ -101,6 +101,7 @@ export class PortalCaptureShortcut {
     if (managedByHyprland)
       this.state = {
         shortcutRegistered: false,
+        shortcutActionRegistered: false,
         shortcutPending: true,
         shortcutMessage: "Connecting to Hyprland shortcuts…",
       };
@@ -179,6 +180,7 @@ export class PortalCaptureShortcut {
     if (this.closed) return;
     this.state = {
       shortcutCanRetry: !this.managedByHyprland && (!this.hasSession || this.version >= 2),
+      ...(this.managedByHyprland ? { shortcutActionRegistered: false } : {}),
       ...state,
     };
     this.onStateChanged();

@@ -24,6 +24,7 @@ class FakeBus extends NodeEvents.EventEmitter {
   version = 2;
   autoBind = true;
   actualLabel = "Ctrl+Shift+2";
+  sessionStatus = 0;
   bindStatus = 0;
   session = "";
   requestPath = "";
@@ -94,7 +95,7 @@ class FakeBus extends NodeEvents.EventEmitter {
     const path = `${root}/request/1_23/${options.handle_token!.value}`;
     if (message.member === "CreateSession") {
       this.session = `${root}/session/1_23/${options.session_handle_token!.value}`;
-      this.response(path, 0, {
+      this.response(path, this.sessionStatus, {
         session_handle: new Variant(
           "s",
           this.foreignHandle ? `${root}/session/9_9/other` : this.session,
@@ -131,10 +132,22 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+it("reports the Hyprland action as unavailable when the portal rejects CreateSession", async () => {
+  const bus = new FakeBus();
+  bus.sessionStatus = 2;
+  const { client } = start(bus, chord, true);
+  await client.ready;
+  expect(client.state).toMatchObject({
+    shortcutPending: false,
+    shortcutActionRegistered: false,
+  });
+});
+
 it("accepts Hyprland's action-only binding without claiming the keys are reserved", async () => {
   const bus = new FakeBus();
   bus.actualLabel = "";
   const { client, capture } = start(bus, chord, true);
+  expect(client.state.shortcutActionRegistered).toBe(false);
   await client.ready;
   expect(client.state).toMatchObject({
     shortcutRegistered: false,
@@ -306,5 +319,6 @@ it("accepts old portals without Registry but does not ignore permission denial",
   const second = start(denied);
   await second.client.ready;
   expect(second.client.state.shortcutRegistered).toBe(false);
+  expect(second.client.state).not.toHaveProperty("shortcutActionRegistered");
   expect(denied.calls.some((call) => call.member === "CreateSession")).toBe(false);
 });
