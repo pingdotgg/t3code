@@ -5,7 +5,10 @@ import {
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-runtime/platform";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import {
+  managedRelayCredentialWakeups,
+  managedRelaySessionAtom,
+} from "@t3tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -118,13 +121,7 @@ const applicationActiveChanges = Stream.callback<
 const layerWakeups = Wakeups.layer({
   appState: { current: currentAppState, onChange: onAppStateChange },
   changes: Stream.mergeAll(
-    [
-      applicationActiveChanges,
-      networkPathChanges,
-      managedRelayAccountChanges(appAtomRegistry).pipe(
-        Stream.map(() => "credentials-changed" as const),
-      ),
-    ],
+    [applicationActiveChanges, networkPathChanges, managedRelayCredentialWakeups(appAtomRegistry)],
     { concurrency: "unbounded" },
   ),
 });
