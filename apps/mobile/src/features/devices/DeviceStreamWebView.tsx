@@ -13,6 +13,8 @@ import { useMessages, msg, useGT } from "gt-react-native";
 import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
 import type { DeviceStreamStatus } from "@t3tools/client-runtime/device/stream";
+import type { DevicePasteDelivery } from "@t3tools/contracts/device";
+import * as Clipboard from "expo-clipboard";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
@@ -50,6 +52,8 @@ type NativeStreamBridge = {
   readonly ref?: Ref<DeviceStreamRef>;
   readonly onUnauthorized: () => Promise<void>;
   readonly onInputConnected: (connected: boolean) => Promise<void>;
+  /** Pastes through the device's host, for a host whose input socket cannot carry text. */
+  readonly pasteText: (text: string) => Promise<DevicePasteDelivery>;
 };
 
 export function DeviceStreamWebView({
@@ -79,6 +83,7 @@ export function DeviceStreamWebView({
       background={props.colors.background}
       onUnauthorized={props.onUnauthorized}
       onInputConnected={props.onInputConnected}
+      pasteText={props.pasteText}
       onRetry={() => {
         processRetried.current = false;
         setAttempt((attempt) => attempt + 1);
@@ -105,6 +110,7 @@ function DeviceStreamDocumentView({
   background,
   onUnauthorized,
   onInputConnected,
+  pasteText,
   onRetry,
   onStreaming,
   onRecoverProcess,
@@ -176,6 +182,11 @@ function DeviceStreamDocumentView({
     appSwitcher: () => command("appSwitcher"),
     rotate: () => command("rotate"),
   }));
+  const answer = (id: number, value: string | null) => {
+    webView.current?.injectJavaScript(
+      `window.T3DeviceStream?.answer(${id}, ${JSON.stringify(value)}); true;`,
+    );
+  };
   const processTerminated = () => {
     if (!active.current || failed.current) return;
     void onInputConnected(false);
@@ -207,7 +218,19 @@ function DeviceStreamDocumentView({
           if (message?.type === "unauthorized") void onUnauthorized();
           else if (message?.type === "input") void onInputConnected(message.connected);
           else if (message?.type === "retry") onRetry();
-          else if (message?.type === "status") {
+          else if (message?.type === "clipboard") {
+            const { id } = message;
+            void Clipboard.getStringAsync().then(
+              (text) => answer(id, text),
+              () => answer(id, null),
+            );
+          } else if (message?.type === "hostPaste") {
+            const { id } = message;
+            void pasteText(message.text).then(
+              (delivery) => answer(id, delivery),
+              () => answer(id, null),
+            );
+          } else if (message?.type === "status") {
             clearBootstrapTimer();
             if (message.status === "error")
               fail(

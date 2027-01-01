@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { start, stop } from "./device-stream.browser";
+import { answer, start, stop } from "./device-stream.browser";
 
 const envelope = (tag: number, payload: number[]) => {
   const length = 1 + payload.length;
@@ -34,12 +34,20 @@ function viewerFixture(supported: boolean) {
     },
   );
   vi.stubGlobal("EncodedVideoChunk", vi.fn());
+  const sent: Array<[number, unknown]> = [];
+  const sockets: Array<{ onmessage: ((event: { data: ArrayBuffer }) => void) | null }> = [];
   vi.stubGlobal(
     "WebSocket",
     class {
       static OPEN = 1;
-      readyState = 0;
-      send() {}
+      readyState = 1;
+      onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
+      constructor() {
+        sockets.push(this);
+      }
+      send(packet: Uint8Array) {
+        sent.push([packet[0]!, JSON.parse(new TextDecoder().decode(packet.subarray(1)))]);
+      }
       close() {}
     },
   );
@@ -59,7 +67,10 @@ function viewerFixture(supported: boolean) {
       ),
     );
   });
-  vi.stubGlobal("ReactNativeWebView", { postMessage() {} });
+  const posted: Array<{ type: string; id?: number }> = [];
+  vi.stubGlobal("ReactNativeWebView", {
+    postMessage: (message: string) => void posted.push(JSON.parse(message)),
+  });
   start({
     platform: "ios",
     deviceId: "sim",
@@ -82,7 +93,7 @@ function viewerFixture(supported: boolean) {
       reconnectingControls: "Reconnecting device controls...",
     },
   });
-  return { configured, requested, videoBodies };
+  return { configured, posted, requested, sent, sockets, videoBodies };
 }
 
 describe("native iOS simulator viewer", () => {
@@ -117,6 +128,52 @@ describe("native iOS simulator viewer", () => {
         screen.dispatchEvent(tab);
         expect(tab.defaultPrevented).toBe(false);
       }
+    } finally {
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("pastes the app's clipboard text for each paste chord, in the order the keys were pressed", async () => {
+    try {
+      const { posted, sent, sockets } = viewerFixture(true);
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[0]!.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+      const screen = document.querySelector<HTMLElement>('[role="application"]')!;
+      const press = (code: string, metaKey = false) => {
+        for (const type of ["keydown", "keyup"])
+          screen.dispatchEvent(new KeyboardEvent(type, { code, metaKey, cancelable: true }));
+      };
+      // Two pastes and Enter, all before the app has answered the first clipboard read.
+      press("KeyV", true);
+      press("KeyV", true);
+      press("Enter");
+      const reads = posted.filter((message) => message.type === "clipboard");
+      expect(reads).toHaveLength(2);
+      expect(sent).toEqual([]);
+
+      // No text on the app's clipboard: the shortcut alone pastes the simulator's own clipboard.
+      answer(reads[0]!.id!, null);
+      answer(reads[1]!.id!, "https://example.com");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(sent).toEqual([
+        [0x06, { type: "down", usage: 0xe3 }],
+        [0x06, { type: "down", usage: 0x19 }],
+        [0x06, { type: "up", usage: 0x19 }],
+        [0x06, { type: "up", usage: 0xe3 }],
+        [0x12, { requestId: 1, text: "https://example.com" }],
+      ]);
+      // Enter waits for the helper's answer and the paste to land.
+      sockets[0]!.onmessage?.({
+        data: new Uint8Array([0x92, ...new TextEncoder().encode('{"requestId":1,"ok":true}')])
+          .buffer,
+      });
+      await vi.advanceTimersByTimeAsync(300);
+      expect(sent.slice(5)).toEqual([
+        [0x06, { type: "down", usage: 0x28 }],
+        [0x06, { type: "up", usage: 0x28 }],
+      ]);
     } finally {
       stop();
       vi.useRealTimers();

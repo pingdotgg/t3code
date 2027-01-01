@@ -6,6 +6,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { getTerminalFocusOwner } from "../../lib/terminalFocus";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { isPreviewFocused } from "../../lib/previewFocus";
+import { isDeviceScreenFocused } from "../../lib/deviceScreenFocus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerHandleRef } from "../../composerHandleContext";
@@ -36,6 +37,7 @@ export function usePasteToFocusComposer(
       pasteAsTextShortcutUntilRef.current = 0;
       if (isCommandPaletteOpen(view) || isInSideChatPane(event.target)) return;
       if (getTerminalFocusOwner(view.document) !== null || isPreviewFocused(view.document)) return;
+      if (isDeviceScreenFocused(view.document)) return;
       if (composerRef.current?.isModelPickerOpen()) return;
       const clipboardData = event.clipboardData;
       if (clipboardData === null || !shouldPasteToFocusComposer(event)) return;

@@ -63,6 +63,18 @@ export function deviceStreamMessage(data: string) {
     ) {
       return { type: message.type, connected: message.connected } as const;
     }
+    if (message.type === "clipboard" && "id" in message && typeof message.id === "number") {
+      return { type: message.type, id: message.id } as const;
+    }
+    if (
+      message.type === "hostPaste" &&
+      "id" in message &&
+      typeof message.id === "number" &&
+      "text" in message &&
+      typeof message.text === "string"
+    ) {
+      return { type: message.type, id: message.id, text: message.text } as const;
+    }
     if (
       message.type === "status" &&
       "status" in message &&

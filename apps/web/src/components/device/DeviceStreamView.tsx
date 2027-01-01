@@ -29,6 +29,7 @@ import {
 import type { DeviceHardwareButton, DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import { observeResize } from "~/lib/observeResize";
 import { isPressMove } from "~/lib/pressPointer";
+import { DEVICE_SCREEN_ATTRIBUTE } from "~/lib/deviceScreenFocus";
 
 const NO_SESSION_ATOM = Atom.make<DeviceStreamSession | null>(null).pipe(
   Atom.withLabel("device-stream:none"),
@@ -184,7 +185,20 @@ export function DeviceStreamView(props: {
       );
     };
     update();
-    return observeResize(element, update);
+    // Chromium sends a paste to the document selection, not to this focused screen, so it is
+    // taken here before the selection's owner or the chat composer gets it.
+    const paste = (event: ClipboardEvent) => {
+      if (element.ownerDocument.activeElement !== element || !client) return;
+      event.preventDefault();
+      event.stopPropagation();
+      client.sendText(event.clipboardData?.getData("text/plain") ?? "");
+    };
+    element.ownerDocument.addEventListener("paste", paste, true);
+    const stopObserving = observeResize(element, update);
+    return () => {
+      element.ownerDocument.removeEventListener("paste", paste, true);
+      stopObserving();
+    };
   };
   const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);
 
@@ -338,6 +352,7 @@ export function DeviceStreamView(props: {
         )}
         tabIndex={0}
         role="application"
+        {...{ [DEVICE_SCREEN_ATTRIBUTE]: "" }}
         aria-label={
           props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`
         }
@@ -353,11 +368,6 @@ export function DeviceStreamView(props: {
           }
           event.preventDefault();
           client.sendKey(event.nativeEvent, "down");
-        }}
-        onPaste={(event) => {
-          if (event.target !== event.currentTarget) return;
-          event.preventDefault();
-          client?.sendText(event.clipboardData.getData("text/plain"));
         }}
         onKeyUp={(event) => {
           if (event.target !== event.currentTarget) return;

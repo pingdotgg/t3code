@@ -173,12 +173,17 @@ const IOS_MSG_TOUCH = 0x03;
 const IOS_MSG_BUTTON = 0x04;
 const IOS_MSG_KEY = 0x06;
 const IOS_MSG_ORIENTATION = 0x07;
-// serve-sim writes the text to the simulator pasteboard and pastes it, in order with this socket's keys.
+// serve-sim writes the text to the simulator pasteboard and presses the paste shortcut.
 const IOS_MSG_PASTE = 0x12;
 const IOS_TAG_PASTE_RESULT = 0x92;
 const HID_FIRST_MODIFIER = 0xe0;
 const HID_LEFT_GUI = 0xe3;
 const HID_V = 0x19;
+// The paste shortcut returns before the focused app has read the pasteboard; a key sent sooner can
+// overtake the text. 300 ms is the shortest gap measured to deliver every paste on a busy host.
+const IOS_PASTE_SETTLE_MS = 300;
+// A helper without the paste message never answers it.
+const IOS_PASTE_REPLY_TIMEOUT_MS = 3_000;
 const IOS_TAG_SCREEN_CONFIG = 0x82;
 const IOS_TAG_INPUT_ADMITTED = 0x83;
 
@@ -454,6 +459,7 @@ export function createDeviceStreamClient(
   let controller: AbortController | null = null;
   let pasteRequest = 0;
   let pasteRequestText: string | null = null;
+  let pasteAnswered: (() => void) | null = null;
   /** Modifier keys this client holds down on the device. The helper releases them when the socket closes. */
   const heldModifiers = new Set<number>();
   /** The text this client last put on the simulator clipboard. */
@@ -1241,8 +1247,10 @@ export function createDeviceStreamClient(
         } else if (bytes[0] === IOS_TAG_PASTE_RESULT) {
           const reply = decodePasteReply(payload);
           // Only a confirmed paste counts: a helper without this message never answers.
-          if (Option.isSome(reply) && reply.value.requestId === pasteRequest)
+          if (Option.isSome(reply) && reply.value.requestId === pasteRequest) {
             iosClipboard = reply.value.ok ? pasteRequestText : null;
+            pasteAnswered?.();
+          }
         } else if (bytes[0] === IOS_TAG_SCREEN_CONFIG) {
           const config = decodeScreenConfig(payload);
           if (Option.isSome(config)) {
@@ -1286,6 +1294,7 @@ export function createDeviceStreamClient(
       socket = null;
       iosInputAdmitted = false;
       heldModifiers.clear();
+      pasteAnswered?.();
       duoControl.clear();
       rotationCursor = null;
       if (stopped) return;
@@ -1431,6 +1440,7 @@ export function createDeviceStreamClient(
     stopped = true;
     generation++;
     videoGeneration++;
+    pasteAnswered?.();
     duoControl.clear();
     rotationCursor = null;
     for (const panel of panelClients) panel.stop();
@@ -1486,17 +1496,19 @@ export function createDeviceStreamClient(
     for (const usage of others) sendHidKey("down", usage);
   };
 
-  // A host paste finishes off the socket, so keys pressed meanwhile wait: Enter must not overtake the text.
-  let hostPaste: Promise<void> | null = null;
-  const behindHostPaste = (step: () => void | Promise<void>, paste = false) => {
-    if (!hostPaste && !paste) return void step();
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, IOS_PASTE_SETTLE_MS));
+
+  // A paste finishes after its packets are sent, so keys pressed meanwhile wait: Enter must not overtake the text.
+  let pasting: Promise<void> | null = null;
+  const behindPaste = (step: () => void | Promise<void>, paste = false) => {
+    if (!pasting && !paste) return void step();
     const session = generation;
-    const next = (hostPaste ?? Promise.resolve())
+    const next = (pasting ?? Promise.resolve())
       .then(() => (session === generation ? step() : undefined))
       .catch(() => {});
-    hostPaste = next;
+    pasting = next;
     void next.then(() => {
-      if (hostPaste === next) hostPaste = null;
+      if (pasting === next) pasting = null;
     });
   };
 
@@ -1560,7 +1572,7 @@ export function createDeviceStreamClient(
     sendKey: (event, phase) => {
       if (avcc) {
         const usage = hidUsageForCode(event.code);
-        if (usage !== null) behindHostPaste(() => sendHidKey(phase, usage));
+        if (usage !== null) behindPaste(() => sendHidKey(phase, usage));
         return;
       }
       if (phase !== "down") return;
@@ -1573,24 +1585,39 @@ export function createDeviceStreamClient(
     },
     sendText: (text) => {
       if (platform === "ios" && (text.length === 0 || text === iosClipboard)) {
-        behindHostPaste(pressPaste);
+        behindPaste(() => {
+          pressPaste();
+          return settle();
+        }, true);
         return;
       }
       if (text.length === 0) return;
       if (serveSimOnly) {
         const deliver = target.pasteText;
         if (!deliver) return;
-        behindHostPaste(async () => {
+        behindPaste(async () => {
           if ((await deliver(text)) !== "clipboard" || platform !== "ios") return;
           iosClipboard = text;
           pressPaste();
+          await settle();
         }, true);
         return;
       }
       if (platform === "ios") {
-        iosClipboard = null;
-        pasteRequestText = text;
-        send(taggedJson(IOS_MSG_PASTE, { requestId: ++pasteRequest, text }));
+        behindPaste(async () => {
+          iosClipboard = null;
+          pasteRequestText = text;
+          send(taggedJson(IOS_MSG_PASTE, { requestId: ++pasteRequest, text }));
+          await new Promise<void>((resolve) => {
+            const timeout = setTimeout(resolve, IOS_PASTE_REPLY_TIMEOUT_MS);
+            pasteAnswered = () => {
+              clearTimeout(timeout);
+              resolve();
+            };
+          });
+          pasteAnswered = null;
+          await settle();
+        }, true);
         return;
       }
       let chunk = "";

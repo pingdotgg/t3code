@@ -238,12 +238,16 @@ describe("iOS keypad protocol", () => {
 });
 
 describe("iOS simulator paste", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   async function pasteFixture(
     pasteText?: (text: string) => Promise<"clipboard" | "typed">,
     platform: "ios" | "android" = "ios",
   ) {
+    vi.useFakeTimers();
     const packets: Array<[number, unknown]> = [];
     let opened!: (socket: Socket) => void;
     const connected = new Promise<Socket>((resolve) => {
@@ -311,29 +315,52 @@ describe("iOS simulator paste", () => {
     [0x06, { type: "up", usage: 0xe3 }],
   ];
 
-  it("sends pasted text to the helper ahead of the keys that follow it", async () => {
+  it("sends pasted text to the helper and holds the keys that follow until the paste has landed", async () => {
     const { client, key, packets, reply } = await pasteFixture();
     try {
       client.sendText("https://example.com");
       key("Enter", "down");
       key("Enter", "up");
-      expect(packets).toEqual([[0x12, { requestId: 1, text: "https://example.com" }], ...enter]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(packets).toEqual([[0x12, { requestId: 1, text: "https://example.com" }]]);
+      // The helper answers once the shortcut is sent, before the app has read the pasteboard.
+      reply({ requestId: 1, ok: true });
+      await vi.advanceTimersByTimeAsync(299);
+      expect(packets).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(packets.slice(1)).toEqual(enter);
 
       // Once the helper confirms it, the same text again is already on the simulator clipboard,
       // unless a copy inside the simulator replaced it: the shortcut alone pastes the newer of the two.
-      reply({ requestId: 1, ok: true });
       packets.length = 0;
       client.sendText("https://example.com");
+      await vi.advanceTimersByTimeAsync(300);
       expect(packets).toEqual(commandV);
 
       packets.length = 0;
       client.sendText("changed");
+      await vi.advanceTimersByTimeAsync(0);
       reply({ requestId: 2, ok: false, error: "Could not paste into the simulator" });
       client.sendText("changed");
+      await vi.advanceTimersByTimeAsync(300);
       expect(packets).toEqual([
         [0x12, { requestId: 2, text: "changed" }],
         [0x12, { requestId: 3, text: "changed" }],
       ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("releases held keys when a helper without the paste message never answers", async () => {
+    const { client, key, packets } = await pasteFixture();
+    try {
+      client.sendText("text");
+      key("Enter", "down");
+      await vi.advanceTimersByTimeAsync(3_299);
+      expect(packets).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(packets.slice(1)).toEqual([enter[0]]);
     } finally {
       client.stop();
     }
@@ -354,13 +381,13 @@ describe("iOS simulator paste", () => {
       client.sendText("https://example.com");
       key("Enter", "down");
       key("Enter", "up");
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
       expect(pasteText).toHaveBeenCalledExactlyOnceWith("https://example.com");
       expect(packets).toEqual([[0x06, { type: "down", usage: 0xe0 }]]);
 
       packets.length = 0;
       delivered("clipboard");
-      await vi.waitFor(() => expect(packets).toHaveLength(8));
+      await vi.advanceTimersByTimeAsync(300);
       expect(packets).toEqual([
         [0x06, { type: "up", usage: 0xe0 }],
         ...commandV,
@@ -377,7 +404,7 @@ describe("iOS simulator paste", () => {
     try {
       client.sendText("hello");
       key("Enter", "down");
-      await vi.waitFor(() => expect(packets).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(0);
       expect(packets).toEqual([[0x06, { type: "down", usage: 0x28 }]]);
     } finally {
       client.stop();

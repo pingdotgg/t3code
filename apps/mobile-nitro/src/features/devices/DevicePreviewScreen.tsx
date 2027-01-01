@@ -4,6 +4,7 @@ import {
   deviceToolUpdatePolicy,
   deviceToolVersionLabels,
 } from "@t3tools/client-runtime/state/device";
+import { devicePasteText } from "@t3tools/client-runtime/state/device";
 import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -429,6 +430,11 @@ function OpenDevicePreview({
       }}
       onUnauthorized={refresh}
       onInputConnected={onInputConnected}
+      pasteText={devicePasteText(appAtomRegistry, deviceEnvironment.paste, {
+        environmentId,
+        hostId: session.hostId,
+        deviceId: session.deviceId,
+      })}
     />
   ) : (
     <View

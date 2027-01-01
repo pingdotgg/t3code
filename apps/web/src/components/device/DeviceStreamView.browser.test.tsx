@@ -14,12 +14,17 @@ vi.mock(import("~/state/device"), async (original) => ({
 vi.mock(import("./DevicePhoneViewport"), () => ({
   DevicePhoneViewport: () => <></>,
 }));
+import { isDeviceScreenFocused } from "~/lib/deviceScreenFocus";
 import { DeviceStreamView } from "./DeviceStreamView";
 
 const access = { httpBase: "http://test", wsBase: "ws://test", query: {}, credentials: true };
 function setup() {
   const registry = AtomRegistry.make();
   const touches: unknown[] = [];
+  let pasteSent!: (paste: unknown) => void;
+  const pasted = new Promise<unknown>((resolve) => {
+    pasteSent = resolve;
+  });
   const image = vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(() => {});
   // Select MJPEG without starting a WebCodecs decoder. Input uses the real stream client.
   const decoder = stubGlobal("VideoDecoder", undefined);
@@ -46,6 +51,9 @@ function setup() {
         if (typeof message !== "string" && message[0] === 0x03) {
           touches.push(JSON.parse(new TextDecoder().decode(message.subarray(1))));
         }
+        if (typeof message !== "string" && message[0] === 0x12) {
+          pasteSent(JSON.parse(new TextDecoder().decode(message.subarray(1))));
+        }
       }
       close() {}
     },
@@ -64,6 +72,7 @@ function setup() {
       decoder[Symbol.dispose]();
     },
     touches,
+    pasted,
     async configure(inputUnavailable = false) {
       const json = new TextEncoder().encode(
         JSON.stringify({ width: 400, height: 800, orientation: "portrait", inputUnavailable }),
@@ -169,4 +178,26 @@ it("lets Tab and Shift+Tab leave the screen while input is unavailable", async (
   deviceScreen.element().focus();
   await userEvent.tab({ shift: true });
   await expect.element(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+});
+
+it("takes a paste while the screen has focus, though the browser aims it at text selected elsewhere", async () => {
+  using input = setup();
+  await using screen = await render(
+    <>
+      <p>Selected in the timeline</p>
+      {input.view()}
+    </>,
+    options,
+  );
+  await act(() => input.configure());
+  await expect.element(screen.getByText("Input connected", { exact: true })).toBeVisible();
+  screen.getByRole("application").element().focus();
+  // The chat composer's paste redirect stands down for a focused device screen.
+  expect(isDeviceScreenFocused()).toBe(true);
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "https://example.com");
+  const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData });
+  screen.getByText("Selected in the timeline").element().dispatchEvent(paste);
+  expect(paste.defaultPrevented).toBe(true);
+  expect(await input.pasted).toEqual({ requestId: 1, text: "https://example.com" });
 });

@@ -6,6 +6,7 @@ import {
   deviceToolUpdateOwnership,
   deviceToolUpdatePolicy,
 } from "@t3tools/client-runtime/state/device";
+import { devicePasteText } from "@t3tools/client-runtime/state/device";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -35,6 +36,7 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { uuidv4 } from "../../lib/uuid";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { deviceEnvironment, useDeviceHubAccess } from "../../state/device";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -422,6 +424,11 @@ function OpenDevicePreview({
       }}
       onUnauthorized={onUnauthorized}
       onInputConnected={onInputConnected}
+      pasteText={devicePasteText(appAtomRegistry, deviceEnvironment.paste, {
+        environmentId,
+        hostId: session.hostId,
+        deviceId: session.deviceId,
+      })}
     />
   ) : (
     <View className="flex-1 items-center justify-center gap-4 px-6">

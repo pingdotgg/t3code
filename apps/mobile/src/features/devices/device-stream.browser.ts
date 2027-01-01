@@ -18,9 +18,19 @@ const keepMarked = ((message: string) => message) as NonNullable<
   Parameters<typeof createDeviceStreamClient>[3]
 >;
 
+// Questions only the app can answer: the device's clipboard text, and a paste through the host.
+let lastRequest = 0;
+const requests = new Map<number, (value: unknown) => void>();
+
+export function answer(id: number, value: unknown) {
+  requests.get(id)?.(value);
+  requests.delete(id);
+}
+
 export function stop() {
   activeClient?.stop();
   activeClient = null;
+  requests.clear();
 }
 
 export function command(button: "home" | "back" | "appSwitcher" | "rotate") {
@@ -132,8 +142,23 @@ export function start(configuration: DeviceStreamConfiguration) {
   const unauthorized = () => {
     if (activeClient === client) post({ type: "unauthorized" });
   };
+  const ask = (message: object) =>
+    new Promise<unknown>((resolve) => {
+      const id = ++lastRequest;
+      requests.set(id, resolve);
+      post({ ...message, id });
+    });
   const client = createDeviceStreamClient(
-    configuration,
+    configuration.serveSimOnly
+      ? {
+          ...configuration,
+          pasteText: async (text) => {
+            const delivery = await ask({ type: "hostPaste", text });
+            if (delivery === "clipboard" || delivery === "typed") return delivery;
+            throw new Error("The device host could not paste.");
+          },
+        }
+      : configuration,
     canvas,
     {
       onStatus: reportStatus,
@@ -184,12 +209,38 @@ export function start(configuration: DeviceStreamConfiguration) {
   frame.addEventListener("pointerup", endTouch);
   frame.addEventListener("pointercancel", endTouch);
   frame.addEventListener("lostpointercapture", endTouch);
+  // The WebView gets no paste event without an editable target, so the app reads the clipboard.
+  // Keys pressed during that read wait for it, so every paste and key arrives in the order pressed.
+  let reading: Promise<void> | null = null;
+  let pasteKeyHeld = false;
+  const afterRead = (step: () => void, text?: Promise<unknown>) => {
+    if (!reading && !text) return step();
+    const next = (reading ?? Promise.resolve())
+      .then(() => text)
+      .then((value) => {
+        if (activeClient !== client) return;
+        if (text) client.sendText(typeof value === "string" ? value : "");
+        else step();
+      });
+    reading = next;
+    void next.then(() => {
+      if (reading === next) reading = null;
+    });
+  };
   frame.addEventListener("keydown", (event) => {
     if (!inputConnected) return;
     event.preventDefault();
-    client.sendKey(event, "down");
+    const paste =
+      (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.code === "KeyV";
+    if (!paste) return afterRead(() => client.sendKey(event, "down"));
+    pasteKeyHeld = true;
+    if (!event.repeat) afterRead(() => {}, ask({ type: "clipboard" }));
   });
-  frame.addEventListener("keyup", (event) => client.sendKey(event, "up"));
+  frame.addEventListener("keyup", (event) => {
+    // The device never saw this V go down.
+    if (pasteKeyHeld && event.code === "KeyV") pasteKeyHeld = false;
+    else afterRead(() => client.sendKey(event, "up"));
+  });
   window.addEventListener("pagehide", stop, { once: true });
   post({ type: "input", connected: false });
   client.start();

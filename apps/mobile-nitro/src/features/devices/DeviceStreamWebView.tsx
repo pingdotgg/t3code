@@ -1,11 +1,13 @@
 import type { DeviceStreamStatus } from "@t3tools/client-runtime/device/stream";
 import { isMarked, type Marked } from "@t3tools/client-runtime/errors";
+import type { DevicePasteDelivery } from "@t3tools/contracts/device";
 import { msg } from "gt-i18n";
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { t3Platform } from "../../platform/native.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -43,6 +45,8 @@ type NativeStreamBridge = {
   readonly ref?: Ref<DeviceStreamRef>;
   readonly onUnauthorized: () => void;
   readonly onInputConnected: (connected: boolean) => void;
+  /** Pastes through the device's host, for a host whose input socket cannot carry text. */
+  readonly pasteText: (text: string) => Promise<DevicePasteDelivery>;
 };
 
 export function DeviceStreamWebView({
@@ -54,6 +58,7 @@ export function DeviceStreamWebView({
   colors,
   onUnauthorized,
   onInputConnected,
+  pasteText,
 }: Omit<DeviceStreamConfiguration, "labels"> & NativeStreamBridge) {
   const resolve = useMessages();
   const [attempt, setAttempt] = useState(0);
@@ -82,6 +87,7 @@ export function DeviceStreamWebView({
       background={colors.background}
       onUnauthorized={onUnauthorized}
       onInputConnected={onInputConnected}
+      pasteText={pasteText}
       onRetry={() => {
         processRetried.current = false;
         setAttempt((current) => current + 1);
@@ -181,6 +187,10 @@ function DeviceStreamDocumentView(
     rotate: () => command("rotate"),
   }));
 
+  const answer = (id: number, value: string | null) => {
+    run.current?.(`window.T3DeviceStream?.answer(${id}, ${JSON.stringify(value)});`);
+  };
+
   const processTerminated = () => {
     if (!active.current || failed.current) return;
     handlers.current.onInputConnected(false);
@@ -214,7 +224,21 @@ function DeviceStreamDocumentView(
           if (message?.type === "unauthorized") handlers.current.onUnauthorized();
           else if (message?.type === "input") handlers.current.onInputConnected(message.connected);
           else if (message?.type === "retry") onRetry();
-          else if (message?.type === "status") {
+          else if (message?.type === "clipboard") {
+            const { id } = message;
+            void t3Platform()
+              .pastedText()
+              .then(
+                (text) => answer(id, text ?? null),
+                () => answer(id, null),
+              );
+          } else if (message?.type === "hostPaste") {
+            const { id } = message;
+            void handlers.current.pasteText(message.text).then(
+              (delivery) => answer(id, delivery),
+              () => answer(id, null),
+            );
+          } else if (message?.type === "status") {
             clearBootstrapTimer();
             if (message.status === "error") {
               fail(
