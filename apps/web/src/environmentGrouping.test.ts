@@ -124,6 +124,7 @@ describe("environment grouping", () => {
     const groups = buildSidebarProjectSnapshots({
       projects: [
         makeProject(),
+        makeProject({ id: ProjectId.make("scratch"), workspaceRoot: "/scratch", isScratch: true }),
         makeProject({
           id: ProjectId.make("pin"),
           workspaceRoot: "/pin",
@@ -134,7 +135,6 @@ describe("environment grouping", () => {
           workspaceRoot: "/old",
           archivedAt: "2026-01-01T00:00:00Z",
         }),
-        makeProject({ id: ProjectId.make("scratch"), workspaceRoot: "/scratch", isScratch: true }),
       ],
       groupScratchProjects: true,
       settings: defaultGroupingSettings,
