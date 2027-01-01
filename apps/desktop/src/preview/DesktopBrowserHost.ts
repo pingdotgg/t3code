@@ -38,6 +38,8 @@ const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
 const LOCAL_PRESS = new Set<string>(["mouseDown", "keyDown", "touchStart"]);
 /** The relayed input Electron reports as one of those. */
 const RELAYED_PRESS = new Set<unknown>(["mousePressed", "keyDown", "rawKeyDown", "touchStart"]);
+/** As Electron and as CDP name them. Pages open file pickers on these too. */
+const RELEASE = new Set<unknown>(["mouseUp", "mouseReleased", "keyUp", "touchEnd"]);
 /**
  * Commands that can leave work running in the page. The server's own reads run in a world of
  * their own or fetch a plain value, and Playwright's calls look the same whoever they are for.
@@ -177,8 +179,15 @@ interface AttachedTab {
    * but over some cross-site frames, such as a rounded one, only after the send has returned.
    */
   relayedPresses: number;
+  relayedReleases: number;
   /** The guest's last press was made at this window, not relayed for the agent or a viewer. */
   pressedLocally: boolean;
+  /** Chromium lets input open a picker for 5 seconds, so until then one may be the person's. */
+  personPickerUntil: number;
+  /** What the server last asked for, to put back after a person's picker was let through. */
+  pickerInterception: Record<string, unknown>;
+  /** Null until the server says; an older one never does. */
+  viewerControls: boolean | null;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
@@ -617,6 +626,7 @@ export const make = Effect.gen(function* () {
     tab.pendingDownloadGuid = null;
     tab.leave = null;
     tab.agentUsed = false;
+    tab.viewerControls = null;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
   };
@@ -706,13 +716,14 @@ export const make = Effect.gen(function* () {
           );
         }
       };
-      let pressSent = false;
+      let sent: "relayedPresses" | "relayedReleases" | null = null;
       const beforeDispatch = () => {
         checkInput();
         if (fromAgent(owner) && claimsPage(method, params)) tab.agentOwnsPage = true;
-        if (pressSent || !method.startsWith("Input.") || !RELAYED_PRESS.has(params["type"])) return;
-        pressSent = true;
-        tab.relayedPresses += 1;
+        if (sent || !method.startsWith("Input.")) return;
+        if (RELAYED_PRESS.has(params["type"])) sent = "relayedPresses";
+        else if (RELEASE.has(params["type"])) sent = "relayedReleases";
+        if (sent) tab[sent] += 1;
       };
       // Input can wait its turn or be refused, and a person's press until then is still theirs.
       checkInput();
@@ -749,7 +760,7 @@ export const make = Effect.gen(function* () {
             beforeDispatch,
             routeKeys,
           ).finally(() => {
-            if (pressSent) tab.relayedPresses -= 1;
+            if (sent) tab[sent] -= 1;
           }));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
@@ -778,6 +789,11 @@ export const make = Effect.gen(function* () {
             if (tab.screencasts.size > 0) return Promise.resolve({});
           }
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
+          if (method === "T3.viewerControl") {
+            tab.viewerControls = params["active"] === true;
+            return Promise.resolve({});
+          }
+          if (method === "Page.setInterceptFileChooserDialog") tab.pickerInterception = params;
           // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
           if (AGENT_INPUT_METHOD.test(method)) {
             if (fromAgent(owner)) {
@@ -786,6 +802,7 @@ export const make = Effect.gen(function* () {
             } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
               tab.agentLedAt = Number.NEGATIVE_INFINITY;
               tab.agentOwnsPage = false;
+              tab.personPickerUntil = 0;
             }
           }
           // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
@@ -948,6 +965,26 @@ export const make = Effect.gen(function* () {
     if (announced) emit({ type: "detached", ...key });
   };
 
+  /** A quick click beats the server's stop, and Chromium cannot hand back a picker it held. */
+  const openForPerson = async (tab: AttachedTab, opened: unknown, sessionId?: string) => {
+    const send = (method: string, params: Record<string, unknown>) =>
+      tab.debuggee.debugger.sendCommand(method, params, sessionId);
+    const { backendNodeId } = opened as { readonly backendNodeId?: number };
+    const { object } = await send("DOM.resolveNode", { backendNodeId });
+    // Meanwhile the agent can have used the page, or a viewer, whose input clears the deadline.
+    if (tab.agentOwnsPage || tab.personPickerUntil === 0) return;
+    // Sent together, so no picker of the agent's can open in between.
+    await Promise.all([
+      send("Page.setInterceptFileChooserDialog", { enabled: false }),
+      send("Runtime.callFunctionOn", {
+        objectId: object.objectId,
+        functionDeclaration: "function () { this.showPicker(); }",
+        userGesture: true,
+      }),
+      send("Page.setInterceptFileChooserDialog", tab.pickerInterception),
+    ]);
+  };
+
   const attach = (key: DesktopBrowserTabKey, debuggee: DesktopBrowserTabDebugger) => {
     const id = keyOf(key);
     if (tabs.get(id)?.debuggee.webContents === debuggee.webContents) return;
@@ -966,11 +1003,20 @@ export const make = Effect.gen(function* () {
       agentLedAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
       relayedPresses: 0,
+      relayedReleases: 0,
       pressedLocally: false,
+      personPickerUntil: 0,
+      pickerInterception: { enabled: false },
+      viewerControls: null,
       onLocalInput: (_event, input) => {
-        if (!LOCAL_PRESS.has(input.type)) return;
-        tab.pressedLocally = tab.relayedPresses === 0;
-        if (tab.pressedLocally) tab.agentOwnsPage = false;
+        const press = LOCAL_PRESS.has(input.type);
+        if (!press && !RELEASE.has(input.type)) return;
+        const local = (press ? tab.relayedPresses : tab.relayedReleases) === 0;
+        if (press) tab.pressedLocally = local;
+        if (!local) return;
+        tab.personPickerUntil = performance.now() + 5_000;
+        tab.agentOwnsPage = false;
+        tab.relay?.event("T3.localInput", {}, "");
       },
       focusEmulated: false,
       focusChange: null,
@@ -989,6 +1035,17 @@ export const make = Effect.gen(function* () {
       focusReleasing: false,
       screencasts: new Map(),
       onMessage: (_event, method, params, sessionId) => {
+        if (method === "Page.fileChooserOpened" && performance.now() < tab.personPickerUntil) {
+          tab.relay?.event("T3.localInput", {}, "");
+          // A viewer in control is offered the picker instead.
+          if (!(tab.viewerControls ?? tab.screencasts.size > 0)) {
+            // Electron names the page's own session "" here and refuses that name in a command.
+            if (!tab.agentOwnsPage) {
+              void openForPerson(tab, params, sessionId || undefined).catch(() => {});
+            }
+            return;
+          }
+        }
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
           tab.pendingDownloadGuid = typeof guid === "string" ? guid : null;
