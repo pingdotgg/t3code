@@ -167,6 +167,41 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
     environment.platform === "win32" ? "t3.cmd" : "t3",
   );
 
+export const userCandidates = (home: string) => [`${home}/.local/bin`, `${home}/bin`];
+
+// Older builds also linked into these macOS folders. Such a link is found, updated in place, and
+// removed, but no new link goes there.
+export const knownLocations = ({
+  homeDirectory,
+  platform,
+}: DesktopEnvironment.DesktopEnvironment["Service"]) =>
+  platform === "darwin"
+    ? [...userCandidates(homeDirectory), "/opt/homebrew/bin", "/usr/local/bin"]
+    : userCandidates(homeDirectory);
+
+// Lock the containing directory so replacing the command cannot replace its lock.
+// The Node filesystem closes the descriptor when the scope ends.
+export const lockDirectory = Effect.fn("DesktopCliShim.lockDirectory")(function* (
+  fs: FileSystem.FileSystem,
+  directory: string,
+) {
+  const handle = yield* fs.open(directory);
+  const unavailable = () => "LockUnavailable" as const;
+  const flock = yield* Effect.tryPromise({
+    try: async () => (await import("koffi")).load(null).func("int flock(int fd, int operation)"),
+    catch: unavailable,
+  });
+  const LOCK_EX = 2;
+  const LOCK_NB = 4;
+  if (
+    !("fd" in handle) ||
+    typeof handle.fd !== "number" ||
+    flock(handle.fd, LOCK_EX | LOCK_NB) !== 0
+  ) {
+    return yield* Effect.fail(unavailable());
+  }
+});
+
 export const install = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!environment.isPackaged) return Option.none<string>();
@@ -194,7 +229,19 @@ export const install = Effect.gen(function* () {
       return Option.none<string>();
     }
     if (Option.getOrUndefined(existing) !== content) {
-      yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
+      const directory = path.dirname(shimPath);
+      yield* fs.makeDirectory(directory, { recursive: true });
+      // A custom T3 home can put the launcher directly on another home's command link.
+      if (!windows) {
+        const [destination, ...locations] = yield* Effect.forEach(
+          [directory, ...knownLocations(environment)],
+          (dir) => fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir))),
+          { concurrency: "unbounded" },
+        );
+        if (destination !== undefined && locations.includes(destination)) {
+          yield* lockDirectory(fs, directory);
+        }
+      }
       // Unique per call: backend startup and the first-launch command install can race here.
       const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
       yield* fs.writeFileString(staging, content, { mode: 0o755 });
@@ -203,6 +250,7 @@ export const install = Effect.gen(function* () {
     }
     return Option.some(shimPath);
   }).pipe(
+    Effect.scoped,
     Effect.catchCause((cause) =>
       logWarning("could not install t3 launcher", { shimPath, cause: Cause.pretty(cause) }).pipe(
         Effect.as(Option.none<string>()),

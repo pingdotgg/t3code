@@ -43,15 +43,6 @@ export class DesktopCliCommandError extends Schema.TaggedError<DesktopCliCommand
   { message: Schema.String },
 ) {}
 
-const userCandidates = (home: string) => [`${home}/.local/bin`, `${home}/bin`];
-
-// Older builds also linked into these macOS folders. Such a link is found, updated in place, and
-// removed, but no new link goes there.
-const knownLocations = (home: string, platform: NodeJS.Platform) =>
-  platform === "darwin"
-    ? [...userCandidates(home), "/opt/homebrew/bin", "/usr/local/bin"]
-    : userCandidates(home);
-
 const pathEntries = (value: string | undefined, separator: string) =>
   (value ?? "").split(separator).filter((entry) => entry.length > 0);
 
@@ -313,22 +304,10 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  // All T3 homes share the directory. Its lock survives the symlink swap and the OS
-  // releases it when the descriptor closes, including on process exit.
-  const lockLink = Effect.fn("DesktopCliCommand.lockLink")(function* (link: string) {
-    const unavailable = () => fail(`Could not lock ${link} for an update. Try again.`);
-    const flock = yield* Effect.tryPromise({
-      try: async () => (await import("koffi")).load(null).func("int flock(int fd, int operation)"),
-      catch: unavailable,
-    });
-    const directory = yield* Effect.acquireRelease(
-      Effect.tryPromise({ try: () => NodeFSP.open(path.dirname(link), "r"), catch: unavailable }),
-      (handle) => Effect.promise(() => handle.close()),
+  const lockLink = (link: string) =>
+    DesktopCliShim.lockDirectory(fs, path.dirname(link)).pipe(
+      Effect.mapError(() => fail(`Could not lock ${link} for an update. Try again.`)),
     );
-    const LOCK_EX = 2;
-    const LOCK_NB = 4;
-    if (flock(directory.fd, LOCK_EX | LOCK_NB) !== 0) return yield* unavailable();
-  });
 
   // PATH can reach the regular launcher directly; removal still requires isOurLink.
   const runsOurLauncher = Effect.fn("DesktopCliCommand.runsOurLauncher")(
@@ -453,7 +432,7 @@ export const make = Effect.gen(function* () {
     // Only explicit Install can take over another home's link. Keep it as a fallback
     // while looking for this home's link in the remaining directories.
     let otherHome: string | undefined;
-    for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
+    for (const directory of DesktopCliShim.knownLocations(environment)) {
       const link = path.join(directory, "t3");
       if (!(yield* isOurLink(link))) continue;
       if (yield* leadsHere(link)) return Option.some(link);
@@ -670,7 +649,7 @@ export const make = Effect.gen(function* () {
       }
       return yield* state;
     }
-    const candidates = userCandidates(environment.homeDirectory);
+    const candidates = DesktopCliShim.userCandidates(environment.homeDirectory);
     let replaced = Option.getOrUndefined(yield* installedAt);
     if (replaced !== undefined) {
       yield* lockLink(replaced);
@@ -744,7 +723,7 @@ export const make = Effect.gen(function* () {
       yield* fs.remove(pendingPathMarker).pipe(Effect.ignore);
       return yield* state;
     }
-    for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
+    for (const directory of DesktopCliShim.knownLocations(environment)) {
       const link = path.join(directory, "t3");
       if (!(yield* leadsHere(link))) continue;
       yield* lockLink(link);
@@ -796,7 +775,7 @@ export const make = Effect.gen(function* () {
       }
       // A t3 that is not ours in these folders, even off PATH, means the user has one already. On
       // Windows the app never writes there, so any t3 there is someone else's.
-      for (const directory of userCandidates(environment.homeDirectory)) {
+      for (const directory of DesktopCliShim.userCandidates(environment.homeDirectory)) {
         for (const name of windows ? ["t3.cmd", "t3.exe"] : ["t3"]) {
           const other = path.join(directory, name);
           const present =

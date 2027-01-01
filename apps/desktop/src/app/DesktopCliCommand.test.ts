@@ -274,6 +274,17 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const home = yield* fs.makeTempDirectoryScoped();
       const link = path.join(home, ".local", "bin", "t3");
       const second = yield* commandIn({ home, baseDir: path.join(home, "second") });
+      const overlapping = { home, baseDir: path.join(home, ".local") };
+      const refresh = DesktopCliShim.install.pipe(
+        Effect.provideService(
+          DesktopEnvironment.DesktopEnvironment,
+          environmentFor(path, overlapping),
+        ),
+      );
+      const alias = path.join(home, "alias");
+      yield* fs.makeDirectory(overlapping.baseDir);
+      yield* fs.symlink(overlapping.baseDir, alias);
+      const viaAlias = yield* commandIn({ home, baseDir: alias });
       let installed: boolean | undefined;
       const first = yield* commandIn({ home }).pipe(
         Effect.provideService(FileSystem.FileSystem, {
@@ -281,7 +292,13 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
           remove: (file, options) =>
             Effect.gen(function* () {
               // Force the takeover after the last ownership check, just before unlink.
-              if (file === link) installed = yield* Effect.isSuccess(second.install);
+              if (file === link) {
+                installed = yield* Effect.isSuccess(second.install);
+                // This home's launcher is the link itself, even on a startup refresh.
+                expect(yield* refresh).toEqual(Option.none());
+                expect(yield* Effect.isSuccess(viaAlias.install)).toBe(false);
+                expect(yield* fs.readLink(link)).toBe(path.join(home, ".t3", "bin", "t3"));
+              }
               yield* fs.remove(file, options);
             }),
         }),
@@ -291,6 +308,10 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(installed).toBe(false);
       yield* second.install;
       expect((yield* second.state).installedPath).toBe(link);
+      yield* second.uninstall;
+      expect(yield* refresh).toEqual(Option.some(link));
+      yield* first.uninstall;
+      expect(yield* fs.readFileString(link)).toContain(DesktopCliShim.MARKER);
     }),
   );
 
