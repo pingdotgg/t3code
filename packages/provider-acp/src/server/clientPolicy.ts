@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the path policy is synchronous: lstatSync and realpathSync.native resolve symlinks before containment
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { stripSlashPrefixedWindowsDrive } from "@t3tools/shared/path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -70,7 +71,7 @@ function acpCanonicalPathForContainment(path: string): string | undefined {
 }
 
 /**
- * Every path a file change touches, each exactly as the agent sent it, or "unknown" when any
+ * Every path a file change touches, as `acpCheckablePath` reads it, or "unknown" when any
  * part of the change could not be read. An unknown change is never approved by a folder check.
  */
 export type AcpChangedPaths = ReadonlyArray<string> | "unknown";
@@ -79,7 +80,7 @@ export type AcpChangedPaths = ReadonlyArray<string> | "unknown";
 const MAX_ACP_CHANGED_PATHS = 256;
 
 /**
- * A drive path or UNC share with no later colon. Node also calls `/D:/a`, `\foo` and `\\?\D:\a`
+ * A drive path or UNC share with no later colon. Node also calls `\D:\a`, `\foo` and `\\?\D:\a`
  * absolute, but walking up from those can miss a junction or land on another drive.
  */
 const WINDOWS_ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]{2}(?![.?][\\/])[^\\/:]+[\\/][^\\/:])[^:]*$/;
@@ -88,7 +89,7 @@ const WINDOWS_ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]{2}(?![.?][\\/])[^\\/:]+[
  * The path as given when policy can resolve it the way the agent will. Blank strings, non-strings
  * and NUL bytes name no file. A relative path that starts with `~`, has a URL scheme or drive
  * prefix, or uses backslashes on a POSIX host may mean another file to the agent than it does
- * when joined to the working directory.
+ * when joined to the working directory. On Windows `/D:/a` is read as `D:/a`, the file it names.
  */
 export function acpCheckablePath(
   value: unknown,
@@ -99,7 +100,9 @@ export function acpCheckablePath(
   }
   const isWindows = pathApi.sep === "\\";
   if (pathApi.isAbsolute(value)) {
-    return isWindows && !WINDOWS_ABSOLUTE_PATH.test(value) ? undefined : value;
+    if (!isWindows) return value;
+    const path = stripSlashPrefixedWindowsDrive(value);
+    return WINDOWS_ABSOLUTE_PATH.test(path) ? path : undefined;
   }
   if (value.startsWith("~") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return undefined;
   if (value.includes(isWindows ? ":" : "\\")) return undefined;
