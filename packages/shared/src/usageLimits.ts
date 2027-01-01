@@ -364,7 +364,12 @@ const hubRowKey = (
   account: UsageLimitSourceAccount,
 ) =>
   resolveKey(account) ??
-  `${hubIdentity(environmentId, source)}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+  JSON.stringify([
+    hubIdentity(environmentId, source),
+    account.driver,
+    account.id,
+    account.workspaceId,
+  ]);
 
 // Source ids are environment-local, so only a remote endpoint names the same hub across environments.
 function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnapshot): string {
@@ -443,7 +448,7 @@ export function collectLimitAccounts(
     new Set(
       route.sources.flatMap((source) =>
         source.accounts
-          .filter((account) => route.matches(account) && limitsNotice(account.usageLimits) === null)
+          .filter(route.matches)
           .map((account) => hubRowKey(resolveKey, route.environmentId, source, account)),
       ),
     );
@@ -549,12 +554,8 @@ export function collectLimitAccounts(
         : source.label;
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) !== null) continue;
-        const resolved = resolveKey(account);
-        // A resolved account already has an identity; its public key must stay distinct from others'.
-        const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
-        const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
         merge(hubRowKey(resolveKey, environmentId, source, account), {
-          key,
+          key: `${environmentId}:${source.id}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`,
           driver: account.driver,
           displayName: account.email ? null : hubAccountName(account),
           email: account.email,

@@ -178,23 +178,53 @@ describe("resolveThreadDetailsLimits", () => {
     { id: "a.json", email, limits: limitsAt(100) },
     { id: "c.json", email: "extra@example.com", limits: limitsAt(30) },
   ]);
+  const probeFailed: ServerProviderUsageLimits = {
+    checkedAt: stale.checkedAt,
+    windows: [],
+    unavailable: { reason: "probeFailed" },
+  };
 
   it.each([
-    ["the same remote hub", connected([], [refreshed]), 0],
-    ["the only known organization", connected([login(80, "org-a")]), 20],
+    ["the same remote hub", localHub, connected([], [refreshed]), 0],
+    [
+      "a failed local reading",
+      remoteHub("Hub", [{ id: "a.json", email, models: ["opus"], limits: probeFailed }]),
+      connected([], [refreshed]),
+      0,
+    ],
+    [
+      "a filename reused by another driver",
+      remoteHub("Hub", [{ id: "seat.json", models: ["opus"], limits: stale }]),
+      connected(
+        [],
+        [
+          remoteHub("Remote", [
+            {
+              id: "seat.json",
+              driver: ProviderDriverKind.make("cursor"),
+              models: ["grok"],
+              limits: limitsAt(95),
+            },
+          ]),
+        ],
+      ),
+      90,
+    ],
+    ["the only known organization", localHub, connected([login(80, "org-a")]), 20],
     [
       "ambiguous organizations",
+      localHub,
       connected([login(100), login(50, "org-a"), login(80, "org-b")]),
       90,
     ],
   ] as const)(
     "restricts the model route using all reports for %s",
-    (_, options, remainingPercent) => {
+    (_, local, options, remainingPercent) => {
       const result = resolveThreadDetailsLimits(
         instanceId,
         "opus",
         [routed],
-        [localHub],
+        [local],
         now,
         options,
       );
@@ -245,11 +275,6 @@ describe("resolveThreadDetailsLimits", () => {
   });
 
   it("pools hub accounts when a hub-routed instance fails its own probe despite reporting an account email", () => {
-    const probeFailed: ServerProviderUsageLimits = {
-      checkedAt,
-      windows: [],
-      unavailable: { reason: "probeFailed" },
-    };
     const hubClaude = {
       ...routed,
       auth: { ...routed.auth, email: "a@x.com" },
