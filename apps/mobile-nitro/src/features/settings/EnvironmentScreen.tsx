@@ -20,6 +20,7 @@ import {
   CONNECTION_ROUTE_ICONS,
   ENVIRONMENT_ACTIONS,
   environmentPageActions,
+  isReachedPastTunnel,
 } from "@t3tools/client-runtime/environment-page";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import { connectionRouteKind } from "@t3tools/client-runtime/connection";
@@ -27,11 +28,12 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { firstSentence } from "@t3tools/client-runtime/provider-page-text";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
@@ -112,6 +114,26 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
     outdated: entry.serverUpdateRequired === true,
   });
   const routes = useRouteOrder(entry);
+  // The list a launch loads asks too, so only where that got no answer.
+  const isTunnelUnknown = useAtomValue(relayEnvironmentDiscovery.stateValueAtom, (discovered) => {
+    const availability = discovered.environments.get(environmentId)?.availability;
+    return (
+      availability !== undefined &&
+      availability !== "checking" &&
+      Discovery.relayTunnelStatus(discovered, environmentId) === null
+    );
+  });
+  const asksAboutTunnel = isTunnelUnknown && isReachedPastTunnel(entry, access.route);
+  const checkTunnel = useEffectEvent(
+    (id: EnvironmentId) =>
+      void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.check, id, {
+        reportFailure: false,
+      }),
+  );
+  // A machine that is connected another way says nothing about its tunnel.
+  useEffect(() => {
+    if (asksAboutTunnel) checkTunnel(environmentId);
+  }, [asksAboutTunnel, environmentId]);
   const pageRef = useRef<ViewRef | null>(null);
   return (
     <EnvironmentPageContext

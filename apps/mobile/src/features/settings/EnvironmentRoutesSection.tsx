@@ -12,6 +12,7 @@ import {
 import {
   CONNECTION_ROUTE_ICONS,
   connectionRouteStatus,
+  isReachedPastTunnel,
 } from "@t3tools/client-runtime/environment-page";
 import { dropIndex, gapShift, type RowPlace } from "@t3tools/client-runtime/grouped-row-drag";
 import { Discovery } from "@t3tools/client-runtime/relay";
@@ -54,15 +55,11 @@ export function EnvironmentRoutesSection(props: {
   );
   const check = useAtomCommand(relayEnvironmentDiscovery.check, { reportFailure: false });
   const saved = connectionRoutes(entry);
-  const reachedPastTunnel =
-    active !== null &&
-    active.target._tag !== "RelayConnectionTarget" &&
-    saved.some((route) => route.target._tag === "RelayConnectionTarget");
   // Once the account's list is there, which a launch straight into this page gets later.
   const listed = useAtomValue(relayEnvironmentDiscovery.stateValueAtom, (state) =>
     state.environments.has(environmentId),
   );
-  const asksAboutTunnel = reachedPastTunnel && listed;
+  const asksAboutTunnel = isReachedPastTunnel(entry, active) && listed;
   const checkTunnel = useEffectEvent((id: EnvironmentId) => void check(id));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a launch does not ask T3 Connect about the tunnels of machines that are connected another way, so the page that shows one does
   useEffect(() => {

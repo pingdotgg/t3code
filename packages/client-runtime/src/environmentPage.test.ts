@@ -8,7 +8,11 @@ import {
   type ConnectionTarget,
   RelayConnectionTarget,
 } from "./connection/model.ts";
-import { connectionRouteStatus, environmentUpdateView } from "./environmentPage.ts";
+import {
+  connectionRouteStatus,
+  environmentUpdateView,
+  isReachedPastTunnel,
+} from "./environmentPage.ts";
 
 const view = (over: Partial<Parameters<typeof environmentUpdateView>[0]>, refused = false) =>
   environmentUpdateView({
@@ -95,4 +99,11 @@ it("calls the tunnel of a machine on the LAN ready only once T3 Connect says so"
   // Its own connection says enough, and another address is not T3 Connect's to judge.
   expect(status(tunnel, null, tunnel)).toBe("In use");
   expect(status(lan("other"), null)).toBe("Ready");
+
+  // A page asks about the tunnel only then.
+  const saved = { ...lan("lan"), enabled: true, alternateRoutes: [tunnel] };
+  expect(isReachedPastTunnel(saved, lan("lan"))).toBe(true);
+  expect(isReachedPastTunnel(saved, tunnel)).toBe(false);
+  expect(isReachedPastTunnel(saved, null)).toBe(false);
+  expect(isReachedPastTunnel({ ...lan("lan"), enabled: true }, lan("lan"))).toBe(false);
 });

@@ -11,6 +11,7 @@ import {
   type ConnectionRouteKind,
   connectionRouteLabelText,
   connectionRoutes,
+  hasRelayRoute,
 } from "./connection/routes.ts";
 import { managedUpdatesDenial } from "./contractLabels.ts";
 import {
@@ -108,6 +109,16 @@ export function environmentPageLine(
         text: resolve(msg`Can't connect · trying again in ${{ seconds: retryInSeconds }} s`),
       };
 }
+
+/**
+ * Whether a machine is reached another way than through its saved tunnel. Its connection then says
+ * nothing about the tunnel, so a page that shows one asks T3 Connect.
+ */
+export const isReachedPastTunnel = (
+  entry: ConnectionCatalogEntry,
+  active: ConnectionRoute | null,
+): boolean =>
+  active !== null && active.target._tag !== "RelayConnectionTarget" && hasRelayRoute(entry);
 
 /** A route's state in one or two words. Null where this device knows nothing about it. */
 export function connectionRouteStatus(
