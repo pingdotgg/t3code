@@ -30,6 +30,29 @@ config.resolver = {
   },
 };
 
+// Load a module where it is first used, so a launch evaluates what Home needs and no other screen.
+// A module that acts when it loads needs a bare import (`import "./x"`), which stays in place.
+// Packages load as before: some depend on it, and each use of an inlined import is a lookup that
+// slows Effect's hot loops by 40%.
+const installedPackages = `${path.sep}node_modules${path.sep}`;
+const { getTransformOptions } = config.transformer;
+config.transformer = {
+  ...config.transformer,
+  getTransformOptions: async (...args) => {
+    const options = await getTransformOptions(...args);
+    return {
+      ...options,
+      transform: {
+        ...options.transform,
+        // Metro only asks whether a file's path is in the list.
+        inlineRequires: {
+          blockList: new Proxy({}, { has: (_list, file) => file.includes(installedPackages) }),
+        },
+      },
+    };
+  },
+};
+
 module.exports = withUniwindConfig(config, {
   cssEntryFile: "./global.css",
   extraThemes,

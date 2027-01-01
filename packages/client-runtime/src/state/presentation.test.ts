@@ -10,6 +10,7 @@ import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connecti
 import {
   groupUpdates,
   groupUpdatesIn,
+  holdUpdateGroupsForLaunch,
   MAX_GROUP_MS,
   pauseUpdateGroups,
   publishWaitingUpdates,
@@ -158,6 +159,65 @@ describe("grouped environment updates", () => {
     registry.set(sources[0]!, 5);
     expect(seen).toEqual([73, 74]);
     pauseUpdateGroups(false);
+    registry.dispose();
+  });
+
+  it("does not hold cached or fresh environments back for the values that change with them", () => {
+    vi.useFakeTimers();
+    const registry = AtomRegistry.make();
+    groupUpdatesIn(registry);
+    const shells = Array.from({ length: 3 }, () => Atom.make("unread"));
+    const noise = Atom.make(0);
+    const grouped = shells.map((shell) =>
+      groupUpdates(shell, {
+        loaded: (value) => value !== "unread",
+        awaited: (previous, next) => next === "live" && previous !== "live",
+      }),
+    );
+    const list = Atom.make((get) => grouped.map((shell) => get(shell)).join());
+    const seen: Array<string> = [];
+    registry.subscribe(list, (value) => seen.push(value));
+    const noiseSeen: Array<number> = [];
+    registry.subscribe(groupUpdates(noise), (value) => noiseSeen.push(value));
+    registry.get(list);
+    const firstFrameDrawn = holdUpdateGroupsForLaunch();
+
+    // No timer runs between the last cache read and the first render, so none may be needed.
+    registry.set(shells[0]!, "cached");
+    registry.set(shells[1]!, "cached");
+    vi.advanceTimersByTime(MAX_GROUP_MS);
+    expect(seen).toEqual([]);
+    registry.set(shells[2]!, "cached");
+    expect(seen).toEqual(["cached,cached,cached"]);
+    vi.advanceTimersByTime(1);
+
+    // An environment that connects before the first frame is drawn does not redraw it.
+    registry.set(noise, -1);
+    vi.advanceTimersByTime(MAX_GROUP_MS);
+    expect(noiseSeen).toEqual([]);
+    firstFrameDrawn();
+    expect(noiseSeen).toEqual([-1]);
+    vi.advanceTimersByTime(1);
+
+    // Connections report something all the time while the first environments come up to date.
+    const report = (ms: number) => {
+      for (let passed = 0; passed < ms; passed += 10) {
+        registry.update(noise, (count) => count + 1);
+        vi.advanceTimersByTime(10);
+      }
+    };
+    registry.set(shells[0]!, "live");
+    report(20);
+    registry.set(shells[1]!, "live");
+    report(40);
+    expect(seen).toEqual(["cached,cached,cached", "live,live,cached"]);
+
+    // Once they are, their changes share the longer groups again.
+    registry.set(shells[0]!, "live again");
+    report(100);
+    expect(seen).toHaveLength(2);
+    vi.advanceTimersByTime(MAX_GROUP_MS);
+    expect(seen.at(-1)).toBe("live again,live,cached");
     registry.dispose();
   });
 });

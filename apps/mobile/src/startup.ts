@@ -1,4 +1,8 @@
-import { pauseUpdateGroups } from "@t3tools/client-runtime/state/grouped-updates";
+import { runWhenFibersWait } from "@t3tools/client-runtime/platform";
+import {
+  holdUpdateGroupsForLaunch,
+  pauseUpdateGroups,
+} from "@t3tools/client-runtime/state/grouped-updates";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as SplashScreen from "expo-splash-screen";
@@ -11,6 +15,7 @@ import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
+import { whenLaunchSettled } from "./lib/launchSettled";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
 import { shellCachesReadAtom } from "./state/shell";
@@ -108,6 +113,9 @@ function pauseUpdateGroupsInBackground(): () => void {
   return () => subscription.remove();
 }
 
+// Holds from now until the first frame is drawn.
+void whenLaunchSettled().then(holdUpdateGroupsForLaunch());
+
 const startupDisposers = [
   pauseUpdateGroupsInBackground(),
   // Mounts the connection catalog and fans out to each enabled environment's cached shell
@@ -173,7 +181,11 @@ export function waitForEarlyStartup(): Promise<void> {
         done();
         return;
       }
-      yieldTimer = setTimeout(done, CONNECTION_KICKOFF_YIELD_MS);
+      // The cap is for storage that does not answer. With many machines the kickoff can take
+      // longer, and one that has not started its reads by now waits for all of App to load.
+      if (capTimer !== null) clearTimeout(capTimer);
+      capTimer = null;
+      yieldTimer = setTimeout(() => runWhenFibersWait(done), CONNECTION_KICKOFF_YIELD_MS);
     };
 
     capTimer = setTimeout(done, EARLY_STARTUP_CAP_MS);

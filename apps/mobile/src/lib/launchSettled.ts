@@ -1,5 +1,6 @@
 interface LaunchSettledState {
   readonly settled: Promise<void>;
+  isSettled: boolean;
   readonly settle: () => void;
 }
 
@@ -12,7 +13,7 @@ function createState(): LaunchSettledState {
   const settled = new Promise<void>((resolve) => {
     settle = resolve;
   });
-  return { settled, settle };
+  return { settled, settle, isSettled: false };
 }
 
 const globalState = globalThis as { [stateKey]?: LaunchSettledState };
@@ -27,6 +28,11 @@ export function whenLaunchSettled(): Promise<void> {
   return state.settled;
 }
 
+export function launchIsSettled(): boolean {
+  return state.isSettled;
+}
+
 export function markLaunchSettled(): void {
+  state.isSettled = true;
   state.settle();
 }

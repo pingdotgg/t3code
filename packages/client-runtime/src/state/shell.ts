@@ -134,6 +134,8 @@ function createEnvironmentShellProgressAtoms(
 export function createEnvironmentShellAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentShells.EnvironmentShells | R, E>,
 ) {
+  const stateOf = (result: AsyncResult.AsyncResult<EnvironmentShellState, unknown>) =>
+    AsyncResult.getOrElse(result, () => EMPTY_SHELL_STATE);
   const stateAtom = Atom.family((environmentId: EnvironmentId) =>
     groupUpdates(
       runtime.atom(
@@ -146,13 +148,19 @@ export function createEnvironmentShellAtoms<R, E>(
           initialValue: EMPTY_SHELL_STATE,
         },
       ),
+      {
+        // The placeholder stands until the environment has read its cached shell.
+        loaded: (result) => stateOf(result) !== EMPTY_SHELL_STATE,
+        awaited: (previous, next) =>
+          stateOf(next).status === "live" && stateOf(previous).status !== "live",
+      },
     ),
   );
 
   const stateValueAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) =>
-      AsyncResult.getOrElse(get(stateAtom(environmentId)), () => EMPTY_SHELL_STATE),
-    ).pipe(Atom.withLabel(`environment-shell-state-value:${environmentId}`)),
+    Atom.make((get) => stateOf(get(stateAtom(environmentId)))).pipe(
+      Atom.withLabel(`environment-shell-state-value:${environmentId}`),
+    ),
   );
 
   const { statusAtom, hasSnapshotAtom } = createEnvironmentShellProgressAtoms(stateValueAtom);

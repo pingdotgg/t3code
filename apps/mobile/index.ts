@@ -7,6 +7,7 @@ import "./src/features/files/text-decoder-polyfill";
 import "./src/i18n/initializeI18n";
 // Record errors thrown while the rest of the app loads.
 import "./src/features/observability/observe";
+import { runWhenFibersWait } from "@t3tools/client-runtime/platform";
 // Pin the splash screen and start storage/connection startup before evaluating App's UI graph.
 import { waitForEarlyStartup } from "./src/startup";
 import { registerRootComponent } from "expo";
@@ -21,17 +22,22 @@ let loadedApp: ComponentType | null = null;
 let loadAppPromise: Promise<ComponentType> | null = null;
 
 function loadApp(): ComponentType {
-  if (loadedApp !== null) return loadedApp;
   require("react-native-gesture-handler");
   const { featureFlags } = require("react-native-screens") as typeof import("react-native-screens");
   // Enables iOS FormSheet sizing for nested native stacks in non-fitToContents sheets.
   featureFlags.experiment.synchronousScreenUpdatesEnabled = true;
-  loadedApp = (require("./src/App") as typeof import("./src/App")).default;
-  return loadedApp;
+  return (require("./src/App") as typeof import("./src/App")).default;
 }
 
 function startAppLoad(): Promise<ComponentType> {
-  loadAppPromise ??= waitForEarlyStartup().then(loadApp);
+  loadAppPromise ??= waitForEarlyStartup().then(async () => {
+    const App = loadApp();
+    // The first render is one long task. Reads that were ready while App loaded start before it,
+    // so they finish during it.
+    await new Promise<void>(runWhenFibersWait);
+    loadedApp = App;
+    return App;
+  });
   return loadAppPromise;
 }
 
