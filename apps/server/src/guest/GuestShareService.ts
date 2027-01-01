@@ -859,14 +859,16 @@ const make = Effect.gen(function* () {
       .find((candidate) => candidate.id === attachmentId);
     const found =
       fromShare ??
-      (yield* orchestrator.getThreadRecords(thread.id, ["messages"]).pipe(
-        Effect.map(({ messages }) =>
-          messages
-            .flatMap((message) => message.attachments ?? [])
-            .find((candidate) => candidate.id === attachmentId),
-        ),
-        Effect.mapError(() => unavailable),
-      )) ??
+      (yield* orchestrator
+        .getThreadRecords(thread.id, ["messages"], { messageAttachmentId: attachmentId })
+        .pipe(
+          Effect.map(({ messages }) =>
+            messages
+              .flatMap((message) => message.attachments ?? [])
+              .find((candidate) => candidate.id === attachmentId),
+          ),
+          Effect.mapError(() => unavailable),
+        )) ??
       // A fork shows its source's earlier messages, which stay in the source thread.
       (thread.forkedFrom === null
         ? undefined

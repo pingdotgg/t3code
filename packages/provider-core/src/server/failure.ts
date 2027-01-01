@@ -165,6 +165,7 @@ function curatedCauseMessages(cause: unknown): {
             code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
           };
         case "ClaudeBackgroundWorkBlocksQueryReplacementError":
+        case "CursorBackgroundWorkBlocksRestartError":
           return {
             known: stringField(cause, "message"),
             category: categoryMessage(),
