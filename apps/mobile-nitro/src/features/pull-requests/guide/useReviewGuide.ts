@@ -46,8 +46,7 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const pending = useRef(false);
-  // A failed read retains the last run, which may already have finished.
-  const running = starting || (error === null && reviewGuideState(data).running);
+  const { running } = reviewGuideState(data, error, starting);
 
   // Refresh on reveal. Stopping the poll after a failed read must not immediately retry it.
   useEffect(() => {

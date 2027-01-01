@@ -14,11 +14,16 @@ import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** The saved guide, whether one is being written, and whether it predates the current head. */
-export function reviewGuideState(data: PullRequestReviewGuideResult | null) {
+export function reviewGuideState(
+  data: PullRequestReviewGuideResult | null,
+  readError: string | null = null,
+  starting = false,
+) {
   const guide = data?.guide ?? null;
   return {
     guide,
-    running: data?.run?._tag === "Running",
+    // A failed read retains the last run. A pending local write still counts as progress.
+    running: starting || (readError === null && data?.run?._tag === "Running"),
     stale: guide !== null && data?.currentHeadSha != null && guide.headSha !== data.currentHeadSha,
     failure:
       data?.run?._tag === "Failed" && data.run.headSha === data.currentHeadSha

@@ -15,7 +15,7 @@ export function guideNoticeState(
   resolve: MessageResolver = mSource,
 ) {
   const { guide, stale, failure } = reviewGuideState(state.data);
-  if (state.running && !state.error) {
+  if (state.running) {
     return {
       kind: "writing" as const,
       title: resolve(msg("Rewriting guide")),

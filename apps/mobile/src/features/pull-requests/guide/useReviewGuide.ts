@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
 import { useAtomValue } from "@effect/atom-react";
 import { useFocusEffect } from "@react-navigation/native";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -37,13 +38,14 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
-  // A failed read keeps the last good answer, whose Running run can no longer be confirmed.
-  const running = starting || (!query.error && query.data?.run?._tag === "Running");
+  const { running } = reviewGuideState(query.data, query.error, starting);
   const refresh = query.refresh;
+  // Keep the focus refresh independent of running so a failed poll won't immediately retry.
   useFocusEffect(() => {
-    if (!guideAtom || !visible) return;
-    refresh();
-    if (!running) return;
+    if (guideAtom && visible) refresh();
+  });
+  useFocusEffect(() => {
+    if (!guideAtom || !visible || !running) return;
     const timer = setInterval(() => {
       // Refreshing interrupts an in-flight read, so a read slower than the interval would never land.
       if (appAtomRegistry.get(guideAtom).waiting) return;
