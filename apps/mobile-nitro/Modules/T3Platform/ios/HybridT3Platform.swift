@@ -283,6 +283,12 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
+  // "j" is the hour symbol the region and the 24-Hour Time switch pick. Hermes's Intl sees neither.
+  func is24HourFormat() throws -> Bool {
+    let hour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .autoupdatingCurrent) ?? ""
+    return hour.contains("H") || hour.contains("k")
+  }
+
   func appVersion() throws -> String {
     let info = Bundle.main.infoDictionary
     let version = info?["CFBundleShortVersionString"] as? String ?? "0.0.0"

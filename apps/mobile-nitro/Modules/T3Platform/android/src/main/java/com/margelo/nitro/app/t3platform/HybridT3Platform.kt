@@ -325,6 +325,9 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     activeUploads.remove(id)?.cancel()
   }
 
+  override fun is24HourFormat(): Boolean =
+    android.text.format.DateFormat.is24HourFormat(AndroidHost.context)
+
   override fun appVersion(): String {
     val context = AndroidHost.context
     val info = context.packageManager.getPackageInfo(context.packageName, 0)

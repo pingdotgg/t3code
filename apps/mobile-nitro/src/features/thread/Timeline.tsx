@@ -8,7 +8,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -89,6 +88,7 @@ import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
+import { useMessageTimeFormatter } from "../../platform/messageTime.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import type { DraftAttachment } from "../../state/composerAttachments.ts";
@@ -222,11 +222,6 @@ function shortDateTimeFormat(): Intl.DateTimeFormat {
     minute: "2-digit",
   });
   return shortDateTime;
-}
-
-/** apps/mobile's message timestamp: time for today, with the day and month before that. */
-export function formatMessageTime(iso: string): string {
-  return formatMessageTimestamp(iso);
 }
 
 // apps/mobile's workRowSymbolName.
@@ -685,6 +680,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
+  const formatMessageTime = useMessageTimeFormatter();
   const { threadRef, toggleRow } = useActions();
   const { message } = props.entry;
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
@@ -846,6 +842,7 @@ const UserMessage = memo(function UserMessage(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
+  const formatMessageTime = useMessageTimeFormatter();
   const { threadRef } = useActions();
   const { message } = props.entry;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -1032,6 +1029,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const formatMessageTime = useMessageTimeFormatter();
   const { threadRef, workspaceRoot, canQuote, onQuote, renderTemplate } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
