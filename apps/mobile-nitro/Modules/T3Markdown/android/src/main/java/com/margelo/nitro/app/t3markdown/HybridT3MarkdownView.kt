@@ -2396,6 +2396,8 @@ internal class MarkdownImageSpan(
     textPaint.textSize = 12f * density
   }
 
+  fun containsPoint(x: Float, y: Float): Boolean = rect.contains(x, y)
+
   private fun loaded(): Bitmap? = bitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
 
   private fun lineWidth(): Float {
