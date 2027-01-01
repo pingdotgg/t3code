@@ -2020,6 +2020,13 @@ describe("MessagesTimeline agent messages", () => {
         expect(match.top).toBeGreaterThanOrEqual(box.top);
         expect(match.bottom).toBeLessThanOrEqual(box.bottom);
       });
+
+      const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
+      await screen.rerender(<MessagesTimeline {...props} />);
+      const match = range.getBoundingClientRect();
+      const box = bubble.getBoundingClientRect();
+      expect(match.top).toBeGreaterThanOrEqual(box.top);
+      expect(match.bottom).toBeLessThanOrEqual(box.bottom);
     },
   );
 });
