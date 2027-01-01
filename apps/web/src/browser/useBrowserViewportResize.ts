@@ -187,7 +187,7 @@ export function useBrowserViewportResize(options: {
     direction: BrowserViewportResizeDirection,
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
-    if (effectiveViewport._tag === "fill") return;
+    if (event.button !== 0 || effectiveViewport._tag === "fill") return;
     event.preventDefault();
     event.stopPropagation();
     if (keyboardCommitTimerRef.current !== null) {
