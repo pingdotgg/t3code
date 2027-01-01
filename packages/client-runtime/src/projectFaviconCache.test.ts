@@ -103,6 +103,36 @@ describe("persistent project favicon cache", () => {
     expect(cache.peek({ ...target, cwd: "/old-1" })).toBe(image);
   });
 
+  it.each(["environment", "all"] as const)(
+    "gives no icon, and saves none, that was asked for before a clear (%s)",
+    async (scope) => {
+      const { storage, load, records, cache: lastLaunch } = fixture();
+      await lastLaunch.resolve(target, url, signal());
+      await lastLaunch.flush();
+      expect(records.size).toBe(1);
+      load.mockClear();
+      const read = Promise.withResolvers<void>();
+      const cache = createProjectFaviconCache({
+        storage: { ...storage, list: () => read.promise.then(storage.list) },
+        load,
+      });
+      // A launch asks for the icons before storage answers.
+      const asked = [null, url].map((value) => cache.resolve(target, value, signal()));
+      // Lets them get as far as that read.
+      await Promise.resolve();
+      const clear = () =>
+        scope === "all" ? cache.clearAll() : cache.clearEnvironment(target.environmentId);
+      const cleared = [clear(), clear()];
+      read.resolve();
+      expect(await Promise.all(asked)).toEqual([null, null]);
+      await Promise.all(cleared);
+      await cache.flush();
+      expect(load).not.toHaveBeenCalled();
+      expect(cache.peek(target)).toBeNull();
+      expect(records.size).toBe(0);
+    },
+  );
+
   it("evicts a stale cached icon when the replacement exceeds cache limits while keeping it on transient failures", async () => {
     const svgHeaders = { "content-type": "image/svg+xml" };
     const fetch = vi.fn(async () => new Response("<svg/>", { headers: svgHeaders }));
