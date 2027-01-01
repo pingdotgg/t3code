@@ -294,6 +294,25 @@ describe("one-time scheduled tasks", () => {
     expect(scheduleFromDraft(draft)).toEqual(schedule);
   });
 
+  it("keeps the offset with the time chosen when switching back to Once", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const once = (runAt: string): ScheduledTask => ({
+      ...legacyTask,
+      schedule: { type: "once", runAt },
+    });
+    const base = taskToDraft(once("2027-11-07T09:30:00.000Z"));
+    const updated = once("2027-11-06T19:00:42.000Z");
+    const saveAfterSwitch = (runAt: string) => {
+      const { draft } = rebaseTaskDraft(
+        { base, draft: { ...base, scheduleMode: "interval", runAt } },
+        updated,
+      );
+      return scheduleFromDraft({ ...draft, scheduleMode: "once" });
+    };
+    expect(saveAfterSwitch(base.runAt)).toEqual(updated.schedule);
+    expect(saveAfterSwitch("2027-11-07T01:35")).toEqual(once("2027-11-07T09:35:00.000Z").schedule);
+  });
+
   it("round-trips the run time through the local date-time input", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
     const runAt = "2026-11-03T17:00:42.000Z";

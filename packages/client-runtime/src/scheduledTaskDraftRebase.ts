@@ -46,7 +46,7 @@ function takeRemote<T extends object>(
 /**
  * A group follows the server until the user changes one of its fields. Its base stays behind from
  * then on, so a later server value that happens to match the user's does not release the group.
- * A kept group's `saved*` field still follows the server: it decides what the save sends.
+ * Webhook baselines follow the server, but `savedRunAt` keeps the edit's offset in a repeated hour.
  * `movedElsewhere` tells whether the server changed a field the user edited: that field is kept.
  */
 function rebaseFields<T extends object>(
@@ -64,7 +64,7 @@ function rebaseFields<T extends object>(
       : keys.filter((key) => !sameValue(session.base[key], session.draft[key]));
     if (kept || edited.length > 0) {
       const baseline = keys.find((key) => String(key).startsWith("saved"));
-      if (baseline !== undefined) {
+      if (baseline !== undefined && baseline !== "savedRunAt") {
         rebased = {
           base: rebased.base,
           draft: { ...rebased.draft, [baseline]: remote[baseline] },
