@@ -1,6 +1,6 @@
 import {
   environmentWriteFailure,
-  type MatrixEnvironment,
+  type WrittenEnvironment,
   writeToEnvironments,
 } from "@t3tools/client-runtime/environment-matrix";
 import { scopedSwitch, type SwitchTarget } from "@t3tools/client-runtime/scoped-switch";
@@ -12,7 +12,7 @@ import { ScopedToggleRow } from "./controls.tsx";
 import { showReason } from "./ProblemRow.tsx";
 
 /** One switch that saves to every environment in scope, and offers a retry where it failed. */
-export function ScopedSettingSwitch<Environment extends MatrixEnvironment>(props: {
+export function ScopedSettingSwitch<Environment extends WrittenEnvironment>(props: {
   readonly icon?: string;
   readonly title: string;
   readonly description?: string;
