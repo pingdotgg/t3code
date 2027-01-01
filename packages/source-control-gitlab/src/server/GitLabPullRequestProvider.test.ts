@@ -1041,7 +1041,7 @@ describe("review decisions", () => {
         expect(listed).not.toHaveProperty("listStates");
         expect(listed.items[0]?.reviewDecision).toBe("changes-requested");
 
-        // Checkouts share the REST fallback on this poll. The next can retry a broken response.
+        // Checkouts on a host share the REST fallback until its version is asked for again.
         const unreadable = yield* providerReading(
           Effect.fail(
             new GitLabPullRequestCli.GitLabMergeRequestReadError({
@@ -1057,7 +1057,7 @@ describe("review decisions", () => {
         yield* unreadable.listChangeRequests({ ...listing, cwd: "/api", repository: "acme/api" });
         expect(graphqlFlags).toEqual([true, false, false]);
         expect(versionReads).toBe(1);
-        yield* TestClock.adjust("6 seconds");
+        yield* TestClock.adjust("6 minutes");
         yield* unreadable.listChangeRequests(listing);
         expect(versionReads).toBe(2);
       }),

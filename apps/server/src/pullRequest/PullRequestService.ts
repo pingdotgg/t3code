@@ -2185,19 +2185,6 @@ const make = Effect.gen(function* () {
       if ("viewer" in result) viewerResults.push(result);
       else batches.push(...result);
     }
-    // Ties are settled by slice order. Keep individual pages in project order before searches,
-    // even when a read grouped non-adjacent projects on the same host.
-    if (selected.some((project) => project.api.listChangeRequestPages !== undefined)) {
-      const positions = new Map(
-        selected
-          .filter((project) => project.api.listChangeRequestsAcross === undefined)
-          .map(({ cursorKey }, index) => [cursorKey, index]),
-      );
-      batches.sort(
-        (a, b) =>
-          (positions.get(a.key) ?? selected.length) - (positions.get(b.key) ?? selected.length),
-      );
-    }
     const viewerByAccount = new Map<string, string>();
     // The first account read on each host, for a client that predates rows carrying their own
     // viewer. Rows read as another account on the host name theirs.

@@ -110,6 +110,8 @@ const PROJECT_MERGE_CAPABILITIES_TTL = Duration.minutes(15);
 const READ_CACHE_CAPACITY = 256;
 /** A host's GitLab version only changes on upgrade. */
 const GRAPHQL_LIST_SUPPORT_TTL = Duration.hours(1);
+/** One failed version read keeps every checkout on its host off GraphQL, so it is asked again sooner. */
+const FAILED_GRAPHQL_LIST_SUPPORT_TTL = Duration.minutes(5);
 
 // Only the version probe is shared. The checkout tells glab where to run it.
 class ListHost {
@@ -187,7 +189,7 @@ export const make = Effect.gen(function* () {
   );
   const graphqlListSupport = yield* Cache.makeWith(
     ({ cwd, host }: ListHost) => {
-      // A hidden version can stay on REST. A temporary outage should only coalesce that poll.
+      // A host whose version read fails may keep failing it; remember REST rather than ask each poll.
       return cli.supportsGraphqlList({ cwd, host }).pipe(
         Effect.catchIf(
           (cause) =>
@@ -204,7 +206,7 @@ export const make = Effect.gen(function* () {
         Exit.isFailure(exit)
           ? Duration.zero
           : exit.value === null
-            ? Duration.seconds(5)
+            ? FAILED_GRAPHQL_LIST_SUPPORT_TTL
             : GRAPHQL_LIST_SUPPORT_TTL,
     },
   );
