@@ -5,16 +5,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-type ServerConfig = {
-  readonly command?: string;
-  readonly args?: ReadonlyArray<string>;
-  readonly url?: string;
-};
-type PolicySubject = { readonly command?: string | undefined; readonly url?: string | undefined };
-
 // The parts of the SDK's internal MCP lease and loader inputs this cache reads.
 interface SdkMcpClient {
-  readonly config: ServerConfig;
   readonly getState: (context: unknown) => Promise<{ readonly kind: string }>;
 }
 interface SdkMcpLease {
@@ -24,8 +16,10 @@ interface SdkMcpLease {
 interface SdkLeaseRequest {
   readonly config: {
     readonly teamSettingsService: {
-      readonly getMcpServerBlockInfo?: (server: PolicySubject) => Promise<unknown>;
-      readonly getMcpNetworkControlsConfig?: (server: PolicySubject) => Promise<unknown>;
+      /** Resolves to undefined when the settings cannot be read. */
+      readonly getTeamAdminSettings?: () => Promise<
+        { readonly toJson: () => Record<string, unknown> } | undefined
+      >;
     };
     readonly initializationCtx: unknown;
     readonly includeProjectMcp?: boolean;
@@ -47,12 +41,23 @@ type LeaseHook = (request: SdkLeaseRequest) => Promise<SdkMcpLease>;
 const MCP_LEASE_HOOK = Symbol.for("@cursor/sdk.mcpLease");
 const leaseHook = new NodeAsyncHooks.AsyncLocalStorage<LeaseHook>();
 
+// Every team setting the SDK 1.7.0 loader reads to decide which servers start and how.
+const TEAM_MCP_SETTINGS = [
+  "allowedMcpConfiguration",
+  "networkAllowlist",
+  "cloudAgentEgressAllowlist",
+  "cloudAgentMcpAllowlistApplied",
+  "mirrorSandboxAllowlistForEgress",
+  "unsandboxUserExtensionStdio",
+  "memberSlackManagedWorkspaces",
+  "memberSlackManagedWorkspacesUnreadable",
+];
+
 interface HeldLease {
   readonly lease: SdkMcpLease;
   readonly borrowed: SdkMcpLease;
   readonly key: string;
-  /** Whether the team policy and the connections are still as they were. */
-  readonly isCurrent: () => Promise<boolean>;
+  readonly lostConnection: () => Promise<boolean>;
 }
 
 const readConfig = (file: string) =>
@@ -72,50 +77,34 @@ function configFiles({ config, session: { workspaceState } }: SdkLeaseRequest) {
   ];
 }
 
-const policySubject = (server: ServerConfig): PolicySubject => ({
-  command:
-    server.command === undefined ? undefined : [server.command, ...(server.args ?? [])].join(" "),
-  url: server.url,
-});
-
-/** What the SDK's team MCP policy decides for each server. The SDK asks only while it builds a lease. */
-async function teamPolicy({ config }: SdkLeaseRequest, servers: ReadonlyArray<PolicySubject>) {
-  const team = config.teamSettingsService;
-  return JSON.stringify(
-    await Promise.all(
-      servers.map((server) =>
-        Promise.all([
-          team.getMcpServerBlockInfo?.(server),
-          team.getMcpNetworkControlsConfig?.(server),
-        ]),
-      ),
-    ),
-  );
+/** The team settings behind the SDK's MCP policy, which it applies only while it builds a lease. */
+async function teamPolicy({ config: { teamSettingsService: team } }: SdkLeaseRequest) {
+  // The loader tries a failed read once more.
+  const settings = (
+    (await team.getTeamAdminSettings?.()) ?? (await team.getTeamAdminSettings?.())
+  )?.toJson();
+  return settings === undefined ? null : TEAM_MCP_SETTINGS.map((name) => settings[name]);
 }
 
 const close = (lease: SdkMcpLease | undefined) => {
   lease?.dispose?.().catch(() => undefined);
 };
 
-async function hold(request: SdkLeaseRequest, key: string, inline: ReadonlyArray<PolicySubject>) {
+async function hold(request: SdkLeaseRequest, key: string) {
   const context = request.config.initializationCtx;
-  // Read before the lease is built, so a policy change during the build is seen on the next turn.
-  const inlinePolicy = await teamPolicy(request, inline);
   const lease = await request.create();
-  const clients = Object.values(await lease.getClients(context));
-  const loaded = clients.map((client) => policySubject(client.config));
-  const loadedPolicy = await teamPolicy(request, loaded);
+  const clients = await lease.getClients(context);
 
   // A server that never connected stays failed, so an unreachable one costs its timeout once.
-  const connected = new Set<SdkMcpClient>();
+  const connected: Array<SdkMcpClient> = [];
   const isReady = (client: SdkMcpClient) =>
     client.getState(context).then(
       (state) => state.kind === "ready",
       () => false,
     );
-  for (const client of clients) {
+  for (const client of Object.values(clients)) {
     void isReady(client).then((ready) => {
-      if (ready) connected.add(client);
+      if (ready) connected.push(client);
     });
   }
 
@@ -126,10 +115,7 @@ async function hold(request: SdkLeaseRequest, key: string, inline: ReadonlyArray
       dispose: async () => undefined,
     }),
     key,
-    isCurrent: async () =>
-      (await teamPolicy(request, inline)) === inlinePolicy &&
-      (await teamPolicy(request, loaded)) === loadedPolicy &&
-      (await Promise.all(Array.from(connected, isReady))).every(Boolean),
+    lostConnection: async () => !(await Promise.all(connected.map(isReady))).every(Boolean),
   } satisfies HeldLease;
 }
 
@@ -157,16 +143,17 @@ export function makeMcpLeaseCache() {
       const hooks = globalThis as Record<symbol, unknown>;
       hooks[MCP_LEASE_HOOK] ??= () => leaseHook.getStore();
       return leaseHook.run(async (request) => {
+        // Read before the lease is built, so a change during the build is seen on the next turn.
         const key = JSON.stringify([
           servers,
-          await Promise.all(configFiles(request).map(readConfig)),
+          await Promise.all([teamPolicy(request), ...configFiles(request).map(readConfig)]),
         ]);
         const current = held;
-        if (current?.key === key && (await current.isCurrent()) && held === current) {
+        if (current?.key === key && !(await current.lostConnection()) && held === current) {
           return current.borrowed;
         }
         release();
-        const next = await hold(request, key, Object.values(servers).map(policySubject));
+        const next = await hold(request, key);
         if (closed) return next.lease;
         held = next;
         return next.borrowed;

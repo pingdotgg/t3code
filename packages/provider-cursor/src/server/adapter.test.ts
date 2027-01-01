@@ -2076,7 +2076,7 @@ describe("CursorAdapter", () => {
       const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
         Effect.provide(CursorSdk.layer),
       );
-      backend.teamPolicy = { blockAllMcp: false };
+      backend.teamPolicy = {};
       const openedAt = Date.parse("2030-01-01T00:00:00.000Z");
       yield* Effect.acquireRelease(
         Effect.sync(() => vi.setSystemTime(openedAt)),
@@ -2131,8 +2131,15 @@ describe("CursorAdapter", () => {
       assert.deepEqual((yield* turn("two")).connections, ["/t3 Bearer two", "/wiki"]);
 
       // The SDK rereads team settings after ten minutes.
-      backend.teamPolicy = { blockAllMcp: true };
+      backend.teamPolicy = { allowOnly: `${origin}/t3` };
       vi.setSystemTime(openedAt + 11 * 60_000);
+      assert.deepEqual((yield* turn("two")).connections, ["/t3 Bearer two"]);
+      backend.teamPolicy = {};
+      vi.setSystemTime(openedAt + 22 * 60_000);
+      assert.deepEqual((yield* turn("two")).connections, ["/t3 Bearer two", "/wiki"]);
+
+      backend.teamPolicy = { blockAllMcp: true };
+      vi.setSystemTime(openedAt + 33 * 60_000);
       const blocked = yield* Effect.flip(send("two"));
       assert.deepEqual(CursorAgentSdk.blockedInlineMcpServers(blocked), ["t3-code"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -2708,7 +2715,9 @@ const fakeCursorBackend = Effect.gen(function* () {
   const backend = {
     requestContext,
     models,
-    teamPolicy: undefined as { readonly blockAllMcp: boolean } | undefined,
+    teamPolicy: undefined as
+      | { readonly blockAllMcp?: boolean; readonly allowOnly?: string }
+      | undefined,
   };
   const handleRequest = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
     const chunks: Array<Buffer> = [];
@@ -2741,9 +2750,17 @@ const fakeCursorBackend = Effect.gen(function* () {
             return;
           }
           response.setHeader("content-type", "application/proto");
-          // allowedMcpConfiguration (6) with disableAll (1).
+          // allowedMcpConfiguration (6): disableAll (1), or allowedMcpServers (2) by serverUrl (2).
+          const { blockAllMcp, allowOnly } = backend.teamPolicy;
           response.end(
-            backend.teamPolicy.blockAllMcp ? protoField(6, Buffer.from([0x08, 0x01])) : undefined,
+            protoField(
+              6,
+              blockAllMcp
+                ? Buffer.from([0x08, 0x01])
+                : allowOnly === undefined
+                  ? undefined
+                  : protoField(2, protoField(2, Buffer.from(allowOnly))),
+            ),
           );
           return;
         case "/agent.v1.AgentService/RunSSE":
