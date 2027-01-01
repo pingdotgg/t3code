@@ -2,32 +2,35 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
   PlanId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
 import * as DateTime from "effect/DateTime";
 
 import {
   makeProviderEventRoutingState,
+  makeProviderSnapshotFilter,
   type ProviderEventRouteIdentity,
   type ProviderEventRoutingState,
   routeProviderEvent,
   selectInheritedBackgroundTurnItems,
 } from "./RunExecutionService.ts";
 
-type Event = ProviderAdapter.ProviderAdapterV2Event;
+type Event = ProviderAdapter.ProviderAdapterEvent;
 type WorkflowAgent = NonNullable<OrchestrationV2Subagent["workflow"]>["agents"][number];
 
 const driver = ProviderDriverKind.make("codex");
@@ -88,6 +91,54 @@ const providerTurn = (input: {
     startedAt: at,
     completedAt: null,
   },
+});
+
+it("checkpoints only counters of an unviewed running turn and flushes the latest before settlement", () => {
+  const usage = makeTurnUsageCheckpoints();
+  const root = identityFor("usage");
+  const first = providerTurn({
+    id: ProviderTurnId.make("turn"),
+    providerThreadId: root.providerThreadId,
+    runAttemptId: root.attemptId,
+    status: "running",
+  });
+  assert(first.type === "provider_turn.updated");
+  const update = (usedTokens: number, model = "original") => ({
+    ...first,
+    providerTurn: {
+      ...first.providerTurn,
+      model,
+      tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(at) },
+    },
+  });
+  assert.isFalse(usage.offer(update(1), 0, false).hold);
+  assert.isTrue(usage.offer(update(2), 1, false).hold);
+  const deadline = usage.dueAt();
+  assert.isTrue(usage.offer(update(3), 2, false).hold);
+  assert.isUndefined(usage.takeDue(deadline - 1));
+  assert.deepEqual(usage.takeDue(deadline), update(3));
+  assert.isFalse(usage.offer(update(4), deadline + 1, true).hold);
+  assert.isFalse(usage.offer(update(5, "changed"), deadline + 2, false).hold);
+  assert.isTrue(usage.offer(update(6, "changed"), deadline + 3, false).hold);
+  // Claude's weak ref follows each reply; writing every move would undo the hold.
+  const claude = makeTurnUsageCheckpoints();
+  const replied = (usedTokens: number, nativeId: string) => {
+    const event = update(usedTokens);
+    const nativeTurnRef = { driver, nativeId, strength: "weak" as const };
+    return { ...event, providerTurn: { ...event.providerTurn, nativeTurnRef } };
+  };
+  assert.isFalse(claude.offer(replied(1, "reply-1"), 0, false).hold);
+  assert.isTrue(claude.offer(replied(2, "reply-2"), 1, false).hold);
+  assert.deepEqual(claude.finish(), replied(2, "reply-2"));
+  assert.deepEqual(
+    usage.offer(
+      { ...first, providerTurn: { ...first.providerTurn, status: "interrupted" } },
+      deadline + 4,
+      false,
+    ).flush,
+    update(6, "changed"),
+  );
+  assert.isUndefined(usage.finish());
 });
 
 const assistantMessage = (threadId: ThreadId, runId: RunId | null): Event => ({
@@ -183,6 +234,28 @@ const subagentUpdated = (row: OrchestrationV2Subagent): Event => ({
   subagent: row,
 });
 
+const providerThreadUpdated = (id: ProviderThreadId, appThreadId: ThreadId): Event => ({
+  type: "provider_thread.updated",
+  driver,
+  providerThread: {
+    id,
+    driver,
+    providerInstanceId,
+    providerSessionId: null,
+    appThreadId,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "active",
+    firstRunOrdinal: null,
+    lastRunOrdinal: null,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: at,
+    updatedAt: at,
+  },
+});
+
 const itemBase = (input: {
   readonly id: TurnItemId;
   readonly threadId: ThreadId;
@@ -193,7 +266,7 @@ const itemBase = (input: {
   id: input.id,
   threadId: input.threadId,
   runId: input.runId,
-  nodeId: null,
+  nodeId: NodeId.make(`node:${input.id}`),
   providerThreadId: input.providerThreadId ?? null,
   providerTurnId: null,
   nativeItemRef: null,
@@ -263,9 +336,15 @@ describe("RunExecutionService provider event routing", () => {
     const message = assistantMessage(first.threadId, first.runId);
     assert.isTrue(accepts(message, first, firstAfterTurn));
     assert.isFalse(accepts(message, second, secondAfterTurn));
+    const forward = makeProviderSnapshotFilter(second);
+    assert.isTrue(forward(turn));
+    assert.isFalse(forward(message));
+    assert.isTrue(forward(assistantMessage(second.threadId, second.runId)));
     const terminal = rootTerminal(first, firstTurnId);
     assert.isTrue(accepts(terminal, first, firstAfterTurn));
     assert.isFalse(accepts(terminal, second, secondAfterTurn));
+    assert.isTrue(forward(terminal));
+    assert.isFalse(forward(message));
   });
 
   it("routes only enrolled workflow members after the root turn ends", () => {
@@ -298,6 +377,16 @@ describe("RunExecutionService provider event routing", () => {
     const [lateAccepted, afterLate] = route(childCreated(late, root, root), identity, ended);
     assert.isFalse(lateAccepted);
     assert.isFalse(afterLate.ownedThreadIds.has(late));
+    // Unless it names this run as the one that shows it.
+    const lateFor = (runId: RunId): Event => {
+      const created = childCreated(late, root, root);
+      assert(created.type === "app_thread.created");
+      return { ...created, runId };
+    };
+    assert.isFalse(accepts(lateFor(RunId.make("run:late-child:other")), identity, ended));
+    const [ownAccepted, afterOwn] = route(lateFor(identity.runId), identity, ended);
+    assert.isTrue(ownAccepted);
+    assert.isTrue(accepts(assistantMessage(late, null), identity, afterOwn));
     // Nor is a member nobody enrolled.
     assert.isFalse(accepts(childCreated(member, early, root), identity, ended));
 
@@ -407,14 +496,224 @@ describe("RunExecutionService provider event routing", () => {
       runId: nextRun,
       attemptId: RunAttemptId.make("attempt:handoff:2"),
     };
+    const resumedTurn = ProviderTurnId.make("provider-turn:handoff:2");
     const resumingState = makeProviderEventRoutingState({
       identity: resuming,
-      providerTurnId: ProviderTurnId.make("provider-turn:handoff:2"),
+      providerTurnId: resumedTurn,
     });
     assert.isFalse(accepts(assistantMessage(resumed, null), resuming, resumingState));
-    const [takeAccepted, afterTake] = route(shownBy(resumed, nextRun), resuming, resumingState);
+    const take = shownBy(resumed, nextRun);
+    const [takeAccepted, afterTake] = route(take, resuming, resumingState);
     assert.isTrue(takeAccepted);
     assert.isTrue(accepts(assistantMessage(resumed, null), resuming, afterTake));
+
+    // The pump sees the whole burst before the run processes the handoff.
+    const forward = makeProviderSnapshotFilter(resuming, [sibling], resumedTurn);
+    const descendant = ThreadId.make("thread:handoff:descendant");
+    assert.isTrue(forward(assistantMessage(sibling, null)));
+    assert.isFalse(forward(assistantMessage(resumed, null)));
+    assert.isTrue(forward(take));
+    assert.isTrue(forward(assistantMessage(resumed, null)));
+    assert.isTrue(forward(childCreated(descendant, resumed, root)));
+    assert.isTrue(forward(assistantMessage(descendant, null)));
+    assert.isTrue(forward(rootTerminal(resuming, resumedTurn)));
+    assert.isTrue(forward(assistantMessage(ThreadId.make("thread:other"), null)));
+  });
+
+  it("moves a child's own subagents along with it", () => {
+    const first = identityFor("nested-handoff");
+    const root = first.threadId;
+    const second: ProviderEventRouteIdentity = {
+      ...first,
+      runId: RunId.make("run:nested-handoff:2"),
+      attemptId: RunAttemptId.make("attempt:nested-handoff:2"),
+    };
+    const child = ThreadId.make("thread:nested-handoff:child");
+    const nested = ThreadId.make("thread:nested-handoff:nested");
+    // Claude reports a child's context usage on a provider thread that nothing else names.
+    const usageOf = (thread: ThreadId) =>
+      providerThreadUpdated(ProviderThreadId.make(`provider-thread:${thread}`), thread);
+    const events = [
+      childCreated(child, root, root),
+      childCreated(nested, child, root),
+      usageOf(child),
+      usageOf(nested),
+      subagentUpdated(subagent({ threadId: root, runId: second.runId, childThreadId: child })),
+      childCreated(nested, child, root),
+    ];
+    const after = (identity: ProviderEventRouteIdentity, seen: ReadonlyArray<Event>) =>
+      seen.reduce(
+        (state, event) => route(event, identity, state)[1],
+        makeProviderEventRoutingState({ identity, providerTurnId: null }),
+      );
+
+    const reply = assistantMessage(nested, null);
+    assert.isTrue(accepts(reply, first, after(first, events.slice(0, 2))));
+    // The second run starts after the nested subagent was created.
+    assert.isTrue(accepts(reply, second, after(second, events.slice(4))));
+    assert.isFalse(accepts(reply, first, after(first, events)));
+    for (const usage of [usageOf(child), usageOf(nested)]) {
+      assert.isTrue(accepts(usage, second, after(second, events.slice(4))));
+      assert.isFalse(accepts(usage, first, after(first, events)));
+    }
+  });
+
+  // Codex and OpenCode 1 announce a nested child without naming the run.
+  it("keeps a working child's own subagents with the run that called it after its root turn", () => {
+    const first = identityFor("nested-late");
+    const root = first.threadId;
+    const runOf = (ordinal: number): ProviderEventRouteIdentity => ({
+      ...first,
+      runId: RunId.make(`run:nested-late:${ordinal}`),
+      attemptId: RunAttemptId.make(`attempt:nested-late:${ordinal}`),
+    });
+    const [second, third] = [runOf(2), runOf(3)];
+    const turnId = ProviderTurnId.make("provider-turn:nested-late");
+    const child = ThreadId.make("thread:nested-late:child");
+    const nested = ThreadId.make("thread:nested-late:nested");
+    const deeper = ThreadId.make("thread:nested-late:deeper");
+    const start = (identity: ProviderEventRouteIdentity) =>
+      makeProviderEventRoutingState({ identity, providerTurnId: turnId });
+    const after = (
+      identity: ProviderEventRouteIdentity,
+      state: ProviderEventRoutingState,
+      seen: ReadonlyArray<Event>,
+    ) => seen.reduce((current, event) => route(event, identity, current)[1], state);
+    const owners = (
+      thread: ThreadId,
+      runs: ReadonlyArray<readonly [ProviderEventRouteIdentity, ProviderEventRoutingState]>,
+    ) =>
+      runs
+        .filter(([identity, state]) => accepts(assistantMessage(thread, null), identity, state))
+        .map(([identity]) => identity.runId);
+
+    const call = subagent({ threadId: root, runId: second.runId, childThreadId: child });
+    const handoff = subagentUpdated(call);
+    const nestedCall = subagentUpdated({
+      ...subagent({ threadId: child, runId: second.runId, childThreadId: nested }),
+      runId: null,
+    });
+    const spawns = [
+      childCreated(nested, child, root),
+      nestedCall,
+      childCreated(deeper, nested, root),
+    ];
+    const olderRun = after(first, start(first), [
+      childCreated(child, root, root),
+      ...spawns,
+      rootTerminal(first, turnId),
+      handoff,
+    ]);
+    const callingRun = after(second, start(second), [handoff, rootTerminal(second, turnId)]);
+
+    const runs = [
+      [first, after(first, olderRun, spawns)],
+      [second, after(second, callingRun, spawns)],
+      [third, after(third, start(third), spawns)],
+    ] as const;
+    assert.deepEqual(owners(nested, runs), [second.runId]);
+    assert.deepEqual(owners(deeper, runs), [second.runId]);
+
+    // Once the call ends, the calling run takes in nothing new, so the older run keeps what it has.
+    const settled = [
+      subagentUpdated({ ...call, status: "completed", completedAt: at }),
+      childCreated(nested, child, root),
+    ];
+    assert.deepEqual(
+      owners(nested, [
+        [first, after(first, olderRun, settled)],
+        [second, after(second, callingRun, settled)],
+      ]),
+      [first.runId],
+    );
+  });
+
+  it("keeps a child when an earlier run's call to it is reported again", () => {
+    const older = identityFor("older-call");
+    const root = older.threadId;
+    const newer: ProviderEventRouteIdentity = {
+      ...older,
+      runId: RunId.make("run:older-call:2"),
+      attemptId: RunAttemptId.make("attempt:older-call:2"),
+    };
+    const rootTurnId = ProviderTurnId.make("provider-turn:older-call");
+    const child = ThreadId.make("thread:older-call:child");
+    const providerThreadId = ProviderThreadId.make("provider-thread:older-call:child");
+    const callBy = (identity: ProviderEventRouteIdentity, startedAt: number) => ({
+      ...subagent({
+        threadId: root,
+        runId: identity.runId,
+        childThreadId: child,
+        providerThreadId,
+      }),
+      id: NodeId.make(`node:subagent:${identity.runId}`),
+      startedAt: DateTime.makeUnsafe(startedAt),
+    });
+    // OpenCode 2 reports a call as its node, which names the child's provider thread, then its record.
+    const reported = (call: OrchestrationV2Subagent): ReadonlyArray<Event> => [
+      {
+        type: "node.updated",
+        driver,
+        node: {
+          id: call.id,
+          threadId: call.threadId,
+          runId: call.runId,
+          parentNodeId: call.parentNodeId,
+          rootNodeId: call.parentNodeId,
+          kind: "subagent",
+          status: call.status,
+          countsForRun: false,
+          providerThreadId: call.providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: call.startedAt,
+          completedAt: call.completedAt,
+        },
+      },
+      subagentUpdated(call),
+    ];
+    const olderCall = callBy(older, 1);
+    const handoff = [childCreated(child, root, root), ...reported(callBy(newer, 2))];
+    const settled = reported({ ...olderCall, status: "completed", completedAt: at });
+    const after = (identity: ProviderEventRouteIdentity, seen: ReadonlyArray<Event>) =>
+      seen.reduce(
+        (state, event) => route(event, identity, state)[1],
+        makeProviderEventRoutingState({ identity, providerTurnId: rootTurnId }),
+      );
+    const olderRun = after(older, [
+      childCreated(child, root, root),
+      ...reported(olderCall),
+      rootTerminal(older, rootTurnId),
+      ...handoff,
+    ]);
+    const settledNode = settled[0]!;
+    assert.isTrue(accepts(settledNode, older, olderRun));
+    const runs = [
+      [older, settled.reduce((state, event) => route(event, older, state)[1], olderRun)],
+      [newer, after(newer, [...handoff, ...settled])],
+    ] as const;
+
+    const childUpdates: ReadonlyArray<Event> = [
+      assistantMessage(child, null),
+      providerTurn({
+        id: ProviderTurnId.make("provider-turn:older-call:child"),
+        providerThreadId,
+        runAttemptId: null,
+        status: "running",
+      }),
+      providerThreadUpdated(providerThreadId, child),
+    ];
+    for (const update of childUpdates) {
+      assert.deepEqual(
+        runs
+          .filter(([identity, state]) => accepts(update, identity, state))
+          .map(([run]) => run.runId),
+        [newer.runId],
+        update.type,
+      );
+    }
   });
 
   it("does not route a superseded attempt through a reused provider thread", () => {
@@ -442,11 +741,35 @@ describe("RunExecutionService provider event routing", () => {
     const itemId = TurnItemId.make("turn-item:inherited");
     const initial = makeProviderEventRoutingState({
       identity,
-      inheritedBackgroundTurnItems: [{ id: itemId, runId: prior }],
+      inheritedBackgroundTurnItems: [
+        { id: itemId, runId: prior, nodeId: NodeId.make(`node:${itemId}`) },
+      ],
       providerTurnId: null,
     });
     const inherited = { id: itemId, threadId: identity.threadId, runId: prior };
     const running = itemUpdated(subagentItem({ ...inherited, status: "running" }));
+
+    const nodeCompleted = (id: string, runId = prior): Event => ({
+      type: "node.updated",
+      driver,
+      node: {
+        id: NodeId.make(id),
+        threadId: identity.threadId,
+        runId,
+        parentNodeId: null,
+        rootNodeId: NodeId.make("node:inherited:root"),
+        kind: "tool_call",
+        status: "completed",
+        countsForRun: true,
+        providerThreadId: identity.providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: at,
+        completedAt: at,
+      },
+    });
 
     const [runningAccepted, afterRunning] = route(running, identity, initial);
     assert.isTrue(runningAccepted);
@@ -497,10 +820,20 @@ describe("RunExecutionService provider event routing", () => {
       ),
     );
 
+    const [nodeAccepted, afterNode] = route(
+      nodeCompleted(`node:${itemId}`),
+      identity,
+      afterRunning,
+    );
+    assert.isTrue(nodeAccepted, "the item's node must not stay running after the item ends");
+    assert.isFalse(accepts(nodeCompleted("node:unlisted"), identity, afterRunning));
+    const otherRun = RunId.make("run:inherited:other");
+    assert.isFalse(accepts(nodeCompleted(`node:${itemId}`, otherRun), identity, afterRunning));
+
     const [terminalAccepted, afterTerminal] = route(
       itemUpdated(subagentItem({ ...inherited, status: "completed" })),
       identity,
-      afterRunning,
+      afterNode,
     );
     assert.isTrue(terminalAccepted);
     assert.isFalse(
@@ -629,9 +962,21 @@ describe("RunExecutionService provider event routing", () => {
     });
 
     assert.deepEqual(selected, [
-      { id: TurnItemId.make("turn-item:selection:live"), runId: interrupted.id },
-      { id: TurnItemId.make("turn-item:selection:failed"), runId: failed.id },
-      { id: TurnItemId.make("turn-item:selection:cancelled"), runId: cancelled.id },
+      {
+        id: TurnItemId.make("turn-item:selection:live"),
+        runId: interrupted.id,
+        nodeId: NodeId.make("node:turn-item:selection:live"),
+      },
+      {
+        id: TurnItemId.make("turn-item:selection:failed"),
+        runId: failed.id,
+        nodeId: NodeId.make("node:turn-item:selection:failed"),
+      },
+      {
+        id: TurnItemId.make("turn-item:selection:cancelled"),
+        runId: cancelled.id,
+        nodeId: NodeId.make("node:turn-item:selection:cancelled"),
+      },
     ]);
   });
 });

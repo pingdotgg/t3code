@@ -4,7 +4,7 @@ import type {
   DesktopTelemetryCommitDesktopUpdate,
   DesktopTelemetryCancelDesktopUpdate,
   DesktopUpdateStatusReport,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -154,6 +154,44 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect.each([
+    { current: "1.2.3", cached: "1.2.4", published: "1.2.5" },
+    {
+      current: "1.2.4-nightly.20261001.1",
+      cached: "1.2.4-nightly.20261002.2",
+      published: "1.2.5-nightly.20261003.3",
+    },
+  ])(
+    "refreshes $cached behind a 1.2.5 fleet target without switching tracks",
+    ({ current, cached, published }) => {
+      const harness = makeHarness({
+        appVersion: current,
+        checkForUpdates: Effect.sync(() =>
+          harness.emit("update-available", { version: published }),
+        ),
+        downloadUpdate: Effect.sync(() =>
+          harness.emit("update-downloaded", { version: published }),
+        ),
+      });
+      return runRemoteUpdatesTest(harness, ({ requests, takeTerminalReport }) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            const { changes } = yield* updates.subscribe;
+            harness.emit("update-downloaded", { version: cached });
+            yield* Stream.runHead(changes);
+            yield* Queue.offer(requests, { ...request("newer"), targetVersion: "1.2.5" });
+            yield* TestClock.adjust("1 second");
+            const prepared = yield* takeTerminalReport;
+            assert.equal(prepared.outcome, "ready-to-install");
+            assert.equal(prepared.state.downloadedVersion, published);
+            assert.equal(harness.downloadCount(), 1);
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("refuses an automatic install while another backend runs", () => {
     const installed = Deferred.makeUnsafe<void>();
     const harness = makeHarness({
@@ -215,11 +253,25 @@ describe("DesktopRemoteUpdates", () => {
           assert.isNull(missing.state.downloadedVersion);
           assert.equal(harness.quitAndInstalls(), 0);
 
+          // Nobody asked, so the offer stays a download only the pollers or a person may start.
+          yield* Queue.offer(requests, { ...request("auto-lost"), automatic: true });
+          assert.equal((yield* takeTerminalReport).outcome, "failed");
+
           harness.emit("update-downloaded", { version: "1.2.5", downloadedFile: "/replacement" });
           yield* settle;
           yield* Queue.offer(requests, { ...request("req-2"), automatic: true });
           assert.equal((yield* takeTerminalReport).outcome, "ready-to-install");
+          // A click takes over from an automatic install that is still deciding.
+          yield* Queue.offer(requests, { ...request("click"), targetVersion: "1.2.4" });
+          const clicked = yield* takeTerminalReport;
+          assert.deepEqual(
+            [clicked.outcome, clicked.preparedRequestId],
+            ["ready-to-install", undefined],
+          );
           yield* Queue.offer(commits, { ...commit, requestId: "req-2" });
+          assert.equal((yield* takeTerminalReport).outcome, "failed");
+          assert.equal(harness.quitAndInstalls(), 0);
+          yield* Queue.offer(commits, { version: 1, type: commit.type, requestId: "click" });
           yield* Deferred.await(installed);
           assert.equal(harness.checkCount(), 0);
           assert.equal(harness.downloadCount(), 0);

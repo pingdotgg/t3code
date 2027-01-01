@@ -1,19 +1,17 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  type IssueTrackerKind,
-  ProjectId,
-  type ScopedThreadRef,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
-import { useMessages } from "gt-react";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { type M, mSource, useMessages } from "gt-react";
 import { useContext } from "react";
 
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../diffPanelStore";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import {
   resolveActiveReferenceCopyTarget,
   type ActiveReferenceCopyTarget,
@@ -75,6 +73,7 @@ function readActiveCopyReferenceTarget(
     readonly registry?: AtomRegistry.AtomRegistry | undefined;
     readonly resolve?: MessageResolver | undefined;
   },
+  m: M = mSource,
 ): ActiveReferenceCopyTarget | null {
   const registry = options?.registry ?? appAtomRegistry;
   const resolve = options?.resolve ?? m;
@@ -110,7 +109,7 @@ function readActiveCopyReferenceTarget(
 
   const diffSelection =
     activeSurface?.kind === "diff" && panelRef
-      ? selectThreadDiffPanelSelection(useDiffPanelStore.getState().byThreadKey, panelRef)
+      ? selectThreadDiffPanelSelection(useDiffPanelStore.getState(), panelRef)
       : null;
 
   const sideThreadTitle =
@@ -178,7 +177,7 @@ export function useActiveCopyReferenceReader(
 ): () => ActiveReferenceCopyTarget | null {
   const registry = useContext(RegistryContext);
   const messages = useMessages();
-  return () => readActiveCopyReferenceTarget(input, { registry, resolve: messages });
+  return () => readActiveCopyReferenceTarget(input, { registry, resolve: messages }, messages);
 }
 
 /**
@@ -199,7 +198,7 @@ export function useActiveCopyReferenceTarget(
   );
   const diffSelection = useDiffPanelStore((state) =>
     activeSurface?.kind === "diff" && panelRef
-      ? selectThreadDiffPanelSelection(state.byThreadKey, panelRef)
+      ? selectThreadDiffPanelSelection(state, panelRef)
       : null,
   );
   const panelEnvironmentId =

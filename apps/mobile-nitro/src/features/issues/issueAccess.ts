@@ -7,8 +7,8 @@ import {
   type IssueLabelCandidate,
   type IssueRef,
   IssueTrackerKind,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/issue";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -17,7 +17,7 @@ import { forgeEnvironmentsAtom, issues, mergedIssueLists } from "../../state/for
 import { appAtomRegistry } from "../../state/registry.ts";
 
 /** Params that name one issue, which every issue screen takes. */
-export type IssueParams = Omit<DetailRoutes["Issue"], "title">;
+export type IssueParams = Omit<DetailRoutes["Issue"], "title" | "initialSummary">;
 
 export function issueTarget(params: IssueParams) {
   const input: IssueRef = {
@@ -30,8 +30,12 @@ export function issueTarget(params: IssueParams) {
   return { environmentId: params.environmentId, input };
 }
 
-/** The params without the title, for the screens an issue opens. */
-export function issueIdentity({ title: _, ...identity }: DetailRoutes["Issue"]): IssueParams {
+/** The params without the title and list row, for the screens an issue opens. */
+export function issueIdentity({
+  title: _,
+  initialSummary: _row,
+  ...identity
+}: DetailRoutes["Issue"]): IssueParams {
   return identity;
 }
 

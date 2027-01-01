@@ -1,7 +1,8 @@
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewRecordingInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import { webFrame } from "electron";
 
 import {
   DEFAULT_RECORDING_INPUT_OPTIONS,
@@ -24,9 +25,11 @@ export function installRecordingCursor(
   options: RecordingInputOptions = DEFAULT_RECORDING_INPUT_OPTIONS,
   emit: (input: DesktopPreviewRecordingInput) => void = () => {},
 ) {
-  const style = document.createElement("style");
-  style.textContent =
-    "html, html * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; } @media (prefers-reduced-motion: reduce) { [data-t3code-recording-agent-cursor] { transition: none !important; } }";
+  // The page's CSP can block a <style> element, and the page can overwrite adoptedStyleSheets.
+  // insertCSS sorts before the page's sheets, so :root outranks its `button { cursor: … !important }`.
+  const cssKey = webFrame.insertCSS(
+    ":root, :root * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; } @media (prefers-reduced-motion: reduce) { [data-t3code-recording-agent-cursor] { transition: none !important; } }",
+  );
   const cursor = document.createElement("div");
   cursor.setAttribute("aria-hidden", "true");
   cursor.setAttribute("data-t3code-recording-cursor", "");
@@ -82,7 +85,7 @@ export function installRecordingCursor(
   ]);
   agentArrow.style.transform = "translate(-2px,-2px)";
   agentCursor.appendChild(agentArrow);
-  document.documentElement.append(style, cursor, agentCursor);
+  document.documentElement.append(cursor, agentCursor);
   const cursors = [cursor, agentCursor];
   const raise = () => {
     for (const element of cursors) {
@@ -126,6 +129,7 @@ export function installRecordingCursor(
     agentCursor.style.setProperty("--recording-cursor-background", theme?.background ?? "white");
   };
   let lastKeyLabel: string | null = null;
+  let heldKey: { readonly code: string; readonly withCommand: boolean } | null = null;
   let pointerHeld = false;
   let pointerFrame: number | undefined;
   let pendingPointer: DesktopPreviewRecordingInput | undefined;
@@ -140,6 +144,7 @@ export function installRecordingCursor(
       ? null
       : recordingKeyLabel(input, /Mac/.test(window.navigator.platform));
     lastKeyLabel = label;
+    heldKey = null;
     emit({ type: "key", label, held, width: window.innerWidth });
   };
   const pointer = (
@@ -207,9 +212,14 @@ export function installRecordingCursor(
   const keyDown = (event: KeyboardEvent) => {
     if (event.isComposing || event.repeat) return;
     keyPress(event, true);
+    heldKey = { code: event.code || event.key, withCommand: event.metaKey && event.key !== "Meta" };
   };
-  const keyUp = () => {
-    if (!options.showKeyPresses) return;
+  const keyUp = (event: KeyboardEvent) => {
+    if (!options.showKeyPresses || heldKey === null) return;
+    // macOS never sends keyup for a key pressed with Command, so releasing Command ends it too.
+    const commandReleased = heldKey.withCommand && event.key === "Meta";
+    if (heldKey.code !== (event.code || event.key) && !commandReleased) return;
+    heldKey = null;
     emit({
       type: "key",
       label: recordingKeysAreSensitive(document) ? null : lastKeyLabel,
@@ -218,6 +228,7 @@ export function installRecordingCursor(
     });
   };
   const hide = () => {
+    heldKey = null;
     cursor.style.display = "none";
     pointerHeld = false;
     cancelPendingPointer();
@@ -256,7 +267,7 @@ export function installRecordingCursor(
       window.clearTimeout(agentTimer);
       cursor.remove();
       agentCursor.remove();
-      style.remove();
+      webFrame.removeInsertedCSS(cssKey);
     },
   };
 }

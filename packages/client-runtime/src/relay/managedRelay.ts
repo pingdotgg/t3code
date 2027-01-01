@@ -5,6 +5,7 @@ import {
   type RelayClientDeviceRecord,
   RelayConnectEnvironmentEndpoint,
   type RelayDeviceRegistrationRequest,
+  type RelayDpopAccessTokenResponse,
   RelayDpopAccessTokenScope,
   RelayDpopTokenExchangeGrantType,
   type RelayEnvironmentConnectRequest,
@@ -17,6 +18,7 @@ import {
   RelayExchangeDpopAccessTokenEndpoint,
   RelayGetEnvironmentStatusEndpoint,
   RelayJwtSubjectTokenType,
+  type RelayAgentActivitySnapshotQuery,
   type RelayAgentActivitySnapshotResponse,
   type RelayLiveActivityRegistrationRequest,
   RelayMobileRegistrationScope,
@@ -40,17 +42,18 @@ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as SynchronizedRef from "effect/SynchronizedRef";
+import * as Semaphore from "effect/Semaphore";
 import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpMethod from "effect/http/HttpMethod";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { msg } from "gt-i18n";
-import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
+import { NETWORK_BLOCKING_HINT, RELAY_TIMEOUT_HINT } from "../errors/network.ts";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import { relayRequestFailureText } from "./errorPresentation.ts";
 
@@ -173,7 +176,7 @@ export class ManagedRelayRequestTimeoutError extends Schema.TaggedError<ManagedR
   }
 
   get i18nMessage(): MarkedText {
-    return [REQUEST_TIMED_OUT_TEXT[this.activity], NETWORK_BLOCKING_HINT];
+    return [REQUEST_TIMED_OUT_TEXT[this.activity], RELAY_TIMEOUT_HINT];
   }
 }
 
@@ -370,7 +373,7 @@ export class ManagedRelayDpopSigner extends Context.Service<
   }
 >()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayDpopSigner") {}
 
-export const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
+const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
 
 export interface ManagedRelayAccessTokenCacheEntry {
   readonly accountId: string;
@@ -418,9 +421,11 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly payload: RelayEnvironmentLinkRequest;
     }) => Effect.Effect<RelayEnvironmentLinkResponse, ManagedRelayClientError>;
+    /** With `linkedAt`, `ok` is false when that link is gone. One made since then stays. */
     readonly unlinkEnvironment: (input: {
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+      readonly linkedAt?: string;
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
     readonly getT3ChatLink: (input: {
       readonly clerkToken: string;
@@ -468,9 +473,11 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly payload: RelayLiveActivityRegistrationRequest;
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
-    readonly getAgentActivitySnapshot: (input: {
-      readonly clerkToken: string;
-    }) => Effect.Effect<RelayAgentActivitySnapshotResponse, ManagedRelayClientError>;
+    readonly getAgentActivitySnapshot: (
+      input: RelayAgentActivitySnapshotQuery & {
+        readonly clerkToken: string;
+      },
+    ) => Effect.Effect<RelayAgentActivitySnapshotResponse, ManagedRelayClientError>;
     readonly resetTokenCache: Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayClient") {}
@@ -511,6 +518,35 @@ function proofCreationErrorFields(error: ManagedRelayDpopProofCreationError) {
     url: error.url,
     cause: error,
   };
+}
+
+const RELAY_FAULT_ERRORS: ReadonlySet<string> = new Set<RelayProtectedErrorType["_tag"]>([
+  "RelayInternalError",
+  "RelayEnvironmentLinkUnavailableError",
+]);
+
+/**
+ * The relay gave no decision: it did not answer, could not be reached, or failed (5xx). A host it
+ * can't reach is the host's failure.
+ * False for every refusal, and for any answer this client does not recognize.
+ */
+export function isRelayOutage(error: ManagedRelayClientError): boolean {
+  if (error._tag === "ManagedRelayRequestTimeoutError") return true;
+  if (error._tag !== "ManagedRelayRequestFailedError") return false;
+  if (error.relayError !== undefined) return RELAY_FAULT_ERRORS.has(error.relayError._tag);
+  return error.status === undefined ? error.transportFailed === true : error.status >= 500;
+}
+
+/** The relay says this sign-in or link no longer counts, perhaps in a way only newer clients know. */
+export function isRelayRefusal(error: ManagedRelayClientError): boolean {
+  if (error._tag !== "ManagedRelayRequestFailedError") return false;
+  const { relayError, status } = error;
+  if (relayError === undefined) return status === 401 || status === 403;
+  return (
+    relayError._tag === "RelayAuthInvalidError" ||
+    (relayError._tag === "RelayEnvironmentConnectNotAuthorizedError" &&
+      relayError.reason === "environment_link_not_found")
+  );
 }
 
 function isRejectedDpopAccessToken(error: ManagedRelayClientError): boolean {
@@ -631,10 +667,34 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
   }
   const signer = yield* ManagedRelayDpopSigner;
   const client = yield* HttpApiClient.make(RelayApi, { baseUrl: relayUrl });
+  const serviceScope = yield* Effect.scope;
   const initialTokens = options.accessTokenStore ? yield* options.accessTokenStore.load : [];
-  const cachedTokens = yield* SynchronizedRef.make<
-    ReadonlyArray<ManagedRelayAccessTokenCacheEntry>
-  >(initialTokens.filter((token) => token.clientId === options.clientId));
+  let cache: {
+    /** Counts resets, each of which ends the exchanges and requests before it. */
+    readonly generation: number;
+    readonly tokens: ReadonlyArray<ManagedRelayAccessTokenCacheEntry>;
+  } = {
+    generation: 0,
+    tokens: initialTokens.filter((token) => token.clientId === options.clientId),
+  };
+  const pendingExchanges = new Set<{
+    readonly generation: number;
+    readonly accountId: string;
+    readonly thumbprint: string;
+    readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
+    readonly token: Deferred.Deferred<ManagedRelayAccessTokenCacheEntry, ManagedRelayClientError>;
+  }>();
+  // A save takes the newest tokens once it has the lock, so none writes back what a reset cleared.
+  const storeLock = yield* Semaphore.make(1);
+  let storedTokens = cache.tokens;
+  const saveTokens = storeLock.withPermits(1)(
+    Effect.suspend(() => {
+      const { tokens } = cache;
+      if (options.accessTokenStore === undefined || tokens === storedTokens) return Effect.void;
+      storedTokens = tokens;
+      return options.accessTokenStore.save(tokens);
+    }),
+  );
   const urlBuilder = HttpApiClient.urlBuilder(RelayApi, { baseUrl: relayUrl });
 
   type DpopProofTarget = Pick<ManagedRelayDpopProofInput, "method" | "url">;
@@ -665,7 +725,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     }),
     getAgentActivitySnapshot: (): DpopProofTarget => ({
       method: RelayAgentActivitySnapshotEndpoint.method,
-      url: urlBuilder.mobile.getAgentActivitySnapshot(),
+      url: urlBuilder.mobile.getAgentActivitySnapshot({ query: {} }),
     }),
     registerLiveActivity: (): DpopProofTarget => ({
       method: RelayRegisterLiveActivityEndpoint.method,
@@ -716,8 +776,64 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     },
   );
 
+  /**
+   * The exchange under way that covers these scopes, or a new one. Others run beside it. It
+   * outlives its callers, because one that gives up must not fail the rest.
+   */
+  const joinExchange = (
+    input: {
+      readonly startGeneration: number;
+      readonly clerkToken: string;
+      readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
+      readonly thumbprint: string;
+    },
+    accountId: string,
+    toCacheEntry: (response: RelayDpopAccessTokenResponse) => ManagedRelayAccessTokenCacheEntry,
+  ) =>
+    Effect.suspend(() => {
+      const generation = input.startGeneration;
+      for (const pending of pendingExchanges) {
+        if (
+          pending.generation === generation &&
+          pending.accountId === accountId &&
+          pending.thumbprint === input.thumbprint &&
+          input.scopes.every((scope) => pending.scopes.includes(scope))
+        ) {
+          return Effect.succeed({ token: pending.token, joined: true });
+        }
+      }
+      const pending = {
+        generation,
+        accountId,
+        thumbprint: input.thumbprint,
+        scopes: input.scopes,
+        token: Deferred.makeUnsafe<ManagedRelayAccessTokenCacheEntry, ManagedRelayClientError>(),
+      };
+      pendingExchanges.add(pending);
+      return exchangeAccessToken(input).pipe(
+        Effect.map(toCacheEntry),
+        Effect.tap((token) =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            if (cache.generation !== generation) return;
+            const active = cache.tokens.filter((entry) => entry.expiresAtMillis > now + 5_000);
+            cache = { generation, tokens: [...active, token] };
+          }),
+        ),
+        Effect.onExit((exit) => {
+          pendingExchanges.delete(pending);
+          return Deferred.done(pending.token, exit);
+        }),
+        Effect.andThen(saveTokens),
+        Effect.interruptible,
+        Effect.forkIn(serviceScope, { startImmediately: true }),
+        Effect.as({ token: pending.token, joined: false }),
+      );
+    }).pipe(Effect.uninterruptible);
+
   const obtainAccessToken = Effect.fn("clientRuntime.managedRelay.obtainAccessToken")(
     function* (input: {
+      readonly startGeneration: number;
       readonly clerkToken: string;
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
       readonly thumbprint: string;
@@ -728,21 +844,23 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       });
       const nowMillis = yield* Clock.currentTimeMillis;
       const accountId = yield* relayAccountId(input.clerkToken);
+      const toCacheEntry = (
+        response: RelayDpopAccessTokenResponse,
+      ): ManagedRelayAccessTokenCacheEntry => ({
+        accountId: Option.getOrElse(accountId, () => ""),
+        clientId: options.clientId,
+        relayUrl,
+        thumbprint: input.thumbprint,
+        scopes: input.scopes,
+        accessToken: response.access_token,
+        expiresAtMillis: nowMillis + response.expires_in * 1_000,
+      });
       if (Option.isNone(accountId)) {
         yield* Effect.annotateCurrentSpan({
           "relay.token_cache.result": "bypass",
           "relay.token_cache.bypass_reason": "invalid_subject_token",
         });
-        const response = yield* exchangeAccessToken(input);
-        return {
-          accountId: "",
-          clientId: options.clientId,
-          relayUrl,
-          thumbprint: input.thumbprint,
-          scopes: input.scopes,
-          accessToken: response.access_token,
-          expiresAtMillis: nowMillis + response.expires_in * 1_000,
-        } satisfies ManagedRelayAccessTokenCacheEntry;
+        return toCacheEntry(yield* exchangeAccessToken(input));
       }
       const match = {
         accountId: accountId.value,
@@ -752,54 +870,30 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         scopes: input.scopes,
         nowMillis,
       };
-      const cached = (yield* SynchronizedRef.get(cachedTokens)).find((token) =>
-        tokenMatches(token, match),
-      );
-      if (cached) {
+      if (cache.generation !== input.startGeneration) {
         yield* Effect.annotateCurrentSpan({
-          "relay.token_cache.result": "hit",
+          "relay.token_cache.result": "bypass",
+          "relay.token_cache.bypass_reason": "reset_during_obtain",
         });
-        return cached;
+        return toCacheEntry(yield* exchangeAccessToken(input));
       }
-      return yield* SynchronizedRef.modifyEffect(cachedTokens, (tokens) =>
-        Effect.gen(function* () {
-          const lookupMillis = yield* Clock.currentTimeMillis;
-          const activeTokens = tokens.filter(
-            (token) => token.expiresAtMillis > lookupMillis + 5_000,
-          );
-          const cached = activeTokens.find((token) =>
-            tokenMatches(token, { ...match, nowMillis: lookupMillis }),
-          );
-          if (cached) {
-            yield* Effect.annotateCurrentSpan({
-              "relay.token_cache.result": "hit",
-            });
-            return [cached, activeTokens] as const;
-          }
-          yield* Effect.annotateCurrentSpan({
-            "relay.token_cache.result": "miss",
-          });
-          const response = yield* exchangeAccessToken(input);
-          const next: ManagedRelayAccessTokenCacheEntry = {
-            accountId: accountId.value,
-            clientId: options.clientId,
-            relayUrl,
-            thumbprint: input.thumbprint,
-            scopes: input.scopes,
-            accessToken: response.access_token,
-            expiresAtMillis: lookupMillis + response.expires_in * 1_000,
-          };
-          const nextTokens = [...activeTokens, next];
-          if (options.accessTokenStore) {
-            yield* options.accessTokenStore.save(nextTokens);
-          }
-          return [next, nextTokens] as const;
-        }),
-      ).pipe(Effect.withSpan("clientRuntime.managedRelay.tokenCacheCriticalSection"));
+      const cached = cache.tokens.find((token) => tokenMatches(token, match));
+      yield* Effect.annotateCurrentSpan({
+        "relay.token_cache.result": cached ? "hit" : "miss",
+      });
+      if (cached) return cached;
+      const join = joinExchange(input, accountId.value, toCacheEntry);
+      const { token, joined } = yield* join;
+      if (!joined) return yield* Deferred.await(token);
+      // It may have hung since before this caller came, so its failure is not this caller's.
+      return yield* Deferred.await(token).pipe(
+        Effect.catch(() => join.pipe(Effect.flatMap((retry) => Deferred.await(retry.token)))),
+      );
     },
   );
 
   const authorize = Effect.fn("clientRuntime.managedRelay.authorize")(function* (input: {
+    readonly startGeneration: number;
     readonly clerkToken: string;
     readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
     readonly target: DpopProofTarget;
@@ -812,6 +906,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     });
     const thumbprint = yield* signer.thumbprint;
     const token = yield* obtainAccessToken({
+      startGeneration: input.startGeneration,
       clerkToken: input.clerkToken,
       scopes: input.scopes,
       thumbprint,
@@ -830,16 +925,13 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
   });
 
   const invalidateAccessToken = Effect.fn("clientRuntime.managedRelay.invalidateAccessToken")(
-    function* (accessToken: string) {
-      return yield* SynchronizedRef.modifyEffect(cachedTokens, (tokens) => {
-        const nextTokens = tokens.filter((token) => token.accessToken !== accessToken);
-        if (nextTokens.length === tokens.length) {
-          return Effect.succeed([false, tokens] as const);
-        }
-        return (
-          options.accessTokenStore ? options.accessTokenStore.save(nextTokens) : Effect.void
-        ).pipe(Effect.as([true, nextTokens] as const));
-      });
+    function* (accessToken: string, startGeneration: number) {
+      if (cache.generation !== startGeneration) return false;
+      const tokens = cache.tokens.filter((token) => token.accessToken !== accessToken);
+      if (tokens.length === cache.tokens.length) return false;
+      cache = { ...cache, tokens };
+      yield* saveTokens;
+      return true;
     },
   );
 
@@ -853,12 +945,15 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       authorization: ManagedRelayAuthorization,
     ) => Effect.Effect<A, ManagedRelayClientError>,
   ): Effect.Effect<A, ManagedRelayClientError> => {
-    const attempt = (refreshRejectedToken: boolean): Effect.Effect<A, ManagedRelayClientError> =>
-      authorize(input).pipe(
+    const attempt = (
+      startGeneration: number,
+      refreshRejectedToken: boolean,
+    ): Effect.Effect<A, ManagedRelayClientError> =>
+      authorize({ ...input, startGeneration }).pipe(
         Effect.flatMap((authorization) =>
           request(authorization).pipe(
             Effect.catchIf(isRejectedDpopAccessToken, (error) =>
-              invalidateAccessToken(authorization.accessToken).pipe(
+              invalidateAccessToken(authorization.accessToken, startGeneration).pipe(
                 Effect.tap((invalidated) =>
                   Effect.annotateCurrentSpan({
                     "relay.token_cache.invalidated": invalidated,
@@ -873,13 +968,15 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
                       )
                     : Effect.void,
                 ),
-                Effect.andThen(refreshRejectedToken ? attempt(false) : Effect.fail(error)),
+                Effect.andThen(
+                  refreshRejectedToken ? attempt(startGeneration, false) : Effect.fail(error),
+                ),
               ),
             ),
           ),
         ),
       );
-    return attempt(true);
+    return Effect.suspend(() => attempt(cache.generation, true));
   };
 
   const mobileRegistrationRequest = <A>(
@@ -965,6 +1062,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           .unlinkEnvironment({
             headers: bearerHeaders(input.clerkToken),
             params: { environmentId: input.environmentId },
+            query: input.linkedAt === undefined ? {} : { linkedAt: input.linkedAt },
           })
           .pipe(
             Effect.mapError(relayRequestError("unlink relay environment")),
@@ -1166,6 +1264,9 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           (authorization) =>
             client.mobile
               .getAgentActivitySnapshot({
+                query: input.liveActivityEnvironmentId
+                  ? { liveActivityEnvironmentId: input.liveActivityEnvironmentId }
+                  : {},
                 headers: dpopHeaders(authorization),
               })
               .pipe(
@@ -1199,11 +1300,16 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       Effect.withSpan("clientRuntime.managedRelay.registerLiveActivity"),
       withRelayClientTracing,
     ),
-    resetTokenCache: SynchronizedRef.set(cachedTokens, []).pipe(
-      Effect.andThen(options.accessTokenStore ? options.accessTokenStore.clear : Effect.void),
-      Effect.withSpan("clientRuntime.managedRelay.resetTokenCache"),
-      withRelayClientTracing,
-    ),
+    resetTokenCache: Effect.suspend(() => {
+      const tokens: typeof cache.tokens = [];
+      cache = { generation: cache.generation + 1, tokens };
+      const clear = Effect.suspend(() => {
+        storedTokens = tokens;
+        return options.accessTokenStore?.clear ?? Effect.void;
+      });
+      // A token from after the reset can have been saved before the lock was free.
+      return storeLock.withPermits(1)(clear).pipe(Effect.andThen(saveTokens));
+    }).pipe(Effect.withSpan("clientRuntime.managedRelay.resetTokenCache"), withRelayClientTracing),
   });
 });
 

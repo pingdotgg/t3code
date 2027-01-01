@@ -1,5 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  PHONE_ALERT_HOLD_DESCRIPTION,
+  PHONE_ALERT_HOLD_TITLE,
+  phoneAlertHoldTargets,
+} from "@t3tools/client-runtime/phone-alert-hold";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -8,9 +15,14 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import { environmentCatalog } from "../../state/environments.ts";
-import { preferencesAtom, preferencesLoadedAtom } from "../../state/preferences.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment, useEnvironmentsWithScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { showAlert } from "../../ui/uikit.ts";
 import {
@@ -22,9 +34,11 @@ import {
   pushRegistrationAtom,
   readNotificationPermission,
   readPushSessionClerkToken,
+  refreshPushRegistration,
   requestNotificationPermission,
 } from "../notifications/pushRegistration.ts";
 import { ActionRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ScopedSettingSwitch } from "./ScopedSettingSwitch.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 async function alertOpenSettings(title: string, message: string): Promise<void> {
@@ -46,6 +60,35 @@ function isAndroidLiveUpdateSettingsSupported(): boolean {
   }
 }
 
+function PhoneAlertHoldSection() {
+  const m = useMessages();
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const environments = [...presentations].map(([environmentId, presentation]) => ({
+    ...presentation,
+    environmentId,
+    label: presentation.entry.target.label,
+  }));
+  const writable = useEnvironmentsWithScope(environments, AuthSettingsWriteScope);
+  const targets = phoneAlertHoldTargets(environments, (id) => writable.has(id));
+  if (targets.length === 0) return null;
+  return (
+    <GroupedSection footer={m(PHONE_ALERT_HOLD_DESCRIPTION)}>
+      <ScopedSettingSwitch
+        title={m(PHONE_ALERT_HOLD_TITLE)}
+        targets={targets}
+        write={({ environmentId }, on) =>
+          runAtomCommand(
+            appAtomRegistry,
+            serverEnvironment.updateSettings,
+            { environmentId, input: { patch: { holdPhoneAlertsAtComputer: on } } },
+            { reportFailure: false },
+          )
+        }
+      />
+    </GroupedSection>
+  );
+}
+
 /** Settings → Notifications: Device Notifications and iOS Live Activities / Android Live Updates. */
 export function NotificationsScreen() {
   const m = useMessages();
@@ -58,6 +101,7 @@ export function NotificationsScreen() {
   const [permission, setPermission] = useState<NotificationPermission | "checking">("checking");
   const [requesting, setRequesting] = useState(false);
   const [liveActivityUpdating, setLiveActivityUpdating] = useState(false);
+  const [savingOnlyWhenNeeded, setSavingOnlyWhenNeeded] = useState(false);
   const liveActivityWriteInFlight = useRef(false);
 
   const isAndroid = Platform.OS === "android";
@@ -149,6 +193,24 @@ export function NotificationsScreen() {
       mNow(msg("Disable notifications")),
       mNow(msg`Open system Settings to disable notifications for ${{ product: "T3 Code" }}.`),
     );
+  };
+
+  const onOnlyWhenNeededChange = async (notificationsOnlyWhenNeeded: boolean) => {
+    setSavingOnlyWhenNeeded(true);
+    try {
+      // The switch reads memory, so the relay follows it even if the file write fails.
+      await savePreferences({ notificationsOnlyWhenNeeded }).catch(() => undefined);
+      if (!(await refreshPushRegistration())) {
+        void showAlert(
+          mNow(msg("Couldn't update notifications")),
+          mNow(
+            msg`Your choice is saved, but this device could not reach ${{ product: "T3 Connect" }}. It will apply the next time you open the app.`,
+          ),
+        );
+      }
+    } finally {
+      setSavingOnlyWhenNeeded(false);
+    }
   };
 
   const onLiveActivitiesChange = async (enabled: boolean) => {
@@ -278,6 +340,13 @@ export function NotificationsScreen() {
           onChange={onNotificationsChange}
         />
         <ToggleRow
+          title={m(msg("Only when a thread needs you"))}
+          description={m(msg("Approvals, questions and failures. Finished turns stay quiet."))}
+          value={preferencesLoaded ? preferences.notificationsOnlyWhenNeeded : null}
+          disabled={savingOnlyWhenNeeded}
+          onChange={(value) => void onOnlyWhenNeededChange(value)}
+        />
+        <ToggleRow
           title={liveActivityTitle}
           description={liveActivityDescription}
           value={liveActivityChecked}
@@ -313,6 +382,7 @@ export function NotificationsScreen() {
           />
         ) : null}
       </GroupedSection>
+      <PhoneAlertHoldSection />
       {!isSignedIn && accountLoaded ? (
         <Note>
           {m(msg`Sign in to ${{ product: "T3 Connect" }} to receive notifications on this device.`)}

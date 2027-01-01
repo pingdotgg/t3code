@@ -1,7 +1,7 @@
-import type { ListRunsOptions, SDKAgent } from "@cursor/sdk";
+import type { AgentOptions, ListRunsOptions, SDKAgent } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -332,14 +332,12 @@ describe("CursorAgentSdkRunner", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps an agent's background shells and reports each start and end in order", () =>
+  it.effect("reports only the current agent’s background shell starts and exits in order", () =>
     Effect.gen(function* () {
       const start = (conversationId: string, id: number) => {
         let complete: (completion: object) => void = () => {};
         const abort = vi.fn();
-        const kept: unknown = (
-          Reflect.get(globalThis, Symbol.for("@cursor/sdk.backgroundShell")) as Function
-        )({
+        (Reflect.get(globalThis, Symbol.for("@cursor/sdk.backgroundShell")) as Function)({
           conversationId,
           command: "sleep 60",
           shell: {
@@ -349,7 +347,7 @@ describe("CursorAgentSdkRunner", () => {
             onComplete: (listener: typeof complete) => (complete = listener),
           },
         });
-        return { kept, abort, complete: (completion: object) => complete(completion) };
+        return { abort, complete: (completion: object) => complete(completion) };
       };
       const events: Array<object> = [];
       const stops: Array<() => void> = [];
@@ -379,13 +377,12 @@ describe("CursorAgentSdkRunner", () => {
 
       const killed = start("agent-cursor-agent-sdk-test", 10);
       const finished = start("agent-cursor-agent-sdk-test", 20);
-      const foreign = start("agent-someone-else", 30);
+      start("agent-someone-else", 30);
       killed.complete({ code: null, aborted: true });
       finished.complete({ code: 3, aborted: false, outputPath: "/terminals/20.txt" });
       yield* Deferred.await(reported);
       stops[0]!();
 
-      assert.deepStrictEqual([killed.kept, finished.kept, foreign.kept], [true, true, false]);
       assert.strictEqual(killed.abort.mock.calls.length, 1);
       const shell = (id: string, pid: number) => ({ id, pid, command: "sleep 60" });
       assert.deepStrictEqual(events, [
@@ -438,6 +435,59 @@ describe("CursorAgentSdkRunner", () => {
       }));
       const plain = yield* session.send({ message: "plain" });
       assert.equal(yield* plain.steer!("later"), "revert_to_followup");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("passes on the summaries and reconnects the SDK leaves out of onDelta", () =>
+    Effect.gen(function* () {
+      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const session = yield* runner.open({
+        operation: "create",
+        options: {},
+        threadId: ThreadId.make("thread-cursor-agent-sdk-summary"),
+        providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-summary"),
+      });
+      const options = cursorSdkMock.create.mock.lastCall?.[0] as AgentOptions;
+      cursorSdkMock.send.mockImplementationOnce(async () => {
+        options.local?.onConnectionStateChange?.({ state: "reconnecting", attempt: 1 });
+        options.local?.onConnectionStateChange?.({ state: "connected" });
+        const ended = Promise.withResolvers<void>();
+        cursorSdkMock.runWait.mockImplementationOnce(async () => {
+          ended.resolve();
+          return { ...(await cursorSdkMock.runWait()), id: "run-with-summary" };
+        });
+        const run = {
+          id: "run-with-summary",
+          agentId: "agent-cursor-agent-sdk-test",
+          wait: cursorSdkMock.runWait,
+          cancel: cursorSdkMock.runCancel,
+          steer: undefined,
+          // The SDK closes the stream only after the run has ended.
+          stream: async function* () {
+            const ids = { agent_id: "agent", run_id: "run-with-summary" };
+            yield { type: "status", status: "RUNNING", ...ids };
+            yield { type: "summary", status: "running", ...ids };
+            yield { type: "summary", status: "error", ...ids };
+            await ended.promise;
+            yield { type: "summary", status: "completed", fallback: true, ...ids };
+            throw new Error("Live run event buffer overflow");
+          },
+        };
+        return run;
+      });
+      const updates: Array<CursorAgentSdk.CursorAgentSdkUpdate> = [];
+      const run = yield* session.send({
+        message: "continue",
+        onDelta: (update) => Effect.sync(() => void updates.push(update)),
+      });
+      assert.equal((yield* run.wait).status, "finished");
+      assert.deepStrictEqual(updates, [
+        { type: "connection-state", state: "reconnecting", attempt: 1 },
+        { type: "connection-state", state: "connected" },
+        { type: "summary-started" },
+        { type: "summary-completed", failed: true },
+        { type: "summary-completed", fallback: true },
+      ]);
     }).pipe(Effect.provide(layerTest)),
   );
 

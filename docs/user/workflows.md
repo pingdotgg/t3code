@@ -1,8 +1,6 @@
 # Workflows
 
-Workflows (Labs) are durable TypeScript scripts that chain agents, code steps, schedules, webhooks, issue/PR triggers, and human approvals into multi-stage runs that survive server restarts. Each completed step is checkpointed so restarts resume where they left off.
-
-Use a **scheduled task** for a single prompt on a timer or webhook; use a **workflow** for multi-stage pipelines (e.g., triage → fix → approval → release).
+For one prompt use a [scheduled task](./project-settings.md#scheduled-tasks-and-webhooks). Workflows run TypeScript on your server and save completed steps across restarts. Only install workflows you trust.
 
 ## Enable workflows
 
@@ -40,6 +38,10 @@ export default workflow(
 - Filenames may use letters, digits, `-`, `_`, and `.`. Dot-files and subfolders are ignored (put shared helpers in a subfolder; edits to them reload the workflows that import them).
 - **Versioning**: Keep older workflow versions defined while they have unfinished runs; bump `version` to deploy new steps alongside active runs.
 
+## Wait for delegated work
+
+Give `T3.agent` a `returns` schema and ask the agent to call `t3_submit_output` when the result arrives. Otherwise the first turn's last message ends the step. Set `quiet` longer than the expected wait to avoid early reminders. Include waiting and corrections in `timeout`.
+
 ## CLI commands
 
 ```sh
@@ -62,12 +64,6 @@ t3 workflow store set <key> '<json>'
 - `withdraw` cancels an open question so `ask` returns `None`.
 - `store` reads/writes shared state persisted between runs.
 
-## Questions, tags, and subjects
-
-- **Question kinds & tags**: Declare `asks: { kindKey: "Label" }` in workflow options and pass `kind` to `ask(...)` to filter open questions under **Needs you** (and `t3 workflow questions --kind <kind>`). Use `tags([...])` to label runs for filtering.
-- **Rich choices & links**: Pass `links: [{ label, url }]` and choice objects `{ value, description, requireReason }` to require an explanation before answering. Answers record `answeredAt` and `answeredBy`.
-- **Subjects**: Call `subject(issueOrPrOrThreadOrUrl)` (or pass `{ subject }` to `start(...)`) to display and link the target item in run lists, issue/PR views, and `t3 workflow list --subject <url>`. An issue or pull request view, and `--subject`, also show the runs that opened or touched that item, not only the run it is the subject of.
-
 ## Concurrency limits
 
 - **Whole-workflow cap**: Set `concurrency: 4` in workflow options.
@@ -80,11 +76,8 @@ t3 workflow store set <key> '<json>'
 - **Webhooks**: Run `t3 workflow hooks` to get each hook's secret path (prepend your server URL). Deduplicates retries by delivery header (e.g. `X-GitHub-Delivery`), rejects bodies >1 MiB, and rate-limits to 60 runs/min (`429`). Blocked if managed policy disables webhooks.
 - **Issues & PRs**: Triggers automatically on new issues or PRs via **Settings → Source control & issues** (polled ~every minute; only items opened after the workflow first loads).
 
-## Follow runs, agent threads, and failures
+## Follow runs and answer questions
 
-Open **Open workflows** from the command palette (web/desktop). **Needs you** lists the questions waiting on you and moves to the next one once you answer; **All runs** lists recent runs, along with any older ones that still need you. Either way, pick a run to answer its question right there (press a number, then Enter), open its linked issue or pull request with L, read its steps and agent threads, or resume or cancel it. J and K move through the list.
+Keep the original server online and Workflows enabled. In the command palette choose **Open workflows → Needs you**. Select the run, press a choice number and Enter. **All runs** shows steps, agent threads and failures.
 
-- **Agent steps**: Each `agent` step runs in a regular thread (hidden from sidebar lists) that you can open live from the run. Supports custom `workspace`, `runtimeMode`, `interactionMode`, `title`, typed `returns`, and [linked environments](./remote-access.md#link-another-environment).
-- **Retries & pausing**: Failed code steps auto-retry after 5, 20, and 80 minutes (or immediately on **Resume**). Failed or timed-out agent steps pause for manual resume (offline-start failures auto-retry). Cancelling stops active agent turns and child runs permanently.
-- **Skipped runs**: Up to 500 skipped top-level runs are kept per workflow (configurable via **Settings → Labs → Skipped runs kept** or `"workflowSkippedRunsKept"` in `settings.json`).
-- **Always-on requirement**: Runs only advance while the server that started them is online.
+Failed code steps retry after 5, 20 and 80 minutes. Choose **Resume** to retry now or restart a failed agent step. Cancel permanently stops active turns and child runs.

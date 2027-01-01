@@ -1,13 +1,21 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
+import { clearDraftAttachments } from "../../state/composerAttachments.ts";
+import { clearComposerDraft, forgetNewChatTarget } from "../../state/composerDrafts.ts";
+import { newChatDraftAtom, type PendingTask } from "../../state/newChat.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { clearReviewComments } from "../../state/reviewComments.ts";
 import {
   holdQueuedChat,
-  type PendingTask,
+  queuedChatDelivery,
   removeQueuedChat,
   retryQueuedChat,
 } from "../../state/threadOutbox.ts";
@@ -19,33 +27,72 @@ import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
-import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx";
+import { globalVoiceSession } from "../voice/voiceSession.ts";
+import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
+import { themeRowStyles } from "./ThreadListRow.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
 
 /** apps/mobile's confirmation before a pending task leaves the outbox; delivery waits meanwhile. */
 async function confirmDelete(task: PendingTask): Promise<boolean> {
-  const release = holdQueuedChat(task.messageId);
-  try {
+  if ("draft" in task) {
     const confirmed = await confirmAlert({
-      title: mNow(msg("Delete pending task?")),
-      message: mNow(
-        msg`“${{ title: task.title }}” has not been sent yet and will be removed from the outbox.`,
-      ),
-      confirmTitle: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
+      title: mNow(msg("Discard draft?")),
+      message: mNow(msg`“${{ title: task.title }}” will be removed.`),
+      confirmTitle: mNow(msg({ context: "verb, discards a draft" })`Discard`),
       destructive: true,
     });
     if (!confirmed) return false;
-    if (await removeQueuedChat(task.messageId)) return true;
-    alert(mNow(msg("Could not delete pending task")), mNow(msg("The task is being sent.")));
+    globalVoiceSession.cancel(task.draftKey);
+    clearComposerDraft(task.draftKey);
+    forgetNewChatTarget(task.draftKey);
+    clearDraftAttachments(task.draftKey, task.environmentId);
+    clearReviewComments({ environmentId: task.environmentId, threadId: task.draft.threadId });
+    return true;
+  }
+  const release = holdQueuedChat(task.messageId);
+  if (release === null) return false;
+  try {
+    const delivery = queuedChatDelivery(task);
+    if (delivery === "unsent") {
+      const confirmed = await confirmAlert({
+        title: mNow(msg("Delete pending task?")),
+        message: mNow(
+          msg`“${{ title: task.title }}” has not been sent yet and will be removed from the outbox.`,
+        ),
+        confirmTitle: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
+        destructive: true,
+      });
+      if (!confirmed) return false;
+    }
+    const removed = delivery === "sending" ? delivery : await removeQueuedChat(task);
+    if (removed === "sending") {
+      alert(mNow(msg("Could not delete pending task")), mNow(msg("The task is being sent.")));
+      return false;
+    }
+    if (delivery === "sent" || removed === "sent")
+      alert(task.title, mNow(msg("The task had already been sent.")));
+    return true;
+  } catch (error) {
+    alert(
+      mNow(msg("Could not delete pending task")),
+      error instanceof Error
+        ? (errorDisplayMessage(error, mNow) ?? error.message)
+        : mNow(msg("An error occurred.")),
+    );
     return false;
   } finally {
     release();
   }
 }
 
-async function openTask(task: PendingTask, environmentLabel: string | null) {
+export async function openPendingTask(task: PendingTask, environmentLabel: string | null) {
+  if ("draft" in task) {
+    appAtomRegistry.set(newChatDraftAtom, task.draft);
+    openNewChatWithDraft();
+    return;
+  }
   if (task.failure !== undefined) {
     const index = await showAlert(mNow(msg("Could not start thread")), task.failure, [
       { title: mNow(msg("Cancel")), style: "cancel" },
@@ -107,7 +154,7 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
 }
 
 /**
- * apps/mobile's ThreadListV2PendingRow: a new thread still in the outbox, which sends when its
+ * apps/mobile's ThreadListPendingRow: a new thread still in the outbox, which sends when its
  * environment reconnects, or one the server refused, which waits for Retry or Delete.
  */
 export function PendingTaskRow(props: {
@@ -119,6 +166,8 @@ export function PendingTaskRow(props: {
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   /** On the split view's drawer surface: an inset rounded card, like the thread rows. */
   readonly sidebarPane?: boolean;
+  /** The thread jump shortcut, while its modifier is held. */
+  readonly jumpHint?: string | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -132,23 +181,27 @@ export function PendingTaskRow(props: {
       projectId: task.projectId,
     }),
   );
-  const failed = task.failure !== undefined;
+  const isDraft = "draft" in task;
+  const failed = !isDraft && task.failure !== undefined;
+  const deleteLabel = isDraft
+    ? m(msg({ context: "verb, thread action" })`Discard`)
+    : m(msg({ context: "verb, thread action" })`Delete`);
   const menu: MenuEntry[] = [
     ...(failed ? [{ id: "retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }] : []),
     {
       id: "delete",
-      title: m(msg({ context: "verb, thread action" })`Delete`),
+      title: deleteLabel,
       systemImage: "trash",
       destructive: true,
     },
   ];
   const handleAction = (id: string): Promise<boolean> =>
-    id === "retry" ? retryQueuedChat(task.messageId).then(() => true) : confirmDelete(task);
+    id === "retry" && failed ? retryQueuedChat(task.messageId) : confirmDelete(task);
 
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
-      onPress={() => void openTask(task, props.environmentLabel)}
+      onPress={() => void openPendingTask(task, props.environmentLabel)}
       style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
       <View
@@ -194,7 +247,7 @@ export function PendingTaskRow(props: {
                 minHeight: TITLE_LINE_HEIGHT,
               }}
             >
-              <Icon name="exclamationmark.circle" size={13} color={theme.danger} />
+              <Icon name="exclamationmark.circle.fill" size={13} color={theme.danger} />
               <Text fontSize={13} fontWeight="bold" color={theme.danger}>
                 {m(msg({ context: "thread status" })`Failed`)}
               </Text>
@@ -207,7 +260,7 @@ export function PendingTaskRow(props: {
           numberOfLines={failed ? 2 : 1}
           layout={{ marginTop: 4, marginLeft: titleInset }}
         >
-          {task.failure ?? m(msg("Sends on reconnect"))}
+          {isDraft ? m(msg("Draft")) : (task.failure ?? m(msg("Sends on reconnect")))}
         </Text>
         {task.branch !== null || props.environmentLabel !== null ? (
           <View
@@ -220,11 +273,7 @@ export function PendingTaskRow(props: {
             }}
           >
             {props.environmentLabel !== null && props.machine !== undefined ? (
-              <Icon
-                name={ENVIRONMENT_MACHINE_SYMBOLS[props.machine]}
-                size={13}
-                color={tone.tertiary}
-              />
+              <Icon name={MACHINE_SYMBOLS[props.machine]} size={13} color={tone.tertiary} />
             ) : null}
             <Text
               fontSize={13}
@@ -238,6 +287,7 @@ export function PendingTaskRow(props: {
           </View>
         ) : null}
       </View>
+      {props.jumpHint ? <ThreadJumpHintBadge label={props.jumpHint} /> : null}
     </Pressable>
   );
 
@@ -248,13 +298,15 @@ export function PendingTaskRow(props: {
         actions={[
           {
             id: "delete",
-            title: m(msg({ context: "verb, thread action" })`Delete`),
-            accessibilityLabel: m(msg`Delete ${{ title: task.title }}`),
+            title: deleteLabel,
+            accessibilityLabel: isDraft
+              ? m(msg`Discard ${{ title: task.title }}`)
+              : m(msg`Delete ${{ title: task.title }}`),
             systemImage: "trash",
             tone: "danger",
           },
         ]}
-        resetKey={`${task.key}:${task.failure ?? ""}`}
+        resetKey={`${task.key}:${failed ? task.failure : ""}`}
         background={sidebarPane ? theme.drawer : theme.screen}
         {...(sidebarPane
           ? { layout: { marginLeft: 8, marginRight: 8 }, style: rowStyles.sidebarSwipe }

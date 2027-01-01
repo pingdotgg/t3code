@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
-import { CommandId, EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
+  appendAcceptedThreadMessages,
   appendPendingThreadMessages,
   createThreadFeedGrouping,
   selectPendingAcknowledgedMessages,
@@ -62,6 +72,113 @@ describe("pending timeline messages", () => {
     expect(steers[1]).not.toBe(singleSteer[1]);
   });
 
+  it("moves the assistant footer when a later answer arrives in the same run", () => {
+    const group = createThreadFeedGrouping();
+    const [prompt] = appendPendingThreadMessages([], [], [pending("prompt")]);
+    if (prompt?.type !== "message") throw new Error("Expected a prompt");
+    const runId = RunId.make("run");
+    const answer = (id: string) => ({
+      type: "message" as const,
+      id,
+      createdAt: prompt.createdAt,
+      message: { ...prompt.message, role: "assistant" as const, id: MessageId.make(id), runId },
+    });
+    const first = answer("first");
+    const last = answer("last");
+    const initial = group([prompt, first], {});
+    const feed = [prompt, first, last];
+    const appended = group(feed, {});
+    expect(appended[0]).toBe(initial[0]);
+    expect(appended[1]).not.toBe(initial[1]);
+    expect(initial[1]?.terminalAssistant).toBe(true);
+    expect(appended[1]?.terminalAssistant).toBe(false);
+    expect(appended[2]?.terminalAssistant).toBe(true);
+
+    const folded = group([prompt, first], { unfoldedFeed: feed });
+    expect(folded[1]).toBe(appended[1]);
+    const failed = group(feed, { failedRunIds: new Set([runId]) });
+    expect(failed[1]).toBe(appended[1]);
+    expect(failed[2]).not.toBe(appended[2]);
+    expect(failed[2]?.failedRun).toBe(true);
+  });
+
+  it("keeps the assistant footer on the answer when an async message follows it", () => {
+    const group = createThreadFeedGrouping();
+    const [prompt] = appendPendingThreadMessages([], [], [pending("prompt")]);
+    if (prompt?.type !== "message") throw new Error("Expected a prompt");
+    const now = DateTime.makeUnsafe(prompt.createdAt);
+    const reply = (id: string, delivery?: "async") => ({
+      ...prompt,
+      id,
+      message: {
+        ...prompt.message,
+        role: "assistant" as const,
+        id: MessageId.make(id),
+        runId: RunId.make("run"),
+        projectedItem: {
+          position: 0,
+          visibility: "local" as const,
+          sourceThreadId: ThreadId.make("thread"),
+          sourceItemId: TurnItemId.make(id),
+          item: {
+            id: TurnItemId.make(id),
+            type: "assistant_message" as const,
+            threadId: ThreadId.make("thread"),
+            runId: RunId.make("run"),
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            messageId: MessageId.make(id),
+            status: "completed" as const,
+            title: null,
+            text: id,
+            streaming: false,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            ...(delivery ? { delivery } : {}),
+          },
+        },
+      },
+    });
+    const rows = group([prompt, reply("answer"), reply("note", "async")], {});
+    expect(rows.map((row) => row.terminalAssistant)).toEqual([false, true, false]);
+  });
+
+  it("gives the last reply to each prompt the footer when imported replies have no run", () => {
+    const group = createThreadFeedGrouping();
+    const [first, second] = appendPendingThreadMessages(
+      [],
+      [],
+      [pending("first"), pending("second")],
+    );
+    if (first?.type !== "message" || second?.type !== "message") {
+      throw new Error("Expected prompts");
+    }
+    const reply = (id: string) => ({
+      type: "message" as const,
+      id,
+      createdAt: first.createdAt,
+      message: {
+        ...first.message,
+        role: "assistant" as const,
+        id: MessageId.make(id),
+        runId: null,
+      },
+    });
+    const rows = group(
+      [first, reply("progress"), reply("first-answer"), second, reply("second-answer")],
+      {},
+    );
+    expect(rows.filter((row) => row.terminalAssistant).map((row) => row.id)).toEqual([
+      "first-answer",
+      "second-answer",
+    ]);
+  });
+
   it("marks the synthetic creation prompt pending without duplicating it", () => {
     const queued = {
       ...pending("creation"),
@@ -78,6 +195,12 @@ describe("pending timeline messages", () => {
     expect(result).toHaveLength(1);
     expect(result[0]?.pendingMessage).toEqual(queued);
     expect(result[0]?.acknowledged).toBe(false);
+
+    // An audio-only prompt has no text to anchor before the server lists its recording.
+    const accepted = appendAcceptedThreadMessages([], [queued], queued);
+    expect(accepted.map((entry) => entry.id)).toEqual([queued.messageId]);
+    expect(accepted[0]?.pendingMessage).toBe(queued);
+    expect(accepted[0]?.acknowledged).toBe(true);
   });
 
   it("keeps pending messages after newer agent activity in queue order", () => {

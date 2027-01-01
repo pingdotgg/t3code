@@ -53,6 +53,7 @@ describe("resolveCodexFileCitationLink", () => {
     "https://example.com/report.pdf",
     "https://example.com/my%20docs/report.pdf?download=1&page=2#summary",
     "C:\\Users\\test\\report.md",
+    "sandbox:C:/Users/test/report.md",
   ])("preserves supported URIs, absolute paths, and Windows drive paths: %s", (path) => {
     expect(resolveCodexFileCitationLink({ path })?.href).toBe(path);
   });
@@ -64,6 +65,33 @@ describe("resolveCodexFileCitationLink", () => {
         line_range_start: "20",
       })?.href,
     ).toBe("https://example.com/main.ts#L10");
+  });
+
+  it.each(["sandbox:%2Ftmp%2Freport.md", "sandbox:%2ftmp%2freport.md"])(
+    "preserves encoded POSIX sandbox citations and resolves their target: %s",
+    (path) => {
+      const citation = resolveCodexFileCitationLink({ path, line_range_start: "7" });
+      expect(citation).toEqual({
+        path,
+        href: `${path}#L7`,
+        label: "report.md",
+        lineRangeStart: 7,
+      });
+      expect(resolveMarkdownFileLink(citation?.href, "/workspace")).toMatchObject({
+        targetPath: "/tmp/report.md:7",
+        position: { path: "/tmp/report.md", line: 7 },
+      });
+    },
+  );
+
+  it.each([
+    ["sandbox:%5Ctmp%5Creport.md", "./sandbox:%255Ctmp%255Creport.md"],
+    [
+      "sandbox:%2F%2Fserver%2Fshare%2Fnotes.txt",
+      "./sandbox:%252F%252Fserver%252Fshare%252Fnotes.txt",
+    ],
+  ])("keeps rejected encoded sandbox citations escaped as relative paths: %s", (path, href) => {
+    expect(resolveCodexFileCitationLink({ path })?.href).toBe(href);
   });
 });
 

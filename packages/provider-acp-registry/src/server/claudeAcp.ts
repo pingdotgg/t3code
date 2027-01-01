@@ -1,7 +1,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
-import type { AcpAdapterV2SubagentUpdate } from "@t3tools/provider-acp/server/adapter";
+import type { AcpAdapterSubagentUpdate } from "@t3tools/provider-acp/server/adapter";
 
 const decodeAgentInput = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -28,7 +28,7 @@ export function isClaudeProvisionalSubagentTool(tool: AcpToolCallState): boolean
 
 export function extractClaudeSubagentUpdate(
   tool: AcpToolCallState,
-): AcpAdapterV2SubagentUpdate | undefined {
+): AcpAdapterSubagentUpdate | undefined {
   if (tool.data.name !== "Agent" && tool.data.name !== "Task") return;
   const input = decodeAgentInput(tool.data.rawInput);
   if (Option.isNone(input)) return;

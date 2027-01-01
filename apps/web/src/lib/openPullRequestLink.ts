@@ -1,11 +1,12 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { type MouseEvent } from "react";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 
 import {
   resolveChangeRequestLinkTarget,
@@ -16,10 +17,16 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 
 import { canOpenLinksInApp } from "../browser/browserLinkTarget";
 import { useOpenLink } from "../browser/useOpenLink";
+import { clearedIssueSelection } from "../components/issue/issuesSearch.logic";
 import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
-import { PULL_REQUESTS_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+
+import {
+  ISSUES_PANEL_REF,
+  PULL_REQUESTS_PANEL_REF,
+  rightPanelHostRef,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import {
   selectThreadBranchBaseRef,
   selectThreadDiffPanelSelection,
@@ -39,11 +46,14 @@ export function usePullRequestPreviewTarget(
   projectId: ProjectId | undefined,
 ) {
   const projects = useProjects();
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const pullRequestsEnabled = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config !== null,
+  );
   return resolvePullRequestPreviewTarget({
     environmentId,
     projects,
-    pullRequestsEnabled: serverConfig !== null,
+    pullRequestsEnabled,
     url,
     projectId,
   });
@@ -82,6 +92,7 @@ function shouldOpenPullRequestExternally(
 export function useOpenChangeRequestLink(
   threadRef?: ScopedThreadRef,
   panelRef?: ScopedThreadRef,
+  projectId?: ProjectId,
 ): (
   event: Pick<
     MouseEvent<HTMLElement>,
@@ -93,6 +104,7 @@ export function useOpenChangeRequestLink(
   targetEnvironmentId?: EnvironmentId,
   onCommitUnavailable?: () => void,
 ) => boolean {
+  const m = useMessages();
   const navigate = useNavigate();
   const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -116,7 +128,9 @@ export function useOpenChangeRequestLink(
         projectId:
           (clickedThreadRef && clickedThreadRef !== resolvedThreadRef
             ? readThreadShell(clickedThreadRef)?.projectId
-            : undefined) ?? commitThread?.projectId,
+            : undefined) ??
+          projectId ??
+          commitThread?.projectId,
         primaryEnvironmentId,
         lendHostProject: resolvedPanelRef !== undefined,
       });
@@ -143,7 +157,7 @@ export function useOpenChangeRequestLink(
           ...(revealUrl === undefined ? {} : { revealUrl }),
           number,
         });
-        // The pull request list keeps its selection in the URL; the Issues page's panel does not.
+        // The pull request list names the open one in its URL. Issues names only issues, so it clears that.
         if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF) {
           void navigate({
             to: "/pull-requests",
@@ -154,6 +168,13 @@ export function useOpenChangeRequestLink(
               ...pullRequestsSearch,
             }),
             replace: true,
+          });
+        }
+        if (resolvedPanelRef === ISSUES_PANEL_REF && router.state.location.pathname === "/issues") {
+          void navigate({
+            from: "/issues",
+            to: "/issues",
+            search: (previous) => ({ ...previous, ...clearedIssueSelection }),
           });
         }
         return true;
@@ -210,7 +231,7 @@ export function useOpenChangeRequestLink(
       });
       const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
       const selection = selectThreadDiffPanelSelection(
-        useDiffPanelStore.getState().byThreadKey,
+        useDiffPanelStore.getState(),
         resolvedThreadRef,
       );
       void readDiffPreview({
@@ -229,10 +250,8 @@ export function useOpenChangeRequestLink(
             scopedThreadKey(rightPanelHostRef(clickedThreadRef)) !== hostKey ||
             useRightPanelStore.getState().getUserActionRevision(resolvedThreadRef) !==
               userActionRevision ||
-            selectThreadDiffPanelSelection(
-              useDiffPanelStore.getState().byThreadKey,
-              resolvedThreadRef,
-            ) !== selection
+            selectThreadDiffPanelSelection(useDiffPanelStore.getState(), resolvedThreadRef) !==
+              selection
           )
             return;
           if (
@@ -313,6 +332,7 @@ export function startDeferredChangeRequestLinkOpen(panel?: ScopedThreadRef): () 
 }
 
 export function useOpenPrLink(threadRef?: ScopedThreadRef) {
+  const m = useMessages();
   const openChangeRequest = useOpenChangeRequestLink(threadRef);
   const openLink = useOpenLink(threadRef);
   return (event: MouseEvent<HTMLElement>, prUrl: string, targetThreadRef?: ScopedThreadRef) => {

@@ -15,7 +15,8 @@ const TIMERS = {
   scheduledRunLookahead: Duration.minutes(2),
   firstPassDelay: Duration.minutes(2),
   passInterval: Duration.minutes(1),
-  releaseCheckInterval: Duration.hours(1),
+  /** Before trying again after an installation that could not start. */
+  retryDelay: Duration.hours(1),
   /** After this long waiting, only threads, sign-ins, workflows, and recordings hold it back. */
   deferralDeadline: Duration.hours(72),
 };
@@ -24,7 +25,7 @@ const FAST_TIMERS: typeof TIMERS = {
   scheduledRunLookahead: Duration.minutes(1),
   firstPassDelay: Duration.seconds(10),
   passInterval: Duration.seconds(15),
-  releaseCheckInterval: Duration.minutes(1),
+  retryDelay: Duration.minutes(1),
   deferralDeadline: Duration.minutes(5),
 };
 

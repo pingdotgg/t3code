@@ -1,24 +1,21 @@
-import { ServerSelfUpdateError } from "@t3tools/contracts";
+import { ServerSelfUpdateError } from "@t3tools/contracts/server";
 import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { resolveMirrorVersion, resolveNewestVersion } from "../cli/update.ts";
 import * as ServerSelfUpdate from "../cloud/selfUpdate.ts";
 import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
-import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
+import { managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import { holdHooksForRestart } from "../relay/HeldHooksWaker.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -51,9 +48,7 @@ export const layer = Layer.effectDiscard(
     const timers = yield* automaticUpdateTimers;
     const holdHooks = holdHooksForRestart(RESTART_HOOK_HOLD_SECONDS);
     const relayContext = yield* Effect.context<Effect.Services<typeof holdHooks>>();
-    const currentVersion = packageJson.version;
-    const channel = cliReleaseChannelOf(currentVersion);
-    const mirror = managedUpdateMirror(policy);
+    const channel = cliReleaseChannelOf(packageJson.version);
     const skippedPath = path.join(config.baseDir, "runtime", SKIPPED_VERSIONS_FILE);
 
     const skipped = new Set(
@@ -77,8 +72,7 @@ export const layer = Layer.effectDiscard(
       yield* skip(lastOutcome.targetVersion, lastOutcome.reason ?? lastOutcome.status);
     }
 
-    let staged: string | undefined;
-    let nextReleaseCheckAt = 0;
+    let retryAt = 0;
     let waitingSinceMs: number | undefined;
     let lastBlockers = "";
 
@@ -90,35 +84,6 @@ export const layer = Layer.effectDiscard(
       ),
       Effect.orElseSucceed(() => false),
     );
-
-    const download = Effect.gen(function* () {
-      nextReleaseCheckAt =
-        (yield* Clock.currentTimeMillis) + Duration.toMillis(timers.releaseCheckInterval);
-      if (desktop) {
-        // The desktop app checks its own feed; a ready result means the download is on disk.
-        const prepared = yield* selfUpdate
-          .update({ targetVersion: currentVersion })
-          .pipe(Effect.option);
-        staged =
-          Option.isSome(prepared) && prepared.value.targetVersion !== currentVersion
-            ? prepared.value.targetVersion
-            : undefined;
-        return;
-      }
-      const version = yield* mirror === undefined
-        ? resolveNewestVersion(channel)
-        : resolveMirrorVersion(mirror, channel);
-      if (compareExactServiceVersions(version, currentVersion) <= 0 || skipped.has(version)) {
-        staged = undefined;
-        return;
-      }
-      if (staged === version) return;
-      yield* Effect.logInfo("Downloading a server update in the background", {
-        targetVersion: version,
-      });
-      yield* selfUpdate.update({ targetVersion: version, stageOnly: true });
-      staged = version;
-    });
 
     const check = Effect.fn("AutoUpdater.check")(function* (final: boolean) {
       const now = yield* Clock.currentTimeMillis;
@@ -154,7 +119,7 @@ export const layer = Layer.effectDiscard(
       if (desktop) {
         // The token lives a few minutes, so prepare again now; the download is already on disk.
         const result = yield* selfUpdate
-          .update({ targetVersion: currentVersion, automatic: true })
+          .update({ targetVersion, automatic: true })
           .pipe(Effect.result);
         if (Result.isFailure(result)) {
           return yield* logWaiting(targetVersion, result.failure.reason);
@@ -180,22 +145,20 @@ export const layer = Layer.effectDiscard(
         )
         .pipe(Effect.result);
       if (Result.isFailure(result)) {
-        // Keep a deferred download. Other failures wait for the next release check.
-        if (result.failure !== deferred) staged = undefined;
+        if (result.failure !== deferred) {
+          retryAt = (yield* Clock.currentTimeMillis) + Duration.toMillis(timers.retryDelay);
+        }
         return yield* result.failure;
       }
     });
 
     const pass = Effect.gen(function* () {
-      if (!(yield* enabled)) {
+      const staged = (yield* enabled) ? yield* selfUpdate.stagedVersion : undefined;
+      if (staged === undefined || skipped.has(staged)) {
         waitingSinceMs = undefined;
         return;
       }
-      if ((yield* Clock.currentTimeMillis) >= nextReleaseCheckAt) yield* download;
-      if (staged === undefined) {
-        waitingSinceMs = undefined;
-        return;
-      }
+      if ((yield* Clock.currentTimeMillis) < retryAt) return;
       yield* apply(staged);
     }).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Automatic update pass failed", { cause })),

@@ -1,7 +1,23 @@
+import { nextCodeFence } from "./composerCodeFence.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
-import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { markdownCodeRanges, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
+
+// A transcript can shift an open chip. Only follow it if exactly one side still anchors it.
+export function resolveComposerChipRange(
+  original: string,
+  current: string,
+  { source, start, end }: { readonly source: string; readonly start: number; readonly end: number },
+) {
+  if (original.slice(start, end) !== source) return null;
+  if (current === original) return { current, start, end };
+  const before = current.startsWith(original.slice(0, end));
+  const after = current.endsWith(original.slice(start));
+  if (before === after) return null;
+  const offset = after ? current.length - original.length : 0;
+  return { current, start: start + offset, end: end + offset };
+}
 
 /** The formulas a Markdown parser finds in text, as source offsets. */
 export type FindMathRanges = (
@@ -28,6 +44,8 @@ export interface CollectComposerInlineTokensOptions {
   readonly preserveTrailingFrom?: ReadonlyArray<ComposerInlineToken>;
   /** Formulas keep their literal tokens; without it, nothing is read as math. */
   readonly findMath?: FindMathRanges;
+  /** The text's own `collectComposerContextReferences` result, when the caller already has it. */
+  readonly contextReferences?: ReadonlyArray<{ start: number; end: number }>;
 }
 
 export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
@@ -46,6 +64,45 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
+
+/** `items` must be in text order. */
+function excludeMarkdownCode<T extends { readonly start: number; readonly end: number }>(
+  text: string,
+  items: ReadonlyArray<T>,
+): T[] {
+  const last = items.at(-1);
+  if (!last) return [];
+  const lineEnd = text.indexOf("\n", last.end);
+  const source = lineEnd === -1 ? text : text.slice(0, lineEnd);
+  return excludeOverlappingRanges(items, markdownCodeRanges(source));
+}
+
+/** Skills named in Markdown source. In code, `$name` is a variable. */
+export function matchSkillMentions(text: string) {
+  return excludeMarkdownCode(
+    text,
+    Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => ({
+      name: match[2] ?? "",
+      start: match.index + (match[1]?.length ?? 0),
+      end: match.index + match[0].length,
+    })),
+  );
+}
+
+/** Rewrites the skills `matchSkillMentions` finds; `undefined` keeps one as written. */
+export function replaceSkillMentions(text: string, replace: (name: string) => string | undefined) {
+  let result = "";
+  let cursor = 0;
+  for (const { name, start, end } of matchSkillMentions(text)) {
+    result += text.slice(cursor, start) + (replace(name) ?? text.slice(start, end));
+    cursor = end;
+  }
+  return result + text.slice(cursor);
+}
+
+// Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.
+const FORMULA_OPEN_MARKERS = "(（*~";
+const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
@@ -53,15 +110,25 @@ const MAX_FILE_LINK_LABEL_LENGTH = 512;
 // Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
 const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
 const FILE_LINK_TRAILING_CHARS = `*~)"'«“‘‹${MENTION_TRAILING_CHARS}`;
+const FILE_LINK_WRAPPERS = `[(*~"'“‘«»„‚‹›]*`;
+const FILE_LINK_OPEN_SOURCE = `${FILE_LINK_WRAPPERS})\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`;
 const FILE_LINK_OPEN_REGEX = new RegExp(
-  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
+  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})${FILE_LINK_OPEN_SOURCE}`,
   "gu",
 );
+// A link that opens inside another's destination, where an ASCII comma separates them too.
+const NESTED_FILE_LINK_OPEN_REGEX = new RegExp(
+  `((?:,|${SCRIPT_PUNCTUATION.source})${FILE_LINK_OPEN_SOURCE}`,
+  "gu",
+);
+// The second group is set only when the destination holds a `](`, which may open a nested link.
 const FILE_LINK_DESTINATION_REGEX = new RegExp(
-  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+  `(?=[^)\\s])((?:[^)\\s\\]]|\\](?!\\())*)(\\]\\([^)\\s]*)?\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
   "uy",
 );
-const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
+// Stops at the end of an unfinished destination, or before a comma in it that may open a link.
+const UNFINISHED_DESTINATION_REGEX = new RegExp(`(?:[^)\\s,]|,(?!${FILE_LINK_WRAPPERS}\\[))*`, "y");
+const COMMA_FILE_LINK_OPEN_REGEX = new RegExp(`(,${FILE_LINK_OPEN_SOURCE}`, "uy");
 // One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
   `^(?:[${FILE_LINK_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
@@ -96,98 +163,138 @@ function stripTrailingMentionPunctuation(path: string): string {
   return path.slice(0, end);
 }
 
+interface FileLinkMatch {
+  readonly index: number;
+  readonly prefix: string;
+  readonly label: string;
+  readonly encodedPath: string;
+  readonly end: number;
+}
+
 // Full-width punctuation starts a link without a space, so unclosed links in CJK text would rescan
 // to the same `)` or whitespace from every mark. A destination that failed there fails the same
 // way for each later link whose destination starts before it, so those are skipped.
 function* fileLinkMatches(text: string) {
+  if (!text.includes("](")) return;
   const open = new RegExp(FILE_LINK_OPEN_REGEX);
   let failedThrough = -1;
-  for (let match = open.exec(text); match; match = open.exec(text)) {
+  let match = open.exec(text);
+  while (match) {
     const destinationStart = match.index + match[0].length;
     FILE_LINK_DESTINATION_REGEX.lastIndex = destinationStart;
     const destination =
       destinationStart > failedThrough ? FILE_LINK_DESTINATION_REGEX.exec(text) : null;
     if (!destination) {
+      // After a comma in the unfinished destination, a link whose label runs past its end (it has a
+      // space or `)`) is still open. Every other link in there fails where this one did.
+      let afterComma: RegExpExecArray | null = null;
       if (destinationStart > failedThrough) {
-        FILE_LINK_DESTINATION_RUN_REGEX.lastIndex = destinationStart;
-        FILE_LINK_DESTINATION_RUN_REGEX.exec(text);
-        failedThrough = FILE_LINK_DESTINATION_RUN_REGEX.lastIndex;
+        failedThrough = destinationStart;
+        for (;;) {
+          UNFINISHED_DESTINATION_REGEX.lastIndex = failedThrough;
+          UNFINISHED_DESTINATION_REGEX.exec(text);
+          failedThrough = UNFINISHED_DESTINATION_REGEX.lastIndex;
+          if (text[failedThrough] !== ",") break;
+          COMMA_FILE_LINK_OPEN_REGEX.lastIndex = failedThrough;
+          afterComma = COMMA_FILE_LINK_OPEN_REGEX.exec(text) ?? afterComma;
+          failedThrough += 1;
+        }
+        if (afterComma && afterComma.index + afterComma[0].length <= failedThrough) {
+          afterComma = null;
+        }
       }
       open.lastIndex = match.index + 1;
+      match = afterComma ?? open.exec(text);
       continue;
     }
     open.lastIndex = FILE_LINK_DESTINATION_REGEX.lastIndex;
-    yield {
+    const link: FileLinkMatch = {
       index: match.index,
       prefix: match[1] ?? "",
       label: match[2] ?? "",
-      encodedPath: destination[1] ?? "",
+      encodedPath: (destination[1] ?? "") + (destination[2] ?? ""),
       end: open.lastIndex,
     };
+    yield { link, nested: destination[2] ? innermostFileLink(link, destinationStart) : null };
+    match = open.exec(text);
   }
+}
+
+// `（[note](一）[b.md](src/b.md)）` closes the unfinished `[note](` with the `)` of `[b.md](`.
+// The last link opening inside the destination closes there too, and is the one that was meant.
+function innermostFileLink(outer: FileLinkMatch, destinationStart: number): FileLinkMatch | null {
+  const open = new RegExp(NESTED_FILE_LINK_OPEN_REGEX);
+  let innermost: FileLinkMatch | null = null;
+  for (let match = open.exec(outer.encodedPath); match; match = open.exec(outer.encodedPath)) {
+    if (open.lastIndex === outer.encodedPath.length) break;
+    innermost = {
+      index: destinationStart + match.index,
+      prefix: match[1] ?? "",
+      label: match[2] ?? "",
+      encodedPath: outer.encodedPath.slice(open.lastIndex),
+      end: outer.end,
+    };
+  }
+  return innermost;
+}
+
+function fileLinkMention(text: string, match: FileLinkMatch): ComposerInlineToken | null {
+  const { prefix, encodedPath, end } = match;
+  const label = match.label.replace(
+    /\\(.)|&#9(1|3);/g,
+    (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
+  );
+  if (encodedPath.startsWith("//")) return null;
+  let path = encodedPath;
+  try {
+    path = decodeURIComponent(encodedPath);
+  } catch {}
+  const hasExternalScheme = URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path);
+  path = composerFileLinkPath(encodedPath, path);
+  const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const basename = separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
+  if (!path || hasExternalScheme || label !== basename) return null;
+  const start = match.index + prefix.length;
+  return { type: "mention", value: path, source: text.slice(start, end), start, end };
 }
 
 function collectMentionTokens(text: string): ComposerInlineToken[] {
   const matches: ComposerInlineToken[] = [];
 
-  for (const match of fileLinkMatches(text)) {
-    const { prefix } = match;
-    const label = match.label.replace(
-      /\\(.)|&#9(1|3);/g,
-      (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
-    );
-    const { encodedPath } = match;
-    if (encodedPath.startsWith("//")) {
-      continue;
-    }
-    let path = encodedPath;
-    try {
-      path = decodeURIComponent(encodedPath);
-    } catch {}
-    const hasExternalScheme = URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path);
-    path = composerFileLinkPath(encodedPath, path);
-    const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-    const basename = separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
-    if (!path || hasExternalScheme || label !== basename) {
-      continue;
-    }
-    const start = match.index + prefix.length;
-    const { end } = match;
-    matches.push({
-      type: "mention",
-      value: path,
-      source: text.slice(start, end),
-      start,
-      end,
-    });
+  for (const { link, nested } of fileLinkMatches(text)) {
+    // A path may hold a literal `](`, so the whole link stands when the nested one is no file link.
+    const mention = (nested && fileLinkMention(text, nested)) ?? fileLinkMention(text, link);
+    if (mention) matches.push(mention);
   }
 
-  for (const match of text.matchAll(MENTION_TOKEN_REGEX)) {
-    const fullMatch = match[0];
-    const prefix = match[1] ?? "";
-    const quotedPath = match[2];
-    const rawPath = match[3] ?? "";
-    const path =
-      quotedPath !== undefined
-        ? quotedPath.replace(/\\(["\\])/g, "$1")
-        : stripTrailingMentionPunctuation(rawPath);
-    if (
-      !path ||
-      (quotedPath === undefined &&
-        (SCOPED_PACKAGE_REFERENCE_REGEX.test(path) || DECORATOR_CALL_REFERENCE_REGEX.test(path)))
-    ) {
-      continue;
+  if (text.includes("@")) {
+    for (const match of text.matchAll(MENTION_TOKEN_REGEX)) {
+      const fullMatch = match[0];
+      const prefix = match[1] ?? "";
+      const quotedPath = match[2];
+      const rawPath = match[3] ?? "";
+      const path =
+        quotedPath !== undefined
+          ? quotedPath.replace(/\\(["\\])/g, "$1")
+          : stripTrailingMentionPunctuation(rawPath);
+      if (
+        !path ||
+        (quotedPath === undefined &&
+          (SCOPED_PACKAGE_REFERENCE_REGEX.test(path) || DECORATOR_CALL_REFERENCE_REGEX.test(path)))
+      ) {
+        continue;
+      }
+      const start = (match.index ?? 0) + prefix.length;
+      const trimmed = quotedPath === undefined ? rawPath.length - path.length : 0;
+      const end = start + fullMatch.length - prefix.length - trimmed;
+      matches.push({
+        type: "mention",
+        value: path,
+        source: text.slice(start, end),
+        start,
+        end,
+      });
     }
-    const start = (match.index ?? 0) + prefix.length;
-    const trimmed = quotedPath === undefined ? rawPath.length - path.length : 0;
-    const end = start + fullMatch.length - prefix.length - trimmed;
-    matches.push({
-      type: "mention",
-      value: path,
-      source: text.slice(start, end),
-      start,
-      end,
-    });
   }
 
   return matches;
@@ -203,15 +310,23 @@ export function composerMathRanges(
   text: string,
   findMath: FindMathRanges,
   mentions: ReadonlyArray<ComposerInlineToken> = collectMentionTokens(text),
+  contextReferences: ReadonlyArray<{
+    start: number;
+    end: number;
+  }> = collectComposerContextReferences(text),
 ) {
   const links = [
     ...mentions.filter((mention) => mention.type === "mention" && mention.source.startsWith("[")),
-    ...collectComposerContextReferences(text),
+    ...contextReferences,
   ];
-  let masked = text;
-  for (const { start, end } of links) {
-    masked = masked.slice(0, start) + "x".repeat(end - start) + masked.slice(end);
+  let masked = "";
+  let maskedThrough = 0;
+  for (const { start, end } of links.sort((a, b) => a.start - b.start)) {
+    if (end <= maskedThrough) continue;
+    masked += text.slice(maskedThrough, start) + "x".repeat(end - Math.max(start, maskedThrough));
+    maskedThrough = end;
   }
+  masked += text.slice(maskedThrough);
   // CJK writes `$a，$b` without an ASCII space; after a `$` on the same line, read the mark as one
   // so the skill's `$` cannot close a formula (the earlier `$` keeps the line from indenting).
   masked = masked.replace(SKILL_MENTION_PATTERN, (match, prefix: string, _: string, at: number) => {
@@ -221,11 +336,62 @@ export function composerMathRanges(
   });
   // A `$` after emphasis markers opens a skill (`*$review*`), so a formula closing on it is prose.
   const markedSkills = new Set(
-    [...text.matchAll(SKILL_TOKEN_REGEX)]
+    [...text.matchAll(SKILL_MENTION_PATTERN)]
       .filter((match) => /[*~]$/.test(match[1] ?? ""))
       .map((match) => match.index + (match[1] ?? "").length),
   );
-  const ranges = findMath(masked).filter(({ end }) => !markedSkills.has(end - 1));
+  // `$20 ($x$)` and `$review **$x$**` pair the stray `$` with the wrapped formula's opening `$`.
+  // No formula ends in `(`, and emphasis closing right after a formula wraps it, so read again
+  // with those markers as spaces. That reading stands only if each such `$` then opens a formula
+  // and every other formula survives (`$2 + ($是$x$` would lose `$x$`).
+  let ranges = findMath(masked);
+  const openers = new Set<number>();
+  let unwrapped = "";
+  let cursor = 0;
+  for (const { end } of ranges) {
+    const opener = end - 1;
+    let from = opener;
+    while (from > cursor && FORMULA_OPEN_MARKERS.includes(masked.charAt(from - 1))) from -= 1;
+    // Markers open after a space or script punctuation; full-width `（` needs neither.
+    if (
+      from > 0 &&
+      !/\s/.test(masked.charAt(from - 1)) &&
+      !SCRIPT_PUNCTUATION.test(masked.charAt(from - 1))
+    ) {
+      from = masked.indexOf("（", from);
+    }
+    if (from < 0 || from >= opener) continue;
+    WRAPPED_FORMULA_REGEX.lastIndex = opener;
+    if (!WRAPPED_FORMULA_REGEX.test(masked)) continue;
+    const markers = masked.slice(from, opener);
+    const mirrored = [...markers].reverse().join("");
+    if (!/[(（]/.test(markers) && !masked.startsWith(mirrored, WRAPPED_FORMULA_REGEX.lastIndex)) {
+      continue;
+    }
+    openers.add(opener);
+    unwrapped += masked.slice(cursor, from) + " ".repeat(markers.length);
+    cursor = opener;
+  }
+  if (openers.size > 0) {
+    const reread = findMath(unwrapped + masked.slice(cursor));
+    const ends = new Map(reread.map(({ start, end }) => [start, end]));
+    // Some parsers read `($$x$$)` after a stray `$` as `$x$`; that one may grow into `$$x$$`.
+    let wrappedEnd = 0;
+    const stands = ranges.every(({ start, end }) => {
+      if (!openers.has(end - 1)) {
+        if (markedSkills.has(end - 1) || ends.get(start) === end) return true;
+        // `($x$+$y$)` also pairs `$x$`'s closing `$` with `$y$`'s opening one. A formula has a
+        // letter or digit; the `+` joining two formulas does not.
+        const joinsFormulas =
+          start === wrappedEnd - 1 && !/[\p{L}\p{N}]/u.test(masked.slice(start + 1, end - 1));
+        if (!joinsFormulas) return end <= wrappedEnd;
+      }
+      wrappedEnd = ends.get(end - 1) ?? 0;
+      return wrappedEnd > 0;
+    });
+    if (stands) ranges = reread;
+  }
+  ranges = ranges.filter(({ end }) => !markedSkills.has(end - 1));
   return ranges.map(({ start, end }) => ({
     start,
     end,
@@ -237,61 +403,118 @@ export function collectComposerInlineTokens(
   text: string,
   options: CollectComposerInlineTokensOptions = {},
 ): ReadonlyArray<ComposerInlineToken> {
-  const matches = collectMentionTokens(text);
+  const found = collectMentionTokens(text);
 
-  for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
-    const fullMatch = match[0];
-    const prefix = match[1] ?? "";
-    const value = match[2] ?? "";
-    if (!value) {
-      continue;
+  if (/\p{Sc}/u.test(text)) {
+    for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
+      const fullMatch = match[0];
+      const prefix = match[1] ?? "";
+      const value = match[2] ?? "";
+      if (!value) {
+        continue;
+      }
+      const start = (match.index ?? 0) + prefix.length;
+      const end = start + fullMatch.length - prefix.length;
+      found.push({
+        type: "skill",
+        value,
+        source: text.slice(start, end),
+        start,
+        end,
+      });
     }
-    const start = (match.index ?? 0) + prefix.length;
-    const end = start + fullMatch.length - prefix.length;
-    matches.push({
-      type: "skill",
-      value,
-      source: text.slice(start, end),
-      start,
-      end,
-    });
   }
 
   for (const token of options.preserveTrailingFrom ?? []) {
     if (
       token.end === text.length &&
       text.slice(token.start, token.end) === token.source &&
-      !matches.some(
+      !found.some(
         (match) =>
           match.type === token.type && match.start === token.start && match.end === token.end,
       )
     ) {
-      matches.push(token);
+      found.push(token);
     }
   }
+
+  // Before the formula scan, which a text whose only tokens are variables in code then skips.
+  const matches = [
+    ...found.filter((token) => token.type !== "skill"),
+    ...excludeMarkdownCode(
+      text,
+      found.filter((token) => token.type === "skill"),
+    ),
+  ];
 
   // TeX can contain literal skill and file tokens, especially inside \text{}.
   // They remain formula source rather than becoming composer context chips.
   // Confirmed trailing file links are masked too, so a kept chip is not read as TeX.
   const math =
     matches.length > 0 && options.findMath
-      ? composerMathRanges(text, options.findMath, matches)
+      ? composerMathRanges(text, options.findMath, matches, options.contextReferences)
       : [];
-  const sorted = matches
-    .filter(
-      (match) => !math.some((formula) => match.start < formula.end && match.end > formula.start),
-    )
-    .sort((left, right) => left.start - right.start || right.end - left.end);
+  const sorted = excludeOverlappingRanges(matches, math).sort(
+    (left, right) => left.start - right.start || right.end - left.end,
+  );
   const resolved: ComposerInlineToken[] = [];
   let cursor = 0;
+  let lineStart = 0;
+  let fence: string | undefined;
   for (const token of sorted) {
     if (token.start < cursor) {
       continue;
+    }
+    // A quoted path opened inside a code block must not swallow the closing fence, while
+    // fence lines inside a real multi-line chip are part of its path.
+    if (token.source.includes("\n")) {
+      for (
+        let lineEnd = text.indexOf("\n", lineStart);
+        lineEnd !== -1 && lineEnd < token.start;
+        lineEnd = text.indexOf("\n", lineStart)
+      ) {
+        fence = nextCodeFence(text.slice(lineStart, lineEnd), fence);
+        lineStart = lineEnd + 1;
+      }
+      if (fence) continue;
+      const nextBreak = text.indexOf("\n", token.end);
+      lineStart = nextBreak === -1 ? text.length : nextBreak + 1;
     }
     resolved.push(token);
     cursor = token.end;
   }
   return resolved;
+}
+
+/** Items that overlap none of the `excluded` ranges, in their original order. */
+export function excludeOverlappingRanges<
+  T extends { readonly start: number; readonly end: number },
+>(
+  items: ReadonlyArray<T>,
+  excluded: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+): T[] {
+  if (items.length === 0 || excluded.length === 0) return [...items];
+  const sorted = [...excluded].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const range of sorted) {
+    const last = merged.at(-1);
+    if (last && range.start < last.end) {
+      if (range.end > last.end) last.end = range.end;
+    } else {
+      merged.push({ start: range.start, end: range.end });
+    }
+  }
+  return items.filter((item) => {
+    let low = 0;
+    let high = merged.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (merged[mid]!.end > item.start) high = mid;
+      else low = mid + 1;
+    }
+    const range = merged[low];
+    return range === undefined || range.start >= item.end;
+  });
 }
 
 /**

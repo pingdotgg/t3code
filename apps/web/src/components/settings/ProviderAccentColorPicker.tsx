@@ -1,5 +1,6 @@
+import { shortHexColor, typedHexColor } from "@t3tools/client-runtime/hex-color";
 import { T, useGT } from "gt-react";
-import { PlusIcon, XIcon } from "lucide-react";
+import { PaletteIcon, XIcon } from "lucide-react";
 import { useRef, useState, type PointerEvent } from "react";
 
 import { hexToHsv, hsvToHex, type HsvColor } from "../../lib/color";
@@ -7,6 +8,7 @@ import { ColorHueSlider, ColorSaturationValuePlane } from "../ui/color-picker";
 import { Input } from "../ui/input";
 import { Button } from "../ui/button";
 import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 
 const FALLBACK_ACCENT_COLOR = "#2563eb";
@@ -55,6 +57,17 @@ function ProviderCustomColorPanel(props: {
     if (color !== null) onCommit(color);
   };
 
+  const applyHexColor = (color: string) => {
+    setHsv(hexToHsv(color));
+    onCommit(color);
+  };
+  // Shorthand is usually a longer hex mid-typing, so it waits for Enter, blur or the add button.
+  const shortDraft = hexDraft === null ? null : shortHexColor(hexDraft);
+  const settleHexDraft = () => {
+    setHexDraft(null);
+    if (shortDraft !== null) applyHexColor(shortDraft);
+  };
+
   return (
     <div className="w-56 bg-popover">
       <div onPointerDownCapture={startDrag}>
@@ -80,13 +93,24 @@ function ProviderCustomColorPanel(props: {
           size="compact"
           value={hexDraft ?? currentColor}
           onChange={(event) => {
-            const nextColor = event.currentTarget.value;
-            setHexDraft(nextColor);
-            if (!/^#[\da-f]{6}$/i.test(nextColor)) return;
-            setHsv(hexToHsv(nextColor));
-            onCommit(nextColor);
+            const nextValue = event.currentTarget.value;
+            setHexDraft(nextValue);
+            const nextColor = typedHexColor(nextValue);
+            if (nextColor !== null) applyHexColor(nextColor);
           }}
-          onBlur={() => setHexDraft(null)}
+          onBlur={settleHexDraft}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            // Escape closes the popover, and the blur that follows must not commit the draft.
+            if (event.key === "Escape") setHexDraft(null);
+            if (
+              event.key === "Enter" &&
+              hexDraft !== null &&
+              (shortDraft !== null || typedHexColor(hexDraft) !== null)
+            ) {
+              settleHexDraft();
+            }
+          }}
           font="mono"
           aria-label={gt`Custom hex accent color`}
           spellCheck={false}
@@ -94,7 +118,16 @@ function ProviderCustomColorPanel(props: {
         {props.showAddButton ? (
           <PopoverClose
             render={
-              <Button type="button" size="compact" onClick={() => onCommit(currentColor)}>
+              <Button
+                type="button"
+                size="compact"
+                // Blurring the input commits shorthand, which would remove this button mid-click.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  setHexDraft(null);
+                  onCommit(shortDraft ?? currentColor);
+                }}
+              >
                 <T>Add color</T>
               </Button>
             }
@@ -121,27 +154,33 @@ function ProviderCustomColorPicker(props: {
         if (!open) props.onClose();
       }}
     >
-      <PopoverTrigger
+      <SharedTooltipTrigger
+        label={gt`Accent color`}
         render={
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost-muted"
-            style={normalized ? { backgroundColor: normalized } : undefined}
-            aria-label={
-              normalized
-                ? gt`Change accent color for ${{ provider: props.displayName }}`
-                : gt`Add accent color for ${{ provider: props.displayName }}`
+          <PopoverTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="outline"
+                aria-label={
+                  normalized
+                    ? gt`Change accent color for ${{ provider: props.displayName }}`
+                    : gt`Add accent color for ${{ provider: props.displayName }}`
+                }
+              >
+                {normalized ? (
+                  <span
+                    aria-hidden
+                    className="size-4 rounded-full ring-1 ring-foreground/15 ring-inset forced-color-adjust-none"
+                    style={{ backgroundColor: normalized }}
+                  />
+                ) : (
+                  <PaletteIcon aria-hidden />
+                )}
+              </Button>
             }
-          >
-            {normalized ? (
-              <span className="sr-only">
-                <T>Change accent color</T>
-              </span>
-            ) : (
-              <PlusIcon aria-hidden />
-            )}
-          </Button>
+          />
         }
       />
       <PopoverPopup side="bottom" align="start" sideOffset={6} padding="none">

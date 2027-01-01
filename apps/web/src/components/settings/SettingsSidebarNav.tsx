@@ -9,6 +9,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import {
+  CircleAlertIcon,
   ArchiveIcon,
   FlaskConicalIcon,
   BotIcon,
@@ -37,10 +38,14 @@ import {
 } from "lucide-react";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { T, useGT, useMessages, part, plural } from "gt-react";
 
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
+import { isLayerOpenAboveAppModal } from "../chat/composerFocusRedirect";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { PickerRowContent } from "../ui/picker-row-content";
@@ -66,7 +71,6 @@ import {
 } from "./settingsSearch";
 import {
   useAvailableSettingsSearchItems,
-  useHasMcpGatewayEnvironment,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
@@ -155,11 +159,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const isNarrow = useMediaQuery("(width < 48rem)");
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
+  const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(
-    useHasSecretProvidersEnvironment(),
-    useHasMcpGatewayEnvironment(),
-  );
+  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
@@ -187,13 +189,16 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         !event.altKey;
       if (!isFindShortcut && !isSlashShortcut) return;
 
+      if (isCommandPaletteOpen() || isLayerOpenAboveAppModal()) return;
+
       const target = event.target;
       if (
-        target instanceof HTMLElement &&
-        ((isSlashShortcut &&
+        (isSlashShortcut &&
+          target instanceof HTMLElement &&
           (target.tagName === "INPUT" ||
             target.tagName === "TEXTAREA" ||
             target.isContentEditable)) ||
+        (target instanceof Element &&
           target.closest(
             '[role="dialog"]:not([data-app-modal]), [aria-modal="true"]:not([data-app-modal]), [data-slot$="popup"]:not([data-app-modal]), [data-context-menu="true"], [data-keybinding-capture]',
           ) !== null)
@@ -232,21 +237,29 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   };
   // The narrow nav collapses to an icon strip with no room for results.
   if (isNarrow && isSearching && !compactSearchOpen) clearSearch();
-  const handleSearchResultClick = (item: SettingsSearchItem) => {
+  const openSettingsTarget = (to: SettingsPath, targetId: string) => {
     setCompactSearchOpen(false);
-    const targetId = item.targetId ?? item.id;
-    revealSettingsSearchTarget(targetId);
-    if (pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
+    if (pathname === to && currentHash.replace(/^#/, "") === targetId) {
       scrollToSettingsTarget(targetId);
       return;
     }
     void navigate({
-      to: item.to,
+      to,
       hash: targetId,
       replace: true,
       hashScrollIntoView: false,
       state: { settingsTargetHighlight: true },
     });
+  };
+  const handleSearchResultClick = (item: SettingsSearchItem) => {
+    const targetId = item.targetId ?? item.id;
+    revealSettingsSearchTarget(targetId);
+    openSettingsTarget(item.to, targetId);
+  };
+  const handleQueryChange = (value: string) => {
+    setQuery(value);
+    setScrollActiveResult(true);
+    setActiveResultIndex(0);
   };
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -345,11 +358,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 nativeInput
                 type="text"
                 value={query}
-                onChange={(event) => {
-                  setQuery(event.currentTarget.value);
-                  setScrollActiveResult(true);
-                  setActiveResultIndex(0);
-                }}
+                onChange={(event) => handleQueryChange(event.currentTarget.value)}
                 onKeyDown={handleSearchKeyDown}
                 onFocus={() => setCompactSearchOpen(true)}
                 placeholder={gt`Search`}
@@ -455,6 +464,57 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                   </SidebarMenu>
                 )}
                 <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
+                  {mcpIssues.map(({ environmentId, label, failures }) => {
+                    const count = new Set(
+                      failures.map(({ definedBy, projectId, name }) =>
+                        JSON.stringify([definedBy, projectId, name]),
+                      ),
+                    ).size;
+                    const message = gt`${plural(
+                      { count },
+                      {
+                        one: part`${{ count }} MCP server needs attention`,
+                        other: part`${{ count }} MCP servers need attention`,
+                      },
+                    )}`;
+                    return (
+                      <SidebarMenu key={environmentId}>
+                        <SidebarMenuItem>
+                          <SidebarMenuButton
+                            size="lg"
+                            aria-label={mcpIssues.length > 1 ? `${message} (${label})` : message}
+                            onClick={() => {
+                              setCompactSearchOpen(false);
+                              void navigate({
+                                to: "/settings/tools",
+                                search: { machine: environmentId },
+                                replace: true,
+                              });
+                            }}
+                          >
+                            <span className="shrink-0 text-warning">
+                              <CircleAlertIcon className="size-4" />
+                            </span>
+                            <span
+                              className={cn(
+                                "min-w-0 text-xs",
+                                !compactSearchOpen && "max-md:sr-only",
+                              )}
+                            >
+                              <span className="block whitespace-normal leading-tight">
+                                {message}
+                              </span>
+                              {mcpIssues.length > 1 ? (
+                                <span className="block truncate text-muted-foreground">
+                                  {label}
+                                </span>
+                              ) : null}
+                            </span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      </SidebarMenu>
+                    );
+                  })}
                   {navGroups.map((group, index) => (
                     <div
                       key={group.heading}

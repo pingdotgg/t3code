@@ -1,4 +1,4 @@
-import { PreviewAutomationControlReason } from "@t3tools/contracts";
+import { PreviewAutomationControlReason } from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -26,6 +26,11 @@ const settle = (work: Promise<unknown>) =>
 export class SessionControl {
   readonly agentId: string | null;
   private readonly onGenerationChange: () => void;
+  private readonly around: <A>(
+    run: () => Promise<A>,
+    agent: boolean,
+    leavesPage: boolean,
+  ) => Promise<A>;
   private tail: Promise<unknown> = Promise.resolve();
   private latestHuman: {
     entry: { viewerId: string; key: string; input: unknown; run: (input: never) => Promise<void> };
@@ -37,22 +42,33 @@ export class SessionControl {
   private epoch = 0;
   private closed = false;
 
-  constructor(agentId: string | null, onGenerationChange: () => void = () => {}) {
+  constructor(
+    agentId: string | null,
+    onGenerationChange: () => void = () => {},
+    /** Wraps each piece of work once its turn comes, so the page paints for it. */
+    around: <A>(run: () => Promise<A>, agent: boolean, leavesPage: boolean) => Promise<A> = (run) =>
+      run(),
+  ) {
     this.agentId = agentId;
     this.onGenerationChange = onGenerationChange;
+    this.around = around;
   }
 
   get controller() {
     return this.owner;
   }
 
+  get isOpen() {
+    return !this.closed;
+  }
+
   get generation() {
     return this.epoch;
   }
 
-  private enqueue<A>(run: () => Promise<A>): Promise<A> {
+  private enqueue<A>(run: () => Promise<A>, agent = false, leavesPage = false): Promise<A> {
     this.latestHuman = null;
-    const result = this.tail.then(run);
+    const result = this.tail.then(() => this.around(run, agent, leavesPage));
     this.tail = result.then(
       () => this.pending,
       () => this.pending,
@@ -73,7 +89,7 @@ export class SessionControl {
     this.handoff.add(settled);
   }
 
-  private assertOpen() {
+  assertOpen() {
     if (this.closed)
       throw new BrowserControlInterrupted({
         message: "This browser tab is closed.",
@@ -88,29 +104,41 @@ export class SessionControl {
     this.onGenerationChange();
   }
 
-  private async action<A>(allowed: () => boolean, run: () => Promise<A>, deadlineMs?: number) {
+  private async action<A>(
+    allowed: () => boolean,
+    run: () => Promise<A>,
+    deadlineMs?: number,
+    leavesPage = false,
+  ) {
     this.assertOpen();
     if (!allowed())
       throw new BrowserControlInterrupted({ message: "You do not control this browser tab." });
     const epoch = this.epoch;
-    return this.enqueue(async () => {
-      this.assertOpen();
-      if (epoch !== this.epoch || !allowed()) throw new BrowserControlInterrupted();
-      if (deadlineMs !== undefined && performance.now() >= deadlineMs) {
-        throw new DOMException(
-          "This browser request expired before it could start.",
-          "TimeoutError",
-        );
-      }
-      return run();
-    });
+    // Only agents act while nobody controls the tab.
+    const agent = this.owner === null;
+    return this.enqueue(
+      async () => {
+        this.assertOpen();
+        if (epoch !== this.epoch || !allowed()) throw new BrowserControlInterrupted();
+        if (deadlineMs !== undefined && performance.now() >= deadlineMs) {
+          throw new DOMException(
+            "This browser request expired before it could start.",
+            "TimeoutError",
+          );
+        }
+        return run();
+      },
+      agent,
+      leavesPage,
+    );
   }
 
   agentMayAct(agentId: string) {
     return this.agentId === null || this.agentId === agentId;
   }
 
-  agent<A>(agentId: string, run: () => Promise<A>, deadlineMs?: number) {
+  /** `leavesPage` says the work navigates away, so it needs nothing from the page shown now. */
+  agent<A>(agentId: string, run: () => Promise<A>, deadlineMs?: number, leavesPage = false) {
     if (!this.agentMayAct(agentId))
       return Promise.reject(
         new BrowserControlInterrupted({
@@ -125,7 +153,12 @@ export class SessionControl {
           reason: "humanControl",
         }),
       );
-    return this.action(() => this.agentMayAct(agentId) && this.owner === null, run, deadlineMs);
+    return this.action(
+      () => this.agentMayAct(agentId) && this.owner === null,
+      run,
+      deadlineMs,
+      leavesPage,
+    );
   }
 
   agentCanActNow(agentId: string) {
@@ -135,7 +168,7 @@ export class SessionControl {
   /** Read without control or queueing so agents can observe without delaying human input. */
   observe<A>(run: () => Promise<A>) {
     this.assertOpen();
-    return run();
+    return this.around(run, true, false);
   }
 
   system<A>(run: () => Promise<A>) {

@@ -1,8 +1,15 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import { RunId } from "@t3tools/contracts";
+import { CommandId, RunId } from "@t3tools/contracts/baseSchemas";
+import {
+  SKILL_REQUIRES_NEW_TURN_CODE,
+  OrchestrationV2DispatchCommandError,
+} from "@t3tools/contracts/orchestrationV2";
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { createRef, Profiler, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -10,8 +17,7 @@ import { page } from "vite-plus/test/browser";
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
-  commandResult: undefined as unknown,
-  commandCalls: 0,
+  command: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -30,8 +36,8 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironment: ((environmentId: string | null) =>
-    environmentId === "environment:linked" ? { environmentId } : null) as never,
+  useEnvironmentLabel: ((environmentId: string | null) =>
+    environmentId === "environment:linked" ? "Linked" : null) as never,
 }));
 
 vi.mock(import("../../state/query"), async (importOriginal) => ({
@@ -40,6 +46,32 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
     data: { tasks: [{ id: "task:webhook", title: "PR dispatcher" }] },
   })) as never,
 }));
+
+// Model mention chips read the environment's provider models from its server config.
+vi.mock(import("../../state/server"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const { Atom } = await import("effect/reactivity");
+  const config = Atom.make({
+    environment: { platform: { os: "linux" }, capabilities: {} },
+    availableEditors: [],
+    settings: { providerInstances: {} },
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        models: [{ slug: "gpt-6.1", name: "GPT-6.1", isCustom: false, capabilities: {} }],
+      },
+    ],
+  });
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: (() => config) as never,
+    },
+  };
+});
 
 // The thread detail atoms are real, fed by one state atom the test writes.
 vi.mock(import("../../state/threads"), async (importOriginal) => {
@@ -62,10 +94,7 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => {
-    state.commandCalls += 1;
-    return state.commandResult;
-  }) as never,
+  useAtomCommand: (() => state.command) as never,
 }));
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
@@ -75,6 +104,7 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 }));
 
 import "~/index.css";
+import { ToastProvider } from "../ui/toast";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 
 import { act, render as renderUi } from "../../../test/render";
@@ -83,11 +113,11 @@ import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsCon
 
 function setup() {
   state.workflow = null;
-  state.commandResult = undefined;
-  state.commandCalls = 0;
+  state.command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
 }
 
 const baseProps = {
+  canOperateThread: true,
   environmentId: "environment:test" as never,
   optimisticMessages: [],
   threadId: "thread:test" as never,
@@ -109,7 +139,6 @@ it("does not re-render while assistant text streams into the thread", async () =
   state.workflow = {
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
-    canReorder: true,
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued" },
@@ -191,13 +220,80 @@ it("keeps the send shortcut without sending while editing the first queued messa
 
   await expect.element(page.getByText("First follow up", { exact: true })).toBeVisible();
   expect(ref.current?.steerNext(false)).toBe(true);
-  expect(state.commandCalls).toBe(0);
+  expect(state.command).toHaveBeenCalledTimes(0);
 
   await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} editingRunId={secondRunId} />);
   await act(async () => {
     expect(ref.current?.steerNext(false)).toBe(true);
   });
-  expect(state.commandCalls).toBe(1);
+  expect(state.command).toHaveBeenCalledTimes(1);
+  const moveDown = page.getByRole("button", { name: "Move down" });
+  await expect.element(moveDown).toBeEnabled();
+  await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
+  await expect.element(moveDown).not.toBeInTheDocument();
+});
+
+it("keeps a blocked skill confirmation available and blocks edits during the send", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active", activeAttemptId: "attempt:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:queued", userMessageId: "message:queued" },
+        text: "$review",
+        attachments: [],
+      },
+      {
+        run: { id: "run:later", userMessageId: "message:later" },
+        text: "Later",
+        attachments: [],
+      },
+    ],
+  };
+  const removal = Promise.withResolvers<unknown>();
+  const retry = Promise.withResolvers<unknown>();
+  state.command
+    .mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new OrchestrationV2DispatchCommandError({
+            commandId: CommandId.make("cmd:steer"),
+            commandType: "queued-message.promote-to-steer",
+            message: "Skill requires a new turn",
+            code: SKILL_REQUIRES_NEW_TURN_CODE,
+          }),
+        ),
+      ),
+    )
+    .mockReturnValueOnce(removal.promise)
+    .mockReturnValueOnce(retry.promise);
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using _screen = await renderUi(
+    <ToastProvider position="bottom-left">
+      <QueuedRunsControl {...baseProps} ref={ref} />
+    </ToastProvider>,
+  );
+  await act(async () => {
+    ref.current?.steerNext(false);
+  });
+  const confirm = page.getByRole("button", { name: "Stop turn and send" });
+  await page.getByRole("button", { name: "Remove queued message" }).nth(1).click();
+  await confirm.click();
+  expect(state.command).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    removal.resolve(AsyncResult.success(undefined));
+  });
+  const edit = page.getByRole("button", { name: "Edit queued message" }).first();
+  await expect.element(edit).toBeEnabled();
+  await confirm.click();
+  expect(state.command).toHaveBeenCalledTimes(3);
+  expect(ref.current?.editLatest(false)).toBe(false);
+  await expect.element(edit).toBeDisabled();
+  await act(async () => {
+    retry.resolve(AsyncResult.success(undefined));
+  });
+  await expect.element(edit).toBeEnabled();
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {
@@ -220,4 +316,28 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
+});
+
+it("shows model mentions in a queued message as chips", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:mention"), userMessageId: "message:mention" },
+        text: "Compare with model:codex/gpt-6.1 next",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  await expect
+    .element(page.getByRole("button", { name: "Model GPT-6.1. Show details" }))
+    .toBeVisible();
+  await expect
+    .element(page.getByText("model:codex/gpt-6.1", { exact: false }))
+    .not.toBeInTheDocument();
 });

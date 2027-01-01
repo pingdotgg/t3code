@@ -1,13 +1,14 @@
 import {
   type CustomModelSetting,
-  MODEL_SLUG_ALIASES_BY_PROVIDER,
-  ModelCapabilities,
-  type ModelSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
+  type ProviderOptionChoice,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
-} from "@t3tools/contracts";
+  MODEL_SLUG_ALIASES_BY_PROVIDER,
+  ModelCapabilities,
+} from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { copySorted } from "./Array.ts";
@@ -167,6 +168,16 @@ function resolveDescriptorChoiceValue(
   return descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
 }
 
+// Prompt-injected levels such as Ultrathink still work when typed, but pickers and agents' option
+// lists do not offer them.
+export function selectableProviderOptionChoices(
+  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
+) {
+  return descriptor.options.filter(
+    (option) => !descriptor.promptInjectedValues?.includes(option.id),
+  );
+}
+
 function cloneDescriptor(descriptor: ProviderOptionDescriptor): ProviderOptionDescriptor {
   return descriptor.type === "select"
     ? {
@@ -237,6 +248,92 @@ export function withLegacyUltracodeEffort<
   ];
 }
 
+type OptionConflict = readonly [ProviderOptionSelection, ProviderOptionSelection];
+
+function providerOptionConflicts(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+): ReadonlyArray<OptionConflict> {
+  const conflicts: Array<OptionConflict> = [];
+  for (const descriptor of descriptors) {
+    if (descriptor.type !== "select") continue;
+    for (const { id: value, conflictsWith } of descriptor.options) {
+      if (conflictsWith) {
+        for (const other of conflictsWith) conflicts.push([{ id: descriptor.id, value }, other]);
+      }
+    }
+  }
+  return conflicts;
+}
+
+/** The first two `selections` the model cannot run together. */
+export function findProviderOptionConflict(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  selections: ReadonlyArray<ProviderOptionSelection>,
+): OptionConflict | undefined {
+  const selected = ({ id, value }: ProviderOptionSelection) =>
+    getRawSelectionValueById(selections, id) === value;
+  return providerOptionConflicts(descriptors).find(
+    ([left, right]) => selected(left) && selected(right),
+  );
+}
+
+/** The descriptor's values, nearest to `value` first. A lower choice wins a tie. */
+function optionValuesByDistance(descriptor: ProviderOptionDescriptor, value: string | boolean) {
+  if (descriptor.type === "boolean") return [!value];
+  const from = descriptor.options.findIndex((choice) => choice.id === value);
+  const distance = (id: string) =>
+    Math.abs(descriptor.options.findIndex((choice) => choice.id === id) - from);
+  return copySorted(
+    selectableProviderOptionChoices(descriptor).map((choice) => choice.id),
+    (left, right) => distance(left) - distance(right),
+  );
+}
+
+/**
+ * Moves options the model cannot run together to the nearest value it can. `picked` options
+ * keep their value first, then `selected` ones, then defaults; ties go to the one listed first.
+ */
+export function settleProviderOptionConflicts(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  picked: ReadonlyArray<{ readonly id: string }>,
+  selected: ReadonlyArray<{ readonly id: string }> = [],
+): ReadonlyArray<ProviderOptionDescriptor> {
+  const conflicts = providerOptionConflicts(descriptors);
+  if (conflicts.length === 0) return descriptors;
+  const rank = (id: string) =>
+    picked.some((option) => option.id === id)
+      ? 0
+      : selected.some((option) => option.id === id)
+        ? 1
+        : 2;
+  const settled = new Map<string, string | boolean>();
+  const holds = ({ id, value }: ProviderOptionSelection) => settled.get(id) === value;
+  for (const descriptor of copySorted(
+    descriptors,
+    (left, right) => rank(left.id) - rank(right.id),
+  )) {
+    const { id } = descriptor;
+    const value = getProviderOptionCurrentValue(descriptor);
+    if (value === undefined) continue;
+    const fits = (candidate: string | boolean) =>
+      !conflicts.some(
+        ([left, right]) =>
+          (left.id === id && left.value === candidate && holds(right)) ||
+          (right.id === id && right.value === candidate && holds(left)),
+      );
+    settled.set(
+      id,
+      fits(value) ? value : (optionValuesByDistance(descriptor, value).find(fits) ?? value),
+    );
+  }
+  return descriptors.map((descriptor) => {
+    const value = settled.get(descriptor.id);
+    return value === getProviderOptionCurrentValue(descriptor)
+      ? descriptor
+      : withDescriptorCurrentValue(descriptor, value);
+  });
+}
+
 export function getProviderOptionDescriptors(input: {
   caps: ModelCapabilities;
   selections?: ReadonlyArray<ProviderOptionSelection> | null | undefined;
@@ -245,12 +342,44 @@ export function getProviderOptionDescriptors(input: {
   const baseDescriptors = (caps.optionDescriptors ?? []).map(cloneDescriptor);
   const selections = withLegacyUltracodeEffort(baseDescriptors, input.selections);
 
-  return baseDescriptors.map((descriptor) =>
-    withDescriptorCurrentValue(
-      descriptor,
-      getRawSelectionValueById(selections, descriptor.id) ?? descriptor.currentValue,
+  return settleProviderOptionConflicts(
+    baseDescriptors.map((descriptor) =>
+      withDescriptorCurrentValue(
+        descriptor,
+        getRawSelectionValueById(selections, descriptor.id) ?? descriptor.currentValue,
+      ),
     ),
+    selections ?? [],
   );
+}
+
+/**
+ * `selections` after `settleProviderOptionConflicts`, with each moved option written out.
+ * Entries the catalog does not list pass through.
+ */
+export function compatibleProviderOptionSelections(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  selections: ReadonlyArray<ProviderOptionSelection>,
+  picked: ReadonlyArray<ProviderOptionSelection> = [],
+): ReadonlyArray<ProviderOptionSelection> {
+  if (providerOptionConflicts(descriptors).length === 0) return selections;
+  const current = descriptors.map((descriptor) =>
+    withDescriptorCurrentValue(descriptor, getRawSelectionValueById(selections, descriptor.id)),
+  );
+  const moved = new Map<string, ProviderOptionSelection>();
+  settleProviderOptionConflicts(current, picked, selections).forEach((descriptor, index) => {
+    const value = getProviderOptionCurrentValue(descriptor);
+    if (descriptor !== current[index] && value !== undefined) {
+      moved.set(descriptor.id, { id: descriptor.id, value });
+    }
+  });
+  if (moved.size === 0) return selections;
+  return [
+    ...selections.map((selection) => moved.get(selection.id) ?? selection),
+    ...[...moved.values()].filter(
+      ({ id }) => getRawSelectionValueById(selections, id) === undefined,
+    ),
+  ];
 }
 
 function getReportedOptionValue(
@@ -294,17 +423,18 @@ export function getProviderOptionCurrentValue(
   const hasExplicitOption = selection?.options?.some((option) => option.id === descriptor.id);
   // Reported values are display-only; callers that build dispatch options omit this context.
   const reportedValue = getReportedOptionValue(descriptor.id, selection, reportedSelection);
-  if (reportedValue !== undefined) return reportedValue;
-  // Without an explicit variant none is sent, which is exactly the catalog's Default choice.
-  if (
+  const offersDefaultVariant =
     descriptor.type === "select" &&
     descriptor.id === "variant" &&
-    selection &&
-    !hasExplicitOption &&
-    descriptor.options.some((option) => option.id === DEFAULT_VARIANT_CHOICE_ID)
-  ) {
-    return DEFAULT_VARIANT_CHOICE_ID;
-  }
+    descriptor.options.some((option) => option.id === DEFAULT_VARIANT_CHOICE_ID);
+  // OpenCode 2 reports a session without a variant as "default", unless the model names one so.
+  const reportsNoVariant =
+    offersDefaultVariant &&
+    reportedValue === "default" &&
+    !descriptor.options.some((option) => option.id === reportedValue);
+  if (reportedValue !== undefined && !reportsNoVariant) return reportedValue;
+  // Without an explicit variant none is sent, which is exactly the catalog's Default choice.
+  if (offersDefaultVariant && selection && !hasExplicitOption) return DEFAULT_VARIANT_CHOICE_ID;
   if (descriptor.id === "variant" && selection && !hasExplicitOption) return undefined;
   if (descriptor.type === "boolean") {
     return descriptor.currentValue;
@@ -339,6 +469,16 @@ export function getProviderOptionCurrentLabel(
         ? "Unknown"
         : undefined)
   );
+}
+
+/** Custom model presets store translated labels. Providers can also give a named tier their own id. */
+export function serviceTierSpeed(
+  option: ProviderOptionChoice | undefined,
+): "fast" | "ultrafast" | null {
+  if (!option || option.id === "default") return null;
+  if (option.id === "ultrafast") return "ultrafast";
+  if (option.id === "fast" || option.id === "priority") return "fast";
+  return option.label === "Fast" ? "fast" : option.label === "Ultrafast" ? "ultrafast" : null;
 }
 
 export function buildProviderOptionSelectionsFromDescriptors(
@@ -547,15 +687,99 @@ export function createModelSelection(
   return selections.length > 0 ? { ...base, options: selections } : base;
 }
 
-/** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
+// A queued turn keeps its other explicit choices even if the catalog changed while offline.
+export function normalizeQueuedCodexEffort(
+  selection: ModelSelection,
+  capabilities: ModelCapabilities | null | undefined,
+): ModelSelection {
+  const effort = getModelSelectionStringOptionValue(selection, "reasoningEffort");
+  if (!capabilities || !effort || !selection.options) return selection;
+  const descriptor = capabilities.optionDescriptors?.find(({ id }) => id === "reasoningEffort");
+  const value =
+    descriptor?.type === "select" ? resolveDescriptorChoiceValue(descriptor, effort) : undefined;
+  if (value === effort) return selection;
+  const options = selection.options.filter(({ id }) => id !== "reasoningEffort");
+  if (value) options.push({ id: "reasoningEffort", value });
+  return createModelSelection(selection.instanceId, selection.model, options);
+}
+
+export function normalizeSelectionOptions(
+  selection: ModelSelection,
+  driver: string | undefined,
+  capabilities: ModelCapabilities | null | undefined,
+  current?: ModelSelection | null,
+): ModelSelection {
+  if (!capabilities || driver === "antigravity") return selection;
+  let selections = selection.options;
+  // An ACP provider choice can select the entire catalog. Restoring another model's saved
+  // provider would switch back before the agent can load the picked model.
+  if (
+    driver === "acpRegistry" &&
+    current?.instanceId === selection.instanceId &&
+    current.model !== selection.model
+  ) {
+    const provider = getModelSelectionStringOptionValue(current, "provider");
+    const selector = capabilities.optionDescriptors?.find(({ id }) => id === "provider");
+    if (selector?.type === "select") {
+      const withoutProvider = selections?.filter(({ id }) => id !== "provider");
+      selections =
+        provider && selector.options.some(({ id }) => id === provider)
+          ? [...(withoutProvider ?? []), { id: "provider", value: provider }]
+          : withoutProvider;
+    }
+  }
+  if (!selections?.length) {
+    return selection.options?.length
+      ? { instanceId: selection.instanceId, model: selection.model }
+      : selection;
+  }
+  if (driver === "codex") {
+    const saved = getModelSelectionStringOptionValue(selection, "serviceTier");
+    const tier = capabilities.optionDescriptors?.find(({ id }) => id === "serviceTier");
+    const wantsFast =
+      saved === "fast" ||
+      saved === "priority" ||
+      (saved === undefined && getModelSelectionBooleanOptionValue(selection, "fastMode"));
+    if (wantsFast && tier?.type === "select" && !tier.options.some(({ id }) => id === saved)) {
+      const fast =
+        tier.options.find(({ id }) => id === "fast" || id === "priority") ??
+        tier.options.find(({ label }) => label === "Fast");
+      if (fast) {
+        selections = [
+          ...selections.filter(({ id }) => id !== "serviceTier"),
+          { id: "serviceTier", value: fast.id },
+        ];
+      }
+    }
+  }
+  const options = buildExplicitProviderOptionSelectionsFromDescriptors(
+    getProviderOptionDescriptors({ caps: capabilities, selections }),
+    selections,
+  );
+  return options
+    ? { ...selection, options }
+    : { instanceId: selection.instanceId, model: selection.model };
+}
+
+/** A model picker's pick: re-picking the current model keeps its options, another model keeps only an ACP provider choice. */
 export function pickModelSelection(
   current: ModelSelection | null | undefined,
   instanceId: ProviderInstanceId,
   model: string,
+  entries: ReadonlyArray<{
+    readonly instanceId: ProviderInstanceId;
+    readonly driverKind: string;
+    readonly models: ReadonlyArray<Pick<ServerProviderModel, "slug" | "capabilities">>;
+  }> = [],
 ): ModelSelection {
-  return current?.instanceId === instanceId && current.model === model
-    ? current
-    : createModelSelection(instanceId, model);
+  if (current?.instanceId === instanceId && current.model === model) return current;
+  const entry = entries.find((candidate) => candidate.instanceId === instanceId);
+  return normalizeSelectionOptions(
+    createModelSelection(instanceId, model),
+    entry?.driverKind,
+    entry?.models.find(({ slug }) => slug === model)?.capabilities,
+    current,
+  );
 }
 
 export function resolvePromptInjectedEffort(
@@ -574,7 +798,7 @@ export function resolvePromptInjectedEffort(
 }
 
 // Command names allow any token without a second slash.
-const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
+export const SLASH_COMMAND_PATTERN = /^\/[^\s/]+(?:\s|$)/u;
 
 /**
  * Before further lines, the first line's indentation belongs to the code or outline they form, so

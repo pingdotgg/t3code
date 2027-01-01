@@ -1,18 +1,22 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Local socket ownership checks need lstat, an atomic rename, and a directory watch at the Node adapter boundary.
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeTimersPromises from "node:timers/promises";
 
 import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
   DesktopAppActivationRequest,
   type DesktopAppActivationResponse,
-} from "@t3tools/contracts";
-import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
+} from "@t3tools/contracts/desktopAppActivation";
+import {
+  MACOS_SOCKET_RECLAIM_INTERVAL_MS,
+  resolveDesktopAppControlAddress,
+} from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -78,8 +82,8 @@ function requestIdFromUnknown(value: unknown): string {
 async function prepareUnixDirectory(input: {
   readonly directory: string;
   readonly userId: number | undefined;
-}): Promise<boolean> {
-  const created = await NodeFSP.mkdir(input.directory, { recursive: true, mode: 0o700 });
+}): Promise<void> {
+  await NodeFSP.mkdir(input.directory, { recursive: true, mode: 0o700 });
   const stat = await NodeFSP.lstat(input.directory);
   if (!stat.isDirectory() || stat.isSymbolicLink()) {
     throw new Error(`${input.directory} is not a directory.`);
@@ -88,7 +92,6 @@ async function prepareUnixDirectory(input: {
     throw new Error(`${input.directory} is owned by another user.`);
   }
   await NodeFSP.chmod(input.directory, 0o700);
-  return created !== undefined;
 }
 
 async function inodeAt(path: string): Promise<number | null> {
@@ -106,6 +109,7 @@ function closeServer(server: NodeNet.Server): Promise<void> {
 }
 
 export async function startDesktopAppControlServer(input: {
+  readonly platform: NodeJS.Platform;
   readonly address: string;
   readonly directory: string | null;
   readonly userId: number | undefined;
@@ -152,7 +156,7 @@ export async function startDesktopAppControlServer(input: {
       }
 
       if (!isDesktopAppActivationRequest(parsed)) {
-        pipe(
+        Function.pipe(
           requestIdFromUnknown(parsed),
           (requestId) => invalidResponse(requestId, "The desktop app request is invalid."),
           finish,
@@ -219,14 +223,15 @@ export async function startDesktopAppControlServer(input: {
     ({ server, inode } = await bindUnix(input.directory, "take-over"));
   }
 
-  let closed = false;
+  const controller = new AbortController();
+  const { signal } = controller;
   const reclaimOnce = async () => {
+    if (signal.aborted || input.directory === null) return;
     // Replacing an existing socket would let two apps trade the path indefinitely.
-    if (closed || input.directory === null || (await inodeAt(input.address)) !== null) return;
-    if (await prepareUnixDirectory({ directory: input.directory, userId: input.userId })) {
-      // Directory watches follow inodes, so recreate the watch after directory replacement.
-      watchDirectory(input.directory);
-    }
+    if (!directoryReplaced && (await inodeAt(input.address)) !== null) return;
+    await prepareUnixDirectory({ directory: input.directory, userId: input.userId });
+    // Directory watches follow inodes, so recreate the watch after directory replacement.
+    watchDirectory(input.directory);
     const next = await bindUnix(input.directory, "claim-free").catch(
       (error: NodeJS.ErrnoException) => {
         if (error.code === "EEXIST") return null;
@@ -245,29 +250,50 @@ export async function startDesktopAppControlServer(input: {
     return run;
   };
   let watcher: NodeFS.FSWatcher | null = null;
+  let directoryReplaced = false;
   const watchDirectory = (directory: string) => {
+    // Closing a directory watch can block Electron's main thread on the macOS FSEvents daemon.
+    if (input.platform === "darwin") return;
     watcher?.close();
     watcher = null;
     try {
-      watcher = NodeFS.watch(directory, { persistent: false }, () => {
+      watcher = NodeFS.watch(directory, { persistent: false }, (event, filename) => {
+        // A watch reports its own directory being moved or deleted under the directory's name.
+        // Inodes cannot tell: ext4 gives a deleted directory's inode to its replacement.
+        if (event === "rename" && filename === NodePath.basename(directory)) {
+          directoryReplaced = true;
+        }
         reclaim().catch(input.onReclaimError);
       });
       watcher.on("error", input.onReclaimError);
+      directoryReplaced = false;
     } catch (error) {
       input.onReclaimError(error);
+    }
+  };
+  const checkSocket = async () => {
+    while (!signal.aborted) {
+      await reclaim().catch(input.onReclaimError);
+      if (input.platform !== "darwin") return;
+      await NodeTimersPromises.setTimeout(MACOS_SOCKET_RECLAIM_INTERVAL_MS, undefined, {
+        signal,
+        ref: false,
+      });
     }
   };
   if (input.directory !== null) {
     watchDirectory(input.directory);
     // Catch a removal that happened before the watcher started.
-    reclaim().catch(input.onReclaimError);
+    void checkSocket().catch((error) => {
+      if (!signal.aborted) input.onReclaimError(error);
+    });
   }
 
   return {
     reclaim,
     close: async () => {
-      if (closed) return;
-      closed = true;
+      if (signal.aborted) return;
+      controller.abort();
       // Reclaim can replace the watcher; close it afterward.
       await pendingReclaim;
       watcher?.close();
@@ -336,6 +362,7 @@ export const make = Effect.gen(function* () {
         try: () =>
           startDesktopAppControlServer({
             ...address,
+            platform: desktopEnvironment.platform,
             userId,
             handle: (request) => broker.request(request),
             cancel: (requestId) => broker.cancel(requestId),

@@ -2,9 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   getReviewUnifiedLineNumber,
   getSelectedReviewCommentLines,
+  isFileReviewSectionId,
 } from "@t3tools/shared/reviewCommentFormat";
 import { msg, plural, part } from "gt-i18n";
 import { useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -12,13 +14,14 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
+import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { PrimaryButton } from "../pull-requests/PullRequestUI.tsx";
-import { createNativeReviewDiffTheme } from "./nativeReviewDiffAdapter.ts";
+import { useNativeReviewDiffTheme } from "./useDiffColors.ts";
 import {
   EMPTY_REVIEW_COMMENT_SELECTION,
   reviewCommentSelectionAtom,
@@ -33,12 +36,11 @@ const PREVIEW_MAX_LINES = 8;
 export function ReviewCommentScreen() {
   const m = useMessages();
   const theme = useTheme();
-  const dark = theme.appearance === "dark";
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["ThreadReviewComment"];
   const target = useAtomValue(reviewCommentSelectionAtom).target;
   const [comment, setComment] = useState("");
-  const diffTheme = createNativeReviewDiffTheme(theme, dark);
+  const diffTheme = useNativeReviewDiffTheme();
 
   if (target === null) {
     return (
@@ -66,12 +68,13 @@ export function ReviewCommentScreen() {
         : m(
             msg`${plural({ count: lines.length }, { one: part`${{ count: lines.length }} lines selected`, other: part`${{ count: lines.length }} lines selected` })}`,
           );
+  const isFileTarget = isFileReviewSectionId(target.sectionId);
   const canSubmit = comment.trim().length > 0;
+  const quoteIcon = Platform.OS === "ios" ? "quote.bubble" : "text.bubble";
 
-  const submit = () => {
-    if (!canSubmit) return;
+  const commit = (text: string) => {
     dismissKeyboard();
-    if (!addReviewComment(params, target, comment)) {
+    if (!addReviewComment(params, target, text)) {
       alert(
         m(msg("Too many context items")),
         m(msg("Remove some context from the draft and try again.")),
@@ -82,10 +85,20 @@ export function ReviewCommentScreen() {
     navigation.goBack();
   };
 
+  const submit = () => {
+    if (!canSubmit) return;
+    commit(comment);
+  };
+
+  const quote = () => {
+    commit(comment);
+  };
+
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Add comment")), subtitle: selectionLabel }} />
       <ScrollPage
+        lazy
         gap={12}
         paddingTop={16}
         paddingBottom={24}
@@ -133,7 +146,9 @@ export function ReviewCommentScreen() {
                 iosRenderer="label"
                 layout={{ flex: 1 }}
               >
-                {`${line.change === "add" ? "+" : line.change === "delete" ? "-" : " "} ${line.content}`}
+                {isFileTarget
+                  ? line.content
+                  : `${line.change === "add" ? "+" : line.change === "delete" ? "-" : " "} ${line.content}`}
               </Text>
             </View>
           ))}
@@ -165,13 +180,25 @@ export function ReviewCommentScreen() {
             layout={{ height: undefined, minHeight: 132, maxHeight: 320 }}
           />
         </View>
-        <PrimaryButton
-          key="submit"
-          tone="primary"
-          label={m(msg({ context: "verb, submit button" })`Comment`)}
-          enabled={canSubmit}
-          onPress={submit}
-        />
+        <View key="actions" layout={{ flexDirection: "row", gap: 8 }}>
+          <View layout={{ flex: 1 }}>
+            <Button
+              label={m(msg({ context: "verb, quotes selected code into the prompt" })`Quote`)}
+              icon={quoteIcon}
+              tone="secondary"
+              fullWidth
+              onPress={quote}
+            />
+          </View>
+          <View layout={{ flex: 1 }}>
+            <PrimaryButton
+              tone="primary"
+              label={m(msg({ context: "verb, submit button" })`Comment`)}
+              enabled={canSubmit}
+              onPress={submit}
+            />
+          </View>
+        </View>
       </ScrollPage>
     </View>
   );

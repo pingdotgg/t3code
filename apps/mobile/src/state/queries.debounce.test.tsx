@@ -1,14 +1,12 @@
-import {
-  AuthFilesystemReadScope,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type OrchestrationSearchThreadsResult,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationSearchThreadsResult } from "@t3tools/contracts/threadSearch";
 import { RegistryContext } from "@effect/atom-react";
 import { nextShownOrder, type ShownOrder } from "@t3tools/client-runtime/state/thread-search";
 import type { VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -29,9 +27,9 @@ vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => mocks.sessionAtom },
 }));
 vi.mock("./presentation", () => ({
-  useEnvironmentPresentation: () => ({
+  useEnvironmentConnection: () => ({
     isReady: true,
-    presentation: { connection: { phase: "connected", error: null } },
+    connection: { phase: "connected", error: null },
   }),
 }));
 vi.mock("./pull-requests", () => ({
@@ -343,9 +341,9 @@ it("keeps ordering unlocked through the final environment response and resets af
   expect(latestSearch!.isSettled).toBe(false);
   expect(latestOrder!.keys.slice(0, latestOrder!.shown)).toEqual(["env-a:a-weak"]);
 
-  // Env B answers 80ms later (inside the 250ms settle window, flipping isLoading -> false):
+  // Env B answers a second later (inside the 2s settle window, flipping isLoading -> false):
   // final render stays unlocked so Env B takes slot 0.
-  act(() => vi.advanceTimersByTime(80));
+  act(() => vi.advanceTimersByTime(1_000));
   act(() => {
     registry.set(
       atomB,
@@ -367,7 +365,7 @@ it("keeps ordering unlocked through the final environment response and resets af
   act(() => vi.advanceTimersByTime(0));
   expect(latestSearch!.isSettled).toBe(true);
 
-  // Clearing and retyping the exact same query starts unlocked again and locks after the 250ms settle window.
+  // Clearing and retyping the exact same query starts unlocked again and locks after the 2s settle window.
   act(() => {
     registry.set(atomB, AsyncResult.initial(true));
   });
@@ -375,6 +373,6 @@ it("keeps ordering unlocked through the final environment response and resets af
   render("redis");
   act(() => vi.advanceTimersByTime(180));
   expect(latestSearch!.isSettled).toBe(false);
-  act(() => vi.advanceTimersByTime(250));
+  act(() => vi.advanceTimersByTime(2_000));
   expect(latestSearch!.isSettled).toBe(true);
 });

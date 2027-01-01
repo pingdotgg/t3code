@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import {
   type CheckpointDiffTarget,
   type ComposerPathSearchTarget,
@@ -16,30 +16,38 @@ import {
   type ThreadSearchScope,
 } from "@t3tools/client-runtime/state/thread-search";
 import {
+  trimAsciiWhitespace,
+  type EnvironmentId,
+  type ThreadId,
+  type TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
+import type { OrchestrationV2GetTurnItemResult } from "@t3tools/contracts/orchestrationV2";
+import {
   ProjectSearchContentsError,
   PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts";
+  type ProjectContentMatch,
+  type ProjectEntry,
+  type ProjectEntryKind,
+} from "@t3tools/contracts/project";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
-import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
-import type {
-  EnvironmentId,
-  OrchestrationV2GetTurnItemResult,
-  ProjectContentMatch,
-  ProjectEntry,
-  ProjectEntryKind,
-  ThreadId,
-  TurnItemId,
-  VcsListRefsResult,
-  VcsRef,
-} from "@t3tools/contracts";
+import {
+  appendBranchPageCursor,
+  summarizeBranchRefPages,
+  type VcsRefTarget,
+} from "@t3tools/client-runtime/state/vcs";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useEffect, useState } from "react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useFilesystemReadAccess } from "./filesystem";
 import { orchestrationEnvironment } from "./orchestration";
@@ -92,8 +100,14 @@ const threadSearch = createThreadSearchResultsAtomFamily({
   labelPrefix: "web:thread-search",
 });
 
-export function useDebouncedValue<A>(value: A, delayMs: number): A {
+/** A value `isCleared` accepts skips the delay, so typing again at once cannot revive the old one. */
+export function useDebouncedValue<A>(
+  value: A,
+  delayMs: number,
+  isCleared?: (value: A) => boolean,
+): A {
   const [debounced, setDebounced] = useState(value);
+  if (isCleared?.(value) && !isCleared(debounced)) setDebounced(value);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce timer that publishes the value after delayMs
   useEffect(() => {
@@ -123,6 +137,8 @@ export function useThreadSearch(
   readonly isPending: boolean;
   /** False until the final response (or settle window) has rendered once, so all timely environments rank fairly. */
   readonly isSettled: boolean;
+  /** Locks the order until the query changes, for when the user touches the results. Undefined with nothing to lock. */
+  readonly holdOrder: (() => void) | undefined;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
 } {
@@ -180,6 +196,9 @@ export function useThreadSearch(
   if (settledKey !== null && settledKey !== shownKey) {
     setSettledKey(null);
   }
+  // By query, not key: the key changes when another environment connects, and touched rows stay put.
+  const [heldQuery, setHeldQuery] = useState<string | null>(null);
+  if (heldQuery !== null && heldQuery !== visible.query) setHeldQuery(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the shown search results' rows into the thread family registry until newer results replace them
   useEffect(() => {
     if (shownKey === null) return;
@@ -217,12 +236,14 @@ export function useThreadSearch(
       window.clearTimeout(timer);
     };
   }, [settleDelayMs, shownKey]);
-  const isSettled = shownKey !== null && settledKey === shownKey;
+  const isHeld = heldQuery === visible.query;
+  const isSettled = isHeld || (shownKey !== null && settledKey === shownKey);
   return {
     matches: visible.matches,
     query: visible.query,
     isPending,
     isSettled,
+    holdOrder: shownKey === null || isHeld ? undefined : () => setHeldQuery(visible.query),
     failed,
   };
 }
@@ -240,19 +261,36 @@ function vcsRefPageAtom(targetKey: string, cursor: number | undefined) {
   });
 }
 
-const EMPTY_VCS_REF_PAGES_ATOM = Atom.make<
-  ReadonlyArray<Atom.Type<ReturnType<typeof vcsRefPageAtom>>>
->([]).pipe(Atom.withLabel("web:vcs-ref-pages:empty"));
+/** Share the picker's first unfiltered page, including a request already in flight. */
+export function readInitialBranchRefs(environmentId: EnvironmentId, cwd: string) {
+  const page = vcsRefPageAtom(JSON.stringify([environmentId, cwd, ""]), undefined);
+  return Effect.runPromise(
+    AtomRegistry.toStream(appAtomRegistry, page).pipe(
+      Stream.map((result) => AsyncResult.getOrElse(result, () => null)),
+      Stream.filter((result): result is VcsListRefsResult => result !== null),
+      Stream.runHead,
+      Effect.map(Option.match({ onNone: () => EMPTY_REFS, onSome: (result) => result.refs })),
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => EMPTY_REFS),
+    ),
+  );
+}
+
+const EMPTY_VCS_REF_PAGES_ATOM = Atom.make(summarizeBranchRefPages<unknown>([])).pipe(
+  Atom.withLabel("web:vcs-ref-pages:empty"),
+);
 
 const vcsRefPagesAtom = Atom.family((pagesKey: string) => {
   const [targetKey, cursors] = JSON.parse(pagesKey) as [string, Array<number | null>];
   const pageAtoms = cursors.map((cursor) => vcsRefPageAtom(targetKey, cursor ?? undefined));
-  return Atom.make((get) => pageAtoms.map((atom) => get(atom))).pipe(
+  return Atom.make((get) => summarizeBranchRefPages(pageAtoms.map((atom) => get(atom)))).pipe(
     Atom.withLabel(`web:vcs-ref-pages:${pagesKey}`),
   );
 });
 
-export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {
+export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: MessageResolver) {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   // Leave unkeyed; mismatches already reset cursors, and a seeded key would break caching across the hook.
   const [pagination, setPagination] = useState<{
     readonly targetKey: string | null;
@@ -267,26 +305,9 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
     environmentId !== null && cwd !== null ? JSON.stringify([environmentId, cwd, query]) : null;
   const cursors = pagination.targetKey === targetKey ? pagination.cursors : INITIAL_BRANCH_CURSORS;
   const pagesKey = targetKey === null ? null : JSON.stringify([targetKey, cursors]);
-  const results = useAtomValue(
+  const { results, data, failed } = useAtomValue(
     pagesKey === null ? EMPTY_VCS_REF_PAGES_ATOM : vcsRefPagesAtom(pagesKey),
   );
-  const values = results.flatMap((result) => {
-    const value = AsyncResult.getOrElse(result, () => null);
-    return value === null ? [] : [value];
-  });
-  const first = values[0] ?? null;
-  const last = values.at(-1) ?? null;
-  const data: VcsListRefsResult | null =
-    first === null || last === null
-      ? null
-      : {
-          refs: mergeBranchRefPages(values),
-          isRepo: first.isRepo,
-          hasPrimaryRemote: first.hasPrimaryRemote,
-          nextCursor: last.nextCursor,
-          totalCount: Math.max(...values.map((value) => value.totalCount)),
-        };
-  const failed = results.find((result) => result._tag === "Failure");
   const isPending = results.some((result) => result.waiting);
   const isLoadingFirstPage = data === null && isPending && failed === undefined;
   // A new search keeps showing the last refs from the same checkout until its first page arrives.
@@ -319,15 +340,18 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
   };
   const nextCursor = data?.nextCursor;
   const loadNext = () => {
-    if (targetKey === null || nextCursor === null || nextCursor === undefined) {
+    if (
+      targetKey === null ||
+      isFetchingNextPage ||
+      nextCursor === null ||
+      nextCursor === undefined
+    ) {
       return;
     }
     setPagination((current) => {
       const currentCursors =
         current.targetKey === targetKey ? current.cursors : INITIAL_BRANCH_CURSORS;
-      return currentCursors.includes(nextCursor)
-        ? { targetKey, cursors: currentCursors }
-        : { targetKey, cursors: [...currentCursors, nextCursor] };
+      return { targetKey, cursors: appendBranchPageCursor(currentCursors, nextCursor) };
     });
   };
 
@@ -365,8 +389,10 @@ export function useProjectPathSearch(
   target: ProjectPathSearchTarget,
   limit: number,
   options?: { readonly allowEmptyQuery?: boolean },
-  resolve: MessageResolver = m,
+  providedResolve?: MessageResolver,
 ) {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   const allowEmptyQuery = options?.allowEmptyQuery === true;
   const normalizedTarget = {
     environmentId: target.environmentId,
@@ -375,7 +401,11 @@ export function useProjectPathSearch(
     kind: target.kind,
     imageOnly: target.imageOnly,
   };
-  const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
+  const debouncedTarget = useDebouncedValue(
+    normalizedTarget,
+    PROJECT_PATH_SEARCH_DEBOUNCE_MS,
+    allowEmptyQuery ? undefined : ({ query }) => !query,
+  );
   const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
   const { canReadFiles } = fileAccess;
   const searchTarget =
@@ -414,7 +444,9 @@ export function useProjectPathSearch(
     readonly data: NonNullable<typeof result.data>;
     readonly target: typeof debouncedTarget;
   } | null>(null);
-  if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
+  if (!allowEmptyQuery && !normalizedTarget.query) {
+    if (settled !== null) setSettled(null);
+  } else if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
     setSettled({ sourceKey, data: result.data, target: debouncedTarget });
   }
   const kept =
@@ -445,8 +477,10 @@ export function useProjectPathSearch(
 
 export function useComposerPathSearch(
   target: ComposerPathSearchTarget,
-  resolve: MessageResolver = m,
+  providedResolve?: MessageResolver,
 ) {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   return useProjectPathSearch(
     target,
     COMPOSER_PATH_SEARCH_LIMIT,
@@ -466,8 +500,10 @@ interface ProjectContentSearchTarget {
 
 export function useProjectContentSearch(
   target: ProjectContentSearchTarget,
-  resolve: MessageResolver = m,
+  providedResolve?: MessageResolver,
 ) {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   const hasTarget = target.environmentId !== null && target.cwd !== null;
   const fileAccess = useFilesystemReadAccess(target.environmentId, resolve);
   const canReadFiles = hasTarget && fileAccess.canReadFiles;
@@ -476,7 +512,11 @@ export function useProjectContentSearch(
   const query = target.query;
   const hasQuery = query.trim().length > 0;
   const queryTooLong = query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
-  const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
+  const debouncedQuery = useDebouncedValue(
+    query,
+    PROJECT_CONTENT_SEARCH_DEBOUNCE_MS,
+    (value) => !value.trim(),
+  );
   const result = useEnvironmentQuery(
     canReadFiles &&
       target.environmentId !== null &&
@@ -511,7 +551,9 @@ export function useProjectContentSearch(
     readonly sourceKey: string;
     readonly data: NonNullable<typeof result.data>;
   } | null>(null);
-  if (result.data !== null && settled?.data !== result.data) {
+  if (!hasQuery) {
+    if (settled !== null) setSettled(null);
+  } else if (result.data !== null && settled?.data !== result.data) {
     setSettled({ sourceKey, data: result.data });
   }
   const shownData =

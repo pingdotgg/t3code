@@ -5,17 +5,16 @@ import type {
   Run,
   RunRecord,
   RunResult,
+  SDKConnectionState,
   SDKUserMessage,
   SendOptions,
   SteerAckOutcome,
 } from "@cursor/sdk";
 import * as NodeAsyncHooks from "node:async_hooks";
-import {
-  NonNegativeInt,
-  type OrchestrationV2ProviderSession,
-  ProviderDriverKind,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { NonNegativeInt, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
+import { makeMcpLeaseCache } from "./mcpLeaseCache.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 
 export const CURSOR_AGENT_SDK_PROTOCOL = "cursor-agent-sdk.local" as const;
@@ -63,6 +63,20 @@ export function isCursorUsageLimitError(cause: unknown): boolean {
     Reflect.get(error, "status") === 429 ||
     (typeof code === "string" && CURSOR_USAGE_LIMIT_CODE.test(code))
   );
+}
+
+// Sandboxing fails without cursorsandbox or after a process-wide unsupported result.
+export function cursorSandboxUnsupported(cause: unknown): boolean {
+  const seen = new Set<object>();
+  let current = cause;
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if (current instanceof Error && current.message.includes("sandboxing is not supported")) {
+      return true;
+    }
+    current = Reflect.get(current, "cause");
+  }
+  return false;
 }
 
 /**
@@ -110,15 +124,22 @@ export interface CursorAgentSdkOpenInput {
   readonly operation: "create" | "resume";
   readonly agentId?: string;
   readonly storeCwd?: string;
-  readonly options: AgentOptions;
+  // Credential callbacks cannot cross the worker boundary.
+  readonly options: Omit<AgentOptions, "apiKey"> & { readonly apiKey?: string };
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
 }
 
+/** The SDK's updates for a run, with its connection state in the same order. */
+export type CursorAgentSdkUpdate =
+  | InteractionUpdate
+  | ({ readonly type: "connection-state" } & SDKConnectionState);
+
 export interface CursorAgentSdkSendInput<Error> {
   readonly message: string | SDKUserMessage;
-  readonly options?: Omit<SendOptions, "onDelta">;
-  readonly onDelta?: (update: InteractionUpdate) => Effect.Effect<void, Error>;
+  readonly options?: Omit<SendOptions, "onDelta" | "signal">;
+  readonly startSignal?: AbortSignal;
+  readonly onDelta?: (update: CursorAgentSdkUpdate) => Effect.Effect<void, Error>;
   /** Runs `agent.summarize()` instead, which takes no message or options. */
   readonly summarize?: boolean;
   /** Continues the interrupted turn without sending a message. */
@@ -130,6 +151,8 @@ export interface CursorAgentSdkSendInput<Error> {
   readonly onBackgroundShell?: (event: CursorBackgroundShellEvent) => Effect.Effect<void>;
   /** Runs as the SDK enters each slow step of preparing the run, before the run starts. */
   readonly onStartupPhase?: (phase: string) => Effect.Effect<void>;
+  /** Runs once the run is prepared. The prompt goes out only after this succeeds. */
+  readonly onPromptReady?: ProviderAdapterTurnInput["onPromptOffer"];
 }
 
 interface CursorBackgroundShellRef {
@@ -302,7 +325,7 @@ export type CursorAgentSdkProtocolLogEvent =
       readonly payload: {
         readonly type: "interaction.update";
         readonly runId: string;
-        readonly update: InteractionUpdate;
+        readonly update: CursorAgentSdkUpdate;
       };
     }
   | {
@@ -529,8 +552,17 @@ function listeningForStartupPhases<A>(listener: (phase: string) => void, start: 
   return startupPhaseListener.run(listener, start);
 }
 
-// The SDK kills an agent's background shells when its run ends and reports their exit to no one.
-// The @cursor/sdk patch offers each new one to this hook; true keeps it past the run.
+// The @cursor/sdk patch awaits this hook between preparing a run and sending its prompt.
+const PROMPT_READY_HOOK = Symbol.for("@cursor/sdk.promptReady");
+const promptReadyListener = new NodeAsyncHooks.AsyncLocalStorage<() => Promise<void>>();
+
+function listeningForPromptReady<A>(listener: () => Promise<void>, start: () => A): A {
+  const hooks = globalThis as Record<symbol, unknown>;
+  hooks[PROMPT_READY_HOOK] ??= () => promptReadyListener.getStore()?.();
+  return promptReadyListener.run(listener, start);
+}
+
+// The SDK keeps shells alive between turns but only the patch exposes their handles to T3.
 const BACKGROUND_SHELL_HOOK = Symbol.for("@cursor/sdk.backgroundShell");
 const backgroundShellListeners = new Map<string, (event: CursorBackgroundShellEvent) => void>();
 
@@ -542,7 +574,7 @@ function listenForBackgroundShells(
   hooks[BACKGROUND_SHELL_HOOK] ??= ({ conversationId, command, shell }: CursorBackgroundShell) => {
     const notify =
       typeof conversationId === "string" ? backgroundShellListeners.get(conversationId) : undefined;
-    if (notify === undefined) return false;
+    if (notify === undefined) return;
     const ref = {
       id: String(shell.id),
       pid: typeof shell.pid === "number" ? shell.pid : undefined,
@@ -558,9 +590,25 @@ function listenForBackgroundShells(
         outputPath: typeof completion.outputPath === "string" ? completion.outputPath : undefined,
       }),
     );
-    return true;
   };
   backgroundShellListeners.set(agentId, listener);
+}
+
+// The SDK keeps context summaries out of onDelta and reports them only on the run's stream,
+// which ends with the run. Reading it also keeps the SDK from buffering messages nobody reads.
+async function forwardSummaries(run: Run, forward: (update: InteractionUpdate) => void) {
+  for await (const message of run.stream()) {
+    if (message.type !== "summary") continue;
+    forward(
+      message.status === "running"
+        ? { type: "summary-started" }
+        : {
+            type: "summary-completed",
+            ...(message.status === "error" ? { failed: true } : {}),
+            ...(message.fallback === true ? { fallback: true } : {}),
+          },
+    );
+  }
 }
 
 export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(function* (
@@ -695,16 +743,16 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             });
       const effectiveStore =
         ownedStoreLease === undefined ? input.options.local?.store : ownedStoreLease.store;
-      const effectiveOptions: AgentOptions =
-        effectiveStore === undefined || effectiveStore === input.options.local?.store
-          ? input.options
-          : {
-              ...input.options,
-              local: {
-                ...input.options.local,
-                store: effectiveStore,
-              },
-            };
+      // Set on the agent because `agent.summarize()` takes no options. An agent runs one turn at a time.
+      let connectionListener: ((state: SDKConnectionState) => void) | undefined;
+      const effectiveOptions: AgentOptions = {
+        ...input.options,
+        local: {
+          ...input.options.local,
+          ...(effectiveStore === undefined ? {} : { store: effectiveStore }),
+          onConnectionStateChange: (state) => connectionListener?.(state),
+        },
+      };
 
       const { storePlatform, agent } = yield* Effect.gen(function* () {
         const resolvedStorePlatform =
@@ -740,6 +788,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         return { storePlatform: resolvedStorePlatform, agent: openedAgent };
       }).pipe(Effect.onError(() => disposeOwnedStore));
       let shellListener: ((event: CursorBackgroundShellEvent) => void) | undefined;
+      const mcpLeases = makeMcpLeaseCache();
 
       const runOptions = {
         runtime: "local" as const,
@@ -783,11 +832,11 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           }
 
           let callbacksReady = false;
-          const pendingUpdates: Array<InteractionUpdate> = [];
+          const pendingUpdates: Array<CursorAgentSdkUpdate> = [];
           let callbackFailure: { readonly cause: unknown } | undefined;
           let callbackChain = Promise.resolve();
           let runId = "";
-          const dispatchUpdate = (update: InteractionUpdate): Promise<void> => {
+          const dispatchUpdate = (update: CursorAgentSdkUpdate): Promise<void> => {
             callbackChain = callbackChain
               .then(() => {
                 if (callbackFailure !== undefined) {
@@ -811,17 +860,26 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             return callbackChain;
           };
 
-          const startSdkRun = () => {
+          const receiveUpdate = async (update: CursorAgentSdkUpdate) => {
+            if (!callbacksReady) {
+              pendingUpdates.push(update);
+              return;
+            }
+            await dispatchUpdate(update);
+          };
+
+          connectionListener = (state) => {
+            void receiveUpdate({ type: "connection-state", ...state });
+          };
+
+          const startSignalFor = (signal: AbortSignal) =>
+            sendInput.startSignal ? AbortSignal.any([signal, sendInput.startSignal]) : signal;
+          const startSdkRun = (signal: AbortSignal) => {
             if (sendInput.summarize === true) return agent.summarize();
             const options: SendOptions = {
               ...sendInput.options,
-              onDelta: async ({ update }) => {
-                if (!callbacksReady) {
-                  pendingUpdates.push(update);
-                  return;
-                }
-                await dispatchUpdate(update);
-              },
+              signal: startSignalFor(signal),
+              onDelta: ({ update }) => receiveUpdate(update),
             };
             if (sendInput.resume !== true) return agent.send(sendInput.message, options);
             if (agent.resumeTurn === undefined) {
@@ -829,15 +887,33 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             }
             return agent.resumeTurn(options);
           };
-          const onStartupPhase = sendInput.onStartupPhase;
+          const { onStartupPhase, onPromptReady } = sendInput;
+          // `summarize` takes no servers and leaves the kept connections for the next turn.
+          const startLeasedRun = (signal: AbortSignal) =>
+            sendInput.summarize === true
+              ? startSdkRun(signal)
+              : mcpLeases.run(sendInput.options?.mcpServers, () => startSdkRun(signal));
+          const startWhenReady = (signal: AbortSignal) =>
+            onPromptReady === undefined
+              ? startLeasedRun(signal)
+              : listeningForPromptReady(
+                  () =>
+                    Effect.runPromiseWith(context)(onPromptReady, {
+                      signal: startSignalFor(signal),
+                    }),
+                  () => startLeasedRun(signal),
+                );
           const startRun = () =>
             Effect.tryPromise({
-              try: () =>
+              try: (signal) =>
                 onStartupPhase === undefined
-                  ? startSdkRun()
-                  : listeningForStartupPhases((phase) => {
-                      void Effect.runPromiseWith(context)(onStartupPhase(phase));
-                    }, startSdkRun),
+                  ? startWhenReady(signal)
+                  : listeningForStartupPhases(
+                      (phase) => {
+                        void Effect.runPromiseWith(context)(onStartupPhase(phase));
+                      },
+                      () => startWhenReady(signal),
+                    ),
               catch: (cause) =>
                 runnerError(cause, sendInput.resume === true ? "run.resume" : "run.start"),
             });
@@ -910,6 +986,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               catch: (cause) => runnerError(cause, "run.onDelta"),
             });
           }
+          const summariesForwarded = forwardSummaries(run, dispatchUpdate).catch(() => undefined);
 
           return {
             runId: run.id,
@@ -917,6 +994,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             wait: Effect.tryPromise({
               try: async () => {
                 const result = await run.wait();
+                await summariesForwarded;
                 await callbackChain;
                 if (callbackFailure !== undefined) {
                   throw callbackFailure.cause;
@@ -1129,6 +1207,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                 if (backgroundShellListeners.get(agent.agentId) === shellListener) {
                   backgroundShellListeners.delete(agent.agentId);
                 }
+                mcpLeases.close();
                 agent.close();
               },
               catch: (cause) => runnerError(cause, "agent.close"),

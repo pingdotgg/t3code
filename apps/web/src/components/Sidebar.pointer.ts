@@ -2,9 +2,17 @@ import { type PointerEvent as ReactPointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { type SensorProps } from "@dnd-kit/core";
 import { getOwnerDocument, getWindow } from "@dnd-kit/utilities";
+import { isPressMove } from "../lib/pressPointer";
 
 type Options = {
   distance: number;
+  /** The handle is `touch-none`: the browser never scrolls with a finger that starts there. */
+  touchNone?: boolean;
+  /**
+   * Start only on a second move in a row past `distance`. In macOS fullscreen on a second display,
+   * Electron follows a press near the top edge with one move far from the pointer (electron#55100).
+   */
+  ignoreLoneMove?: boolean;
   onAttach: (sensor: SidebarPointerSensor) => void;
   onFinish: (started: boolean) => void;
   /** Return true to claim the move and hide this position from sorting. */
@@ -13,6 +21,11 @@ type Options = {
   onDrop?: (point: { x: number; y: number }) => boolean;
   commitReleasePosition?: boolean;
 };
+
+// A browser that scrolls with a finger takes it over after about 15px and cancels the pointer. Safari
+// can send two more moves before that, also when the page was busy, so a drag waits for a few more.
+const TOUCH_SLOP = 16;
+const TOUCH_MOVES_BEFORE_DRAG = 4;
 
 export class SidebarPointerSensor {
   static activators = [
@@ -24,6 +37,8 @@ export class SidebarPointerSensor {
   ];
   autoScrollEnabled = true;
   private phase: "pending" | "dragging" | "finished" = "pending";
+  private movesPastSlop = 0;
+  private movesPastDistance = 0;
   private readonly pointer: PointerEvent;
   private readonly document: Document;
   private readonly window: Window;
@@ -52,14 +67,16 @@ export class SidebarPointerSensor {
     this.document.removeEventListener("click", this.suppressClick, { capture: true });
     this.document.removeEventListener("pointerdown", this.clearClickSuppression, { capture: true });
   };
-  private suppressClick = (event: Event) => {
+  private suppressClick = (event: MouseEvent) => {
+    // Keyboard and assistive clicks have no click count; only the gesture's own click is dropped.
+    if (event.detail === 0) return;
     event.stopPropagation();
     this.clearClickSuppression();
   };
   private clearSelection = () => this.document.getSelection()?.removeAllRanges();
 
   private move = (event: PointerEvent) => {
-    if (this.phase === "finished" || event.pointerId !== this.pointer.pointerId) return;
+    if (this.phase === "finished" || !isPressMove(this.pointer, event)) return;
     const coordinates = { x: event.clientX, y: event.clientY };
     // Desktop can report release on the final move. A missed release must not apply a sweep.
     if ((event.buttons & 1) === 0) {
@@ -73,7 +90,14 @@ export class SidebarPointerSensor {
         x: event.clientX - this.pointer.clientX,
         y: event.clientY - this.pointer.clientY,
       };
-      if (Math.hypot(offset.x, offset.y) <= this.props.options.distance) {
+      const distance = Math.hypot(offset.x, offset.y);
+      this.movesPastDistance =
+        distance > this.props.options.distance ? this.movesPastDistance + 1 : 0;
+      const starts =
+        this.pointer.pointerType === "touch" && !this.props.options.touchNone
+          ? distance > TOUCH_SLOP && ++this.movesPastSlop > TOUCH_MOVES_BEFORE_DRAG
+          : this.movesPastDistance > (this.props.options.ignoreLoneMove ? 1 : 0);
+      if (!starts) {
         this.props.onPending(
           this.props.active,
           { distance: this.props.options.distance },
@@ -110,8 +134,12 @@ export class SidebarPointerSensor {
   };
   private keydown = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
-    // A cancelled drag claims the key so page-level Escape handlers leave it alone.
-    if (this.phase === "dragging") event.preventDefault();
+    // A cancelled drag claims the key. An open sheet's dismissal ignores preventDefault, so the key
+    // must not reach it either.
+    if (this.phase === "dragging") {
+      event.preventDefault();
+      event.stopPropagation();
+    }
     this.cancel();
   };
   private visibilityChange = () => {

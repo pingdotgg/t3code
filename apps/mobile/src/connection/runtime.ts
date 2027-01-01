@@ -1,4 +1,6 @@
+import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { Connection } from "@t3tools/client-runtime/connection";
+import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import {
@@ -7,11 +9,12 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { Platform } from "react-native";
 import * as Layer from "effect/Layer";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { FoundationHotModule } from "../lib/foundation-fast-refresh";
 import { hotSwappableAtomRuntime } from "../lib/hot-swappable-atom-runtime";
 import * as Runtime from "../lib/runtime";
+import * as NativeWebSocket from "../native/nativeWebSocket";
 import { appAtomRegistry } from "../state/atom-registry";
 import * as BackgroundActivity from "./background-activity";
 import * as ConnectionPlatform from "./platform";
@@ -25,9 +28,26 @@ const layerSnapshotLoader = Layer.mergeAll(
   BoundedThreadSnapshotLoader.layer,
   ShellSnapshotLoader.layer,
   ThreadHistoryController.layer,
+  Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
 );
 
+// The sessions' config subscription options; the server config state reuses that subscription.
+const serverConfigOptions = {
+  omitKeybindings: true,
+  sparseSettings: true,
+  usageLimitSources: true,
+  hostPressure: true,
+  usageLimitsCommand: true,
+  providerCatalogsOnDemand: true,
+  providerCatalogDigests: true,
+  providerStatusDeltas: true,
+  modelCapabilityProfiles: true,
+};
+
+const layerClientState = ClientState.layer();
+
 type ConnectionLayerSource =
+  | typeof layerClientState
   | typeof Connection.layer
   | typeof layerSnapshotLoader
   | typeof Runtime.layer
@@ -35,23 +55,20 @@ type ConnectionLayerSource =
   | typeof BackgroundActivity.layerObserver
   | typeof BackgroundActivity.layerReporter;
 
-const layerProvidedClientConnection = layerSnapshotLoader.pipe(
+const layerProvidedClientConnection = layerClientState.pipe(
+  Layer.provideMerge(layerSnapshotLoader),
   Layer.provideMerge(
     Connection.layerWithOptions({
-      routeOrder: Platform.OS === "android" ? "saved" : "responsive",
-      omitKeybindings: true,
-      sparseSettings: true,
-      usageLimitSources: true,
-      hostPressure: true,
-      usageLimitsCommand: true,
-      providerCatalogsOnDemand: true,
-      providerCatalogDigests: true,
-      providerStatusDeltas: true,
-      modelCapabilityProfiles: true,
-      // Halves idle pings. The timeout is checked on ping ticks, after an unanswered ping
-      // and 15 s with no frame: within 25 s of the last frame (20 s at the 5 s default),
-      // and a host stalled for 10 s can lose the socket (15 s at the default).
+      // Android stops the timers that a route race needs while the app is closed.
+      routeOrder: Platform.OS === "android" ? "responsive-in-foreground" : "responsive",
+      ...serverConfigOptions,
+      skipConnectedStatusChecks: true,
+      // Bearer pairings keep tickets: they connect today through proxies that drop upgrade headers.
+      ...(NativeWebSocket.supportsHeaders ? { directWebSocketHeaders: "dpop" as const } : {}),
+      // Halves idle pings.
       pingInterval: "10 seconds",
+      // The default 15 s leaves a ping 5 s for its reply, too short on a weak mobile signal.
+      pingTimeout: "20 seconds",
     }),
   ),
   Layer.provideMerge(

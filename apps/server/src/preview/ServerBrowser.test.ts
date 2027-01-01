@@ -7,22 +7,22 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  PreviewTabId,
-  ProviderInstanceId,
-  ThreadId,
-  type PreviewAutomationLoadError,
-  type PreviewAutomationResizeResult,
-  type PreviewAutomationSnapshot,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import type {
+  PreviewAutomationResizeResult,
+  PreviewAutomationSnapshot,
+  PreviewAutomationSnapshotMetadata,
+  PreviewAutomationStatus,
+} from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -30,7 +30,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -44,19 +44,15 @@ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
 
-vi.mock("./ServerBrowserContexts.ts", () => ({
+const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvider, {
+  grantPreviewPermissions: async () => {},
   presentAsChrome: async () => {},
-  ServerBrowserContexts: class {
-    private readonly onClose: ((context: BrowserContext) => void) | undefined;
-    constructor(options: { onContextClose?: (context: BrowserContext) => void }) {
-      this.onClose = options.onContextClose;
-    }
+  create: (options) => ({
     async contextFor(profileId: string, isolationKey?: string) {
       if (realContextOverride) return realContextOverride;
       contextRequests.push({ profileId, isolated: isolationKey !== undefined });
       if (contextFailure) throw contextFailure;
-      await contextGate?.promise;
-      const context = makeContext(this.onClose);
+      const context = makeContext(options.onContextClose);
       const setupFailure = pageSetupFailure;
       if (setupFailure) {
         context.newCDPSession = async () => {
@@ -65,34 +61,30 @@ vi.mock("./ServerBrowserContexts.ts", () => ({
       }
       contexts.push(context);
       return context as unknown as BrowserContext;
-    }
+    },
     async scratchPage() {
       return encoderPageOverride ?? (makeEncoderPage() as unknown as Page);
-    }
+    },
     async connectDesktopPage(endpoint: string) {
+      if (realDesktopPage) return realDesktopPage();
       const context = makeContext(undefined, desktopPageUrl);
       context.page.viewportSize.mockReturnValue(null);
+      const setup = desktopSetup;
+      const { newCDPSession } = context;
+      context.newCDPSession = async (target) => {
+        await setup?.();
+        return newCDPSession(target);
+      };
       const browser = { close: vi.fn(async () => {}) };
       desktopConnections.push({ endpoint, context, browser });
-      desktopConnectionStarted?.resolve();
-      await desktopConnectionGate?.promise;
-      return { browser, page: context.page as unknown as Page };
-    }
+      return { browser: browser as unknown as Browser, page: context.page as unknown as Page };
+    },
+    async clearProfile() {},
     async close() {
       for (const context of contexts) await context.close();
-    }
-  },
-}));
-
-function makeFrame() {
-  const frame = {
-    copy: "",
-    detached: false,
-    isDetached: () => frame.detached,
-    recording: Promise.withResolvers<void>(),
-  };
-  return frame;
-}
+    },
+  }),
+});
 
 const PNG_HEADER = (() => {
   const header = Buffer.alloc(24);
@@ -115,21 +107,16 @@ const makeJpeg = (width: number, height: number) => {
   return bytes.toString("base64");
 };
 
-function makeSession(
-  frame: ReturnType<typeof makeFrame> | undefined,
-  viewport: { width: number; height: number },
-) {
+function makeSession(viewport: { width: number; height: number }) {
   const events = new NodeEvents.EventEmitter();
   return {
     on: vi.fn((name: string, callback: (...args: unknown[]) => void) => events.on(name, callback)),
+    off: (name: string, callback: (...args: unknown[]) => void) => events.off(name, callback),
     emit: (name: string, ...args: unknown[]) => events.emit(name, ...args),
     emitAsync: (name: string, ...args: unknown[]) =>
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
     detach: vi.fn(async () => {}),
     send: vi.fn(async (method: string, input?: unknown): Promise<Record<string, unknown>> => {
-      if (method === "Fetch.enable" && initialAuthChallenge) {
-        events.emit("Fetch.authRequired", initialAuthChallenge);
-      }
       if (method === "Page.getNavigationHistory") return { currentIndex: 0, entries: [{}] };
       if (method === "Page.getLayoutMetrics") return { cssVisualViewport: { pageX: 0, pageY: 0 } };
       if (method === "Page.captureScreenshot") {
@@ -156,19 +143,16 @@ function makeSession(
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 1) {
         return { result: { value: [] } };
       }
-      if (method === "Page.addScriptToEvaluateOnNewDocument") frame?.recording.resolve();
       // The recorder drops its last copy on every copy or cut key it sees.
       if (
         method === "Input.dispatchKeyEvent" &&
         ["copy", "cut"].includes((input as { commands?: Array<string> }).commands?.[0] ?? "")
       ) {
-        if (focusedFrame) focusedFrame.copy = keyCopy;
-        else pageCopy = keyCopy;
+        pageCopy = keyCopy;
       }
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 7) {
-        const value = frame ? frame.copy : pageCopy;
-        if (frame) frame.copy = "";
-        else pageCopy = "";
+        const value = pageCopy;
+        pageCopy = "";
         return { result: { value } };
       }
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 9)
@@ -192,8 +176,6 @@ function fileChooserElement(accept: string) {
 
 function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "about:blank") {
   const events = new NodeEvents.EventEmitter();
-  const nativeFileChooser = vi.fn();
-  const setChooserFiles = vi.fn(async (_files: unknown) => {});
   const sessions: ReturnType<typeof makeSession>[] = [];
   let url = initialUrl;
   let viewport: ReturnType<Page["viewportSize"]> = { width: 1280, height: 800 };
@@ -205,19 +187,6 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     once: (name: string, callback: (...args: unknown[]) => void) => events.once(name, callback),
     off: (name: string, callback: (...args: unknown[]) => void) => events.off(name, callback),
     emit: (name: string, ...args: unknown[]) => events.emit(name, ...args),
-    nativeFileChooser,
-    setChooserFiles,
-    openFileChooser: () => {
-      if (
-        !events.emit("filechooser", {
-          isMultiple: () => false,
-          element: () => fileChooserElement(".csv"),
-          setFiles: setChooserFiles,
-        })
-      ) {
-        nativeFileChooser();
-      }
-    },
     emitAsync: (name: string, ...args: unknown[]) =>
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
     setDefaultTimeout: vi.fn(),
@@ -246,12 +215,13 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     reload: vi.fn(async () => {}),
     emulateMedia: vi.fn(async () => {}),
     waitForLoadState: vi.fn(async (_state?: string, _options?: { timeout?: number }) => {}),
-    evaluate: vi.fn(async () => ({
-      url,
-      title: "test page",
-      loading: false,
-      visibleText: "delete",
-    })),
+    consoleMessages: vi.fn(async () => []),
+    pageErrors: vi.fn(async () => []),
+    evaluate: vi.fn(async (script?: unknown) =>
+      String(script).includes("getEntriesByType")
+        ? []
+        : { url, title: "test page", loading: false, visibleText: "delete" },
+    ),
     ariaSnapshot: vi.fn(async () => '- button "delete" [ref=e1]'),
     locator: vi.fn((): unknown => {
       throw new Error("Unexpected locator action");
@@ -268,17 +238,12 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     // Set to hold the page open after `beforeunload` until resolved, as Playwright's
     // `runBeforeUnload` close resolves before the page actually closes.
     unloadGate: null as PromiseWithResolvers<void> | null,
-    removed: false,
     pagehideBinding: null as (() => void) | null,
     pagehideWatched: Promise.withResolvers<void>(),
-    exposeFunction: vi.fn(async (_name: string, callback: () => void) => {
-      page.pagehideBinding = callback;
-      page.pagehideWatched.resolve();
-    }),
     close: vi.fn(async (options?: { runBeforeUnload?: boolean }) => {
       if (closed) return;
       const finish = () => {
-        if (closed || page.removed) return;
+        if (closed) return;
         page.unloadEvents.push("pagehide");
         page.pagehideBinding?.();
         page.unloadEvents.push("visibilitychange");
@@ -309,11 +274,19 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     cssViewport,
     newPage: async () => page as unknown as Page,
     grantPermissions: vi.fn(async () => {}),
-    newCDPSession: async (target: unknown) => {
-      const session = makeSession(
-        target === page ? undefined : (target as ReturnType<typeof makeFrame>),
-        cssViewport,
-      );
+    newCDPSession: async (_target: unknown) => {
+      const session = makeSession(cssViewport);
+      const send = session.send.getMockImplementation()!;
+      // A desktop close listens for `pagehide` through a binding on this session.
+      session.send.mockImplementation(async (method, input) => {
+        const binding = (input as { expression?: string } | undefined)?.expression?.match(
+          /pagehide", \(\) => (\w+)\(/,
+        )?.[1];
+        if (method !== "Runtime.evaluate" || !binding) return send(method, input);
+        page.pagehideBinding = () => session.emit("Runtime.bindingCalled", { name: binding });
+        page.pagehideWatched.resolve();
+        return { result: { type: "undefined" } };
+      });
       sessions.push(session);
       return session;
     },
@@ -360,12 +333,8 @@ function makeEncoderPage() {
     onstop: (() => void) | null = null;
     ondataavailable: ((event: { data: Blob }) => void) | null = null;
     readonly stream: { frameRate?: number };
-    constructor(stream: { frameRate?: number }, options: { videoBitsPerSecond: number }) {
+    constructor(stream: { frameRate?: number }) {
       this.stream = stream;
-      encoderStreams.push({
-        frameRate: stream.frameRate,
-        bitsPerSecond: options.videoBitsPerSecond,
-      });
     }
     start() {
       this.state = "recording";
@@ -381,10 +350,12 @@ function makeEncoderPage() {
     document: { createElement: (tag: string) => (tag === "video" ? video : canvas) },
     Path2D: function Path2D() {},
     MediaRecorder: FakeMediaRecorder,
-    createImageBitmap: async (blob: Blob) => {
-      await decodeGate?.promise;
-      return { width: 1280, height: 800, pixels: await blob.text(), close() {} };
-    },
+    createImageBitmap: async (blob: Blob) => ({
+      width: 1280,
+      height: 800,
+      pixels: await blob.text(),
+      close() {},
+    }),
     atob,
     btoa,
     Blob,
@@ -407,22 +378,18 @@ function makeEncoderPage() {
 const contexts: ReturnType<typeof makeContext>[] = [];
 let encoderPageOverride: Page | undefined;
 let realContextOverride: BrowserContext | undefined;
-const encoderStreams: Array<{ frameRate: number | undefined; bitsPerSecond: number }> = [];
-let decodeGate: PromiseWithResolvers<void> | null = null;
+let realDesktopPage: (() => Promise<{ browser: Browser; page: Page }>) | undefined;
 const contextRequests: Array<{ profileId: string; isolated: boolean }> = [];
-let contextGate: PromiseWithResolvers<void> | null = null;
 let heldStill: (() => Promise<void>) | null = null;
 let pageCopy = "";
 let keyCopy = "";
-let focusedFrame: ReturnType<typeof makeFrame> | null = null;
 let contextFailure: Error | null = null;
 let pageSetupFailure: Error | null = null;
 let initialNavigation: (() => Promise<void>) | null = null;
-let initialAuthChallenge: typeof basicChallenge | null = null;
 let desktopRendersNext = false;
 let desktopPageUrl = "about:blank";
-let desktopConnectionGate: PromiseWithResolvers<void> | null = null;
-let desktopConnectionStarted: PromiseWithResolvers<void> | null = null;
+/** Runs before a connected desktop page answers its setup commands. */
+let desktopSetup: (() => Promise<void>) | null = null;
 /** Replaces the answer to the desktop page's size reads. */
 let desktopSizeAnswer: (() => Promise<Record<string, unknown>>) | null = null;
 const desktopDetaches = new NodeEvents.EventEmitter();
@@ -436,9 +403,6 @@ const desktopRenders = (tabId: string) => {
   }
   return desktopTabs.has(tabId);
 };
-/** When set, a desktop that has not attached a tab waits for it the way the real channel does. */
-let desktopAttachesLate = false;
-let desktopAttachWaiting = Promise.withResolvers<void>();
 const shownDesktopTabs = new (class extends Set<string> {
   override add(tabId: string) {
     super.add(tabId);
@@ -447,10 +411,6 @@ const shownDesktopTabs = new (class extends Set<string> {
   }
 })();
 const releasedDesktopTabs: Array<string> = [];
-const desktopViewerSizes: Array<string | null> = [];
-const desktopViewerSizeOffers = new NodeEvents.EventEmitter();
-const desktopLoadFailures = new Map<string, PreviewAutomationLoadError>();
-const desktopTurns = new NodeEvents.EventEmitter();
 const desktopConnections: Array<{
   endpoint: string;
   context: ReturnType<typeof makeContext>;
@@ -480,36 +440,10 @@ const dependencies = Layer.mergeAll(
     getEnvironmentId: Effect.succeed(scope.environmentId),
     getDescriptor: Effect.die("unused descriptor"),
   }),
-  Layer.succeed(PreviewBrowser.PreviewBrowser, {
-    executable: Effect.die("mock Chromium does not need an executable"),
-    installed: Effect.die("mock Chromium does not need an executable"),
-  }),
+  PreviewBrowser.layer.pipe(Layer.provide(FetchHttpClient.layer)),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
     available: true,
-    awaitAttached: (key, timeout) =>
-      !desktopAttachesLate || desktopRenders(key.tabId)
-        ? Effect.sync(() => desktopRenders(key.tabId))
-        : Effect.raceFirst(
-            Stream.callback<string>((queue) =>
-              Effect.acquireRelease(
-                Effect.sync(() => {
-                  const onAttach = (attached: { tabId: string }) =>
-                    Queue.offerUnsafe(queue, attached.tabId);
-                  desktopDetaches.on("attach", onAttach);
-                  return onAttach;
-                }),
-                (onAttach) => Effect.sync(() => desktopDetaches.off("attach", onAttach)),
-              ),
-            ).pipe(
-              Stream.filter((tabId) => tabId === key.tabId),
-              Stream.runHead,
-              Effect.as(true),
-            ),
-            Effect.sync(() => desktopAttachWaiting.resolve()).pipe(
-              Effect.andThen(Effect.sleep(timeout)),
-              Effect.as(false),
-            ),
-          ),
+    awaitAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     detached: Stream.callback<{ threadId: string; tabId: string }>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -535,6 +469,7 @@ const dependencies = Layer.mergeAll(
     ),
     isAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     isShown: (key) => shownDesktopTabs.has(key.tabId),
+    isRecording: () => false,
     awaitShown: (key, timeout) =>
       shownDesktopTabs.has(key.tabId)
         ? Effect.succeed(true)
@@ -545,7 +480,7 @@ const dependencies = Layer.mergeAll(
             desktopDetaches.on("shown", onShown);
             return Effect.sync(() => desktopDetaches.off("shown", onShown));
           }).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.succeed(false) })),
-    loadFailure: (key) => desktopLoadFailures.get(key.tabId),
+    loadFailure: () => undefined,
     endpoint: (key) =>
       Effect.acquireRelease(Effect.succeed(`ws://desktop/${key.tabId}`), () =>
         Effect.sync(() => {
@@ -555,14 +490,11 @@ const dependencies = Layer.mergeAll(
         }),
       ),
     pointer: () => Effect.void,
-    viewerSize: (_key, size) =>
-      Effect.sync(() => {
-        desktopViewerSizes.push(size && `${size.width}x${size.height}`);
-        desktopViewerSizeOffers.emit("offer");
-      }),
-    turn: (threadId, active) => Effect.sync(() => desktopTurns.emit("turn", threadId, active)),
+    viewerSize: () => Effect.void,
+    turn: () => Effect.void,
   }),
   PreviewAgentActivity.layer,
+  fakeContextsLayer,
 ).pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -620,32 +552,23 @@ beforeEach(() => {
   contexts.length = 0;
   encoderPageOverride = undefined;
   realContextOverride = undefined;
-  encoderStreams.length = 0;
-  decodeGate = null;
+  realDesktopPage = undefined;
   contextRequests.length = 0;
-  contextGate = null;
   heldStill = null;
   contextFailure = null;
   pageSetupFailure = null;
   initialNavigation = null;
-  initialAuthChallenge = null;
   pageCopy = "";
   keyCopy = "";
-  focusedFrame = null;
   desktopTabs.clear();
   shownDesktopTabs.clear();
-  desktopLoadFailures.clear();
   desktopRendersNext = false;
-  desktopAttachesLate = false;
-  desktopAttachWaiting = Promise.withResolvers<void>();
   desktopPageUrl = "about:blank";
-  desktopConnectionGate = null;
-  desktopConnectionStarted = null;
+  desktopSetup = null;
   desktopSizeAnswer = null;
   desktopDetachReady = Promise.withResolvers<void>();
   desktopReleased = Promise.withResolvers<void>();
   releasedDesktopTabs.length = 0;
-  desktopViewerSizes.length = 0;
   desktopConnections.length = 0;
 });
 
@@ -685,63 +608,191 @@ it.effect("preview_open reports its navigation timeout instead of the request bu
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect.each([{ renderer: "idle", title: "Heavy page" }])(
-  "navigate returns the committed page while its load event is still pending ($renderer renderer)",
-  ({ renderer, title }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { broker, tabId } = yield* ready;
-        const page = contexts[0]!.page;
-        const titleRequested = Promise.withResolvers<void>();
-        // A busy main thread never answers title(); drive its native deadline explicitly.
-        page.title.mockImplementation(() => {
-          titleRequested.resolve();
-          return renderer === "busy"
-            ? new Promise<string>(() => {})
-            : Promise.resolve("Heavy page");
-        });
-        const heavy = "http://localhost:5173/heavy";
-        const timedOut = (method: string, timeout: number | undefined) =>
-          Object.assign(new Error(`${method}: Timeout ${timeout}ms exceeded.`), {
-            name: "TimeoutError",
-          });
-        // The document commits and parses, but a stalled subresource holds back `load`.
-        page.goto.mockImplementation(async (next, options) => {
-          page.commit(next);
-          page.emit("request", {
-            url: () => next,
-            isNavigationRequest: () => true,
-            frame: () => page,
-          });
-          if (options?.waitUntil === "load") throw timedOut("page.goto", options.timeout);
-        });
-        page.waitForLoadState.mockImplementation(async (state, options) => {
-          if (state === undefined || state === "load") {
-            throw timedOut("page.waitForLoadState", options?.timeout);
-          }
-        });
+it.effect("preview_open fails within a minute when a desktop page stops answering its setup", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const stalled = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      desktopSetup = () => {
+        stalled.resolve();
+        return answered.promise;
+      };
+      desktopRendersNext = true;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.useRealTimers();
+          answered.resolve();
+        }),
+      );
 
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-        const result = yield* broker
-          .invoke<PreviewAutomationStatus>({
-            scope,
-            tabId,
-            operation: "navigate",
-            input: { url: heavy, timeoutMs: 4_000 },
-          })
-          .pipe(Effect.forkScoped);
-        const titleRead = yield* Effect.raceFirst(
-          Effect.promise(() => titleRequested.promise).pipe(Effect.as(true)),
-          Fiber.await(result).pipe(Effect.as(false)),
+      const outcome = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { url: "http://localhost:1337/", reuseExistingTab: false, open: false },
+        })
+        .pipe(
+          Effect.flip,
+          Effect.map((error) => error._tag),
+          Effect.timeoutOrElse({
+            duration: "1 minute",
+            orElse: () => Effect.succeed("still blocked after a minute"),
+          }),
+          Effect.forkScoped,
         );
-        if (titleRead && renderer === "busy") {
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(250));
-        }
-        const status = yield* Fiber.join(result);
+      yield* Effect.promise(() => stalled.promise);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(59_000));
+      yield* TestClock.adjust("59 seconds");
+      yield* TestClock.adjust("1 second");
 
-        expect(status).toMatchObject({ url: heavy, title, loading: true });
-      }),
-    ).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())), Effect.provide(layer)),
+      expect(yield* Fiber.join(outcome)).toBe("PreviewAutomationTimeoutError");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a user's desktop tab outlives a stalled setup that an agent stops waiting for", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, browser } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const stalled = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      const cleared = Promise.withResolvers<void>();
+      desktopSetup = () => {
+        stalled.resolve();
+        return answered.promise;
+      };
+      desktopRendersNext = true;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.useRealTimers();
+          answered.resolve();
+        }),
+      );
+
+      const { tabId } = yield* manager.open({
+        threadId: scope.thread.threadId,
+        runtime: "server",
+      });
+      yield* Effect.promise(() => stalled.promise);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(releasedDesktopTabs).toEqual([]);
+      const error = yield* broker
+        .invoke<PreviewAutomationStatus>({ scope, tabId, operation: "open", input: {} })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "PreviewAutomationTimeoutError", timeoutMs: 15_000 });
+
+      answered.resolve();
+      yield* browser.attachViewer(viewerInput(tabId, true));
+      const { send } = desktopConnections[0]!.context.sessions[0]!;
+      const answer = send.getMockImplementation()!;
+      send.mockImplementation(async (method, params) => {
+        if (method === "Network.clearBrowserCookies") cleared.resolve();
+        return answer(method, params);
+      });
+      yield* manager.adjust({ threadId: scope.thread.threadId, tabId, clear: "cookies" });
+      yield* Effect.promise(() => cleared.promise);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("an implicit open never replaces the agent's own tab while it reconnects", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      const stalled = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.useRealTimers();
+          answered.resolve();
+        }),
+      );
+      const open = (session: typeof scope) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope: session,
+          operation: "open",
+          input: { open: false },
+        });
+      const other = asSession("agent-b");
+
+      desktopRendersNext = true;
+      const tabId = PreviewTabId.make((yield* open(scope)).tabId!);
+      // Reading the tab makes it the one the broker remembers for the other agent.
+      yield* broker.invoke<unknown>({ scope: other, tabId, operation: "snapshot", input: {} });
+
+      yield* Effect.promise(() => desktopDetachReady.promise);
+      desktopSetup = () => {
+        stalled.resolve();
+        return answered.promise;
+      };
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const key = { threadId: scope.thread.threadId, tabId };
+      desktopDetaches.emit("detach", key);
+      yield* Effect.promise(() => desktopReleased.promise);
+      desktopDetaches.emit("attach", key);
+      yield* Effect.promise(() => stalled.promise);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(19_000));
+
+      expect(yield* open(scope).pipe(Effect.flip)).toMatchObject({
+        _tag: "PreviewAutomationTimeoutError",
+        timeoutMs: 15_000,
+      });
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      expect(sessions.map((session) => session.tabId)).toEqual([tabId]);
+      vi.useRealTimers();
+      expect((yield* open(other)).tabId).not.toBe(tabId);
+
+      answered.resolve();
+      yield* broker.invoke<unknown>({ scope, operation: "snapshot", input: {} });
+      expect((yield* open(scope)).tabId).toBe(tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("navigate returns the committed page while its load event is still pending", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      page.title.mockResolvedValue("Heavy page");
+      const heavy = "http://localhost:5173/heavy";
+      const timedOut = (method: string, timeout: number | undefined) =>
+        Object.assign(new Error(`${method}: Timeout ${timeout}ms exceeded.`), {
+          name: "TimeoutError",
+        });
+      // The document commits and parses, but a stalled subresource holds back `load`.
+      page.goto.mockImplementation(async (next, options) => {
+        page.commit(next);
+        page.emit("request", {
+          url: () => next,
+          isNavigationRequest: () => true,
+          frame: () => page,
+        });
+        if (options?.waitUntil === "load") throw timedOut("page.goto", options.timeout);
+      });
+      page.waitForLoadState.mockImplementation(async (state, options) => {
+        if (state === undefined || state === "load") {
+          throw timedOut("page.waitForLoadState", options?.timeout);
+        }
+      });
+
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "navigate",
+        input: { url: heavy, timeoutMs: 4_000 },
+      });
+
+      expect(status).toMatchObject({ url: heavy, title: "Heavy page", loading: true });
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect.each([
@@ -808,7 +859,7 @@ it.effect.each([
   ).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers())), Effect.provide(layer)),
 );
 
-it.live("navigate fails when the page never commits within its timeout", () =>
+it.effect("navigate fails when the page never commits within its timeout", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
@@ -917,17 +968,9 @@ it.effect("a server started without the desktop browser channel marks its tabs h
   ),
 );
 
-it.effect.each([
-  {
-    method: "goto" as const,
-    message: { type: "navigate", url: "http://10.255.255.1/" },
-    abortEvent: "before",
-  },
-])("viewer $method Stop settles ($abortEvent, blank=$blank)", (testCase) =>
+it.effect("viewer navigate Stop settles", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { method, message, abortEvent } = testCase;
-      const blank = "blank" in testCase;
       const { browser, broker, tabId } = yield* ready;
       const manager = yield* Manager.PreviewManager;
       const events = yield* manager.subscribeEvents;
@@ -936,11 +979,13 @@ it.effect.each([
       const started = Promise.withResolvers<void>();
       const committed = Promise.withResolvers<void>();
       const page = contexts[0]!.page;
-      page[method].mockImplementationOnce(() => {
+      page.goto.mockImplementationOnce(() => {
         started.resolve();
         return committed.promise;
       });
-      const navigation = yield* viewer.input(message).pipe(Effect.forkScoped);
+      const navigation = yield* viewer
+        .input({ type: "navigate", url: "http://10.255.255.1/" })
+        .pipe(Effect.forkScoped);
       yield* Effect.promise(() => started.promise);
       const cdp = contexts[0]!.sessions.at(-1)!;
       const send = cdp.send.getMockImplementation()!;
@@ -958,19 +1003,19 @@ it.effect.each([
         if (operation === "Page.stopLoading") {
           cancelled = true;
           committed.reject(new Error("net::ERR_ABORTED"));
-          if (abortEvent === "before") page.emit("requestfailed", request);
+          page.emit("requestfailed", request);
         }
         return send(operation, input);
       });
       const correction = yield* Effect.gen(function* () {
-        if (!blank) yield* viewer.input({ type: "navigate", url: "http://localhost:5173/fixed" });
+        yield* viewer.input({ type: "navigate", url: "http://localhost:5173/fixed" });
         yield* viewer.input({ type: "text", text: "hello" });
       }).pipe(Effect.forkScoped);
       yield* Effect.addFinalizer(() => Effect.sync(() => committed.resolve()));
       // The text reaches the page while the first navigation is still uncommitted.
       yield* Effect.promise(() => typed.promise);
       expect(page.goto).toHaveBeenLastCalledWith(
-        blank ? "http://10.255.255.1/" : "http://localhost:5173/fixed",
+        "http://localhost:5173/fixed",
         expect.objectContaining({ waitUntil: "commit" }),
       );
       expect(contexts[0]!.sessions.at(-1)!.send).toHaveBeenCalledWith("Input.insertText", {
@@ -987,11 +1032,9 @@ it.effect.each([
       const reader = yield* browser.attachViewer(viewerInput(tabId, false));
       yield* reader.input({ type: "stopLoading" });
       expect(cancelled).toBe(false);
-      if (abortEvent === "none" && !blank) committed.resolve();
       yield* viewer.input({ type: "stopLoading" });
       expect(cancelled).toBe(true);
       using timeout = vi.spyOn(globalThis, "setTimeout");
-      if (abortEvent === "after") page.emit("requestfailed", request);
       expect(timeout).not.toHaveBeenCalledWith(expect.any(Function), 5_000);
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
@@ -1000,20 +1043,12 @@ it.effect.each([
         input: {},
       });
       expect(status.loading).toBe(false);
-      const expectedStatus = blank ? "Idle" : "Success";
       let settled = yield* PubSub.take(events);
-      while (settled.type !== "navigated" || settled.snapshot.navStatus._tag !== expectedStatus) {
+      while (settled.type !== "navigated" || settled.snapshot.navStatus._tag !== "Success") {
         settled = yield* PubSub.take(events);
       }
-      if (blank) {
-        const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
-        expect(sessions.find((session) => session.tabId === tabId)?.navStatus).toEqual({
-          _tag: "Idle",
-        });
-      }
-      if (settled.snapshot.navStatus._tag === "Success")
-        expect(settled.snapshot.navStatus.url).toBe("http://localhost:5173/fixed");
-      expect(page[method]).toHaveBeenCalledTimes(method === "goto" && !blank ? 2 : 1);
+      expect(settled.snapshot.navStatus.url).toBe("http://localhost:5173/fixed");
+      expect(page.goto).toHaveBeenCalledTimes(2);
       yield* viewer.input({ type: "releaseControl" });
       yield* Fiber.join(navigation);
       yield* Fiber.join(correction);
@@ -1021,88 +1056,213 @@ it.effect.each([
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect.each([{ truncated: false }])(
-  "saves a large recording as a binary download and removes its staged file (truncated: $truncated)",
-  ({ truncated }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { broker, tabId } = yield* ready;
-        const fs = yield* FileSystem.FileSystem;
-        const bytes = 8 * 1024 * 1024;
-        const payload = Buffer.alloc(bytes, 0x5a);
-        let stagedPath: string | undefined;
-        const download = Promise.withResolvers<{ saveAs: (path: string) => Promise<void> }>();
-        const sandbox = NodeVM.createContext({
-          __t3Recorder: {
-            frame: async () => true,
-            stop: async () => ({ mimeType: "video/webm", count: 1, bytes }),
-            chunk: async () => {
-              throw new Error("Large recording used Base64 export");
-            },
-            download: () =>
-              download.resolve({
-                saveAs: async (path) => {
-                  stagedPath = path;
-                  await NodeFSP.writeFile(path, truncated ? payload.subarray(1) : payload);
-                },
-              }),
-          },
-        });
-        encoderPageOverride = {
-          ...makeContext().page,
-          evaluate: async (script: string | ((arg: unknown) => unknown), arg?: unknown) =>
-            typeof script === "function"
-              ? NodeVM.runInContext(`(${script.toString()})`, sandbox)(arg)
-              : undefined,
-          waitForEvent: () => download.promise,
-        } as unknown as Page;
+it.effect("viewer Back does not return to the tab's initial about:blank", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const { page, sessions } = contexts[0]!;
+      let firstEntryUrl = "about:blank";
+      for (const cdp of sessions) {
+        const send = cdp.send.getMockImplementation()!;
+        cdp.send.mockImplementation(async (method, input) =>
+          method === "Page.getNavigationHistory"
+            ? {
+                currentIndex: 1,
+                entries: [{ url: firstEntryUrl }, { url: "http://localhost:5173/" }],
+              }
+            : send(method, input),
+        );
+      }
 
-        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
-        const stop = broker.invoke<{ path: string; sizeBytes: number }>({
-          scope,
-          tabId,
-          operation: "recordingStop",
-          input: {},
-        });
-        if (truncated) {
-          expect(yield* stop.pipe(Effect.flip)).toMatchObject({
-            _tag: "PreviewAutomationExecutionError",
-          });
-        } else {
-          const artifact = yield* stop;
-          expect(artifact.sizeBytes).toBe(bytes);
-          expect(Buffer.from(yield* fs.readFile(artifact.path)).equals(payload)).toBe(true);
-        }
-        expect(stagedPath).toBeDefined();
-        expect(yield* fs.exists(stagedPath!)).toBe(false);
-      }),
-    ).pipe(Effect.provide(layer)),
+      yield* viewer.input({ type: "history", delta: -1 });
+      expect(page.goBack).not.toHaveBeenCalled();
+
+      firstEntryUrl = "http://localhost:5173/start";
+      yield* viewer.input({ type: "history", delta: -1 });
+      expect(page.goBack).toHaveBeenCalledOnce();
+      yield* viewer.input({ type: "releaseControl" });
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
-it.effect.each([{ refreshFails: false, expected: "final frame" }])(
-  "saves the last page state when stopping a recording ($refreshFails)",
-  ({ refreshFails, expected }) =>
+it.effect("saves a large recording as a binary download and removes its staged file", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const fs = yield* FileSystem.FileSystem;
+      const bytes = 8 * 1024 * 1024;
+      const payload = Buffer.alloc(bytes, 0x5a);
+      let stagedPath: string | undefined;
+      const download = Promise.withResolvers<{ saveAs: (path: string) => Promise<void> }>();
+      const sandbox = NodeVM.createContext({
+        __t3Recorder: {
+          frame: async () => true,
+          stop: async () => ({ mimeType: "video/webm", count: 1, bytes }),
+          chunk: async () => {
+            throw new Error("Large recording used Base64 export");
+          },
+          download: () =>
+            download.resolve({
+              saveAs: async (path) => {
+                stagedPath = path;
+                await NodeFSP.writeFile(path, payload);
+              },
+            }),
+        },
+      });
+      encoderPageOverride = {
+        ...makeContext().page,
+        evaluate: async (script: string | ((arg: unknown) => unknown), arg?: unknown) =>
+          typeof script === "function"
+            ? NodeVM.runInContext(`(${script.toString()})`, sandbox)(arg)
+            : undefined,
+        waitForEvent: () => download.promise,
+      } as unknown as Page;
+
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+      const artifact = yield* broker.invoke<{ path: string; sizeBytes: number }>({
+        scope,
+        tabId,
+        operation: "recordingStop",
+        input: {},
+      });
+      expect(artifact.sizeBytes).toBe(bytes);
+      expect(Buffer.from(yield* fs.readFile(artifact.path)).equals(payload)).toBe(true);
+      expect(stagedPath).toBeDefined();
+      expect(yield* fs.exists(stagedPath!)).toBe(false);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("saves the last page state when stopping a recording", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const fs = yield* FileSystem.FileSystem;
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+
+      const cdp = contexts[0]!.sessions[0]!;
+      const send = cdp.send.getMockImplementation()!;
+      cdp.send.mockImplementation((method, input) => {
+        if (method !== "Page.captureScreenshot") return send(method, input);
+        return Promise.resolve({ data: Buffer.from("final frame").toString("base64") });
+      });
+      const artifact = yield* broker.invoke<{ path: string }>({
+        scope,
+        tabId,
+        operation: "recordingStop",
+        input: {},
+      });
+      expect(yield* fs.readFileString(artifact.path)).toBe("final frame");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a recording start that times out does not silently leave the tab recording", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const cdp = contexts[0]!.sessions[0]!;
+      const send = cdp.send.getMockImplementation()!;
+      const capturing = Promise.withResolvers<void>();
+      const firstFrame = Promise.withResolvers<void>();
+      cdp.send.mockImplementation(async (method, input) => {
+        if (method === "Page.captureScreenshot") {
+          capturing.resolve();
+          await firstFrame.promise;
+        }
+        return send(method, input);
+      });
+      const start = yield* broker
+        .invoke<void>({ scope, tabId, operation: "recordingStart", input: {} })
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* Effect.promise(() => capturing.promise);
+      yield* TestClock.adjust("16 seconds");
+      const error = yield* Fiber.join(start);
+      expect(error._tag).toBe("PreviewAutomationTimeoutError");
+
+      // Queued before the late frame, so it runs right after the start settles.
+      const stop = yield* broker
+        .invoke({ scope, tabId, operation: "recordingStop", input: {} })
+        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      firstFrame.resolve();
+      const stillRecording = Exit.isSuccess(yield* Fiber.join(stop));
+      const warned = /recording may|recording_stop/i.test(error.message);
+      expect({ stillRecording, warned }).not.toEqual({ stillRecording: true, warned: false });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a stop sent while the recording start is still queued stops that recording", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const cdp = contexts[0]!.sessions[0]!;
+      const send = cdp.send.getMockImplementation()!;
+      const busy = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      cdp.send.mockImplementation(async (method, input) => {
+        if (
+          method === "Runtime.evaluate" &&
+          (input as { expression?: string }).expression?.includes("busy()")
+        ) {
+          busy.resolve();
+          await finish.promise;
+        }
+        return send(method, input);
+      });
+      const invoke = (operation: "evaluate" | "recordingStart" | "recordingStop", input = {}) =>
+        broker
+          .invoke({ scope, tabId, operation, input })
+          .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      const evaluate = yield* invoke("evaluate", { expression: "busy()" });
+      yield* Effect.promise(() => busy.promise);
+      const start = yield* invoke("recordingStart");
+      const stop = yield* invoke("recordingStop");
+      // Status is answered outside the queue, once the requests sent before it have arrived.
+      yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
+      finish.resolve();
+      yield* Fiber.join(evaluate);
+      expect(Exit.isSuccess(yield* Fiber.join(start))).toBe(true);
+      expect(Exit.isSuccess(yield* Fiber.join(stop))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
+  { order: ["recordingStart", "recordingStop"], succeeds: [true, true], recording: false },
+  { order: ["recordingStop", "recordingStart"], succeeds: [false, true], recording: true },
+] as const)(
+  "$order sent while the page reopens take effect in that order",
+  ({ order, succeeds, recording }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const { broker, tabId } = yield* ready;
-        const fs = yield* FileSystem.FileSystem;
-        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
-
-        const cdp = contexts[0]!.sessions[0]!;
-        const send = cdp.send.getMockImplementation()!;
-        cdp.send.mockImplementation((method, input) => {
-          if (method !== "Page.captureScreenshot") return send(method, input);
-          return refreshFails
-            ? Promise.reject(new Error("Page cannot capture a frame"))
-            : Promise.resolve({ data: Buffer.from("final frame").toString("base64") });
-        });
-        const artifact = yield* broker.invoke<{ path: string }>({
-          scope,
-          tabId,
-          operation: "recordingStop",
-          input: {},
-        });
-        expect(yield* fs.readFileString(artifact.path)).toBe(expected);
+        const reopened = makeContext();
+        const newSession = reopened.newCDPSession;
+        const reopening = Promise.withResolvers<void>();
+        const finish = Promise.withResolvers<void>();
+        reopened.newCDPSession = async (target) => {
+          reopening.resolve();
+          await finish.promise;
+          return newSession(target);
+        };
+        realContextOverride = reopened as unknown as BrowserContext;
+        contexts[0]!.page.emit("crash");
+        yield* Effect.promise(() => reopening.promise);
+        const send = (operation: "recordingStart" | "recordingStop") =>
+          broker
+            .invoke({ scope, tabId, operation, input: {} })
+            .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+        const sent = yield* Effect.forEach(order, send);
+        // Status does not wait for the page, so both requests have arrived once it answers.
+        yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
+        finish.resolve();
+        const answers = yield* Effect.forEach(sent, Fiber.join);
+        expect(answers.map(Exit.isSuccess)).toEqual(succeeds);
+        expect(Exit.isSuccess(yield* Fiber.join(yield* send("recordingStop")))).toBe(recording);
       }),
     ).pipe(Effect.provide(layer)),
 );
@@ -1266,6 +1426,52 @@ it.effect("sends a settle still when a duplicate frame overlaps an in-flight fra
       expect(session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot")).toBe(
         true,
       );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("refuses a press aimed at a picture of another page size until a new one arrives", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const session = contexts[0]!.sessions.at(-1)!;
+      yield* viewer.input({ type: "takeControl" });
+      const receiveFrame = Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+        Effect.map((frame) => Option.getOrThrow(frame).onReceived?.()),
+      );
+      const resize = (width: number, height: number) =>
+        viewer.input({ type: "viewport", setting: { _tag: "freeform", width, height } });
+      const mouse = (action: "down" | "up" | "move") =>
+        viewer.input({ type: "mouse", action, button: "left", x: 5, y: 5, buttons: 1 });
+      const sentMouse = () =>
+        session.send.mock.calls.flatMap(([method, input]) =>
+          method === "Input.dispatchMouseEvent" ? [(input as { type: string }).type] : [],
+        );
+      yield* receiveFrame;
+      yield* resize(768, 1024);
+      session.emit("Page.screencastFrame", {
+        data: makeJpeg(512, 683),
+        sessionId: 1,
+        metadata: { deviceWidth: 768, deviceHeight: 1024 },
+      });
+      yield* receiveFrame;
+      yield* mouse("down");
+      expect(sentMouse()).toEqual(["mousePressed"]);
+
+      // The same shape, and Chromium draws nothing: only the refused press asks for a picture.
+      yield* resize(540, 720);
+      yield* mouse("up");
+      yield* mouse("down");
+      yield* mouse("move");
+      yield* mouse("up");
+      expect(sentMouse()).toEqual(["mousePressed", "mouseReleased", "mouseMoved"]);
+
+      yield* receiveFrame;
+      yield* mouse("down");
+      expect(sentMouse().at(-1)).toBe("mousePressed");
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -2328,6 +2534,58 @@ it.effect(
 );
 
 it.effect.each([
+  { leave: "release", stalled: false },
+  { leave: "disconnect", stalled: false },
+  { leave: "release", stalled: true },
+] as const)(
+  "an agent's tab drops the viewer's size on $leave, with the resize stalled: $stalled",
+  ({ leave, stalled }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const page = contexts[0]!.page;
+        const before = page.viewportSize();
+        const viewerScope = yield* Scope.fork(yield* Effect.scope);
+        const viewer = yield* browser
+          .attachViewer(viewerInput(tabId, true))
+          .pipe(Scope.provide(viewerScope));
+        yield* viewer.input({ type: "takeControl" });
+        yield* viewer.input({ type: "resize", width: 390, height: 844 });
+        expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
+
+        if (stalled) {
+          // Chromium answers a resize only once an open dialog or a busy script is done.
+          vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+          const resizing = Promise.withResolvers<void>();
+          const answer = Promise.withResolvers<void>();
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              vi.useRealTimers();
+              answer.resolve();
+            }),
+          );
+          const resize = page.setViewportSize.getMockImplementation()!;
+          page.setViewportSize.mockImplementationOnce(async (size) => {
+            await resize(size);
+            resizing.resolve();
+            await answer.promise;
+          });
+          const releasing = yield* viewer
+            .input({ type: "releaseControl" })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* Effect.promise(() => resizing.promise);
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(250));
+          yield* Fiber.join(releasing);
+        } else if (leave === "release") yield* viewer.input({ type: "releaseControl" });
+        else yield* Scope.close(viewerScope, Exit.void);
+
+        expect(page.viewportSize()).toEqual(before);
+        yield* broker.invoke({ scope, tabId, operation: "evaluate", input: { expression: "1" } });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
   { kind: "viewer", lateAnswer: false },
   { kind: "viewer", lateAnswer: true },
   { kind: "recording", lateAnswer: true },
@@ -2567,6 +2825,67 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("the next viewer answers a dialog whose click outlived the viewer that made it", () => {
+  const answered = Promise.withResolvers<void>();
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const manager = yield* Manager.PreviewManager;
+      const { tabId } = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      const firstScope = yield* Scope.fork(yield* Effect.scope);
+      const first = yield* browser
+        .attachViewer(viewerInput(tabId, true))
+        .pipe(Scope.provide(firstScope));
+      const watcher = yield* browser.attachViewer(viewerInput(tabId, false));
+
+      // Chromium answers the release of a click that opens `alert()` only once the alert closes.
+      const { page, sessions } = contexts[0]!;
+      const send = sessions[1]!.send.getMockImplementation()!;
+      const held = Promise.withResolvers<void>();
+      sessions[1]!.send.mockImplementation(async (method, input) => {
+        if ((input as { type?: string } | undefined)?.type === "mouseReleased") {
+          held.resolve();
+          await answered.promise;
+        }
+        return send(method, input);
+      });
+      const mouse = { type: "mouse", x: 40, y: 50, button: "left" };
+      yield* first.input({ ...mouse, action: "down", buttons: 1 });
+      yield* first.input({ ...mouse, action: "up", buttons: 0 }).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => held.promise);
+      const accept = vi.fn(async () => answered.resolve());
+      page.emit("dialog", {
+        type: () => "alert",
+        message: () => "Saved",
+        defaultValue: () => "",
+        accept,
+      });
+      yield* Queue.clear(watcher.output);
+
+      const leaving = yield* Scope.close(firstScope, Exit.void).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const heard = yield* Queue.clear(watcher.output);
+      expect(heard, "the watcher hears that control is free").toContainEqual(
+        expect.objectContaining({ _tag: "control", controller: "unclaimed" }),
+      );
+
+      const next = yield* browser.attachViewer(viewerInput(tabId, true));
+      const control = (yield* Queue.clear(next.output)).findLast((item) => item._tag === "control");
+      expect(control).toMatchObject({ controller: "you", dialog: { message: "Saved" } });
+      yield* next.input({ type: "dialog", accept: true });
+      expect(accept).toHaveBeenCalledOnce();
+      yield* Fiber.join(leaving);
+      yield* next.input({ ...mouse, action: "down", x: 7, y: 8, buttons: 1 });
+      expect(sessions.at(-1)!.send).toHaveBeenCalledWith(
+        "Input.dispatchMouseEvent",
+        expect.objectContaining({ type: "mousePressed", x: 7, y: 8 }),
+      );
+      // A run that fails before the answer still has to let its viewers leave.
+    }).pipe(Effect.ensuring(Effect.sync(() => answered.resolve()))),
+  ).pipe(Effect.provide(layer));
+});
+
 it.effect("reports a pending dialog without evaluating the page and resolves it explicitly", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2588,13 +2907,13 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
         return resolvedEvaluation.promise;
       });
       const blockedAction = yield* broker
-        .invoke({
+        .invoke<void>({
           scope,
           tabId,
           operation: "evaluate",
           input: { expression: 'confirm("Delete row?")' },
         })
-        .pipe(Effect.forkScoped);
+        .pipe(Effect.flip, Effect.forkScoped);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => resolvedEvaluation.resolve({ result: { value: true } })),
       );
@@ -2612,6 +2931,10 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
         dismiss: vi.fn(async () => {}),
       };
       page.emit("dialog", dialog);
+      expect(yield* Fiber.join(blockedAction)).toMatchObject({
+        _tag: "PreviewAutomationControlInterruptedError",
+        reason: "dialogPending",
+      });
       page.title.mockClear();
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
@@ -2640,7 +2963,6 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
       });
       expect(page.goto).toHaveBeenCalledTimes(1);
       yield* broker.invoke({ scope, tabId, operation: "dialog", input: { accept: true } });
-      expect(yield* Fiber.join(blockedAction)).toBe(true);
       expect(dialog.accept).toHaveBeenCalledTimes(1);
       const resolved = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
@@ -2654,7 +2976,7 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
 );
 
 it.effect(
-  "assigns a stable dialogId across reconnects for a pending JS prompt and a new dialogId for the next prompt",
+  "keeps a pending JS prompt's dialogId across reconnects, and an answer naming it never reaches the next prompt",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2690,11 +3012,27 @@ it.effect(
         expect(reconnectedId).toBe(firstId);
 
         yield* broker.invoke({ scope, tabId, operation: "dialog", input: { accept: false } });
-        page.emit("dialog", openPrompt());
+        const secondDialog = openPrompt();
+        page.emit("dialog", secondDialog);
 
         const secondId = yield* readControlDialogId();
         expect(secondId).toBeTypeOf("string");
         expect(secondId).not.toBe(firstId);
+
+        yield* Effect.exit(
+          broker.invoke({
+            scope,
+            tabId,
+            operation: "dialog",
+            input: { accept: true, dialogId: firstId },
+          }),
+        );
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        yield* viewer.input({ type: "takeControl" });
+        yield* viewer.input({ type: "dialog", accept: true, dialogId: firstId });
+        expect(secondDialog.accept).not.toHaveBeenCalled();
+        yield* viewer.input({ type: "dialog", accept: true, dialogId: secondId });
+        expect(secondDialog.accept).toHaveBeenCalledTimes(1);
       }),
     ).pipe(Effect.provide(layer)),
 );
@@ -2972,87 +3310,113 @@ it.effect("only the controlling viewer's copy and cut keys reach its clipboard",
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect.each([false])(
-  "a page download is saved, offered to the controller, and listed for the agent (delete fails: %s)",
-  (deleteFails) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { browser, broker, tabId } = yield* ready;
-        const page = contexts[0]!.page;
-        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
-        yield* viewer.input({ type: "takeControl" });
-        yield* Queue.clear(viewer.output);
-        const fs = yield* FileSystem.FileSystem;
-        const original = `${yield* fs.makeTempDirectoryScoped()}/chromium-download`;
-        yield* fs.writeFileString(original, "a,b");
-        const released = Promise.withResolvers<void>();
+it.effect("a page download is saved, offered to the controller, and listed for the agent", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      yield* Queue.clear(viewer.output);
+      const fs = yield* FileSystem.FileSystem;
+      const original = `${yield* fs.makeTempDirectoryScoped()}/chromium-download`;
+      yield* fs.writeFileString(original, "a,b");
+      const released = Promise.withResolvers<void>();
+      page.emit("download", {
+        failure: async () => null,
+        delete: async () => {
+          try {
+            await NodeFSP.rm(original);
+          } finally {
+            released.resolve();
+          }
+        },
+        saveAs: (path: string) => NodeFSP.copyFile(original, path),
+        suggestedFilename: () => "report.csv",
+        url: () => 'data:text/csv;charset="a,b",a b\'c',
+      });
+      let offered = yield* Queue.take(viewer.output);
+      while (offered._tag !== "download") offered = yield* Queue.take(viewer.output);
+      expect(offered).toMatchObject({ _tag: "download", fileName: "report.csv", sizeBytes: 3 });
+      yield* Effect.promise(() => released.promise);
+      expect(yield* fs.exists(original)).toBe(false);
+      const file = yield* browser.openDownload({
+        threadId: scope.thread.threadId,
+        tabId,
+        downloadId: offered.id,
+      });
+      expect(Option.isSome(file) && file.value.fileName).toBe("report.csv");
+      expect(yield* fs.readFileString(Option.getOrThrow(file).path)).toBe("a,b");
+      if ((yield* HostProcess.Platform) !== "win32") {
+        expect((yield* fs.stat(Option.getOrThrow(file).path)).mode & 0o777).toBe(0o600);
+      }
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.downloads).toEqual([
+        expect.objectContaining({
+          fileName: "report.csv",
+          sizeBytes: 3,
+          url: "data:text/csv,…",
+        }),
+      ]);
+      expect(
+        Option.isNone(
+          yield* browser.openDownload({
+            threadId: scope.thread.threadId,
+            tabId,
+            downloadId: "guess",
+          }),
+        ),
+      ).toBe(true);
+      if ((yield* HostProcess.Platform) !== "win32") {
+        const folder = (yield* Path.Path).dirname(Option.getOrThrow(file).path);
+        yield* fs.chmod(folder, 0o755);
         page.emit("download", {
           failure: async () => null,
-          delete: async () => {
-            try {
-              if (deleteFails) throw new Error("context closed");
-              await NodeFSP.rm(original);
-            } finally {
-              released.resolve();
-            }
-          },
-          saveAs: (path: string) => NodeFSP.copyFile(original, path),
-          suggestedFilename: () => "report.csv",
-          url: () => 'data:text/csv;charset="a,b",a b\'c',
+          delete: async () => {},
+          saveAs: (path: string) => NodeFSP.writeFile(path, "c"),
+          suggestedFilename: () => "again.csv",
+          url: () => "https://example.test/again.csv",
         });
-        let offered = yield* Queue.take(viewer.output);
-        while (offered._tag !== "download") offered = yield* Queue.take(viewer.output);
-        expect(offered).toMatchObject({ _tag: "download", fileName: "report.csv", sizeBytes: 3 });
-        yield* Effect.promise(() => released.promise);
-        expect(yield* fs.exists(original)).toBe(deleteFails);
-        const file = yield* browser.openDownload({
-          threadId: scope.thread.threadId,
-          tabId,
-          downloadId: offered.id,
-        });
-        expect(Option.isSome(file) && file.value.fileName).toBe("report.csv");
-        expect(yield* fs.readFileString(Option.getOrThrow(file).path)).toBe("a,b");
-        if ((yield* HostProcess.Platform) !== "win32") {
-          expect((yield* fs.stat(Option.getOrThrow(file).path)).mode & 0o777).toBe(0o600);
-        }
-        const status = yield* broker.invoke<PreviewAutomationStatus>({
-          scope,
-          tabId,
-          operation: "status",
-          input: {},
-        });
-        expect(status.downloads).toEqual([
-          expect.objectContaining({
-            fileName: "report.csv",
-            sizeBytes: 3,
-            url: "data:text/csv,…",
-          }),
-        ]);
-        expect(
-          Option.isNone(
-            yield* browser.openDownload({
-              threadId: scope.thread.threadId,
-              tabId,
-              downloadId: "guess",
-            }),
-          ),
-        ).toBe(true);
-        if ((yield* HostProcess.Platform) !== "win32") {
-          const folder = (yield* Path.Path).dirname(Option.getOrThrow(file).path);
-          yield* fs.chmod(folder, 0o755);
-          page.emit("download", {
-            failure: async () => null,
-            delete: async () => {},
-            saveAs: (path: string) => NodeFSP.writeFile(path, "c"),
-            suggestedFilename: () => "again.csv",
-            url: () => "https://example.test/again.csv",
-          });
-          let again = yield* Queue.take(viewer.output);
-          while (again._tag !== "download") again = yield* Queue.take(viewer.output);
-          expect((yield* fs.stat(folder)).mode & 0o777).toBe(0o700);
-        }
-      }),
-    ).pipe(Effect.provide(layer)),
+        let again = yield* Queue.take(viewer.output);
+        while (again._tag !== "download") again = yield* Queue.take(viewer.output);
+        expect((yield* fs.stat(folder)).mode & 0o777).toBe(0o700);
+      }
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a saved download keeps its file extension so clients can open its path", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      yield* Queue.clear(viewer.output);
+      page.emit("download", {
+        failure: async () => null,
+        delete: async () => {},
+        saveAs: (path: string) => NodeFSP.writeFile(path, "%PDF-1.4"),
+        suggestedFilename: () => "document.pdf",
+        url: () => "https://example.test/document.pdf",
+      });
+      let offered = yield* Queue.take(viewer.output);
+      while (offered._tag !== "download") offered = yield* Queue.take(viewer.output);
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      const saved = status.downloads?.find((entry) => entry.fileName === "document.pdf");
+      expect(saved?.path).toMatch(/\.pdf$/);
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("a tab showing a data: page reports its URL without the content", () =>
@@ -3090,6 +3454,18 @@ it.effect("a tab showing a data: page reports its URL without the content", () =
       );
       expect(JSON.stringify([event, status])).not.toContain("SECRET-KEY");
       expect(JSON.stringify([event, status])).not.toContain("SIBLING-SECRET");
+
+      const { title } = contexts[0]!.page;
+      title.mockClear();
+      const icon = yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "status",
+        input: { urlOnly: true },
+        updateCurrentTab: false,
+      });
+      expect(icon).toEqual({ url: "data:text/html,…" });
+      expect(title).not.toHaveBeenCalled();
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -3226,6 +3602,221 @@ it.live("a click on a native select offers its options to the viewer and takes i
       expect(yield* chosen()).toEqual({ value: "Three", events: "" });
       yield* viewer.input({ type: "selectMenu", id: offers[0]!.id, index: 0 });
       expect(yield* chosen()).toEqual({ value: "One", events: "input change " });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a select in a same-origin frame is offered where the viewer sees it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const frame = `<body style='margin: 0'><select style='position: absolute; left: 10px; top: 20px; width: 100px; height: 20px'><option>One</option><option selected>Two</option></select>`;
+      const { viewer, click, output, evaluate } = yield* realSelectPage(
+        `<iframe style="position: absolute; left: 20px; top: 30px; width: 300px; height: 200px; border: 5px solid; padding: 0; transform: scale(2); transform-origin: 0 0" srcdoc="${frame}"></iframe>
+        <iframe sandbox style="position: absolute; left: 20px; top: 500px; width: 300px; height: 200px; border: 0" srcdoc="${frame}"></iframe>`,
+      );
+      yield* click(100, 100);
+      const offers = yield* output("selectMenu");
+      expect(offers, "the frame's select is mapped into the streamed viewport").toEqual([
+        expect.objectContaining({ selectedIndex: 1, x: 50, y: 80, width: 200, height: 40 }),
+      ]);
+      yield* viewer.input({ type: "selectMenu", id: offers[0]!.id, index: 0 });
+      expect(
+        yield* evaluate(
+          `document.querySelector("iframe").contentDocument.querySelector("select").value`,
+        ),
+      ).toBe("One");
+      yield* click(80, 535);
+      expect(yield* output("selectMenu"), "an opaque-origin frame keeps the native press").toEqual(
+        [],
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a select that page handlers leave empty or unopenable offers no menu", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { click, output } = yield* realSelectPage(
+        `<select id="emptied" style="position: absolute; left: 40px; top: 60px; width: 200px; height: 30px">
+          <option>One</option><option>Two</option>
+        </select>
+        <select id="disabled" style="position: absolute; left: 40px; top: 160px; width: 200px; height: 30px">
+          <option>One</option>
+        </select>
+        <script>
+          emptied.addEventListener("mousedown", () => {
+            for (const option of emptied.options) option.hidden = true;
+          });
+          disabled.addEventListener("mousedown", () => { disabled.disabled = true; });
+        </script>`,
+      );
+      yield* click(140, 75);
+      expect(yield* output("selectMenu"), "every option was hidden").toEqual([]);
+      yield* click(140, 175);
+      expect(yield* output("selectMenu"), "the select was disabled").toEqual([]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a snapshot's console entries include what the page threw and never caught", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      const { broker, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      yield* Effect.promise(() =>
+        page.setContent(`<button onclick="cart.total()">Total</button>
+          <script>console.error("Cart failed to load")</script>`),
+      );
+      yield* Effect.promise(() =>
+        Promise.all([page.waitForEvent("pageerror"), page.click("button")]),
+      );
+      const { consoleEntries } = yield* broker.invoke<PreviewAutomationSnapshotMetadata>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: { pixelsRequired: false },
+      });
+      expect(consoleEntries.map(({ level, text }) => ({ level, text }))).toEqual([
+        { level: "error", text: "Cart failed to load" },
+        { level: "error", text: "Uncaught ReferenceError: cart is not defined" },
+      ]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a desktop tab's first snapshot lists what its page logged and requested on load", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const desktop = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          chromium.launchPersistentContext(profile, {
+            headless: true,
+            args: ["--remote-debugging-port=0"],
+          }),
+        ),
+        (context) => Effect.promise(() => context.close()),
+      );
+      const url = "http://preview.test/";
+      yield* Effect.promise(() =>
+        desktop.route(`${url}**`, (route) =>
+          route.request().url() === url
+            ? route.fulfill({
+                contentType: "text/html",
+                body: `<h1>Probe</h1><script>console.error("boom-load"); fetch("/missing.json")</script>`,
+              })
+            : route.fulfill({ status: 404 }),
+        ),
+      );
+      const [port] = (yield* fs.readFileString(`${profile}/DevToolsActivePort`)).split("\n");
+      // The desktop loads the page itself, before the server connects to it.
+      realDesktopPage = async () => {
+        await desktop.pages()[0]!.goto(url, { waitUntil: "networkidle" });
+        const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+        return { browser, page: browser.contexts()[0]!.pages()[0]! };
+      };
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* Effect.yieldNow;
+      desktopRendersNext = true;
+      const { tabId } = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url, reuseExistingTab: false, open: false },
+      });
+      const snapshot = yield* broker.invoke<PreviewAutomationSnapshotMetadata>({
+        scope,
+        tabId: PreviewTabId.make(tabId!),
+        operation: "snapshot",
+        input: { pixelsRequired: false },
+      });
+      expect(snapshot.visibleText).toBe("Probe");
+      expect.soft(snapshot.consoleEntries.map(({ text }) => text)).toContain("boom-load");
+      expect(snapshot.networkEntries.map((entry) => [entry.url, entry.status])).toEqual(
+        expect.arrayContaining([
+          [url, 200],
+          [`${url}missing.json`, 404],
+        ]),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live.each([
+  {
+    operation: "navigate" as const,
+    input: { url: "http://preview.test/next" },
+    dialog: "beforeunload",
+  },
+  { operation: "evaluate" as const, input: { expression: "alert('hi')" }, dialog: "alert" },
+])("$operation returns when the page opens a dialog", ({ operation, input, dialog }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      const { broker, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      yield* Effect.promise(async () => {
+        await context.route("http://preview.test/**", (route) =>
+          route.fulfill({
+            contentType: "text/html",
+            body: "<input><script>onbeforeunload = (event) => event.preventDefault()</script>",
+          }),
+        );
+        await page.goto("http://preview.test/");
+        // Chromium only asks before leaving a page the user has interacted with.
+        await page.locator("input").press("a");
+      });
+      const outcome = yield* broker
+        .invoke({ scope, tabId, operation, input, timeoutMs: 2_000 })
+        .pipe(Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "returned" }));
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.dialog?.type).toBe(dialog);
+      expect(outcome).not.toBe("PreviewAutomationTimeoutError");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("opening a new tab returns when its page opens a dialog", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      yield* Effect.promise(() =>
+        context.route("http://preview.test/**", (route) =>
+          route.fulfill({ contentType: "text/html", body: "<script>alert('hi')</script>" }),
+        ),
+      );
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* Effect.yieldNow;
+      const opened = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { url: "http://preview.test/", show: false },
+          timeoutMs: 30_000,
+        })
+        .pipe(Effect.timeout("10 seconds"));
+      expect(opened.dialog).toMatchObject({ type: "alert", message: "hi" });
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -3628,6 +4219,35 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("preview_open returns when the desktop reports this reveal is off screen", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      desktopRendersNext = true;
+      const { broker, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      yield* manager.events.pipe(
+        Stream.runForEach((event) => {
+          if (event.type !== "navigated" || !event.snapshot.revealRequest) return Effect.void;
+          return manager.reportStatus({
+            threadId: scope.thread.threadId,
+            tabId,
+            offscreenRevealId: event.snapshot.revealRequest.id,
+          });
+        }),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "open",
+        input: { open: true },
+      });
+      expect(opened.visible).toBe(false);
+      expect(opened.notVisibleReason).toContain("No client");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("preview_open reports a tab it shows as visible once the client attaches", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3709,6 +4329,36 @@ it.effect("a session's own tab stays its default while other sessions' tabs are 
           expect.objectContaining({ tabId: other.tabId, owner: "agent", ownedByCaller: false }),
         ]),
       );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("status falls back to the remaining tab when the remembered tab closed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId: remainingTab } = yield* ready;
+      const second = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      const closedTab = PreviewTabId.make(second.tabId!);
+      contexts[1]!.page.emit("close");
+
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabId).toBe(remainingTab);
+
+      const explicit = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId: closedTab,
+        operation: "status",
+        input: {},
+      });
+      expect(explicit.tabId).toBeNull();
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -3991,7 +4641,6 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
         Effect.sync(() => desktopDetaches.off("release", recordRelease)),
       );
       const fresh = yield* open("agent-new");
-      expect(fresh.tabId).toBeDefined();
       expect(yield* Queue.take(releases)).toBe(opened[2]);
       expect(desktopConnections[2]!.context.page.unloadEvents).toEqual([
         "beforeunload",
@@ -4214,4 +4863,136 @@ it.effect("a popup that loaded before it was adopted reports success", () =>
       expect(event.snapshot.navStatus).toMatchObject({ url: "http://localhost:5173/popup" });
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "a page nobody watches stops painting until an agent or a viewer needs it",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const chromiumBrowser = yield* Effect.acquireRelease(
+          Effect.promise(() => chromium.launch({ headless: true })),
+          (launched) => Effect.promise(() => launched.close()),
+        );
+        const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+        realContextOverride = context;
+        const now = vi.spyOn(Date, "now").mockReturnValue(0);
+        yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+        const { browser, broker, tabId } = yield* ready;
+        const page = context.pages()[0]!;
+        yield* Effect.promise(() =>
+          page.setContent(`<button onclick="document.title += 'clicked'">Go</button><p>old</p>
+          <select disabled><option>a<option>b</select>
+          <script>
+            const [news, choice] = document.querySelectorAll("p, select");
+            let changes = 0;
+            document.addEventListener("visibilitychange", async () => {
+              const current = ++changes;
+              choice.disabled = true;
+              for (let frame = 1; !document.hidden && current === changes; frame++) {
+                await new Promise(requestAnimationFrame);
+                if (frame === 10) news.textContent = "new";
+                if (frame === 60) choice.disabled = false;
+              }
+            });
+          </script>`),
+        );
+        const becomes = (state: "hidden" | "visible") =>
+          Effect.promise(() =>
+            page.evaluate(`new Promise((resolve, reject) => {
+            const check = () => document.visibilityState === "${state}" && resolve();
+            document.addEventListener("visibilitychange", check);
+            check();
+            setTimeout(() => reject(new Error("The page is not ${state}.")), 5_000);
+          })`),
+          );
+        const leaveAlone = Effect.gen(function* () {
+          now.mockReturnValue(now() + 2 * 60_000);
+          yield* TestClock.adjust("1 minute");
+          yield* becomes("hidden");
+        });
+        yield* leaveAlone;
+
+        // Many pages show their news some frames after their return, and an agent must see it.
+        expect(
+          yield* broker.invoke({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: `document.querySelector("p").textContent` },
+          }),
+        ).toBe("new");
+        yield* leaveAlone;
+
+        // This click expires while the page wakes up. Sent late, it would act twice after a retry.
+        const click = { scope, tabId, operation: "click", input: { x: 20, y: 18 } } as const;
+        yield* broker.invoke<void>({ ...click, timeoutMs: 250 }).pipe(Effect.flip);
+        yield* leaveAlone;
+        // Chromium never answers a click on a page that does not paint.
+        yield* broker.invoke(click);
+        expect(yield* Effect.promise(() => page.title())).toBe("clicked");
+        yield* leaveAlone;
+
+        // Its clock includes the wake-up, so it ends before the dropdown becomes active.
+        const select = { locator: "select", values: ["b"] };
+        yield* broker
+          .invoke<void>({ scope, tabId, operation: "select", input: select, timeoutMs: 900 })
+          .pipe(Effect.flip);
+        yield* leaveAlone;
+
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+        yield* becomes("visible");
+        yield* viewer.setPaused(true);
+        yield* leaveAlone;
+        yield* viewer.setPaused(false);
+        yield* becomes("visible");
+        yield* viewer.setPaused(true);
+        yield* leaveAlone;
+
+        // This page never answers, so the wake-up takes its full 2 seconds. A navigation with next to
+        // no time left would open the page after the agent gave up.
+        yield* Effect.promise(() => page.evaluate("void setTimeout(() => { for (;;); })"));
+        const goto = vi.spyOn(page, "goto");
+        const next = { url: "http://localhost:1/", readiness: "none" };
+        yield* broker
+          .invoke<void>({ scope, tabId, operation: "navigate", input: next, timeoutMs: 2_500 })
+          .pipe(Effect.exit);
+        expect(goto.mock.calls[0]?.[1]?.timeout).not.toBe(1);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.live(
+  "a recording whose encoder crashes mid-take reports the crash instead of a raw Playwright error",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const chromiumBrowser = yield* Effect.acquireRelease(
+          Effect.promise(() => chromium.launch({ headless: true })),
+          (launched) => Effect.promise(() => launched.close()),
+        );
+        realContextOverride = yield* Effect.promise(() => chromiumBrowser.newContext());
+        const encoderContext = yield* Effect.promise(() => chromiumBrowser.newContext());
+        const encoder = yield* Effect.promise(() => encoderContext.newPage());
+        encoderPageOverride = encoder;
+        const { broker, tabId } = yield* ready;
+        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+        // The encoder's renderer dies (as on out-of-memory); the recorded tab stays healthy.
+        const crashed = new Promise<void>((resolve) => encoder.once("crash", () => resolve()));
+        yield* Effect.promise(() => encoder.goto("chrome://crash").catch(() => undefined));
+        yield* Effect.promise(() => crashed);
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(status.tabId).toBe(tabId);
+        const failure = yield* broker
+          .invoke<void>({ scope, tabId, operation: "recordingStop", input: {} })
+          .pipe(Effect.flip);
+        expect(JSON.stringify(failure)).not.toContain("page.evaluate: Target crashed");
+        expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
+      }),
+    ).pipe(Effect.provide(layer)),
 );

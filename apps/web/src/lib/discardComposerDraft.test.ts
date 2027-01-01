@@ -1,18 +1,19 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { toastManager } from "../components/ui/toast";
 import {
   type ComposerImageAttachment,
   DraftId,
   useComposerDraftStore,
 } from "../composerDraftStore";
-import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
+import { useThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 import { discardComposerDraft, discardComposerDraftContent } from "./discardComposerDraft";
 
 vi.mock("./attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
-vi.mock("../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: vi.fn() }));
+vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn() }));
 
 const environmentId = EnvironmentId.make("environment-local");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
@@ -20,9 +21,9 @@ const draftId = DraftId.make("draft-1");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread-1"));
 
 function undoNotice() {
-  const options = vi.mocked(showThreadUndoNotice).mock.calls.at(-1)?.[0];
-  if (!options) throw new Error("Undo notice is missing");
-  return options;
+  const notice = useThreadUndoNotice.getState().notice;
+  if (!notice) throw new Error("Undo notice is missing");
+  return notice;
 }
 
 function imagePreview(name = "image.png") {
@@ -45,12 +46,19 @@ function imagePreview(name = "image.png") {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers();
   vi.clearAllMocks();
   useComposerDraftStore.setState({
     draftsByThreadKey: {},
     draftThreadsByThreadKey: {},
     logicalProjectDraftThreadKeyByLogicalProjectKey: {},
   });
+});
+
+afterEach(() => {
+  vi.runAllTimers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("discardComposerDraft", () => {
@@ -81,7 +89,8 @@ describe("discardComposerDraft", () => {
     }
   });
 
-  it("keeps newer draft content and releases the discarded preview when Undo is refused", async () => {
+  it("keeps newer draft content and preserves the discarded backup when Undo is refused", async () => {
+    const addToast = vi.spyOn(toastManager, "add").mockReturnValue("error-toast");
     using oldPreview = imagePreview("old.png");
     using newPreview = imagePreview("new.png");
     useComposerDraftStore.getState().addImage(threadRef, oldPreview.image);
@@ -89,11 +98,20 @@ describe("discardComposerDraft", () => {
     useComposerDraftStore.getState().setPrompt(threadRef, "new reply");
     useComposerDraftStore.getState().addImage(threadRef, newPreview.image);
 
-    const result = await undoNotice().undo();
-    expect(result._tag).toBe("Failure");
+    await undoNotice().undo();
+    expect(addToast).toHaveBeenCalledOnce();
+    expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Discarded", count: 1 });
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe("new reply");
-    await expect(fetch(oldPreview.image.previewUrl)).rejects.toThrow();
+    expect(releaseDraftAttachments).not.toHaveBeenCalled();
+    expect(await (await fetch(oldPreview.image.previewUrl)).text()).toBe("image bytes");
     expect(await (await fetch(newPreview.image.previewUrl)).text()).toBe("image bytes");
+
+    useComposerDraftStore.getState().clearComposerContent(threadRef);
+    await undoNotice().undo();
+    expect(useThreadUndoNotice.getState().notice).toBeNull();
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.images).toEqual([
+      oldPreview.image,
+    ]);
   });
 });
 
@@ -111,7 +129,7 @@ describe("discardComposerDraftContent", () => {
     expect(after.getComposerDraft(draftId)?.images ?? []).toEqual([]);
     expect(after.getDraftSession(draftId)).toEqual(session);
     expect(releaseDraftAttachments).toHaveBeenCalledWith([preview.image]);
-    expect(showThreadUndoNotice).not.toHaveBeenCalled();
+    expect(useThreadUndoNotice.getState().notice).toBeNull();
     await expect(fetch(preview.image.previewUrl)).rejects.toThrow();
   });
 });

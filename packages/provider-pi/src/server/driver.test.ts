@@ -1,10 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -13,6 +16,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -166,8 +170,7 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       assert.equal(first.accentColor, "#abcdef");
       assert.deepEqual(first.models, machine.models);
       const workspaceLaunch = launches.find((launch) => launch.options.cwd === "/first");
-      assert.isDefined(workspaceLaunch);
-      assert.equal(workspaceLaunch!.command, "custom-pi");
+      assert.equal(workspaceLaunch?.command, "custom-pi");
       assert.includeMembers(
         [...workspaceLaunch!.args],
         ["--approve", "--skill", "extra skill", "--no-session"],
@@ -191,42 +194,74 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
     }),
   );
 
-  it.effect.each([true])(
-    "limits discovered thinking defaults to the known active model, known=%s",
-    (known) =>
+  it.effect("limits discovered thinking defaults to the known active model", () =>
+    Effect.gen(function* () {
+      const { spawner } = yield* makePiSpawner({
+        state: {
+          thinkingLevel: "high",
+          model: { provider: "test", id: "model" },
+        },
+        models: [
+          { provider: "test", id: "model", reasoning: true },
+          { provider: "other", id: "model", reasoning: true },
+          { provider: "test", id: "other", reasoning: true },
+        ],
+      });
+      const instance = yield* create().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      yield* instance.snapshot.refresh;
+      const snapshot = yield* instance.snapshot.getSnapshot;
+      assert.deepEqual(
+        snapshot.models.map((model) => [
+          model.slug,
+          (model.capabilities?.optionDescriptors ?? []).flatMap((descriptor) =>
+            descriptor.type === "select"
+              ? descriptor.options.filter((option) => option.isDefault).map((option) => option.id)
+              : [],
+          ),
+        ]),
+        [
+          ["default", ["high"]],
+          ["test/model", ["high"]],
+          ["other/model", []],
+          ["test/other", []],
+        ],
+      );
+    }),
+  );
+});
+
+it.layer(layerTest)("PiDriver maintenance", (it) => {
+  // Arch-style packages ship Pi's standalone release under /usr/lib and launch it from a
+  // /usr/bin wrapper script; that build refuses `pi update --self`.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "does not offer `pi update --self` for a package-managed standalone release behind a wrapper",
+    () =>
       Effect.gen(function* () {
-        const { spawner } = yield* makePiSpawner({
-          state: {
-            thinkingLevel: "high",
-            ...(known ? { model: { provider: "test", id: "model" } } : {}),
-          },
-          models: [
-            { provider: "test", id: "model", reasoning: true },
-            { provider: "other", id: "model", reasoning: true },
-            { provider: "test", id: "other", reasoning: true },
-          ],
-        });
-        const instance = yield* create().pipe(
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-package-" });
+        const releaseDir = path.join(root, "usr", "lib", "pi-coding-agent");
+        const releaseBinary = path.join(releaseDir, "pi");
+        yield* fileSystem.makeDirectory(path.join(releaseDir, "export-html"), { recursive: true });
+        yield* fileSystem.writeFileString(releaseBinary, "#!/bin/sh\n");
+        yield* fileSystem.chmod(releaseBinary, 0o755);
+        const wrapper = path.join(root, "usr", "bin", "pi");
+        yield* fileSystem.makeDirectory(path.dirname(wrapper), { recursive: true });
+        yield* fileSystem.writeFileString(
+          wrapper,
+          `#!/bin/sh\nexport PI_SKIP_VERSION_CHECK=1\nexec ${releaseBinary} "$@"\n`,
+        );
+        yield* fileSystem.chmod(wrapper, 0o755);
+        const { spawner } = yield* makePiSpawner();
+        const instance = yield* create({ binaryPath: wrapper }).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
-        yield* instance.snapshot.refresh;
-        const snapshot = yield* instance.snapshot.getSnapshot;
-        assert.deepEqual(
-          snapshot.models.map((model) => [
-            model.slug,
-            (model.capabilities?.optionDescriptors ?? []).flatMap((descriptor) =>
-              descriptor.type === "select"
-                ? descriptor.options.filter((option) => option.isDefault).map((option) => option.id)
-                : [],
-            ),
-          ]),
-          [
-            ["default", []],
-            ["test/model", known ? ["high"] : []],
-            ["other/model", []],
-            ["test/other", []],
-          ],
-        );
-      }),
+
+        const capabilities = yield* instance.snapshot.resolveMaintenance();
+
+        assert.isNull(capabilities.update);
+      }).pipe(Effect.scoped),
   );
 });

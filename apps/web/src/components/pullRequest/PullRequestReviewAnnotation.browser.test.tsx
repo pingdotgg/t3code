@@ -1,10 +1,12 @@
-import { EnvironmentId, ProjectId, type PullRequestReviewThread } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { act, render } from "../../../test/render";
 import { PendingReviewCommentCard, ReviewThreadCard } from "./PullRequestReviewAnnotation";
+import { usePullRequestReviewStore } from "./pullRequestReviewStore";
 
 const thread: PullRequestReviewThread = {
   id: "thread",
@@ -24,7 +26,7 @@ const thread: PullRequestReviewThread = {
   ],
 };
 
-it("leaves IME keys in a review reply to the composition", async () => {
+it("keeps a review reply open and unsent on IME, held and modified keys", async () => {
   const onReply = vi.fn(async () => true);
   await using screen = await render(
     <ReviewThreadCard
@@ -76,6 +78,19 @@ it("leaves IME keys in a review reply to the composition", async () => {
       await expect.element(reply()).toHaveValue("Draft");
     }
   }
+
+  for (const keys of [
+    { key: "Escape", repeat: true },
+    { key: "Escape", shiftKey: true },
+    { key: "Enter", ctrlKey: true, repeat: true },
+  ]) {
+    const label = JSON.stringify(keys);
+    const event = new KeyboardEvent("keydown", { ...keys, bubbles: true, cancelable: true });
+    await act(() => reply().element().dispatchEvent(event));
+    expect(event.defaultPrevented, label).toBe(true);
+    expect(heard, label).toEqual([]);
+    await expect.element(reply()).toHaveValue("Draft");
+  }
   expect(onReply).not.toHaveBeenCalled();
 
   await userEvent.keyboard("{Escape}");
@@ -102,4 +117,74 @@ it("lays a pending right-to-left comment out right to left, as its editor did", 
   );
   const body = screen.getByText("يرجى إعادة تسمية `fetchUser` هنا.");
   await expect.element(body).toHaveAttribute("dir", "rtl");
+});
+
+it("keeps the indentation of a reply that opens with indented code", async () => {
+  const onReply = vi.fn(async () => true);
+  await using screen = await render(
+    <ReviewThreadCard
+      thread={thread}
+      workspaceRoot="/workspace"
+      canReply
+      canResolve={false}
+      canReact={false}
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
+      completionScope={null}
+      pending={false}
+      onReply={onReply}
+      onLoadMore={async () => null}
+      canEditComment={() => false}
+      onEditComment={async () => false}
+      onToggleResolved={() => {}}
+      onReacted={() => {}}
+    />,
+  );
+  await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  await screen
+    .getByRole("textbox", { name: "Reply to this conversation" })
+    .fill("\n    const name = user.name;\n    return name;\n\n");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  // Four leading spaces open an indented code block on the host.
+  expect(onReply).toHaveBeenCalledExactlyOnceWith("    const name = user.name;\n    return name;");
+});
+
+it("keeps a reply typed while the previous one was sending", async () => {
+  const sends: Array<(sent: boolean) => void> = [];
+  const onReply = vi.fn(() => new Promise<boolean>((resolve) => sends.push(resolve)));
+  await using screen = await render(
+    <ReviewThreadCard
+      thread={{ ...thread, id: "typing-while-sending" }}
+      workspaceRoot="/workspace"
+      canReply
+      canResolve={false}
+      canReact={false}
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
+      completionScope={null}
+      pending={false}
+      onReply={onReply}
+      onLoadMore={async () => null}
+      canEditComment={() => false}
+      onEditComment={async () => false}
+      onToggleResolved={() => {}}
+      onReacted={() => {}}
+    />,
+  );
+  const reply = () => screen.getByRole("textbox", { name: "Reply to this conversation" });
+  await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  await reply().fill("First");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await reply().fill("Second");
+  await act(() => sends[0]?.(true));
+  await expect.element(reply()).toHaveValue("Second");
+  // The review store is what survives a reload.
+  const savedReplies = () => Object.values(usePullRequestReviewStore.getState().commentBodies);
+  expect(savedReplies()).toEqual(["Second"]);
+
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await act(() => sends[1]?.(true));
+  expect(onReply.mock.calls).toEqual([["First"], ["Second"]]);
+  expect(savedReplies()).toEqual([]);
+  await expect.element(reply()).not.toBeInTheDocument();
 });

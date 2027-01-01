@@ -1,55 +1,46 @@
 # Server updates
 
-## Launcher ownership and compatibility
+The [launcher](../../apps/server/src/serviceLauncher.ts) alone writes durable service state.
+Remote updates replace the child only. Preflight exact staged versions against the running
+launcher's advertised behavior. A unit file or protocol version cannot tell you whether
+migration progress extends its trial deadline. Keep local `t3 update --yes` outside T3 available
+without that deadline.
 
-A [stable launcher](../../apps/server/src/serviceLauncher.ts) owns the runtime selected by systemd,
-launchd, or Task Scheduler and is the only runtime writer of durable service state. Server children
-request updates over inherited IPC and never rewrite their service definition. Foreground CLI
-processes do not self-update.
+## Commit and rollback
 
-Remote updates replace only the server child, not the launcher, so every existing background service
-lags behind after a launcher-protocol bump. Keep new server runtimes compatible with the previous
-launcher protocol unless impossible, and validate protocol compatibility during preflight.
+- Persist pending intent before shutdown. Require space for a SQLite snapshot. A live clone needs
+  WAL protection and validation against the stopped database. Fall back to an offline copy.
+  Never overwrite a published snapshot on retry. Attachments are outside rollback.
+- Report prepared only after migrations, dependency acquisition and binding. Gate work until
+  durable launcher commit. An accepted RPC is pending. Match the update ID on reconnect.
+  Desktop must return the prepare token before stopping its own backend.
+- Stop failed trials before restoring. Never overwrite a file another reader holds.
+  Restore under SQLite's exclusive lock or replace via a new file when readers remain.
+  Retry disk exhaustion inside the launcher to avoid exhausting service restart limits.
+  Retain the snapshot across restarts until the outcome is recorded.
 
-Installations use exact versions and stage/preflight before publishing an immutable runtime so
-restarts never depend on npm cache eviction or a moving tag.
+## Interrupted work
 
-## Commit boundary and database rollback
-
-1. Record the pending update durably (atomic rename + fsync) before stopping the old child.
-2. Refuse the update if a database snapshot will not fit on disk. After the old child exits, snapshot
-   SQLite (main, WAL, SHM) once per update so failed trial migrations are reversible without down
-   migrations. Never overwrite that snapshot on retry. Files outside SQLite (such as attachments)
-   are outside this rollback boundary.
-3. Start the new runtime as a trial. It must finish migrations, acquire fallible dependencies, bind
-   HTTP, and hold long-running roots at the activation gate before reporting `prepared`.
-4. Only after the launcher commits the new version durably and replies `committed` may the child
-   release activation gates and accept work. A failed or timed-out trial stops and restores the
-   snapshot before booting the old version.
-
-## Client acknowledgement
-
-An accepted update RPC is only pending. Clients correlate the launcher's update ID with the
-reconnected ready state to distinguish commit from rollback. Desktop updates use a two-phase handoff
-(prepare token while connected, commit after receiving it) because installing stops the bundled
-backend.
-
-## Recovering interrupted threads
-
-- On startup, retire effects tied to the lost process before admitting new work.
-- Persist restart-continuation intent in the durable outbox and wait for activation before running
-  it so slow providers never delay readiness or the launcher's commit boundary.
-- Cap consecutive crash recoveries per unfinished turn so a crashing turn cannot loop forever.
-- Never auto-continue a turn that is archived, settled, snoozed, user-stopped, or waiting on a
-  blocking user action (approval, question, or secret).
+Retire lost-process effects before admitting work. Continue from the durable outbox only after
+activation. Bound consecutive crash recoveries. Never auto-resume archived, settled, snoozed,
+user-stopped turns or those awaiting approval, a question response or a secret.
 
 ## Automatic updates
 
-[`AutoUpdater`](../../apps/server/src/updates/AutoUpdater.ts) asks [`UpdateReadiness`](../../apps/server/src/updates/UpdateReadiness.ts) what a restart would interrupt. A failed read blocks the restart. Running turns and pending sign-ins share a database snapshot because a turn can end as it starts a sign-in.
+[`AutoUpdater`](../../apps/server/src/updates/AutoUpdater.ts) installs only a release that is
+already on disk. `ServerSelfUpdate` and the desktop pollers own downloads because they know whether
+the machine is always on and the network unmetered. Installation uses the manual update paths.
 
-- After the relay hold, check the setting both before and after the final readiness check with fresh terminal inspection. Readiness never takes a lock or queues writes. A gate that held work back during the handoff lost terminal writes queued behind it.
-- The server sees only its own work. The desktop also refuses automatic installation while another backend (WSL) runs or a native browser recording is active. Only the prepared download can install automatically. Fetching a replacement requires a new readiness check.
-- Updates go through the same paths as a manual one (`ServerSelfUpdate`, the launcher trial, desktop prepare/commit), so rollback and the outcome on the ready payload are unchanged. A target the launcher rolled back or failed is recorded under `runtime/` and never retried automatically.
-- A deadline relaxes only the soft blockers (idle time, terminals, devices, background work, schedules). Turns, including ones waiting on an approval or question, a queued run being started, sign-ins, workflows, and recordings always block: recovery expires a pending approval and cancels its run without continuing it, and a restart ends a sign-in. A forgotten approval therefore holds an update until someone answers or stops it.
-- Planned restarts keep their inputs without a special case, within bounds: before the deadline, the 2-minute schedule lookahead plus the scheduler's 10-minute grace for missed fixed-time slots covers any restart shorter than 12 minutes. Past the deadline the lookahead is skipped, so a slot runs after the restart only if the server is back within that 10-minute grace; a slot missed by longer is skipped as on any other restart. The server asks T3 Connect to hold webhooks for a bounded time before it hands off.
-- Mobile clients report foreground, not input, so for idle time a mobile client counts as used only when it comes to the foreground.
+- Ask [`UpdateReadiness`](../../apps/server/src/updates/UpdateReadiness.ts) again after the relay
+  hold, and read the setting before and after it. A failed read blocks the restart. Never gate work
+  during the handoff: terminal writes queued behind such a gate were lost.
+- Read running turns and pending sign-ins from one snapshot. A turn can end as it starts a sign-in.
+- The server sees only its own work. Desktop must also refuse while another backend runs or a
+  native browser recording is active.
+- The deadline relaxes idle time, terminals, devices, background work and schedules. Turns, queued
+  runs being started, approvals, questions, sign-ins, workflows and recordings always block,
+  because a restart cannot restore them.
+- Never retry a target automatically after it failed or rolled back.
+- The schedule lookahead and the scheduler's grace for missed slots must together cover a normal
+  restart. Past the deadline only the grace applies.
+- Mobile reports foreground, not input. Count it as use only when the app comes forward.

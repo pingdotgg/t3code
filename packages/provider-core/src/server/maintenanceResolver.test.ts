@@ -3,11 +3,11 @@ import { expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as FileSystem from "effect/FileSystem";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -42,10 +42,10 @@ const driver = (value: string) => ProviderDriverKind.make(value);
 // Shell stubs use POSIX paths; Windows temp paths cannot split on colon.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 const makeTempDir = (name: string) =>
-  SecureRandom.SecureRandom.pipe(
-    Effect.flatMap((random) => random.uuidV4()),
-    Effect.map((id) => NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), `${name}-${id}`)),
-  );
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    return yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: `${name}-` }));
+  });
 const isNativeTestCommandPath =
   (expectedPathSegment: string) =>
   (commandPath: string): boolean =>
@@ -458,6 +458,7 @@ it.layer(
         ]);
         // A version manager's Node, which only the provider's settings put on PATH.
         const providerEnv = { PATH: NodePath.join(tempDir, "bin") };
+        writeExecutable(NodePath.join(tempDir, "bin", "npm"));
 
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
           packageToolUpdate,
@@ -487,9 +488,71 @@ it.layer(
             lockKey: `npm-global:${normalizeCommandPath(tempDir)}`,
             env: providerEnv,
           },
+          commandPath: normalizeCommandPath(NodeFS.realpathSync(link)),
         });
+        // A global under another Node version's prefix is another installation.
+        const otherNode = NodePath.join(tempDir, "node", "v22.14.0");
+        const otherLink = linkIntoPackage(otherNode, "package-tool", [
+          "lib",
+          "node_modules",
+          "@example",
+          "package-tool",
+        ]);
+        const other = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: otherLink,
+          env: { PATH: NodePath.join(otherNode, "bin") },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(other.commandPath).toBe(normalizeCommandPath(NodeFS.realpathSync(otherLink)));
+        // A server that runs the package's own script names the same installation.
+        const direct = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: NodeFS.realpathSync(link),
+          env: providerEnv,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(direct.commandPath).toBe(capabilities.commandPath);
       }),
   );
+
+  // Omarchy puts a plain-script dispatcher first on PATH; it drops its own folder from PATH and execs the next match.
+  // Omarchy 4.6.1 moved the dispatchers to ~/.local/state; older sessions keep ~/.local/share.
+  for (const base of [".local/share", ".local/state"]) {
+    it.effect.skipIf(!symlinksSupported)(
+      `sees past Omarchy's account dispatcher in ~/${base}/omarchy to the npm install it runs`,
+      () =>
+        Effect.gen(function* () {
+          const tempDir = yield* makeTempDir("t3-omarchy-dispatcher");
+          linkIntoPackage(tempDir, "package-tool", [
+            "lib",
+            "node_modules",
+            "@example",
+            "package-tool",
+          ]);
+          writeExecutable(NodePath.join(tempDir, "bin", "npm"));
+          const dispatcherDir = NodePath.join(tempDir, base, "omarchy/agent-accounts/bin");
+          NodeFS.mkdirSync(dispatcherDir, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(dispatcherDir, "package-tool"),
+            '#!/bin/bash\nexec omarchy-agent-account-exec package-tool "$@"\n',
+            { mode: 0o755 },
+          );
+          const env = {
+            HOME: tempDir,
+            PATH: [dispatcherDir, NodePath.join(tempDir, "bin")].join(NodePath.delimiter),
+          };
+
+          const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+            packageToolUpdate,
+            { binaryPath: "package-tool", env },
+          ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+
+          expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
+          expect(capabilities.commandPath).toBe(
+            normalizeCommandPath(
+              NodeFS.realpathSync(NodePath.join(tempDir, "bin", "package-tool")),
+            ),
+          );
+        }),
+    );
+  }
 
   it("derives the npm prefix only from the global lib/node_modules layout", () => {
     expect(
@@ -593,12 +656,36 @@ it.layer(
     }),
   );
 
+  it.effect("does not offer an npm update for a Windows .exe that npm did not install", () =>
+    Effect.gen(function* () {
+      const tempDir = yield* makeTempDir("t3-npm-windows-stray-exe");
+      const packageDir = NodePath.join(tempDir, "node_modules", "@example", "package-tool");
+      NodeFS.mkdirSync(packageDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(packageDir, "package.json"), "{}");
+      NodeFS.writeFileSync(NodePath.join(tempDir, "package-tool.cmd"), "@echo off\r\n");
+      NodeFS.writeFileSync(NodePath.join(tempDir, "npm.cmd"), "@echo off\r\n");
+      const strayExe = NodePath.join(tempDir, "package-tool.exe");
+      NodeFS.writeFileSync(strayExe, "");
+
+      const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+        binaryPath: strayExe,
+        env: { PATH: tempDir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+      );
+
+      expect(capabilities.update).toBeNull();
+    }),
+  );
+
   it.effect("proves Windows npm ownership from the package manifest beside the shim", () =>
     Effect.gen(function* () {
       const tempDir = yield* makeTempDir("t3-npm-windows-capabilities");
       const shim = NodePath.join(tempDir, "package-tool.cmd");
       NodeFS.mkdirSync(tempDir, { recursive: true });
       NodeFS.writeFileSync(shim, "@echo off\r\n");
+      NodeFS.writeFileSync(NodePath.join(tempDir, "npm.cmd"), "@echo off\r\n");
       NodeFS.mkdirSync(NodePath.join(tempDir, "node_modules", "@example", "package-tool"), {
         recursive: true,
       });
@@ -609,7 +696,7 @@ it.layer(
 
       const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
         binaryPath: shim,
-        env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+        env: { PATH: tempDir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
       }).pipe(
         Effect.provideService(HostProcess.Platform, "win32"),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
@@ -649,10 +736,16 @@ it.layer(
           "package-tool",
         ]);
 
-        const updateCommand = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) =>
+        const pnpmBinDir = NodePath.join(tempDir, "pnpm-bin");
+        writeExecutable(NodePath.join(pnpmBinDir, windowsHost ? "pnpm.cmd" : "pnpm"));
+
+        const updateCommand = (
+          spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+          path = pnpmBinDir,
+        ) =>
           resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
             binaryPath: link,
-            env: { PATH: "" },
+            env: { PATH: path },
           }).pipe(
             Effect.map((capabilities) => capabilities.update),
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -674,6 +767,8 @@ it.layer(
         expect((yield* updateCommand(noSpawn))?.command).toBe(
           "pnpm add -g @example/package-tool@latest",
         );
+        // Without pnpm on PATH the update could only fail, so it stays manual.
+        expect(yield* updateCommand(noSpawn, "")).toBeNull();
       }),
   );
 
@@ -771,6 +866,18 @@ it.layer(
     {
       case: "the eligible release",
       outdated: { "@example/package-tool": { current: "1.0.0", wanted: "1.1.0", latest: "1.1.0" } },
+      exitCode: 1,
+      status: "behind_latest",
+      latestVersion: "1.1.0",
+    },
+    {
+      case: "the eligible release beside an outdated nested copy",
+      outdated: {
+        "@example/package-tool": [
+          { current: "0.9.0", wanted: "0.9.0", latest: "1.1.0", dependent: "other-tool" },
+          { current: "1.0.0", wanted: "1.1.0", latest: "1.1.0", dependent: "lib" },
+        ],
+      },
       exitCode: 1,
       status: "behind_latest",
       latestVersion: "1.1.0",
@@ -924,6 +1031,7 @@ it.layer(
       Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-bun-capabilities");
         const bunBinDir = NodePath.join(tempDir, ".bun", "bin");
+        writeExecutable(NodePath.join(bunBinDir, "bun"));
         writeExecutable(NodePath.join(bunBinDir, "package-tool"));
 
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
@@ -940,6 +1048,7 @@ it.layer(
         expect(capabilities.update).toMatchObject({
           command: "bun i -g @example/package-tool@latest",
           lockKey: "bun-global",
+          env: { PATH: bunBinDir, BUN_INSTALL: NodePath.join(tempDir, ".bun") },
         });
       }),
   );
@@ -949,7 +1058,14 @@ it.layer(
       const tempDir = yield* makeTempDir("t3-native-capabilities");
       const nativeBinDir = NodePath.join(tempDir, ".local", "bin");
       const nativePath = NodePath.join(nativeBinDir, "native-package-tool");
-      writeExecutable(nativePath);
+      // An updater re-points the command's link to each version it installs.
+      const versionPath = NodePath.join(tempDir, "versions", "1.0.0", "native-package-tool");
+      writeExecutable(versionPath);
+      NodeFS.mkdirSync(nativeBinDir, { recursive: true });
+      NodeFS.symlinkSync(versionPath, nativePath);
+      const aliasPath = NodePath.join(tempDir, "alias", "native-package-tool");
+      NodeFS.mkdirSync(NodePath.dirname(aliasPath));
+      NodeFS.symlinkSync(nativePath, aliasPath);
 
       const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
         nativePackageToolUpdate,
@@ -975,7 +1091,21 @@ it.layer(
           args: ["update"],
           lockKey: "nativePackageTool-native",
         },
+        // The version folder an update re-points the link to is masked.
+        commandPath: `${normalizeCommandPath(NodeFS.realpathSync(tempDir))}/versions/*/native-package-tool`,
       });
+      // A server launching through an alias of the link names the same installation.
+      const viaAlias = yield* resolveProviderMaintenanceCapabilitiesEffect(
+        nativePackageToolUpdate,
+        {
+          binaryPath: aliasPath,
+          env: { PATH: nativeBinDir },
+        },
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+      );
+      expect(viaAlias.commandPath).toBe(capabilities.commandPath);
     }),
   );
 
@@ -1020,6 +1150,7 @@ it.layer(
         expect(capabilities).toEqual({
           ...manualPackageTool,
           installPath: NodeFS.realpathSync(customPath),
+          commandPath: normalizeCommandPath(customPath),
         });
       }),
   );
@@ -1115,6 +1246,16 @@ it.layer(
           args: ["upgrade", upgradeTool],
         });
         expect(spawned).toContainEqual([mise.misePath, "which", "package-tool"]);
+        // The shim, the `latest` link and a server without mise name one installation.
+        const toolDir = NodeFS.realpathSync(NodePath.resolve(mise.latestBinaryPath, "../../.."));
+        expect(capabilities.commandPath).toBe(
+          `${normalizeCommandPath(toolDir)}/*/bin/package-tool`,
+        );
+        const withoutMise = yield* resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
+          binaryPath: mise.latestBinaryPath,
+          env: { PATH: "" },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(withoutMise.commandPath).toBe(capabilities.commandPath);
         // Resolution proves ownership but never asks mise for releases.
         expect(spawned.some((args) => args[1] === "latest")).toBe(false);
       }),
@@ -1203,6 +1344,7 @@ it.layer(
         writeExecutable(target);
         NodeFS.mkdirSync(NodePath.dirname(binaryPath), { recursive: true });
         NodeFS.symlinkSync(target, binaryPath);
+        writeExecutable(NodePath.join(mise.miseBinDir, "npm"));
 
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
           binaryPath,
@@ -1281,24 +1423,168 @@ it.layer(
       writeExecutable(brewPath);
       const kegBinary = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0", "bin", "tool");
       writeExecutable(kegBinary);
+      const kegDir = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0");
+      NodeFS.mkdirSync(NodePath.join(tempDir, "opt"));
+      NodeFS.symlinkSync(kegDir, NodePath.join(tempDir, "opt", "package-tool"));
+      NodeFS.symlinkSync(kegBinary, NodePath.join(tempDir, "bin", "tool"));
+      const resolve = (binaryPath: string) =>
+        resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath,
+          env: { PATH: "" },
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner((_command, args) => (args[0] === "--prefix" ? `${tempDir}\n` : "{}")),
+          ),
+        );
 
-      const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
-        binaryPath: kegBinary,
-        env: { PATH: "" },
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "darwin"),
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          stdoutSpawner((_command, args) => (args[0] === "--prefix" ? `${tempDir}\n` : "{}")),
-        ),
-      );
-
+      const capabilities = yield* resolve(kegBinary);
       expect(capabilities.update).toMatchObject({
         executable: brewPath,
         args: ["upgrade", "package-tool"],
         lockKey: "homebrew",
       });
+      // The keg's `opt` and `bin` links name one installation, whichever version is current.
+      for (const link of [
+        NodePath.join(tempDir, "opt", "package-tool", "bin", "tool"),
+        NodePath.join(tempDir, "bin", "tool"),
+      ]) {
+        expect((yield* resolve(link)).commandPath).toBe(capabilities.commandPath);
+      }
     }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "prefers a brew wrapper on PATH only when it owns the keg's prefix",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-homebrew-wrapper-brew");
+        const kegBrewPath = NodePath.join(tempDir, "bin", "brew");
+        writeExecutable(kegBrewPath);
+        const wrapperDir = NodePath.join(tempDir, "wrapper");
+        const wrapperBrewPath = NodePath.join(wrapperDir, "brew");
+        writeExecutable(wrapperBrewPath);
+        const kegBinary = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0", "bin", "tool");
+        writeExecutable(kegBinary);
+
+        const resolveWithWrapperPrefix = (wrapperPrefix: string) =>
+          resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+            binaryPath: kegBinary,
+            env: { PATH: wrapperDir },
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              stdoutSpawner((command, args) =>
+                args[0] === "--prefix"
+                  ? `${command === wrapperBrewPath ? wrapperPrefix : tempDir}\n`
+                  : "{}",
+              ),
+            ),
+          );
+
+        expect((yield* resolveWithWrapperPrefix(tempDir)).update?.executable).toBe(wrapperBrewPath);
+        expect((yield* resolveWithWrapperPrefix("/elsewhere")).update?.executable).toBe(
+          kegBrewPath,
+        );
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "finds a Homebrew release that local metadata has not fetched yet",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-homebrew-stale-metadata");
+        writeExecutable(NodePath.join(tempDir, "bin", "brew"));
+        const kegBinary = NodePath.join(tempDir, "Caskroom", "package-tool", "1.0.0", "tool");
+        writeExecutable(kegBinary);
+        const unversionedBinary = NodePath.join(
+          tempDir,
+          "Caskroom",
+          "package-tool",
+          "latest",
+          "tool",
+        );
+        writeExecutable(unversionedBinary);
+        // Like Homebrew, `brew info` reads cached metadata; only `brew update` refreshes it.
+        let metadataRefreshed = false;
+        const resolve = (binaryPath: string) =>
+          resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+            binaryPath,
+            env: { PATH: "" },
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              stdoutSpawner((_command, args) => {
+                if (args[0] === "--prefix") return `${tempDir}\n`;
+                if (args[0] === "update") {
+                  metadataRefreshed = true;
+                  return "";
+                }
+                const version = metadataRefreshed ? "1.1.0" : "1.0.0";
+                return JSON.stringify({ formulae: [], casks: [{ version }] });
+              }),
+            ),
+          );
+        const capabilities = yield* resolve(kegBinary);
+
+        // A status probe only reads; the refresh an explicit check runs is what fetches.
+        expect(yield* capabilities.lookupLatestVersion!).toBe("1.0.0");
+        expect(metadataRefreshed).toBe(false);
+        yield* capabilities.refreshLatestVersionSource!.run;
+        expect(yield* capabilities.lookupLatestVersion!).toBe("1.1.0");
+
+        // Without a release to compare, a lookup would always read as a failed check.
+        const unversioned = yield* resolve(unversionedBinary);
+        expect(unversioned.lookupLatestVersion).toBeUndefined();
+        expect(unversioned.refreshLatestVersionSource).toBeUndefined();
+        expect(unversioned.latestVersion).toBeNull();
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "shares one Homebrew refresh between kegs and skips it when auto-update is off",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-homebrew-refresh-opt-out");
+        writeExecutable(NodePath.join(tempDir, "bin", "brew"));
+        const subcommands: Array<string | undefined> = [];
+        let brewConfig = "HOMEBREW_PREFIX: /opt/homebrew\n";
+        const resolveKeg = (name: string) => {
+          const kegBinary = NodePath.join(tempDir, "Caskroom", name, "1.0.0", "tool");
+          writeExecutable(kegBinary);
+          return resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+            binaryPath: kegBinary,
+            env: { PATH: "" },
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              stdoutSpawner((_command, args) => {
+                if (args[0] === "--prefix") return `${tempDir}\n`;
+                subcommands.push(args[0]);
+                return args[0] === "config" ? brewConfig : "";
+              }),
+            ),
+          );
+        };
+        const capabilities = yield* resolveKeg("package-tool");
+        const refresh = capabilities.refreshLatestVersionSource!;
+        expect(refresh.lockKey).toBe(capabilities.update?.lockKey);
+        // Both kegs take the same update lock, so an explicit check runs one refresh for them.
+        expect((yield* resolveKeg("other-tool")).refreshLatestVersionSource!.key).toBe(refresh.key);
+
+        yield* refresh.run;
+        expect(subcommands).toEqual(["config", "update"]);
+
+        // Set in the environment or in brew.env, Homebrew's own opt-out shows up here.
+        brewConfig += "HOMEBREW_NO_AUTO_UPDATE: set\n";
+        subcommands.length = 0;
+        yield* refresh.run;
+        expect(subcommands).toEqual(["config"]);
+      }),
   );
 
   it.effect("resolves again after the first read is interrupted", () =>

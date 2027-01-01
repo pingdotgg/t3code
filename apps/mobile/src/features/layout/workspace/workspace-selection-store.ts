@@ -1,5 +1,5 @@
 import type { NavigationState } from "@react-navigation/native";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Linking from "expo-linking";
 import { AppState, Dimensions, Platform } from "react-native";
 
@@ -16,7 +16,6 @@ import {
 import { loadPreferences, savePreferencesPatch } from "../../../persistence/imperative";
 import { rootStackState, type RootStackNavigation } from "../../../lib/root-stack-reset";
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
-import type { ThreadWorkGroupScrollPosition } from "../../threads/thread-feed-scroll-position";
 import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
@@ -164,40 +163,6 @@ export const workspaceSelectionCheck: WorkspaceSelectionCheck = {
   issue: (selection) => !environmentRemoved(selection.environmentId),
 };
 
-// Where the remembered chat was read when its screen closed. Without columns the way to another
-// tab pops the chat, so its screen cannot keep the place itself.
-let leftPosition:
-  | (ThreadWorkGroupScrollPosition & { readonly environmentId: string; readonly threadId: string })
-  | undefined;
-
-/** Whether a closing chat screen is the remembered chat of a window without columns. */
-export function workspaceThreadKeepsPosition(environmentId: EnvironmentId, threadId: ThreadId) {
-  return (
-    REMEMBERS &&
-    selections.threads !== undefined &&
-    sameThread(selections.threads, { environmentId, threadId }) &&
-    !workspaceHasColumns()
-  );
-}
-
-/** Called by the remembered chat's closing screen; no position means it followed the end. */
-export function leaveWorkspaceThreadPosition(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  position: ThreadWorkGroupScrollPosition | undefined,
-) {
-  leftPosition = position && { ...position, environmentId, threadId };
-}
-
-/** Where a chat the workspace reopened by itself was read; a chat somebody opened has none. */
-export function workspaceThreadReturnPosition(environmentId: EnvironmentId, threadId: ThreadId) {
-  return workspaceThreadReopening(environmentId, threadId) !== null &&
-    leftPosition !== undefined &&
-    sameThread(leftPosition, { environmentId, threadId })
-    ? leftPosition
-    : undefined;
-}
-
 /** Stops reopening a chat its own screen found archived or deleted. */
 export function forgetWorkspaceThread(environmentId: EnvironmentId, threadId: ThreadId) {
   const { threads, ...rest } = selections;
@@ -222,18 +187,23 @@ export function settingsLinkPage() {
   return REMEMBERS && workspaceHasColumns() ? rememberedSettingsPage(selections) : undefined;
 }
 
+/** Whether a cold start without a link opens on the list, known before the saved selections are. */
+export function launchOpensOnList(): boolean {
+  if (!REMEMBERS) return true;
+  const knownWidth = currentNativeLayoutMetrics()?.width ?? Dimensions.get("window").width;
+  return !(Platform.OS === "ios" && Platform.isPad) && knownWidth < 600;
+}
+
 /**
  * Where a cold start without a link opens. A window that starts with columns reopens the last
  * chat beside the list instead of an empty detail column; a compact window opens on the list.
  * It waits for the first layout metrics as long as the workspace itself does.
  */
 export async function launchWorkspaceURL(): Promise<string | null> {
-  if (!REMEMBERS) return null;
+  if (launchOpensOnList()) return null;
   await hydrateWorkspaceSelections();
   const thread = selections.threads;
   if (!thread) return null;
-  const knownWidth = currentNativeLayoutMetrics()?.width ?? Dimensions.get("window").width;
-  if (!(Platform.OS === "ios" && Platform.isPad) && knownWidth < 600) return null;
   const metrics = firstNativeLayoutMetrics(NATIVE_METRICS_TIMEOUT_MS);
   // Read the chat's cached copy while the layout metrics are still on their way.
   startOpeningEnvironmentThread(thread.environmentId as EnvironmentId, thread.threadId as ThreadId);

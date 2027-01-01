@@ -1,9 +1,9 @@
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import type {
-  OrchestrationV2AppThread,
   ThreadLinkedPullRequest,
   ThreadPullRequestKey,
   ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
@@ -76,7 +76,8 @@ export interface ThreadPullRequestChain {
 }
 
 export type ThreadPullRequestBadge = {
-  readonly state: "open" | "closed" | "merged" | "draft";
+  /** Draft only if every visible PR is a draft. Null for mixed or missing states. */
+  readonly state: "open" | "closed" | "merged" | "draft" | null;
 } & (
   | {
       readonly kind: "stack";
@@ -122,8 +123,10 @@ export function makeThreadPullRequests(
   ): ThreadPullRequestKey {
     const parsed = parse(linked.url);
     if (parsed !== null && parsed.number === linked.number) {
+      // A host whose pages live on another hostname, like Cursor Origin, names the repository's.
       if (
         parsed.authority !== undefined ||
+        parsed.host !== new URL(linked.url).hostname.toLowerCase() ||
         registry.findByRepositoryKey(`${parsed.host}/${parsed.repository}`) !== undefined
       ) {
         return normalizeThreadPullRequestKey(parsed);
@@ -297,11 +300,19 @@ export function makeThreadPullRequests(
       const key = normalizedKeyOf(link);
       return `${key.host}/${key.repository}:${branch}`;
     };
-    const byHead = new Map<string, ThreadPullRequestLink | null>();
+    const headCandidates = new Map<string, Array<ThreadPullRequestLink>>();
     for (const link of remaining) {
       if (link.snapshot === null) continue;
       const key = branchKey(link, link.snapshot.headBranch);
-      byHead.set(key, byHead.has(key) ? null : link);
+      const candidates = headCandidates.get(key) ?? [];
+      candidates.push(link);
+      headCandidates.set(key, candidates);
+    }
+    // A reopened branch keeps its closed or merged PRs; its single open PR is the parent.
+    const byHead = new Map<string, ThreadPullRequestLink | null>();
+    for (const [key, candidates] of headCandidates) {
+      const pick = candidates.length === 1 ? candidates : candidates.filter(isOpen);
+      byHead.set(key, pick.length === 1 ? pick[0]! : null);
     }
     const parentOf = (link: ThreadPullRequestLink) => {
       if (link.snapshot === null) return undefined;
@@ -374,23 +385,16 @@ export function makeThreadPullRequests(
   ): ThreadPullRequestBadge | null {
     const visible = visibleThreadPullRequests(pullRequests);
     if (visible.length === 0) return null;
+    let state: ThreadPullRequestBadge["state"] = null;
     let allDraft = true;
-    let hasOpen = false;
-    let allMerged = true;
-    for (const link of visible) {
+    for (const [index, link] of visible.entries()) {
       const entry = status(link);
-      const linkState = entry?.state ?? "open";
-      if (linkState !== "open" || entry?.isDraft !== true) allDraft = false;
-      if (linkState === "open") hasOpen = true;
-      if (linkState !== "merged") allMerged = false;
+      const current = entry?.state ?? null;
+      if (!entry?.isDraft) allDraft = false;
+      if (index === 0) state = current;
+      else if (state !== current) state = null;
     }
-    const state: ThreadPullRequestBadge["state"] = allDraft
-      ? "draft"
-      : hasOpen
-        ? "open"
-        : allMerged
-          ? "merged"
-          : "closed";
+    if (state === "open" && allDraft) state = "draft";
     return visible.length > 1 && resolveThreadPullRequestChains(pullRequests).length === 1
       ? { kind: "stack", layers: visible.length, state }
       : { kind: "pull-request", others: visible.length - 1, state };

@@ -1,6 +1,6 @@
 # Release Runbook
 
-Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
+Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds). Changing the label strands macOS installs older than `keepMacAppName` in `DesktopUpdates.ts`: they are renamed and do not relaunch, so wait until few remain.
 
 ## Channels and triggers
 
@@ -13,8 +13,10 @@ Unified release workflow: `.github/workflows/release.yml`. Beta is a product lab
 ## Critical release invariants
 
 - **Server self-update ordering:** Connected servers update to the exact client version by downloading the GitHub Release CLI archive (or `npx t3@<version>`). Keep the release graph order strictly: `release` (CLI archives + `SHA256SUMS` + desktop installers) → `publish_cli` (`t3` npm launcher) → `deploy_web` (hosted channel alias). Never publish clients before the archives and npm launcher exist.
+- **Publishing is all or nothing:** `.github/scripts/publish-release.cjs` uploads every file to a draft, then makes it public. A re-run reuses the draft a failed attempt left. A release that is already public is never changed; to replace its files, delete the release first.
 - **Standalone CLI archives & Node pin:** `engines.node` in root `package.json` must stay exact (Node SEA builds reject mismatches). There is no macOS x64 CLI archive (SEA is unsupported there; x64 desktop uses Electron).
 - **Smoke fixture:** `scripts/fixtures/desktop-launch` is intentionally an old SQLite snapshot to verify forward migrations on packaged builds—never regenerate it on schema changes.
+- **Managed policy fixtures:** `apps/server/src/policy/fixtures/v*.json` are frozen policy snapshots from shipped releases—never edit or delete their keys on schema changes. On each stable release, copy `apps/server/src/policy/fixtures/current.json` to `vX.Y.Z.json` and freeze any new Windows Group Policy names in `apps/server/src/policy/policyTemplates.test.ts`.
 - **Hosted web & marketing:** Vercel Git auto-deployments stay disabled (`apps/{web,marketing}/vercel.ts`). Releases build with `--skip-domain` and alias `app.t3.codes` / `latest.app.t3.codes` (stable) or `nightly.app.t3.codes` + marketing (nightly) only after publication.
 
 ## Update feed
@@ -43,7 +45,7 @@ Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up 
 
 ## Windows payload topology and update validation
 
-Windows packages the bundled server and its unpacked native modules in `resources/server.asar` (+ `server.asar.unpacked`) and embeds the matching-architecture Linux CLI archive as `resources/wsl-runtime.tar.gz` + SHA-256 sidecar (passed via `--wsl-runtime`). Avoid whole-package smart unpacking (keeps unpacked file counts and NSIS differential blockmaps bounded). `scripts/build-desktop-artifact.ts` enforces all structural, native-load, and WSL archive checks at build time.
+Windows packages the bundled server in `resources/server.asar`, with native modules and large web assets in `server.asar.unpacked` (updates reuse the assets when they did not change), and embeds the matching-architecture Linux CLI archive as `resources/wsl-runtime.tar.gz` + SHA-256 sidecar (passed via `--wsl-runtime`). Avoid whole-package smart unpacking (keeps unpacked file counts and NSIS differential blockmaps bounded). `scripts/build-desktop-artifact.ts` enforces all structural, native-load, and WSL archive checks at build time.
 
 ## One-time credentials setup
 
@@ -65,9 +67,9 @@ Set secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_
 
 1. Verify the latest nightly (desktop launch, `npm view t3@<version> version`, remote server update + DB migration smoke test).
 2. Dispatch **Release** on `main` with `channel=stable` (leave `version` blank unless overriding the nightly's base version).
-3. Confirm `Resolve release commit` matches the verified nightly, then verify `release` → `publish_cli` → `deploy_web` all succeed.
+3. Confirm the commit `Preflight` reports matches the verified nightly, then verify `release` → `publish_cli` → `deploy_web` all succeed.
 4. Smoke-test the published artifacts.
 
 ## Testing automatic updates
 
-Set `T3CODE_AUTOMATIC_UPDATE_FAST_TIMERS=1` for a background service (`launchctl setenv` on macOS or `systemctl --user set-environment` on Linux, then `t3 service restart`) to shrink the automatic-update timers (10 min idle → 30 s, 2 min schedule lookahead → 1 min, 72 h deadline → 5 min, hourly release check → 1 min). Point the service at a local feed with a managed policy `updates.feedUrl` and serve two builds from `scripts/build-cli-archive.ts` with `scripts/mock-update-server.ts`. The service discovers a release through the feed file, not the archives, so lay out the mock server's root (`T3CODE_DESKTOP_MOCK_UPDATE_SERVER_ROOT`, default `release-mock/`) as an [update mirror](../user/managed-policy.md#updates): each build's `t3-*` archive and a `SHA256SUMS` (`shasum -a 256 t3-* > SHA256SUMS`) under `v<version>/`, and at the root a `latest-mac.yml` (`latest-linux.yml` or `latest-linux-arm64.yml` on Linux) containing `version: <version>`. Install the older build, then set that line to the newer version to offer it; point it at a third, broken build to see a rollback. `feedUrl` must be HTTPS and the mock server speaks plain HTTP, so put a TLS proxy with a certificate the machine trusts in front of it (for example `caddy reverse-proxy --from localhost:8443 --to localhost:3000`, which installs its local CA).
+Set `T3CODE_AUTOMATIC_UPDATE_FAST_TIMERS=1` for a background service (`launchctl setenv` on macOS or `systemctl --user set-environment` on Linux, then `t3 service restart`) to shrink the automatic-update timers (10 min idle → 30 s, 2 min schedule lookahead → 1 min, 72 h deadline → 5 min, 1 h retry after a failed start → 1 min). The service downloads a release one minute after it starts and then hourly, and only on a machine whose uptime history (`environment-uptime.bin` in the secrets folder) shows two always-on days, so restart it after offering a new version. Point the service at a local feed with a managed policy `updates.feedUrl` and serve two builds from `scripts/build-cli-archive.ts` with `scripts/mock-update-server.ts`. The service discovers a release through the feed file, not the archives, so lay out the mock server's root (`T3CODE_DESKTOP_MOCK_UPDATE_SERVER_ROOT`, default `release-mock/`) as an [update mirror](../user/managed-policy.md#updates): each build's `t3-*` archive and a `SHA256SUMS` (`shasum -a 256 t3-* > SHA256SUMS`) under `v<version>/`, and at the root a `latest-mac.yml` (`latest-linux.yml` or `latest-linux-arm64.yml` on Linux) containing `version: <version>`. Install the older build, then set that line to the newer version to offer it; point it at a third, broken build to see a rollback. `feedUrl` must be HTTPS and the mock server speaks plain HTTP, so put a TLS proxy with a certificate the machine trusts in front of it (for example `caddy reverse-proxy --from localhost:8443 --to localhost:3000`, which installs its local CA).

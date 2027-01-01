@@ -1,20 +1,27 @@
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  ComposerContextRecord,
+  GuestMessageAttribution,
+  OrchestrationMessageContext,
+  ReviewCommentContextRecord,
+} from "@t3tools/contracts/composerContext";
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  OrchestrationV2IdleCompaction,
+  OrchestrationV2TurnItem,
+  OrchestrationV2UserMessageInputIntent,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  type ChatAttachment,
-  type ChatFileAttachment,
-  type GuestMessageAttribution,
-  type OrchestrationMessageContext,
-  type OrchestrationV2Actor,
-  type OrchestrationV2CreationSource,
-  type OrchestrationV2IdleCompaction,
-  type OrchestrationV2UserMessageInputIntent,
-  ScheduledTaskId,
-} from "@t3tools/contracts";
-import {
+  collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
+import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 
@@ -31,7 +38,88 @@ export const IDLE_COMPACTION_TITLES = {
 } satisfies Record<OrchestrationV2IdleCompaction, string>;
 
 const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n\r?\n/;
+/** A message that moved here with its thread; see `importedMessageEvents` on the server. */
+const MOVED_MESSAGE_ID = /^thread:import:[0-9a-f]+:\d+$/;
 const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:scheduled|manual)$/;
+
+/** A recording shown as a player already has a visible attachment. Hide its inline file reference. */
+export function withoutVoiceReferences(
+  text: string,
+  context: OrchestrationMessageContext | undefined,
+  attachments: readonly { readonly id: string }[],
+): string {
+  const ids = context?.records.flatMap((record) =>
+    record.kind === "file" &&
+    "attachmentId" in record &&
+    voiceMessageDuration(record) !== null &&
+    attachments.some((attachment) => attachment.id === record.attachmentId)
+      ? [record.contextId]
+      : [],
+  );
+  if (!ids?.length) return text;
+  let result = "";
+  let cursor = 0;
+  for (const ref of collectComposerContextReferences(text)) {
+    if (!ids.includes(ref.contextId)) continue;
+    result += text.slice(cursor, ref.start);
+    cursor = ref.end;
+    if (text[cursor] === " " && (!result || result.endsWith(" "))) cursor++;
+    if (cursor === text.length && result.endsWith(" ")) result = result.slice(0, -1);
+  }
+  return result + text.slice(cursor);
+}
+
+// Only a list, heading or quote marker on every line. A marker with text after it is real Markdown.
+const BARE_MARKERS = /^(?:(?: {0,3}(?:[-+*]|>+|#{1,6}|\d{1,9}[.)]))?[ \t]*(?:\r?\n|$))+$/;
+
+/** Markdown draws a message like "1." or "#" as an empty block, so its markers are escaped. */
+export function withLiteralBareMarkers(text: string): string {
+  return BARE_MARKERS.test(text) ? text.replace(/[-+*>#.)]+/g, "\\$&") : text;
+}
+
+export function fileQuotePreview(record: ReviewCommentContextRecord) {
+  // A selection within an excerpt can have a zero-based index relative to that excerpt.
+  const firstLine = Number(/^L(\d+)/u.exec(record.rangeLabel)?.[1]) || record.startIndex + 1;
+  const lines = record.diff.split(/\r?\n/, 2).map((text, offset) => ({
+    number: firstLine + offset,
+    text,
+  }));
+  return {
+    lines,
+    code: lines.some((line) => line.text.length > 1_000)
+      ? null
+      : lines.map((line) => line.text).join("\n"),
+  };
+}
+
+export function splitUserMessageFileQuotes(
+  source: string,
+  records?: readonly ComposerContextRecord[],
+) {
+  const quotes: { record: ReviewCommentContextRecord; start: number }[] = [];
+  if (!records?.some((record) => record.kind === "review-comment")) {
+    return { text: source, quotes };
+  }
+  let text = "";
+  let cursor = 0;
+  for (const ref of collectComposerContextReferences(source)) {
+    if (ref.kind !== "review-comment") continue;
+    const record = records.find((item) => item.contextId === ref.contextId);
+    if (
+      record?.kind !== "review-comment" ||
+      !("sectionId" in record) ||
+      record.pullRequest ||
+      !isFileQuoteReviewComment(record)
+    ) {
+      continue;
+    }
+    quotes.push({ record, start: ref.start });
+    text += source.slice(cursor, ref.start);
+    cursor = ref.end;
+    if (source[cursor] === " " && (!text || text.endsWith(" "))) cursor++;
+  }
+  return { text: text + source.slice(cursor), quotes };
+}
 
 export function resolveUserMessageFileCards(message: {
   readonly text: string;
@@ -91,7 +179,10 @@ export function resolveUserMessagePresentation(message: {
     return {
       text: message.text,
       attribution: "automation",
-      scheduledTaskId: message.scheduledTaskId,
+      // The task stayed on the other machine, so there is none here to look up or open.
+      scheduledTaskId: MOVED_MESSAGE_ID.test(message.id ?? "")
+        ? undefined
+        : message.scheduledTaskId,
     };
   }
   const legacyPrefix = LEGACY_AUTOMATION_PREFIX.exec(message.text);
@@ -119,8 +210,46 @@ export function resolveUserMessagePresentation(message: {
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
-  readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
+  readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
+  readonly projectedItem?:
+    | { readonly item: { readonly status: OrchestrationV2TurnItem["status"] } }
+    | undefined;
 };
+
+function isSteerIntent(intent: OrchestrationV2UserMessageInputIntent | undefined) {
+  return intent === "steer" || intent === "promoted_queued_to_steer";
+}
+
+/** Whether the label on the steer above also holds for this one: a read steer's does not cover an unread one. */
+export function continuesSteerLabel(
+  message: Pick<GroupableUserMessage, "inputIntent" | "projectedItem">,
+  previous: Pick<GroupableUserMessage, "inputIntent" | "projectedItem">,
+) {
+  return (
+    isSteerIntent(message.inputIntent) &&
+    isSteerIntent(previous.inputIntent) &&
+    (message.projectedItem?.item.status !== "pending" ||
+      previous.projectedItem?.item.status === "pending")
+  );
+}
+
+/** What the label on a user message says about its delivery, or null for no label. */
+export function resolveUserMessageDelivery(input: {
+  readonly intent: OrchestrationV2UserMessageInputIntent | undefined;
+  readonly status: OrchestrationV2TurnItem["status"] | undefined;
+  readonly continuesSteer: boolean;
+}): {
+  readonly isSteer: boolean;
+  readonly state: "unread" | "cancelled" | "failed" | "delivered";
+} | null {
+  const isSteer = isSteerIntent(input.intent);
+  // A queued message whose turn could not start is failed.
+  if (input.status === "failed") return { isSteer, state: "failed" };
+  if (!isSteer) return null;
+  if (input.status === "cancelled") return { isSteer, state: "cancelled" };
+  if (input.continuesSteer) return null;
+  return { isSteer, state: input.status === "pending" ? "unread" : "delivered" };
+}
 
 export function resolveUserMessageGrouping(
   message: GroupableUserMessage | undefined,
@@ -129,12 +258,14 @@ export function resolveUserMessageGrouping(
 ) {
   const isOwnMessage = (value: GroupableUserMessage | undefined) =>
     value?.role === "user" && resolveUserMessagePresentation(value).attribution === null;
-  const isSteer = (value: GroupableUserMessage | undefined) =>
-    value?.inputIntent === "steer" || value?.inputIntent === "promoted_queued_to_steer";
   const groupedWithPrevious = isOwnMessage(message) && isOwnMessage(previous);
   return {
     groupedWithPrevious,
     groupedWithNext: isOwnMessage(message) && isOwnMessage(next),
-    continuesSteer: groupedWithPrevious && isSteer(message) && isSteer(previous),
+    continuesSteer:
+      groupedWithPrevious &&
+      message !== undefined &&
+      previous !== undefined &&
+      continuesSteerLabel(message, previous),
   };
 }

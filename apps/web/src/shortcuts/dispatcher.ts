@@ -1,7 +1,8 @@
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
+import { eventDocument } from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -24,6 +25,11 @@ export interface CommandScopeOptions {
   /** When-clause context the dispatcher cannot know (terminalOpen, previewOpen), read at event time. */
   readonly context?: () => Partial<ShortcutMatchContext>;
   readonly keybindings?: () => ResolvedKeybindingsConfig;
+  /**
+   * Read once a binding matched. A command that cannot run now is not claimed, so a widget that
+   * asks `hasCommandForKeyDown` (the terminal) keeps the key.
+   */
+  readonly available?: (command: KeybindingCommand) => boolean;
   /** For shortcuts that are not keybinding commands (Escape, "/"); runs before command lookup. */
   readonly onKeyDown?: CommandHandler;
   /**
@@ -50,11 +56,12 @@ const captureScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
 
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
+  const doc = eventDocument(event);
   return {
-    terminalFocus: isTerminalFocused(),
-    previewFocus: isPreviewFocused(),
+    terminalFocus: isTerminalFocused(doc),
+    previewFocus: isPreviewFocused(doc),
     editableFocus: isEditableFocused(event.target),
-    modelPickerOpen: isModelPickerOpen(),
+    modelPickerOpen: isModelPickerOpen(doc),
   };
 }
 
@@ -84,7 +91,8 @@ function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
       readContext: () => ({ ...readFocusContext(event), ...options.context?.() }),
     },
   );
-  return command === null ? undefined : commands[command];
+  if (command === null || options.available?.(command) === false) return undefined;
+  return commands[command];
 }
 
 function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
@@ -160,6 +168,20 @@ export function registerCommands(
 ): () => void {
   const scopes = options.observe ? observerScopes : options.capture ? captureScopes : globalScopes;
   return pushScope(scopes, { commands, options });
+}
+
+/**
+ * Runs this page's handler for an app-wide command whose key was pressed in a thread pop-out.
+ * The caller names the command, so a key never reaches a command of the main window's own thread.
+ */
+export function runMainWindowCommand(command: KeybindingCommand, event: KeyboardEvent): boolean {
+  for (let index = globalScopes.length - 1; index >= 0; index -= 1) {
+    const scope = globalScopes[index];
+    const handler = scope?.options.view === undefined ? scope?.commands[command] : undefined;
+    if (!handler || (scope?.options.when && !scope.options.when(event))) continue;
+    if (handler(event) !== false) return true;
+  }
+  return false;
 }
 
 type MenuActionHandler = () => void;

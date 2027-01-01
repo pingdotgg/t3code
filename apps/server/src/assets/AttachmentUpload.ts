@@ -3,12 +3,13 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import {
   ATTACHMENT_UPLOAD_URL_TTL_MS,
-  type AttachmentCreateUploadUrlInput,
   AttachmentUploadSigningKeyError,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
+  type AttachmentCreateUploadUrlInput,
+} from "@t3tools/contracts/assets";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,10 +28,11 @@ import {
   resolveAttachmentPathById,
   sweepStalePendingAttachments,
 } from "../attachmentStore.ts";
-import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import { attachmentStoragePaths, resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
+import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import { inferImageExtension } from "../imageMime.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 
@@ -146,8 +148,23 @@ export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validat
 
 const LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES = 1024 * 1024 * 1024;
 
+export const FreeDiskBytes = Context.Reference<(directory: string) => Effect.Effect<number>>(
+  "t3/assets/AttachmentUpload/FreeDiskBytes",
+  {
+    defaultValue: () => (directory) =>
+      Effect.promise(() =>
+        NodeFSP.statfs(directory).then(
+          (disk) => disk.bavail * fileSystemBlockSize(disk),
+          // A file system that does not report free space must not block uploads.
+          () => Number.POSITIVE_INFINITY,
+        ),
+      ),
+  },
+);
+
 /** Disk room held for the large uploads in progress, by attachments directory. */
 const largeUploadClaimedBytes = new Map<string, number>();
+const largeUploadCumulativeClaimedBytes = new Map<string, number>();
 
 /**
  * Holds disk room for a large upload until the scope closes, or gives false when there is none.
@@ -158,26 +175,21 @@ const largeUploadClaimedBytes = new Map<string, number>();
 const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
   const claimBytes = sizeBytes * 2;
   const claimedBytes = () => largeUploadClaimedBytes.get(directory) ?? 0;
+  const cumulativeClaimedBytes = () => largeUploadCumulativeClaimedBytes.get(directory) ?? 0;
   return Effect.acquireRelease(
-    Effect.suspend(() => {
+    Effect.gen(function* () {
+      const readFreeDiskBytes = yield* FreeDiskBytes;
       const claimedAtSample = claimedBytes();
-      return Effect.promise(() =>
-        NodeFSP.statfs(directory).then(
-          (disk) => disk.bavail * disk.bsize,
-          // A file system that does not report free space must not block uploads.
-          () => Number.POSITIVE_INFINITY,
-        ),
-      ).pipe(
-        Effect.map((freeBytes) => {
-          // An upload that ended during the sample may not show in it, so its claim still counts.
-          const claimed = Math.max(claimedAtSample, claimedBytes());
-          if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimed + claimBytes) {
-            return false;
-          }
-          largeUploadClaimedBytes.set(directory, claimedBytes() + claimBytes);
-          return true;
-        }),
-      );
+      const cumulativeAtSample = cumulativeClaimedBytes();
+      const freeBytes = yield* readFreeDiskBytes(directory);
+      // An upload active at or reserved during the sample may not show in it, so its claim counts.
+      const claimed = claimedAtSample + (cumulativeClaimedBytes() - cumulativeAtSample);
+      if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimed + claimBytes) {
+        return false;
+      }
+      largeUploadClaimedBytes.set(directory, claimedBytes() + claimBytes);
+      largeUploadCumulativeClaimedBytes.set(directory, cumulativeClaimedBytes() + claimBytes);
+      return true;
     }),
     (reserved) =>
       Effect.sync(() => {
@@ -185,6 +197,12 @@ const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
       }),
   );
 };
+
+const insufficientStorage = {
+  ok: false,
+  status: 507,
+  detail: "Not enough disk space for this file.",
+} as const;
 
 export type StoreAttachmentUploadResult =
   | { readonly ok: true }
@@ -234,11 +252,7 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
       claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
       !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes))
     ) {
-      return {
-        ok: false,
-        status: 507,
-        detail: "Not enough disk space for this file.",
-      } satisfies StoreAttachmentUploadResult;
+      return insufficientStorage;
     }
     yield* Stream.run(
       bodyStream.pipe(
@@ -305,6 +319,15 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     return { ok: true } satisfies StoreAttachmentUploadResult;
   }).pipe(
     Effect.scoped,
+    Effect.catchIf(
+      (error) =>
+        PlatformError.isPlatformError(error) &&
+        error.reason.module === "FileSystem" &&
+        error.reason.cause instanceof Error &&
+        "code" in error.reason.cause &&
+        error.reason.cause.code === "ENOSPC",
+      () => Effect.succeed(insufficientStorage),
+    ),
     Effect.catch((cause) =>
       Effect.logError("Failed to persist attachment upload.", {
         attachmentId: claims.attachmentId,
@@ -340,6 +363,9 @@ export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending
   }
 
   const fileSystem = yield* FileSystem.FileSystem;
-  yield* fileSystem.remove(attachmentPath, { force: true }).pipe(Effect.orElseSucceed(() => {}));
-  yield* fileSystem.remove(`${attachmentPath}.txt`, { force: true }).pipe(Effect.ignore);
+  yield* Effect.forEach(
+    attachmentStoragePaths(attachmentPath),
+    (path) => fileSystem.remove(path, { force: true }).pipe(Effect.ignore),
+    { discard: true },
+  );
 });

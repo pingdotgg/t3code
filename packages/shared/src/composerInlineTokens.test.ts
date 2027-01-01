@@ -44,6 +44,19 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it.each([
+    "```sh\necho $deploy now\n```",
+    "Why does `echo $deploy now` fail?",
+    ">     echo $deploy now",
+  ])("takes no variable in code for a skill, only one in prose: %s", (code) => {
+    expect(collectComposerInlineTokens(code)).toEqual([]);
+    expect(
+      collectComposerInlineTokens(`Use $review here\n\n${code}\n\nthen $ship it`).map(
+        (token) => token.value,
+      ),
+    ).toEqual(["review", "ship"]);
+  });
+
   it("leaves digits-only dollar amounts and compact monetary expressions as text", () => {
     expect(collectComposerInlineTokens("I'll pay $20 tomorrow")).toEqual([]);
     expect(collectComposerInlineTokens("Budget is $1_000 total")).toEqual([]);
@@ -65,6 +78,7 @@ describe("collectComposerInlineTokens", () => {
     expect(sources("请用 $review，$council ")).toEqual(["$review", "$council"]);
     expect(sources("请用（$review）和（$council） ")).toEqual(["$review", "$council"]);
     expect(sources("预算$100，$review ")).toEqual(["$review"]);
+    expect(sources("请用 €review ")).toEqual(["€review"]);
     expect(sources("请用 $review\u3000$council ")).toEqual(["$review", "$council"]);
     const formulas = composerMathRanges(
       "   （$a + b$）和（$c + d$），$x$，$y$，$（¥z）$",
@@ -76,6 +90,17 @@ describe("collectComposerInlineTokens", () => {
       "$x$",
       "$y$",
       "$（¥z）$",
+    ]);
+  });
+
+  it("ignores `$` in file links and context references wherever they sit", () => {
+    const text =
+      "$a$ [cost $a+b$](t3-context://v1/image/ctx_abc) [posts.$id.tsx](posts.$id.tsx) and $x$ ok";
+    expect(
+      composerMathRanges(text, markdownMathRanges).map(({ source, start }) => [source, start]),
+    ).toEqual([
+      ["$a$", 0],
+      ["$x$", text.indexOf("$x$")],
     ]);
   });
 
@@ -240,6 +265,65 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("finds the file link that closes an unfinished one without a space between them", () => {
+    for (const before of [
+      "（[note](一）",
+      "（[a.md](还没写完，",
+      "[a.md](wip,",
+      "（[b.md](说明）",
+      "[b.md](draft,",
+      "（[a](一，[c](二，",
+    ]) {
+      expect(collectComposerInlineTokens(`${before}[b.md](src/b.md)）`)).toEqual([
+        {
+          type: "mention",
+          value: "src/b.md",
+          source: "[b.md](src/b.md)",
+          start: before.length,
+          end: before.length + 16,
+        },
+      ]);
+    }
+    const unclosed = "（[a.md](aaaaaaaa".repeat(30_000);
+    expect(collectComposerInlineTokens(`${unclosed}（[b.md](b.md)）`)).toEqual([
+      {
+        type: "mention",
+        value: "b.md",
+        source: "[b.md](b.md)",
+        start: unclosed.length + 1,
+        end: unclosed.length + 13,
+      },
+    ]);
+  });
+
+  it("finds a file link whose label has a space after a comma in an unfinished one", () => {
+    for (const before of ["[a.md](wip,", "[a.md](wip,x,", "（[a.md](一,[b.md](二,("]) {
+      const text = `${before}${serializeComposerFileLink("src/my file.md")} `;
+      expect(collectComposerInlineTokens(text)).toEqual([
+        {
+          type: "mention",
+          value: "src/my file.md",
+          source: "[my file.md](src/my%20file.md)",
+          start: before.length,
+          end: text.length - 1,
+        },
+      ]);
+      expect(composerFileLinksToPlainText(text)).toBe(`${before}my file.md `);
+    }
+  });
+
+  it("keeps a pasted path that holds a literal `](` as one file link", () => {
+    for (const [source, value] of [
+      ["[b.md](src/reports[2026](draft%29/b.md)", "src/reports[2026](draft)/b.md"],
+      ["[b.md](src/一、[x](y/b.md)", "src/一、[x](y/b.md"],
+      ["[b.md](src/a(b/b.md)", "src/a(b/b.md"],
+    ] as const) {
+      expect(collectComposerInlineTokens(`${source} `)).toEqual([
+        { type: "mention", value, source, start: 0, end: source.length },
+      ]);
+    }
+  });
+
   it("keeps a file link chip inside bold, italic or strikethrough markers", () => {
     expect(collectComposerInlineTokens("Look **at [a.md](a.md)** now")).toEqual([
       { type: "mention", value: "a.md", source: "[a.md](a.md)", start: 10, end: 22 },
@@ -276,6 +360,47 @@ describe("collectComposerInlineTokens", () => {
       ]);
     }
     expect(collectComposerInlineTokens("Sum **$a + b$** now")).toEqual([]);
+    expect(
+      collectComposerInlineTokens("Use $review on [a.md](a.md) and **$council").map(
+        (token) => token.source,
+      ),
+    ).toEqual(["$review", "[a.md](a.md)"]);
+    for (const text of ["Use $review and *$council", "Costs $10, try ~~$review"]) {
+      expect(composerMathRanges(text, markdownMathRanges)).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["I paid $20 ($x$)", ["$x$"], []],
+    ["I paid $20 ($x$ per unit)", ["$x$"], []],
+    ["花了$20（$x$）和$30（$y$）", ["$x$", "$y$"], []],
+    ["Use $review on [a.md](a.md) and ($x$) now", ["$x$"], ["$review", "[a.md](a.md)"]],
+    ["Use $review on [a.md](a.md) and *$x$* now", ["$x$"], ["$review", "[a.md](a.md)"]],
+    ["Paid $20 for [a.md](a.md) ($x$+$y$)", ["$x$", "$y$"], ["[a.md](a.md)"]],
+    ["Costs $20 or **$a + b$** now", ["$a + b$"], []],
+    ["Use $review and ~~$a + b$~~ now", ["$a + b$"], ["$review"]],
+    ["Paid $20 ($$x$$) and ($y$)", ["$$x$$", "$y$"], []],
+    ["Paid $20 ($a + *$) ok", ["$a + *$"], []],
+    ["Use $review *$x$* and *$council", ["$x$"], ["$review"]],
+  ])("keeps wrapped math after an amount or skill: %s", (text, formulas, tokens) => {
+    expect(composerMathRanges(text, markdownMathRanges).map(({ source }) => source)).toEqual(
+      formulas,
+    );
+    expect(collectComposerInlineTokens(text).map((token) => token.source)).toEqual(tokens);
+  });
+
+  it.each([
+    ["$a + *$是，$b$ 也是", ["$a + *$", "$b$"]],
+    ["$20 then $a + *$b$", ["$a + *$"]],
+    ["$2 + *$是 $x$", ["$2 + *$", "$x$"]],
+    ["$2 + *$是$*x$", ["$2 + *$", "$*x$"]],
+    ["$2 + ($是$x$", ["$2 + ($", "$x$"]],
+    ["$2 + \\text{ @README.md } + ($是$x$", ["$2 + \\text{ @README.md } + ($", "$x$"]],
+  ])("keeps a formula that ends in a marker before another: %s", (text, formulas) => {
+    expect(composerMathRanges(text, markdownMathRanges).map(({ source }) => source)).toEqual(
+      formulas,
+    );
+    expect(collectComposerInlineTokens(`${text} `)).toEqual([]);
   });
 
   it("reads math once however many emphasised skills follow a stray dollar", () => {
@@ -373,6 +498,9 @@ describe("composerFileLinksToPlainText", () => {
     expect(composerFileLinksToPlainText(links)).toBe(links);
     expect(composerFileLinksToPlainText("See [WIP and [app.ts](src/app.ts) please")).toBe(
       "See [WIP and app.ts please",
+    );
+    expect(composerFileLinksToPlainText("（[b.md](说明）[b.md](src/b.md)）")).toBe(
+      "（[b.md](说明）b.md）",
     );
   });
 });

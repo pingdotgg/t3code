@@ -17,12 +17,12 @@ export class DesktopClockFormat extends Context.Service<
 const clockFormatQuery = ChildProcess.make(
   "gsettings",
   ["get", "org.gnome.desktop.interface", "clock-format"],
-  { stdin: "ignore", stderr: "ignore" },
+  { stdin: "ignore", stderr: "ignore", forceKillAfter: "1 second" },
 );
 
 export const readGnomeHourCycle = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
-  if (!env.XDG_CURRENT_DESKTOP?.split(":").includes("GNOME")) return undefined;
+  if (!env.XDG_CURRENT_DESKTOP?.toUpperCase().split(":").includes("GNOME")) return undefined;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const output = (yield* spawner.string(clockFormatQuery)).trim();
   return output === "'24h'" ? "h23" : output === "'12h'" ? "h12" : undefined;
