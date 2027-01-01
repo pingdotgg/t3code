@@ -206,6 +206,8 @@ export const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
 const ACP_DEFERRED_FINALIZE_DEBOUNCE: Duration.Input = "3000 millis";
 // A model can stay silent this long before the first token of a reply the agent started itself.
 const ACP_OPEN_REPLY_QUIET_LIMIT: Duration.Input = "2 minutes";
+// Longer than the gap between a tool step's usage and its tool call, shorter than a model's answer.
+const COMPACTION_QUIET_PERIOD: Duration.Input = "150 millis";
 // An agent shutting down can answer its prompt `cancelled` just before its process exits.
 const ACP_UNREQUESTED_CANCEL_EXIT_GRACE: Duration.Input = "3 seconds";
 const ACP_BUSY_PROMPT_RETRY_INTERVAL: Duration.Input = "1 second";
@@ -870,11 +872,13 @@ export interface AcpAdapterFlavor {
   ) => Effect.Effect<boolean>;
   /**
    * What the agent recorded about the turn that started at `since` but does not report over ACP.
-   * Read once as a turn ends, and when context usage drops, which is how a compaction shows.
+   * Read once as a turn ends, and when context usage suggests a compaction. `expectsCompaction`
+   * says the turn seems to end on one, which the agent may still be writing down.
    */
   readonly readTurnRecord?: (
     sessionId: string,
     since: DateTime.Utc,
+    expectsCompaction: boolean,
   ) => Effect.Effect<AcpTurnRecord>;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
   /**
@@ -2213,6 +2217,10 @@ interface ActiveAcpTurn {
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   /** Compactions shown from the agent's record, by compaction id. */
   readonly recordedCompactions: Map<string, AcpRecordedCompaction>;
+  /** Reply text or a thought arrived since the last `usage_update`. */
+  repliedSinceUsage: boolean;
+  /** Set while nothing has followed a `usage_update` that closed no reply; see `watchForCompaction`. */
+  compactionCheck: Fiber.Fiber<void> | undefined;
   /** The turn's first ACP compaction, with the recorded row it takes over if that came first. */
   protocolCompaction:
     | { readonly toolCallId: string; readonly recorded: AcpRecordedCompaction | undefined }
@@ -4553,6 +4561,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const emitRecordedCompactions = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           compactions: ReadonlyArray<AcpRecordedCompaction>,
+          usageIsCurrent: boolean,
         ) {
           // An agent that reports a compaction over ACP needs no second row from its record.
           if (context.protocolCompaction !== undefined) return;
@@ -4569,6 +4578,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ) {
               continue;
             }
+            if (shown === undefined) yield* closeTextStreamsForNewTool(context);
             context.recordedCompactions.set(compactionId, compaction);
             const nativeItemId = recordedCompactionItemId(context, compactionId);
             const now = yield* DateTime.now;
@@ -4594,8 +4604,56 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
             if (compaction.status === "completed") {
               yield* markSessionCompacted(context.nativeThreadId, compactionId);
+              // Until the next reply, the last reported usage is the old context's.
+              if (
+                shown === undefined &&
+                !usageIsCurrent &&
+                compaction.afterTokenCount === undefined &&
+                compaction === compactions.at(-1)
+              ) {
+                yield* forgetContextUsage(context);
+              }
             }
           }
+        });
+
+        /**
+         * A compaction reports its own usage with no reply before it, then nothing until the model
+         * answers. A tool call without text reports usage the same way, but follows at once and
+         * cancels the check, so ordinary steps never read the record.
+         */
+        const watchForCompaction = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          update: EffectAcpSchema.SessionUpdate,
+        ) {
+          const readTurnRecord = flavor.readTurnRecord;
+          if (readTurnRecord === undefined || update.sessionUpdate === "tool_call_update") return;
+          if (update.sessionUpdate !== "usage_update") {
+            context.repliedSinceUsage ||=
+              update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "plan";
+          }
+          const check = context.compactionCheck;
+          context.compactionCheck = undefined;
+          if (check !== undefined) {
+            yield* Fiber.interrupt(check).pipe(Effect.forkDetach, Effect.asVoid);
+          }
+          if (update.sessionUpdate !== "usage_update") return;
+          const closedReply = context.repliedSinceUsage;
+          context.repliedSinceUsage = false;
+          if (closedReply || update.used === 0) return;
+          context.compactionCheck = yield* Effect.sleep(COMPACTION_QUIET_PERIOD).pipe(
+            Effect.andThen(
+              Effect.suspend(() => {
+                const usage = context.contextUsage;
+                return readTurnRecord(context.nativeThreadId, context.startedAt, false).pipe(
+                  Effect.flatMap(({ compactions }) =>
+                    emitRecordedCompactions(context, compactions, context.contextUsage !== usage),
+                  ),
+                );
+              }).pipe(Effect.uninterruptible),
+            ),
+            Effect.forkIn(sessionScope),
+          );
         });
 
         const resolveSubagentChildOrdinal = (subagent: ActiveAcpSubagent, nativeItemId: string) => {
@@ -7428,7 +7486,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : { afterTokenCount: recorded.afterTokenCount }),
             };
             if (status === "completed") {
-              // A recorded row appears once usage has dropped, so that usage is already current.
+              // Showing the recorded row already dropped the old context's usage.
               if (recorded === undefined) yield* forgetContextUsage(context);
               // A completion projected at turn end must not swallow the agent's later real one.
               yield* markSessionCompacted(
@@ -8605,6 +8663,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             context.outputOutsidePrompt = true;
           }
+          if (
+            context !== null &&
+            !context.finalized &&
+            context.nativeThreadId === notification.sessionId &&
+            (update.sessionUpdate === "usage_update" ||
+              acpRootSessionUpdateIngestsOutput(notification))
+          ) {
+            yield* watchForCompaction(context, update);
+          }
           if (flavor.replyEndsWithUsageUpdate === true) {
             if (context === null) {
               // A reply can end before its continuation run starts; replay its end with its output.
@@ -8659,8 +8726,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const record = yield* flavor.readTurnRecord(
                     notification.sessionId,
                     context.startedAt,
+                    false,
                   );
-                  yield* emitRecordedCompactions(context, record.compactions);
+                  yield* emitRecordedCompactions(context, record.compactions, true);
                 }
               }
             } else {
@@ -11650,20 +11718,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             yield* markSessionCompacted(context.nativeThreadId);
           }
+          const compactionCheck = context.compactionCheck;
+          context.compactionCheck = undefined;
+          if (compactionCheck !== undefined) yield* Fiber.interrupt(compactionCheck);
           const record = yield* (
-            flavor.readTurnRecord?.(context.nativeThreadId, context.startedAt) ?? Effect.undefined
+            flavor.readTurnRecord?.(
+              context.nativeThreadId,
+              context.startedAt,
+              compactionCheck !== undefined,
+            ) ?? Effect.undefined
           );
-          const lastCompaction = record?.compactions.at(-1);
-          // The agent compacted and ended the turn, so its last reported usage is the old context's.
-          if (
-            lastCompaction?.status === "completed" &&
-            lastCompaction.afterTokenCount === undefined &&
-            context.protocolCompaction === undefined &&
-            !context.recordedCompactions.has(lastCompaction.compactionId)
-          ) {
-            yield* forgetContextUsage(context);
-          }
-          yield* emitRecordedCompactions(context, record?.compactions ?? []);
+          yield* emitRecordedCompactions(context, record?.compactions ?? [], false);
           const now = yield* DateTime.now;
           if (
             compactsContext &&
@@ -13422,6 +13487,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               toolUpdatesSkipped: new Map(),
               toolStartedAt: new Map(),
               recordedCompactions: new Map(),
+              repliedSinceUsage: false,
+              compactionCheck: undefined,
               protocolCompaction: undefined,
               liveCommandRows: new Map(),
               heldOutput: new Map(),

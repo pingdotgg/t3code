@@ -614,8 +614,8 @@ export function makeAntigravityAcpAdapterFlavor(
               rootSessionId: sessionId,
               agentStartedAt,
             }),
-          readTurnRecord: (sessionId, since) =>
-            readAntigravityTurnRecord({ profileDirectory, sessionId, since }),
+          readTurnRecord: (sessionId, since, expectsCompaction) =>
+            readAntigravityTurnRecord({ profileDirectory, sessionId, since, expectsCompaction }),
         }),
   };
 }

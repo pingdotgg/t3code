@@ -808,41 +808,61 @@ describe("AntigravityAdapter compaction", () => {
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-checkpoint-");
       const steps: Array<ReturnType<typeof tStep>> = [];
-      const record = (type: string, content: string, input_tokens: number) => {
-        const created_at = "2026-12-20T10:00:00Z";
+      const record = Effect.fn(function* (type: string, content: string, input_tokens: number) {
+        const created_at = DateTime.formatIso(yield* DateTime.now);
         steps.push(tStep(steps.length, type, content, { input_tokens, created_at }));
-        return profile.writeTranscript(SESSION_ID, steps).pipe(Effect.orDie);
-      };
+        yield* profile.writeTranscript(SESSION_ID, steps);
+      }, Effect.orDie);
       const usage = (used: number) => ({ ...AGY_USAGE, used });
+      const reply = (ctrl: FakeAcpRuntimeController, text: string, used: number) =>
+        ctrl
+          .emitSessionUpdate(u.msg(text))
+          .pipe(Effect.andThen(ctrl.emitSessionUpdate(usage(used))));
+      // agy reports the old context's usage for a compaction, and only then writes it down.
+      const compact = Effect.fn(function* (
+        ctrl: FakeAcpRuntimeController,
+        summary: string,
+        used: number,
+      ) {
+        yield* ctrl.emitSessionUpdate(usage(used));
+        yield* record("CHECKPOINT", summary, used);
+        yield* TestClock.adjust("1 second");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "compaction" && e.turnItem.summary === summary,
+          summary,
+        );
+      });
       const prompts: ReadonlyArray<(ctrl: FakeAcpRuntimeController) => Effect.Effect<void>> = [
-        // agy reports the old context's usage for the compaction, then the next reply's drops.
         Effect.fn(function* (ctrl) {
-          yield* ctrl.emitSessionUpdate(usage(40_000));
-          for (const summary of ["First summary.", "Second summary."]) {
-            yield* record("CHECKPOINT", summary, 41_000);
-            yield* ctrl.emitSessionUpdate(usage(41_500));
-            // The second reply is recorded without tokens, so its compaction never gets a count.
-            if (summary === "First summary.") yield* record("PLANNER_RESPONSE", "Going on.", 3_500);
-            yield* ctrl.emitSessionUpdate(usage(3_600));
-          }
+          yield* reply(ctrl, "Reading.", 40_000);
+          yield* compact(ctrl, "First summary.", 41_000);
+          yield* record("PLANNER_RESPONSE", "Going on.", 3_500);
+          yield* reply(ctrl, "Going on.", 3_600);
+          yield* compact(ctrl, "Second summary.", 41_000);
+          // Recorded without tokens, so the second compaction never gets a count.
+          yield* reply(ctrl, "Done.", 3_600);
         }, Effect.orDie),
-        // `/compact` ends the turn on the checkpoint.
+        // `/compact` ends the turn on the compaction, here before agy has written it down.
         Effect.fn(function* (ctrl) {
-          yield* record("CHECKPOINT", "Manual summary.", 10_000);
-          yield* ctrl.emitSessionUpdate(usage(10_400));
+          yield* ctrl.emitSessionUpdate(usage(10_000));
+          yield* Effect.sleep("40 millis").pipe(
+            TestClock.withLive,
+            Effect.andThen(record("CHECKPOINT", "Manual summary.", 10_000)),
+            Effect.forkDetach,
+          );
         }, Effect.orDie),
         // A later agy may also report the compaction over ACP, after its record was read.
         Effect.fn(function* (ctrl) {
-          yield* ctrl.emitSessionUpdate(usage(20_000));
-          yield* record("CHECKPOINT", "Recorded summary.", 20_000);
-          yield* record("PLANNER_RESPONSE", "Going on.", 2_000);
-          yield* ctrl.emitSessionUpdate(usage(2_100));
+          yield* reply(ctrl, "Reading.", 20_000);
+          yield* compact(ctrl, "Recorded summary.", 20_000);
           yield* ctrl.emitSessionUpdate({
             sessionUpdate: "compaction_update",
             compactionId: "protocol-1",
             status: "completed",
             summary: [{ type: "text", text: "Protocol summary." }],
           });
+          yield* reply(ctrl, "Done.", 2_100);
         }, Effect.orDie),
       ];
       let prompt = 0;
@@ -859,25 +879,35 @@ describe("AntigravityAdapter compaction", () => {
       });
       const settle = Effect.fn(function* (turn: AdapterHarness.TurnHandle) {
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        yield* TestClock.adjust("1 minute");
         const rows = new Map(
           agy.harness
             .turnItems(turn)
-            .flatMap((item) => (item.type === "compaction" ? [[item.id, item] as const] : [])),
+            .flatMap((item) =>
+              item.type === "compaction" || item.type === "assistant_message"
+                ? [[item.id, item] as const]
+                : [],
+            ),
         );
         return {
-          rows: [...rows.values()].map((row) => [
-            row.summary,
-            row.beforeTokenCount,
-            row.afterTokenCount,
-          ]),
+          rows: [...rows.values()]
+            .toSorted((a, b) => a.ordinal - b.ordinal)
+            .map((row) =>
+              row.type === "compaction"
+                ? [row.summary, row.beforeTokenCount, row.afterTokenCount]
+                : row.text,
+            ),
           used: agy.thread.currentProviderThread().contextUsage?.usedTokens,
         };
       });
 
       assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Start work.")), {
         rows: [
+          "Reading.",
           ["First summary.", 41_000, 3_500],
+          "Going on.",
           ["Second summary.", 41_000, undefined],
+          "Done.",
         ],
         used: 3_600,
       });
@@ -886,7 +916,7 @@ describe("AntigravityAdapter compaction", () => {
         used: undefined,
       });
       assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Continue.")), {
-        rows: [["Protocol summary.", 20_000, 2_000]],
+        rows: ["Reading.", ["Protocol summary.", 20_000, undefined], "Done."],
         used: 2_100,
       });
       assert.include(

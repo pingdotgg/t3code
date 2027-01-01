@@ -2122,6 +2122,7 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
   readonly profileDirectory: string;
   readonly sessionId: string;
   readonly since: DateTime.Utc;
+  readonly expectsCompaction: boolean;
 }) {
   const empty: AcpTurnRecord = { compactions: [] };
   if (!NATIVE_ID.test(input.sessionId)) return empty;
@@ -2191,8 +2192,19 @@ export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(
       await handle.close();
     }
   };
+  // agy ends the turn up to 50 ms before it writes the compaction that ended it.
+  const readSettled = async () => {
+    for (let attempt = 0; ; attempt += 1) {
+      const record = await read();
+      const last = record.compactions.at(-1);
+      const endsCompacted = last !== undefined && last.afterTokenCount === undefined;
+      if (!input.expectsCompaction || endsCompacted || attempt === 10) return record;
+      // oxlint-disable-next-line effecttsgo/global-timers -- waits on another process inside plain promise code.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
   return yield* Effect.tryPromise({
-    try: read,
+    try: readSettled,
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   }).pipe(Effect.orElseSucceed(() => empty));
 });
