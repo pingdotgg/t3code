@@ -7,6 +7,7 @@ import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { useAssetUrl } from "../../state/assets";
+import { useEnvironmentConnection } from "../../state/presentation";
 
 function AnswerFile(props: {
   environmentId: EnvironmentId;
@@ -14,11 +15,14 @@ function AnswerFile(props: {
 }) {
   const resource = { _tag: "attachment", attachmentId: props.attachment.id } as const;
   const url = useAssetUrl(props.environmentId, resource);
+  // An image stays while its host is away, but a link has to load from there.
+  const isConnected =
+    useEnvironmentConnection(props.environmentId).connection?.phase === "connected";
   return (
     <Pressable
       accessibilityRole="link"
       accessibilityLabel={props.attachment.name}
-      disabled={!url}
+      disabled={!isConnected || !url}
       onPress={() => {
         if (url) void tryOpenExternalUrl(url);
       }}

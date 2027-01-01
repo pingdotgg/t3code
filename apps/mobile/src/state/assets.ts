@@ -8,6 +8,7 @@ import {
   createProjectFaviconUrlAtomFamily,
   EMPTY_ASSET_URL_ATOM,
   makeRevisionedAssetUrlFamily,
+  NO_SHOWN_ASSET_URL_ATOM,
   type OpenAssetUrl,
   retainLoadedAssetUrl,
   retainShownAssetUrl,
@@ -126,11 +127,36 @@ function useDerivedAssetUrlState(
   });
 }
 
+function useShownAssetUrl(environmentId: EnvironmentId | null, resource: AssetResource | null) {
+  return useAtomValue(
+    environmentId === null || resource === null
+      ? NO_SHOWN_ASSET_URL_ATOM
+      : assetEnvironment.shownUrl({ environmentId, resource }),
+  );
+}
+
+/**
+ * {@link useImageAssetUrlState} without state per image, for media without a file revision.
+ * `requiresConnection` is for playback, which fetches from the URL.
+ */
+export function useShownAssetUrlState(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+  requiresConnection: boolean,
+): AssetUrlState {
+  return deriveAssetUrlState({
+    connectionPhase: useEnvironmentConnection(environmentId).connection?.phase ?? "available",
+    requiresConnection,
+    shared: useShownAssetUrl(environmentId, resource),
+  });
+}
+
+/** The URL of an image shown in place, or null while loading or once refused by the host. */
 export function useAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): string | null {
-  const state = useAssetUrlState(environmentId, resource);
+  const state = useShownAssetUrl(environmentId, resource);
   return state._tag === "Success" ? state.url : null;
 }
 

@@ -7,6 +7,7 @@ import {
   EMPTY_ASSET_URL_ATOM,
   isAssetUrlRefused,
   makeRevisionedAssetUrlFamily,
+  NO_SHOWN_ASSET_URL_ATOM,
   resolveAssetUrl,
   retainShownAssetUrl,
   type ShownAssetUrl,
@@ -15,7 +16,6 @@ import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connect
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AssetResource } from "@t3tools/contracts/assets";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
@@ -108,45 +108,23 @@ export function useAssetUrlRefresh(
   };
 }
 
+/** The URL of an image shown in place, which stays through a dropped connection. */
+export function useShownAssetUrl(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+): string | null {
+  const state = useAtomValue(
+    environmentId === null || resource === null
+      ? NO_SHOWN_ASSET_URL_ATOM
+      : assetEnvironment.shownUrl({ environmentId, resource }),
+  );
+  return state._tag === "Success" ? state.url : null;
+}
+
+/** {@link useShownAssetUrl} for a list of images. */
 export function useAssetUrls(
   environmentId: EnvironmentId,
   resources: ReadonlyArray<AssetResource>,
 ): ReadonlyArray<string | null> {
-  const preparedConnection = usePreparedConnection(environmentId);
-  const { canReadFiles } = useFilesystemReadAccess(environmentId);
-  const allowedResources = canReadFiles
-    ? resources
-    : resources.filter((resource) => !isFileResource(resource));
-  const results = useAtomValue(
-    assetEnvironment.createUrls({
-      environmentId,
-      resources: allowedResources,
-    }),
-  );
-  if (preparedConnection._tag === "None") return resources.map(() => null);
-  const urls: Array<string | null> = [];
-  let resultIndex = 0;
-  for (const resource of resources) {
-    if (!canReadFiles && isFileResource(resource)) {
-      urls.push(null);
-      continue;
-    }
-    const result = results[resultIndex];
-    resultIndex += 1;
-    urls.push(
-      result && AsyncResult.isSuccess(result)
-        ? resolveAssetUrl(preparedConnection.value.httpBaseUrl, result.value.relativeUrl)
-        : null,
-    );
-  }
-  return urls;
-}
-
-function isFileResource(resource: AssetResource): boolean {
-  return (
-    resource._tag === "workspace-file" ||
-    resource._tag === "media-file" ||
-    resource._tag === "draft-workspace-file" ||
-    (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
-  );
+  return useAtomValue(assetEnvironment.shownUrls({ environmentId, resources }));
 }

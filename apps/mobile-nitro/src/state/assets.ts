@@ -5,6 +5,7 @@ import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
+  NO_SHOWN_ASSET_URL_ATOM,
   type OpenAssetUrl,
   retainLoadedAssetUrl,
   retainShownAssetUrl,
@@ -87,6 +88,21 @@ export function useShownAssetUrl(
   const next = retainShownAssetUrl(shown, key, state, refused);
   if (next !== shown) setShown(next);
   return { state: state._tag === "Success" ? state : (next?.state ?? state), refused };
+}
+
+/**
+ * {@link useImageAssetUrlState} from one shared atom, for lists and rows: no state per image and
+ * no work on a render that changes nothing.
+ */
+export function useShownImage(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+): AssetUrlState {
+  return useAtomValue(
+    environmentId === null || resource === null
+      ? NO_SHOWN_ASSET_URL_ATOM
+      : assetEnvironment.shownUrl({ environmentId, resource }),
+  );
 }
 
 /** {@link useShownAssetUrl} for an image, which draws its own failure. */

@@ -24,7 +24,7 @@ import {
   XIcon,
   ZapIcon,
 } from "lucide-react";
-import { useAssetUrlState } from "../../assets/assetUrls";
+import { useShownAssetUrl } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
 import { TimelineRowCtx } from "./timelineRowContext";
 
@@ -114,11 +114,11 @@ function NativeAppToolActivityIcon(props: {
   muted: boolean;
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
-  const asset = useAssetUrlState(activeThreadEnvironmentId, {
+  const url = useShownAssetUrl(activeThreadEnvironmentId, {
     _tag: "native-app-icon",
     app: props.app,
   });
-  if (asset._tag !== "Success") {
+  if (url === null) {
     return (
       <WorkEntryIcon
         name={props.fallbackName}
@@ -129,13 +129,13 @@ function NativeAppToolActivityIcon(props: {
   const cacheKey = getProjectFaviconCacheKey(
     activeThreadEnvironmentId,
     JSON.stringify(props.app),
-    asset.url,
+    url,
   );
   return (
     <ToolActivityImageIcon
       key={cacheKey}
       cacheKey={cacheKey}
-      src={asset.url}
+      src={url}
       fallbackName={props.fallbackName}
       className={props.className}
       muted={props.muted}
