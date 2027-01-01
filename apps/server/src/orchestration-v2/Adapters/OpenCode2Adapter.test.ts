@@ -1926,6 +1926,80 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect(
+    "emits the turn terminal and retains cleanup settlement if Stop is cancelled while cleanup waits",
+    () =>
+      Effect.gen(function* () {
+        const reconnecting = yield* Deferred.make<void>();
+        const releaseReconnect = yield* Deferred.make<void>();
+        const releaseRemove = yield* Deferred.make<void>();
+        let subscribes = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ev("shell.created", { info: shellInfo("sh_one") }),
+            ...toolOk(
+              "call-sh_one",
+              "shell",
+              { command: "sleep 600", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: "sh_one" },
+            ),
+            ...shellOut("", 0, 0, { id: "sh_one" }),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            out("session.interrupt", { sessionID: SESSION }),
+            out("shell.output", {
+              id: "sh_one",
+              "location[directory]": WORK,
+              cursor: "0",
+              limit: "65536",
+            }),
+            reply("session.interrupt", { interrupted: true }),
+            reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
+            out("shell.remove", { id: "sh_one", "location[directory]": WORK }),
+            reply("shell.remove", null),
+          ],
+          {
+            external: true,
+            beforeResponse: (path) => {
+              if (path === "/api/event" && ++subscribes === 2) {
+                return Deferred.succeed(reconnecting, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseReconnect)),
+                );
+              }
+              return path.endsWith("/shell/sh_one") ? Deferred.await(releaseRemove) : Effect.void;
+            },
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* Deferred.await(reconnecting);
+        const stopping = yield* turn
+          .interrupt({ requestRuntimeRestart: true })
+          .pipe(Effect.forkScoped);
+        // finishTurn cleared state.active and now awaits background cleanup under the event lock.
+        yield* harness.awaitEventOf(
+          "provider_turn.updated",
+          (e) => e.providerTurn.runAttemptId !== null && e.providerTurn.status === "interrupted",
+        );
+        // Cancelling Stop interrupts the cleanup wait without dropping turn.terminal.
+        yield* Fiber.interrupt(stopping);
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        assert.lengthOf(harness.eventsOf("turn.terminal"), 1);
+        // Retained settlement in sessionScope still completes once shell.remove answers.
+        yield* Deferred.succeed(releaseRemove, undefined);
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+        );
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => (e.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+      }),
+  );
+
   it.effect("updates a running background subagent's policy on mode change", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
