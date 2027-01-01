@@ -22,7 +22,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
-import { newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -141,6 +141,8 @@ export function openNewChatOnProject(
   };
   const routes = navigation.getState().routes;
   if (routes.some((route) => route.name === "NewChat")) {
+    // The open draft can hold unsent text, so the prompt gets its own, as on apps/mobile.
+    if (ref.prompt) beginNewChat();
     selectNewChatProject(ref.environmentId, ref.projectId);
     applyPrompt();
     navigation.popTo("NewChat");
