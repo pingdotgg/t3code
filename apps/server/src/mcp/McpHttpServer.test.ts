@@ -2176,12 +2176,17 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           .issue({
             threadId: ThreadId.make(`thread-${name}`),
             providerInstanceId: ProviderInstanceId.make("copilot"),
-            capabilities: new Set(["orchestration", "device"]),
+            capabilities: new Set([
+              "orchestration",
+              "device",
+              ...(name === "captainToken" ? (["captain"] as const) : []),
+            ]),
           })
           .pipe(Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)));
       const deferringToken = yield* issueFor("deferringToken");
       const proxyToken = yield* issueFor("proxyToken");
       const otherToken = yield* issueFor("otherToken");
+      const captainToken = yield* issueFor("captainToken");
       const tool = (name: string, description: string) =>
         Tool.make(name, {
           description,
@@ -2368,6 +2373,18 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "schedule_task",
         "small_budget_tool",
       ]);
+      // A captain has its own short list whatever its client defers, and calls nothing else.
+      const captain = yield* session(captainToken, "deferred-proxy");
+      expect(yield* captain.listed).toEqual(["delegate_task", "schedule_task"]);
+      expect((yield* captain.call("schedule_task", {})).result?.structuredContent).toEqual({
+        ok: true,
+      });
+      for (const [name, args] of [
+        ["preview_open", {}],
+        ["tool_call", { name: "preview_open", arguments: {} }],
+      ] as const) {
+        expect((yield* captain.call(name, args)).error?.message).toContain("delegate the work");
+      }
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
         ok: true,

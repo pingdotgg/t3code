@@ -67,6 +67,8 @@ const clientLaunchHarness = (input: {
   readonly overrideThreadEnvMode?: "local" | "worktree";
   /** The environment's default model, for a project without its own, turned off in the model list. */
   readonly hiddenEnvironmentModel?: ModelSelection;
+  /** Neither the project nor the environment has a saved default model. */
+  readonly noDefaultModel?: true;
   readonly defaultAutoPull?: boolean;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
@@ -86,7 +88,9 @@ const clientLaunchHarness = (input: {
     model: "claude-opus",
   };
   const projectDefaultModel =
-    input.overrideModel === undefined && input.hiddenEnvironmentModel === undefined
+    input.overrideModel === undefined &&
+    input.hiddenEnvironmentModel === undefined &&
+    input.noDefaultModel === undefined
       ? modelSelection
       : null;
   const workspaceRoot = input.workspaceRoot ?? "/projects/client-target";
@@ -1252,6 +1256,43 @@ it.effect("a client's launch passes over a hidden environment default", () =>
         ],
       });
       yield* call("t3_thread_launch", { projectId, title: "Hidden default" });
+      expect(launched[0]?.modelSelection).toEqual({ instanceId, model: "claude-sonnet" });
+    }),
+  ),
+);
+
+it.effect("a client's launch without a saved default starts on the provider's default model", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        noDefaultModel: true,
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: ["claude-opus", "claude-sonnet"].map((slug) => ({
+              slug,
+              name: slug,
+              isCustom: false,
+              isDefault: slug === "claude-sonnet",
+              capabilities: null,
+            })),
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+      yield* call("t3_thread_launch", { projectId, title: "No saved default" });
       expect(launched[0]?.modelSelection).toEqual({ instanceId, model: "claude-sonnet" });
     }),
   ),
