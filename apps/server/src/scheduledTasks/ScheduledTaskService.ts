@@ -60,6 +60,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -1035,7 +1036,7 @@ export const layer = Layer.effect(
         startedAtIso: string,
         message: string,
         keepCadence: boolean,
-        pendingDeliveryId?: string,
+        countRun: boolean,
       ) {
         const now = yield* localNow;
         const runCommandIds = directRunCommandIds(task.id, DateTime.makeUnsafe(startedAtIso));
@@ -1055,23 +1056,32 @@ export const layer = Layer.effect(
                   thread_id = ${recoveredThread(runCommandIds)},
                   next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
                   updated_at = ${iso(now)},
-                  run_count = run_count + CASE WHEN EXISTS (
-                    SELECT 1 FROM scheduled_task_webhook_pending
-                    WHERE delivery_id = ${pendingDeliveryId ?? null} AND state = 'running'
-                  ) THEN 0 ELSE 1 END
+                  run_count = run_count + ${countRun ? 1 : 0}
               WHERE task_id = ${task.id} AND last_run_status = 'running'
+                AND last_run_at = ${startedAtIso}
             `;
           }),
         );
         yield* notifyChanged;
       },
-      (effect, task, _startedAtIso, _message, _keepCadence, _pendingDeliveryId) =>
-        effect.pipe(
+      (release, task, _startedAtIso, _message, _keepCadence, _countRun) =>
+        release.pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not release stuck schedule task run", {
               taskId: task.id,
               cause,
-            }),
+            }).pipe(
+              Effect.andThen(
+                release.pipe(
+                  // oxlint-disable-next-line t3code/no-unbounded-retry -- a row left running is never due again; ends when storage recovers or the service scope closes
+                  Effect.retry(Schedule.spaced("5 seconds")),
+                  Effect.delay("5 seconds"),
+                  Effect.withSpan("ScheduledTaskService.retryReleaseStuckRun", { root: true }),
+                  Effect.forkIn(serviceScope),
+                ),
+              ),
+              Effect.asVoid,
+            ),
           ),
         ),
     );
@@ -2054,7 +2064,7 @@ export const layer = Layer.effect(
                 startedAtIso,
                 errorMessage(cause),
                 trigger === "scheduled",
-                webhook?.deliveryId,
+                !persistedWebhook,
               ),
         ),
       );
