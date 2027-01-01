@@ -44,9 +44,9 @@ The profile keeps working after T3 Code updates and leaves Ubuntu's restriction 
 
 To use an MCP server that needs OAuth sign-in, add it in T3 Code's settings. You sign in once, and that sign-in works in every project and worktree on the environment.
 
-1. Open **Settings → Tools** with **All projects** selected.
-2. Under **Found in your agents**, choose **Add** next to the server. On mobile, open the server and tap **Add**. If the server isn't listed, such as one from a plugin or a project's `.cursor/mcp.json`, choose **Add server** and enter its URL.
-3. If the server requires your own OAuth client, set **Client registration** to **Manual** and enter the client ID. T3 Code doesn't copy `auth` settings from `mcp.json`. Choose **Add server** to save.
+1. Open **Settings → Tools** and select the environment and **All projects**.
+2. Under **Found in your agents**, choose **Add** next to the server. On mobile, open the server and tap **Add**. If the server isn't listed, such as one from a plugin or a project's `.cursor/mcp.json`, choose **Add server**, enter a name, select **URL**, and enter the server's URL.
+3. If the server requires your own OAuth client, set **Client registration** to **Manual** and enter the client ID, plus the client secret if it has one. T3 Code doesn't copy `auth` settings from `mcp.json`. Choose **Add server** to save.
 4. T3 Code opens the sign-in. If it doesn't, choose **Sign in** next to the server. Choose **Open sign-in page** and approve access in your browser.
 5. Copy the address of the page your browser opens next, even if that page doesn't load. Paste it into T3 Code and choose **Finish sign-in**.
 
