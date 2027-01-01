@@ -95,6 +95,7 @@ export function IssueEditScreen() {
           >
             <TextInput
               defaultValue={original}
+              editable={!busy && original !== null}
               multiline={!isTitle}
               placeholder={
                 isTitle
