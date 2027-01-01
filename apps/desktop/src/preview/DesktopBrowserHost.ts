@@ -157,7 +157,7 @@ interface AttachedTab {
   readonly debuggee: DesktopBrowserTabDebugger;
   relay: CdpRelayConnection | null;
   navigation: number;
-  screenshotTurn: object | null;
+  screenshotTurn: { readonly clipped: boolean } | null;
   /** Each keeps the guest painting while whoever queued it still waits, and focused while `held`. */
   readonly waitingScreenshots: Array<{
     readonly start: () => void;
@@ -339,6 +339,7 @@ export const make = Effect.gen(function* () {
   const takeScreenshot = (
     tab: AttachedTab,
     relay: CdpRelayConnection,
+    clipped: boolean,
     ownerLive: () => boolean,
     /** Sends only while `current` holds; holds focus only while `held`. */
     capture: (current: () => boolean, held: boolean) => Promise<unknown>,
@@ -352,7 +353,7 @@ export const make = Effect.gen(function* () {
             nextScreenshot(tab);
             return;
           }
-          const turn = {};
+          const turn = { clipped };
           tab.screenshotTurn = turn;
           capture(() => tab.screenshotTurn === turn && live(), waiting.held)
             .finally(() => {
@@ -805,6 +806,7 @@ export const make = Effect.gen(function* () {
             ? takeScreenshot(
                 tab,
                 relay,
+                sessionId === undefined && params["clip"] !== undefined,
                 () => owner === undefined || !detachedOwners.has(owner),
                 (current, held) =>
                   held
@@ -1048,6 +1050,13 @@ export const make = Effect.gen(function* () {
         dropFocusHolds(tab);
         // A press taken after the navigation started still aimed at the document it replaced.
         tab.navigation++;
+        if (tab.screenshotTurn?.clipped) {
+          // Chromium emulates the old viewport for a clipped capture. If navigation drops
+          // its reply, the new document keeps that size even when the webview resizes.
+          void debuggee.debugger
+            .sendCommand("Emulation.clearDeviceMetricsOverride")
+            .catch(() => {});
+        }
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
       },
       stopWaiting: null,
