@@ -70,7 +70,9 @@ vi.mock("../../state/session", () => ({
 vi.mock("../../state/server", () => ({
   serverEnvironment: { updateSettings: {}, settingsValueAtom: () => null },
 }));
-vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { get: () => null } }));
+vi.mock("../../state/atom-registry", () => ({
+  appAtomRegistry: { get: () => null, subscribe: () => () => {} },
+}));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => mocks.updateSettings,
