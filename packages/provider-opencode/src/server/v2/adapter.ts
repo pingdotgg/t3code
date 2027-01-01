@@ -1373,6 +1373,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         unplaced?: true;
         /** How an unplaced shell ended. */
         ended?: EndedShell | undefined;
+        /** Its lookup failed, so it may have ended unseen; the output poll asks again. */
+        unconfirmed?: boolean;
       }
     >();
     type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
@@ -2466,6 +2468,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return found.data;
     }, Effect.timeout(INVENTORY_TIMEOUT));
 
+    /** How a shell ended, or undefined while it runs. */
+    const lookupShellEnd = (id: string, shell: TrackedShell, reported?: EndedShell) =>
+      lookupShell(id, shell).pipe(
+        Effect.map((info) =>
+          info.status === "running" ? undefined : endedShell(info, shell.directory),
+        ),
+        // A restarted server forgets its shells, but the report stays in history.
+        Effect.catchTags({
+          ShellNotFoundError: () =>
+            Effect.succeed<EndedShell>(
+              reported ?? { status: "interrupted", directory: shell.directory },
+            ),
+        }),
+      );
+
     const fetchShellOutput = Effect.fn("OpenCode2Adapter.fetchShellOutput")(function* (
       id: string,
       snapshot: { shell: TrackedShell; cursor: number; output: string },
@@ -2671,7 +2688,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const { ended } = shell;
       delete shell.unplaced;
       shell.running = ended === undefined;
-      yield* emitShell(id, ended?.status ?? "running", ended?.exit);
+      // Its run may have been stopped meanwhile; naming the shell still gets the row stored.
+      yield* emitShell(id, ended?.status ?? "running", ended?.exit, shell);
       if (ended === undefined) return yield* emitShellOutputDelta(id, shell.output, true);
       shells.delete(id);
       shellInfo.delete(id);
@@ -2690,6 +2708,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       },
       (effect) => lock.withPermit(effect),
     );
+
+    const confirmShell = Effect.fn("OpenCode2Adapter.confirmShell")(function* (
+      id: string,
+      shell: TrackedShell,
+    ) {
+      const ended = yield* lookupShellEnd(id, shell);
+      yield* lock.withPermit(
+        Effect.gen(function* () {
+          if (shells.get(id) !== shell || !shell.running) return;
+          shell.unconfirmed = false;
+          if (ended === undefined) return;
+          yield* readShellDelta(id, true);
+          shell.ended = ended;
+          yield* placeShell(id, shell);
+          yield* syncRosterAncestors(shell.state);
+        }),
+      );
+    });
 
     const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
       function* (state: ThreadState) {
@@ -5083,21 +5119,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (shell.ended === undefined && (tracked === undefined || report !== undefined)) {
         const reported =
           report === undefined ? undefined : reportedShellEnd(report, shell.directory);
-        shell.ended = yield* lookupShell(id, shell).pipe(
-          Effect.map((info) =>
-            info.status === "running" ? undefined : endedShell(info, shell.directory),
+        shell.ended = yield* lookupShellEnd(id, shell, reported).pipe(
+          // The lookup leaves the directory unconfirmed when OpenCode no longer has the shell.
+          Effect.tap((ended) =>
+            shell.directoryUnconfirmed === true
+              ? Effect.void
+              : readShellDelta(id, ended !== undefined),
           ),
-          Effect.tap((ended) => readShellDelta(id, ended !== undefined)),
-          // A restarted server forgets its shells, but the report stays in history.
-          Effect.catchTags({
-            ShellNotFoundError: () =>
-              Effect.succeed(
-                reported ?? { status: "interrupted" as const, directory: shell.directory },
-              ),
-          }),
           Effect.catch((cause) =>
             Effect.logWarning("Could not look up an OpenCode shell.", cause).pipe(
-              Effect.as(reported),
+              Effect.map(() => {
+                shell.unconfirmed = reported === undefined;
+                return reported;
+              }),
             ),
           ),
         );
@@ -5694,6 +5728,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ).pipe(Effect.forkScoped);
 
     yield* Effect.gen(function* () {
+      for (const [id, shell] of shells) {
+        if (shell.running && shell.unconfirmed === true)
+          yield* confirmShell(id, shell).pipe(Effect.ignore({ log: true }));
+      }
       const snapshots = yield* lock.withPermit(
         Effect.sync(() =>
           [...shells]

@@ -3117,6 +3117,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     { status: "running", server: "still has" },
     { status: "failed", server: "still has" },
     { status: "failed", server: "forgot" },
+    { status: "failed", server: "first fails to look up" },
   ] as const)(
     "[#70341] shows one $status row for a background command that started while the connection was lost and OpenCode $server",
     ({ status, server }) =>
@@ -3171,7 +3172,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...msgList(
               [
                 idleMsg("msg_idle_gap", "succeeded", 4),
-                ...(status === "failed"
+                ...(status === "failed" && server !== "first fails to look up"
                   ? [assistant("msg_answer", [{ type: "text", text: "It failed." }]), report]
                   : []),
                 launch,
@@ -3193,6 +3194,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ]
               : status === "failed"
                 ? [
+                    ...(server === "first fails to look up"
+                      ? req("shell.get", { id: "sh_1" }, { status: 503, body: { message: "Busy" } })
+                      : []),
                     ...req(
                       "shell.get",
                       { id: "sh_1" },
@@ -3205,6 +3209,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { version: "2.2.1" },
         );
         yield* thread.turn("hi");
+        if (server === "first fails to look up") {
+          yield* TestClock.adjust("2 seconds");
+          const late = yield* harness.awaitEventOf(
+            "turn_item.updated",
+            ({ turnItem }) => turnItem.type === "command_execution" && turnItem.status === "failed",
+          );
+          // The run has ended, so only a session-scoped row is still stored.
+          assert.isTrue(late.sessionScoped);
+        }
         const rows = new Map(
           harness
             .eventsOf("turn_item.updated")
