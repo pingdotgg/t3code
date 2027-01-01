@@ -561,6 +561,7 @@ export function subscribeVoicePreview(ownerKey: string, listener: () => void): (
 }
 
 export function readVoicePreview(ownerKey: string): {
+  readonly recording: boolean;
   readonly preview: SpeechStreamText | null;
   readonly anchors: readonly TranscriptAnchor[];
   readonly setAnchors?: (anchors: readonly TranscriptAnchor[]) => void;
@@ -573,6 +574,7 @@ export function readVoicePreview(ownerKey: string): {
       (phase === "recording" || phase === "transcribing" || phase === "post-processing")
     ) {
       return {
+        recording: phase === "recording",
         preview: session.getPreview(),
         anchors: session.getTranscriptAnchors(),
         setAnchors: session.setTranscriptAnchors,
@@ -580,7 +582,7 @@ export function readVoicePreview(ownerKey: string): {
       };
     }
   }
-  return { preview: null, anchors: [], locale: "auto" };
+  return { recording: false, preview: null, anchors: [], locale: "auto" };
 }
 
 export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {
