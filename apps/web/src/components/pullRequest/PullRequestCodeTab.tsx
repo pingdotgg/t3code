@@ -14,6 +14,11 @@ import {
   resolvePullRequestAnchorRange,
 } from "@t3tools/shared/pullRequestAnchor";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
 import { textDirection } from "~/textDirection";
 import type {
   CodeViewItem,
@@ -76,6 +81,7 @@ import { useRenderedAppearance } from "~/hooks/useTheme";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
 import {
   pullRequestFindingKey,
+  readableFailure,
   type PullRequestChatSubject,
   type PullRequestCodeReveal,
   type PullRequestFinding,
@@ -83,6 +89,7 @@ import {
 import {
   canEditPullRequestComment,
   canResolvePullRequestThread,
+  isSendingPullRequestComment,
 } from "@t3tools/client-runtime/pull-request-editing";
 import { fileDiffRows } from "@t3tools/client-runtime/review-guide-tour";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
@@ -1033,7 +1040,7 @@ function PullRequestCodeTab({
                     }:${thread.commentCount ?? ""}:${thread.nextCommentsCursor ?? ""}:${thread.comments
                       .map(
                         (comment) =>
-                          `${comment.id}:${comment.author?.login ?? ""}:${comment.createdAt}:${comment.body}:${(
+                          `${comment.id}:${isSendingPullRequestComment(comment) ? "s" : ""}:${comment.author?.login ?? ""}:${comment.createdAt}:${comment.body}:${(
                             comment.reactions ?? []
                           )
                             .map((r) => `${r.content}:${r.count}:${r.viewerHasReacted ? "v" : ""}`)
@@ -1366,18 +1373,33 @@ function PullRequestCodeTab({
     ),
   };
 
-  const runThreadCommand = useStableCallback(
-    async (label: string, run: () => Promise<{ readonly _tag: string }>): Promise<boolean> => {
-      if (threadPending) return false;
-      setThreadPending(true);
-      const result = await run();
-      setThreadPending(false);
+  const settleThreadCommand = useStableCallback(
+    (label: string, result: AtomCommandResult<unknown, unknown>): boolean => {
       if (result._tag === "Failure") {
-        toastManager.add({ type: "error", title: label });
+        toastManager.add({
+          type: "error",
+          title: label,
+          description: readableFailure(
+            isAtomCommandInterrupted(result) ? undefined : squashAtomCommandFailure(result),
+            messages(msg("Something went wrong. Try again.")),
+          ),
+        });
         return false;
       }
       onRefresh();
       return true;
+    },
+  );
+  const runThreadCommand = useStableCallback(
+    async (
+      label: string,
+      run: () => Promise<AtomCommandResult<unknown, unknown>>,
+    ): Promise<boolean> => {
+      if (threadPending) return false;
+      setThreadPending(true);
+      const result = await run();
+      setThreadPending(false);
+      return settleThreadCommand(label, result);
     },
   );
 
@@ -1414,11 +1436,12 @@ function PullRequestCodeTab({
         }
         return result.value;
       }}
-      onReply={(body) =>
-        runThreadCommand(messages(msg("Reply could not be posted")), () =>
-          replyToThread({
+      onReply={async (body, loadedComments) =>
+        settleThreadCommand(
+          messages(msg("Reply could not be posted")),
+          await replyToThread({
             environmentId,
-            input: { ...reference, threadId: thread.id, body },
+            input: { ...reference, threadId: thread.id, body, loadedComments },
           }),
         )
       }
@@ -1438,11 +1461,11 @@ function PullRequestCodeTab({
         )
       }
       onToggleResolved={() =>
-        void runThreadCommand(messages(msg("The conversation could not be updated")), () =>
-          setThreadResolution({
-            environmentId,
-            input: { ...reference, threadId: thread.id, resolved: !thread.isResolved },
-          }),
+        void setThreadResolution({
+          environmentId,
+          input: { ...reference, threadId: thread.id, resolved: !thread.isResolved },
+        }).then((result) =>
+          settleThreadCommand(messages(msg("The conversation could not be updated")), result),
         )
       }
       onReacted={onRefresh}

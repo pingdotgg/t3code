@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  pullRequestCommentInFlight,
+  pullRequestPagedReplies,
+  withPagedReplies,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   pullRequestConversationThreads,
@@ -17,7 +22,6 @@ import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.t
 import { appAtomRegistry } from "../../state/registry.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -27,7 +31,7 @@ import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { CommentFooter } from "./PullRequestTimeline.tsx";
-import { Avatar, ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
+import { Avatar, CommentTime, ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
 
 type DiscussionRows = {
   block: { readonly node: ReactNode };
@@ -44,9 +48,13 @@ function ReplyComposer(props: {
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const m = useMessages();
-  const store = usePullRequestReviewDraft(props.params, props.params.discussionId);
+  const { discussionId } = props.params;
+  const store = usePullRequestReviewDraft(props.params, discussionId);
+  const target = pullRequestTarget(props.params);
+  const posting = useAtomValue(pullRequestCommentInFlight(target, discussionId));
   return (
     <CommentComposer
+      locked={posting !== undefined}
       placeholder={m(msg("Reply…"))}
       bottomInset={props.bottomInset}
       savedDraft={store.draft.comment}
@@ -85,6 +93,7 @@ export function PullRequestDiscussionScreen() {
         );
   const [extra, setExtra] = useState<ReadonlyArray<PullRequestThreadComment>>([]);
   const [cursor, setCursor] = useState<string | null | undefined>();
+  const lastPage = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,42 +127,63 @@ export function PullRequestDiscussionScreen() {
       return commandError(result);
     });
   const nextCursor = cursor === undefined ? thread?.nextCommentsCursor : cursor;
+  const paged = cursor === null && Boolean(thread?.nextCommentsCursor);
+  const readPage = async (threadId: string, from: string) => {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      pullRequests.threadComments,
+      { ...target, input: { ...target.input, threadId, cursor: from } },
+      { reportFailure: false },
+    );
+    if (result._tag === "Success") {
+      lastPage.current = from;
+      setExtra((comments) => [...comments, ...result.value.comments]);
+      setCursor(result.value.nextCursor);
+    }
+    return commandError(result);
+  };
   const more = () =>
     operation(async () => {
       if (!thread || !nextCursor) return null;
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        pullRequests.threadComments,
-        { ...target, input: { ...target.input, threadId: thread.id, cursor: nextCursor } },
-        { reportFailure: false },
-      );
-      if (result._tag === "Success") {
-        setExtra((comments) => [...comments, ...result.value.comments]);
-        setCursor(result.value.nextCursor);
-      }
-      return commandError(result);
+      return readPage(thread.id, nextCursor);
     });
   const reply = async (body: string) => {
     if (!thread || !permissions.canReply) return mNow(msg("You can't reply to this discussion."));
     const result = await runAtomCommand(
       appAtomRegistry,
       pullRequests.replyToThread,
-      { ...target, input: { ...target.input, threadId: thread.id, body } },
+      {
+        ...target,
+        input: {
+          ...target.input,
+          threadId: thread.id,
+          body,
+          loadedComments: paged ? loaded : undefined,
+        },
+      },
       { reportFailure: false },
     );
     const failure = commandError(result);
     if (failure === null) {
       setNotice(mNow(msg("Reply posted.")));
       refresh();
+      // The refresh reads the first page only; without its own page, "Load more" returns.
+      const from = lastPage.current;
+      if (paged && from !== null)
+        void readPage(thread.id, from).then((unread) => {
+          if (unread !== null) setCursor(from);
+        });
     }
     return failure;
   };
 
-  const comments = [
+  const loaded = [
     ...new Map(
       [...extra, ...(thread?.comments ?? [])].map((comment) => [comment.id, comment]),
     ).values(),
   ].sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
+  const pagedReplies = useAtomValue(pullRequestPagedReplies(target, params.discussionId));
+  const comments = nextCursor ? loaded : withPagedReplies(loaded, pagedReplies);
   const canReply = permissions.canReply && thread !== undefined;
   const loadError =
     activityResult._tag === "Failure" && activity === null
@@ -238,7 +268,7 @@ export function PullRequestDiscussionScreen() {
             >
               {comment.author?.login ?? m(msg("Unknown author"))}
             </Text>
-            <RelativeTimeText timestamp={comment.createdAt} fontSize={11} color={theme.secondary} />
+            <CommentTime comment={comment} color={theme.secondary} />
           </View>
           <ForgeMarkdown text={comment.body} />
           <CommentFooter

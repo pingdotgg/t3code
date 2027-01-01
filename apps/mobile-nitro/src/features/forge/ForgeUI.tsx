@@ -134,6 +134,7 @@ export function CommentComposer(props: {
   /** Why the caller could not read or save it. */
   readonly draftError?: string | null;
   readonly onDraftChange?: (text: string) => void;
+  readonly locked?: boolean;
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const theme = useTheme();
@@ -145,7 +146,8 @@ export function CommentComposer(props: {
   const draftRef = useRef(draft);
   // `setText` waits for a composing word to end; the input then reports its old text once more.
   const replacing = useRef(false);
-  const [sending, setSending] = useState(false);
+  const [ownSending, setSending] = useState(false);
+  const sending = ownSending || props.locked === true;
   const [sendError, setError] = useState<string | null>(null);
   const error = sendError ?? props.draftError ?? null;
   const canSend = draft.trim() !== "" && !sending;

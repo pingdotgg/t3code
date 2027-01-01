@@ -5,6 +5,8 @@ import { MessageSquareIcon, Trash2Icon, XIcon } from "lucide-react";
 import { T, useGT, plural, part, select } from "gt-react";
 import { useRef, useState } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
+
 import { Button } from "../ui/button";
 import { OpenPopupRegistration } from "../ui/open-popups";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -47,7 +49,7 @@ export function PullRequestComposer({
 }) {
   const gt = useGT();
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<boolean | "unfocused">(false);
   const [reviewPending, setReviewPending] = useState(false);
   const [requestedMode, setRequestedMode] = useState<"comment" | "review">("comment");
   const commentRef = useRef<HTMLTextAreaElement>(null);
@@ -60,6 +62,21 @@ export function PullRequestComposer({
     (store) => (store.summaries[reviewKey] ?? "").trim().length > 0,
   );
   const reviewStarted = pendingComments.length > 0 || summaryStarted;
+  const popupRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const leavePopup = () => {
+    const popup = popupRef.current;
+    if (popup?.contains(popup.ownerDocument.activeElement))
+      triggerRef.current?.focus({ preventScroll: true });
+  };
+  const reopenRefusedComment = useStableCallback(() => {
+    if (open || triggerRef.current?.closest('[aria-hidden="true"]')) return;
+    leavePopup();
+    const active = triggerRef.current?.ownerDocument.activeElement;
+    const stayed = active === triggerRef.current || active === active?.ownerDocument.body;
+    setRequestedMode("comment");
+    setOpen(stayed || "unfocused");
+  });
   const [answeredOpenRequest, setAnsweredOpenRequest] = useState(openReviewRequest);
   if (openReviewRequest !== answeredOpenRequest) {
     setAnsweredOpenRequest(openReviewRequest);
@@ -77,7 +94,7 @@ export function PullRequestComposer({
 
   return (
     <Popover
-      open={open}
+      open={open !== false}
       onOpenChange={(next) => {
         if (next) setRequestedMode(reviewStarted ? "review" : "comment");
         setOpen(next);
@@ -85,6 +102,7 @@ export function PullRequestComposer({
     >
       {open ? <OpenPopupRegistration /> : null}
       <PopoverTrigger
+        ref={triggerRef}
         render={<Button size="icon" variant="glass" />}
         aria-label={
           pendingComments.length > 0
@@ -139,12 +157,13 @@ export function PullRequestComposer({
         ) : null}
       </PopoverTrigger>
       <PopoverPopup
+        ref={popupRef}
         keepMounted
         side="top"
         align="end"
         sideOffset={8}
         width="lg"
-        initialFocus={mode === "review" ? reviewRef : commentRef}
+        initialFocus={open !== "unfocused" && (mode === "review" ? reviewRef : commentRef)}
         aria-label={gt`${select(
           { term },
           {
@@ -220,7 +239,7 @@ export function PullRequestComposer({
         {verdicts.length > 0 ? (
           <div hidden={mode !== "review"}>
             <PullRequestReviewForm
-              active={open && mode === "review"}
+              active={open !== false && mode === "review"}
               environmentId={environmentId}
               reference={reference}
               headSha={shownHeadSha}
@@ -245,7 +264,7 @@ export function PullRequestComposer({
         {canComment ? (
           <div hidden={mode !== "comment"}>
             <PullRequestCommentForm
-              active={open && mode === "comment"}
+              active={open !== false && mode === "comment"}
               environmentId={environmentId}
               reference={reference}
               detail={detail}
@@ -253,7 +272,11 @@ export function PullRequestComposer({
               textareaRef={commentRef}
               onCommentAction={onCommentAction}
               onCommented={onCommented}
-              onClose={() => setOpen(false)}
+              onRefused={reopenRefusedComment}
+              onClose={() => {
+                leavePopup();
+                setOpen(false);
+              }}
             />
           </div>
         ) : null}

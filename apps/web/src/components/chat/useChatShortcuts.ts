@@ -30,6 +30,7 @@ import {
   threadFindTakesEscape,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
+import { isSecondEnterOfSend } from "../pullRequest/dropSecondSend";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */
@@ -232,6 +233,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       return;
     }
     const doc = eventDocument(event);
+    if (isSecondEnterOfSend(event, doc)) return;
     const { keybindings } = input;
     if (preventRepeatedTerminalCloseShortcut(event, keybindings)) {
       event.stopPropagation();

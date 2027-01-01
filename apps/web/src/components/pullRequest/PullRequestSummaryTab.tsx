@@ -45,7 +45,6 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { LRUCache } from "~/lib/lruCache";
 import { useOpenLink } from "~/browser/useOpenLink";
-import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatFullTimestamp } from "~/timestampFormat";
 
@@ -65,6 +64,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   PullRequestActorLabel,
   PullRequestCheckStatusIcon,
+  PullRequestCommentTime,
   pullRequestCheckStatusLabel,
   PullRequestLabelChip,
   PullRequestReviewDecisionGlyph,
@@ -98,6 +98,7 @@ import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
   descriptionDraftInForce,
+  isLocalPullRequestComment,
   settleDescriptionSave,
   startDescriptionSave,
   type DescriptionDraft,
@@ -114,6 +115,7 @@ import {
 import { PullRequestReactionBar } from "./PullRequestReactions";
 import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+import { pullRequestCommentKey } from "@t3tools/client-runtime/state/pull-requests";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
@@ -176,7 +178,7 @@ function CommentIdentity({
         }
       >
         <time dateTime={comment.createdAt}>
-          <RelativeTime timestamp={comment.createdAt} />
+          <PullRequestCommentTime comment={comment} />
         </time>
       </SharedTooltipTrigger>
     </h2>
@@ -246,6 +248,8 @@ interface CommentEditing {
   readonly threadRef: ScopedThreadRef | null;
   readonly canEdit: (comment: PullRequestComment) => boolean;
   readonly editingId: string | null;
+  readonly draft: (comment: PullRequestComment) => string | undefined;
+  readonly onDraftChange: (comment: PullRequestComment, body: string) => void;
   readonly saving: boolean;
   readonly onEdit: (comment: PullRequestComment | null) => void;
   readonly onSave: (comment: PullRequestComment, body: string) => void;
@@ -266,6 +270,8 @@ function CommentBody({
       <PullRequestMarkdownEditor
         className={className}
         value={comment.body}
+        initialDraft={editing.draft(comment)}
+        onDraftChange={(body) => editing.onDraftChange(comment, body)}
         cwd={editing.cwd}
         environmentId={editing.environmentId}
         completionScope={editing.completionScope}
@@ -281,7 +287,7 @@ function CommentBody({
     <div className={cn("flex items-start gap-1", className)}>
       <PullRequestCommentBody
         key={comment.id}
-        expandedKey={`${editing.viewKey}:${comment.id}`}
+        expandedKey={`${editing.viewKey}:${pullRequestCommentKey(comment.id)}`}
         className="min-w-0 flex-1"
         text={comment.body}
         cwd={editing.cwd}
@@ -312,7 +318,9 @@ function chatSubject(
       ? { kind: "thread", thread }
       : null;
   }
-  return visibleBody(comment.body) === null ? null : { kind: "comment", comment };
+  return visibleBody(comment.body) === null || isLocalPullRequestComment(comment)
+    ? null
+    : { kind: "comment", comment };
 }
 
 function AddToChatButton({ onClick }: { onClick: () => void }) {
@@ -729,6 +737,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     readonly commentId: string;
   } | null>(null);
   const [commentSaving, setCommentSaving] = useState(false);
+  // Resolving a thread remounts its rows; not state, so typing does not render the tab.
+  const [commentDrafts] = useState(() => new Map<string, string>());
   const editingCommentId = commentScope?.pullRequest === detail.url ? commentScope.commentId : null;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -852,9 +862,17 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     threadRef,
     canEdit: (comment) => canEditPullRequestComment(detail, comment),
     editingId: editingCommentId,
+    draft: (comment) => commentDrafts.get(`${viewKey}:${comment.id}`),
+    onDraftChange: (comment, body) => {
+      const key = `${viewKey}:${comment.id}`;
+      if (body === comment.body) commentDrafts.delete(key);
+      else commentDrafts.set(key, body);
+    },
     saving: commentSaving,
-    onEdit: (comment) =>
-      setCommentScope(comment === null ? null : { pullRequest: detail.url, commentId: comment.id }),
+    onEdit: (comment) => {
+      commentDrafts.clear();
+      setCommentScope(comment === null ? null : { pullRequest: detail.url, commentId: comment.id });
+    },
     onSave: async (comment, body) => {
       if (commentSaving || comment.kind === "review") return;
       setCommentSaving(true);
@@ -867,6 +885,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         toastManager.add({ type: "error", title: resolve(msg("Could not save the comment")) });
         return;
       }
+      commentDrafts.delete(`${viewKey}:${comment.id}`);
       setCommentScope((current) =>
         current?.pullRequest === detail.url && current.commentId === comment.id ? null : current,
       );

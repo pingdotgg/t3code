@@ -612,6 +612,7 @@ export const make = Effect.gen(function* () {
               })),
               commentCount: notes.comments.length,
               commentsTruncated: notes.truncated || discussions.truncated,
+              topLevelCommentsTruncated: notes.truncated,
               reviewThreads: discussions.threads.flatMap((thread) =>
                 thread.path === null
                   ? []

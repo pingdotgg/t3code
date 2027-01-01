@@ -1,15 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { pullRequestCommentInFlight } from "@t3tools/client-runtime/state/pull-requests";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewVerdict } from "@t3tools/contracts/pullRequest";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, part, plural, select, type Msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
@@ -19,7 +20,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { dismissKeyboard } from "../../ui/uikit.ts";
+import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { changeRequestTerm, changeRequestTermKind } from "./pullRequestActions.ts";
 import {
   PullRequestCompletionSuggestions,
@@ -49,10 +50,13 @@ export function PullRequestReviewScreen() {
   const store = usePullRequestReviewDraft(params);
   const reviewing = params.mode === "review";
   const body = reviewing ? store.draft.summary : store.draft.comment;
-  const setBody = (text: string) =>
+  const inputText = useRef(body);
+  const setBody = (text: string) => {
+    inputText.current = text;
     store.update((draft) =>
       reviewing ? { ...draft, summary: text } : { ...draft, comment: text },
     );
+  };
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
@@ -71,7 +75,15 @@ export function PullRequestReviewScreen() {
     verdict !== undefined && pr !== null
       ? sourceControlClients.get(pr.provider).reviewSummaryRequired(verdict.value)
       : false;
-  const [busy, setBusy] = useState(false);
+  const inFlight = pullRequestCommentInFlight(target);
+  const posting = useAtomValue(inFlight) !== undefined;
+  const [submitting, setBusy] = useState(false);
+  const busy = submitting || (!reviewing && posting);
+  const showCleared = useEffectEvent(() => completions.reset());
+  useEffect(() => {
+    if (body === "" && inputText.current !== "") showCleared();
+    inputText.current = body;
+  }, [body]);
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const canSubmit =
@@ -129,24 +141,21 @@ export function PullRequestReviewScreen() {
       const failure = commandError(result);
       if (failure !== null) {
         setError(failure);
+        if (!reviewing && !navigation.isFocused())
+          void showAlert(mNow(msg("Could not post the comment")), failure);
         return;
       }
-      let clearedText = false;
-      store.update((current) => {
-        const next = reviewing
+      store.update((current) =>
+        reviewing
           ? clearSubmittedReview(current, submitted)
-          : { ...current, comment: current.comment === submitted.comment ? "" : current.comment };
-        clearedText = reviewing
-          ? current.summary !== "" && next.summary === ""
-          : current.comment !== "" && next.comment === "";
-        return next;
-      });
+          : { ...current, comment: current.comment === submitted.comment ? "" : current.comment },
+      );
       void store.flush();
       appAtomRegistry.refresh(pullRequests.detail(target));
       appAtomRegistry.refresh(pullRequests.activity(target));
       if (navigation.isFocused()) navigation.goBack();
-      else if (clearedText) completions.reset();
     });
+    if (!reviewing && appAtomRegistry.get(inFlight)?.entry) navigation.goBack();
   };
 
   const label = busy

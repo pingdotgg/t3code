@@ -19,6 +19,7 @@ import {
 
 export function PullRequestMarkdownEditor({
   value,
+  initialDraft = value,
   cwd,
   environmentId,
   completionScope,
@@ -33,6 +34,7 @@ export function PullRequestMarkdownEditor({
   onDraftChange,
 }: {
   readonly value: string;
+  readonly initialDraft?: string | undefined;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
   readonly completionScope: PullRequestCompletionScope | null;
@@ -48,7 +50,7 @@ export function PullRequestMarkdownEditor({
 }) {
   const gt = useGT();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const [draft, setDraft] = useState(value);
+  const [draft, setDraft] = useState(initialDraft);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
   const [seed, setSeed] = useState(value);

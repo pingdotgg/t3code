@@ -22,6 +22,7 @@ import {
   pullRequestArtifactPage,
   type PullRequestArtifactPage,
   type PullRequestArtifactSelection,
+  pullRequestCommentKey,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
@@ -484,7 +485,7 @@ function Note(props: Rows["note"]) {
 function EventCommentRow(props: Rows["eventComment"]) {
   const overview = useContext(OverviewContext);
   const toggleOverview = overview?.toggleExpanded;
-  const key = `comment:${props.comment.id}`;
+  const key = `comment:${pullRequestCommentKey(props.comment.id)}`;
   const toggleExpanded = useCallback(() => toggleOverview?.(key), [toggleOverview, key]);
   if (overview === null) return null;
   return (
@@ -1090,7 +1091,7 @@ export function PullRequestScreen() {
             data: {
               comment: event.comment,
               pr,
-              expanded: expanded.has(`comment:${event.comment.id}`),
+              expanded: expanded.has(event.key),
             },
           });
         } else if (event.kind === "discussion") {

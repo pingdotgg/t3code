@@ -665,6 +665,7 @@ export const make = Effect.gen(function* () {
           commentCount: timeline.length,
           commentsTruncated:
             comments.truncated || reviews.truncated || allInline.length > inline.length,
+          topLevelCommentsTruncated: comments.truncated,
           // Forgejo groups a review's comments by side and last line, and resolves only the first.
           reviewThreads: reviewComments.flatMap((review) =>
             Object.values(

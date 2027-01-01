@@ -1,10 +1,14 @@
+import { RegistryContext } from "@effect/atom-react";
+import { pullRequestPendingCommentsAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDetailView } from "@t3tools/contracts/pullRequest";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   update: vi.fn(),
@@ -54,11 +58,15 @@ function setup() {
   state.canUpdate = true;
   state.timestampFormat = "locale";
   state.openLink.mockClear();
+  usePullRequestReviewStore.setState({ drafts: {}, summaries: {}, commentBodies: {} });
 }
 
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
+import { PullRequestComposer } from "./PullRequestComposer";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
+import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
+import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -240,6 +248,139 @@ it("keeps another comment editor open when an earlier comment finishes saving", 
   await act(async () => saved.resolve(AsyncResult.success(undefined)));
   await expect.element(screen.container.querySelector("textarea")!).toHaveValue("Second comment");
   await expect.element(screen.container.querySelector("textarea")!).toBeEnabled();
+});
+
+it("resolves a conversation once on a double-click or a held Enter, and keeps a comment edit when the host refuses", async () => {
+  const comment = { id: "reply", author: detail.author, createdAt: detail.createdAt, url: null };
+  const value = (isResolved = false): PullRequestDetailView => ({
+    ...detail,
+    reviewThreads: [
+      {
+        id: "thread",
+        path: "a.ts",
+        line: 3,
+        side: "right",
+        isResolved,
+        isOutdated: false,
+        comments: [
+          { ...comment, id: "root", author: null, body: "Rename this" },
+          { ...comment, body: "Done" },
+        ],
+      },
+    ],
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, resolve: true },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, resolve: true },
+  });
+  const timeline = (isResolved?: boolean) => (
+    <PullRequestTimelineTab
+      scrollerRef={() => {}}
+      detail={value(isResolved)}
+      environmentId={EnvironmentId.make("environment")}
+      reference={detail}
+      order="oldest"
+      onOpenCommit={() => {}}
+      onRefresh={() => {}}
+    />
+  );
+  for (const view of [(isResolved?: boolean) => tab(value(isResolved)), timeline]) {
+    setup();
+    const page = (isResolved?: boolean) => <div style={{ height: 600 }}>{view(isResolved)}</div>;
+    await using screen = await renderUi(page());
+    const resolve = screen.getByRole("button", { name: "Resolve", exact: true });
+    await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
+    await userEvent.fill(screen.getByRole("textbox", { name: "Edit comment" }), "Unsaved text");
+    await screen.rerender(page(true));
+    await screen.rerender(page());
+    await expect
+      .element(screen.getByRole("textbox", { name: "Edit comment" }))
+      .toHaveValue("Unsaved text");
+    await screen.getByRole("button", { name: "Cancel", exact: true }).click();
+    await resolve.dblClick();
+    expect(state.update).toHaveBeenCalledOnce();
+    await userEvent.keyboard("{Enter>3/}");
+    expect(state.update).toHaveBeenCalledTimes(2);
+  }
+});
+
+it("sends a double-clicked comment once and keeps its box locked until the host answers", async () => {
+  setup();
+  const registry = AtomRegistry.make();
+  const environmentId = EnvironmentId.make("environment");
+  const edits = pullRequestPendingCommentsAtom(environmentId);
+  const pend = (sending: boolean) => {
+    const comment = { threadId: undefined, entry: { sending } as never, known: new Set<string>() };
+    registry.set(edits, [{ reference: detail, comment }]);
+  };
+  let answer = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+  state.update.mockImplementation(() => {
+    pend(true);
+    return answer.promise;
+  });
+  const reviewable: PullRequestDetailView = {
+    ...detail,
+    capabilities: {
+      ...detail.capabilities,
+      review: { ...detail.capabilities.review, verdicts: ["comment"] },
+    },
+    viewerPermissions: { ...detail.viewerPermissions, verdicts: ["comment"] },
+  };
+  const pageClick = vi.fn();
+  const composer = (key: string) => (
+    <RegistryContext.Provider value={registry}>
+      <div className="fixed inset-0">
+        <button type="button" className="size-full" aria-label="Elsewhere" onClick={pageClick} />
+      </div>
+      <div className="fixed right-4 bottom-4">
+        <PullRequestComposer
+          key={key}
+          environmentId={environmentId}
+          reference={detail}
+          detail={reviewable}
+          shownHeadSha={undefined}
+          actionPending={false}
+          onCommentAction={async () => ({ commentPosted: false })}
+          onCommented={() => {}}
+          onReviewSubmitted={() => {}}
+        />
+      </div>
+    </RegistryContext.Provider>
+  );
+  await using screen = await renderUi(composer("first"));
+  const open = () => screen.getByRole("button", { name: "Comment on pull request" }).click();
+  const box = page.getByRole("textbox", { name: "Comment on this pull request" });
+  await open();
+  await box.fill("Ship it");
+  await page.getByRole("button", { name: "Comment", exact: true }).last().dblClick();
+  expect(state.update).toHaveBeenCalledOnce();
+  expect(pageClick).not.toHaveBeenCalled();
+  await expect.element(box).not.toBeInTheDocument();
+
+  await screen.rerender(composer("mounted again"));
+  await open();
+  await expect.element(box).toHaveValue("Ship it");
+  await expect.element(box).toBeDisabled();
+  await act(async () => {
+    pend(false);
+    answer.resolve(AsyncResult.success(undefined));
+  });
+  await expect.element(box).toHaveValue("");
+  await expect.element(box).toBeEnabled();
+
+  usePullRequestReviewStore.getState().setSummary(pullRequestReviewKey(detail), "Started");
+  await box.fill("Refused words");
+  answer = Promise.withResolvers();
+  await page.getByRole("button", { name: "Comment", exact: true }).last().click();
+  await page.getByRole("button", { name: "Review pull request" }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(box).not.toBeInTheDocument();
+  await act(async () => {
+    registry.set(edits, []);
+    answer.resolve(AsyncResult.failure(Cause.fail("locked")));
+  });
+  await expect.element(box).toHaveValue("Refused words");
 });
 
 it("shows placeholders, not zero reviewers and comments, until activity loads", async () => {

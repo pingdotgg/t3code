@@ -59,7 +59,12 @@ import {
   type PullRequestTimelineEvent,
   type PullRequestTimelineThread,
 } from "./pullRequestDetail.logic";
-import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
+import {
+  canEditPullRequestComment,
+  isLocalPullRequestComment,
+  isSendingPullRequestComment,
+} from "@t3tools/client-runtime/pull-request-editing";
+import { pullRequestCommentKey } from "@t3tools/client-runtime/state/pull-requests";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
@@ -72,6 +77,7 @@ import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
 import {
   PullRequestActorAvatar,
+  PullRequestCommentTime,
   PullRequestDiffStat,
   PullRequestMetaLine,
   PullRequestReviewOutcomeIcon,
@@ -100,6 +106,7 @@ interface ReactionSurface {
   readonly completionScope: PullRequestCompletionScope | null;
   readonly onRefresh: () => void;
   readonly setEditingIds: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  readonly commentDrafts: Map<string, string>;
 }
 
 function TimelineBody({
@@ -211,7 +218,7 @@ function AddToChatButton({
 }) {
   const gt = useGT();
   const onAddToChat = reactions.onAddToChat;
-  return onAddToChat === undefined ? null : (
+  return onAddToChat === undefined || isLocalPullRequestComment(comment) ? null : (
     <SharedTooltipTrigger
       render={
         <Button
@@ -276,10 +283,11 @@ function ConversationCard({
   const m = useMessages();
   const gt = useGT();
   const canReact = reactions.canReact(event);
-  const [editing, setEditing] = useState(false);
+  const { setEditingIds, commentDrafts } = reactions;
+  const draftKey = JSON.stringify([reactions.environmentId, reactions.reference, event.id]);
+  const [editing, setEditing] = useState(() => commentDrafts.has(draftKey));
   const [saving, setSaving] = useState(false);
   const editorOpen = editing && editable !== null;
-  const { setEditingIds } = reactions;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the list which row to keep mounted, and lets go when the card unmounts by itself
   useEffect(() => {
     if (!editorOpen) return;
@@ -302,6 +310,7 @@ function ConversationCard({
       toastManager.add({ type: "error", title: m(msg("Could not save the comment")) });
       return;
     }
+    if (commentDrafts.get(draftKey) === body) commentDrafts.delete(draftKey);
     setEditing(false);
     reactions.onRefresh();
   };
@@ -346,7 +355,7 @@ function ConversationCard({
             </h2>
             <PullRequestMetaLine className="mt-1 flex-wrap text-2xs text-muted-foreground">
               <span>
-                <RelativeTime timestamp={event.at} />
+                <PullRequestCommentTime comment={event.comment ?? { createdAt: event.at }} />
               </span>
               {showPath && event.path ? (
                 <span className="inline-flex min-w-0 items-center gap-1">
@@ -383,6 +392,11 @@ function ConversationCard({
         <div className="px-2 pb-2 pt-3">
           <PullRequestMarkdownEditor
             value={editable.body}
+            initialDraft={commentDrafts.get(draftKey)}
+            onDraftChange={(body) => {
+              if (body === editable.body) commentDrafts.delete(draftKey);
+              else commentDrafts.set(draftKey, body);
+            }}
             cwd={cwd}
             environmentId={reactions.environmentId}
             completionScope={reactions.completionScope}
@@ -390,7 +404,10 @@ function ConversationCard({
             label={gt`Edit comment`}
             saving={saving}
             onSave={(body) => void save(body)}
-            onCancel={() => setEditing(false)}
+            onCancel={() => {
+              commentDrafts.delete(draftKey);
+              setEditing(false);
+            }}
           />
         </div>
       ) : event.body ? (
@@ -453,6 +470,9 @@ function ConversationGroup({
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const actors = uniqueConversationActors(events);
   const first = events[0];
+  const sending = events.find(
+    ({ comment }) => comment !== undefined && isSendingPullRequestComment(comment),
+  );
   if (first === undefined) return null;
 
   return (
@@ -489,7 +509,7 @@ function ConversationGroup({
                     other: part`${{ formatted: formatCount(actors.length) }} authors`,
                   },
                 )}`}{" "}
-                · <RelativeTime timestamp={first.at} />
+                · <PullRequestCommentTime comment={sending?.comment ?? { createdAt: first.at }} />
               </span>
             </span>
             <ChevronDownIcon
@@ -969,6 +989,8 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   const newestCommitTime = newestPullRequestCommitTime(detail.commits);
   const [editingIds, setEditingIds] = useState<ReadonlySet<string>>(new Set());
+  // Resolving a thread remounts its rows; not state, so typing does not render the tab.
+  const [commentDrafts] = useState(() => new Map<string, string>());
   const reactions: ReactionSurface = {
     revealAnchor: anchor,
     canReact: (event) =>
@@ -980,6 +1002,7 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
     completionScope: pullRequestCompletionScope(detail, environmentId, reference),
     onRefresh,
     setEditingIds,
+    commentDrafts,
   };
   const editable = new Map(
     events
@@ -1048,7 +1071,7 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
     if (row.kind === "comments") {
       // A new comment joins a group at its newest end; the oldest keeps an open group mounted.
       const oldest = order === "newest" ? row.events.at(-1) : row.events[0];
-      return `comments:${oldest?.id ?? "empty"}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
+      return `comments:${pullRequestCommentKey(oldest?.id ?? "empty")}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
     }
     const event = row.event;
     // A thread's resolution or dismissal remounts it, so its disclosure starts in the new state.

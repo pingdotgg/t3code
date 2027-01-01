@@ -1,10 +1,16 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
-import { PullRequestOperationError, type PullRequestRef } from "@t3tools/contracts/pullRequest";
+import {
+  PullRequestOperationError,
+  type PullRequestActivity,
+  type PullRequestRef,
+} from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
 import { SshConnectionProfile } from "../src/connection/catalog.ts";
+import { pullRequestCommentKey } from "../src/state/pullRequests.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { PullRequests } = Story;
@@ -1239,6 +1245,285 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         );
       },
     );
+
+    it.effect("shows resolved threads and review requests until the host's own answer", () => {
+      const thread = {
+        id: "thread-1",
+        path: "src/app.ts",
+        line: 1,
+        side: "right" as const,
+        isResolved: false,
+        isOutdated: false,
+        comments: [],
+      };
+      const maria = { login: "maria", name: null, avatarUrl: null };
+      const candidate = { ...maria, id: "maria", kind: "user" as const, isRequested: false };
+      const resolve = { ...ACTION_REFERENCE, threadId: thread.id, resolved: true };
+      const request = { ...ACTION_REFERENCE, reviewers: [candidate], requested: true };
+      const typed = { id: "Maria", kind: "user" as const };
+      const newcomer = { login: "sam@example.com", name: null, avatarUrl: null };
+      const known = { ...newcomer, name: "Sam" };
+      const requestTyped = {
+        ...ACTION_REFERENCE,
+        reviewers: [{ id: newcomer.login, kind: "user" as const }],
+        requested: true,
+      };
+      const removeTyped = { ...ACTION_REFERENCE, reviewers: [typed], requested: false };
+      const readers = ["detail", "activity"];
+
+      return Story.make({ name: "pr-optimistic-thread-reviewer", hosts: [ORIGIN_HOST] })(
+        ...connectOrigin({
+          refreshStream: "hub",
+          gate: "mutations",
+          failMutation: new PullRequestOperationError({ operation: "write", detail: "Refused." }),
+          detail: makeDetail({ unresolvedThreadsBlockMerge: true }),
+          reviewThreads: [thread],
+          reviewers: [],
+          reviewerCandidates: { candidates: [], truncated: true },
+        }),
+        PullRequests.openClient(),
+        PullRequests.mount(ORIGIN_HOST, [
+          { kind: "detail", as: "detail", input: { ...ACTION_REFERENCE, allowStale: false } },
+          { kind: "activity", as: "activity", input: ACTION_REFERENCE },
+          { kind: "reviewerCandidates", as: "candidates", input: ACTION_REFERENCE },
+        ]),
+        PullRequests.awaitStreamSubscription(ORIGIN_HOST, "refresh"),
+        PullRequests.mutate(ORIGIN_HOST, "setThreadResolution", resolve, { fork: "resolving" }),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.mutate(ORIGIN_HOST, "requestReviewers", request, {
+          fork: "requesting",
+          startImmediately: true,
+        }),
+        PullRequests.expectAtom(readers, { reviewers: [maria] }),
+        PullRequests.expectAtom("activity", { reviewThreads: [{ isResolved: true }] }),
+        PullRequests.expectAtom("detail", { unresolvedThreadsBlockMerge: true }),
+        PullRequests.expectAtom("candidates", { candidates: [{ isRequested: true }] }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork(["resolving", "requesting"]),
+        PullRequests.expectAtom(readers, { reviewers: [] }),
+        PullRequests.expectAtom("activity", { reviewThreads: [{ isResolved: false }] }),
+        PullRequests.expectAtom("candidates", { candidates: [] }),
+
+        PullRequests.configureHost(ORIGIN_HOST, { gate: "mutations", failMutation: null }),
+        PullRequests.mutate(ORIGIN_HOST, "requestReviewers", request, { fork: "requesting" }),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.publishRefresh(ORIGIN_HOST, 1, 1, readers),
+        PullRequests.expectAtom(readers, { reviewers: [maria] }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork("requesting"),
+        PullRequests.expectAtom(readers, { reviewers: [maria] }),
+        PullRequests.expectAtom("candidates", { candidates: [{ isRequested: true }] }),
+        ...[...readers, "candidates"].map((name) => PullRequests.awaitAtom(name, "settled")),
+        PullRequests.expectAtom(readers, { reviewers: [] }),
+        PullRequests.expectAtom("candidates", { candidates: [] }),
+        PullRequests.mutate(ORIGIN_HOST, "setThreadResolution", resolve),
+        PullRequests.expectAtom("activity", { reviewThreads: [{ isResolved: true }] }),
+        PullRequests.expectHostStats(ORIGIN_HOST, {
+          detail: 3,
+          activity: 3,
+          reviewerCandidates: 2,
+        }),
+
+        PullRequests.configureHost(ORIGIN_HOST, {
+          detail: makeDetail({ reviewers: [maria] }),
+          reviewers: [maria],
+        }),
+        PullRequests.publishRefresh(ORIGIN_HOST, 2, 2, readers),
+        ...readers.map((name) => PullRequests.awaitAtom(name, "settled")),
+        PullRequests.expectAtom(readers, { reviewers: [maria] }),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          gate: "mutations",
+          detail: makeDetail(),
+          reviewers: [],
+        }),
+        PullRequests.mutate(ORIGIN_HOST, "requestReviewers", removeTyped, { fork: "removing" }),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.expectAtom(readers, { reviewers: [] }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork("removing"),
+        PullRequests.expectAtom(readers, { reviewers: [] }),
+        ...readers.map((name) => PullRequests.awaitAtom(name, "settled")),
+
+        PullRequests.configureHost(ORIGIN_HOST, {
+          gate: "mutations",
+          detail: makeDetail({ reviewers: [known] }),
+          reviewers: [known],
+        }),
+        PullRequests.mutate(ORIGIN_HOST, "requestReviewers", requestTyped, { fork: "adding" }),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.expectAtom(readers, { reviewers: [newcomer] }),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork("adding"),
+        PullRequests.expectAtom(readers, { reviewers: [newcomer] }),
+        ...readers.map((name) => PullRequests.awaitAtom(name, "settled")),
+        PullRequests.expectAtom(readers, { reviewers: [known] }),
+      );
+    });
+
+    it.effect("shows a comment and a reply once, from the click until the host's copy", () => {
+      const listed = (id: string, body: string) => ({
+        id,
+        body,
+        author: { login: "maria", name: null, avatarUrl: null },
+        kind: "issue-comment" as const,
+        createdAt: "2026-10-27T10:00:00Z",
+        url: null,
+        path: null,
+        reviewState: null,
+      });
+      const thread = {
+        id: "whole",
+        path: "src/app.ts",
+        line: 1,
+        side: "right" as const,
+        isResolved: false,
+        isOutdated: false,
+        comments: [listed("c1", "Earlier")],
+        commentCount: 1,
+      };
+      const cut = { ...thread, id: "cut", nextCommentsCursor: "2" };
+      const diffNote = (id: string, body: string) => ({
+        ...listed(id, body),
+        kind: "review-comment" as const,
+      });
+      const talk = [listed("t1", "Shipit"), listed("t2", "Ship it")];
+      const input = { ...ACTION_REFERENCE, body: "Ship it" };
+      const refused = new PullRequestOperationError({ operation: "write", detail: "Refused." });
+      const comment = PullRequests.mutate(ORIGIN_HOST, "comment", input, { fork: "send" });
+      const paged = [listed("c1", "Earlier"), listed("c11", "Ship it")];
+      const showsPaged = (loaded: typeof paged, ...comments: Array<Record<string, unknown>>) =>
+        PullRequests.expectPagedThread(ORIGIN_HOST, ACTION_REFERENCE, "cut", loaded, comments);
+      const reply = (threadId: string, loadedComments?: typeof paged) => {
+        const target = { ...input, threadId, loadedComments };
+        return PullRequests.mutate(ORIGIN_HOST, "replyToThread", target, { fork: "send" });
+      };
+      const showsReplies = (...replies: ReadonlyArray<Record<string, unknown>>) => {
+        const whole = { comments: [{ id: "c1" }, ...replies], commentCount: 1 + replies.length };
+        const reviewThreads = [whole, { comments: [{ id: "c1" }], commentCount: 1 }];
+        return PullRequests.expectAtom("activity", { reviewThreads });
+      };
+      const send = (failMutation: PullRequestOperationError | null, write = comment) => [
+        PullRequests.configureHost(ORIGIN_HOST, { gate: "mutations", failMutation }),
+        write,
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+      ];
+      const answers = [
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork("send"),
+      ];
+      const reads = (...comments: PullRequestActivity["comments"]) => [
+        PullRequests.configureHost(ORIGIN_HOST, { comments }),
+        PullRequests.refreshAtom("activity", { execute: true }),
+      ];
+      const shows = (...comments: ReadonlyArray<Record<string, unknown>>) =>
+        PullRequests.expectAtom("activity", { comments, commentCount: comments.length });
+
+      return Story.make({ name: "pr-optimistic-comment", hosts: [ORIGIN_HOST] })(
+        ...connectOrigin({
+          refreshStream: "silent",
+          gate: "mutations",
+          detail: makeDetail({ viewer: "Maria" }),
+          reviewThreads: [thread, cut],
+          commentsTruncated: true,
+          topLevelCommentsTruncated: false,
+        }),
+        PullRequests.openClient(),
+        PullRequests.mount(ORIGIN_HOST, [
+          { kind: "detail", as: "detail", input: ACTION_REFERENCE },
+          { kind: "activity", as: "activity", input: ACTION_REFERENCE },
+        ]),
+        ...send(refused),
+        shows({ body: "Ship it", sending: true }),
+        ...answers,
+        shows(),
+        ...send(null),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          overviewThreads: [{ ...thread, id: "talk", path: null, line: null, comments: talk }],
+        }),
+        ...reads(...talk),
+        shows({ id: "t1" }, { id: "t2" }, { body: "Ship it", sending: true }),
+        PullRequests.configureHost(ORIGIN_HOST, { overviewThreads: [] }),
+        ...reads(listed("h1", "Ship  it\n")),
+        shows({ id: "h1" }),
+        ...answers,
+        ...send(null),
+        ...answers,
+        ...reads(listed("h1", "Ship it")),
+        shows({ id: "h1" }, { body: "Ship it", sending: false }),
+        ...send(null),
+        ...reads(listed("h1", "Ship it"), listed("h2", "Ship it")),
+        shows({ id: "h1" }, { id: "h2" }, { body: "Ship it", sending: true }),
+        ...reads(listed("h1", "Ship it"), listed("h2", "Ship it")),
+        shows({ id: "h1" }, { id: "h2" }, { body: "Ship it", sending: true }),
+        ...answers,
+        ...reads(listed("h1", "Ship it"), listed("h2", "Ship it"), listed("h3", "Shipped")),
+        shows({ id: "h1" }, { id: "h2" }, { id: "h3" }),
+        Story.do("the host's copies go by the ids their comments were sent under", () =>
+          Effect.sync(() =>
+            expect(["h1", "h2", "h3"].map(pullRequestCommentKey)).toEqual([
+              "local:2",
+              "local:3",
+              "local:4",
+            ]),
+          ),
+        ),
+        ...send(null),
+        ...reads(listed("h4", "By my agent"), {
+          ...listed("h6", "Ship it"),
+          author: { login: "teammate", name: null, avatarUrl: null },
+        }),
+        ...answers,
+        shows({ id: "h4" }, { id: "h6" }, { body: "Ship it", sending: false }),
+        ...reads(listed("h1", "Ship it"), {
+          ...listed("h5", "Ship it"),
+          author: { login: "maria[bot]", name: null, avatarUrl: null },
+        }),
+        shows({ id: "h1" }, { id: "h5" }),
+        ...send(refused, reply("cut")),
+        showsReplies(),
+        ...answers,
+        ...send(null, reply("cut", paged)),
+        showsReplies(),
+        showsPaged(paged, { id: "c1" }, { id: "c11" }, { body: "Ship it", sending: true }),
+        ...answers,
+        ...reads(),
+        showsPaged(paged, { id: "c1" }, { id: "c11" }, { body: "Ship it", sending: false }),
+        showsPaged(
+          [...paged, listed("c12", "Ship it")],
+          { id: "c1" },
+          { id: "c11" },
+          { id: "c12" },
+        ),
+        ...send(null, reply("whole")),
+        showsReplies({ body: "Ship it", sending: true }),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          reviewThreads: [{ ...thread, commentCount: 2, nextCommentsCursor: "2" }, cut],
+        }),
+        ...reads(),
+        PullRequests.expectAtom("activity", {
+          reviewThreads: [{ comments: [{ id: "c1" }], commentCount: 2 }, { id: "cut" }],
+        }),
+        PullRequests.configureHost(ORIGIN_HOST, { reviewThreads: [thread, cut] }),
+        ...reads(diffNote("c1", "Earlier"), listed("h3", "Ship it")),
+        showsReplies({ body: "Ship it", sending: true }),
+        ...reads(diffNote("c1", "Earlier"), diffNote("r1", "Ship it")),
+        showsReplies(),
+        ...reads(),
+        ...answers,
+        ...reads(),
+        showsReplies({ body: "Ship it", sending: false }),
+        Story.advance("1 minute"),
+        showsReplies(),
+        ...send(null),
+        ...answers,
+        Story.advance("50 seconds"),
+        ...send(null),
+        ...answers,
+        ...reads(listed("h7", "Ship it")),
+        Story.advance("10 seconds"),
+        shows({ id: "h7" }, { body: "Ship it", sending: false }),
+      );
+    });
 
     it.effect("keeps optimistic closed state in checks panel while re-read remains pending", () =>
       Story.make({

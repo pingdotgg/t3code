@@ -5,10 +5,16 @@ import {
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { useAtomRefresh } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
+  pullRequestCommentInFlight,
+  pullRequestPagedReplies,
+  withPagedReplies,
+} from "@t3tools/client-runtime/state/pull-requests";
+import {
   type AtomCommandResult,
+  isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -26,14 +32,13 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { RelativeTime } from "../../components/RelativeTime";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { compareTimestamps } from "../../lib/time";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useEnvironmentQuery } from "../../state/query";
+import { ENVIRONMENT_REQUEST_INTERRUPTED, useEnvironmentQuery } from "../../state/query";
 import { PullRequestMarkdown, PullRequestMarkdownRepository } from "./PullRequestMarkdown";
-import { PullRequestAvatar } from "./PullRequestPresentation";
+import { PullRequestAvatar, PullRequestCommentTime } from "./PullRequestPresentation";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
@@ -89,7 +94,10 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
   });
   const [extra, setExtra] = useState<readonly PullRequestThreadComment[]>([]);
   const [cursor, setCursor] = useState<string | null | undefined>();
-  const [busy, setBusy] = useState(false);
+  const lastPage = useRef<string | null>(null);
+  const [working, setBusy] = useState(false);
+  const posting = useAtomValue(pullRequestCommentInFlight(target, params.discussionId));
+  const busy = working || posting !== undefined;
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -115,9 +123,11 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
     if (result && AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, messages) ?? cause.message)
-          : gt`The provider could not complete this action.`,
+        isAtomCommandInterrupted(result)
+          ? messages(ENVIRONMENT_REQUEST_INTERRUPTED)
+          : cause instanceof Error
+            ? (errorDisplayMessage(cause, messages) ?? cause.message)
+            : gt`The provider could not complete this action.`,
       );
     }
   };
@@ -127,13 +137,24 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       const submitted = body;
       const response = await reply({
         ...target,
-        input: { ...target.input, threadId: thread.id, body: submitted },
+        input: {
+          ...target.input,
+          threadId: thread.id,
+          body: submitted,
+          loadedComments: paged ? loaded : undefined,
+        },
       });
       if (AsyncResult.isFailure(response)) return response;
       store.update((draft) => (draft.comment === submitted ? { ...draft, comment: "" } : draft));
       void store.flush();
       setNotice(gt`Reply posted.`);
       refresh();
+      // The refresh reads the first page only; without its own page, "Load more" returns.
+      const from = lastPage.current;
+      if (paged && from !== null)
+        void readPage(thread.id, from).then((page) => {
+          if (AsyncResult.isFailure(page)) setCursor(from);
+        });
       return response;
     });
   const toggleResolved = () =>
@@ -147,23 +168,30 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       return response;
     });
   const nextCursor = cursor === undefined ? thread?.nextCommentsCursor : cursor;
+  const paged = cursor === null && Boolean(thread?.nextCommentsCursor);
+  const readPage = async (threadId: string, from: string) => {
+    const response = await loadMore({
+      ...target,
+      input: { ...target.input, threadId, cursor: from },
+    });
+    if (AsyncResult.isFailure(response)) return response;
+    lastPage.current = from;
+    setExtra((comments) => [...comments, ...response.value.comments]);
+    setCursor(response.value.nextCursor);
+    return response;
+  };
   const more = () =>
     operation(async () => {
       if (!thread || !nextCursor) return undefined;
-      const response = await loadMore({
-        ...target,
-        input: { ...target.input, threadId: thread.id, cursor: nextCursor },
-      });
-      if (AsyncResult.isFailure(response)) return response;
-      setExtra((comments) => [...comments, ...response.value.comments]);
-      setCursor(response.value.nextCursor);
-      return response;
+      return readPage(thread.id, nextCursor);
     });
-  const comments = [
+  const loaded = [
     ...new Map(
       [...extra, ...(thread?.comments ?? [])].map((comment) => [comment.id, comment]),
     ).values(),
   ].sort((left, right) => compareTimestamps(left.createdAt, right.createdAt));
+  const pagedReplies = useAtomValue(pullRequestPagedReplies(target, params.discussionId));
+  const comments = nextCursor ? loaded : withPagedReplies(loaded, pagedReplies);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const pendingTop = useRef<number | null>(null);
   const positionedComment = useRef<string | null>(null);
@@ -282,7 +310,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>
                   <Text className="text-2xs text-foreground-muted">
-                    <RelativeTime timestamp={comment.createdAt} />
+                    <PullRequestCommentTime comment={comment} />
                   </Text>
                 </View>
                 <PullRequestMarkdown markdown={comment.body} />
