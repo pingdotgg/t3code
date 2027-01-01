@@ -165,43 +165,51 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  it.effect("a launch checks the T3 Connect status only of machines it does not connect to", () => {
-    const [live, down, added] = ["live", "down", "added"].map((name) =>
-      Story.Host.define(`env-launch-${name}`, {
-        label: name,
-        httpBaseUrl: `https://launch-${name}.example.test`,
-      }),
-    ) as [HostRef, HostRef, HostRef];
-    return Story.make({
-      name: "launch-status-checks",
-      connection: { skipConnectedStatusChecks: true },
-      initialCloudAccount: { accountId: "account-1" },
-      hosts: [live, down, added],
-    })(
-      ...[live, down].flatMap((box) => [
-        Story.Relay.linkHost(box),
-        Story.Client.registerRelay(box),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
-      ]),
-      Connection.setEndpoint(down, { failSocketOpen: true }),
-      Story.Relay.linkHost(added),
-      Story.do("forget the checks before the restart", (state) => {
-        state.relay.statusCalls.length = 0;
-      }),
-      Story.Client.restart(),
-      Story.Client.awaitConnected(live, { minGeneration: 1 }),
-      // The list waits this long for the platform's own machines.
-      Story.advance("10 seconds"),
-      Story.Client.awaitConnected(added, { minGeneration: 1 }),
-      Story.advance("3 seconds"),
-      Story.do("the live machine was not checked", (state) => {
-        expect(state.relay.statusCalls.map(({ environmentId }) => environmentId).sort()).toEqual([
-          added.environmentId,
-          down.environmentId,
-        ]);
-      }),
-    );
-  });
+  it.effect(
+    "a launch skips the T3 Connect status check of a T3 Connect machine it connects to",
+    () => {
+      const [live, down, added, paired] = ["live", "down", "added", "paired"].map((name) =>
+        Story.Host.define(`env-launch-${name}`, {
+          label: name,
+          httpBaseUrl: `https://launch-${name}.example.test`,
+        }),
+      ) as [HostRef, HostRef, HostRef, HostRef];
+      return Story.make({
+        name: "launch-status-checks",
+        connection: { skipConnectedStatusChecks: true },
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [live, down, added, paired],
+      })(
+        ...[live, down].flatMap((box) => [
+          Story.Relay.linkHost(box),
+          Story.Client.registerRelay(box),
+          Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        ]),
+        Connection.setEndpoint(down, { failSocketOpen: true }),
+        Story.Relay.linkHost(added),
+        // Connected without T3 Connect, whose list still offers it with its name and status.
+        Story.Relay.linkHost(paired),
+        Story.Client.registerBearer(paired),
+        Story.Client.awaitConnected(paired, { minGeneration: 1 }),
+        Story.do("forget the checks before the restart", (state) => {
+          state.relay.statusCalls.length = 0;
+        }),
+        Story.Client.restart(),
+        Story.Client.awaitConnected(live, { minGeneration: 1 }),
+        // The list waits this long for the platform's own machines.
+        Story.advance("10 seconds"),
+        Story.Client.awaitConnected(added, { minGeneration: 1 }),
+        Story.advance("3 seconds"),
+        Story.do("the live machine was not checked", (state) => {
+          expect(state.relay.statusCalls.map(({ environmentId }) => environmentId).sort()).toEqual([
+            added.environmentId,
+            down.environmentId,
+            paired.environmentId,
+          ]);
+        }),
+      );
+    },
+  );
 
   // Whatever a host does with header sockets, they may only cost a connect two seconds.
   for (const headerSockets of ["ignored", "closed", "silent"] as const) {
@@ -497,6 +505,66 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  // The first sync fails at once on a closed socket, and hangs on a silent one.
+  for (const headerSockets of ["closed", "silent"] as const) {
+    it.effect(
+      `a LAN host lost after its ${headerSockets} header socket opened makes way for T3 Connect`,
+      () => {
+        const relay = "https://lost-lan.example.test";
+        const direct = "http://192.168.1.67:3773";
+        const box = Story.Host.define(`env-lost-lan-${headerSockets}`, {
+          label: "Lost LAN",
+          httpBaseUrl: direct,
+          aliasOrigins: [relay],
+          dpopEnabled: true,
+        });
+        let checks = 0;
+        return Story.make({
+          name: `header-socket-${headerSockets}-then-lan-lost`,
+          connection: { directWebSocketHeaders: "dpop" },
+          initialCloudAccount: { accountId: "account-1" },
+          hosts: [box],
+        })(
+          Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+          Story.Client.pair(box),
+          Story.Client.registerRelay(box),
+          Story.Client.awaitConnected(box, { minGeneration: 1 }),
+          Connection.setEndpoint(box, { origin: direct, headerSockets }),
+          // One for the route and one before the token leaves with the header socket.
+          Story.do("the LAN answers two more checks", (state) => {
+            const host = state.host(box);
+            host.setHttpHandler("/.well-known/t3/environment", ({ url }) =>
+              Effect.suspend(() => {
+                if (url.origin === direct && ++checks > 2) return Effect.never;
+                return Effect.succeed(Response.json(host.descriptor));
+              }),
+            );
+          }),
+          Story.Host.dropSockets(box, { code: 1012 }),
+          Story.Client.awaitPhase(box, "backoff"),
+          Connection.stepUntil(box, {
+            step: "100 millis",
+            maxSteps: 110,
+            connected: true,
+            preparedUrl: relay,
+          }),
+          Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: relay } }),
+          Story.do("the ticket waited for a check that got no answer", (state) => {
+            expect(checks).toBeGreaterThan(2);
+            expect(state.host(box).sockets.filter(({ headers }) => headers)).toHaveLength(2);
+            expect(
+              state
+                .host(box)
+                .httpRequests.filter(({ url }) =>
+                  url.startsWith(`${direct}/api/auth/websocket-ticket`),
+                ),
+            ).toHaveLength(1);
+          }),
+        );
+      },
+    );
+  }
 
   it.effect(
     "diagnoses direct-header WebSocket handshake failures via ws-ticket probe, stays idle while blocked, and recovers on network-changed",

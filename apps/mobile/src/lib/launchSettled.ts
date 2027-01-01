@@ -1,11 +1,14 @@
 import { AppState } from "react-native";
 
-import { launchQuiet } from "./launchQuiet";
+import { quietOrLeft } from "./launchQuiet";
+
+// Machines connect and their live rows arrive in the second after the first frame.
+const LAUNCH_QUIET_MS = 2_000;
 
 interface LaunchSettledState {
   readonly settled: Promise<void>;
   readonly settle: () => void;
-  quiet?: Promise<void>;
+  readonly quiet: Promise<void>;
 }
 
 // Kept on globalThis so a Fast Refresh of this module after the splash hid does not leave
@@ -17,7 +20,8 @@ function createState(): LaunchSettledState {
   const settled = new Promise<void>((resolve) => {
     settle = resolve;
   });
-  return { settled, settle };
+  const quiet = settled.then(() => new Promise<void>((end) => setTimeout(end, LAUNCH_QUIET_MS)));
+  return { settled, settle, quiet };
 }
 
 const globalState = globalThis as { [stateKey]?: LaunchSettledState };
@@ -36,13 +40,22 @@ export function markLaunchSettled(): void {
   state.settle();
 }
 
-/** Resolves once a launch has had time to connect and show live rows, for work nobody waits for. */
+/**
+ * Resolves once a launch has had time to connect and show live rows, for work that can wait but
+ * must not be lost when the app is left. Call it when the work comes up: on Android an app starts
+ * out in the background, until its first screen attaches.
+ */
 export function whenLaunchQuiet(): Promise<void> {
-  return (state.quiet ??= launchQuiet(state.settled, {
+  return quietOrLeft(state.quiet, {
     current: () => AppState.currentState,
     onChange: (listener) => {
       const subscription = AppState.addEventListener("change", listener);
       return () => subscription.remove();
     },
-  }));
+  });
+}
+
+/** The same for work that only matters on screen, which goes on waiting in the background. */
+export function whenLaunchQuietOnScreen(): Promise<void> {
+  return state.quiet;
 }

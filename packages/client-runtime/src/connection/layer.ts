@@ -216,7 +216,8 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
           ? {
               isConnected: Effect.fnUntraced(function* (environmentId: EnvironmentId) {
                 const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
-                if (saved?.enabled !== true) return false;
+                // The account's list still offers one that is only paired directly.
+                if (saved?.enabled !== true || !hasRelayRoute(saved)) return false;
                 return yield* registry.stateChanges(environmentId).pipe(
                   Stream.filter((state) => state.phase !== "connecting"),
                   Stream.runHead,

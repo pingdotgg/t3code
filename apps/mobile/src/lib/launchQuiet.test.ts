@@ -1,25 +1,22 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
-import { launchQuiet } from "./launchQuiet";
+import { quietOrLeft } from "./launchQuiet";
 
 function launch(initial: string) {
   let current = initial;
   const listeners = new Set<(state: string) => void>();
-  const settled = Promise.withResolvers<void>();
-  let quiet = false;
-  void launchQuiet(settled.promise, {
+  const launchQuiet = Promise.withResolvers<void>();
+  const wait = quietOrLeft(launchQuiet.promise, {
     current: () => current,
     onChange: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-  }).then(() => {
-    quiet = true;
   });
   return {
+    wait,
     listeners,
-    drawFirstFrame: settled.resolve,
-    isQuiet: () => quiet,
+    endLaunch: launchQuiet.resolve,
     moveTo: (state: string) => {
       current = state;
       for (const listener of listeners) listener(state);
@@ -27,31 +24,30 @@ function launch(initial: string) {
   };
 }
 
-describe("launchQuiet", () => {
-  beforeEach(() => void vi.useFakeTimers());
-  afterEach(() => void vi.useRealTimers());
-
-  it("waits past the first frame, also when the launch starts out in the background", async () => {
-    const app = launch("background");
-    app.moveTo("active");
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(app.isQuiet()).toBe(false);
-    app.drawFirstFrame();
-    await vi.advanceTimersByTimeAsync(1_999);
-    expect(app.isQuiet()).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(app.isQuiet()).toBe(true);
+describe("quietOrLeft", () => {
+  it("waits for the launch through an app that stays on screen", async () => {
+    const app = launch("active");
+    let ended = false;
+    void app.wait.then(() => {
+      ended = true;
+    });
+    app.moveTo("inactive");
+    await Promise.resolve();
+    expect(ended).toBe(false);
+    app.endLaunch();
+    await app.wait;
     expect(app.listeners.size).toBe(0);
   });
 
-  it("ends at once when the app is left, and for a launch that stays in the background", async () => {
-    const left = launch("active");
-    left.moveTo("background");
-    await vi.advanceTimersByTimeAsync(0);
-    expect(left.isQuiet()).toBe(true);
+  // The launch never ends in these, as with Android's timers in the background.
+  it("ends when the app is left", async () => {
+    const app = launch("active");
+    app.moveTo("background");
+    await app.wait;
+    expect(app.listeners.size).toBe(0);
+  });
 
-    const hidden = launch("background");
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(hidden.isQuiet()).toBe(true);
+  it("does not wait in an app that is already in the background", async () => {
+    await launch("background").wait;
   });
 });

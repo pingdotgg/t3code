@@ -21,6 +21,7 @@ export const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
 export const LEGACY_CONNECTIONS_KEY = "t3code.connections";
 // Each save writes the whole catalog, and a launch can renew every machine's credential at once.
 const SAVE_DELAY = "1 second";
+const SAVE_RETRY_DELAY = "30 seconds";
 
 const CATALOG_ERROR_MESSAGES = {
   decode: ({ cause }: { cause: string }) =>
@@ -168,7 +169,7 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
     );
   });
 
-  // Readers go on during this save, which holds only `saveLock`.
+  // Whether the save worked. Readers go on meanwhile, as it holds only `saveLock`.
   const flush = saveLock
     .withPermits(1)(
       Effect.gen(function* () {
@@ -183,16 +184,30 @@ export const make = Effect.fn("mobile.connectionStorage.makeCatalogStore")(funct
       }),
     )
     .pipe(
-      // A locked Keychain, for example. The next change or the app's end saves it as well.
-      Effect.catch((error) => Effect.logWarning("Could not save the connection catalog.", error)),
+      Effect.as(true),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not save the connection catalog.", error).pipe(Effect.as(false)),
+      ),
       Effect.uninterruptible,
       Effect.withSpan("mobile.connectionStorage.flushCatalog"),
     );
+  const appMoves = Effect.callback<void>((resume) => {
+    const stop = appState?.onChange(() => resume(Effect.void));
+    return Effect.sync(() => stop?.());
+  });
+  // A Keychain that was locked opens when the user comes back.
+  const retryFlush = Effect.raceFirst(appMoves, Queue.take(saveRequests)).pipe(
+    Effect.timeoutOption(SAVE_RETRY_DELAY),
+    Effect.andThen(flush),
+  );
   yield* Effect.addFinalizer(() => flush);
   yield* Queue.take(saveRequests).pipe(
     // A closed app may never come back, and Android stops its timers.
     Effect.andThen(Wakeups.awaitAppClosed(appState).pipe(Effect.timeoutOption(SAVE_DELAY))),
     Effect.andThen(flush),
+    Effect.flatMap((saved) =>
+      saved ? Effect.void : Effect.repeat(retryFlush, { until: (retried) => retried }),
+    ),
     Effect.forever,
     Effect.forkScoped,
   );

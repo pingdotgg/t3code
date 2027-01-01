@@ -131,9 +131,9 @@ describe("mobile connection catalog storage", () => {
       catalog,
       saves,
       close: Scope.close(scope, Exit.void),
-      leaveApp: () => {
-        current = "background";
-        for (const listener of listeners) listener(current);
+      moveApp: (state: string) => {
+        current = state;
+        for (const listener of listeners) listener(state);
       },
       renew: (environmentId: EnvironmentId) =>
         catalog.updateSoon((document) =>
@@ -156,11 +156,29 @@ describe("mobile connection catalog storage", () => {
 
       // The system can end a closed app, and the clock stands still in one on Android.
       yield* store.renew(machines[0]!).pipe(Effect.andThen(Effect.yieldNow));
-      store.leaveApp();
+      store.moveApp("background");
       yield* TestClock.adjust(0);
       expect(store.saves).toHaveLength(2);
       yield* store.close;
       expect(store.saves).toHaveLength(2);
+    }),
+  );
+
+  it.effect("batches what changes during a save into the next one", () =>
+    Effect.gen(function* () {
+      let slow = false;
+      const store = yield* openStore(() => (slow ? Effect.sleep("200 millis") : Effect.void));
+      slow = true;
+      yield* store.renew(machines[0]!);
+      yield* TestClock.adjust("1100 millis");
+      yield* store.renew(machines[1]!);
+      yield* TestClock.adjust("600 millis");
+      yield* store.renew(machines[2]!);
+      expect(store.saves).toHaveLength(1);
+      yield* TestClock.adjust("10 seconds");
+      expect(store.saves).toHaveLength(2);
+      expect(store.saves[1]).toContain("renewed-environment-c");
+      yield* store.close;
     }),
   );
 
@@ -211,7 +229,7 @@ describe("mobile connection catalog storage", () => {
     }),
   );
 
-  it.effect("keeps a renewed credential when its save fails, and saves it with the next", () =>
+  it.effect("tries a failed save again when the app moves or a timer ends", () =>
     Effect.gen(function* () {
       let locked = false;
       const store = yield* openStore(() =>
@@ -231,12 +249,28 @@ describe("mobile connection catalog storage", () => {
       expect(store.saves).toHaveLength(0);
       expect((yield* store.catalog.read).remoteDpopTokens).toHaveLength(1);
 
+      // Coming back unlocks the Keychain.
       locked = false;
-      yield* store.renew(machines[1]!);
-      yield* TestClock.adjust("1 second");
+      store.moveApp("active");
+      yield* TestClock.adjust(0);
       expect(store.saves).toHaveLength(1);
       expect(store.saves[0]).toContain("renewed-environment-a");
+
+      // Without a move of the app, or another change, a timer saves it.
+      locked = true;
+      yield* store.renew(machines[1]!);
+      yield* TestClock.adjust("20 seconds");
+      expect(store.saves).toHaveLength(1);
+      locked = false;
+      yield* TestClock.adjust("1 minute");
+      expect(store.saves).toHaveLength(2);
+      expect(store.saves[1]).toContain("renewed-environment-b");
+
+      // A saved catalog is not saved again.
+      store.moveApp("background");
+      yield* TestClock.adjust("10 minutes");
       yield* store.close;
+      expect(store.saves).toHaveLength(2);
     }),
   );
 });

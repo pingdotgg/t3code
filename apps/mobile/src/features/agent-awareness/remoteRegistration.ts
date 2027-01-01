@@ -289,11 +289,10 @@ export function setAgentAwarenessRelayTokenProvider(
       );
     });
   }
-  void whenLaunchQuiet().then(() =>
-    runRegistrationInBackground(
-      refreshActiveLiveActivityRemoteRegistration(),
-      "active live activity registration after cloud sign-in failed",
-    ),
+  // Not after launch: it can create the card, which iOS allows only while the app is open.
+  runRegistrationInBackground(
+    refreshActiveLiveActivityRemoteRegistration(),
+    "active live activity registration after cloud sign-in failed",
   );
   // A pending filter refresh registers the device itself before reading the replacement card.
   if (pendingFilterChange && pendingFilterChange !== "snapshot") return;

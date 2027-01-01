@@ -95,6 +95,8 @@ const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
 // How long a socket with headers has to open, and then to become ready, before a socket with a
 // ticket opens beside it. This is the most that a host which cannot handle one adds to a connect.
 const HEADER_SOCKET_PATIENCE = "1 second";
+// What a slow one gets once its host no longer answers, before the next route has its turn.
+const HEADER_SOCKET_LAST_CHANCE = "5 seconds";
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -647,9 +649,14 @@ export const make = Effect.gen(function* () {
             ),
           }),
       ),
-      // A socket that is only slow can still open.
+      // A socket that is only slow can still become ready, which ends the race below.
       Effect.tapError(() =>
-        Fiber.join(headerSocket).pipe(Effect.andThen(Effect.never), Effect.ignore),
+        Fiber.join(headerSocket).pipe(
+          Effect.andThen(({ session }) => session.ready),
+          Effect.timeout(HEADER_SOCKET_LAST_CHANCE),
+          Effect.andThen(Effect.never),
+          Effect.ignore,
+        ),
       ),
       Effect.andThen(requestTicket),
     );
