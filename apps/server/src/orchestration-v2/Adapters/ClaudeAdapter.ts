@@ -3874,6 +3874,40 @@ const claudeCursorBeforeCompaction = (
   return earlierTurn === undefined ? null : claudeTurnCursor(earlierTurn);
 };
 
+const isEmptyClaudeWake = Effect.fnUntraced(function* (
+  turn: OrchestrationV2ProviderTurn,
+  readTurnMessages: ProviderAdapter.ProviderAdapterForkThreadInput["readTurnMessages"],
+) {
+  const usage = turn.turnTokenUsage;
+  // If a restart prompt absorbs the wake, it settles without its own result or token counts.
+  if (
+    readTurnMessages === undefined ||
+    turn.nativeTurnRef?.nativeId == null ||
+    turn.status !== "completed" ||
+    usage === undefined ||
+    usage.models !== undefined ||
+    usage.localCommand ||
+    !(
+      usage.usageStatus === "unavailable" ||
+      (usage.usageStatus === "complete" && usage.inputTokens === 0 && usage.outputTokens === 0)
+    )
+  ) {
+    return false;
+  }
+  // Only buffered wakes use source "provider". Deliveries that send a prompt use "server".
+  // A result-only reply can have zero usage and no assistant snapshot.
+  const messages = yield* readTurnMessages(turn);
+  return (
+    messages.length > 0 &&
+    messages.every(
+      (message) =>
+        message.role === "user" &&
+        message.createdBy === "agent" &&
+        message.creationSource === "provider",
+    )
+  );
+});
+
 const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToMessageId")(
   function* (input: ProviderAdapter.ProviderAdapterForkThreadInput) {
     if (input.providerTurnId === undefined || input.sourceProviderTurns === undefined) {
@@ -3908,32 +3942,12 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
       return yield* getNativeConversationHeadId(input.sourceProviderThread);
     }
 
-    // Only buffered wakes use source "provider". Deliveries that send a prompt use "server".
-    // If a restart prompt absorbs the wake, it settles without its own result or token counts.
-    const usage = boundary.turnTokenUsage;
-    const previous = sourceTurns[boundaryIndex - 1];
-    if (
-      previous !== undefined &&
-      boundaryNativeId != null &&
-      boundary.status === "completed" &&
-      input.message?.createdBy === "agent" &&
-      input.message.creationSource === "provider" &&
-      usage !== undefined &&
-      !usage.hasSubagents &&
-      usage.models === undefined &&
-      !usage.localCommand &&
-      (usage.usageStatus === "unavailable" ||
-        (usage.usageStatus === "complete" && usage.inputTokens === 0 && usage.outputTokens === 0))
-    ) {
-      const cursor = claudeTurnCursor(previous);
-      // A result-only reply can have zero usage and no assistant snapshot.
-      if (
-        cursor !== null &&
-        input.sourceRunHasAssistantMessage !== undefined &&
-        !(yield* input.sourceRunHasAssistantMessage)
-      ) {
-        return cursor;
-      }
+    // Background tasks that stop one by one can each leave an empty wake. A stopped workflow marks
+    // its wake as having subagents.
+    for (let index = boundaryIndex; index > 0; index -= 1) {
+      if (!(yield* isEmptyClaudeWake(sourceTurns[index]!, input.readTurnMessages))) break;
+      const cursor = claudeTurnCursor(sourceTurns[index - 1]!);
+      if (cursor !== null) return cursor;
     }
 
     const compactionCursor = claudeCursorBeforeCompaction(sourceTurns, boundary, input.message);

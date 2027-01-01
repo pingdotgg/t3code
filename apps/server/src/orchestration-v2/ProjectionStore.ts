@@ -741,8 +741,9 @@ export interface ProjectionRecordFilter {
   readonly forkSource?: {
     readonly point: OrchestrationV2ThreadForkSourcePoint;
     /**
-     * Also the later runs with their attempts, and the provider thread's turns from the one before
-     * the source turn on, without rolled-back ones. An adapter may fork from that earlier turn.
+     * Also the later runs with their attempts, and the provider thread's turns from the last one
+     * before the source turn that no provider wake started, without rolled-back ones. An adapter may
+     * fork from an earlier turn.
      */
     readonly withLaterWork?: true;
   };
@@ -6100,6 +6101,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT 1 FROM orchestration_v2_projection_run_attempts AS attempt
             CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = attempt.run_id
             WHERE attempt.attempt_id = turn.run_attempt_id AND run.status = 'rolled_back')`;
+        const turnNotProviderWake = sql`NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_run_attempts AS attempt
+            CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = attempt.run_id
+            CROSS JOIN orchestration_v2_projection_messages AS message
+              ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+            WHERE attempt.attempt_id = turn.run_attempt_id
+              AND json_extract(message.payload_json, '$.creationSource') = 'provider')`;
         const inRecentRuns = (column: string) =>
           recentRunIds === null
             ? sql``
@@ -7054,8 +7062,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           WHERE provider_thread_id = ${sourceTurn("provider_thread_id")}
                             AND ordinal < ${sourceTurn("ordinal")}
                             AND ${turnNotRolledBack}
+                            AND ${turnNotProviderWake}
                           ORDER BY ordinal DESC LIMIT 1
-                        ), ${sourceTurn("ordinal")})
+                        ), 0)
                         AND (ordinal = ${sourceTurn("ordinal")} OR ${turnNotRolledBack}))`
                     : sql`AND provider_turn_id = ${sourceTurn("provider_turn_id")}`
               }

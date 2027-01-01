@@ -4751,7 +4751,7 @@ const forkSourceThread = Effect.fn(function* () {
       nodeId: attempt.rootNodeId,
       runAttemptId: attempt.id,
       nativeTurnRef: { driver: adapter.driver, nativeId: "native:fork-turn", strength: "strong" },
-      ordinal: 3,
+      ordinal: 4,
       status: "completed",
       startedAt: now,
       completedAt: now,
@@ -4880,6 +4880,27 @@ it.effect.each<{
         'obsolete-attempt', 0, 'completed', '{"obsolete":true}'),
         ('rolled-back-turn', ${threadId}, ${run.providerThreadId}, 'old-node',
         'rolled-back-attempt', 2, 'completed', '{"obsolete":true}')`;
+      // A wake can leave an empty turn, so an adapter also needs the turn before it.
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+      (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
+      VALUES ('wake-message', ${threadId}, 'wake-run', 'user', 0, '1969-01-01T00:00:00.000Z',
+        '1969-01-01T00:00:00.000Z', '{"creationSource":"provider"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+      VALUES ('wake-run', ${threadId}, -2, 'codex', 'completed', '1969-01-01T00:00:00.000Z',
+        '1969-01-01T00:00:00.000Z', '{"userMessageId":"wake-message"}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+      (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+        provider_thread_id, status, payload_json)
+      VALUES ('wake-attempt', ${threadId}, 'wake-run', 1, 'old-node', 'codex',
+        'old-provider-thread', 'completed', '{"obsolete":true}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+      (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status,
+        payload_json)
+      SELECT 'wake-turn', thread_id, provider_thread_id, node_id, 'wake-attempt', 3, status,
+        json_set(payload_json, '$.id', 'wake-turn', '$.ordinal', 3, '$.runAttemptId', 'wake-attempt')
+      FROM orchestration_v2_projection_provider_turns
+      WHERE provider_turn_id = 'provider-turn:fork-source'`;
       const targetThreadId = ThreadId.make("thread:fork-target");
       yield* orchestrator.dispatch({
         type: "thread.fork",
@@ -4929,7 +4950,7 @@ it.effect.each<{
       assert.deepEqual(providerCalls, [
         {
           forkedFromTurnId: "provider-turn:fork-source",
-          sourceTurnIds: ["before-source", "provider-turn:fork-source"],
+          sourceTurnIds: ["before-source", "wake-turn", "provider-turn:fork-source"],
         },
         "checkout free",
         { startedText: "What changed?", nativeThreadId: "native:forked" },

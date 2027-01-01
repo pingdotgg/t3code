@@ -3161,16 +3161,22 @@ export const layer: Layer.Layer<
               },
               session.forkThread({
                 sourceProviderThread,
-                sourceRunHasAssistantMessage: projectionStore
-                  .getThreadRecords(nativeForkTransfer.sourceThreadId, ["messages"], {
-                    messageRunIds: [sourceRun.id],
-                    messageRoles: ["assistant"],
-                    recentMessageLimit: 1,
-                  })
-                  .pipe(
-                    Effect.map(({ messages }) => messages.length > 0),
-                    Effect.orElseSucceed(() => true),
-                  ),
+                readTurnMessages: Effect.fn("ProviderTurnStartService.readTurnMessages")(
+                  function* ({ runAttemptId }) {
+                    if (runAttemptId === null) return [];
+                    const { attempts } = yield* projectionStore.getThreadRecords(
+                      nativeForkTransfer.sourceThreadId,
+                      ["attempts"],
+                      { attemptIds: [runAttemptId] },
+                    );
+                    return (yield* projectionStore.getThreadRecords(
+                      nativeForkTransfer.sourceThreadId,
+                      ["messages"],
+                      { messageRunIds: attempts.map((attempt) => attempt.runId) },
+                    )).messages;
+                  },
+                  Effect.orElseSucceed(() => []),
+                ),
                 sourceProviderTurns: sourceProjection.providerTurns,
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,
