@@ -23,6 +23,7 @@ import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Sheet } from "../../components/ui/Sheet";
+import { SheetScrollView } from "../../components/ui/SheetScrollView";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
@@ -4870,7 +4871,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           );
     void Promise.resolve(positioning).then(() => {
       if (cancelled || listRef.current !== list) return;
-      if (!jumpsToOpenAnchor || pendingOwnMessageRef.current === jumpToMessageId) {
+      const pending = pendingOwnMessageRef.current;
+      if (jumpsToOpenAnchor && pending !== null && pending !== jumpToMessageId) return;
+      if (pending === jumpToMessageId || (!jumpsToOpenAnchor && pending === null)) {
         pendingOwnMessageRef.current = null;
         reportOwnMessagePosition();
       }
@@ -5781,10 +5784,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         ) : null}
         {ownMessagesOpen ? (
           <Sheet title={gt`Your messages`} onClose={() => setOwnMessagesOpen(false)}>
-            <ScrollView
-              contentInsetAdjustmentBehavior="automatic"
-              contentContainerStyle={{ padding: 16 }}
-            >
+            <SheetScrollView contentContainerStyle={{ padding: 16 }}>
               <ListSection>
                 {ownMessages.map(({ id, title }) => (
                   <ListActionRow
@@ -5797,7 +5797,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   />
                 ))}
               </ListSection>
-            </ScrollView>
+            </SheetScrollView>
           </Sheet>
         ) : null}
         <VideoPreviewModal
