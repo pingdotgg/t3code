@@ -1576,14 +1576,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const recovery = yield* openResumed(
           [
             ...bgLaunch(CHILD),
-            ...zOut(ids[0]),
-            ...req(
-              "shell.remove",
-              { id: ids[0] },
-              failure === "remove" ? { status: 500, body: {} } : null,
+            ...ids.map((id) => out("shell.output", { id })),
+            ...ids.map(() =>
+              reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
             ),
-            ...zOut(ids[1]),
-            ...req("shell.remove", { id: ids[1] }),
+            ...ids.map((id) => out("shell.remove", { id })),
+            reply("shell.remove", failure === "remove" ? { status: 500, body: {} } : null),
+            reply("shell.remove", null),
             ...interruptSeq(CHILD),
             ...interruptSeq(SESSION),
             execInt(),
@@ -2284,6 +2283,60 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       assert.isDefined(interruptedAt);
       assert.isAtMost(interruptedAt! - stoppedAt, 1_000);
+    }),
+  );
+
+  // regression: #70643
+  it.effect("ends the turn while a command's stop is unanswered and records its late answer", () =>
+    Effect.gen(function* () {
+      const id = "sh_slow";
+      const answer = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            `call-${id}`,
+            "shell",
+            { command: "sleep 600", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID: id },
+          ),
+          ...shellOut("", 0),
+          ...shellOut("", 0),
+          ...interruptSeq(),
+          execInt(),
+          ...req("shell.remove", { id, "location[directory]": WORK }, null),
+        ],
+        {
+          beforeRequest: (path) =>
+            path === `/api/shell/${id}` ? Deferred.await(answer) : Effect.void,
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 1,
+      );
+      const stopping = yield* turn
+        .interrupt({ requestRuntimeRestart: true })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      yield* Fiber.join(stopping);
+      const seen = new Set(harness.events());
+      yield* Deferred.succeed(answer, undefined);
+      const roster = yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => !seen.has(e) && e.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      // The interrupted run no longer reads events, so both must reach the session.
+      assert.isTrue(roster.sessionScoped);
+      const row = harness
+        .eventsOf("turn_item.updated")
+        .findLast((e) => e.turnItem.type === "command_execution");
+      assert.equal(row?.turnItem.status, "interrupted");
+      assert.isTrue(row?.sessionScoped);
     }),
   );
 
