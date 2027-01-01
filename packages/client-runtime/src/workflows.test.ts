@@ -16,6 +16,7 @@ import {
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAgentSummary,
+  workflowBeatOutput,
   workflowChip,
   workflowFlowFocus,
   workflowPausedBeat,
@@ -275,6 +276,23 @@ describe("workflowAgentSummary", () => {
         { label: "kind", value: "bug" },
         { label: "reproduced", value: "yes" },
         { label: "surfaces", value: "web, desktop" },
+      ],
+    });
+  });
+});
+
+describe("workflowBeatOutput", () => {
+  it("keeps code results that an agent summary would omit or shorten", () => {
+    const output = (result: WorkflowStep["result"]) =>
+      workflowBeatOutput({ kind: "step", result, said: null });
+    expect(output(42).text).toBe("42");
+    expect(output(false).text).toBe("false");
+    expect(output([1, 2]).text).toBe("[1,2]");
+    expect(output({ passed: false, report: { count: 0 } })).toEqual({
+      text: null,
+      facts: [
+        { label: "passed", value: "false" },
+        { label: "report", value: '{"count":0}' },
       ],
     });
   });

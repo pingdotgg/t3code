@@ -887,6 +887,21 @@ export function workflowAgentSummary(beat: Pick<WorkflowBeat, "result" | "said">
   };
 }
 
+/** Code steps show their whole result, even when duration or retries give them a separate card. */
+export function workflowBeatOutput(beat: Pick<WorkflowBeat, "kind" | "result" | "said">) {
+  if (beat.kind !== "step") {
+    const { said, facts } = workflowAgentSummary(beat);
+    return { text: said, facts };
+  }
+  const lines = workflowResultLines(beat.result);
+  return {
+    text: lines.find((line) => line.label === null)?.value ?? null,
+    facts: lines.flatMap((line) =>
+      line.label === null ? [] : [{ label: line.label, value: line.value }],
+    ),
+  };
+}
+
 /**
  * The start of what an agent said, cut where a paragraph ends so no markup is left half open.
  * Null when all of it fits.

@@ -2,7 +2,7 @@ import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
   workflowRunChildren,
-  workflowAgentSummary,
+  workflowBeatOutput,
   isOwnWorkflowAnswer,
   workflowAnswer,
   workflowWithdrawal,
@@ -126,7 +126,7 @@ export function BeatCard(props: {
   const opener = props.onOpenThread;
   const thread = opener === null ? null : beat.thread;
   const child = beat.childRun;
-  const summary = workflowAgentSummary(beat);
+  const output = workflowBeatOutput(beat);
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const withdrawal = beat.kind === "ask" ? workflowWithdrawal(beat.result) : null;
   const running = beat.status === "running";
@@ -182,13 +182,15 @@ export function BeatCard(props: {
           {child.title}
         </Text>
       )}
-      {summary.said === null ? null : (
-        <Text className="text-sm text-foreground">{plain(summary.said)}</Text>
+      {output.text === null ? null : (
+        <Text className="text-sm text-foreground">
+          {beat.kind === "step" ? output.text : plain(output.text)}
+        </Text>
       )}
       {beat.status === "failed" && beat.detail !== null ? (
         <Text className="text-sm text-danger-foreground">{beat.detail}</Text>
       ) : null}
-      {answer === null ? <Facts facts={summary.facts} /> : null}
+      {answer === null ? <Facts facts={output.facts} /> : null}
       {thread === null && child === null ? null : (
         <View className="flex-row gap-2 pt-1">
           {thread === null ? null : (

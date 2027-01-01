@@ -17,7 +17,7 @@ import {
   buildWorkflowTimeline,
   workflowRunChildren,
   isOwnWorkflowAnswer,
-  workflowAgentSummary,
+  workflowBeatOutput,
   workflowAnswer,
   workflowChip,
   workflowWithdrawal,
@@ -228,7 +228,7 @@ export function BeatCard(props: {
   const { beat } = props;
   const opener = props.onOpenThread;
   const child = beat.childRun;
-  const summary = workflowAgentSummary(beat);
+  const output = workflowBeatOutput(beat);
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const withdrawal = beat.kind === "ask" ? workflowWithdrawal(beat.result) : null;
   const running = beat.status === "running";
@@ -279,9 +279,9 @@ export function BeatCard(props: {
           {child.title}
         </Text>
       )}
-      {summary.said === null ? null : (
+      {output.text === null ? null : (
         <Text fontSize={14} color={theme.foreground}>
-          {plain(summary.said)}
+          {beat.kind === "step" ? output.text : plain(output.text)}
         </Text>
       )}
       {beat.status === "failed" && beat.detail !== null ? (
@@ -289,7 +289,7 @@ export function BeatCard(props: {
           {beat.detail}
         </Text>
       ) : null}
-      {answer === null ? <Facts facts={summary.facts} /> : null}
+      {answer === null ? <Facts facts={output.facts} /> : null}
       {opener === null && child === null ? null : (
         <View layout={{ flexDirection: "row", gap: 8, paddingTop: 4 }}>
           {opener === null ? null : (
