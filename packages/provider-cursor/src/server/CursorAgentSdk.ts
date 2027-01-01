@@ -27,6 +27,11 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
 import { makeMcpLeaseCache } from "./mcpLeaseCache.ts";
+import {
+  type CursorWebTaskUpdate,
+  type CursorWebToolUpdate,
+  forwardCursorWebTools,
+} from "./webTools.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { type CursorWorkerEnvironment, cursorStoreRoot } from "./workerEnvironment.ts";
 
@@ -134,9 +139,11 @@ export interface CursorAgentSdkOpenInput {
   readonly env?: CursorWorkerEnvironment;
 }
 
-/** The SDK's updates for a run, with its connection state in the same order. */
+/** The SDK's updates for a run, with its connection state and web tool calls in the same order. */
 export type CursorAgentSdkUpdate =
   | InteractionUpdate
+  | CursorWebToolUpdate
+  | CursorWebTaskUpdate
   | ({ readonly type: "connection-state" } & SDKConnectionState);
 
 export interface CursorAgentSdkSendInput<Error> {
@@ -622,6 +629,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
   storeHome?: string,
 ) {
   const sdk = yield* CursorSdk.CursorSdk;
+  forwardCursorWebTools();
   const platform = yield* HostProcess.Platform;
   const storeLocation = (workspaceRef: string) =>
     storeHome === undefined

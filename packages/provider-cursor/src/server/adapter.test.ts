@@ -52,6 +52,7 @@ import {
   openCursorHarness,
 } from "./fakeCursorRunner.ts";
 import { loadCursorSqlite } from "./sdk.ts";
+import { cursorWebToolCall, type CursorWebToolUpdate } from "./webTools.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs. The server
@@ -433,8 +434,8 @@ describe("CursorAdapter", () => {
           Effect.succeed({
             agentId,
             runId,
-            // Cursor runs web search and fetch on its side: it lists the requests but sends no
-            // tool-call updates for them.
+            // Cursor lists the requests of tools the SDK leaves out, such as tool lookups and
+            // waits, but sends no tool-call updates for them.
             wait: Effect.gen(function* () {
               for (const [stepId, callCount] of [8, 8, 0].entries()) {
                 yield* emitDelta({ type: "step-started", stepId });
@@ -451,7 +452,7 @@ describe("CursorAdapter", () => {
           }),
       });
       const { terminal } = yield* thread.turn("hi");
-      assert.isFalse(cancelled, "the run was cancelled while it was still using web tools");
+      assert.isFalse(cancelled, "the run was cancelled while it was still using tools");
       assert.equal(terminal.status, "completed");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
@@ -1588,6 +1589,119 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("shows web searches and fetches, once across a reconnect, and settles open ones", () =>
+    Effect.gen(function* () {
+      const web = (
+        type: CursorWebToolUpdate["type"],
+        callId: string,
+        name: string,
+        raw: unknown,
+        modelCallId = "before-reconnect",
+      ): CursorWebToolUpdate => ({
+        type,
+        callId,
+        modelCallId,
+        toolCall: cursorWebToolCall(name, raw),
+      });
+      const search = { searchTerm: "mercury planet" };
+      const page = { url: "https://example.com" };
+      const missing = { url: "https://example.com/missing" };
+      const stopped = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCursorHarness({
+        onSend: Effect.fn("CursorWeb.onSend")(function* ({ emitDelta, agentId, runId }) {
+          const fetched = web("tool-call-completed", "fetch", "webFetchToolCall", {
+            args: page,
+            result: { success: { ...page, markdown: "x".repeat(50_000) } },
+          });
+          for (const update of [
+            web("tool-call-started", "search", "webSearchToolCall", { args: search }),
+            web("tool-call-started", "fetch", "webFetchToolCall", { args: page }),
+            fetched,
+            // After a reconnect Cursor starts the step's calls again, finished ones too.
+            web("tool-call-started", "search", "webSearchToolCall", { args: search }, "after"),
+            web("tool-call-started", "fetch", "webFetchToolCall", { args: page }, "after"),
+            { ...fetched, modelCallId: "after" },
+            web(
+              "tool-call-completed",
+              "search",
+              "webSearchToolCall",
+              {
+                args: search,
+                result: {
+                  success: {
+                    references: [
+                      {
+                        title: "Web search results",
+                        chunk:
+                          "Links:\n1. [[PDF] Mercury\n(planet)](https://example.org/Mercury_(planet))\n2. [Facts](https://example.org/facts)\n\nSynthesis:\n1. [Not a hit](https://example.org/other)",
+                      },
+                      {
+                        title: "Facts",
+                        url: "https://example.org/facts",
+                        chunk: "Full page text written to file: /tmp/facts.txt",
+                      },
+                    ],
+                  },
+                },
+              },
+              "after",
+            ),
+            web("tool-call-completed", "missing", "webFetchToolCall", {
+              args: missing,
+              result: { error: { ...missing, error: "404 Not Found" } },
+            }),
+            web("tool-call-started", "open", "webSearchToolCall", {
+              args: { searchTerm: "venus" },
+            }),
+          ]) {
+            yield* emitDelta(update);
+          }
+          return {
+            agentId,
+            runId,
+            wait: Deferred.await(stopped).pipe(Effect.as(cursorRunResult("cancelled"))),
+            cancel: Deferred.succeed(stopped, undefined).pipe(Effect.asVoid),
+          };
+        }),
+      });
+      const turn = yield* thread.startTurn("Look up Mercury.");
+      yield* turn.awaitStarted();
+      yield* turn.interrupt();
+      yield* turn.awaitTerminal();
+
+      assert.deepEqual(
+        harness
+          .turnItems(turn)
+          .flatMap((item) =>
+            item.type === "web_search"
+              ? [{ status: item.status, patterns: item.patterns, results: item.results }]
+              : [],
+          ),
+        [
+          {
+            status: "completed",
+            patterns: ["mercury planet"],
+            results: [
+              { title: "[PDF] Mercury (planet)", url: "https://example.org/Mercury_(planet)" },
+              { title: "Facts", url: "https://example.org/facts" },
+            ],
+          },
+          {
+            status: "completed",
+            patterns: [page.url],
+            results: [{ url: page.url, snippet: `${"x".repeat(500)}...` }],
+          },
+          {
+            status: "failed",
+            patterns: [missing.url],
+            results: [{ url: missing.url, snippet: "404 Not Found" }],
+          },
+          { status: "interrupted", patterns: ["venus"], results: undefined },
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("fills a Cursor Task child from its saved steps where live updates fell short", () =>
     Effect.gen(function* () {
       const { events, childThreadId } = yield* runCursorTaskTurn(
@@ -1617,6 +1731,15 @@ describe("CursorAdapter", () => {
           savedReadStep("open", "open.json"),
           savedReadStep("live", "live.json"),
           savedReadStep("saved", "saved.json"),
+          {
+            toolCall: {
+              toolCallId: "saved-fetch",
+              webFetchToolCall: {
+                args: { url: "https://example.com" },
+                result: { success: { url: "https://example.com", markdown: "Example" } },
+              },
+            },
+          },
           { assistantMessage: { text: "Saved answer." } },
         ],
       );
@@ -1625,6 +1748,8 @@ describe("CursorAdapter", () => {
         if (e.type !== "turn_item.updated" || e.turnItem.threadId !== childThreadId) continue;
         if (e.turnItem.type === "dynamic_tool")
           finalItems.set(e.turnItem.title ?? "", e.turnItem.status);
+        else if (e.turnItem.type === "web_search")
+          finalItems.set(e.turnItem.results?.[0]?.url ?? "", e.turnItem.status);
         else if (e.turnItem.type === "assistant_message")
           finalItems.set(e.turnItem.text, e.turnItem.status);
       }
@@ -1633,6 +1758,7 @@ describe("CursorAdapter", () => {
         "Read lost.json": "interrupted",
         "Read live.json": "completed",
         "Read saved.json": "completed",
+        "https://example.com": "completed",
         "Saved answer.": "completed",
       });
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
@@ -2148,6 +2274,70 @@ describe("CursorAdapter", () => {
       vi.setSystemTime(openedAt + 33 * 60_000);
       const blocked = yield* Effect.flip(send("two"));
       assert.deepEqual(CursorAgentSdk.blockedInlineMcpServers(blocked), ["t3-code"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("receives the web tool calls the SDK leaves out of its updates", () =>
+    Effect.gen(function* () {
+      const { home, backend } = yield* liveCursorEnv("cursor-web-tools-");
+      const str = (field: number, value: string) => protoField(field, Buffer.from(value));
+      // InteractionUpdate.tool_call_completed (3) > ToolCall (2) > one tool with args and result.
+      const completed = (callId: string, tool: number, args: Buffer, result: Buffer) =>
+        protoField(
+          3,
+          Buffer.concat([
+            str(1, callId),
+            protoField(
+              2,
+              protoField(tool, Buffer.concat([protoField(1, args), protoField(2, result)])),
+            ),
+          ]),
+        );
+      const url = "https://example.com";
+      backend.updates.push(
+        completed("lookup", 44, str(1, "cursor"), protoField(1)),
+        completed(
+          "fetch",
+          37,
+          str(1, url),
+          protoField(1, Buffer.concat([str(1, url), str(2, "Example Domain")])),
+        ),
+        // The SDK reports reads by itself, so this one ends the wait.
+        completed("read", 8, str(1, "README.md"), protoField(1)),
+      );
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const session = yield* Effect.acquireRelease(
+        runner.open({
+          operation: "create",
+          options: liveAgentOptions("composer-2", home, "cursor-web-tools", "auto-accept-edits"),
+          threadId: ThreadId.make("cursor-web-tools"),
+          providerSessionId: ProviderSessionId.make("cursor-web-tools"),
+        }),
+        (session) => Effect.ignore(session.close),
+      );
+      const received: Array<unknown> = [];
+      const done = yield* Deferred.make<void>();
+      const run = yield* session.send({
+        message: "Fetch example.com",
+        onDelta: (update) =>
+          Effect.suspend(() => {
+            if (update.type !== "tool-call-completed") return Effect.void;
+            if (update.callId === "read") return Deferred.succeed(done, undefined);
+            received.push(update.toolCall);
+            return Effect.void;
+          }),
+      });
+      yield* Deferred.await(done);
+      yield* run.cancel;
+      assert.deepEqual(received, [
+        {
+          type: "webFetch",
+          args: { query: url },
+          result: { status: "success", value: { results: [{ url, snippet: "Example Domain" }] } },
+        },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -2806,12 +2996,17 @@ const fakeCursorBackend = Effect.gen(function* () {
     Buffer.concat([Buffer.from([0x08, 0x01]), protoField(15, Buffer.from("ctx")), protoField(10)]),
   );
   const models = ["composer-2"];
-  const runFrame = Buffer.alloc(5 + requestContextExec.length);
-  runFrame.writeUInt32BE(requestContextExec.length, 1);
-  requestContextExec.copy(runFrame, 5);
+  const updates: Array<Buffer> = [];
+  const frame = (message: Buffer) => {
+    const framed = Buffer.alloc(5 + message.length);
+    framed.writeUInt32BE(message.length, 1);
+    message.copy(framed, 5);
+    return framed;
+  };
   const backend = {
     requestContext,
     models,
+    updates,
     teamPolicy: undefined as
       | { readonly blockAllMcp?: boolean; readonly allowOnly?: string }
       | undefined,
@@ -2862,7 +3057,8 @@ const fakeCursorBackend = Effect.gen(function* () {
           return;
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
-          response.write(runFrame);
+          response.write(frame(requestContextExec));
+          for (const update of updates) response.write(frame(protoField(1, update)));
           return;
         case "/aiserver.v1.BidiService/BidiAppend": {
           const appended = protoGet(Buffer.concat(chunks), 1);
