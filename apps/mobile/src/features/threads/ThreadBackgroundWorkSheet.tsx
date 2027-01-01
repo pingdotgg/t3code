@@ -3,6 +3,7 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
+  findBackgroundWorkTurnItem,
   makeBackgroundWorkTurnItemsSelector,
   presentPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -105,14 +106,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
     .filter((item) => !isPullRequestWatchTask(item))
     .map((item) => {
       const pending = byTask.get(item.taskId);
-      const itemKey = pending?.nativeItemId ?? item.taskId;
-      const turnItem = turnItems.findLast((candidate) =>
-        pending?.itemId === undefined
-          ? candidate.id === itemKey ||
-            candidate.nativeItemRef?.nativeId === itemKey ||
-            (candidate.type === "subagent" && candidate.subagentId === item.taskId)
-          : candidate.id === pending.itemId,
-      );
+      const turnItem = findBackgroundWorkTurnItem(pending ?? { taskId: item.taskId }, turnItems);
       const agent = turnItem?.type === "subagent" ? turnItem : undefined;
       const childThreadId = item.childThreadId ?? agent?.childThreadId ?? null;
       const remoteChild = agent?.remoteChild;

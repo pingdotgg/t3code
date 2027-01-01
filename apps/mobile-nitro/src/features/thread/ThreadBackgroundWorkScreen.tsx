@@ -12,8 +12,11 @@ import {
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
+  findBackgroundWorkTurnItem,
+  formatBackgroundWorkPillText,
   makeBackgroundWorkTurnItemsSelector,
   type PendingBackgroundWorkItem,
+  presentBackgroundWorkPill,
   presentPendingBackgroundWork,
   splitPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -122,13 +125,9 @@ function backgroundWorkSections(input: {
     .filter((item) => !isPullRequestWatchTask(item))
     .map((item) => {
       const pending = byTask.get(item.taskId);
-      const itemKey = pending?.nativeItemId ?? item.taskId;
-      const turnItem = input.turnItems.findLast((candidate) =>
-        pending?.itemId === undefined
-          ? candidate.id === itemKey ||
-            candidate.nativeItemRef?.nativeId === itemKey ||
-            (candidate.type === "subagent" && candidate.subagentId === item.taskId)
-          : candidate.id === pending.itemId,
+      const turnItem = findBackgroundWorkTurnItem(
+        pending ?? { taskId: item.taskId },
+        input.turnItems,
       );
       const agent = turnItem?.type === "subagent" ? turnItem : undefined;
       const childThreadId = item.childThreadId ?? agent?.childThreadId ?? null;
@@ -769,6 +768,54 @@ export function BackgroundWorkLines(props: {
         />
       ) : null}
     </>
+  );
+}
+
+/** Compact pill in ThreadStatusPills while the full background work bar is collapsed. */
+export function BackgroundWorkPill(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const tasks =
+    useAtomValue(
+      environmentThreadShells.threadShellAtom(props.threadRef),
+      (shell) => shell?.pendingBackgroundTasks,
+    ) ?? NO_TASKS;
+  const selectTurnItems = useMemo(() => makeBackgroundWorkTurnItemsSelector(tasks), [tasks]);
+  const turnItems = useAtomValue(
+    environmentThreadDetails.structureValueAtom(props.threadRef, selectTurnItems),
+  );
+  const pill = presentBackgroundWorkPill(tasks, turnItems, m);
+  const nowMs = useElapsedClock(props.threadRef.environmentId, pill?.startedAtMs ?? null);
+  if (pill === null) return null;
+  const text = formatBackgroundWorkPillText(pill, nowMs, m, locale);
+  return (
+    <Pressable onPress={props.onPress} accessibilityTitle={pill.accessibilityLabel}>
+      <GlassSurface
+        cornerRadius={22}
+        interactive
+        layout={{
+          height: 44,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingLeft: 12,
+          paddingRight: 12,
+        }}
+      >
+        <Icon
+          name={pill.waiting ? "circle.dashed.inset.filled" : "circle.dashed"}
+          size={13}
+          color={theme.foreground}
+        />
+        <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+          {text}
+        </Text>
+      </GlassSurface>
+    </Pressable>
   );
 }
 
