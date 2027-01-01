@@ -9,6 +9,7 @@ import {
   type OrchestrationV2Run,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ThreadProjection,
+  isNativeMaintenanceCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -76,19 +77,6 @@ export function isProviderSignOutPrompt(message: {
   readonly attachments: ReadonlyArray<ChatAttachment>;
 }): boolean {
   return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
-}
-
-export function isNativeMaintenanceCommand(message: {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?:
-    | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
-    | undefined;
-}): boolean {
-  return (
-    message.attachments.length === 0 &&
-    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
-  );
 }
 
 /**

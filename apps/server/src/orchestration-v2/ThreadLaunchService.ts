@@ -135,6 +135,8 @@ export interface ThreadLaunchInput {
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
+  /** Starts a new thread as a captain. */
+  readonly captain?: boolean;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -628,24 +630,29 @@ const make = Effect.gen(function* () {
         baseRef,
       });
     if (branch === undefined) return;
-    if (localBranches.includes(branch))
+    const isTemporary = isTemporaryWorktreeBranch(branch);
+    const blocking = yield* git.findBlockingBranch({
+      cwd,
+      branch,
+      localBranchNames: localBranches,
+      // A task folder picks a free name when only the case differs.
+      exactCase: taskPlan !== null || isTemporary,
+    });
+    if (blocking === undefined) return;
+    if (blocking.relation === "same")
       return yield* new ThreadLaunchBranchExistsError({
         projectId: project.id,
         projectTitle: project.title,
-        branch,
+        branch: blocking.name,
       });
     // Provisioning flattens temporary names that collide, so only explicit names are refused.
-    if (isTemporaryWorktreeBranch(branch)) return;
-    const conflictingBranch = localBranches.find(
-      (existing) => existing.startsWith(`${branch}/`) || branch.startsWith(`${existing}/`),
-    );
-    if (conflictingBranch !== undefined)
-      return yield* new ThreadLaunchBranchConflictError({
-        projectId: project.id,
-        projectTitle: project.title,
-        branch,
-        conflictingBranch,
-      });
+    if (isTemporary) return;
+    return yield* new ThreadLaunchBranchConflictError({
+      projectId: project.id,
+      projectTitle: project.title,
+      branch,
+      conflictingBranch: blocking.name,
+    });
   });
 
   const isNonGitProject: ThreadLaunchService["Service"]["isNonGitProject"] = Effect.fn(
@@ -1786,6 +1793,7 @@ const make = Effect.gen(function* () {
                 : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
+              ...(input.captain === true ? { captain: true } : {}),
               ...(input.importedNativeThread === undefined
                 ? {}
                 : { importedNativeThread: input.importedNativeThread }),
