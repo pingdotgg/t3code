@@ -795,6 +795,32 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       yield* Fiber.join(lateClaim);
       assert.isDefined(joinedGroup);
       assert.deepEqual(yield* groupOf(parent), joinedGroup);
+      // So does a thread that the user adds after the undo has read the group's members.
+      yield* setGroup(parent, null);
+      let addedTo: ThreadGroup | undefined;
+      const joinedAfterRead: typeof threads = {
+        ...threads,
+        getShellSnapshot: (input) =>
+          threads.getShellSnapshot(input).pipe(
+            Effect.tap(() =>
+              Effect.gen(function* () {
+                if (addedTo !== undefined) return;
+                addedTo = (yield* groupOf(parent)) ?? undefined;
+                yield* setGroup(beside, addedTo ?? null);
+              }).pipe(Effect.orDie),
+            ),
+          ),
+      };
+      yield* SpawnGroup.groupSpawnedThread(
+        agent(true),
+        joinedAfterRead,
+        parent,
+        () => Effect.fail("unsupported"),
+        "environment:laptop:thread:joined-after-read",
+      );
+      assert.isDefined(addedTo);
+      assert.deepEqual(yield* groupOf(beside), addedTo);
+      assert.deepEqual(yield* groupOf(parent), addedTo);
 
       // A group the agent chooses, or null, is for the new thread alone.
       const chosen = { id: "chosen", name: "Chosen" };

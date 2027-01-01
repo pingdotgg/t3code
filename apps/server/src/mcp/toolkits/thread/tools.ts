@@ -20,6 +20,8 @@ import {
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  OrchestratorMcpDelegationClaimsInput,
+  OrchestratorMcpDelegationClaimsResult,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   OrchestratorMcpModelSelection,
@@ -314,6 +316,18 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const ThreadDelegationClaimsTool = Tool.make("t3_thread_delegation_claims", {
+  ...commandTool,
+  description:
+    "List the threads here that claim a parent in `parentEnvironmentId`, or release the claims in `release` so those threads stand on their own.",
+  parameters: OrchestratorMcpDelegationClaimsInput,
+  success: OrchestratorMcpDelegationClaimsResult,
+  dependencies: [...commandTool.dependencies, RemoteDelegation.RemoteDelegation],
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
@@ -324,4 +338,5 @@ export const ThreadToolkit = Toolkit.make(
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,
+  ThreadDelegationClaimsTool,
 );
