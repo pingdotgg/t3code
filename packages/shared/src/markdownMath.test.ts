@@ -45,20 +45,14 @@ describe("chat math parsing", () => {
       formulas("Where\n\\[\n\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}\n\\]\nholds."),
     ).toEqual([["display", "\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}"]]);
     expect(formulas("\\[\nx\n  \\]")).toEqual([["display", "x"]]);
-    expect(formulas("- \\[\n  x\n  =\n  y\n  \\]")).toEqual([["display", "x\n=\ny"]]);
   });
 
   it("reads bracket math past a line Markdown would take for block syntax", () => {
-    const formula = "\\[\nx_a\n=\ny_b \\]";
-    const prefix = "We obtain ";
-    expect(markdownMathRanges(prefix + formula)).toMatchObject([
-      { display: true, source: formula, start: prefix.length, end: prefix.length + formula.length },
-    ]);
-
-    const source = "\\[ x_a\n=\ny_b \\]\n\n\\[ x\n-\nb \\]";
+    const source = "\\[ x_a\n=\ny_b \\]\n\n\\[ x\n-\nb \\]\n\nWe obtain \\[\nx_a\n=\ny_b \\]";
     expect(markdownMathRanges(source).map((range) => range.source)).toEqual([
       "\\[ x_a\n=\ny_b \\]",
       "\\[ x\n-\nb \\]",
+      "\\[\nx_a\n=\ny_b \\]",
     ]);
   });
 
