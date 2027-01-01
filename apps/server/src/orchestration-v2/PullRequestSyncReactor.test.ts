@@ -1175,11 +1175,18 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
-      name: "a captured create whose heredoc body has quotes and a parenthesis",
+      name: "a captured create after a quoted capture and a heredoc, printed with printf",
       input:
-        'git push -u origin feature\nPR_URL="$(gh pr create --title "x" --body "$(cat <<\'EOF-1\'\nDon\'t drop :) or "\n  EOF-1\nEOF-1\n)")"\necho "$PR_URL"',
+        'BRANCH="$(git branch --show-current)"\ncat > /tmp/b.md <<\'EOF-1\'\nDon\'t drop :) or "\n  EOF-1\nEOF-1\nPR_URL="$(cd app && gh pr create --title "Release 124" --body-file /tmp/b.md | tail -1)"\nprintf \'%s\\n\' "$PR_URL"',
       output: "https://github.com/owner/repository/pull/124",
       linked: [124],
+    },
+    {
+      name: "a failed captured create whose echo is skipped, then a view of another branch",
+      input:
+        'PR_URL="$(gh pr create --fill)" && echo "$PR_URL"; gh pr view other --json url --jq .url',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
     },
     {
       name: "a captured create the script never prints, beside a read in quoted words",
@@ -1187,6 +1194,13 @@ describe("PullRequestSyncReactor", () => {
         "NEW=\"$(gh pr create --fill)\" && echo \"$('gh' 'pr' 'view' 'other' '--json' 'url' '-q' '.url')\"",
       output: "https://github.com/owner/repository/pull/124",
       linked: [],
+    },
+    {
+      name: "a base branch read into a quoted variable before a plain create",
+      input:
+        'BASE="$(gh api repos/owner/repository --jq .default_branch)" && gh pr create --base "$BASE" --fill',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [124],
     },
     {
       name: "a read with no create",
