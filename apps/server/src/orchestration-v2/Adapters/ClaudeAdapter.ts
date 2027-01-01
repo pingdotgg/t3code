@@ -3966,7 +3966,7 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
       if (reads > 0 && !stopped) break;
       const cursor = claudeTurnCursor(previous);
       if (cursor !== null) return cursor;
-      if (!stopped || reads === 4 || input.readEarlierTurn === undefined) break;
+      if (!stopped || reads === 19 || input.readEarlierTurn === undefined) break;
       const earlier = yield* input.readEarlierTurn(previous);
       turn = previous;
       message = earlier.messages.find(({ role }) => role === "user");
@@ -18792,10 +18792,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const wakeStart = drained.findLast((entry) => isClaudeRootTurnFrame(entry));
                 const wakeSource =
                   wakeStart === undefined ? undefined : bufferedWakeSources.get(wakeStart);
+                // Claude starts no turn for a workflow the user stopped, unlike for a stopped agent.
+                const onlyStoppedWorkflows = drained.every(
+                  (entry) =>
+                    entry.type === "system" &&
+                    entry.subtype === "task_notification" &&
+                    entry.status === "stopped" &&
+                    workflowStops.has(entry.task_id),
+                );
                 if (
                   wakeAbsorbed ||
                   (!context.nativeWakeStarted &&
-                    (hasOpaqueTaskNotification || (querySession.streamEnded && !turnInput.resume)))
+                    (hasOpaqueTaskNotification ||
+                      ((onlyStoppedWorkflows || querySession.streamEnded) && !turnInput.resume)))
                 ) {
                   const completedAt = yield* DateTime.now;
                   yield* finalizeActiveTurn({ context, status: "completed", completedAt });
