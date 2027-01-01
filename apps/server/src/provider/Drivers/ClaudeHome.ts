@@ -251,11 +251,17 @@ export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationG
     const path = yield* Path.Path;
     // Resuming needs only the session files, so instances whose homes or `projects` folders are linked
     // to one place can resume each other's sessions even when each keeps its own login.
-    const sessionsPath = path.join(yield* canonicalClaudeHomePath(config, environment), "projects");
-    const canonicalSessionsPath = yield* fileSystem
-      .realPath(sessionsPath)
-      .pipe(Effect.orElseSucceed(() => sessionsPath));
-    return `claude:sessions:${canonicalSessionsPath}`;
+    const sessionsPath = yield* fileSystem
+      .realPath(path.join(yield* resolveClaudeHomePath(config, environment), "projects"))
+      .pipe(
+        // A new home has no `projects` folder until its first session.
+        Effect.catch(() =>
+          canonicalClaudeHomePath(config, environment).pipe(
+            Effect.map((home) => path.join(home, "projects")),
+          ),
+        ),
+      );
+    return `claude:sessions:${sessionsPath}`;
   },
 );
 

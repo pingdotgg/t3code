@@ -59,9 +59,9 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-sessions-" });
-          const [personal, work, separate] = ["personal", "work", "separate"].map((name) =>
-            path.join(root, name),
-          ) as [string, string, string];
+          const personal = path.join(root, "personal");
+          const work = path.join(root, "work");
+          const separate = path.join(root, "separate");
           yield* fileSystem.makeDirectory(path.join(personal, "projects"), { recursive: true });
           yield* fileSystem.makeDirectory(work);
           yield* fileSystem.makeDirectory(path.join(separate, "projects"), { recursive: true });
