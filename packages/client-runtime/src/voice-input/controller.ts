@@ -710,7 +710,7 @@ export class VoiceInputController {
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
       const transcription = this.transcription;
-      const recordingUri = this.recordingUri;
+      let recordingUri = this.recordingUri;
       if (this.recordingHandler && recordingUri && this.transcriptionAbortController) {
         if (this.dependencies.readDraft()?.ownerKey !== this.capturedDraft?.ownerKey) {
           this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
@@ -750,6 +750,8 @@ export class VoiceInputController {
             try {
               if (transcription.streaming) return await transcription.streaming.finish({ signal });
             } catch (error) {
+              // The web recorder saves a streamed recording only once its stream has failed.
+              recordingUri ??= this.dependencies.recorder.uri;
               if (signal.aborted || !recordingUri) throw error;
             }
             fromFile = true;
