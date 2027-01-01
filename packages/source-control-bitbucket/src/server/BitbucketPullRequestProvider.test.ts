@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 
@@ -176,6 +178,65 @@ it.effect("reads checks and PR state without diff, mergeability, or permission r
       retryAt: 120_000,
     });
   }),
+);
+
+it.effect.each(["detail", "checks"] as const)(
+  "shares the pull request and status requests of overlapping reads (%s first)",
+  (first) =>
+    Effect.gen(function* () {
+      const pullRequest = Result.getOrThrow(
+        decodePullRequestJson(`{
+        "id": 1, "title": "Merged", "state": "MERGED",
+        "source": { "branch": { "name": "feature" } },
+        "destination": { "branch": { "name": "main" } },
+        "created_on": "2026-09-16T00:00:00Z", "updated_on": "2026-09-16T00:00:00Z",
+        "links": { "html": { "href": "https://bitbucket.org/acme/web/pull-requests/1" } }
+      }`),
+      );
+      const calls = { getPullRequest: 0, listChecks: 0 };
+      const answer = yield* Deferred.make<void>();
+      const counted = <A>(name: keyof typeof calls, value: A) =>
+        Effect.suspend(() => {
+          calls[name] += 1;
+          return Effect.as(Deferred.await(answer), value);
+        });
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
+            getPullRequest: () => counted("getPullRequest", pullRequest),
+            listChecks: () =>
+              counted("listChecks", [
+                { name: "build", status: "success" as const, description: null, url: null },
+              ]),
+            getDiffStat: () => Effect.succeed({ additions: 1, deletions: 0, changedFiles: 1 }),
+            getMergeability: () => Effect.succeed("mergeable" as const),
+            getRepositoryPermission: () => Effect.succeed(true),
+          }),
+        ),
+      );
+      const readChecks = provider.getChangeRequestChecks;
+      const readSummary = provider.getChangeRequestSummary;
+      if (readChecks === undefined || readSummary === undefined) {
+        return yield* Effect.die("checks or summary read missing");
+      }
+      const input = { cwd: "/repo", repository: "acme/web", host: "bitbucket.org", number: 1 };
+      const reads = {
+        detail: Effect.asVoid(provider.getChangeRequest(input)),
+        checks: Effect.asVoid(readChecks(input)),
+        summary: Effect.asVoid(readSummary(input)),
+      };
+      const order =
+        first === "detail" ? (["detail", "checks"] as const) : (["checks", "detail"] as const);
+      const running = yield* Effect.forEach([...order, "summary"] as const, (name) =>
+        Effect.forkChild(reads[name], { startImmediately: true }),
+      );
+      yield* Deferred.succeed(answer, undefined);
+      yield* Fiber.joinAll(running);
+      expect(calls).toEqual({ getPullRequest: 1, listChecks: 1 });
+      // Nothing is held after the answer.
+      yield* readChecks(input);
+      expect(calls).toEqual({ getPullRequest: 2, listChecks: 2 });
+    }),
 );
 
 it.effect("reads diffstat and conflicts once per commit pair and retries a failed read", () =>

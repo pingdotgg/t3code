@@ -229,8 +229,40 @@ export const make = Effect.gen(function* () {
   const diffStats = yield* commitPairCache(api.getDiffStat);
   const conflicts = yield* commitPairCache(api.getMergeability);
 
+  // A row asks for detail and checks together and sync asks for the summary, and each reads the
+  // pull request and its statuses. Reads that overlap share one request; nothing is held once
+  // it answers, and a write drops the running ones so a read after it asks the host again.
+  const whileRunning = <A>(
+    read: (
+      target: PullRequestTarget,
+    ) => Effect.Effect<A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
+  ) =>
+    Cache.makeWith((target: PullRequestTarget) => read(target), {
+      capacity: COMMIT_READ_CAPACITY,
+      timeToLive: () => Duration.zero,
+    });
+  const runningPullRequests = yield* whileRunning(api.getPullRequest);
+  const runningChecks = yield* whileRunning(api.listChecks);
+  const targetOf = ({ repository, number }: PullRequestTarget): PullRequestTarget => ({
+    repository,
+    number,
+  });
+  const getPullRequest = (target: PullRequestTarget) =>
+    Cache.get(runningPullRequests, targetOf(target));
+  const listChecks = (target: PullRequestTarget) => Cache.get(runningChecks, targetOf(target));
+  const writing =
+    <I extends PullRequestTarget, A, E>(write: (input: I) => Effect.Effect<A, E>) =>
+    (input: I): Effect.Effect<A, E> => {
+      const target = targetOf(input);
+      const forget = Effect.andThen(
+        Cache.invalidate(runningPullRequests, target),
+        Cache.invalidate(runningChecks, target),
+      );
+      return forget.pipe(Effect.andThen(write(input)), Effect.ensuring(forget));
+    };
+
   const pullRequestWithCommitReads = (target: PullRequestTarget) =>
-    api.getPullRequest(target).pipe(
+    getPullRequest(target).pipe(
       Effect.flatMap((pullRequest) => {
         const { headSha, baseSha } = pullRequest;
         const pair = headSha === null || baseSha === null ? null : { ...target, headSha, baseSha };
@@ -279,17 +311,24 @@ export const make = Effect.gen(function* () {
         ),
 
     getChangeRequestChecks: (input) =>
-      Effect.all([api.getPullRequest(input), api.listChecks(input)], { concurrency: 2 }).pipe(
+      Effect.all([getPullRequest(input), listChecks(input)], { concurrency: 2 }).pipe(
         Effect.map(([pullRequest, checks]) => ({ state: pullRequest.state, checks })),
         Effect.mapError(fail("getChangeRequestChecks")),
       ),
 
     getCheckLogs: (input) => api.readCheckLogs(input).pipe(Effect.mapError(fail("getCheckLogs"))),
 
-    rerunChecks: (input) => api.rerunChecks(input).pipe(Effect.mapError(fail("rerunChecks"))),
+    // A rerun names checks, not a pull request, so every running status read is dropped.
+    rerunChecks: (input) =>
+      api
+        .rerunChecks(input)
+        .pipe(
+          Effect.mapError(fail("rerunChecks")),
+          Effect.ensuring(Cache.invalidateAll(runningChecks)),
+        ),
 
     getChangeRequestPreview: (input) =>
-      api.getPullRequest({ repository: input.repository, number: input.number }).pipe(
+      getPullRequest(input).pipe(
         Effect.mapError(fail("getChangeRequestPreview")),
         Effect.map((pullRequest) => ({
           number: pullRequest.number,
@@ -308,7 +347,7 @@ export const make = Effect.gen(function* () {
         [
           pullRequestWithCommitReads(target),
           // Null keeps the last known checks state; an empty list would claim no checks exist.
-          recoverRead(api.listChecks(target), null),
+          recoverRead(listChecks(target), null),
           recoverRead(api.getRepositoryPermission(target), true),
         ],
         { concurrency: 3 },
@@ -345,7 +384,7 @@ export const make = Effect.gen(function* () {
       const target = { repository: input.repository, number: input.number };
       // Statuses stay: sync's snapshot feeds the checks badge and a new watch's pending state.
       return Effect.all(
-        [pullRequestWithCommitReads(target), recoverRead(api.listChecks(target), null)],
+        [pullRequestWithCommitReads(target), recoverRead(listChecks(target), null)],
         { concurrency: 2 },
       ).pipe(
         Effect.mapError(fail("getChangeRequestSummary")),
@@ -370,7 +409,7 @@ export const make = Effect.gen(function* () {
       const target = { repository: input.repository, number: input.number };
       return Effect.all(
         [
-          api.getPullRequest(target),
+          getPullRequest(target),
           recoverRead(api.listComments(target), { comments: [], threads: [], truncated: true }),
           recoverRead(api.listCommits(target), []),
         ],
@@ -427,7 +466,7 @@ export const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(fail("listReviewerCandidates"))),
 
-    setReviewerRequest: (input) =>
+    setReviewerRequest: writing((input) =>
       api
         .setReviewerRequest({
           repository: input.repository,
@@ -436,8 +475,9 @@ export const make = Effect.gen(function* () {
           requested: input.requested,
         })
         .pipe(Effect.mapError(fail("setReviewerRequest"))),
+    ),
 
-    runAction: (input) =>
+    runAction: writing((input) =>
       api
         .runAction({
           repository: input.repository,
@@ -449,8 +489,9 @@ export const make = Effect.gen(function* () {
           Effect.mapError(fail("runAction")),
           Effect.map((pullRequest) => pullRequest && toActionSummary(pullRequest)),
         ),
+    ),
 
-    updateChangeRequest: (input) =>
+    updateChangeRequest: writing((input) =>
       api
         .updateChangeRequest({
           repository: input.repository,
@@ -459,13 +500,15 @@ export const make = Effect.gen(function* () {
           body: input.body,
         })
         .pipe(Effect.mapError(fail("updateChangeRequest"))),
+    ),
 
-    comment: (input) =>
+    comment: writing((input) =>
       api
         .comment({ repository: input.repository, number: input.number, body: input.body })
         .pipe(Effect.mapError(fail("comment"))),
+    ),
 
-    updateComment: (input) =>
+    updateComment: writing((input) =>
       api
         .updateComment({
           repository: input.repository,
@@ -474,8 +517,9 @@ export const make = Effect.gen(function* () {
           body: input.body,
         })
         .pipe(Effect.mapError(fail("updateComment"))),
+    ),
 
-    submitReview: (input) =>
+    submitReview: writing((input) =>
       api
         .submitReview({
           repository: input.repository,
@@ -485,8 +529,9 @@ export const make = Effect.gen(function* () {
           comments: input.comments,
         })
         .pipe(Effect.mapError(fail("submitReview"))),
+    ),
 
-    replyToThread: (input) =>
+    replyToThread: writing((input) =>
       api
         .replyToComment({
           repository: input.repository,
@@ -495,6 +540,7 @@ export const make = Effect.gen(function* () {
           body: input.body,
         })
         .pipe(Effect.mapError(fail("replyToThread"))),
+    ),
 
     setReaction: () =>
       Effect.fail(
@@ -506,7 +552,7 @@ export const make = Effect.gen(function* () {
         }),
       ),
 
-    setThreadResolution: (input) =>
+    setThreadResolution: writing((input) =>
       api
         .setCommentResolution({
           repository: input.repository,
@@ -515,6 +561,7 @@ export const make = Effect.gen(function* () {
           resolved: input.resolved,
         })
         .pipe(Effect.mapError(fail("setThreadResolution"))),
+    ),
   };
 
   return provider;

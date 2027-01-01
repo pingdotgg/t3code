@@ -34,6 +34,7 @@ import {
   type PullRequestCommentUpdateInput,
   type PullRequestDetail,
   type PullRequestPreview,
+  type PullRequestCapabilities,
   type PullRequestChecks,
   type PullRequestDiffFileContentsInput,
   type PullRequestDiffFileContentsResult,
@@ -155,19 +156,10 @@ const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 const CHECKS_CACHE_TTL = Duration.seconds(15);
-// A pull request closed this long ago is rarely reopened, so sync stops reading it, as it does
-// merged ones. A reader that sees it open, or a requested refresh, still reads it at once.
-export const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
-// An ended pull request whose checks all passed has nothing left to wait for, so its detail and
-// checks are held this long. A refresh, a write or a finished turn still drops them at once.
-const SETTLED_CACHE_TTL = Duration.hours(6);
-const hasEnded = (
-  state: PullRequestState,
-  closedAt: string | null | undefined,
-  nowMs: number,
-): boolean =>
-  state === "merged" ||
-  (state === "closed" && nowMs - Date.parse(closedAt ?? "") >= CLOSED_FINAL_AFTER_MS);
+// Merged is final on every host. Closed is final only where the host cannot reopen it, like a
+// declined Bitbucket pull request; elsewhere a reader has to be able to see it open again.
+const isFinalState = (state: PullRequestState, capabilities: PullRequestCapabilities) =>
+  state === "merged" || (state === "closed" && !capabilities.actions.includes("reopen"));
 // A failed or cancelled check can be run again and a placeholder stands for an unread one, so
 // only checks that passed count. No checks at all is for the caller to tell from a failed read.
 const checksPassed = (read: Pick<PullRequestChecks, "checks" | "workflowApprovalsRequired">) =>
@@ -223,6 +215,7 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
+const checksSettle = Symbol("pullRequestChecksSettle");
 const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
@@ -4106,12 +4099,13 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * `checksAskedAt` marks checks taken from a detail read and only sets when the entry expires.
-   * Clients compare `observedAt`.
+   * `checksAskedAt` only sets when the entry expires. Clients compare `observedAt`.
+   * `checksSettle` is decided once per host read: a final pull request whose checks all passed.
    */
   type HeldChecks = PullRequestChecks & {
     readonly observedAt: number;
     readonly [checksAskedAt]?: number;
+    readonly [checksSettle]?: true;
   };
   type ChecksRead = Effect.Effect<HeldChecks, PullRequestError>;
   // GitHub's detail includes the same checks, so a read of them waits for a detail read that runs
@@ -4135,20 +4129,40 @@ const make = Effect.gen(function* () {
         observedAt,
         [checksAskedAt]: askedAt,
         ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
+        ...(checks.length > 0 && settleableDetails.has(detail.value.value)
+          ? { [checksSettle]: true as const }
+          : {}),
       };
     });
-  // Checks of ended pull requests that all passed, so showing one again asks the host nothing.
-  // A finished turn empties it, because a command in it may have started them again, and a
-  // read from before the turn ended settles nothing: a merged pull request keeps its key.
-  const settledChecks = new Map<string, HeldChecks>();
-  let lastTurnRefreshAt = Number.NEGATIVE_INFINITY;
-  // A detail read can answer a failed checks read with no checks, so an empty list from one
-  // settles only once a checks read, which fails instead, has found none either.
-  const isSettledDetail = (key: string, detail: PullRequestDetail, nowMs: number) =>
-    hasEnded(detail.state, detail.closedAt, nowMs) &&
-    (detail.observedAt ?? nowMs) > lastTurnRefreshAt &&
-    checksPassed(detail) &&
-    (detail.checks.length > 0 || settledChecks.has(key));
+  // A final pull request whose checks all passed is held until a refresh or a write moves its
+  // key. A turn may have run the host's CLI, so it drops what its own projects hold, by time:
+  // a merged pull request keeps its key, and a read from before the turn must not settle after.
+  const turnEndedAt = new Map<ProjectId, number>();
+  const isAfterTurn = (projectId: ProjectId, observedAt: number | undefined) =>
+    (observedAt ?? Number.NEGATIVE_INFINITY) >
+    (turnEndedAt.get(projectId) ?? Number.NEGATIVE_INFINITY);
+  const makeSettledRead = <A extends { readonly observedAt?: number | undefined }>() => {
+    const held = new Map<string, A>();
+    return {
+      get: (key: string, projectId: ProjectId) => {
+        const value = held.get(key);
+        return value !== undefined && isAfterTurn(projectId, value.observedAt) ? value : undefined;
+      },
+      set: (key: string, value: A) => {
+        held.delete(key);
+        if (held.size >= LINKED_READ_CAPACITY) {
+          const oldest = held.keys().next().value;
+          if (oldest !== undefined) held.delete(oldest);
+        }
+        held.set(key, value);
+      },
+      clear: () => held.clear(),
+    };
+  };
+  const settledChecks = makeSettledRead<HeldChecks>();
+  const settledDetails = makeSettledRead<PullRequestDetail>();
+  // Decided once per host read, so a cached detail is not scanned each time it is served.
+  const settleableDetails = new WeakSet<PullRequestDetail>();
   const checksCache = yield* Cache.makeWith(
     (key: string) => {
       const input = refOfCacheKey(key);
@@ -4166,16 +4180,14 @@ const make = Effect.gen(function* () {
                 .pipe(
                   Effect.mapError(toPullRequestError("checks")),
                   observeRead,
-                  Effect.map(
-                    ({
-                      value,
-                      observedAt,
-                    }): PullRequestChecks & { readonly observedAt: number } => ({
-                      ...value,
-                      checks: value.checks.map(({ nativeId: _, ...check }) => check),
-                      observedAt,
-                    }),
-                  ),
+                  Effect.map(({ value, observedAt }): HeldChecks => ({
+                    ...value,
+                    checks: value.checks.map(({ nativeId: _, ...check }) => check),
+                    observedAt,
+                    ...(isFinalState(value.state, project.api.capabilities) && checksPassed(value)
+                      ? { [checksSettle]: true as const }
+                      : {}),
+                  })),
                   (read) => orChecksOfRunningDetail(project.api.kind, key, read),
                 ),
         ),
@@ -4231,6 +4243,9 @@ const make = Effect.gen(function* () {
       return detailUncached(ref).pipe(
         Effect.tap(
           Effect.fn("PullRequestService.recordDetailStats")(function* (value: PullRequestDetail) {
+            if (isFinalState(value.state, value.capabilities) && checksPassed(value)) {
+              settleableDetails.add(value);
+            }
             // GitHub and Azure detail include the same checks; the checks TTL counts from their observation.
             // Azure detail answers a failed policy read with no checks, which must not be cached.
             if (
@@ -4243,7 +4258,9 @@ const make = Effect.gen(function* () {
                 state: value.state,
                 checks: value.checks,
                 observedAt: value.observedAt,
-                [checksAskedAt]: value.observedAt,
+                ...(value.checks.length > 0 && settleableDetails.has(value)
+                  ? { [checksSettle]: true as const }
+                  : {}),
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}
                   : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
@@ -4267,60 +4284,36 @@ const make = Effect.gen(function* () {
     },
     {
       capacity: LINKED_READ_CAPACITY,
-      timeToLive: (exit, key) => {
-        if (!Exit.isSuccess(exit)) return Duration.zero;
-        const now = clock.currentTimeMillisUnsafe();
-        return isSettledDetail(key, exit.value, now)
-          ? Duration.millis(
-              Math.max(
-                0,
-                (exit.value.observedAt ?? now) + Duration.toMillis(SETTLED_CACHE_TTL) - now,
-              ),
-            )
-          : detailTimeToLive(exit.value.state);
-      },
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
     },
   );
   const checks = (input: CredentialRef) => {
     const key = refCacheKey(input);
     return Effect.suspend(() => {
-      const held = settledChecks.get(key);
-      const startedAt = clock.currentTimeMillisUnsafe();
-      if (
-        held !== undefined &&
-        startedAt - held.observedAt < Duration.toMillis(SETTLED_CACHE_TTL)
-      ) {
-        return Effect.succeed<HeldChecks | null>(held);
-      }
+      const held = settledChecks.get(key, input.projectId);
+      if (held !== undefined) return Effect.succeed<HeldChecks | null>(held);
       return Cache.get(checksCache, key).pipe(
-        Effect.tap(
-          Effect.fnUntraced(function* (value) {
+        Effect.tap((value) => {
+          if (
+            value === null ||
+            value[checksSettle] !== true ||
+            !isAfterTurn(input.projectId, value.observedAt)
+          ) {
+            return Effect.void;
+          }
+          settledChecks.set(key, value);
+          // A detail without checks waited for this read to tell none from unread.
+          return Effect.map(Cache.getSuccess(detailCache, key), (detail) => {
             if (
-              value === null ||
-              (value.checks.length === 0 && value[checksAskedAt] !== undefined) ||
-              value.observedAt <= lastTurnRefreshAt ||
-              !checksPassed(value) ||
-              !hasEnded(
-                value.state,
-                lastGoodSummary.peek(key)?.closedAt,
-                clock.currentTimeMillisUnsafe(),
-              )
+              Option.isSome(detail) &&
+              settleableDetails.has(detail.value) &&
+              isAfterTurn(input.projectId, detail.value.observedAt)
             ) {
-              return;
+              settledDetails.set(key, detail.value);
             }
-            settledChecks.delete(key);
-            if (settledChecks.size >= LINKED_READ_CAPACITY) {
-              const oldest = settledChecks.keys().next().value;
-              if (oldest !== undefined) settledChecks.delete(oldest);
-            }
-            settledChecks.set(key, value);
-            // The detail read before these checks was stored on the short lifetime; storing it
-            // again gives it the settled one, so it is not read a second time.
-            const detail = yield* Cache.getSuccess(detailCache, key);
-            if (Option.isNone(detail) || detail.value.checks.length > 0) return;
-            yield* Cache.set(detailCache, key, detail.value);
-          }),
-        ),
+          });
+        }),
       );
     });
   };
@@ -4422,11 +4415,33 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
+  const settleDetail = (key: string, projectId: ProjectId, value: PullRequestDetail) => {
+    if (!settleableDetails.has(value) || !isAfterTurn(projectId, value.observedAt)) return;
+    // A detail read can answer a failed checks read with no checks, so an empty list settles
+    // only once a checks read, which fails instead, has found none either.
+    if (value.checks.length === 0) {
+      if (settledChecks.get(key, projectId) !== undefined) settledDetails.set(key, value);
+      return;
+    }
+    settledDetails.set(key, value);
+    if (value.observedAt === undefined) return;
+    settledChecks.set(key, {
+      state: value.state,
+      checks: value.checks,
+      observedAt: value.observedAt,
+      ...(value.workflowApprovalsRequired === undefined
+        ? {}
+        : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
+    });
+  };
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
+    const settled = settledDetails.get(key, input.projectId);
+    if (settled !== undefined) return Effect.succeed(settled);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
     const read = Cache.get(detailCache, key).pipe(
       Effect.tap((value) => {
+        settleDetail(key, input.projectId, value);
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
         return noteDetailReading(input, summary).pipe(
@@ -4995,6 +5010,7 @@ const make = Effect.gen(function* () {
     listingsEpoch = ++epochCounter;
     everyRefEpoch = listingsEpoch;
     settledChecks.clear();
+    settledDetails.clear();
     everyFileRevisionEpoch = ++epochCounter;
     clearFullWorkspaceRepoIndex();
     viewersByHost = new Map();
@@ -5021,8 +5037,6 @@ const make = Effect.gen(function* () {
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
     yield* Cache.invalidateAll(detailCache);
-    lastTurnRefreshAt = yield* Clock.currentTimeMillis;
-    settledChecks.clear();
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
@@ -5088,9 +5102,11 @@ const make = Effect.gen(function* () {
       }
     }
     const epoch = ++epochCounter;
+    const endedAt = yield* Clock.currentTimeMillis;
     // A push can open or move a PR; a plain turn waits for the listing TTL to spare the API quota.
     if (options?.pushed === true) listingsEpoch = Math.max(listingsEpoch, epoch);
     for (const affectedProjectId of affectedProjectIds) {
+      turnEndedAt.set(affectedProjectId, endedAt);
       bumpProjectEpoch(affectedProjectId, epoch);
       yield* readCache.invalidate(`project:${affectedProjectId}`);
     }
