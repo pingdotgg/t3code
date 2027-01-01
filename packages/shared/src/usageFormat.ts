@@ -309,8 +309,26 @@ export function formatDateTimeShort(
 ): string {
   const date = new Date(instant);
   if (Number.isNaN(date.getTime())) return instant;
-  return dateTimeFormatter(formatLocale(locale), {
+  const dateHourFormat = dateTimeFormatter(formatLocale(locale), {
     ...(timeZone === undefined ? {} : { timeZone }),
+    month: "short",
+    day: "numeric",
+    ...hourOptions(hour12),
+  });
+  return formatHour(dateHourFormat, date, hour12);
+}
+
+/** Rolling windows open and close mid-hour; `formatDateTimeShort` rounds to the hour bucket. */
+export function formatWindowBoundShort(
+  instant: string,
+  timeZone: string,
+  hour12: boolean,
+  locale?: string,
+): string {
+  const date = new Date(instant);
+  if (Number.isNaN(date.getTime())) return instant;
+  return dateTimeFormatter(formatLocale(locale), {
+    timeZone,
     month: "short",
     day: "numeric",
     ...hourOptions(hour12),
