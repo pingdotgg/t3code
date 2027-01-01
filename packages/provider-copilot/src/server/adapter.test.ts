@@ -1,6 +1,10 @@
 import { CopilotClient } from "@microsoft/copilot-sdk";
 import { assert, describe, it, vi } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { TOOL_STOPPED_AWAITING_APPROVAL } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -1183,6 +1187,40 @@ describe("CopilotAdapter", () => {
           const userText = "$review this";
           const text = `Earlier conversation:\nUser: $deploy the release\n\nUser message:\n${userText}`;
           yield* thread.turn(text, { inlineContextLength: text.length - userText.length });
+          assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
+          assert.notInclude(sent[1]?.prompt, "DEPLOY INSTRUCTIONS");
+        }),
+      ),
+    );
+
+    it.effect("loads a skill from the comment on a quoted reply, not from the reply", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const sent: Array<CopilotMessageOptions> = [];
+          const { copilot, thread } = yield* open({
+            onSend: (session, message) => {
+              sent.push(message);
+              session.reply(message, "ok");
+            },
+          });
+          yield* thread.turn("hello");
+          copilot.session.skills = { deploy: "DEPLOY INSTRUCTIONS", review: "REVIEW INSTRUCTIONS" };
+          yield* thread.turn(
+            expandAssistantCitationsForProvider(
+              serializeAssistantCitation({
+                version: 1,
+                environmentId: EnvironmentId.make("environment-1"),
+                threadId: ThreadId.make("thread-1"),
+                messageId: MessageId.make("message-1"),
+                text: "I ran $deploy for you.",
+                start: 0,
+                end: 22,
+                prefix: "",
+                suffix: "",
+                comment: "$review that",
+              }),
+            ),
+          );
           assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
           assert.notInclude(sent[1]?.prompt, "DEPLOY INSTRUCTIONS");
         }),

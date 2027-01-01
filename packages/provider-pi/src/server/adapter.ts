@@ -8,6 +8,7 @@ import {
   createScopeStopper,
   exitSignalFromCause,
 } from "@t3tools/shared/AgentScope";
+import { quotedRangesOfExpandedCitations } from "@t3tools/shared/assistantCitations";
 import { markdownCodeRanges } from "@t3tools/shared/markdownLinks";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { commandDescription } from "@t3tools/shared/toolActivity";
@@ -421,6 +422,17 @@ interface PiCustomAnswerRoute {
   readonly followUpTitlePrefix: string;
 }
 
+/** Sorted and disjoint, as the extension's boundary count needs. */
+function mergeRanges(ranges: ReadonlyArray<{ readonly start: number; readonly end: number }>) {
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const { start, end } of ranges.toSorted((a, b) => a.start - b.start)) {
+    const last = merged.at(-1);
+    if (last !== undefined && start <= last.end) last.end = Math.max(last.end, end);
+    else merged.push({ start, end });
+  }
+  return merged;
+}
+
 function piApprovalRequestKind(title: string): "command" | "file-change" {
   const toolName = /^Allow (\S+)\?$/.exec(title)?.[1];
   return toolName !== undefined &&
@@ -799,10 +811,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const id = `t3-prompt-${nextPromptId++}`;
         const message = String(prompt.record["message"]);
         const ownText = message.slice(prompt.inlineContextLength ?? 0);
+        // A quoted reply names no skill either, so its ranges are skipped like code.
         const code = /\p{Sc}/u.test(ownText)
-          ? markdownCodeRanges(ownText).filter(({ start, end }) =>
-              /\p{Sc}/u.test(ownText.slice(start, end)),
-            )
+          ? mergeRanges([
+              ...markdownCodeRanges(ownText),
+              ...quotedRangesOfExpandedCitations(ownText),
+            ]).filter(({ start, end }) => /\p{Sc}/u.test(ownText.slice(start, end)))
           : [];
         if (prompt.inlineContextLength !== undefined || code.length > 0) {
           const args = [

@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { rewriteExpandedCitations } from "@t3tools/shared/assistantCitations";
 import {
   matchSkillMentions,
   replaceSkillMentions,
@@ -500,11 +501,15 @@ export function hasCursorSkillMention(prompt: string): boolean {
   return matchSkillMentions(prompt).length > 0;
 }
 
+/** Rewrites what the user wrote. A skill named in a quoted reply stays as quoted. */
 export function rewriteCursorSkillMentions(
   prompt: string,
   skillNames: ReadonlySet<string>,
 ): string {
-  return replaceSkillMentions(prompt, (name) => (skillNames.has(name) ? `/${name}` : undefined));
+  return rewriteExpandedCitations(prompt, {
+    user: (text) =>
+      replaceSkillMentions(text, (name) => (skillNames.has(name) ? `/${name}` : undefined)),
+  });
 }
 
 /** Names invoked as `/name`, the form Cursor uses and `rewriteCursorSkillMentions` produces. */

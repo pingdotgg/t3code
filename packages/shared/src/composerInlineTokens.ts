@@ -1,3 +1,4 @@
+import { userTextOfExpandedCitations } from "./assistantCitations.ts";
 import { nextCodeFence } from "./composerCodeFence.ts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
@@ -87,6 +88,14 @@ export function matchSkillMentions(text: string) {
       end: match.index + match[0].length,
     })),
   );
+}
+
+/**
+ * Skills the user named in a prompt sent to a provider: in their prose or in a comment on a quoted
+ * reply. The quoted reply itself is the assistant's text. Offsets are not the prompt's.
+ */
+export function matchUserSkillMentions(prompt: string) {
+  return /\p{Sc}/u.test(prompt) ? matchSkillMentions(userTextOfExpandedCitations(prompt)) : [];
 }
 
 /** Rewrites the skills `matchSkillMentions` finds; `undefined` keeps one as written. */

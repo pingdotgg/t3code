@@ -7,9 +7,13 @@ import {
   expandAssistantCitationsForProvider,
   formatAssistantCitationHref,
   parseAssistantCitationHref,
+  quotedRangesOfExpandedCitations,
+  rewriteExpandedCitations,
   serializeAssistantCitation,
+  userTextOfExpandedCitations,
   withAssistantCitationComment,
 } from "./assistantCitations.ts";
+import { matchUserSkillMentions } from "./composerInlineTokens.ts";
 
 const citation: AssistantCitation = {
   version: 1,
@@ -146,5 +150,51 @@ describe("assistant citation references", () => {
     expect(assistantCitationsToPlainText(prompt)).toBe(
       `${citation.text}${second.text}\n${citation.text}`,
     );
+  });
+
+  it("tells what the user wrote in an expanded prompt from what it quotes", () => {
+    const quoted = {
+      ...citation,
+      text: "Run $deploy <now>.\nThen stop.",
+      prefix: "$deploy ",
+      suffix: "",
+    };
+    const comment = "$review this\nand <that> & more";
+    const expanded = expandAssistantCitationsForProvider(
+      `Why? ${serializeAssistantCitation({ ...quoted, comment })} $ship it`,
+    );
+    const prompt = `${expanded}\n\nAttached: $notes`;
+
+    expect(userTextOfExpandedCitations(prompt)).toBe(
+      `Why? [assistant-quote-1] $ship it\n\n${comment}\n\nAttached: $notes`,
+    );
+    expect(matchUserSkillMentions(prompt).map(({ name }) => name)).toEqual([
+      "ship",
+      "review",
+      "notes",
+    ]);
+    expect(
+      quotedRangesOfExpandedCitations(prompt).map(({ start, end }) =>
+        JSON.parse(prompt.slice(start, end)),
+      ),
+    ).toEqual([quoted.text, quoted.prefix, quoted.suffix]);
+
+    const seen: Array<readonly [string, number | undefined]> = [];
+    const rewritten = rewriteExpandedCitations(prompt, {
+      user: (text, start) => {
+        seen.push([text, start]);
+        return text.replaceAll("$", "/");
+      },
+    });
+    expect(seen).toEqual([
+      ["Why? [assistant-quote-1] $ship it", 0],
+      [comment, undefined],
+      ["\n\nAttached: $notes", expanded.length],
+    ]);
+    expect(readProviderContext(rewritten)).toStrictEqual([
+      { id: "assistant-quote-1", citation: { ...quoted, comment: comment.replaceAll("$", "/") } },
+    ]);
+    expect(rewritten).not.toContain("<that>");
+    expect(rewriteExpandedCitations(prompt, { user: (text) => text })).toBe(prompt);
   });
 });

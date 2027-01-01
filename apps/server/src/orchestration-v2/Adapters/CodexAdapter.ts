@@ -102,8 +102,16 @@ import {
   CodexSettings,
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
-import { matchSkillMentions, SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import {
+  rewriteExpandedCitations,
+  userTextOfExpandedCitations,
+} from "@t3tools/shared/assistantCitations";
+import {
+  matchSkillMentions,
+  replaceSkillMentions,
+  SKILL_MENTION_PATTERN,
+} from "@t3tools/shared/composerInlineTokens";
+import { markdownCodeRanges } from "@t3tools/shared/markdownLinks";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -558,12 +566,37 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
   }
 }
 
+const CODEX_SKILL_NAME = /\$([a-zA-Z0-9_-]+(?::[a-zA-Z0-9_-]+)*)/g;
+const NO_CODEX_SKILL_NAMES: ReadonlySet<string> = new Set();
+
 /**
- * The composers let a skill be typed with any currency sigil (`€review`), but
- * Codex only parses `$name` as a skill mention.
+ * The composers let a skill be typed with any currency sigil (`€review`), but Codex only parses
+ * `$name`. It also finds `$name` anywhere in the prompt and has no escape, so a word joiner splits
+ * an installed skill's name where the user did not name it: in code and in a quoted reply.
  */
-function codexSkillMentionText(text: string): string {
-  return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
+export function codexSkillMentionText(text: string, skillNames: ReadonlySet<string>): string {
+  if (!/\p{Sc}/u.test(text)) return text;
+  const literal = (source: string) =>
+    source.replace(CODEX_SKILL_NAME, (match: string, name: string) =>
+      skillNames.has(name) ? `$\u2060${name}` : match,
+    );
+  const namesSkill =
+    skillNames.size > 0 &&
+    text.matchAll(CODEX_SKILL_NAME).some(([, name]) => skillNames.has(name ?? ""));
+  return rewriteExpandedCitations(text, {
+    user: (own) => {
+      const mentioned = replaceSkillMentions(own, (name) => `$${name}`);
+      if (!namesSkill) return mentioned;
+      let result = "";
+      let cursor = 0;
+      for (const { start, end } of markdownCodeRanges(mentioned)) {
+        result += mentioned.slice(cursor, start) + literal(mentioned.slice(start, end));
+        cursor = end;
+      }
+      return result + mentioned.slice(cursor);
+    },
+    ...(namesSkill ? { quoted: literal } : {}),
+  });
 }
 
 function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
@@ -5128,14 +5161,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
+        // The skills probe lists a folder's skills for the composer. Ask only when it has not and
+        // the prompt could name one in code or a quoted reply.
+        const skillNamesFor = (cwd: string | null, text: string) => {
+          const listed = cwd === null ? undefined : skillNamesByCwd.get(cwd);
+          if (listed !== undefined) return Effect.succeed(listed);
+          return text.includes("$") && /`|<assistant_citations>/.test(text)
+            ? readSkillNames(cwd, text).pipe(Effect.orElseSucceed(() => NO_CODEX_SKILL_NAMES))
+            : Effect.succeed(NO_CODEX_SKILL_NAMES);
+        };
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
+          cwd: string | null,
         ) {
           yield* waitForMentionedPlugin(message.text);
           const inputItems: Array<CodexSchema.V2UserInput> = [];
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(message.text),
+            text: codexSkillMentionText(message.text, yield* skillNamesFor(cwd, message.text)),
             attachments: message.attachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(
@@ -9792,6 +9835,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : yield* toCodexInput(
                       withRestartGoalContext(turnInput.message, activeGoal),
                       turnInput.modelSelection.model,
+                      turnInput.runtimePolicy.cwd,
                     );
             }
             pendingTurn.hasPrompt = input.length > 0;
@@ -10096,6 +10140,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       text: `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`,
                     },
                     turnInput.modelSelection.model,
+                    turnInput.runtimePolicy.cwd,
                   )
                 : Effect.succeed([]),
             );
@@ -10660,7 +10705,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return yield* activateGoal(
                   turnInput,
                   nativeThreadId,
-                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
+                  toCodexInput(
+                    turnInput.message,
+                    turnInput.modelSelection.model,
+                    turnInput.runtimePolicy.cwd,
+                  ),
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
@@ -10670,7 +10719,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* startNativeTurn(
                 turnInput,
                 turnInput.resume !== true
-                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                  ? yield* toCodexInput(
+                      turnInput.message,
+                      turnInput.modelSelection.model,
+                      turnInput.runtimePolicy.cwd,
+                    )
                   : [],
                 continuesRestartGoal,
               );
@@ -10739,6 +10792,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 turnInput.message,
                 reroutedTurnModels.get(activeTurn.nativeTurnId) ??
                   activeTurn.input.modelSelection.model,
+                activeTurn.input.runtimePolicy.cwd,
               );
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.

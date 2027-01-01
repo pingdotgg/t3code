@@ -1681,6 +1681,66 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("turn/start keeps a skill named in code or a quoted reply from loading", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "literal-skill-name",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "skills/list"
+              ? Effect.succeed({
+                  data: ((params as { readonly cwds?: ReadonlyArray<string> }).cwds ?? []).map(
+                    (cwd) => ({
+                      cwd,
+                      errors: [],
+                      skills: ["deploy", "review"].map((name) => ({
+                        name,
+                        description: "A skill.",
+                        enabled: true,
+                        path: `${cwd}/.agents/skills/${name}/SKILL.md`,
+                        scope: "repo",
+                      })),
+                    }),
+                  ),
+                })
+              : fallback(),
+        },
+      });
+      const quote = serializeAssistantCitation({
+        version: 1,
+        environmentId: EnvironmentId.make("environment-1"),
+        threadId: ThreadId.make("thread-1"),
+        messageId: MessageId.make("message-1"),
+        text: "The build failed after $deploy ran.",
+        start: 0,
+        end: 35,
+        prefix: "",
+        suffix: " Try €deploy.",
+        comment: "Explain `echo $deploy now`, then €review it",
+      });
+      const turn = yield* thread.startTurn(
+        expandAssistantCitationsForProvider(
+          `${quote} Keep $HOME.\n\n\`\`\`sh\necho $deploy now\n\`\`\``,
+        ),
+      );
+      yield* turn.awaitTerminal();
+
+      const start = controller.requests().find((request) => request.method === "turn/start");
+      const text = (
+        start?.params as { readonly input: ReadonlyArray<{ readonly text?: string }> } | undefined
+      )?.input[0]?.text;
+      // Codex reads `$name` anywhere in the prompt, so only the user's own mention stays whole.
+      assert.deepEqual(
+        [...(text ?? "").matchAll(/\$(?:deploy|review|HOME)/g)].map(([match]) => match),
+        ["$HOME", "$review"],
+      );
+      assert.include(text, "echo $\u2060deploy now\n```");
+      assert.include(text, "after $\u2060deploy ran.");
+      assert.include(text, "Try €deploy.");
+      assert.include(text, "Explain `echo $\u2060deploy now`, then $review it");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("a skill named only in quoted assistant text does not stop a steer", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();

@@ -10,6 +10,10 @@ import {
   ProviderTurnId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -1197,6 +1201,36 @@ describe("PiAdapter", () => {
         `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length} 8 26`,
       );
       assert.equal(prompt["message"], text);
+    }),
+  );
+
+  piTest(
+    "tells Pi which part of the prompt quotes an earlier reply",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const text = expandAssistantCitationsForProvider(
+        serializeAssistantCitation({
+          version: 1,
+          environmentId: EnvironmentId.make("environment-1"),
+          threadId: ThreadId.make("thread-1"),
+          messageId: MessageId.make("message-1"),
+          text: "I ran `$deploy` for you.",
+          start: 0,
+          end: 24,
+          prefix: "",
+          suffix: "",
+          comment: "$review that",
+        }),
+      );
+      yield* thread.startTurn(text);
+      const command = yield* fake.takeRequest("prompt");
+      const quoted = '"I ran `$deploy` for you."';
+      const start = text.indexOf(quoted);
+      assert.equal(
+        command["message"],
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} 0 ${text.length} ${start} ${start + quoted.length}`,
+      );
+      assert.equal((yield* fake.takeRequest("prompt"))["message"], text);
     }),
   );
 

@@ -1,6 +1,30 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
+
+import {
+  hasClaudeSkillMention,
+  planClaudeSkillDispatch,
+  type ClaudeSkillTarget,
+} from "./ClaudeSkillDispatch.ts";
+
+const quoteReview = (comment?: string) =>
+  serializeAssistantCitation({
+    version: 1,
+    environmentId: EnvironmentId.make("environment-1"),
+    threadId: ThreadId.make("thread-1"),
+    messageId: MessageId.make("message-1"),
+    text: "I ran $review on it.",
+    start: 0,
+    end: 20,
+    prefix: "Then $review again. ",
+    suffix: " $review",
+    ...(comment === undefined ? {} : { comment }),
+  });
 
 const skillPath = (name: string) => `/home/me/.claude/skills/${name}/SKILL.md`;
 
@@ -70,5 +94,29 @@ describe("planClaudeSkillDispatch", () => {
       leadingText: `/interrogate [The user invoked this skill. Follow the instructions at: ${skillPath("interrogate")}] then /interrogate then /implement and /implement the fixes`,
       commandText: "/implement the fixes",
     });
+  });
+
+  it("does not invoke a skill the assistant named in a quoted reply", () => {
+    const quoteOnly = expandAssistantCitationsForProvider(`Why did that fail? ${quoteReview()}`);
+    expect(hasClaudeSkillMention(quoteOnly)).toBe(false);
+    expect(planClaudeSkillDispatch(quoteOnly, SKILLS)).toBeUndefined();
+
+    const prose = expandAssistantCitationsForProvider(`$implement this ${quoteReview()}`);
+    const planned = planClaudeSkillDispatch(prose, SKILLS);
+    expect(planned?.leadingText).toBeUndefined();
+    expect(planned?.commandText).toBe(`/implement${prose.slice("$implement".length)}`);
+    expect(planned?.commandText).toContain("I ran $review on it.");
+  });
+
+  it("invokes a skill named in the comment on a quoted reply, outside code", () => {
+    const commented = expandAssistantCitationsForProvider(quoteReview("$implement the fix"));
+    expect(hasClaudeSkillMention(commented)).toBe(true);
+    const planned = planClaudeSkillDispatch(commented, SKILLS);
+    expect(planned?.commandText).toBe("/implement the fix");
+    expect(planned?.leadingText).toContain('"comment": "/implement the fix"');
+    expect(planned?.leadingText).toContain("I ran $review on it.");
+
+    const code = expandAssistantCitationsForProvider(quoteReview("Explain `echo $implement now`"));
+    expect(planClaudeSkillDispatch(code, SKILLS)).toBeUndefined();
   });
 });

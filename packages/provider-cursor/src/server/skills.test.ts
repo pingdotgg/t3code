@@ -5,6 +5,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+  userTextOfExpandedCitations,
+} from "@t3tools/shared/assistantCitations";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
@@ -225,5 +231,28 @@ describe("Cursor skills", () => {
     const rewritten = rewriteCursorSkillMentions("请用，$review。", new Set(["review"]));
     expect(rewritten).toBe("请用，/review。");
     expect(cursorSlashSkillNames(rewritten)).toEqual(new Set(["review"]));
+  });
+
+  it("rewrites a skill in the comment on a quoted reply, never one the reply names", () => {
+    const prompt = expandAssistantCitationsForProvider(
+      `$review ${serializeAssistantCitation({
+        version: 1,
+        environmentId: EnvironmentId.make("environment-1"),
+        threadId: ThreadId.make("thread-1"),
+        messageId: MessageId.make("message-1"),
+        text: "I ran $deploy and /deploy.",
+        start: 0,
+        end: 26,
+        prefix: "",
+        suffix: "",
+        comment: "$ship it",
+      })}`,
+    );
+    const rewritten = rewriteCursorSkillMentions(prompt, new Set(["review", "deploy", "ship"]));
+    expect(rewritten).toContain("I ran $deploy and /deploy.");
+    expect(rewritten).toContain('"comment": "/ship it"');
+    expect(cursorSlashSkillNames(userTextOfExpandedCitations(rewritten))).toEqual(
+      new Set(["review", "ship"]),
+    );
   });
 });
