@@ -20,6 +20,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -446,6 +447,92 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         { status: "completed", completedAt: now, checkpointId },
       );
       assert.deepEqual(after.delegatedCompletion?.delivery?.taskIds, [task.id]);
+    }),
+  );
+
+  it.effect("is released only while its claim names the given parent", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("mcp:launch:claimed");
+      const delegatedFrom = {
+        environmentId: EnvironmentId.make("environment:laptop"),
+        threadId: ThreadId.make("thread:claimed-parent"),
+        title: "Claimed parent",
+      };
+      const sender = {
+        ...delegatedFrom,
+        threadId: ThreadId.make("thread:sender"),
+        title: "Sender",
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "agent",
+        creationSource: "mcp",
+        linkOrigin: { sessionId: "link", label: "Laptop" },
+        delegatedFrom,
+        commandId: CommandId.make(threadId),
+        threadId,
+        projectId: ProjectId.make("project:remote-delegated-task"),
+        title: "Worker",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("event:seed-message:claimed"),
+            type: "message.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: MessageId.make(threadId),
+              threadId,
+              runId: null,
+              nodeId: null,
+              createdBy: "agent",
+              creationSource: "mcp",
+              linkedSender: { ...sender, receiverLabel: "Box" },
+              role: "user",
+              text: "Start.",
+              attachments: [],
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("command:settle:claimed"),
+        threadId,
+      });
+      const before = yield* projections.getThread(threadId);
+      assert.equal(before.settledOverride, "settled");
+      yield* TestClock.adjust("1 hour");
+      const release = (name: string, claim: Partial<typeof delegatedFrom> = {}) =>
+        orchestrator.dispatch({
+          type: "thread.delegated-from.release",
+          commandId: CommandId.make(`command:release:${name}`),
+          threadId,
+          environmentId: claim.environmentId ?? delegatedFrom.environmentId,
+          parentThreadId: claim.threadId ?? delegatedFrom.threadId,
+        });
+
+      yield* release("other-parent", { threadId: sender.threadId });
+      yield* release("other-environment", { environmentId: remoteChild.environmentId });
+      assert.deepEqual(yield* projections.getThread(threadId), before);
+
+      yield* release("match");
+      const { delegatedFrom: _claim, ...kept } = before;
+      assert.deepEqual(yield* projections.getThread(threadId), { ...kept, launchedFrom: sender });
+      // Releasing it again changes nothing.
+      assert.equal((yield* release("again")).storedEvents.length, 0);
     }),
   );
 });

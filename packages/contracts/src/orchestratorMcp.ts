@@ -1008,6 +1008,36 @@ export const OrchestratorMcpThreadImportResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadImportResult = typeof OrchestratorMcpThreadImportResult.Type;
 
+/** A thread whose `delegatedFrom` names `parentThreadId`. */
+export const OrchestratorMcpDelegationClaim = Schema.Struct({
+  threadId: ThreadId,
+  parentThreadId: ThreadId,
+});
+export type OrchestratorMcpDelegationClaim = typeof OrchestratorMcpDelegationClaim.Type;
+
+export const MAX_DELEGATION_CLAIMS_RELEASED = 100;
+
+export const OrchestratorMcpDelegationClaimsInput = Schema.Struct({
+  /** Not `environmentId`: forwarding strips that one. */
+  parentEnvironmentId: EnvironmentId,
+  /** Claims to release. Omitted, the call lists them. */
+  release: Schema.optional(
+    Schema.Array(OrchestratorMcpDelegationClaim).check(
+      Schema.isMaxLength(MAX_DELEGATION_CLAIMS_RELEASED),
+    ),
+  ),
+});
+export type OrchestratorMcpDelegationClaimsInput = typeof OrchestratorMcpDelegationClaimsInput.Type;
+
+export const OrchestratorMcpDelegationClaimsResult = Schema.Struct({
+  /** The claims listed, or those released. */
+  claims: Schema.Array(OrchestratorMcpDelegationClaim),
+  /** Listed claims of threads too new to release. */
+  recentClaims: Schema.Array(OrchestratorMcpDelegationClaim),
+});
+export type OrchestratorMcpDelegationClaimsResult =
+  typeof OrchestratorMcpDelegationClaimsResult.Type;
+
 export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
   environmentId: Schema.optional(
     EnvironmentId.annotate({
