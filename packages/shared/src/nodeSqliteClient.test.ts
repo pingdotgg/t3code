@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
@@ -23,6 +24,9 @@ const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const workerExits = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promise<void>>());
 const workerTerminateCounts = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, number>());
 const workerMaxInFlight = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, number>());
+const workerInFlightListeners = vi.hoisted(
+  () => new WeakMap<NodeWorkerThreads.Worker, Array<(count: number) => void>>(),
+);
 const silentWorkers = vi.hoisted(() => ({ on: false, readyOnTerminate: false }));
 const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefined }));
 const checkpointWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
@@ -73,6 +77,10 @@ vi.mock("node:worker_threads", async (importOriginal) => {
         this.#inFlight += 1;
         const prev = workerMaxInFlight.get(this) ?? 0;
         if (this.#inFlight > prev) workerMaxInFlight.set(this, this.#inFlight);
+        const listeners = workerInFlightListeners.get(this);
+        if (listeners !== undefined) {
+          for (const listener of listeners.slice()) listener(this.#inFlight);
+        }
       }
       return super.postMessage(value, transferList ?? []);
     }
@@ -1418,9 +1426,28 @@ it.effect("keeps fast standalone reads off a slow reader and caps canceled worke
       );
       yield* busyEventLoop(12);
       yield* Fiber.join(gate);
-      // Wait for all 16 dispatched fibers to post to the 4th worker before interrupting.
-      yield* eventLoopTurn;
-      yield* eventLoopTurn;
+      // Wait deterministically until all 16 dispatched fibers have posted to the 4th worker.
+      const fourthWorker = startedWorkers[beforeWorkers + 3]!;
+      yield* Effect.callback<void>((resume) => {
+        if ((workerMaxInFlight.get(fourthWorker) ?? 0) >= 16) {
+          resume(Effect.void);
+          return;
+        }
+        const list = workerInFlightListeners.get(fourthWorker) ?? [];
+        const onCount = (count: number) => {
+          if (count >= 16) {
+            const index = list.indexOf(onCount);
+            if (index !== -1) list.splice(index, 1);
+            resume(Effect.void);
+          }
+        };
+        list.push(onCount);
+        workerInFlightListeners.set(fourthWorker, list);
+        return Effect.sync(() => {
+          const index = list.indexOf(onCount);
+          if (index !== -1) list.splice(index, 1);
+        });
+      });
       yield* Fiber.interrupt(batchSlow);
       yield* Effect.forEach(batchReads, Fiber.interrupt, { concurrency: "unbounded" });
       const followUp = yield* Effect.forEach(Array.from({ length: 8 }), () =>
@@ -1438,4 +1465,70 @@ it.effect("keeps fast standalone reads off a slow reader and caps canceled worke
       }
     }),
   ),
+);
+
+it.effect(
+  "releases slot on closed-scope reserve and retains exclusive borrow until worker settles",
+  () =>
+    withReaderClient((sql) =>
+      Effect.gen(function* () {
+        const beforeWorkers = startedWorkers.length;
+        yield* Effect.forEach([0, 1, 2, 3], () => countEntries(sql).pipe(SqliteClient.readOnly), {
+          concurrency: "unbounded",
+        });
+        // Reserve on an already-closed scope must not leak the reader slot.
+        const closedScope = yield* Scope.make();
+        yield* Scope.close(closedScope, Exit.void);
+        for (let i = 0; i < 6; i += 1) {
+          yield* sql.reserve.pipe(
+            SqliteClient.readOnly,
+            Effect.provideService(Scope.Scope, closedScope),
+            Effect.asVoid,
+          );
+        }
+        assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
+
+        // Hold 3 readers, run a slow exclusive borrow (WITH containing replace()), interrupt it while
+        // 16 shared reads queue under load, and verify workerMaxInFlight never exceeds 16.
+        const holders = yield* Effect.forEach([0, 1, 2], () =>
+          Effect.gen(function* () {
+            const held = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            const fiber = yield* sql
+              .withTransaction(
+                countEntries(sql).pipe(
+                  Effect.andThen(Deferred.succeed(held, undefined)),
+                  Effect.andThen(Deferred.await(release)),
+                ),
+              )
+              .pipe(SqliteClient.readOnly, Effect.forkChild);
+            yield* Deferred.await(held);
+            return { fiber, release };
+          }),
+        );
+        const slowExclusive =
+          yield* sql`WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 500000) SELECT replace(CAST(SUM(x) AS TEXT), '0', '0') FROM cnt`.pipe(
+            SqliteClient.readOnly,
+            (effect) => Effect.forkChild(effect, { startImmediately: true }),
+          );
+        const queuedShared = yield* Effect.forEach(Array.from({ length: 16 }), () =>
+          countEntries(sql).pipe(SqliteClient.readOnly, (effect) =>
+            Effect.forkChild(effect, { startImmediately: true }),
+          ),
+        );
+        yield* busyEventLoop(12);
+        yield* Fiber.interrupt(slowExclusive);
+        assert.deepEqual(
+          yield* Effect.forEach(queuedShared, Fiber.join),
+          Array.from({ length: 16 }, () => 1),
+        );
+        for (const worker of startedWorkers.slice(beforeWorkers)) {
+          assert.isAtMost(workerMaxInFlight.get(worker) ?? 0, 16);
+        }
+        for (const { fiber, release } of holders) {
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(fiber);
+        }
+      }),
+    ),
 );

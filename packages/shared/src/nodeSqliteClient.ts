@@ -1515,55 +1515,69 @@ const make = Effect.fn("makeWithDatabase")(function* (
     }
     return count;
   };
+  let dispatchingReaderWaiters = false;
+  let dispatchReaderWaitersAgain = false;
   const dispatchReaderWaiters = () => {
-    while (readerWaiters.length > 0) {
-      const head = readerWaiters[0]!;
-      if (!head.active) {
-        readerWaiters.shift();
-        continue;
-      }
-      const slot = pickIdleSlot();
-      if (slot === undefined) break;
-      if (head.mode === "exclusive") {
-        readerWaiters.shift();
-        head.active = false;
-        slot.exclusive = true;
-        head.assign(slot);
-        head.resume(slot);
-      } else {
-        // Only pipeline >1 onto an idle worker when actual event-loop delay >= 8 ms. On an idle
-        // loop (even during cold worker startup or slow queries), 1-per-reader avoids trapping fast
-        // reads behind an unknown slow query.
-        let batchSize = 1;
-        if (isEventLoopCongested()) {
-          const contiguousShared = countContiguousSharedWaiters();
-          let nonExclusive = 0;
-          for (const candidate of readers) {
-            if (!candidate.exclusive) nonExclusive += 1;
-          }
-          batchSize = Math.min(
-            MAX_PIPELINED_READS_PER_READER,
-            Math.max(1, Math.ceil(contiguousShared / Math.max(1, nonExclusive))),
-          );
-        }
-        let assignedCount = 0;
-        while (assignedCount < batchSize && readerWaiters.length > 0) {
-          const next = readerWaiters[0]!;
-          if (!next.active) {
+    if (dispatchingReaderWaiters) {
+      dispatchReaderWaitersAgain = true;
+      return;
+    }
+    dispatchingReaderWaiters = true;
+    try {
+      do {
+        dispatchReaderWaitersAgain = false;
+        while (readerWaiters.length > 0) {
+          const head = readerWaiters[0]!;
+          if (!head.active) {
             readerWaiters.shift();
             continue;
           }
-          if (next.mode !== "shared") break;
-          readerWaiters.shift();
-          next.active = false;
-          slot.inFlight += 1;
-          assignedCount += 1;
-          next.assign(slot);
-          next.resume(slot);
+          const slot = pickIdleSlot();
+          if (slot === undefined) break;
+          if (head.mode === "exclusive") {
+            readerWaiters.shift();
+            head.active = false;
+            slot.exclusive = true;
+            head.assign(slot);
+            head.resume(slot);
+          } else {
+            // Only pipeline >1 onto an idle worker when actual event-loop delay >= 8 ms. On an idle
+            // loop (even during cold worker startup or slow queries), 1-per-reader avoids trapping
+            // fast reads behind an unknown slow query.
+            let batchSize = 1;
+            if (isEventLoopCongested()) {
+              const contiguousShared = countContiguousSharedWaiters();
+              let nonExclusive = 0;
+              for (const candidate of readers) {
+                if (!candidate.exclusive) nonExclusive += 1;
+              }
+              batchSize = Math.min(
+                MAX_PIPELINED_READS_PER_READER,
+                Math.max(1, Math.ceil(contiguousShared / Math.max(1, nonExclusive))),
+              );
+            }
+            let assignedCount = 0;
+            while (assignedCount < batchSize && readerWaiters.length > 0) {
+              const next = readerWaiters[0]!;
+              if (!next.active) {
+                readerWaiters.shift();
+                continue;
+              }
+              if (next.mode !== "shared") break;
+              readerWaiters.shift();
+              next.active = false;
+              slot.inFlight += 1;
+              assignedCount += 1;
+              next.assign(slot);
+              next.resume(slot);
+            }
+          }
         }
-      }
+      } while (dispatchReaderWaitersAgain);
+      if (readerWaiters.some((waiter) => waiter.active)) scheduleEventLoopLagProbe();
+    } finally {
+      dispatchingReaderWaiters = false;
     }
-    if (readerWaiters.some((waiter) => waiter.active)) scheduleEventLoopLagProbe();
   };
   const releaseSharedSlot = (slot: ReaderSlot) => {
     slot.inFlight -= 1;
@@ -1581,12 +1595,18 @@ const make = Effect.fn("makeWithDatabase")(function* (
     Effect.suspend(() => {
       let assigned: ReaderSlot | undefined;
       let released = false;
+      let releaseRequested = false;
       const releaseNow = () => {
+        releaseRequested = true;
         if (released || assigned === undefined) return;
         released = true;
         const slot = assigned;
         if (mode === "exclusive") releaseExclusiveSlot(slot);
         else releaseSharedSlot(slot);
+      };
+      const assignSlot = (slot: ReaderSlot) => {
+        assigned = slot;
+        if (releaseRequested) releaseNow();
       };
       const release = Effect.sync(releaseNow);
       const tryImmediate = (): ReaderSlot | undefined => {
@@ -1599,16 +1619,14 @@ const make = Effect.fn("makeWithDatabase")(function* (
         } else {
           slot.exclusive = true;
         }
-        assigned = slot;
+        assignSlot(slot);
         return slot;
       };
       const waitForSlot = Effect.callback<ReaderSlot>((resume) => {
         const waiter: ReaderWaiter = {
           mode,
           active: true,
-          assign: (slot) => {
-            assigned = slot;
-          },
+          assign: assignSlot,
           resume: (slot) => resume(Effect.succeed(slot)),
         };
         readerWaiters.push(waiter);
@@ -1690,36 +1708,35 @@ const make = Effect.fn("makeWithDatabase")(function* (
   ): Effect.Effect<A, E | SqlError.SqlError, R> =>
     Effect.uninterruptibleMask((restore) => {
       let releaseNow: () => void = Function.constVoid;
-      let postedToReader = false;
-      let settledByWorker = false;
+      let pendingPosts = 0;
+      let borrowExited = false;
       const claimed = (next: () => void) =>
         Effect.sync(() => {
           releaseNow = next;
         });
       const settlement: RequestSettlement = {
         markPosted: () => {
-          postedToReader = true;
+          pendingPosts += 1;
         },
         settle: () => {
-          if (settledByWorker) return;
-          settledByWorker = true;
-          releaseNow();
+          pendingPosts = Math.max(0, pendingPosts - 1);
+          if (borrowExited && pendingPosts === 0) releaseNow();
         },
       };
       return Effect.flatMap(route(mode, claimed, restore), (target) => {
         const exec = borrowTarget(target, use, start, updateConnectionWait);
+        if (target.name !== "reader") return restore(exec);
+        const tracked = exec.pipe(Effect.provideService(RequestSettlementRef, settlement));
         return restore(
-          mode === "shared" && target.name === "reader"
-            ? exec.pipe(
-                Effect.provideService(CancelBeforePrepare, true),
-                Effect.provideService(RequestSettlementRef, settlement),
-              )
-            : exec,
+          mode === "shared"
+            ? tracked.pipe(Effect.provideService(CancelBeforePrepare, true))
+            : tracked,
         );
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            if (!postedToReader || settledByWorker) releaseNow();
+            borrowExited = true;
+            if (pendingPosts === 0) releaseNow();
           }),
         ),
       );
