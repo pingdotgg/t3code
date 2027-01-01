@@ -11560,11 +11560,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   /** Differs for a later worktree at the same path. Undefined when `branch` is not checked out. */
   const checkoutIdentity = Effect.fnUntraced(
     function* (cwd: string, folder: string, branch: string) {
-      const marker = yield* earlyWorktreeMarker(folder);
+      const admin = yield* linkedAdminDir(folder).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.flatMap(Effect.fromOption),
+      );
       const head = ["symbolic-ref", "--quiet", "HEAD"];
       const ref = yield* runGitStdout("GitVcsDriver.createWorktree.readFailed", folder, head);
-      if (!marker || ref.trim() !== `refs/heads/${branch}`) return undefined;
-      const admin = path.dirname(marker);
+      if (ref.trim() !== `refs/heads/${branch}`) return undefined;
       // Git writes this file once, when it registers the worktree.
       const { dev, ino, mtime } = yield* fileSystem.stat(path.join(admin, "commondir"));
       const written = Option.getOrUndefined(mtime)?.getTime();
@@ -11592,19 +11595,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (identity) failedCheckouts.set(launchId, { path: folder, branch, identity });
   });
 
-  const createWorktree = Effect.fn("createWorktree")(function* (
-    request: VcsCreateWorktreeInput,
-    options: GitVcsDriver.CreateWorktreeOptions | undefined,
+  /** Runs the hook again in the worktree `launchId` left, if it is still that one. */
+  const resumeFailedCheckout = Effect.fnUntraced(function* (
+    cwd: string,
+    failed: { path: string; branch: string; identity: string },
     resolveCommonDir: ReturnType<typeof readGitCommonDir>,
   ) {
-    const launchId = options?.launchId;
-    const failed = launchId === undefined ? undefined : failedCheckouts.get(launchId);
-    const resumed =
-      failed &&
-      (yield* checkoutIdentity(request.cwd, failed.path, failed.branch)) === failed.identity
-        ? failed
-        : undefined;
-    const input = resumed ? { ...request, newRefName: resumed.branch } : request;
+    return yield* withWorktreeCreationLock(
+      `${yield* resolveCommonDir}\0${failed.branch}`,
+      Effect.gen(function* () {
+        const { path: worktreePath, branch, identity } = failed;
+        if ((yield* checkoutIdentity(cwd, worktreePath, branch)) !== identity) return false;
+        const { commitSha } = yield* resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+        yield* runPostCheckoutHook(execute, { cwd, worktreePath, commit: commitSha });
+        return true;
+      }),
+    );
+  });
+
+  const createWorktree = Effect.fn("createWorktree")(function* (
+    input: VcsCreateWorktreeInput,
+    options: GitVcsDriver.CreateWorktreeOptions | undefined,
+    resolveCommonDir: ReturnType<typeof readGitCommonDir>,
+    resumedPath?: string,
+  ) {
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.refName);
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.newRefName);
     // Git reports the prefix from its physical cwd, so aliases and 8.3 names need no comparison.
@@ -11724,15 +11738,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const { worktreePath, cloned } = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
       Effect.gen(function* () {
-        if (resumed) {
-          const { commitSha } = yield* resolveCommit({ cwd: resumed.path, revision: "HEAD" });
-          yield* runPostCheckoutHook(execute, {
-            cwd: input.cwd,
-            worktreePath: resumed.path,
-            commit: commitSha,
-          });
-          return { worktreePath: resumed.path, cloned: null };
-        }
+        if (resumedPath) return { worktreePath: resumedPath, cloned: null };
         if (newRefName) {
           // Kept apart from the checkout so the shared-config lock only covers the tracking write.
           yield* createBranchAt(
@@ -11909,7 +11915,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, true)
                   : Effect.void
                 : rememberFailedCheckout(
-                    launchId,
+                    options?.launchId,
                     input.cwd,
                     pickedPath,
                     newRefName,
@@ -13401,7 +13407,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const resolveCommonDir = Effect.gen(function* () {
         return (cachedCommonDir ??= yield* readGitCommonDir(input.cwd));
       });
-      return yield* createWorktree(input, options, resolveCommonDir).pipe(
+      const launchId = options?.launchId ?? "";
+      // Taken out in one step, so overlapping retries cannot share it. Back only if this one fails.
+      let failed = failedCheckouts.get(launchId);
+      failedCheckouts.delete(launchId);
+      return yield* Effect.gen(function* () {
+        if (failed && !(yield* resumeFailedCheckout(input.cwd, failed, resolveCommonDir)))
+          failed = undefined;
+        const request = failed ? { ...input, newRefName: failed.branch } : input;
+        return yield* createWorktree(request, options, resolveCommonDir, failed?.path);
+      }).pipe(
+        Effect.onError(() =>
+          Effect.sync(() => {
+            if (failed) failedCheckouts.set(launchId, failed);
+          }),
+        ),
         Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd, resolveCommonDir)),
       );
     }),
