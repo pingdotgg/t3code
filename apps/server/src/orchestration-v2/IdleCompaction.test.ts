@@ -386,9 +386,11 @@ describe("idleCompactionWindow", () => {
       modelSelection: { ...remodeled.thread.modelSelection, model: "claude-haiku-4-5" },
     };
     expect(idleCompactionWindow(remodeled, NOW_MS)).toBeNull();
-    const compacted = records(cache);
-    compacted.messages = [{ ...compacted.messages[0]!, text: "/compact" }];
-    expect(idleCompactionWindow(compacted, NOW_MS)).toBeNull();
+    for (const text of ["/compact", "/compact keep the plan"]) {
+      const compacted = records(cache);
+      compacted.messages = [{ ...compacted.messages[0]!, text }];
+      expect(idleCompactionWindow(compacted, NOW_MS)).toBeNull();
+    }
     const steered = records(cache);
     steered.runs = [
       ...steered.runs,

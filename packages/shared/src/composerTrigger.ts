@@ -250,6 +250,29 @@ export function isSlashCommand(message: {
   return message.attachments.length === 0 && /^\/[\w:-]+(?:\s|$)/u.test(message.text.trim());
 }
 
+/** Drivers that compact on `/compact <instructions>`. Others send it to the model as a message. */
+const COMPACT_INSTRUCTION_DRIVERS: ReadonlySet<string> = new Set([
+  "claudeAgent",
+  "githubCopilot",
+  "pi",
+]);
+
+/** Whether a run's prompt is its compaction, alone or with instructions the driver takes. */
+export function isCompactionPrompt(
+  message: { readonly text: string; readonly attachments?: ReadonlyArray<unknown> | undefined },
+  driver: string | undefined,
+): boolean {
+  const text = message.text.trim();
+  return (
+    (message.attachments?.length ?? 0) === 0 &&
+    (text.toLowerCase() === "/compact" ||
+      // Claude and Pi read the command in lower case only.
+      (/^\/compact\s/.test(text) &&
+        driver !== undefined &&
+        COMPACT_INSTRUCTION_DRIVERS.has(driver)))
+  );
+}
+
 /** `/clear` as the whole message arms a fresh session instead of sending. */
 export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());

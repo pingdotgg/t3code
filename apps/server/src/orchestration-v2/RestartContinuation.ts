@@ -3,7 +3,6 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { CommandId, MessageId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   idleCompactionOf,
-  isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
@@ -17,7 +16,7 @@ import type {
 } from "./ProjectionStore.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
-import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+import { isCompactionRun, isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import { isPromptCacheWarm } from "./IdleCompaction.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
@@ -216,7 +215,15 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const messageId = MessageId.make(`message:restart-continuation:${input.sourceRunId}`);
     const projection = yield* threads.getThreadRecords(
       input.threadId,
-      ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
+      [
+        "messages",
+        "runs",
+        "providerThreads",
+        "providerTurns",
+        "attempts",
+        "runtimeRequests",
+        "turnItems",
+      ],
       { messageIds: [messageId], turnItemTypes: ["secret_request"] },
     );
     if (
@@ -277,8 +284,14 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       messageIds: [source.userMessageId],
     })).messages.find((message) => message.id === source.userMessageId);
     const compact =
-      sourceMessage && isCompactionCommandMessage(sourceMessage) ? sourceMessage : undefined;
-    if (sourceMessage && isNativeMaintenanceCommand(sourceMessage) && (!compact || settled))
+      sourceMessage &&
+      isCompactionRun(
+        { messages: [sourceMessage], providerThreads: projection.providerThreads },
+        source,
+      )
+        ? sourceMessage
+        : undefined;
+    if (compact ? settled : sourceMessage && isNativeMaintenanceCommand(sourceMessage))
       return yield* skip("maintenance-command");
     // With nothing waiting, this /compact only pays off while the cache it was sent to beat is warm.
     if (

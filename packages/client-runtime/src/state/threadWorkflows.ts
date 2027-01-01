@@ -1,11 +1,8 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import {
-  isCompactionCommandMessage,
-  type OrchestrationV2ProviderCapabilities,
-} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationV2ProviderCapabilities } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isCompactionPrompt, isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -259,7 +256,13 @@ export function deriveThreadQueueWorkflowState(
       ? undefined
       : projection.messages.find((message) => message.id === activeRun.userMessageId);
   const promoteSkipsCompaction =
-    activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
+    activeMessage !== undefined &&
+    isCompactionPrompt(
+      activeMessage,
+      projection.providerThreads.find(
+        (thread) => thread.providerInstanceId === activeRun?.providerInstanceId,
+      )?.driver,
+    );
   const hasSteerableProviderTurn =
     activeRun?.status === "running" &&
     activeRun.activeAttemptId !== null &&
