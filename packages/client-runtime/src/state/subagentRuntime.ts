@@ -14,6 +14,7 @@ import type { WorkflowAgentCounts } from "@t3tools/shared/orchestrationV2Pending
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { scopedThreadKey } from "../environment/scoped.ts";
 
 export type RuntimeSubagentStatus =
   | "pending"
@@ -120,21 +121,31 @@ export function changedWorkflowAgents(
   return changed;
 }
 
-/** Follow-ups queued to one linked-environment thread are separate items but one subagent. */
 export function countLiveSubagentTurnItems(
   items: Iterable<OrchestrationV2TurnItem>,
   workflowAgents?: WorkflowAgentCounts,
 ): number {
+  return countSubagentTurnItems(items, "live", workflowAgents);
+}
+
+/** Follow-ups to one linked thread count once. A finished task must not hide a live follow-up. */
+export function countSubagentTurnItems(
+  items: Iterable<OrchestrationV2TurnItem>,
+  scope: "live" | "total",
+  workflowAgents?: WorkflowAgentCounts,
+): number {
   let count = 0;
-  const remoteThreads = new Set<string>();
+  let remoteThreads: Set<string> | undefined;
   for (const item of items) {
-    if (item.type !== "subagent" || !isOrchestrationV2WorkActive(item.status)) continue;
+    if (item.type !== "subagent") continue;
+    if (scope === "live" && !isOrchestrationV2WorkActive(item.status)) continue;
     if (item.remoteChild !== undefined) {
-      const key = `${item.remoteChild.environmentId}:${item.remoteChild.threadId}`;
+      const key = scopedThreadKey(item.remoteChild);
+      remoteThreads ??= new Set<string>();
       if (remoteThreads.has(key)) continue;
       remoteThreads.add(key);
     }
-    count += workflowAgents?.get(item.subagentId)?.live ?? 1;
+    count += workflowAgents?.get(item.subagentId)?.[scope] ?? 1;
   }
   return count;
 }

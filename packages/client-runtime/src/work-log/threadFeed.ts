@@ -19,6 +19,7 @@ import {
   isLiveSubagentTurnItem,
   changedWorkflowAgents,
   countLiveSubagentTurnItems,
+  countSubagentTurnItems,
   createSubagentWakeMatcher,
   isMonitorWake,
   waitingOnSubagentsLabel,
@@ -2501,15 +2502,12 @@ function mobileAgentRows(
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];
   const settled: ThreadFeedActivity[] = [];
-  let total = 0;
-  const active = countLiveSubagentTurnItems(
-    agents.map(({ projectedItem }) => projectedItem.item),
-    display.workflowAgents,
-  );
+  const items = agents.map(({ projectedItem }) => projectedItem.item);
+  const active = countLiveSubagentTurnItems(items, display.workflowAgents);
+  const total = countSubagentTurnItems(items, "total", display.workflowAgents);
   for (const activity of agents) {
     const { item } = activity.projectedItem;
     if (item.type !== "subagent") continue;
-    total += display.workflowAgents?.get(item.subagentId)?.total ?? 1;
     const live = isLiveSubagentTurnItem(item);
     if (
       item.status === "failed" ||
@@ -2535,10 +2533,7 @@ function mobileAgentRows(
           groupId,
           count: routine.length - 2,
           expanded: showAll,
-          summary: subagentGroupSummary(
-            agents.map(({ projectedItem }) => projectedItem.item),
-            resolve,
-          ).label,
+          summary: subagentGroupSummary(items, resolve).label,
         }
       : undefined;
   const last = toggle && agents.findLast((activity) => visible.has(activity));

@@ -25,6 +25,7 @@ import { summarizeToolGroup } from "./presentation.ts";
 import { threadMessageJumpStep } from "../threadMessageJump.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
+import { mSource } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -38,6 +39,7 @@ import {
   createThreadFeedCache,
   feedReplyIsInProgress,
   deriveThreadFeedPresentation,
+  runFoldAgentsLink,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
   type ThreadFeedCache,
@@ -1999,15 +2001,20 @@ describe("buildThreadFeed", () => {
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
   });
 
-  it("counts follow-ups queued to one linked-environment thread as one active agent", () => {
+  it.each([
+    ["running", "pending", "1 active agent"],
+    ["completed", "running", "1 active agent"],
+    ["completed", "completed", "1 agent"],
+  ] as const)("counts one linked agent for %s and %s tasks", (first, second, label) => {
     const followUp = (
       id: string,
       ordinal: number,
-      status: "running" | "pending",
+      status: "running" | "pending" | "completed",
     ): OrchestrationV2TurnItem => ({
       ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
       status,
-      completedAt: null,
+      completedAt:
+        status === "completed" ? DateTime.makeUnsafe(`2026-06-20T00:00:0${ordinal}.000Z`) : null,
       type: "subagent",
       subagentId: NodeId.make(id),
       origin: "app_owned",
@@ -2023,23 +2030,25 @@ describe("buildThreadFeed", () => {
       result: null,
     });
     const startedAt = "2026-06-20T00:00:01.000Z";
+    const completedAt = second === "completed" ? "2026-06-20T00:00:05.000Z" : null;
     const presented = deriveThreadFeedPresentation(
       buildThreadFeed([
         projected(userMessage(), 0),
-        projected(followUp("follow-up-1", 2, "running"), 1),
-        projected(followUp("follow-up-2", 3, "pending"), 2),
+        projected(followUp("follow-up-1", 2, first), 1),
+        projected(followUp("follow-up-2", 3, second), 2),
+        ...(completedAt ? [projected({ ...assistantMessage(completedAt), ordinal: 4 }, 3)] : []),
       ]),
-      { runId, status: "running" as const, startedAt, completedAt: null },
+      { runId, status: completedAt ? "completed" : "running", startedAt, completedAt },
       new Set(),
       new Set(),
-      startedAt,
+      completedAt ? null : startedAt,
       false,
       undefined,
       { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
     );
-    expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
-      agents: { active: 1 },
-    });
+    const fold = presented.find((entry) => entry.type === "run-fold");
+    if (!fold) throw new Error("Expected a collapsed work row");
+    expect(runFoldAgentsLink(fold, mSource)).toEqual({ label, active: completedAt === null });
   });
 
   // regression: #40551 a finished status after the children is the parent parking, not new work
