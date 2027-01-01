@@ -852,6 +852,7 @@ it.effect.each([
   { name: "native child with provider background task", isolated: false },
   { name: "native child with parent background task", isolated: false },
   { name: "native child with another provider parent task", isolated: true },
+  { name: "native child with unreadable idle parent provider thread", isolated: true },
   { name: "missing task record", isolated: false },
   { name: "completed child with pending task", isolated: false },
   { name: "grandchild through fork", isolated: false },
@@ -1027,83 +1028,25 @@ it.effect.each([
       );
     }
 
+    if (name === "native child with unreadable idle parent provider thread") {
+      const sql = yield* SqlClient.SqlClient;
+      const idleId = ProviderThreadId.make("parent-provider-thread");
+      yield* projections.apply(
+        providerThreadUpdatedEvent(
+          "seed:parent:provider-thread",
+          makeProviderThread(parentId, idleId, NOW, {
+            providerInstanceId: ProviderInstanceId.make("claude"),
+          }),
+        ),
+      );
+      // Decoding this row fails, so the check passes only if it never loads idle rows.
+      yield* sql`UPDATE orchestration_v2_projection_provider_threads
+        SET payload_json = '{}' WHERE provider_thread_id = ${idleId}`;
+    }
+
     const result = yield* checkIsolated({ id: parentId, worktreePath }, { cwd: worktreePath });
     assert.equal(result, isolated);
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
-);
-
-it.effect(
-  "skips idle ancestor provider threads when checking restore isolation for a stopped native subagent",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const sql = yield* SqlClient.SqlClient;
-      const worktreePath = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-restore-ancestor-idle-",
-      });
-      const projectId = ProjectId.make("restore-project");
-      const parentId = ThreadId.make("restore-parent-idle");
-      const childId = ThreadId.make("restore-child-idle");
-      const childTaskNodeId = NodeId.make("child-task-idle");
-      const idleProviderThreadId = ProviderThreadId.make("parent-idle-provider-thread");
-
-      yield* projections.apply(
-        threadCreatedEvent("seed:parent", makeThread(parentId, NOW, { projectId, worktreePath })),
-      );
-      yield* projections.apply(
-        threadCreatedEvent(
-          "seed:child",
-          makeThread(childId, NOW, {
-            projectId,
-            worktreePath,
-            creationSource: "provider",
-            forkedFrom: { type: "node", nodeId: childTaskNodeId },
-            lineage: {
-              parentThreadId: parentId,
-              relationshipToParent: "subagent",
-              rootThreadId: parentId,
-            },
-          }),
-        ),
-      );
-      yield* projections.apply(
-        subagentUpdatedEvent(
-          "seed:child:task",
-          makeSubagentRecord(parentId, childTaskNodeId, childId, {
-            origin: "provider_native",
-            status: "completed",
-          }),
-        ),
-      );
-      yield* projections.apply(
-        providerThreadUpdatedEvent(
-          "seed:parent:idle-provider-thread",
-          makeProviderThread(parentId, idleProviderThreadId, NOW, {
-            providerInstanceId: ProviderInstanceId.make("claude"),
-          }),
-        ),
-      );
-      // Corrupt the idle ancestor row without pendingBackgroundTasks so an unfiltered read fails.
-      yield* sql`UPDATE orchestration_v2_projection_provider_threads
-        SET payload_json = '{"id":"unreadable-idle"}'
-        WHERE provider_thread_id = ${idleProviderThreadId}`;
-      yield* Effect.flip(projections.getThreadRecords(parentId, ["providerThreads"]));
-
-      assert.isTrue(yield* checkIsolated({ id: parentId, worktreePath }, { cwd: worktreePath }));
-
-      // A pending background task on the ancestor for the same provider still blocks file restore.
-      yield* projections.apply(
-        providerThreadUpdatedEvent(
-          "seed:parent:busy-provider-thread",
-          makeProviderThread(parentId, ProviderThreadId.make("parent-busy-provider-thread"), NOW, {
-            providerInstanceId: ProviderInstanceId.make("claude"),
-            pendingBackgroundTasks: [{ taskId: "background", kind: "command" }],
-          }),
-        ),
-      );
-      assert.isFalse(yield* checkIsolated({ id: parentId, worktreePath }, { cwd: worktreePath }));
-    }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );
 
 it.effect(
