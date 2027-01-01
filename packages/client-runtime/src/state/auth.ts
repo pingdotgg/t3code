@@ -108,24 +108,23 @@ type AccessTarget = { readonly environmentId: EnvironmentId; readonly input: nul
 
 /**
  * One access list per host, for a client that watches them all and another reader that cannot
- * wait. On each new socket, also one swapped in beside a live one, the list waits for
- * `beforeWatched` or for a reader. It waits in the stream because an idle atom, which nothing
- * mounts any more, still follows its host to a new socket.
+ * wait. On each new socket the list waits for `beforeWatched` or for a reader. It waits in the
+ * stream because a socket can be swapped in beside a live one, with the list still mounted.
  */
 function createWatchedAccessAtoms<A>(
   createList: (
     beforeSubscribe: (environmentId: EnvironmentId) => Effect.Effect<void>,
+    idleTtlMs: number,
   ) => (target: AccessTarget) => Atom.Atom<A>,
   beforeWatched: Effect.Effect<void>,
 ) {
-  const latches = new Map<EnvironmentId, Latch.Latch>();
-  const readLatch = (environmentId: EnvironmentId) => {
-    const latch = latches.get(environmentId) ?? Latch.makeUnsafe();
-    latches.set(environmentId, latch);
-    return latch;
-  };
-  const watched = createList((environmentId) =>
-    Effect.raceFirst(beforeWatched, readLatch(environmentId).await),
+  // Lasts while a wait or a reader holds it.
+  const readLatch = Atom.family((_environmentId: EnvironmentId) => Latch.makeUnsafe());
+  const watched = createList(
+    (environmentId) => Effect.raceFirst(beforeWatched, readLatch(environmentId).await),
+    // Everyone lets go of a host that disconnects. Kept, its old list would show until the wait
+    // ends, and ask again about a device that was answered meanwhile.
+    0,
   );
   // Apart from the list, so that an update of the list does not close the latch.
   const reading = Atom.family((environmentId: EnvironmentId) =>
@@ -156,9 +155,13 @@ export function createAuthEnvironmentAtoms<R, E>(
     readonly beforeWatchedAccess?: Effect.Effect<void>;
   },
 ) {
-  const createList = (beforeSubscribe: (environmentId: EnvironmentId) => Effect.Effect<void>) =>
+  const createList = (
+    beforeSubscribe: (environmentId: EnvironmentId) => Effect.Effect<void>,
+    idleTtlMs?: number,
+  ) =>
     createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:auth-access-changes",
+      ...(idleTtlMs === undefined ? {} : { idleTtlMs }),
       subscribe: (_input: null, environmentId) =>
         subscribeDynamic(WS_METHODS.subscribeAuthAccess, () =>
           beforeSubscribe(environmentId).pipe(Effect.as({})),

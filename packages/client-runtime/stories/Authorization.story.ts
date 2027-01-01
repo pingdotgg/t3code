@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { BearerConnectionTarget, RelayConnectionTarget } from "../src/connection/model.ts";
@@ -1170,6 +1171,21 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         expect([lists.all.length, lists.activeCount()]).toEqual([total, active]);
       }),
     ];
+    const answer = Story.do("the host answers with its list", () => {
+      lists.all.at(-1)?.send({
+        version: 1,
+        revision: lists.all.length,
+        type: "snapshot",
+        payload: { pairingLinks: [], clientSessions: [] },
+      });
+    });
+    const expectRevision = (revision: number | null) => [
+      Story.settle(12),
+      Story.do(`the watcher has list ${revision}`, () => {
+        const list = registry.get(atoms.watchedAccessChanges(target));
+        expect(AsyncResult.getOrElse(list, () => null)?.revision ?? null).toBe(revision);
+      }),
+    ];
     return Story.make({ name: "watched-access-list", hosts: [box] })(
       Story.do("set up", (state) =>
         Effect.gen(function* () {
@@ -1190,6 +1206,8 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       ...expectLists(0, 0),
       Story.do("the launch is quiet", () => Deferred.succeed(launchQuiet, undefined)),
       ...expectLists(1, 1),
+      answer,
+      ...expectRevision(1),
 
       // A short trip to the background, with a socket that is still there.
       Story.Network.wakeup("application-active-probe"),
@@ -1197,8 +1215,9 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       Story.Client.expectConnected(box, { generation: 1 }),
       ...expectLists(1, 1),
 
-      // The idle atom follows the host to its new socket also before the watcher is back.
+      // The old list can hold a request that was answered meanwhile, so it must not come back.
       ...reconnect(2),
+      ...expectRevision(null),
       Story.advance("1900 millis"),
       ...expectLists(1, 0),
       // Gone again before the list was asked for: the wait starts over.
@@ -1207,6 +1226,8 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       ...expectLists(1, 0),
       Story.advance("100 millis"),
       ...expectLists(2, 1),
+      answer,
+      ...expectRevision(2),
 
       // A resume can replace the socket while the host stays connected, and the watcher mounted.
       Story.Host.setProbeBehavior(box, { mode: "ok", delay: "5 seconds" }),
