@@ -1,10 +1,14 @@
+import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { pauseUpdateGroups } from "@t3tools/client-runtime/state/grouped-updates";
+import { EMPTY_SHELL_STATE } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as SplashScreen from "expo-splash-screen";
 import { AppState, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "./connection/catalog";
+import { readHomeShells } from "./connection/environment-cache-store";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
 import { relaySessionRestore } from "./features/cloud/relaySessionRestore";
 import {
@@ -13,7 +17,7 @@ import {
 } from "./lib/foundation-fast-refresh";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
-import { shellCachesReadAtom } from "./state/shell";
+import { shellCachesReadAtom, startupShellsAtom } from "./state/shell";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -122,6 +126,25 @@ disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.ho
   for (const dispose of startupDisposers) dispose();
 });
 
+/**
+ * Gives Home the rows of the last launch. Blocks the JS thread, so it runs once the connections
+ * have had their turn to send their first requests, and before App's UI graph holds the thread.
+ */
+function showHomeShells(environmentIds: ReadonlyArray<EnvironmentId>): void {
+  const shells = readHomeShells(environmentIds);
+  if (shells.size === 0) return;
+  appAtomRegistry.set(
+    startupShellsAtom,
+    new Map(
+      // The state each environment's own shell starts in, once it is read.
+      Array.from(shells, ([environmentId, snapshot]) => [
+        environmentId,
+        { ...EMPTY_SHELL_STATE, snapshot: Option.some(snapshot), status: "synchronizing" },
+      ]),
+    ),
+  );
+}
+
 let earlyStartupReady: Promise<void> | null = null;
 
 /**
@@ -131,49 +154,30 @@ let earlyStartupReady: Promise<void> | null = null;
  */
 export function waitForEarlyStartup(): Promise<void> {
   earlyStartupReady ??= new Promise<void>((resolve) => {
-    let settled = false;
     let unsubCatalog: (() => void) | null = null;
     let capTimer: ReturnType<typeof setTimeout> | null = null;
-    let yieldTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const cleanup = () => {
-      unsubCatalog?.();
-      unsubCatalog = null;
-      if (capTimer !== null) {
-        clearTimeout(capTimer);
-        capTimer = null;
-      }
-      if (yieldTimer !== null) {
-        clearTimeout(yieldTimer);
-        yieldTimer = null;
-      }
-    };
 
     const done = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
+      if (capTimer !== null) clearTimeout(capTimer);
+      capTimer = null;
       resolve();
     };
 
+    // Outlives the cap: a catalog that loads after it still gets its rows on screen early.
     const onCatalog = () => {
-      if (settled) return;
       const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
       if (!catalog.isReady) return;
       unsubCatalog?.();
       unsubCatalog = null;
-      let hasEnabled = false;
-      for (const entry of catalog.entries.values()) {
-        if (entry.enabled) {
-          hasEnabled = true;
-          break;
-        }
-      }
-      if (!hasEnabled) {
+      const environmentIds = [...enabledEnvironmentIds(catalog)];
+      if (environmentIds.length === 0) {
         done();
         return;
       }
-      yieldTimer = setTimeout(done, CONNECTION_KICKOFF_YIELD_MS);
+      setTimeout(() => {
+        showHomeShells(environmentIds);
+        done();
+      }, CONNECTION_KICKOFF_YIELD_MS);
     };
 
     capTimer = setTimeout(done, EARLY_STARTUP_CAP_MS);

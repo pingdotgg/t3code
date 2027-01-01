@@ -1,6 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 
 /**
@@ -28,6 +30,69 @@ export function makeServerConfigReuse() {
     }),
     forget: (environmentId: EnvironmentId) => {
       retained.delete(environmentId);
+    },
+  };
+}
+
+/**
+ * For storage that only this app writes, where `revision` goes up by one when a write or clear of
+ * an environment's config ends. Readers that ask together share one read, and each reconnect gets
+ * that config again without a read until the revision changes.
+ */
+export function makeSharedServerConfigs<E>(revision: (environmentId: EnvironmentId) => number) {
+  type Found = Option.Option<ServerConfig>;
+  const shared = new Map<
+    EnvironmentId,
+    { readonly revision: number; readonly config: Effect.Effect<Found, E>; value?: ServerConfig }
+  >();
+  return {
+    load: Effect.fnUntraced(function* <R>(
+      environmentId: EnvironmentId,
+      read: Effect.Effect<Found, E, R>,
+    ) {
+      const held = shared.get(environmentId);
+      if (held?.revision === revision(environmentId)) return yield* held.config;
+      const context = yield* Effect.context<R>();
+      const result = Deferred.makeUnsafe<Found, E>();
+      const entry: NonNullable<typeof held> = {
+        revision: revision(environmentId),
+        config: Deferred.await(result),
+      };
+      shared.set(environmentId, entry);
+      // Detached, so a reader that stops waiting does not end the read for the others.
+      Effect.runForkWith(context)(
+        read.pipe(
+          Effect.onExit((exit) => {
+            if (Exit.isSuccess(exit) && Option.isSome(exit.value)) entry.value = exit.value.value;
+            else if (shared.get(environmentId) === entry) shared.delete(environmentId);
+            return Deferred.done(result, exit);
+          }),
+        ),
+      );
+      return yield* entry.config;
+    }),
+    /** Keeps the written config, so the next reconnect does not read it back. */
+    save: Effect.fnUntraced(function* <E2, R>(
+      environmentId: EnvironmentId,
+      config: ServerConfig,
+      write: Effect.Effect<void, E2, R>,
+    ) {
+      const before = revision(environmentId);
+      yield* write;
+      // Otherwise a clear or another write ended too, and storage can hold something else.
+      if (revision(environmentId) === before + 1) {
+        shared.set(environmentId, {
+          revision: before + 1,
+          config: Effect.succeedSome(config),
+          value: config,
+        });
+      }
+    }),
+    /** The last config read or written, for comparison only: storage can hold a newer one. */
+    last: (environmentId: EnvironmentId) => shared.get(environmentId)?.value,
+    /** For an environment that is signed out or removed. */
+    forget: (environmentId: EnvironmentId) => {
+      shared.delete(environmentId);
     },
   };
 }

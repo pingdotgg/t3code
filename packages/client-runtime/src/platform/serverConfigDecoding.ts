@@ -10,7 +10,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { makeJsonRowReader, memoizeRead } from "./jsonRowReader.ts";
-import { rememberServerConfigDigest, serverConfigDigest } from "./serverConfigDigest.ts";
+import {
+  carryServerConfigDigest,
+  rememberServerConfigDigest,
+  serverConfigDigest,
+} from "./serverConfigDigest.ts";
 
 export const StoredServerConfig = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -20,10 +24,13 @@ export const StoredServerConfig = Schema.Struct({
   digest: Schema.optionalKey(Schema.String),
 });
 
+/** `previous` is a config of this environment whose digest `config` can still have. */
 export const storedServerConfig = (
   environmentId: EnvironmentId,
   config: ServerConfig,
+  previous?: ServerConfig,
 ): typeof StoredServerConfig.Type => {
+  if (previous !== undefined) carryServerConfigDigest(previous, config);
   const digest = serverConfigDigest(config);
   rememberServerConfigDigest(config, digest);
   return { schemaVersion: 1, environmentId, config, digest };

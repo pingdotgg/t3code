@@ -6,7 +6,7 @@ import {
   Persistence,
   StoredServerConfig,
   storedServerConfig,
-  makeServerConfigReuse,
+  makeSharedServerConfigs,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/platform";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import { VcsListRefsResult } from "@t3tools/contracts/git";
 import { ServerProviders } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
@@ -29,10 +30,13 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
+import { HOME_SHELL_VERSION, readHomeShell, writeHomeShell } from "./home-shell-row";
 
 const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
+/** Shells cached before home rows existed get theirs once the launch is over. */
+const ADD_HOME_SHELL_AFTER = "10 seconds";
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
 
 const StoredVcsRefs = Schema.Struct({
@@ -80,6 +84,34 @@ function makeStoredServerConfigEncoder() {
   });
 }
 
+const homeShellRow = (snapshot: OrchestrationV2ShellSnapshot): MobileDatabase.ClientCacheRow => ({
+  kind: "home-shell",
+  cacheKey: "snapshot",
+  schemaVersion: HOME_SHELL_VERSION,
+  payload: writeHomeShell(snapshot),
+});
+const storedHomeShells = new Set<EnvironmentId>();
+
+/**
+ * The list rows each environment's shell had when it was last saved. Blocks the JS thread for one
+ * small query, so that the first screen can draw them without waiting for the full shells.
+ */
+export function readHomeShells(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  readRows: typeof MobileDatabase.readCacheRowsSync = MobileDatabase.readCacheRowsSync,
+): ReadonlyMap<EnvironmentId, OrchestrationV2ShellSnapshot> {
+  const shells = new Map<EnvironmentId, OrchestrationV2ShellSnapshot>();
+  for (const row of readRows(environmentIds, "home-shell", "snapshot", HOME_SHELL_VERSION)) {
+    try {
+      shells.set(row.environmentId, readHomeShell(row.payload));
+      storedHomeShells.add(row.environmentId);
+    } catch {
+      // The full shell still loads, and its next save replaces this row.
+    }
+  }
+  return shells;
+}
+
 type CacheOperation = Persistence.ConnectionPersistenceError["operation"];
 
 function persistenceError(operation: CacheOperation, cause: unknown) {
@@ -122,6 +154,14 @@ function loadDecodedCache<A, B, E>(input: {
                     .removeCache(input.environmentId, input.kind, input.cacheKey)
                     .pipe(Effect.ignore),
                 ),
+                // Its list rows would show at the next launch and then vanish.
+                Effect.andThen(
+                  input.kind === "shell"
+                    ? input.database
+                        .clearCacheKind(input.environmentId, "home-shell")
+                        .pipe(Effect.ignore)
+                    : Effect.void,
+                ),
                 Effect.as(Option.none<B>()),
               ),
             ),
@@ -140,7 +180,9 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     yieldToHost: yieldToScrollIdle,
   });
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
-  const serverConfigReuse = makeServerConfigReuse();
+  const serverConfigs = makeSharedServerConfigs<Persistence.ConnectionPersistenceError>(
+    (environmentId) => database.cacheRevision(environmentId, "server-config"),
+  );
   const encodeThreadText = makeStoredThreadSnapshotEncoder({
     format: "compact",
     yieldToHost: yieldToScrollIdle,
@@ -155,9 +197,24 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
       Effect.flatMap((text) => Effect.transposeOption(Option.map(text, packThread))),
     );
   const threadWriteOrder = makeThreadCacheWriteOrder();
+  const addHomeShell = Effect.fn("MobileEnvironmentCache.addHomeShell")(function* (
+    environmentId: EnvironmentId,
+    snapshot: OrchestrationV2ShellSnapshot,
+    revision: number,
+  ) {
+    yield* Effect.sleep(ADD_HOME_SHELL_AFTER);
+    yield* waitUntilScrollIdle;
+    // A save since then wrote the row, and a clear must leave none.
+    if (database.cacheRevision(environmentId, "shell") !== revision) return;
+    yield* database.saveCaches(environmentId, [homeShellRow(snapshot)]);
+    storedHomeShells.add(environmentId);
+  });
   return Persistence.EnvironmentCacheStore.of({
-    loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
-      loadDecodedCache({
+    loadShell: Effect.fn("MobileEnvironmentCache.loadShell")(function* (environmentId) {
+      const revision = database.cacheRevision(environmentId, "shell");
+      // The connection asks for it next, so it joins the query for the shells.
+      database.readAhead(environmentId, "server-config", "config");
+      const shell = yield* loadDecodedCache({
         database,
         environmentId,
         kind: "shell",
@@ -172,14 +229,17 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
                   : { ...stored.snapshot, origin: stored.origin },
               )
             : Option.none(),
-      }).pipe(
-        Effect.zipWith(
-          Effect.promise(() => projectFaviconDatabaseCache.hydrate()),
-          (snapshot) => snapshot,
-          { concurrent: true },
-        ),
-      ),
-    ),
+      });
+      // Icons show as they load; the rows must not wait for them.
+      void projectFaviconDatabaseCache.hydrate();
+      if (Option.isSome(shell) && !storedHomeShells.has(environmentId)) {
+        yield* addHomeShell(environmentId, shell.value, revision).pipe(
+          Effect.ignore,
+          Effect.forkDetach,
+        );
+      }
+      return shell;
+    }),
     saveShell: Effect.fn("MobileEnvironmentCache.saveShell")(
       function* (environmentId, snapshot, origin) {
         yield* waitUntilScrollIdle;
@@ -189,16 +249,20 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
           snapshot,
           ...(origin === undefined ? {} : { origin }),
         }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
-        yield* waitUntilScrollIdle;
+        yield* yieldToScrollIdle;
+        // One write, so the next launch never draws rows that its shell does not have.
         yield* database
-          .saveCache(
-            environmentId,
-            "shell",
-            "snapshot",
-            ORCHESTRATION_CACHE_SCHEMA_VERSION,
-            payload,
-          )
+          .saveCaches(environmentId, [
+            {
+              kind: "shell",
+              cacheKey: "snapshot",
+              schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
+              payload,
+            },
+            homeShellRow(snapshot),
+          ])
           .pipe(Effect.mapError(mapDatabaseError("save-shell")));
+        storedHomeShells.add(environmentId);
       },
     ),
     loadThread: Effect.fn("MobileEnvironmentCache.loadThread")((environmentId, threadId) =>
@@ -280,36 +344,39 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
         .pipe(Effect.mapError(mapDatabaseError("remove-thread")));
     }),
     loadServerConfig: Effect.fn("MobileEnvironmentCache.loadServerConfig")((environmentId) =>
-      loadDecodedCache({
-        database,
+      serverConfigs.load(
         environmentId,
-        kind: "server-config",
-        cacheKey: "config",
-        operation: "load-server-config",
-        decode: (raw) =>
-          serverConfigReuse.load(environmentId, raw, (text) =>
-            decodeStoredServerConfig(text, environmentId),
-          ),
-        select: (config) => config,
-      }),
+        loadDecodedCache({
+          database,
+          environmentId,
+          kind: "server-config",
+          cacheKey: "config",
+          operation: "load-server-config",
+          decode: (raw) => decodeStoredServerConfig(raw, environmentId),
+          select: (config) => config,
+        }),
+      ),
     ),
     saveServerConfig: Effect.fn("MobileEnvironmentCache.saveServerConfig")(
       function* (environmentId, config) {
         yield* waitUntilScrollIdle;
         const payload = yield* encodeStoredServerConfig(
-          storedServerConfig(environmentId, config),
+          storedServerConfig(environmentId, config, serverConfigs.last(environmentId)),
         ).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
         yield* waitUntilScrollIdle;
-        yield* database
-          .saveCache(
-            environmentId,
-            "server-config",
-            "config",
-            SERVER_CONFIG_CACHE_SCHEMA_VERSION,
-            payload,
-          )
-          .pipe(Effect.mapError(mapDatabaseError("save-server-config")));
-        serverConfigReuse.forget(environmentId);
+        yield* serverConfigs.save(
+          environmentId,
+          config,
+          database
+            .saveCache(
+              environmentId,
+              "server-config",
+              "config",
+              SERVER_CONFIG_CACHE_SCHEMA_VERSION,
+              payload,
+            )
+            .pipe(Effect.mapError(mapDatabaseError("save-server-config"))),
+        );
       },
     ),
     loadVcsRefs: Effect.fn("MobileEnvironmentCache.loadVcsRefs")((environmentId, cwd) =>
@@ -353,7 +420,8 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
-      serverConfigReuse.forget(environmentId);
+      serverConfigs.forget(environmentId);
+      storedHomeShells.delete(environmentId);
       return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),
         Effect.mapError(mapDatabaseError("clear-environment")),
