@@ -1234,7 +1234,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                     const previous = getComposerDraftSnapshot(composerDraftKey).text;
                     props.onChangeDraftMessage(text);
-                    offerToSecurePastedKeys(previous, text);
+                    // The native editor drops an edit made inside its own change event.
+                    requestAnimationFrame(() => offerToSecurePastedKeys(previous, text));
                   }}
                   onSelectionChange={(selection) => {
                     const accepted = acceptedSuggestionRef.current;

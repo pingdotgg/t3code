@@ -113,7 +113,7 @@ export function useSecurePastedKeys(input: {
     }
   };
 
-  /** Call after each editor change with the draft text before and after it. */
+  /** Call a frame after each editor change with the draft text before and after it. */
   return (previous: string, next: string) => {
     if ((!input.canStore && !input.canFill) || offering.current) return;
     const paste = pastedSecretsInEdit(previous, next);

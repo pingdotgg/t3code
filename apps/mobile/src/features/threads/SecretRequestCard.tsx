@@ -135,31 +135,30 @@ function PendingSecretRequestForm(props: {
       : configuredSecretSources(secretProviders, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
-  const [values, setValues] = useState<Readonly<Record<string, string>>>({});
+  const [values, renderValues] = useState<Readonly<Record<string, string>>>({});
+  // Two pastes, or typing and a paste, can share a frame; the later one must see the earlier one.
+  const latestValues = useRef(values);
+  const setValues = (next: typeof values) => {
+    latestValues.current = next;
+    renderValues(next);
+  };
   const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
-  // The values a pasted key was claimed against: until they change, a second paste must not claim too.
-  const claimed = useRef<typeof values>(null);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
   const fill = useEffectEvent((value: string, consume: () => boolean) => {
-    if (inFlight.current || source !== null || claimed.current === values) return false;
+    if (inFlight.current || source !== null) return false;
     const input = inputs.find(
-      (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
+      (candidate) =>
+        candidate.secret && !secretRequestValue(latestValues.current, candidate.key).trim(),
     );
     if (!input) return false;
-    claimed.current = values;
-    // The native editor drops an edit made inside its own change event, so take the key a frame later.
-    requestAnimationFrame(() => {
-      if (!consume()) {
-        claimed.current = null;
-        return;
-      }
+    if (consume()) {
       setError(null);
-      setValues((current) => ({ ...current, [input.key]: value }));
-    });
+      setValues({ ...latestValues.current, [input.key]: value });
+    }
     return true;
   });
   const requestKey = `${props.environmentId}\u0000${item.threadId}`;
@@ -289,7 +288,7 @@ function PendingSecretRequestForm(props: {
               }}
               placeholder={input.placeholder}
               value={secretRequestValue(values, input.key)}
-              onChangeText={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
+              onChangeText={(value) => setValues({ ...latestValues.current, [input.key]: value })}
               editable={!submitting}
               returnKeyType={last ? "done" : "next"}
               onSubmitEditing={(value) =>
