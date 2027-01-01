@@ -37,6 +37,7 @@ export type OfficeWorkerRequest =
 export type NotebookCell = {
   readonly kind: "markdown" | "code" | "raw";
   readonly source: string;
+  readonly language?: string | undefined;
   /** Data URLs of the pictures pasted into a Markdown cell, by attachment name. */
   readonly images?: ReadonlyMap<string, string> | undefined;
   readonly outputs: {
