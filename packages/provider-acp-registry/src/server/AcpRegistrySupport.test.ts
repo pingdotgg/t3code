@@ -1707,12 +1707,13 @@ describe("archive listing validation", () => {
   it("validates tar entry paths and types across GNU, BSD, and Windows tar output", () => {
     expect(
       AcpRegistrySupport.validateTarArchiveListing(
-        "./\n./bin/\n./bin/my agent\n./plain -> file\n",
+        "./\n./bin/\n./bin/my agent\n./plain -> file\n./how to link to agent\n",
         [
           "drwxr-xr-x  0 root root   0 Jan  1 00:00 ./",
           "drwxr-xr-x+ 0 root root   0 Jan  1 00:00 ./bin/",
           "-rwxr-xr-x@ 0 root root  18 Jan  1 00:00 ./bin/my agent",
           "-rw-r--r--. 0 root root   5 Jan  1 00:00 ./plain -> file",
+          "-rw-r--r--  0 root root   5 Jan  1 00:00 ./how to link to agent",
         ].join("\n"),
       ),
     ).toBe(true);
@@ -1768,14 +1769,15 @@ describe("archive listing validation", () => {
   it("validates zipinfo listings and rejects symlinks, special files, and line injection", () => {
     expect(
       AcpRegistrySupport.validateZipArchiveListing(
-        "dir/\nagent\nwin.exe\n",
+        "dir/\nagent\nwin.exe\nzero\n",
         [
           "Archive:  /tmp/agent.zip",
-          "Zip file size: 420 bytes, number of entries: 3",
+          "Zip file size: 420 bytes, number of entries: 4",
           "drwxr-xr-x  2.0 unx        0 b- stor 80-Jan-01 00:00 dir/",
-          "-rwxr-xr-x  2.0 unx       18 b- stor 80-Jan-01 00:00 agent",
+          "-rwxr-xr-x  2.0 unx       18 bx stor 80-Jan-01 00:00 agent",
           "-rw-a--     2.0 fat        2 b- stor 80-Jan-01 00:00 win.exe",
-          "3 files, 20 bytes uncompressed, 20 bytes compressed:  0.0%",
+          "?rw-------  2.0 unx        1 b- stor 80-Jan-01 00:00 zero",
+          "4 files, 21 bytes uncompressed, 21 bytes compressed:  0.0%",
         ].join("\n"),
       ),
     ).toBe(true);
@@ -1786,7 +1788,19 @@ describe("archive listing validation", () => {
         [
           "Archive:  /tmp/agent.zip",
           "Zip file size: 120 bytes, number of entries: 1",
-          "?---------  2.0 unx       10 b- stor 80-Jan-01 00:00 asi-link",
+          "?---------  2.0 unx       10 bx stor 80-Jan-01 00:00 asi-link",
+          "1 file, 10 bytes uncompressed, 10 bytes compressed:  0.0%",
+        ].join("\n"),
+      ),
+    ).toBe(false);
+
+    expect(
+      AcpRegistrySupport.validateZipArchiveListing(
+        "asi-link-dd\n",
+        [
+          "Archive:  /tmp/agent.zip",
+          "Zip file size: 120 bytes, number of entries: 1",
+          "?---------  2.0 unx       10 bX stor 80-Jan-01 00:00 asi-link-dd",
           "1 file, 10 bytes uncompressed, 10 bytes compressed:  0.0%",
         ].join("\n"),
       ),
@@ -1936,7 +1950,8 @@ describe("archive listing validation", () => {
         });
         const archive = buildStoreZip([
           { name: cmdName, content: "#!/bin/sh\necho ok\n", unixMode: 0o100755 },
-          { name: "README.txt", content: "hello\n", unixMode: 0, createSystem: 0 },
+          { name: "README.txt", content: "hello\n", unixMode: 0 },
+          { name: "win.txt", content: "fat\n", unixMode: 0, createSystem: 0 },
         ]);
         const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
           cacheDir,

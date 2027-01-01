@@ -680,8 +680,9 @@ function normalizeRegistryCommandPath(command: string): ReadonlyArray<string> | 
 }
 
 const TAR_SAFE_ENTRY_MODE = /^[-d][rwxstST-]{9}[+@.]?\s+/u;
-const TAR_VERBOSE_HARDLINK = /\s+link to\s+\S/u;
 const ZIP_SAFE_ENTRY_MODE = /^[-d][rwxstSTahsv-]{6,9}\s+/u;
+const ZIP_UNKNOWN_MODE_WITHOUT_EXTRA_FIELD =
+  /^\?[rwxstSTahsv-]{6,9}\s+\S+\s+\S+\s+\d+\s+[bt][-l]\s+/u;
 const ZIP_INFO_SUMMARY_HEADER = /^Zip file size: \d+ bytes, number of entries: (\d+)$/u;
 const ARCHIVE_TOOL_ENV_OVERRIDE_KEYS = new Set([
   "TAR_OPTIONS",
@@ -721,7 +722,7 @@ export function validateTarArchiveListing(entriesOutput: string, verboseOutput: 
       isSafeArchiveEntryPath(entry) &&
       TAR_SAFE_ENTRY_MODE.test(verboseLine) &&
       verboseLine.endsWith(` ${entry}`) &&
-      !TAR_VERBOSE_HARDLINK.test(verboseLine)
+      !verboseLine.includes(` ${entry} link to `)
     );
   });
 }
@@ -743,7 +744,8 @@ export function validateZipArchiveListing(entriesOutput: string, verboseOutput: 
     const verboseLine = verbose[index + 2] ?? "";
     return (
       isSafeArchiveEntryPath(entry) &&
-      ZIP_SAFE_ENTRY_MODE.test(verboseLine) &&
+      (ZIP_SAFE_ENTRY_MODE.test(verboseLine) ||
+        ZIP_UNKNOWN_MODE_WITHOUT_EXTRA_FIELD.test(verboseLine)) &&
       verboseLine.endsWith(` ${entry}`)
     );
   });
