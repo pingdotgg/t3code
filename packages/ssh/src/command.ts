@@ -182,7 +182,8 @@ export const watchTailscaleCheck = Effect.fnUntraced(function* (
   check: TailscaleCheck,
   chunk: string,
 ) {
-  if (check.url !== null) return;
+  const openUrl = yield* SshAuthUrlOpener;
+  if (openUrl === undefined || check.url !== null) return;
   const text = check.partialLine + chunk;
   const url = TAILSCALE_CHECK_URL.exec(text)?.[0];
   if (url === undefined) {
@@ -192,8 +193,6 @@ export const watchTailscaleCheck = Effect.fnUntraced(function* (
     return;
   }
   check.url = url;
-  const openUrl = yield* SshAuthUrlOpener;
-  if (openUrl === undefined) return;
   const opened = yield* openUrl(url);
   yield* Effect.logInfo("ssh.auth.tailscaleCheck", { opened });
   if (opened) return;

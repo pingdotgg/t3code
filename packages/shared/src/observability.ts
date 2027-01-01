@@ -420,13 +420,18 @@ function spanToTraceRecord(span: SerializableSpan): EffectTraceRecord {
 
 // WebSocket tickets and their DPoP proofs ride in URL queries and stay valid after the request.
 const URL_CREDENTIAL_PARAMS = /(^|[?&"\s])(wsTicket|dpop)=[^&#"\\\s]*/g;
-// ssh errors carry Tailscale's approval link so the user can open it.
+// ssh errors carry Tailscale's approval link so the user can open it. It reaches traces only
+// through failures, so successful spans are never scanned for it.
 const TAILSCALE_APPROVAL_TOKEN = /(https:\/\/login\.tailscale\.com\/a\/)[\w-]+/g;
 
 const redactUrlCredentials = (text: string) =>
-  text
-    .replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>")
-    .replace(TAILSCALE_APPROVAL_TOKEN, "$1<redacted>");
+  text.replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>");
+
+const redactFailureCredentials = (text: string) =>
+  redactUrlCredentials(text).replace(TAILSCALE_APPROVAL_TOKEN, "$1<redacted>");
+
+const isFailedTraceRecord = (record: TraceRecord) =>
+  record.type === "effect-span" ? record.exit._tag === "Failure" : record.status?.code === "2";
 
 export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: TraceSinkOptions) {
   const sink = yield* makeAsyncRotatingFileSink({
@@ -554,7 +559,10 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
     filePath: options.filePath,
     push(record) {
       try {
-        const text = `${redactUrlCredentials(JSON.stringify(record))}\n`;
+        const redact = isFailedTraceRecord(record)
+          ? redactFailureCredentials
+          : redactUrlCredentials;
+        const text = `${redact(JSON.stringify(record))}\n`;
         const bytes = Buffer.byteLength(text);
         if (bytes > options.maxBytes) return;
         if (bufferBytes + bytes > maxBufferBytes) {
@@ -595,7 +603,7 @@ export function redactCauseCredentials(cause: Cause.Cause<unknown>): Cause.Cause
     return cause;
   }
   const pretty = Cause.pretty(cause);
-  const redacted = redactUrlCredentials(pretty);
+  const redacted = redactFailureCredentials(pretty);
   return redacted === pretty ? cause : Cause.die(new Error(redacted));
 }
 
@@ -713,7 +721,7 @@ class LocalFileSpan implements Tracer.Span {
     const cause = attributes?.["effect.cause"];
     const nextAttributes =
       typeof cause === "string"
-        ? { ...attributes, "effect.cause": redactUrlCredentials(cause) }
+        ? { ...attributes, "effect.cause": redactFailureCredentials(cause) }
         : (attributes ?? {});
     this.events.push([name, startTime, nextAttributes]);
     this.delegate.event(name, startTime, nextAttributes);

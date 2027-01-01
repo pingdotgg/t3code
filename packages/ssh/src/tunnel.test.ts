@@ -5,6 +5,7 @@ import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -19,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -839,6 +841,66 @@ describe("ssh tunnel scripts", () => {
         assert.equal((yield* Fiber.join(ensure)).remotePort, 3773);
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
+  );
+
+  it.effect.each([{ browserOpens: true }, { browserOpens: false }])(
+    "keeps an unapproved Tailscale link out of the logs, browser opens: $browserOpens",
+    ({ browserOpens }) =>
+      Effect.gen(function* () {
+        const url = "https://login.tailscale.com/a/abc123example";
+        const warnings: Array<unknown> = [];
+        const opened = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.succeed(
+            commandArgs(command).includes("-N")
+              ? {
+                  ...makeRunningProcess(() => undefined),
+                  stderr: Stream.make(
+                    new TextEncoder().encode(`# To authenticate, visit: ${url}\n`),
+                  ).pipe(Stream.concat(Stream.never)),
+                }
+              : makeSuccessfulProcess('{"remotePort":3773}\n'),
+          ),
+        );
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, testHttpClient),
+          Layer.succeed(
+            NetService.NetService,
+            NetService.NetService.of({
+              ...testNetService,
+              hasListenerOnHost: () => Effect.succeed(false),
+            }),
+          ),
+          SshAuth.SshPasswordPrompt.disabledLayer,
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+          Logger.layer([
+            Logger.make(({ logLevel, message, cause }) => {
+              if (logLevel === "Warn") warnings.push(message, cause);
+            }),
+          ]),
+        );
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          const ensure = yield* manager
+            .ensureEnvironment({ alias: "devbox", hostname: "devbox", username: null, port: null })
+            .pipe(
+              Effect.flip,
+              Effect.provideService(SshAuth.SshAuthUrlOpener, () =>
+                Deferred.succeed(opened, undefined).pipe(Effect.as(browserOpens)),
+              ),
+              Effect.forkChild,
+            );
+          yield* Deferred.await(opened);
+          yield* TestClock.adjust(Duration.minutes(2));
+          assert.include((yield* Fiber.join(ensure)).message, url);
+          const logged = NodeUtil.inspect(warnings, { depth: null });
+          assert.include(logged, "ssh.environment.tunnel.create.failed");
+          assert.notInclude(logged, "abc123example");
+        }).pipe(Effect.provide(layer), Effect.scoped);
+      }),
   );
 
   it.effect.each([

@@ -17,6 +17,7 @@ import {
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
+import { causeErrorTag } from "@t3tools/shared/observability";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as Context from "effect/Context";
@@ -2089,7 +2090,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           ...(remoteLogTail === null ? {} : { remoteLogTail }),
           ...(Exit.isSuccess(remoteLogTailExit)
             ? {}
-            : { remoteLogTailError: remoteLogTailExit.cause }),
+            : { remoteLogTailErrorTag: causeErrorTag(remoteLogTailExit.cause) }),
           cause,
         });
       }),
@@ -2249,7 +2250,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         ...sshTargetLogFields(input.target),
         key: input.key,
         promptCount: input.promptCount,
-        cause: input.error,
+        errorTag: input.error._tag,
       });
       const promptService = yield* SshAuth.SshPasswordPrompt;
       if (!promptService.isAvailable) {
@@ -2530,7 +2531,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         Effect.logWarning("ssh.environment.tunnel.create.failed", {
           ...sshTargetLogFields(resolvedTarget),
           key,
-          cause,
+          // The message can hold a Tailscale approval link.
+          errorTag: cause._tag,
         }),
       ),
     );
