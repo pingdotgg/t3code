@@ -105,6 +105,8 @@ export type TranscriptAnchor = VoiceDraftSnapshot & {
   readonly firstWord: number;
   /** The user edited or removed these words in the composer. */
   readonly edited?: boolean;
+  /** This position follows text typed behind the previous words. */
+  readonly afterTyping?: boolean;
 };
 
 export const TRANSCRIPT_WORD_PATTERN =
@@ -365,23 +367,28 @@ function commitTranscriptParts(
   const replaced = resolveTranscriptRange(first, current.text);
   // Group before trimming so a shared caret keeps the recognizer's exact
   // separator, including the absence of a space in unsegmented scripts.
-  const parts = new Map<number, { anchor: TranscriptAnchor; words: string }>();
-  for (const { anchor, start, end } of transcriptRanges(transcript, anchors)) {
+  const parts = new Map<number, { anchor: TranscriptAnchor; words: string; typed: string }>();
+  const positions = anchors.map((anchor) => resolveTranscriptRange(anchor, current.text).end);
+  for (const [i, { anchor, start, end }] of transcriptRanges(transcript, anchors).entries()) {
     if (anchor.edited || start === end) continue;
-    const pos = resolveTranscriptRange(anchor, current.text).end;
+    const pos = positions[i]!;
     const offset =
       !first.edited && pos >= replaced.start && pos < replaced.end ? replaced.end : pos;
+    const typed = anchors[i + 1]?.afterTyping ? current.text.slice(pos, positions[i + 1]) : "";
     const words = transcript.slice(start, end);
     const existing = parts.get(offset);
-    if (existing) existing.words += words;
-    else parts.set(offset, { anchor, words });
+    if (existing) Object.assign(existing, { words: existing.words + words, typed });
+    else parts.set(offset, { anchor, words, typed });
   }
   let draft = current;
   if (!parts.size && anchors.some((anchor) => anchor.edited)) {
     return { kind: "commit", text: current.text, selection: current.selection };
   }
   let result: TranscriptCommitResult = { kind: "empty" };
-  for (const [offset, { anchor, words }] of [...parts].sort(([a], [b]) => b - a)) {
+  for (const [offset, { anchor, words, typed }] of [...parts].sort(([a], [b]) => b - a)) {
+    // Recognizers end speech like a sentence, but typing behind it can continue that sentence.
+    // "p.m.", "..." and the path in "git add ." keep their periods.
+    const continues = /^[^\S\n]*[\p{Ll},.;:!?)]/u.test(typed);
     result = resolveTranscriptCommit(
       {
         ...anchor,
@@ -389,7 +396,7 @@ function commitTranscriptParts(
         selection: anchor === first ? replaced : { start: offset, end: offset },
       },
       draft,
-      words,
+      continues ? words.replace(/(?<=[^\s.])(?<!\.\p{L})\.\s*$/u, "") : words,
       locale,
       edit,
     );
@@ -903,7 +910,8 @@ export class VoiceInputController {
               (anchor.text === first.text && anchor.selection.end === first.selection.end)),
         );
         if (singleInsertion) {
-          anchors = [first];
+          const rest = anchors.find((anchor) => anchor.firstWord >= wordCount);
+          anchors = rest ? [first, { ...rest, firstWord: Infinity }] : [first];
         } else if (Array.from(transcript.matchAll(TRANSCRIPT_WORD_PATTERN)).length !== wordCount) {
           // A different word count could move words across a split or restore a deleted word.
           transcript = rawTranscript;

@@ -567,6 +567,42 @@ describe("VoiceInputController", () => {
     ]);
   });
 
+  it.each([
+    ["One, two.", " only", "One, two only"],
+    ["One, two.", ", three", "One, two, three"],
+    ["One, two.", " Then three", "One, two. Then three"],
+    ["One, two.", "\nthree", "One, two.\nthree"],
+    ["One, two?", " only", "One, two? only"],
+    ["At 5 p.m.", " today", "At 5 p.m. today"],
+    ["Run git add .", " then commit", "Run git add . then commit"],
+    ["One, two.", "", "One, two. existing text"],
+  ])("joins %j and %j typed behind it", async (spoken, typed, expected) => {
+    for (const cleaned of [spoken, `Well, ${spoken}`]) {
+      const harness = createHarness({
+        getTranscriber: () => ({
+          prepare: async () => preparedStreamingTranscription(async () => spoken),
+        }),
+        postProcess: async () => cleaned,
+      });
+      await harness.controller.start();
+      const text = typed || " existing text";
+      const current = draft({ text, selection: { start: 0, end: 0 }, typedAfterPreview: true });
+      harness.setDraft(current);
+      const end = typed.length;
+      harness.controller.setTranscriptAnchors([
+        { ...current, firstWord: 0 },
+        {
+          ...current,
+          selection: { start: end, end },
+          firstWord: spoken.split(" ").length,
+          afterTyping: true,
+        },
+      ]);
+      await harness.controller.stop();
+      expect(harness.commits[0]?.text).toBe(cleaned.replace(spoken, expected));
+    }
+  });
+
   it("leaves spoken words before typed text and sends only later words to the new line", async () => {
     const harness = createHarness({
       getTranscriber: () => ({

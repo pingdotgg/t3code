@@ -1755,6 +1755,7 @@ function attachVoiceLivePreview(
     const { map, offsetAt } = voiceDraftMap(editor.state);
     const next = anchors.map((anchor, i) => {
       const range = ranges?.[i];
+      const spoken = ranges?.[i - 1];
       if (!range || !transaction.docChanged) return anchor;
       const empty = range.from === range.to;
       const offset = offsetAt(empty ? (range.insertedTo ?? range.from) : range.from);
@@ -1764,6 +1765,10 @@ function attachVoiceLivePreview(
         selection: { start: offset, end: range.replaced.size ? offsetAt(range.to) : offset },
         typedAfterPreview: anchor.typedAfterPreview || (!empty && range.insertedTo !== null),
         edited: range.edited,
+        // Typing behind the words also moves a caret that returned there.
+        afterTyping:
+          anchor.afterTyping ||
+          (typed && empty && !!spoken && spoken.from !== spoken.to && spoken.insertedTo !== null),
       };
     });
     if (pendingSplit) next.pop();
@@ -1773,13 +1778,15 @@ function attachVoiceLivePreview(
         ? Array.from(renderedTranscript.matchAll(TRANSCRIPT_WORD_PATTERN)).length
         : 0;
       const active = next.at(-1)!;
-      if (words <= active.firstWord && !active.edited) next.pop();
+      // Keep the end of typed text when the caret moves on, so Stop still knows what was typed.
+      if (words <= active.firstWord && !active.edited && !active.afterTyping) next.pop();
       next.push({
         ownerKey,
         text: map.value,
         selection: { start: offset, end: offset },
         appendBoundary: active.appendBoundary,
         firstWord: Math.max(words, active.firstWord),
+        afterTyping: inserted !== null,
       });
     }
     setAnchors(next);
