@@ -2666,6 +2666,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     /** Shows a recovered shell on its call's row, or on its own when history named no call. */
+    // Only emits rows, inside its caller's span.
     const placeShell = Effect.fnUntraced(function* (id: string, shell: TrackedShell) {
       const { ended } = shell;
       delete shell.unplaced;
@@ -2678,6 +2679,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (ended.provisional === true) rememberBounded(settledShells, id, shell);
     });
 
+    // Runs once per reconciled turn and usually finds nothing, so it shares the caller's span.
     const placeRemainingShells = Effect.fnUntraced(
       function* (states: ReadonlyArray<ThreadState>) {
         for (const [id, shell] of shells) {
@@ -5052,7 +5054,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* Queue.end(events);
     });
     /** Tracks a launch the stream missed. False leaves the call to its own result. */
-    const recoverLaunch = Effect.fnUntraced(function* (
+    const recoverLaunch = Effect.fn("OpenCode2Adapter.recoverLaunch")(function* (
       state: ThreadState,
       turn: ActiveTurn,
       toolId: string,
