@@ -20,6 +20,7 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as Tracer from "effect/Tracer";
 
+import { createProviderVersionAdvisory } from "./maintenanceResolver.ts";
 import * as ProviderHost from "./ProviderHost.ts";
 import {
   applyUsageLimitsUpdate,
@@ -499,6 +500,33 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         // Only publish if this exact generation is still active; if a newer refresh already
         // replaced it, wait on the replacement with its own deadline instead of flushing its probe.
         if (current !== barrier) continue;
+        // The version lookup has not answered; its own result replaces this flag if it still does.
+        const maintenanceCapabilities = yield* input.resolveMaintenance();
+        yield* Ref.update(snapshotStateRef, (state) => {
+          const { snapshot } = state;
+          if (
+            state.enrichmentGeneration !== barrier.generation ||
+            state.published ||
+            !snapshot.installed
+          ) {
+            return state;
+          }
+          const advisory = snapshot.versionAdvisory?.latestVersion
+            ? snapshot.versionAdvisory
+            : createProviderVersionAdvisory({
+                driver: snapshot.driver,
+                currentVersion:
+                  snapshot.installedVersion !== undefined
+                    ? snapshot.installedVersion
+                    : snapshot.version,
+                checkedAt: snapshot.checkedAt,
+                maintenanceCapabilities,
+              });
+          return {
+            ...state,
+            snapshot: { ...snapshot, versionAdvisory: { ...advisory, checkFailed: true } },
+          };
+        });
         yield* publishPendingSnapshot(barrier.generation);
         return;
       }

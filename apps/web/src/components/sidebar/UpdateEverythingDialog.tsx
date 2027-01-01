@@ -150,10 +150,10 @@ function UpdateEverythingDialogContent({
             (updating.length === 0
               ? checking
                 ? gt`Checking for updates…`
-                : skipped.length > 0
-                  ? gt`Nothing to update`
-                  : checkFailed
-                    ? gt`Could not check for updates`
+                : checkFailed
+                  ? gt`Could not check for updates`
+                  : skipped.length > 0
+                    ? gt`Nothing to update`
                     : gt`Up to date`
               : gt`${plural(
                   { count: updating.length },
