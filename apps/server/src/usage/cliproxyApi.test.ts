@@ -162,6 +162,11 @@ describe("CLIProxyAPI hub failures", () => {
 describe("CLIProxyAPI built-in management API", () => {
   it.effect("keeps hub accounts and short windows on the wire when email is blank", () =>
     Effect.gen(function* () {
+      const primary = {
+        used_percent: 40,
+        limit_window_seconds: 90,
+        reset_after_seconds: 60,
+      };
       const test = fixture({
         accounts: [
           { ...accounts[0]!, email: "   " },
@@ -170,7 +175,7 @@ describe("CLIProxyAPI built-in management API", () => {
         upstream: (request) => ({
           status: 200,
           body: request.url?.endsWith("/usage")
-            ? { rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 90 } } }
+            ? { rate_limit: { primary_window: primary } }
             : { credits: [] },
         }),
       });
@@ -186,9 +191,10 @@ describe("CLIProxyAPI built-in management API", () => {
         },
       ]);
       const [hub] = decodeSources(encoded);
-      expect(hub?.accounts.map((account) => account.usageLimits.windows[0]?.usedPercent)).toEqual([
-        25, 25,
-      ]);
+      const windows = hub?.accounts.map((account) => account.usageLimits.windows[0]);
+      const expected = { kind: "session", usedPercent: 40, resetsAt: "1970-01-01T00:01:00.000Z" };
+      expect(windows).toMatchObject([expected, expected]);
+      expect(windows?.map((window) => window?.windowDurationMins)).toEqual([undefined, undefined]);
     }),
   );
 

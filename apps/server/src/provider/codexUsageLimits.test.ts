@@ -22,8 +22,8 @@ const isUsageUpdate = Schema.is(ProviderUsageLimitsUpdate);
 describe("codexRateLimitsToLimits", () => {
   it("keeps probes and notifications encodable when durations or credit counts are invalid", () => {
     for (const [value, minutes, credits] of [
-      [1.5, 2, 1],
-      [0.25, 1, 0],
+      [1.5, undefined, 1],
+      [0.25, undefined, 0],
       [-5, 43200, 0],
       [NaN, 43200, 0],
       [Infinity, 43200, 0],
@@ -40,7 +40,7 @@ describe("codexRateLimitsToLimits", () => {
       });
       expect(isUsageLimits(limits)).toBe(true);
       expect(limits.resetCredits?.availableCount).toBe(credits);
-      expect(limits.windows).toMatchObject([{ windowDurationMins: minutes }]);
+      expect(limits.windows.map((window) => window.windowDurationMins)).toEqual([minutes]);
       const update = codexRateLimitsToUpdate(snapshot);
       expect(isUsageUpdate(update)).toBe(true);
       expect(update?.windows).toEqual(limits.windows);
@@ -143,6 +143,21 @@ describe("codexRateLimitsToLimits", () => {
 });
 
 describe("codexRateLimitsToUpdate", () => {
+  it("uses the retained plan for a sparse update with an invalid duration", () => {
+    const previous = {
+      planType: "free",
+      primary: { usedPercent: 40, windowDurationMins: 43200 },
+      secondary: { usedPercent: 12 },
+    };
+    const update = codexRateLimitsToUpdate(
+      { primary: { usedPercent: 41, windowDurationMins: -5 } },
+      previous,
+    );
+    expect(update?.windows).toMatchObject([
+      { id: "primary", kind: "monthly", usedPercent: 41, windowDurationMins: 43200 },
+    ]);
+  });
+
   it("carries only the windows the notification names", () => {
     expect(
       codexRateLimitsToUpdate({

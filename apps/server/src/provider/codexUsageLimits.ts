@@ -57,20 +57,15 @@ function labelForKind(kind: ServerProviderUsageWindow["kind"]): string {
   return kind === "session" ? "Session" : kind === "weekly" ? "Weekly" : "Monthly";
 }
 
-function windowMinutes(value: number | null | undefined, fallback: number): number {
-  if (typeof value !== "number" || value < 0) return fallback;
-  // Hubs report seconds. Keep a positive window even when it lasts less than a minute.
-  const minutes = value > 0 ? Math.max(1, Math.round(value)) : value;
-  return Number.isSafeInteger(minutes) ? minutes : fallback;
-}
-
 /** primary/secondary are positions; without windowDurationMins, paid plans use 5-hour/weekly windows and Free/Go use monthly. */
 function codexRateLimitsToWindows(
   snapshot: CodexRateLimitSnapshot,
+  previousPlanType?: string | null,
 ): ReadonlyArray<ServerProviderUsageWindow> {
   // Keep model-specific limits out of main allowance rows; older CLIs omit limit IDs.
   if (snapshot.limitId && snapshot.limitId !== "codex") return [];
-  const isMonthlyPlan = snapshot.planType === "free" || snapshot.planType === "go";
+  const { planType = previousPlanType } = snapshot;
+  const isMonthlyPlan = planType === "free" || planType === "go";
   const positions = [
     ["primary", snapshot.primary, isMonthlyPlan ? MONTH_MINS : SESSION_MINS],
     ["secondary", snapshot.secondary, WEEK_MINS],
@@ -78,7 +73,9 @@ function codexRateLimitsToWindows(
   const windows: ServerProviderUsageWindow[] = [];
   for (const [id, window, fallbackMins] of positions) {
     if (!window || !Number.isFinite(window.usedPercent)) continue;
-    const windowDurationMins = windowMinutes(window.windowDurationMins, fallbackMins);
+    const minutes = window.windowDurationMins ?? fallbackMins;
+    const windowDurationMins =
+      minutes >= 0 && minutes <= Number.MAX_SAFE_INTEGER ? minutes : fallbackMins;
     const kind = kindForDuration(windowDurationMins);
     const resetsAt = isoFromEpochSeconds(window.resetsAt);
     windows.push({
@@ -86,7 +83,8 @@ function codexRateLimitsToWindows(
       kind,
       label: labelForKind(kind),
       usedPercent: clampPercent(window.usedPercent),
-      windowDurationMins,
+      // Hubs report seconds. Rounding a partial minute would give clients a false pace.
+      ...(Number.isInteger(windowDurationMins) ? { windowDurationMins } : {}),
       ...(resetsAt ? { resetsAt } : {}),
     });
   }
@@ -147,7 +145,7 @@ export function codexRateLimitsToUpdate(
 ): ProviderUsageLimitsUpdate | undefined {
   const previousWindows = previous ? codexRateLimitsToWindows(previous) : [];
   // Token ticks repeat session-cached limits that may predate an account probe or reset.
-  const windows = codexRateLimitsToWindows(snapshot).filter((window) => {
+  const windows = codexRateLimitsToWindows(snapshot, previous?.planType).filter((window) => {
     const existing = previousWindows.find((candidate) => candidate.id === window.id);
     return (
       !existing ||
