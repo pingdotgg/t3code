@@ -3941,6 +3941,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 primaryEnvironmentId={primaryEnvironmentId}
                 machineByEnvironmentId={environmentMachineById}
                 onChangeEnvironmentFilter={changeEnvironmentFilter}
+                onSelectThread={navigateToThread}
               />
             ) : null}
             {scopedProjectGroups.length > 0 && !showEmptyState ? (

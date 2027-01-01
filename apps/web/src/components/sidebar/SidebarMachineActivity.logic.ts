@@ -1,9 +1,9 @@
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-list";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 export type MachineActivityConnectionState =
   | "online"
@@ -15,10 +15,13 @@ export type MachineActivityConnectionState =
   | "sign_in_missing"
   | "awaiting_approval";
 
+export type MachineActivityThreadReason = "running" | "approval" | "input" | "limited" | "waiting";
+
 export interface MachineActivityThreadPreview {
   readonly id: ThreadId;
   readonly title: string;
   readonly state: "running" | "waiting";
+  readonly reason: MachineActivityThreadReason;
 }
 
 export interface MachineActivitySummary {
@@ -48,6 +51,7 @@ export interface MachineActivityEnvironmentInput {
 export interface MachineActivityAggregate {
   readonly machines: readonly MachineActivitySummary[];
   readonly onlineCount: number;
+  readonly enabledCount: number;
   readonly totalCount: number;
   readonly totalRunning: number;
   readonly totalWaiting: number;
@@ -55,7 +59,7 @@ export interface MachineActivityAggregate {
   readonly totalReconnecting: number;
 }
 
-const MAX_ACTIVE_THREAD_PREVIEWS = 5;
+const MAX_ACTIVE_THREAD_PREVIEWS = 10;
 
 export function resolveMachineConnectionState(
   env: Pick<MachineActivityEnvironmentInput, "entry" | "connection">,
@@ -85,8 +89,7 @@ export function isMachineProblemState(state: MachineActivityConnectionState): bo
     state === "offline" ||
     state === "error" ||
     state === "sign_in_missing" ||
-    state === "awaiting_approval" ||
-    state === "disabled"
+    state === "awaiting_approval"
   );
 }
 
@@ -109,26 +112,30 @@ function classifyThreadActivity(
     | "runtime"
   >,
   nowMs: number,
-): "running" | "waiting" | null {
+): { readonly state: "running" | "waiting"; readonly reason: MachineActivityThreadReason } | null {
   if (thread.archivedAt != null || thread.settledAt != null) return null;
   if (thread.snoozedUntil != null && Date.parse(thread.snoozedUntil) > nowMs) return null;
 
   const rowStatus = resolveThreadListRowStatus(thread);
   if (rowStatus === "working" || rowStatus === "preparing") {
-    return "running";
+    return { state: "running", reason: "running" };
   }
 
+  if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
+    return { state: "waiting", reason: "approval" };
+  }
+  if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
+    return { state: "waiting", reason: "input" };
+  }
+  if (rowStatus === "limited") {
+    return { state: "waiting", reason: "limited" };
+  }
   if (
-    thread.hasPendingApprovals ||
-    thread.hasPendingUserInput ||
-    thread.pendingSubagentRequest === "approval" ||
-    thread.pendingSubagentRequest === "user_input" ||
     (thread.pendingGuestMessageCount ?? 0) > 0 ||
     rowStatus === "waiting" ||
-    rowStatus === "limited" ||
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
   ) {
-    return "waiting";
+    return { state: "waiting", reason: "waiting" };
   }
 
   return null;
@@ -152,14 +159,14 @@ export function buildMachineActivityAggregate(input: {
   >();
 
   for (const thread of input.threads) {
-    const state = classifyThreadActivity(thread, nowMs);
-    if (state === null) continue;
+    const activity = classifyThreadActivity(thread, nowMs);
+    if (activity === null) continue;
     let entry = statsByEnvId.get(thread.environmentId);
     if (entry === undefined) {
       entry = { runningCount: 0, waitingCount: 0, activeThreads: [] };
       statsByEnvId.set(thread.environmentId, entry);
     }
-    if (state === "running") {
+    if (activity.state === "running") {
       entry.runningCount += 1;
     } else {
       entry.waitingCount += 1;
@@ -168,12 +175,14 @@ export function buildMachineActivityAggregate(input: {
       entry.activeThreads.push({
         id: thread.id,
         title: thread.title,
-        state,
+        state: activity.state,
+        reason: activity.reason,
       });
     }
   }
 
   let onlineCount = 0;
+  let enabledCount = 0;
   let totalRunning = 0;
   let totalWaiting = 0;
   let totalOffline = 0;
@@ -185,7 +194,12 @@ export function buildMachineActivityAggregate(input: {
     const runningCount = stats?.runningCount ?? 0;
     const waitingCount = stats?.waitingCount ?? 0;
     const isOnline = connectionState === "online";
-    const queuedCount = isOnline ? 0 : runningCount + waitingCount;
+    const isDisabled = connectionState === "disabled";
+    const queuedCount = isOnline || isDisabled ? 0 : runningCount + waitingCount;
+
+    if (!isDisabled) {
+      enabledCount += 1;
+    }
 
     if (isOnline) {
       onlineCount += 1;
@@ -193,7 +207,7 @@ export function buildMachineActivityAggregate(input: {
       totalWaiting += waitingCount;
     } else if (connectionState === "connecting" || connectionState === "reconnecting") {
       totalReconnecting += 1;
-    } else {
+    } else if (!isDisabled) {
       totalOffline += 1;
     }
 
@@ -212,15 +226,19 @@ export function buildMachineActivityAggregate(input: {
     };
   });
 
-  // Stable order: primary machine first, then alphabetical by label so rows never jump around.
+  // Stable order: primary first, enabled machines alphabetically, disabled machines at the bottom.
   machines.sort((a, b) => {
     if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+    const aDisabled = a.connectionState === "disabled";
+    const bDisabled = b.connectionState === "disabled";
+    if (aDisabled !== bDisabled) return aDisabled ? 1 : -1;
     return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" });
   });
 
   return {
     machines,
     onlineCount,
+    enabledCount,
     totalCount: machines.length,
     totalRunning,
     totalWaiting,
