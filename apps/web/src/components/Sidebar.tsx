@@ -2019,6 +2019,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !effectiveSnoozed(thread, { now })
         );
       });
+      setOpenMobile(false);
       if (nextRef) navigateToThread(nextRef);
       else if (shell) {
         void handleNewThread(
@@ -3474,6 +3475,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (!thread) return null;
           return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
             deletedThreadKeys,
+            beforeNavigate: () => setOpenMobile(false),
           });
         },
       });
@@ -3804,6 +3806,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onArchived: () => {
                 didArchive = true;
               },
+              beforeNavigate: () => setOpenMobile(false),
             });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
@@ -3833,7 +3836,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               );
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
-            const result = await deleteThread(threadRef);
+            const result = await deleteThread(threadRef, {
+              beforeNavigate: () => setOpenMobile(false),
+            });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
               toastManager.add(
