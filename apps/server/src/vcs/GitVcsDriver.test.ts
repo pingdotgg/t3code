@@ -2717,7 +2717,56 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       );
     }
     yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [copyRef] });
+
+    // A submodule the turn left alone is checkpointed again as of now, so a file saved again since
+    // the last one keeps its line endings through a restore; an edited one is captured.
+    const submodules = [path.join(root, "library"), path.join(root, "library", "nested")];
+    const setAttributes = (attributes: string) =>
+      Effect.forEach(submodules, (cwd) =>
+        git(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "info/attributes"]).pipe(
+          Effect.flatMap(({ stdout }) => fileSystem.writeFileString(stdout.trim(), attributes)),
+        ),
+      );
+    const saveSubmoduleFiles = Effect.forEach(files.slice(1), (file) =>
+      fileSystem.writeFileString(file, "captured\n"),
+    );
+    const turnRefs = [0, 1, 2].map((turn) =>
+      CheckpointRef.make(`refs/t3/checkpoints/submodule-turns/${turn}`),
+    );
+    // Restore compares the capture time with the files' own times.
+    const captureTurn = (turn: number) =>
+      TestClock.withLive(
+        driver.checkpoints.captureCheckpoint({
+          cwd: root,
+          checkpointRef: turnRefs[turn]!,
+          ...(turn === 0 ? {} : { previousCheckpointRef: turnRefs[turn - 1]! }),
+        }),
+      );
+    yield* setAttributes("*.txt text eol=crlf\n");
+    yield* saveSubmoduleFiles;
+    yield* captureTurn(0);
+    yield* saveSubmoduleFiles;
+    yield* fileSystem.writeFileString(files[0]!, "turn 1\n");
+    yield* captureTurn(1);
+    yield* fileSystem.writeFileString(files[0]!, "turn 2\n");
+    yield* captureTurn(2);
+    yield* driver.checkpoints.restoreCheckpoint({
+      cwd: root,
+      checkpointRef: turnRefs[1]!,
+      fallbackToHead: false,
+    });
+    assert.deepStrictEqual(
+      yield* Effect.forEach(files, (file) => fileSystem.readFileString(file)),
+      ["turn 1\n", "captured\n", "captured\n"],
+    );
     yield* fileSystem.writeFileString(files[2]!, "edited\n");
+    yield* captureTurn(2);
+    assert.strictEqual(
+      (yield* git(submodules[1]!, ["show", `${turnRefs[2]}:file.txt`])).stdout,
+      "edited\n",
+    );
+    yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: turnRefs });
+    yield* setAttributes("");
     assert.isFalse(yield* copyIfUnchanged);
     assert.isFalse(
       yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
