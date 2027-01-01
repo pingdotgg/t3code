@@ -161,7 +161,6 @@ import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
   blockedGoalNeedsAttention,
-  blockedGoalReopensSettlement,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
   isPullRequestWatchTask,
@@ -6168,18 +6167,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.active.reorder" &&
       (thread.pinnedAt != null || thread.settledOverride === "settled")
     ) {
-      // The Inbox can show a blocked run as active before the stored settlement changes.
-      const shell =
-        thread.pinnedAt == null
-          ? yield* projectionStore.getThreadShell(command.threadId).pipe(mapDispatchError(command))
-          : null;
-      if (shell === null || !blockedGoalReopensSettlement(shell)) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} is not active and cannot be reordered.`,
-        });
-      }
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} is not active and cannot be reordered.`,
+      });
     }
     if (command.type === "thread.pull-request.sync") {
       const project = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
@@ -6217,7 +6209,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
-    let refreshBlockedSettlement = false;
     if (command.type === "thread.settle") {
       const projection = yield* loadProjectionForCommand(
         command,
@@ -6252,17 +6243,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               latestRunLimit: queuedRuns.length + 1,
             })).runs.findLast((run) => run.status !== "queued")
           : projection.runs.at(-1);
-      refreshBlockedSettlement =
-        command.settledAt === undefined &&
-        blockedGoalReopensSettlement({
-          goal:
-            projection.providerThreads.find(
-              (provider) => provider.id === projection.thread.activeProviderThreadId,
-            )?.goal ?? null,
-          settledOverride: projection.thread.settledOverride,
-          settledAt: projection.thread.settledAt,
-          latestRunCompletedAt: latestStartedRun?.completedAt ?? null,
-        });
       const queuedMessages = yield* projectionStore
         .getMessagesById(
           command.threadId,
@@ -6691,7 +6671,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const shell = yield* projectionStore
           .getThreadShell(command.threadId)
           .pipe(mapDispatchError(command));
-        // A group join must never hide work that needs the user.
+        // Unlike a snooze the user picks, a join never hides work that needs the user.
         const needsUser =
           shell === null ||
           blockedGoalNeedsAttention(shell) ||
@@ -6756,10 +6736,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =
-            thread.settledOverride === "settled" &&
-            thread.settledAt !== null &&
-            !wasPinned &&
-            !refreshBlockedSettlement;
+            thread.settledOverride === "settled" && thread.settledAt !== null && !wasPinned;
           return {
             ...thread,
             settledOverride: "settled",
@@ -6864,15 +6841,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.active.reorder": {
-          const promote = thread.settledOverride === "settled";
           return {
             ...thread,
-            ...(promote
-              ? { settledOverride: "active" as const, settledAt: null, unsettledAt: now }
-              : {}),
             activeOrderKey: command.orderKey,
             activeOrderAt: now,
-            updatedAt: promote ? now : thread.updatedAt,
+            updatedAt: thread.updatedAt,
           };
         }
         case "thread.tool-overrides.set":

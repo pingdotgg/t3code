@@ -102,7 +102,10 @@ import {
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  blockedGoalNeedsAttention,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
@@ -1325,7 +1328,9 @@ function listItemFromShell(
     pinned: shell.pinnedAt != null,
     ...(scope.threadGroups === true && shell.group ? { group: shell.group } : {}),
     ...threadBackgroundWork(shell),
-    waitingForInput: shell.pendingRuntimeRequest !== null,
+    waitingForInput:
+      shell.pendingRuntimeRequest !== null ||
+      (shell.status !== "failed" && blockedGoalNeedsAttention(shell)),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...orchestratorMcpThreadReadOnly(shell),

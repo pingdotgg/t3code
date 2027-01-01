@@ -11,7 +11,6 @@ import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
   blockedGoalNeedsAttention,
-  blockedGoalReopensSettlement,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -144,7 +143,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "title"
     | "updatedAt"
   > &
-    Partial<Pick<OrchestrationV2ThreadShell, "activeRunId" | "settledAt" | "latestRunCompletedAt">>;
+    Partial<Pick<OrchestrationV2ThreadShell, "activeRunId">>;
   /** An effective snooze can silence a blocked goal, but never a real request. */
   readonly goalSnoozed?: boolean;
   /** What a live subagent below this thread is waiting on the user for. */
@@ -234,10 +233,12 @@ function resolveThreadAwarenessPhaseV2(
   }
   if (
     thread.lineage.sideChat !== true &&
+    thread.settledOverride !== "settled" &&
     thread.status !== "failed" &&
-    (thread.settledOverride === "settled"
-      ? blockedGoalReopensSettlement(thread)
-      : blockedGoalNeedsAttention(thread))
+    // A run the user stopped, or a scheduled check that said nothing, asks for nothing new.
+    thread.latestRunStopRequested !== true &&
+    thread.latestRunQuiet !== true &&
+    blockedGoalNeedsAttention(thread)
   ) {
     return goalSnoozed ? null : "waiting_for_input";
   }

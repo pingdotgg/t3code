@@ -127,6 +127,23 @@ describe("createThreadNotificationGate", () => {
     expect(notify.mock.calls).toEqual([["thread", "completion"]]);
   });
 
+  it("notifies a blocked goal, but not again for a stopped, silent or snoozed run", () => {
+    const { notify, observe } = harness();
+    const blocked = (run: string) => ({
+      ...working,
+      attention: `${run}:action`,
+      blockedGoal: true,
+    });
+    observe(working);
+    observe(blocked("run-1"));
+    observe(working);
+    observe(blocked("run-2"), { ...visible, quiet: true });
+    observe(working);
+    observe(blocked("run-3"), snoozed);
+    observe(blocked("run-3"));
+    expect(notify.mock.calls).toEqual([["thread", "input"]]);
+  });
+
   it("waits out the grace before notifying a wake's completion, and a final wake replaces it", () => {
     using _timers = fakeTimers();
     const { notify, observe } = harness();

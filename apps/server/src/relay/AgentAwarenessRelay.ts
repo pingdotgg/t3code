@@ -22,7 +22,6 @@ import {
 import {
   backgroundWorkNeedsUserAction,
   blockedGoalNeedsAttention,
-  blockedGoalReopensSettlement,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
@@ -96,8 +95,6 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.pull-request-synced":
     case "thread.issue-synced":
     case "thread.settled":
-    case "thread.snoozed":
-    case "thread.unsnoozed":
     case "thread.model-selection-updated":
     case "thread.provider-switched":
     case "run.created":
@@ -109,6 +106,8 @@ function shouldPublishAgentAwarenessEvent(
     // Unsettling must not re-alert a dismissed result.
     case "thread.unsettled":
     case "thread.guest-share-updated":
+    case "thread.snoozed":
+    case "thread.unsnoozed":
     case "thread.auto-settle-set":
     case "thread.pinned":
     case "thread.unpinned":
@@ -447,7 +446,7 @@ function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number)
 export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   readonly environmentId: EnvironmentId;
   readonly startedAt: number;
-  readonly nowMs?: number;
+  readonly nowMs: number;
   readonly projects: ReadonlyArray<Pick<Project, "id" | "title">>;
   readonly threads: ReadonlyArray<AgentAwarenessThread>;
 }): ReadonlyArray<ThreadId> {
@@ -464,7 +463,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
         environmentId: input.environmentId,
         project,
         thread,
-        goalSnoozed: isSnoozed(thread, input.nowMs ?? input.startedAt),
+        goalSnoozed: isSnoozed(thread, input.nowMs),
       });
       return (
         state !== null &&
@@ -578,42 +577,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   let cachedRelayClient: Effect.Success<ReturnType<typeof makeRelayClient>> | undefined;
   let publishedRelayConfig: NonNullable<Effect.Success<typeof readRelayConfig>> | undefined;
 
-  // A snooze can expire without a domain event. Re-read the current shell at wake.
-  const goalWakes = new Map<ThreadId, Fiber.Fiber<void>>();
-  const updateGoalWake = Effect.fnUntraced(function* (
-    threadId: ThreadId,
-    thread: AgentAwarenessThread | null,
-  ) {
-    const prior = goalWakes.get(threadId);
-    if (prior) {
-      goalWakes.delete(threadId);
-      yield* Fiber.interrupt(prior);
-    }
-    if (
-      !thread ||
-      thread.archivedAt !== null ||
-      !isListedThreadLineage(thread.lineage) ||
-      thread.snoozedUntil == null ||
-      !blockedGoalNeedsAttention(thread) ||
-      (thread.settledOverride === "settled" && !blockedGoalReopensSettlement(thread))
-    )
-      return;
-    const now = yield* Clock.currentTimeMillis;
-    if (!isSnoozed(thread, now)) return;
-    const generation = linkGeneration;
-    const timer = yield* Effect.sleep(DateTime.toEpochMillis(thread.snoozedUntil) - now).pipe(
-      Effect.andThen(
-        Effect.suspend(() => {
-          if (generation !== linkGeneration) return Effect.void;
-          goalWakes.delete(threadId);
-          return enqueueTopLevelPublish(threadId);
-        }),
-      ),
-      Effect.forkIn(scope),
-    );
-    goalWakes.set(threadId, timer);
-  });
-
   // Confirm through the same worker so tombstones cannot race live updates; recovery clears the deadline.
   const publishConfirmDeadlines = new Map<ThreadId, number>();
   // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
@@ -679,13 +642,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   // the environment's, so its deadline stays.
   const forgetLink = Effect.suspend(() => {
     linkGeneration += 1;
-    const wakes = [...goalWakes.values()];
-    goalWakes.clear();
     pendingRemovals.clear();
     pausedThreads.clear();
     return Effect.all(
       [
-        Fiber.interruptAll(wakes),
         cancelPublishRetries,
         resetPublishedConnection,
         secrets
@@ -801,7 +761,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
     // Read only this thread; full shell reads would make each activity event scale with all threads.
     const threadShell = yield* readAwarenessThread(threadId);
-    yield* updateGoalWake(threadId, threadShell);
     yield* trackSubagentRequest(threadId, threadShell);
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     const relayMayHoldRow =
@@ -827,19 +786,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
-      nowMs: (yield* DateTime.now).epochMilliseconds,
+      nowMs: yield* Clock.currentTimeMillis,
       environmentId,
       thread,
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
-    if (
-      snapshot.state === null &&
-      goalWakes.has(threadId) &&
-      !relayMayHoldRow &&
-      !heldCompletions.has(threadId)
-    )
-      return;
     const publishIdentity = agentAwarenessPublishIdentity(
       snapshot.state,
       snapshot.waitRequestId,
@@ -1090,8 +1042,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     return pending;
   });
 
-  // A snooze can arrive after the serial worker reads a shell but before it records the wait.
-  let inFlight: { threadId: ThreadId; snoozeChanged: boolean } | undefined;
   const processThreadPublish = Effect.fnUntraced(function* (threadId: ThreadId) {
     const generation = linkGeneration;
     const retry = publishRetries.get(threadId);
@@ -1104,8 +1054,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       pausedThreads.add(threadId);
       return yield* cancelPublishRetry(threadId);
     }
-    const attempt = { threadId, snoozeChanged: false };
-    inFlight = attempt;
     yield* publishThreadUnsafe(threadId).pipe(
       Effect.tap(() => cancelPublishRetry(threadId)),
       Effect.catchCause((cause) => {
@@ -1133,14 +1081,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       }),
       Effect.withSpan("AgentAwarenessRelay.publishThread"),
     );
-    inFlight = undefined;
-    if (
-      generation === linkGeneration &&
-      attempt.snoozeChanged &&
-      (goalWakes.has(threadId) || publishedWaitsByThread.has(threadId))
-    ) {
-      yield* enqueueTopLevelPublish(threadId);
-    }
     // The link was forgotten while this publish ran, so what it recorded belongs to no link.
     if (generation !== linkGeneration) yield* forgetLink;
   });
@@ -1215,17 +1155,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       ...resolveAgentAwarenessRelayActiveThreadIds({
         environmentId,
         startedAt,
-        nowMs: (yield* DateTime.now).epochMilliseconds,
+        nowMs: yield* Clock.currentTimeMillis,
         projects: projectSnapshot.projects,
         threads: activitySnapshot.threads,
       }),
       ...pendingRemovals,
     ]);
-    // Arm wakes through the same serial worker, so a stale snapshot cannot replace a newer snooze.
-    for (const thread of activitySnapshot.threads) {
-      if (thread.snoozedUntil != null && blockedGoalNeedsAttention(thread))
-        activeThreadIds.add(thread.id);
-    }
     if (activeThreadIds.size === 0) {
       yield* Effect.logDebug("agent activity snapshot has no publishable threads");
       return "published" as const;
@@ -1356,15 +1291,6 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       yield* forkParked(
         Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {
           const threadId = eventThreadId(event);
-          // A snooze change alone must not alert on an old completion.
-          if (
-            (event.type === "thread.snoozed" || event.type === "thread.unsnoozed") &&
-            !goalWakes.has(threadId) &&
-            !publishedWaitsByThread.has(threadId)
-          ) {
-            if (inFlight?.threadId === threadId) inFlight.snoozeChanged = true;
-            return Effect.void;
-          }
           if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
             return Effect.void;
           }

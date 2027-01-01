@@ -2,7 +2,6 @@ import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
   blockedGoalNeedsAttention,
-  blockedGoalReopensSettlement,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { isThreadPullRequestDismissed, threadPullRequestsOf } from "../threadPullRequests.ts";
 import type {
@@ -383,7 +382,6 @@ export function presentThreadShell(
           assistantMessageId: null,
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
-  const wakeSettled = blockedGoalReopensSettlement(thread);
   const waitsOnUserAction = backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
   // The newest of an open question and every marked wait, so a snooze outlasts unrelated runs
   // and any fresh ask wakes it. ISO stamps from the projection, so the newest sorts last.
@@ -458,8 +456,8 @@ export function presentThreadShell(
     createdAt: iso(thread.createdAt),
     updatedAt,
     archivedAt: nullableIso(thread.archivedAt),
-    settledOverride: wakeSettled ? null : thread.settledOverride,
-    settledAt: wakeSettled ? null : nullableIso(thread.settledAt),
+    settledOverride: thread.settledOverride,
+    settledAt: nullableIso(thread.settledAt),
     unsettledAt: nullableIso(thread.unsettledAt ?? null),
     snoozedUntil: nullableIso(thread.snoozedUntil ?? null),
     snoozedAt: nullableIso(thread.snoozedAt ?? null),

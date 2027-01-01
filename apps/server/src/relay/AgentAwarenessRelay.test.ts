@@ -138,12 +138,12 @@ describe("startup agent activity", () => {
       snoozedAt: DateTime.makeUnsafe(startedAt - 1000),
       snoozedUntil: DateTime.makeUnsafe(startedAt + 1000),
     });
-    const newerGoal = ThreadId.make("newer-goal");
     const expired = ThreadId.make("expired-goal");
     const request = ThreadId.make("goal-with-request");
     const ids = AgentAwarenessRelay.resolveAgentAwarenessRelayActiveThreadIds({
       environmentId: EnvironmentId.make("relay-env"),
       startedAt,
+      nowMs: startedAt,
       projects: [{ id: PROJECT_ID, title: "Project" }],
       threads: [
         shell(),
@@ -174,16 +174,11 @@ describe("startup agent activity", () => {
           id: request,
           pendingRuntimeRequest: waitingChild().pendingRuntimeRequest,
         },
-        {
-          ...snoozedGoal,
-          id: newerGoal,
-          latestRunCompletedAt: DateTime.makeUnsafe(startedAt - 500),
-        },
         shell({ id: ThreadId.make("idle"), status: "idle" }),
         shell({ id: ThreadId.make("missing-project"), projectId: ProjectId.make("missing") }),
       ],
     });
-    assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed, expired, request, newerGoal]);
+    assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed, expired, request]);
   });
 });
 
@@ -672,65 +667,6 @@ describe("AgentAwarenessRelay", () => {
         { threadId: SECOND_THREAD_ID, revision: 2 },
         { threadId: THREAD_ID, revision: 2 },
       ]);
-    }),
-  );
-
-  it.effect("revisits a blocked goal at wake without another thread event", () =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const goal = shell({
-        status: "completed",
-        goal: { objective: "Ship", status: "blocked" },
-        latestRunId: RunId.make("blocked"),
-        latestRunCompletedAt: now,
-        snoozedAt: now,
-        snoozedUntil: DateTime.add(now, { seconds: 30 }),
-      });
-      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-      const pulls = yield* Queue.unbounded<void>();
-      const { relay, currentShell, publications } = yield* makeTestRelay({
-        catchUpThreads: [goal],
-        domainEvents: Stream.fromEffectRepeat(
-          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
-        ),
-      });
-      yield* Ref.set(currentShell, goal);
-      yield* relay.start();
-      yield* TestClock.adjust("29 seconds");
-      yield* relay.drain;
-      assert.lengthOf(publications, 0);
-      yield* TestClock.adjust("1 second");
-      yield* relay.drain;
-      assert.equal(publications[0]?.state?.phase, "waiting_for_input");
-
-      // Snoozing the visible card clears it, and an early manual wake restores it.
-      yield* Queue.take(pulls);
-      for (const type of ["thread.snoozed", "thread.unsnoozed"] as const) {
-        const at = yield* DateTime.now;
-        const snooze = type === "thread.snoozed";
-        const payload = {
-          ...goal,
-          lastVisitedAt: null,
-          snoozedAt: snooze ? at : null,
-          snoozedUntil: snooze ? DateTime.add(at, { minutes: 1 }) : null,
-        };
-        yield* Ref.set(currentShell, payload);
-        yield* Queue.offer(events, {
-          id: EventId.make(type),
-          type,
-          threadId: THREAD_ID,
-          occurredAt: at,
-          payload,
-        });
-        yield* Queue.take(pulls);
-        yield* relay.drain;
-        if (snooze) {
-          yield* TestClock.adjust("5 seconds");
-          yield* relay.drain;
-          assert.isNull(publications[1]?.state);
-        }
-      }
-      assert.equal(publications[2]?.state?.phase, "waiting_for_input");
     }),
   );
 

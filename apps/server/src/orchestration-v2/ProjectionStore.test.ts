@@ -12268,44 +12268,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         });
         yield* createRun(idleOldId, "completed", beforeCutoff);
 
-        const blockedId = ThreadId.make("thread:awareness-catchup:blocked");
-        yield* createThread(blockedId, beforeCutoff, {
-          parentThreadId: null,
-          relationshipToParent: null,
-          rootThreadId: blockedId,
-        });
-        yield* createRun(blockedId, "completed", beforeCutoff);
-        yield* store.apply({
-          id: EventId.make("event:awareness-catchup:blocked"),
-          type: "provider-thread.updated",
-          threadId: blockedId,
-          occurredAt: beforeCutoff,
-          payload: makeProviderThread(
-            blockedId,
-            ProviderThreadId.make("provider:blocked"),
-            beforeCutoff,
-            {
-              goal: { objective: "Ship", status: "blocked" },
-            },
-          ),
-        });
-
-        yield* store.apply({
-          id: EventId.make("event:awareness-catchup:settled"),
-          type: "thread.settled",
-          threadId: blockedId,
-          occurredAt: beforeCutoff,
-          payload: {
-            ...(yield* store.getThread(blockedId)),
-            settledOverride: "settled",
-            settledAt: beforeCutoff,
-          },
-        });
-        assert.isTrue(
-          (yield* store.listActiveShellIndex()).find((entry) => entry.id === blockedId)
-            ?.mayHaveBlockedGoal,
-        );
-
         yield* createThread(exactCutoffId, cutoff, {
           parentThreadId: null,
           relationshipToParent: null,
@@ -12500,7 +12462,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepEqual(
           matched.map((thread) => thread.id),
           [
-            blockedId,
             delegatedDeliveryParentId,
             ThreadId.make("thread:awareness-catchup:pr-watched-first"),
             ThreadId.make("thread:awareness-catchup:pr-watched-second"),
@@ -12525,14 +12486,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           `EXPLAIN QUERY PLAN ${candidateQuery}`,
           candidateParams,
         )).map((row) => row.detail);
-        assert.isTrue(
-          plan.some((detail) =>
-            detail.includes(
-              "USING INDEX orchestration_v2_projection_provider_threads_blocked_goal_idx",
-            ),
-          ),
-          `Expected one blocked goal list from its partial index, got: ${plan.join(" | ")}`,
-        );
         // One walk of the active index builds each live-work list once.
         assert.lengthOf(
           plan.filter((detail) =>

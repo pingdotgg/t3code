@@ -88,7 +88,6 @@ export function hasQueuedTurnStart(
 }
 
 export interface ThreadSnoozeShell extends QueuedThreadShell {
-  readonly goal?: EnvironmentThreadShell["goal"];
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
   readonly snoozedUntil?: string | null;
   readonly snoozedAt?: string | null;
@@ -128,16 +127,6 @@ function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
   }
   if (shell.pendingSubagentRequest != null) return true;
   if ((shell.pendingGuestMessageCount ?? 0) > 0) return true;
-  if (threadHasBlockedGoal(shell)) {
-    const ended = shell.latestRun?.completedAt;
-    if (
-      shell.snoozedAt == null ||
-      ended == null ||
-      !(Date.parse(ended) <= Date.parse(shell.snoozedAt))
-    ) {
-      return true;
-    }
-  }
   const failedAt = failureEdgeAt(shell);
   return (
     failedAt !== undefined &&

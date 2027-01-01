@@ -7,6 +7,7 @@ import {
   PlanId,
   ProjectId,
   ProviderSessionId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -138,6 +139,84 @@ describe("ProviderEventIngestor plan updates", () => {
       yield* createThread;
       assert.equal(yield* reportedBy(laterRunId), laterRunId);
       assert.equal(yield* reportedBy(originRunId), originRunId);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("ProviderEventIngestor blocked goals", () => {
+  it.effect("wakes a snoozed or settled thread when its goal becomes blocked, and only then", () =>
+    Effect.gen(function* () {
+      yield* createThread;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const now = yield* DateTime.now;
+      const driver = ProviderDriverKind.make("acp");
+      const report = (status: "active" | "blocked", tokensUsed: number) =>
+        ingestor.ingestNormalized({
+          providerSessionId: ProviderSessionId.make("provider-session:ingest-goal"),
+          providerInstanceId: instanceId,
+          threadId,
+          event: {
+            type: "provider_thread.updated",
+            driver,
+            providerThread: {
+              id: ProviderThreadId.make("provider-thread:ingest-goal"),
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: null,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+              handoffIds: [],
+              forkedFrom: null,
+              goal: { objective: "Ship", status, tokensUsed },
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        });
+      const hide = Effect.fnUntraced(function* (type: "thread.snoozed" | "thread.settled") {
+        const thread = yield* store.getThread(threadId);
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type,
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...thread,
+                ...(type === "thread.snoozed"
+                  ? { snoozedAt: now, snoozedUntil: DateTime.add(now, { days: 7 }) }
+                  : { settledOverride: "settled", settledAt: now }),
+              },
+            },
+          ],
+        });
+      });
+      yield* report("active", 1);
+      yield* hide("thread.snoozed");
+      yield* report("blocked", 2);
+      assert.isNull((yield* store.getThread(threadId)).snoozedUntil);
+
+      // The user snoozes the block itself; more news about the same block keeps it hidden.
+      yield* hide("thread.snoozed");
+      yield* report("blocked", 3);
+      assert.isNotNull((yield* store.getThread(threadId)).snoozedUntil);
+
+      yield* hide("thread.settled");
+      yield* report("active", 4);
+      assert.equal((yield* store.getThread(threadId)).settledOverride, "settled");
+      yield* report("blocked", 5);
+      const woken = yield* store.getThread(threadId);
+      assert.isNull(woken.settledOverride);
+      assert.isNull(woken.snoozedUntil);
     }).pipe(Effect.provide(layer)),
   );
 });

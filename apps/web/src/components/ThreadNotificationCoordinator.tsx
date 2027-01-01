@@ -49,6 +49,7 @@ import {
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
+  resolveThreadRequest,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
@@ -600,6 +601,7 @@ export function startThreadNotifications(
         status,
         attention,
         requestId,
+        blockedGoal: status === "action" && resolveThreadRequest(thread) === null,
         settled,
         completedAt: settled ? completedAt : null,
         backgroundWake: rawThread.latestRunBackgroundWake === true,

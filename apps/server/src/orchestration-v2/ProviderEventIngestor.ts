@@ -614,6 +614,42 @@ export const layer: Layer.Layer<
       );
     });
 
+    /** A goal that becomes blocked needs the user, so it ends an earlier snooze or settlement. */
+    const wakeOnBlockedGoal = Effect.fn("ProviderEventIngestor.wakeOnBlockedGoal")(function* (
+      input: ProviderEventIngestInput,
+      threadId: ThreadId,
+    ) {
+      const hiddenThread = projections.getThread(threadId).pipe(
+        Effect.map((thread) =>
+          thread.settledOverride === "settled" || thread.snoozedUntil != null ? thread : null,
+        ),
+        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+      );
+      if ((yield* hiddenThread) === null) return [];
+      return yield* threadCommands.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const thread = yield* hiddenThread;
+          if (thread === null) return [];
+          const now = yield* DateTime.now;
+          const settled = thread.settledOverride === "settled";
+          const snoozed = thread.snoozedUntil != null;
+          const event = yield* makeDomainEvent(input, {
+            type: settled ? "thread.unsettled" : "thread.unsnoozed",
+            threadId,
+            payload: {
+              ...thread,
+              ...(settled ? { settledOverride: null, settledAt: null, unsettledAt: now } : {}),
+              ...(snoozed ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now } : {}),
+              updatedAt: now,
+            },
+            occurredAt: now,
+          });
+          return yield* eventSink.write({ events: [event] }).pipe(retryLockTimeout);
+        }),
+      );
+    });
+
     /** Retire rewound runs like CheckpointRollbackService; retain the reporting run and its lastRunOrdinal. */
     const rollBackRewoundRuns = Effect.fn("ProviderEventIngestor.rollBackRewoundRuns")(function* (
       input: ProviderEventIngestInput,
@@ -1256,6 +1292,44 @@ export const layer: Layer.Layer<
                   });
                 }),
               ),
+              (effect) => {
+                const { event } = input;
+                if (
+                  event.type !== "provider_thread.updated" ||
+                  event.providerThread.goal?.status !== "blocked"
+                )
+                  return effect;
+                const { id, appThreadId } = event.providerThread;
+                const threadId = appThreadId ?? input.threadId;
+                // Only the change to blocked wakes: later updates of the same block must not end
+                // a snooze the user chose since.
+                const publishError = (cause: unknown) =>
+                  new ProviderEventPublishError({
+                    providerSessionId: input.providerSessionId,
+                    eventCount: 1,
+                    cause,
+                  });
+                return Effect.gen(function* () {
+                  const stored = yield* projections
+                    .getThreadRecords(threadId, ["providerThreads"], { providerThreadIds: [id] })
+                    .pipe(
+                      Effect.catchTags({
+                        ProjectionStoreThreadNotFoundError: () => Effect.undefined,
+                      }),
+                      Effect.mapError(publishError),
+                    );
+                  const storedEvents = yield* effect;
+                  if (
+                    storedEvents.length === 0 ||
+                    stored?.providerThreads[0]?.goal?.status === "blocked"
+                  )
+                    return storedEvents;
+                  const woken = yield* wakeOnBlockedGoal(input, threadId).pipe(
+                    Effect.mapError(publishError),
+                  );
+                  return [...storedEvents, ...woken];
+                });
+              },
               (effect) =>
                 input.event.type === "app_thread.created"
                   ? threadCommands.withLock(input.event.appThread.id, effect)

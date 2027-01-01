@@ -22,7 +22,6 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
-import { settle } from "./threadShellUpdates.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
@@ -637,55 +636,29 @@ describe("v2 thread shell lists", () => {
     }
   });
 
-  it("wakes a blocked goal from snooze or settlement and honors a later snooze", () => {
-    const now = "2026-12-07T12:00:00.000Z";
-    const before = DateTime.makeUnsafe("2026-12-07T10:00:00.000Z");
+  it("keeps a snoozed blocked goal hidden while later runs end, and a follow-up working", () => {
     const thread = {
       ...v2ThreadShell,
       goal: { objective: "Ship", status: "blocked" as const },
       latestRunId: RunId.make("goal"),
       latestRunCompletedAt: DateTime.makeUnsafe("2026-12-07T11:00:00.000Z"),
       status: "completed" as const,
+      pendingBackgroundTasks: [{ taskId: "job", kind: "command" as const, awaited: true as const }],
     };
-    const snoozed = {
+    const snoozed = presentThreadShell(environmentId, {
       ...thread,
-      snoozedAt: before,
+      snoozedAt: DateTime.makeUnsafe("2026-12-07T10:00:00.000Z"),
       snoozedUntil: DateTime.makeUnsafe("2026-12-08T12:00:00.000Z"),
-    };
-    const row = presentThreadShell(environmentId, snoozed);
-    expect(effectiveSnoozed(row, { now })).toBe(false);
-    expect(effectiveSnoozed({ ...row, snoozedAt: now }, { now })).toBe(true);
-    const settled = presentThreadShell(environmentId, {
-      ...thread,
-      settledOverride: "settled",
-      settledAt: before,
-      pendingBackgroundTasks: [{ taskId: "job", kind: "command", awaited: true }],
     });
-    expect(settled.settledOverride).toBeNull();
-    expect(resolveThreadListRowStatus(settled)).toBe("action");
-    const automatic = {
-      ...thread,
-      settledOverride: "settled" as const,
-      settledAt: thread.latestRunCompletedAt,
-    };
-    expect(presentThreadShell(environmentId, automatic).settledOverride).toBeNull();
-    const later = DateTime.makeUnsafe(now);
-    const dismissed = settle(automatic, later, false);
-    expect(dismissed.settledAt).toEqual(later);
-    expect(presentThreadShell(environmentId, dismissed).settledOverride).toBe("settled");
+    expect(effectiveSnoozed(snoozed, { now: "2026-12-07T12:00:00.000Z" })).toBe(true);
+    expect(resolveThreadListRowStatus(presentThreadShell(environmentId, thread))).toBe("action");
     const followUp = presentThreadShell(environmentId, {
       ...thread,
-      pendingBackgroundTasks: [{ taskId: "job", kind: "command", awaited: true }],
       activeRunId: RunId.make("follow-up"),
       activityRunStatus: "running",
     });
     expect(resolveThreadListStatus(followUp)).toBe("working");
     expect(isThreadWorking(followUp)).toBe(true);
-    const resumed = presentThreadShell(environmentId, {
-      ...thread,
-      goal: { ...thread.goal, status: "active" },
-    });
-    expect(resolveThreadListStatus(resumed)).toBe("ready");
   });
 
   it("asks for input while the agent waits on work only the user can finish", () => {

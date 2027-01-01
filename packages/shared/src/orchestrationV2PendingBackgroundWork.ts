@@ -10,7 +10,6 @@ import {
   isOrchestrationV2WorkActive,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import * as DateTime from "effect/DateTime";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -57,23 +56,6 @@ export function blockedGoalNeedsAttention(thread: {
     status !== "starting" &&
     status !== "running" &&
     status !== "waiting"
-  );
-}
-
-// Auto-settle backdates to the last activity. Only a later settlement acknowledges this run.
-export function blockedGoalReopensSettlement(
-  thread: Parameters<typeof blockedGoalNeedsAttention>[0] & {
-    readonly settledOverride?: OrchestrationV2ThreadShell["settledOverride"];
-    readonly settledAt?: DateTime.Utc | null;
-    readonly latestRunCompletedAt?: OrchestrationV2ThreadShell["latestRunCompletedAt"];
-  },
-): boolean {
-  return (
-    thread.settledOverride === "settled" &&
-    blockedGoalNeedsAttention(thread) &&
-    (thread.settledAt == null ||
-      thread.latestRunCompletedAt == null ||
-      !DateTime.isGreaterThan(thread.settledAt, thread.latestRunCompletedAt))
   );
 }
 

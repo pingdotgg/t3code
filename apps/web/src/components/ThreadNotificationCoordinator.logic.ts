@@ -10,6 +10,8 @@ export interface ThreadNotificationObservation {
   readonly attention: string | null;
   /** The pending request's id, when it has one; null whenever attention is. */
   readonly requestId: string | null;
+  /** Attention is only a blocked goal, which outlasts the run that blocked it. */
+  readonly blockedGoal?: boolean;
   /** The thread is idle and its latest run completed. */
   readonly settled: boolean;
   /** When the latest run completed, if it did. */
@@ -98,7 +100,7 @@ export function createThreadNotificationGate<Key>(
       if (!prior || silenced) skip(key, next.completedAt);
       const fresh = attend(key, prior, next);
       if (!prior || options.archived) return;
-      if (fresh) {
+      if (fresh && !(next.blockedGoal && silenced)) {
         notify(key, "input");
         return;
       }

@@ -1,5 +1,4 @@
 import { latestResultCompletedAt } from "@t3tools/contracts/orchestrationV2";
-import { blockedGoalReopensSettlement } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 
 import type {
@@ -43,10 +42,7 @@ export const settle: ThreadShellUpdate = (thread, now, accepted) =>
         ...thread,
         pendingRuntimeRequest: null,
         settledOverride: "settled",
-        settledAt:
-          thread.settledOverride === "settled" && !blockedGoalReopensSettlement(thread)
-            ? (thread.settledAt ?? now)
-            : now,
+        settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
         unsettledAt: thread.activeOrderKey == null ? thread.unsettledAt : null,
         activeOrderKey: null,
         activeOrderAt: null,

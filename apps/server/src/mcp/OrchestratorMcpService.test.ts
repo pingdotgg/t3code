@@ -5418,6 +5418,31 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
     }).pipe(Effect.provide(service)),
   );
 
+  it.effect("lists a stopped blocked goal as waiting for input", () => {
+    const thread: OrchestrationV2ThreadShell = {
+      ...shell("thread:blocked", "project:a", false),
+      activeRunId: null,
+      activityRunStatus: null,
+      goal: { objective: "Ship", status: "blocked" },
+    };
+    const blocked = layerOrchestratorMcp({
+      wrapThreads: (real) =>
+        ThreadManagementService.ThreadManagementService.of({
+          ...real,
+          listProjectThreads: () => Effect.succeed([thread]),
+          readShellSnapshot: () => Effect.succeed(Effect.succeed(makeShellSnapshot([thread]))),
+        }),
+    });
+    return Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, { allProjects: true, settled: false });
+      assert.deepStrictEqual(
+        listed.threads.map((row) => [row.threadId, row.settled, row.waitingForInput]),
+        [[thread.id, false, true]],
+      );
+    }).pipe(Effect.provide(blocked));
+  });
+
   it.effect("builds shells only for the threads on the page", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
