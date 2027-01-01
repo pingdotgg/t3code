@@ -152,7 +152,7 @@ function Environment({ presentation }: { readonly presentation: EnvironmentPrese
         diagnosis,
         label,
         onRemoved: () => {
-          if (navigation.isFocused()) navigation.goBack();
+          navigation.navigate("SettingsEnvironments");
         },
       }),
   }));

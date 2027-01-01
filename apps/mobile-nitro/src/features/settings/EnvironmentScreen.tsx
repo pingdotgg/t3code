@@ -184,7 +184,7 @@ function EnvironmentBar() {
               void runEnvironmentAction(action, environmentId, {
                 mcpUrl,
                 onRemoved: () => {
-                  if (navigation.isFocused()) navigation.goBack();
+                  navigation.navigate("Environments");
                 },
               });
             },
