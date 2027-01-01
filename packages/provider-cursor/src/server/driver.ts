@@ -389,6 +389,7 @@ export const CursorDriver: ProviderDriver<
             ]).pipe(Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills }))),
       orchestrationAdapter,
       textGeneration,
+      investigatesCheckout: true,
     } satisfies ProviderInstance;
   }),
 };
