@@ -2787,19 +2787,14 @@ const make = Effect.gen(function* () {
           : [],
       ),
     );
-    // A coordinator can have thousands of finished children; checking each one costs several reads.
-    const idleChildThreadIds = new Set(
-      subagents.some(
-        (task) =>
-          task.origin === "app_owned" &&
-          task.childThreadId !== null &&
-          !activeChildThreadIds.has(task.childThreadId),
-      )
-        ? yield* orchestrator.listIdleAppOwnedChildThreadIds(input.threadId)
-        : [],
-    );
+    // A running child can still message a finished one, so the idle ones are listed once it stopped.
+    const activeFirst = [
+      ...subagents.filter((task) => isOrchestrationV2WorkActive(task.status)),
+      ...subagents.filter((task) => !isOrchestrationV2WorkActive(task.status)),
+    ];
+    let idleChildThreadIds: ReadonlySet<ThreadId> | undefined;
     const stoppedChildThreadIds = new Set<ThreadId>();
-    for (const task of subagents) {
+    for (const task of activeFirst) {
       if (task.origin !== "app_owned") continue;
       if (task.childThreadId === null) {
         // A task in a linked environment ends here; its follower then stops it there.
@@ -2834,7 +2829,13 @@ const make = Effect.gen(function* () {
       // Follow-up tasks reuse a child thread; walk its subtree only once.
       if (stoppedChildThreadIds.has(threadId)) continue;
       stoppedChildThreadIds.add(threadId);
-      if (idleChildThreadIds.has(threadId) && !activeChildThreadIds.has(threadId)) continue;
+      if (!activeChildThreadIds.has(threadId)) {
+        // A coordinator can have thousands of finished children; checking each one costs several reads.
+        idleChildThreadIds ??= new Set(
+          yield* orchestrator.listIdleAppOwnedChildThreadIds(input.threadId),
+        );
+        if (idleChildThreadIds.has(threadId)) continue;
+      }
       yield* Effect.gen(function* () {
         let shouldStop = activeChildThreadIds.has(threadId);
         let hasAppOwnedChildren = true;

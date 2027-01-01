@@ -1953,6 +1953,47 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
   }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("stopDelegatedTasks stops a finished child that running work wakes meanwhile", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const childId = ThreadId.make(`${stopHistoryId}:finished`);
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("parent", makeThread(stopHistoryId, now)),
+        threadCreatedEvent("finished", makeThread(childId, now)),
+        runEvent("finished-run", "run.created", makeRun(childId, RunId.make("finished-run"), now)),
+        delegatedTaskEvent("finished", now, { childThreadId: childId }),
+        delegatedTaskEvent("running", now, {
+          remoteChild: { ...finishedRemoteChild, stoppedThere: undefined },
+          status: "running",
+          result: null,
+          startedAt: DateTime.add(now, { seconds: 1 }),
+          completedAt: null,
+        }),
+      ],
+    });
+    const woken = makeRun(childId, RunId.make("woken-run"), now, {
+      ordinal: 2,
+      status: "running",
+      completedAt: null,
+    });
+    yield* threads.stopDelegatedTasks({
+      threadId: stopHistoryId,
+      commandId: CommandId.make("stop"),
+      remoteDispatch: (command) =>
+        sink
+          .write({ events: [runEvent("woken-run", "run.created", woken)] })
+          .pipe(Effect.orDie, Effect.andThen(orchestrator.dispatch(command))),
+    });
+    const stopped = yield* receipts.getByCommandId(CommandId.make(`stop:stop:${childId}`));
+    expect(Option.isSome(stopped)).toBe(true);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect(
   "a stopDelegatedTasks retried after its events are pruned stops no remote task again",
   () =>
