@@ -9,6 +9,7 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -22,7 +23,8 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { serverConfigSnapshotDigest } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { describe, expect, it, vi } from "@effect/vitest";
+import { sameQuietThread } from "@t3tools/client-runtime/state/threads";
+import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -30,11 +32,14 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import * as MobileDatabase from "../persistence/mobile-database";
+import { makeSqliteTestDatabase } from "../persistence/mobile-database.testkit";
 import { setListScrolling } from "../lib/list-scroll-activity";
 import * as EnvironmentCacheStore from "./environment-cache-store";
 import { readHomeShells } from "./environment-cache-store";
+import { HOME_SHELL_VERSION } from "./home-shell-row";
 
 const make = () => EnvironmentCacheStore.make(async (text) => text);
 
@@ -255,72 +260,64 @@ function threadSnapshotWithManyItems(
   };
 }
 
-function makeDatabase() {
-  const values = new Map<string, string>();
-  const schemaVersions = new Map<string, number>();
-  const removed: Array<string> = [];
+/** The app's own database over Node's SQLite, with its stored rows as `values` by `cacheId`. */
+const makeDatabase = Effect.fn("makeDatabase")(function* (
+  hold?: (sql: string) => Promise<unknown> | undefined,
+) {
+  const {
+    sqlite,
+    database: native,
+    openSync,
+  } = yield* Effect.promise(() => makeSqliteTestDatabase(hold === undefined ? {} : { hold }));
+  const service = yield* MobileDatabase.make(async () => native);
   const reads: Array<string> = [];
-  const revisions = new Map<string, number>();
-  const change = (scope: EnvironmentId | "all", write: () => void) =>
-    Effect.sync(() => {
-      write();
-      revisions.set(scope, (revisions.get(scope) ?? 0) + 1);
-    });
-  const database = MobileDatabase.MobileDatabase.of({
-    // Yields like the native call, so that readers which ask together overlap.
-    loadCache: (environmentId, kind, cacheKey) =>
-      Effect.sync(() => {
-        const id = cacheId(environmentId, kind, cacheKey);
-        reads.push(id);
-        return Option.fromUndefinedOr(values.get(id));
-      }).pipe(Effect.tap(Effect.yieldNow)),
-    readAhead: () => {},
-    cacheRevision: (environmentId) =>
-      (revisions.get("all") ?? 0) + (revisions.get(environmentId) ?? 0),
-    listCache: (kind) =>
-      Effect.sync(() =>
-        [...values.entries()]
-          .filter(([key]) => key.split(":")[1] === kind)
-          .map(([, payload]) => payload),
+  const removed: Array<string> = [];
+  const keyOf = (id: string) => {
+    const [environmentId, kind, ...cacheKey] = id.split(":");
+    return [environmentId!, kind!, cacheKey.join(":")] as const;
+  };
+  const stored = (id: string) =>
+    sqlite
+      .prepare(
+        `SELECT payload, schema_version AS version FROM client_cache
+         WHERE environment_id = ? AND kind = ? AND cache_key = ?`,
+      )
+      .get(...keyOf(id)) as { readonly payload: string; readonly version: number } | undefined;
+  // Long before any save of a test, as written at an earlier launch.
+  let writtenAt = 0;
+  return {
+    database: MobileDatabase.MobileDatabase.of({
+      ...service,
+      loadCacheRow: (...key) =>
+        Effect.suspend(() => {
+          reads.push(cacheId(...key));
+          return service.loadCacheRow(...key);
+        }),
+      removeCache: (...key) =>
+        Effect.suspend(() => {
+          removed.push(cacheId(...key));
+          return service.removeCache(...key);
+        }),
+    }),
+    readHome: (...ids: ReadonlyArray<EnvironmentId>) =>
+      readHomeShells(ids, (environmentIds, version) =>
+        MobileDatabase.readHomeRowsSync(environmentIds, version, openSync),
       ),
-    saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
-      change(environmentId, () => {
-        const id = cacheId(environmentId, kind, cacheKey);
-        if (typeof payload === "string") values.set(id, payload);
-        schemaVersions.set(id, schemaVersion);
-      }),
-    saveCaches: (environmentId, rows) =>
-      change(environmentId, () => {
-        for (const { kind, cacheKey, payload, schemaVersion } of rows) {
-          values.set(cacheId(environmentId, kind, cacheKey), payload);
-          schemaVersions.set(cacheId(environmentId, kind, cacheKey), schemaVersion);
-        }
-      }),
-    removeCache: (environmentId, kind, cacheKey) =>
-      change(environmentId, () => {
-        const id = cacheId(environmentId, kind, cacheKey);
-        removed.push(id);
-        values.delete(id);
-      }),
-    clearCacheKind: (environmentId, kind) =>
-      change(environmentId, () => {
-        for (const key of values.keys()) {
-          if (key.startsWith(`${environmentId}:${kind}:`)) values.delete(key);
-        }
-      }),
-    clearEnvironmentCache: (environmentId) =>
-      change(environmentId, () => {
-        for (const key of values.keys()) {
-          if (key.startsWith(`${environmentId}:`)) values.delete(key);
-        }
-      }),
-    clearAllCaches: change("all", () => values.clear()),
-    inspectCaches: Effect.succeed([]),
-    loadPreferencesJson: Effect.succeedNone,
-    savePreferencesJson: () => Effect.void,
-  });
-  return { database, reads, removed, schemaVersions, values };
-}
+    reads,
+    removed,
+    schemaVersions: { get: (id: string) => stored(id)?.version },
+    values: {
+      get: (id: string) => stored(id)?.payload,
+      has: (id: string) => stored(id) !== undefined,
+      set: (id: string, payload: string) => {
+        writtenAt += 1;
+        sqlite
+          .prepare("INSERT OR REPLACE INTO client_cache VALUES (?, ?, ?, 1, ?, ?)")
+          .run(...keyOf(id), payload, writtenAt);
+      },
+    },
+  };
+});
 
 function storedServerConfig(cwd: string, environmentId = ENVIRONMENT_ID) {
   return JSON.stringify({
@@ -361,7 +358,7 @@ function storedServerConfig(cwd: string, environmentId = ENVIRONMENT_ID) {
 describe("mobile SQLite environment cache store", () => {
   it.effect("reads each server config once for every reader and reconnect until it changes", () =>
     Effect.gen(function* () {
-      const memory = makeDatabase();
+      const memory = yield* makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
@@ -391,15 +388,15 @@ describe("mobile SQLite environment cache store", () => {
 
   it.effect("drops a server config that an account change clears while it is read", () =>
     Effect.gen(function* () {
-      const memory = makeDatabase();
+      const memory = yield* makeDatabase();
       const readStarted = yield* Deferred.make<void>();
       const finishRead = yield* Deferred.make<void>();
       let held = true;
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, {
           ...memory.database,
-          loadCache: (...key) =>
-            memory.database.loadCache(...key).pipe(
+          loadCacheRow: (...key) =>
+            memory.database.loadCacheRow(...key).pipe(
               Effect.tap(() => {
                 if (!held) return Effect.void;
                 held = false;
@@ -426,7 +423,7 @@ describe("mobile SQLite environment cache store", () => {
 
   it.effect("stores a config with its digest, which a new check stamp does not compute again", () =>
     Effect.gen(function* () {
-      const memory = makeDatabase();
+      const memory = yield* makeDatabase();
       const open = make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
@@ -494,7 +491,7 @@ describe("mobile SQLite environment cache store", () => {
 
   it.effect("returns the cached shell while the project icons still load", () =>
     Effect.gen(function* () {
-      const memory = makeDatabase();
+      const memory = yield* makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, {
           ...memory.database,
@@ -509,81 +506,194 @@ describe("mobile SQLite environment cache store", () => {
 
   it.effect("gives the next launch the list rows of each saved shell", () =>
     Effect.gen(function* () {
-      const memory = makeDatabase();
+      const memory = yield* makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
-      const readRows: typeof MobileDatabase.readCacheRowsSync = (ids, kind, cacheKey, version) =>
-        ids.flatMap((environmentId) => {
-          const id = cacheId(environmentId, kind, cacheKey);
-          const payload = memory.values.get(id);
-          return payload === undefined || memory.schemaVersions.get(id) !== version
-            ? []
-            : [{ environmentId, payload }];
-        });
       const thread = {
         ...SHELL_SNAPSHOT.threads[0]!,
+        activeProviderThreadId: ProviderThreadId.make("provider-thread-1"),
         pendingRuntimeRequest: {
           id: RuntimeRequestId.make("request-1"),
           kind: "command" as const,
           createdAt: NOW,
         },
-        snoozedUntil: null,
-      };
-      const large = {
-        opens: { openedAt: 1, score: 1, picks: [] },
         latestVisibleMessage: {
           id: MessageId.make("message-1"),
           role: "assistant" as const,
-          text: "A long reply.",
+          text: "A reply.",
           updatedAt: NOW,
         },
+        snoozedUntil: null,
+        pendingBackgroundTasks: [],
+        providerInstanceHistory: [PROVIDER_INSTANCE_ID],
+        tags: ["private"],
+        opens: { openedAt: 1, score: 1, picks: [] },
       };
-      yield* store.saveShell(ENVIRONMENT_ID, {
-        ...SHELL_SNAPSHOT,
-        threads: [{ ...thread, ...large }],
-      });
+      const config = JSON.parse(storedServerConfig("/repo"));
+      config.config.settings = { hideTaggedThreads: true, hiddenThreadTags: ["private"] };
+      memory.values.set(cacheId(ENVIRONMENT_ID, "server-config", "config"), JSON.stringify(config));
+      yield* store.saveShell(ENVIRONMENT_ID, { ...SHELL_SNAPSHOT, threads: [thread] });
 
-      const rows = readHomeShells([ENVIRONMENT_ID], readRows).get(ENVIRONMENT_ID)!;
-      // Same rows as the full shell, so nothing a list shows changes when that one replaces them.
-      expect(rows).toStrictEqual({ ...SHELL_SNAPSHOT, threads: [thread] });
-      expect(isThreadShell(rows.threads[0])).toBe(true);
+      const home = memory.readHome(ENVIRONMENT_ID).get(ENVIRONMENT_ID)!;
+      expect(home.settings).toEqual({
+        hideTaggedThreads: true,
+        hiddenThreadTags: ["private"],
+        threadGroupsEnabled: false,
+      });
+      const [row] = home.snapshot.threads;
+      expect(isThreadShell(row)).toBe(true);
+      expect(row).not.toHaveProperty("opens");
+      // Lists keep a row that says the same, so the full shell redraws none of them.
+      const full = Option.getOrThrow(yield* store.loadShell(ENVIRONMENT_ID)).threads[0]!;
+      expect(full.opens).toBeDefined();
+      expect(sameQuietThread(row!, full, false)).toBe(true);
 
       // A shell this app cannot read must not show its rows at one more launch.
       memory.values.set(cacheId(ENVIRONMENT_ID, "shell", "snapshot"), "{broken");
       expect(yield* store.loadShell(ENVIRONMENT_ID)).toEqual(Option.none());
-      expect(readHomeShells([ENVIRONMENT_ID], readRows).size).toBe(0);
+      expect(memory.readHome(ENVIRONMENT_ID).size).toBe(0);
     }),
   );
 
-  it.effect("adds list rows to shells that an older app version cached", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
+  describe("list rows for a shell stored without them", () => {
+    // Each test needs an environment whose rows this process has not looked for yet.
+    const setup = Effect.fn("setup")(function* (
+      name: string,
+      hold?: (sql: string) => Promise<unknown> | undefined,
+    ) {
+      const environmentId = EnvironmentId.make(name);
+      const memory = yield* makeDatabase(hold);
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
-      const [kept, cleared] = ["older-kept", "older-cleared"].map((id) => EnvironmentId.make(id));
-      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT);
+      const shellId = cacheId(environmentId, "shell", "snapshot");
+      yield* store.saveShell(ENVIRONMENT_ID, { ...SHELL_SNAPSHOT, snapshotSequence: 21 });
       const shell = JSON.parse(memory.values.get(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))!);
-      for (const environmentId of [kept!, cleared!]) {
-        memory.values.set(
-          cacheId(environmentId, "shell", "snapshot"),
-          JSON.stringify({ ...shell, environmentId }),
+      memory.values.set(shellId, JSON.stringify({ ...shell, environmentId }));
+      memory.values.set(
+        cacheId(environmentId, "server-config", "config"),
+        storedServerConfig("/repo", environmentId),
+      );
+      const homeSequence = () =>
+        memory.readHome(environmentId).get(environmentId)?.snapshot.snapshotSequence;
+      return { environmentId, memory, store, shellId, homeSequence };
+    });
+
+    it.effect("are added once the launch is over, also in place of a row with fields missing", () =>
+      Effect.gen(function* () {
+        const { environmentId, memory, homeSequence } = yield* setup("older-version");
+        const added = yield* Deferred.make<void>();
+        const store = yield* make().pipe(
+          Effect.provideService(MobileDatabase.MobileDatabase, {
+            ...memory.database,
+            addHomeRow: (...row) =>
+              memory.database
+                .addHomeRow(...row)
+                .pipe(Effect.tap(() => Deferred.succeed(added, undefined))),
+          }),
         );
+        // Complete JSON, but each of these would throw while Home renders.
+        const shell = Option.getOrThrow(
+          yield* memory.database.loadCacheRow(environmentId, "shell", "snapshot"),
+        );
+        for (const incomplete of ['"projects":[],"threads":[{}]', '"projects":[{}],"threads":[]']) {
+          yield* memory.database.addHomeRow(
+            environmentId,
+            HOME_SHELL_VERSION,
+            `{"snapshotSequence":1,${incomplete}}`,
+            shell.updatedAt,
+          );
+          expect(memory.values.has(cacheId(environmentId, "shell", "home"))).toBe(true);
+          expect(homeSequence()).toBeUndefined();
+        }
+        yield* store.loadShell(environmentId);
+        yield* TestClock.adjust("9 seconds");
+        expect(homeSequence()).toBeUndefined();
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(added);
+        expect(homeSequence()).toBe(21);
+      }),
+    );
+
+    it.effect("never replace newer rows or return after a clear", () =>
+      Effect.gen(function* () {
+        for (const later of ["save", "clear"] as const) {
+          for (const when of ["before the addition", "while it is written"] as const) {
+            const release = Promise.withResolvers<void>();
+            const started = Promise.withResolvers<void>();
+            // The late addition is the one write that takes its row from the stored shell.
+            const { environmentId, memory, store, shellId, homeSequence } = yield* setup(
+              `${later} ${when}`,
+              (sql) => {
+                if (!sql.includes("SELECT environment_id")) return undefined;
+                started.resolve();
+                return release.promise;
+              },
+            );
+            const change =
+              later === "save"
+                ? store.saveShell(environmentId, { ...SHELL_SNAPSHOT, snapshotSequence: 22 })
+                : store.clear(environmentId);
+            yield* store.loadShell(environmentId);
+            if (when === "before the addition") yield* change;
+            yield* TestClock.adjust("10 seconds");
+            yield* Effect.promise(() => started.promise);
+            const changed = yield* (when === "before the addition" ? Effect.void : change).pipe(
+              Effect.forkChild({ startImmediately: true }),
+            );
+            release.resolve();
+            yield* Fiber.join(changed);
+            // Writes run in turn, so the addition has ended after this one.
+            yield* memory.database.removeCache(environmentId, "vcs-refs", "last");
+            expect(homeSequence()).toBe(later === "save" ? 22 : undefined);
+            expect(memory.values.has(shellId)).toBe(later === "save");
+            expect(memory.values.has(cacheId(environmentId, "shell", "home"))).toBe(
+              later === "save",
+            );
+          }
+        }
+      }),
+    );
+  });
+
+  it.effect("does not bring back a shell or config that a clear overtook", () =>
+    Effect.gen(function* () {
+      const memory = yield* makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const configId = cacheId(ENVIRONMENT_ID, "server-config", "config");
+      memory.values.set(configId, storedServerConfig("/repo"));
+      const config = Option.getOrThrow(yield* store.loadServerConfig(ENVIRONMENT_ID));
+      for (const clear of [store.clear(ENVIRONMENT_ID), memory.database.clearAllCaches]) {
+        const scrollOwner = {};
+        setListScrolling(true, scrollOwner);
+        // A removed environment flushes what it had not saved yet, and that waits for the list.
+        const saves = yield* Effect.all(
+          [
+            store.saveServerConfig(ENVIRONMENT_ID, config),
+            store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* clear;
+        setListScrolling(false, scrollOwner);
+        yield* Fiber.join(saves);
+        expect(memory.values.has(configId)).toBe(false);
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "snapshot"))).toBe(false);
+        expect(memory.values.has(cacheId(ENVIRONMENT_ID, "shell", "home"))).toBe(false);
+        expect(yield* store.loadServerConfig(ENVIRONMENT_ID)).toEqual(Option.none());
       }
-      yield* store.loadShell(kept!);
-      yield* store.loadShell(cleared!);
-      expect(memory.values.has(cacheId(kept!, "home-shell", "snapshot"))).toBe(false);
-      yield* store.clear(cleared!);
-      yield* TestClock.adjust("10 seconds");
-      expect(memory.values.has(cacheId(kept!, "home-shell", "snapshot"))).toBe(true);
-      expect(memory.values.has(cacheId(cleared!, "home-shell", "snapshot"))).toBe(false);
+      // A save that starts after the clear is for an environment in use.
+      yield* store.saveServerConfig(ENVIRONMENT_ID, config);
+      expect(Option.getOrThrow(yield* store.loadServerConfig(ENVIRONMENT_ID))).toBe(config);
     }),
   );
 
   it.effect("loads a full record and saves it compact without losing items", () =>
     Effect.gen(function* () {
-      const memory = makeDatabase();
+      const memory = yield* makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
@@ -610,7 +720,7 @@ describe("mobile SQLite environment cache store", () => {
 
   it.effect("discards corrupt or partial thread records so they can be refetched", () =>
     Effect.gen(function* () {
-      const memory = makeDatabase();
+      const memory = yield* makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
@@ -690,7 +800,7 @@ describe("mobile SQLite environment cache store", () => {
 
   it.effect("round-trips compact exactly and restores shared items before returning", () =>
     Effect.gen(function* () {
-      const memory = makeDatabase();
+      const memory = yield* makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
@@ -787,7 +897,7 @@ describe("mobile SQLite environment cache store", () => {
 
   it.effect("returns cached threads before their pull request links, which load after", () =>
     Effect.gen(function* () {
-      const memory = makeDatabase();
+      const memory = yield* makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );
@@ -824,7 +934,7 @@ describe("mobile SQLite environment cache store", () => {
           store: Effect.Success<ReturnType<typeof make>>,
         ) => Effect.Effect<void, ConnectionPersistenceError>,
       ) {
-        const memory = makeDatabase();
+        const memory = yield* makeDatabase();
         const store = yield* make().pipe(
           Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
         );
@@ -850,7 +960,7 @@ describe("mobile SQLite environment cache store", () => {
 
   it.effect("defers cache writes while a list is scrolling and flushes once idle", () =>
     Effect.gen(function* () {
-      const memory = makeDatabase();
+      const memory = yield* makeDatabase();
       const store = yield* make().pipe(
         Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
       );

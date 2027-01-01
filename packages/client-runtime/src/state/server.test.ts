@@ -8,15 +8,23 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as Persistence from "../platform/persistence.ts";
 import {
+  createServerEnvironmentAtoms,
   diagnosticsHistorySinceTimestamp,
   hydrateUsageSummary,
   isLegacyUpdateHandoffLoss,
@@ -26,6 +34,7 @@ import {
   resolveServerUpdateProgressResult,
   serverUpdateStateAtom,
   splitMoreInfoLink,
+  type ThreadListSettings,
   validateServerUpdateReadyEvent,
   waitForDesktopUpdateTarget,
 } from "./server.ts";
@@ -34,6 +43,8 @@ import {
   resolveServerConfigValue,
   withFetchedWorkspaceSnapshots,
 } from "./environmentServers.ts";
+import * as EnvironmentServers from "./environmentServers.ts";
+import type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
 const CONFIG = {
   availableEditors: [],
@@ -53,6 +64,112 @@ const snapshotEvent = (config: ServerConfig): ServerConfigStreamEvent => ({
 });
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
+
+const registryOf = (
+  entries: SubscriptionRef.SubscriptionRef<ReadonlyMap<EnvironmentId, unknown>>,
+) =>
+  Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+    entries,
+  } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+const cacheOf = (cache: Partial<Persistence.EnvironmentCacheStore["Service"]>) =>
+  Layer.succeed(
+    Persistence.EnvironmentCacheStore,
+    cache as Persistence.EnvironmentCacheStore["Service"],
+  );
+
+it.effect("hides tagged threads from the first read, before an environment's config loads", () =>
+  Effect.gen(function* () {
+    const settings = (hiddenThreadTags: ReadonlyArray<string>) => ({
+      hideTaggedThreads: true,
+      hiddenThreadTags,
+      threadGroupsEnabled: true,
+    });
+    const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
+    const runtime = Atom.runtime(
+      Layer.mergeAll(
+        Layer.succeed(EnvironmentServers.EnvironmentServers, {
+          projection: () => SubscriptionRef.changes(projection),
+          workspaceSnapshots: () => Stream.empty,
+        } as unknown as EnvironmentServers.EnvironmentServers["Service"]),
+        registryOf(yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, unknown>>(new Map())),
+        cacheOf({}),
+      ),
+    );
+    const startup = Atom.make<ReadonlyMap<EnvironmentId, ThreadListSettings>>(
+      new Map([[ENVIRONMENT_ID, settings([" private"])]]),
+    );
+    const atoms = createServerEnvironmentAtoms(runtime, {
+      initialConfigValueAtom: () => Atom.make(null),
+      startupListSettingsAtom: startup,
+    });
+    const registry = AtomRegistry.make();
+    const seen = yield* Queue.unbounded<ReadonlyArray<string> | null>();
+    registry.subscribe(
+      atoms.hiddenThreadTagsAtom(ENVIRONMENT_ID),
+      (tags) => Queue.offerUnsafe(seen, tags),
+      { immediate: true },
+    );
+    // A host without these settings, as the web app is, would show the threads until the config.
+    expect(registry.get(atoms.threadGroupsEnabledAtom(ENVIRONMENT_ID))).toBe(true);
+    expect(registry.get(atoms.hiddenThreadTagsAtom(EnvironmentId.make("unknown")))).toBeNull();
+
+    const config = { ...CONFIG, settings: settings(["secret"]) } as unknown as ServerConfig;
+    yield* SubscriptionRef.set(
+      projection,
+      Option.some({ config, latestEvent: snapshotEvent(config), source: "live" }),
+    );
+    expect(yield* Queue.takeN(seen, 2)).toEqual([["private"], ["secret"]]);
+    registry.dispose();
+  }),
+);
+
+it.effect("does not save the config of an environment that was removed", () =>
+  Effect.gen(function* () {
+    const provider = {
+      instanceId: ProviderInstanceId.make("codex"),
+      catalogDigest: "catalog-1",
+    } as ServerConfig["providers"][number];
+    const cached = { ...CONFIG, providers: [provider] } as ServerConfig;
+    for (const removed of [false, true]) {
+      const saved: Array<ServerConfig> = [];
+      const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, unknown>>(
+        new Map([[ENVIRONMENT_ID, {}]]),
+      );
+      const scope = yield* Scope.make();
+      const state = yield* EnvironmentServers.makeEnvironmentServerConfigState(
+        {},
+        // A change that is not saved yet when the state closes.
+        Stream.make([
+          { instanceId: provider.instanceId, digest: "catalog-1", slashCommands: [], skills: [] },
+        ]),
+      ).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, {
+          target: { environmentId: ENVIRONMENT_ID },
+          session: yield* SubscriptionRef.make(Option.none()),
+        } as never),
+        Effect.provide(
+          Layer.mergeAll(
+            registryOf(entries),
+            cacheOf({
+              loadServerConfig: () => Effect.succeedSome(cached),
+              saveServerConfig: (_environmentId, config) => Effect.sync(() => saved.push(config)),
+            }),
+          ),
+        ),
+        Scope.provide(scope),
+      );
+      yield* SubscriptionRef.changes(state).pipe(
+        Stream.filter((current) =>
+          Option.exists(current, ({ config }) => config.providers[0] !== provider),
+        ),
+        Stream.runHead,
+      );
+      if (removed) yield* SubscriptionRef.set(entries, new Map());
+      yield* Scope.close(scope, Exit.void);
+      expect(saved).toHaveLength(removed ? 0 : 1);
+    }
+  }),
+);
 
 describe("update restart reconnect nudges", () => {
   it.effect("retries a desktop commit that was lost before delivery", () =>

@@ -1,4 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ServerConfig, serverConfigSnapshotDigest } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, ServerSettings } from "@t3tools/contracts/settings";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -8,9 +10,11 @@ import {
   decodeStoredServerConfig,
   readStoredProvider,
   StoredServerConfig,
+  storedServerConfig,
 } from "./serverConfigDecoding.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
+const encodeServerSettings = Schema.encodeSync(Schema.toCodecJson(ServerSettings));
 const decodeWithContract = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredServerConfig));
 
 const model = {
@@ -72,52 +76,56 @@ const storedProvider = {
   },
 };
 
+const storedConfig = (providers: ReadonlyArray<unknown>, extra: object = {}) =>
+  JSON.stringify({
+    schemaVersion: 1,
+    environmentId: ENVIRONMENT_ID,
+    config: {
+      environment: {
+        environmentId: ENVIRONMENT_ID,
+        label: "Host",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true },
+      },
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: [],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "t3_session",
+      },
+      cwd: "/repo",
+      keybindingsConfigPath: "/tmp/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers,
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/tmp/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+        otlpLogsEnabled: false,
+      },
+      settings: {},
+      ...extra,
+    },
+  });
+
 it.effect("reads stored providers as the server config contract does", () =>
   Effect.gen(function* () {
-    const raw = JSON.stringify({
-      schemaVersion: 1,
-      environmentId: ENVIRONMENT_ID,
-      config: {
-        environment: {
-          environmentId: ENVIRONMENT_ID,
-          label: "Host",
-          platform: { os: "linux", arch: "x64" },
-          serverVersion: "1.0.0",
-          capabilities: { repositoryIdentity: true },
-        },
-        auth: {
-          policy: "loopback-browser",
-          bootstrapMethods: [],
-          sessionMethods: ["browser-session-cookie"],
-          sessionCookieName: "t3_session",
-        },
-        cwd: "/repo",
-        keybindingsConfigPath: "/tmp/keybindings.json",
-        keybindings: [],
-        issues: [],
-        providers: [
-          { ...provider, status: "added-by-a-newer-server" },
-          provider,
-          null,
-          { ...provider, models: [model, { ...model, name: 1 }] },
-          {
-            ...provider,
-            instanceId: "claude",
-            skills: [{ name: "review", path: "/skills/review", enabled: true }],
-          },
-          storedProvider,
-        ],
-        availableEditors: [],
-        observability: {
-          logsDirectoryPath: "/tmp/logs",
-          localTracingEnabled: false,
-          otlpTracesEnabled: false,
-          otlpMetricsEnabled: false,
-          otlpLogsEnabled: false,
-        },
-        settings: {},
+    const raw = storedConfig([
+      { ...provider, status: "added-by-a-newer-server" },
+      provider,
+      null,
+      { ...provider, models: [model, { ...model, name: 1 }] },
+      {
+        ...provider,
+        instanceId: "claude",
+        skills: [{ name: "review", path: "/skills/review", enabled: true }],
       },
-    });
+      storedProvider,
+    ]);
 
     const config = Option.getOrThrow(yield* decodeStoredServerConfig(raw, ENVIRONMENT_ID));
     expect(config).toStrictEqual((yield* decodeWithContract(raw)).config);
@@ -127,5 +135,49 @@ it.effect("reads stored providers as the server config contract does", () =>
       "stored",
     ]);
     expect(readStoredProvider(storedProvider)).toBeDefined();
+  }),
+);
+
+it.effect("keeps a stored digest only for a config that it read completely", () =>
+  Effect.gen(function* () {
+    const digest = "00112233445566aa";
+    const decode = (providers: ReadonlyArray<unknown>, extra?: object) =>
+      decodeStoredServerConfig(
+        JSON.stringify({ ...JSON.parse(storedConfig(providers, extra)), digest }),
+        ENVIRONMENT_ID,
+      ).pipe(Effect.map(Option.getOrThrow));
+    // A host that checked its providers again, which is all that changed.
+    const savedDigest = (config: ServerConfig) => {
+      const restamped = {
+        ...config,
+        providers: config.providers.map((entry) => ({
+          ...entry,
+          checkedAt: "2026-07-29T13:00:00.000Z",
+        })),
+      };
+      return {
+        stored: storedServerConfig(ENVIRONMENT_ID, restamped, config).digest,
+        computed: serverConfigSnapshotDigest(restamped),
+      };
+    };
+    const settings = encodeServerSettings(DEFAULT_SERVER_SETTINGS) as object;
+    for (const complete of [
+      yield* decode([storedProvider, provider]),
+      yield* decode([storedProvider], { settings }),
+    ]) {
+      expect(savedDigest(complete).stored).toBe(digest);
+    }
+    // What another app version stored and this one cannot read.
+    const unreadable = { ...storedProvider, instanceId: "newer", status: "newer-status" };
+    const incomplete = {
+      provider: yield* decode([storedProvider, unreadable]),
+      "provider field": yield* decode([{ ...storedProvider, newerField: true }]),
+      "config field": yield* decode([storedProvider], { newerField: true }),
+      setting: yield* decode([storedProvider], { settings: { ...settings, newerField: true } }),
+    };
+    for (const [missing, config] of Object.entries(incomplete)) {
+      const { stored, computed } = savedDigest(config);
+      expect(stored, missing).toBe(computed);
+    }
   }),
 );

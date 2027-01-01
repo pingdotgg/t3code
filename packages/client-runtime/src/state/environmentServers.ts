@@ -39,7 +39,11 @@ import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
 import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
 import { runCachePersistence, SAVE_AFTER_LAUNCH } from "./cachePersistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
-import { followStreamInEnvironment, removedEnvironmentIds } from "./environmentStreams.ts";
+import {
+  environmentRegistration,
+  followStreamInEnvironment,
+  removedEnvironmentIds,
+} from "./environmentStreams.ts";
 import { persistQuery } from "./queryPersistence.ts";
 import {
   applyServerConfigProjection,
@@ -159,6 +163,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     const cache = yield* Persistence.EnvironmentCacheStore;
     const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
     const environmentId = supervisor.target.environmentId;
+    const isEnvironmentRegistered = yield* environmentRegistration(environmentId);
     const cachedConfig = yield* cache.loadServerConfig(environmentId).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Could not load cached server configuration.").pipe(
@@ -185,6 +190,8 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     const persist = Effect.fn("EnvironmentServerConfigState.persist")(function* (
       config: ServerConfig,
     ) {
+      // The flush of a removed environment would bring its cleared config back.
+      if (!(yield* isEnvironmentRegistered)) return true;
       // A cached stall would read as a fresh freeze on the next launch, and
       // serverTime changes every connect, which would rewrite the cache each time.
       // Pressure is live-only.

@@ -36,16 +36,15 @@ export const storedServerConfig = (
   return { schemaVersion: 1, environmentId, config, digest };
 };
 
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeEnvelope = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    StoredServerConfig.mapFields((fields) => ({
-      ...fields,
-      config: fields.config.mapFields((config) => ({
-        ...config,
-        providers: Schema.Array(Schema.Unknown),
-      })),
+  StoredServerConfig.mapFields((fields) => ({
+    ...fields,
+    config: fields.config.mapFields((config) => ({
+      ...config,
+      providers: Schema.Array(Schema.Unknown),
     })),
-  ),
+  })),
 );
 // Like `ServerProviders`, drops a provider this app cannot read.
 const decodeProvider = Schema.decodeUnknownOption(ServerProvider);
@@ -65,18 +64,31 @@ export const readStoredProvider = makeJsonRowReader(ServerProvider, {
   versionAdvisory: (value) => Option.getOrUndefined(decodeVersionAdvisory(value)),
 });
 
+/** Whether decoding kept every key of a JSON object that this read as valid. */
+const keptKeys = (json: unknown, decoded: object) =>
+  Object.keys(json as object).every((key) => key in decoded);
+
 /** Decodes stored text exactly like `StoredServerConfig`; none when it is another environment's. */
-export const decodeStoredServerConfig = (raw: string, environmentId: EnvironmentId) =>
-  decodeEnvelope(raw).pipe(
-    Effect.map((stored): Option.Option<ServerConfig> => {
-      if (stored.environmentId !== environmentId) return Option.none();
-      const providers: Array<ServerProvider> = [];
-      for (const row of stored.config.providers) {
-        const provider = readStoredProvider(row) ?? Option.getOrUndefined(decodeProvider(row));
-        if (provider !== undefined) providers.push(provider);
-      }
-      const config: ServerConfig = { ...stored.config, providers };
-      if (stored.digest !== undefined) rememberServerConfigDigest(config, stored.digest);
-      return Option.some(config);
-    }),
-  );
+export const decodeStoredServerConfig = Effect.fnUntraced(function* (
+  raw: string,
+  environmentId: EnvironmentId,
+) {
+  const json = yield* decodeJson(raw);
+  const stored = yield* decodeEnvelope(json);
+  if (stored.environmentId !== environmentId) return Option.none<ServerConfig>();
+  const rawConfig = (json as { readonly config: { readonly settings: unknown } }).config;
+  let complete =
+    keptKeys(rawConfig, stored.config) && keptKeys(rawConfig.settings, stored.config.settings);
+  const providers: Array<ServerProvider> = [];
+  for (const row of stored.config.providers) {
+    const read = readStoredProvider(row);
+    const provider = read ?? Option.getOrUndefined(decodeProvider(row));
+    if (provider !== undefined) providers.push(provider);
+    if (read === undefined) complete &&= provider !== undefined && keptKeys(row, provider);
+  }
+  const config: ServerConfig = { ...stored.config, providers };
+  // Another app version can store what this one cannot read. The digest stands for all of it, so
+  // with it the server would never send the missing part again.
+  if (stored.digest !== undefined && complete) rememberServerConfigDigest(config, stored.digest);
+  return Option.some(config);
+});

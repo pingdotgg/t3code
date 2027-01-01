@@ -1,0 +1,52 @@
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "@t3tools/client-runtime/state/shell";
+import type { ThreadListSettings } from "@t3tools/client-runtime/state/server";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Option from "effect/Option";
+import * as Atom from "effect/reactivity/Atom";
+
+import type { HomeShell } from "../connection/environment-cache-store";
+import { appAtomRegistry } from "./atom-registry";
+
+/** The list rows of the last launch, until each environment's own shell is read. */
+export const startupShellsAtom = Atom.make(new Map<EnvironmentId, EnvironmentShellState>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile-startup-shells"),
+);
+/** The settings that say which of those rows to hide, until each environment's config is read. */
+export const startupListSettingsAtom = Atom.make<ReadonlyMap<EnvironmentId, ThreadListSettings>>(
+  new Map(),
+).pipe(Atom.keepAlive, Atom.withLabel("mobile-startup-list-settings"));
+
+export function showStartupShells(shells: ReadonlyMap<EnvironmentId, HomeShell>): void {
+  if (shells.size === 0) return;
+  // Together, so that no reader sees the rows without what hides some of them.
+  Atom.batch(() => {
+    appAtomRegistry.set(
+      startupListSettingsAtom,
+      new Map(Array.from(shells, ([id, { settings }]) => [id, settings])),
+    );
+    appAtomRegistry.set(
+      startupShellsAtom,
+      new Map(
+        // The state each environment's own shell starts in, once it is read.
+        Array.from(shells, ([id, { snapshot }]) => [
+          id,
+          { ...EMPTY_SHELL_STATE, snapshot: Option.some(snapshot), status: "synchronizing" },
+        ]),
+      ),
+    );
+  });
+}
+
+/**
+ * For an environment that is removed or whose cache is cleared; all of them without an id. Its own
+ * shell may not have been read yet, and the rows would return when it is added again.
+ */
+export function dropStartupShells(environmentId?: EnvironmentId): void {
+  const without = <A>(states: ReadonlyMap<EnvironmentId, A>) =>
+    new Map(environmentId === undefined ? [] : [...states].filter(([id]) => id !== environmentId));
+  Atom.batch(() => {
+    appAtomRegistry.update(startupShellsAtom, without);
+    appAtomRegistry.update(startupListSettingsAtom, without);
+  });
+}

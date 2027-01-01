@@ -1,8 +1,6 @@
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { pauseUpdateGroups } from "@t3tools/client-runtime/state/grouped-updates";
-import { EMPTY_SHELL_STATE } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as SplashScreen from "expo-splash-screen";
 import { AppState, Dimensions, Platform } from "react-native";
@@ -17,7 +15,8 @@ import {
 } from "./lib/foundation-fast-refresh";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
-import { shellCachesReadAtom, startupShellsAtom } from "./state/shell";
+import { shellCachesReadAtom } from "./state/shell";
+import { showStartupShells } from "./state/startup-shells";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -126,25 +125,6 @@ disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.ho
   for (const dispose of startupDisposers) dispose();
 });
 
-/**
- * Gives Home the rows of the last launch. Blocks the JS thread, so it runs once the connections
- * have had their turn to send their first requests, and before App's UI graph holds the thread.
- */
-function showHomeShells(environmentIds: ReadonlyArray<EnvironmentId>): void {
-  const shells = readHomeShells(environmentIds);
-  if (shells.size === 0) return;
-  appAtomRegistry.set(
-    startupShellsAtom,
-    new Map(
-      // The state each environment's own shell starts in, once it is read.
-      Array.from(shells, ([environmentId, snapshot]) => [
-        environmentId,
-        { ...EMPTY_SHELL_STATE, snapshot: Option.some(snapshot), status: "synchronizing" },
-      ]),
-    ),
-  );
-}
-
 let earlyStartupReady: Promise<void> | null = null;
 
 /**
@@ -175,7 +155,9 @@ export function waitForEarlyStartup(): Promise<void> {
         return;
       }
       setTimeout(() => {
-        showHomeShells(environmentIds);
+        // Blocks the JS thread, so it runs once the connections have had their turn to send their
+        // first requests, and before App's UI graph holds the thread.
+        showStartupShells(readHomeShells(environmentIds));
         done();
       }, CONNECTION_KICKOFF_YIELD_MS);
     };

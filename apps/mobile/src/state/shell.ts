@@ -13,12 +13,8 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { startupShellsAtom } from "./startup-shells";
 
-/** The list rows of the last launch, which `startup.ts` reads before App's UI graph evaluates. */
-export const startupShellsAtom = Atom.make(new Map<EnvironmentId, EnvironmentShellState>()).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile-startup-shells"),
-);
 export const shellEnvironment = createShellEnvironmentAtoms(connectionAtomRuntime);
 export const environmentShell = createEnvironmentShellAtoms(
   connectionAtomRuntime,

@@ -36,8 +36,8 @@ export function makeServerConfigReuse() {
 
 /**
  * For storage that only this app writes, where `revision` goes up by one when a write or clear of
- * an environment's config ends. Readers that ask together share one read, and each reconnect gets
- * that config again without a read until the revision changes.
+ * an environment's config is asked for and again when it ends. Readers that ask together share one
+ * read, and each reconnect gets that config again without a read until the revision changes.
  */
 export function makeSharedServerConfigs<E>(revision: (environmentId: EnvironmentId) => number) {
   type Found = Option.Option<ServerConfig>;
@@ -71,18 +71,21 @@ export function makeSharedServerConfigs<E>(revision: (environmentId: Environment
       );
       return yield* entry.config;
     }),
-    /** Keeps the written config, so the next reconnect does not read it back. */
+    /**
+     * Keeps the written config, so the next reconnect does not read it back. `write` returns false
+     * when it wrote nothing, as for an environment that was cleared meanwhile.
+     */
     save: Effect.fnUntraced(function* <E2, R>(
       environmentId: EnvironmentId,
       config: ServerConfig,
-      write: Effect.Effect<void, E2, R>,
+      write: Effect.Effect<boolean, E2, R>,
     ) {
       const before = revision(environmentId);
-      yield* write;
-      // Otherwise a clear or another write ended too, and storage can hold something else.
-      if (revision(environmentId) === before + 1) {
+      const written = yield* write;
+      // Otherwise a clear or another write came too, and storage can hold something else.
+      if (written && revision(environmentId) === before + 2) {
         shared.set(environmentId, {
-          revision: before + 1,
+          revision: before + 2,
           config: Effect.succeedSome(config),
           value: config,
         });
