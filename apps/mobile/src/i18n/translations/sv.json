@@ -1435,6 +1435,7 @@
   "8ccd49089de176a5": "Listan kunde inte läsas in",
   "2dfb700529bc5ad4": "Lägg till",
   "df0efc81cb7bcfa1": ["Version ", ["version"]],
+  "08ee131f304c3cfa": "Commit",
   "004b2b37fbbf025e": ["Hanteras av ", ["organization"], "."],
   "8970e5abf453eb43": "Skrivbordsappen på den här maskinen stängs och startas om för att uppdateras.",
   "8333c0f3842c63a9": "Startar om T3 Code. Trådar som körs kan avbrytas.",

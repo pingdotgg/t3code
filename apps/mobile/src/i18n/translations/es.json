@@ -1435,6 +1435,7 @@
   "8ccd49089de176a5": "No se pudo cargar la lista",
   "2dfb700529bc5ad4": "Añadir",
   "df0efc81cb7bcfa1": ["Versión ", ["version"]],
+  "08ee131f304c3cfa": "Commit",
   "004b2b37fbbf025e": ["Gestionado por ", ["organization"], "."],
   "8970e5abf453eb43": "La app de escritorio de esta máquina se cierra y se vuelve a abrir para actualizarse.",
   "8333c0f3842c63a9": "Reinicia T3 Code. Los hilos en curso pueden interrumpirse.",
