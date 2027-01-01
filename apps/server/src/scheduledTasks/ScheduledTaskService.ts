@@ -2172,8 +2172,12 @@ export const layer = Layer.effect(
     // Unset until the first poll, which also covers a zone change while the server was off.
     const slotsZone = yield* Ref.make<string | null>(null);
 
+    // True until every interrupted run is recovered; each poll tries again the ones that failed.
+    const recoveryPending = yield* Ref.make(true);
+
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
+        if (yield* Ref.get(recoveryPending)) yield* recoverInterruptedRuns();
         const nowMs = yield* Clock.currentTimeMillis;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
         const zone = DateTime.zoneToString(now.zone);
@@ -2252,85 +2256,96 @@ export const layer = Layer.effect(
     );
 
     // Recover crash-left running rows that the due-task filter would otherwise skip forever.
-    yield* Effect.gen(function* () {
-      const rows = yield* selectAllRows();
-      const stuck = rows.filter((row) => row.last_run_status === "running");
-      if (stuck.length === 0) return;
-      const now = yield* localNow;
-      yield* Effect.forEach(
-        stuck,
-        (row) =>
-          Effect.gen(function* () {
-            const decoded = yield* Effect.result(decodeRow(row));
-            if (Result.isSuccess(decoded)) {
-              const task = decoded.success;
-              const startedAt =
-                task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
-              // A clock step back across the interrupted slot must not hide it from the receipt check.
-              const recoveryTime = Option.isSome(startedAt)
-                ? DateTime.max(DateTime.setZone(startedAt.value, now.zone), now)
-                : now;
-              const slot = task.enabled ? currentFixedTimeSlot(task.schedule, recoveryTime) : null;
-              const scheduledNext =
-                task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
-              // A slot still on time that came after the interrupted run started was never sent,
-              // unless an edit or re-enable during the run already saved a later occurrence. A
-              // stored time between the two (another host zone's today) still means today's slot.
-              const laterOccurrence =
-                slot === null ? null : nextScheduledRunAt(task.schedule, slot);
-              const next =
-                slot !== null &&
-                Option.isSome(startedAt) &&
-                DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot) &&
-                !(
-                  laterOccurrence !== null &&
-                  Option.isSome(scheduledNext) &&
-                  DateTime.toEpochMillis(scheduledNext.value) >=
-                    DateTime.toEpochMillis(laterOccurrence)
-                )
-                  ? iso(slot)
-                  : nextRunAfterRun(task, now);
-              const hasIntervalSlot =
-                task.enabled && task.schedule.type === "interval" && Option.isSome(scheduledNext);
-              // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
-              // run that was due when it started (not a Run now ahead of it) commits its dispatch
-              // with an accepted receipt; without one, run it again.
-              const retryAt =
-                next === null && task.enabled && task.schedule.type === "once"
-                  ? DateTime.make(task.schedule.runAt)
-                  : slot !== null &&
-                      Option.isSome(startedAt) &&
-                      DateTime.toEpochMillis(startedAt.value) >= DateTime.toEpochMillis(slot) &&
-                      Option.isSome(scheduledNext) &&
-                      DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
-                    ? Option.some(slot)
-                    : hasIntervalSlot &&
+    const recoverInterruptedRuns = Effect.fn("ScheduledTaskService.recoverInterruptedRuns")(
+      function* () {
+        const rows = yield* selectAllRows();
+        // Read after the rows, so a run that started before that read is never taken for a stuck one.
+        const active: ReadonlySet<string> = yield* Ref.get(activeRuns);
+        const stuck = rows.filter(
+          (row) => row.last_run_status === "running" && !active.has(row.task_id),
+        );
+        if (stuck.length === 0) {
+          yield* Ref.set(recoveryPending, false);
+          return;
+        }
+        const now = yield* localNow;
+        const recovered = yield* Effect.forEach(
+          stuck,
+          (row) =>
+            Effect.gen(function* () {
+              const decoded = yield* Effect.result(decodeRow(row));
+              if (Result.isSuccess(decoded)) {
+                const task = decoded.success;
+                const startedAt =
+                  task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
+                // A clock step back across the interrupted slot must not hide it from the receipt check.
+                const recoveryTime = Option.isSome(startedAt)
+                  ? DateTime.max(DateTime.setZone(startedAt.value, now.zone), now)
+                  : now;
+                const slot = task.enabled
+                  ? currentFixedTimeSlot(task.schedule, recoveryTime)
+                  : null;
+                const scheduledNext =
+                  task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
+                // A slot still on time that came after the interrupted run started was never sent,
+                // unless an edit or re-enable during the run already saved a later occurrence. A
+                // stored time between the two (another host zone's today) still means today's slot.
+                const laterOccurrence =
+                  slot === null ? null : nextScheduledRunAt(task.schedule, slot);
+                const next =
+                  slot !== null &&
+                  Option.isSome(startedAt) &&
+                  DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot) &&
+                  !(
+                    laterOccurrence !== null &&
+                    Option.isSome(scheduledNext) &&
+                    DateTime.toEpochMillis(scheduledNext.value) >=
+                      DateTime.toEpochMillis(laterOccurrence)
+                  )
+                    ? iso(slot)
+                    : nextRunAfterRun(task, now);
+                const hasIntervalSlot =
+                  task.enabled && task.schedule.type === "interval" && Option.isSome(scheduledNext);
+                // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
+                // run that was due when it started (not a Run now ahead of it) commits its dispatch
+                // with an accepted receipt; without one, run it again.
+                const retryAt =
+                  next === null && task.enabled && task.schedule.type === "once"
+                    ? DateTime.make(task.schedule.runAt)
+                    : slot !== null &&
                         Option.isSome(startedAt) &&
-                        DateTime.toEpochMillis(scheduledNext.value) <=
-                          DateTime.toEpochMillis(startedAt.value)
-                      ? scheduledNext
-                      : Option.none();
-              const runCommandIds = Option.isSome(startedAt)
-                ? directRunCommandIds(task.id, startedAt.value)
-                : [];
-              // An edit during dispatch can move the interval slot into the future. Its receipt
-              // still determines cadence even though that slot cannot be retried.
-              const accepted =
-                (Option.isSome(retryAt) || hasIntervalSlot) &&
-                Option.isSome(startedAt) &&
-                (yield* sql<{ readonly command_id: string }>`
+                        DateTime.toEpochMillis(startedAt.value) >= DateTime.toEpochMillis(slot) &&
+                        Option.isSome(scheduledNext) &&
+                        DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
+                      ? Option.some(slot)
+                      : hasIntervalSlot &&
+                          Option.isSome(startedAt) &&
+                          DateTime.toEpochMillis(scheduledNext.value) <=
+                            DateTime.toEpochMillis(startedAt.value)
+                        ? scheduledNext
+                        : Option.none();
+                const runCommandIds = Option.isSome(startedAt)
+                  ? directRunCommandIds(task.id, startedAt.value)
+                  : [];
+                // An edit during dispatch can move the interval slot into the future. Its receipt
+                // still determines cadence even though that slot cannot be retried.
+                const accepted =
+                  (Option.isSome(retryAt) || hasIntervalSlot) &&
+                  Option.isSome(startedAt) &&
+                  (yield* sql<{ readonly command_id: string }>`
                   SELECT command_id FROM orchestration_command_receipts
                   WHERE status = 'accepted' AND command_id IN ${sql.in(runCommandIds)}
                 `.pipe(
-                  NodeSqliteClient.readOnly,
-                  Effect.map((rows) => rows.map((row) => row.command_id)),
-                  Effect.orElseSucceed(() => false as const),
-                ));
-              const retry = Option.isSome(retryAt) && accepted !== false && accepted.length === 0;
-              // A dispatched scheduled run keeps the cadence of its slot, as when it finishes.
-              const keepCadence =
-                accepted !== false && accepted.some((id) => id.endsWith(":scheduled"));
-              yield* sql`
+                    NodeSqliteClient.readOnly,
+                    Effect.map((rows) => rows.map((row) => row.command_id)),
+                    Effect.orElseSucceed(() => false as const),
+                  ));
+                const retry = Option.isSome(retryAt) && accepted !== false && accepted.length === 0;
+                // A dispatched scheduled run keeps the cadence of its slot, as when it finishes.
+                const keepCadence =
+                  accepted !== false && accepted.some((id) => id.endsWith(":scheduled"));
+                // An edit or a new run since the read keeps its own values; the next poll reads again.
+                const updated = yield* sql`
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
                     last_run_error = 'Run was interrupted by a server restart.',
@@ -2343,14 +2358,16 @@ export const layer = Layer.effect(
                         AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
                     ) THEN 0 ELSE 1 END
                 WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
+                  AND updated_at IS ${row.updated_at}
+                RETURNING task_id
               `;
-              return;
-            }
-            yield* Effect.logWarning(
-              "Recovering undecodable schedule task row without rescheduling",
-              { taskId: row.task_id, cause: decoded.failure },
-            );
-            yield* sql`
+                return updated.length > 0;
+              }
+              yield* Effect.logWarning(
+                "Recovering undecodable schedule task row without rescheduling",
+                { taskId: row.task_id, cause: decoded.failure },
+              );
+              const updated = yield* sql`
               UPDATE scheduled_tasks
               SET last_run_status = 'failed',
                   last_run_error = 'Run was interrupted by a server restart.',
@@ -2361,16 +2378,28 @@ export const layer = Layer.effect(
                         AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
                   ) THEN 0 ELSE 1 END
               WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
+                AND updated_at IS ${row.updated_at}
+              RETURNING task_id
             `;
-          }),
-        { concurrency: 1, discard: true },
-      );
-      yield* notifyChanged;
-    }).pipe(
+              return updated.length > 0;
+            }).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not reset interrupted schedule task run", {
+                  taskId: row.task_id,
+                  cause,
+                }).pipe(Effect.as(false)),
+              ),
+            ),
+          { concurrency: 1 },
+        );
+        yield* Ref.set(recoveryPending, recovered.includes(false));
+        if (recovered.includes(true)) yield* notifyChanged;
+      },
       Effect.catch((cause) =>
         Effect.logWarning("Could not reset interrupted schedule task runs", { cause }),
       ),
     );
+    yield* recoverInterruptedRuns();
 
     // Older versions could leave a task on without its next run, which never comes due.
     yield* Effect.gen(function* () {
