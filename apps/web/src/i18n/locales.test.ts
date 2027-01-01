@@ -37,4 +37,15 @@ describe("resolveWebLocaleSelection", () => {
       resolveWebLocaleSelection(language, ["en-US"], ["en-US"], regional).formattingLocale,
     ).toBe(formatting);
   });
+
+  it.each([
+    ["en", "cs-CZ", "en-CZ"],
+    ["en", "cs", "en-CZ"],
+    ["es", "en-US", "es"],
+    ["system", "cs-CZ", undefined],
+  ] as const)("%s in a browser set to %s formats as %s", (language, host, formatting) => {
+    expect(
+      resolveWebLocaleSelection(language, [host], undefined, undefined, host).formattingLocale,
+    ).toBe(formatting);
+  });
 });
