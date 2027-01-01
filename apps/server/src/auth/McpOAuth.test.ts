@@ -2,12 +2,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthStandardClientScopes,
-  type AuthCreatePairingCredentialInput,
-  EnvironmentHttpApi,
-  EnvironmentId,
   MCP_PEER_LINK_SOFTWARE_ID,
-  ThreadId,
-} from "@t3tools/contracts";
+  type AuthCreatePairingCredentialInput,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -908,7 +907,7 @@ it("matches loopback redirects on everything but the port, and https redirects e
 });
 
 it.effect(
-  "gives outside clients thread links that do not need T3 Connect when a policy turns it off",
+  "gives outside clients issue access, and thread links without T3 Connect when a policy turns it off",
   () => {
     const layerPolicy = ManagedPolicy.layerTest({
       schemaVersion: 1,
@@ -944,6 +943,7 @@ it.effect(
         ),
       );
       expect(scope).toBeDefined();
+      expect(scope!.capabilities.has("issues")).toBe(true);
       const link = McpInvocationContext.threadLinkFor(scope!, ThreadId.make("thread-1"));
       expect(link.startsWith("https://app.t3.codes/")).toBe(false);
     }).pipe(

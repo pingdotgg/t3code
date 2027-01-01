@@ -5,7 +5,8 @@ import {
   isTailnetHost,
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import { parseUrl, readPlainHttpUrl } from "@t3tools/shared/url";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import * as Option from "effect/Option";
 
 import {
@@ -33,7 +34,7 @@ export type ConnectionRouteKind =
   | "public"
   | "ssh";
 
-const RELAY_ROUTE_ID = "relay";
+export const RELAY_ROUTE_ID = "relay";
 
 export function connectionRouteId(target: ConnectionTarget): string {
   switch (target._tag) {
@@ -111,17 +112,20 @@ export function routeHttpBaseUrl(route: ConnectionRoute): string | null {
   return profile?._tag === "BearerConnectionProfile" ? profile.httpBaseUrl : null;
 }
 
+const hostnameOf = (httpBaseUrl: string): string =>
+  readPlainHttpUrl(httpBaseUrl)?.hostname ?? new URL(httpBaseUrl).hostname;
+
 function routeHostname(route: ConnectionRoute): string | null {
   const httpBaseUrl = routeHttpBaseUrl(route);
   if (httpBaseUrl === null) return null;
   try {
-    return new URL(httpBaseUrl).hostname;
+    return hostnameOf(httpBaseUrl);
   } catch {
     return null;
   }
 }
 
-function directAddressKind(hostname: string, tailscale = false) {
+export function directAddressKind(hostname: string, tailscale = false) {
   if (isLocalLoopbackHost(hostname)) return "loopback";
   if (tailscale || isTailnetHost(hostname)) return "tailnet";
   if (isSharedAddressSpaceHost(hostname)) return "vpn";
@@ -174,7 +178,7 @@ export function isDirectUploadConnection(
   const tag = connection?.target._tag;
   if (tag !== "PrimaryConnectionTarget" && tag !== "BearerConnectionTarget") return false;
   try {
-    const kind = directAddressKind(new URL(connection!.httpBaseUrl).hostname, tailscalePeer);
+    const kind = directAddressKind(hostnameOf(connection!.httpBaseUrl), tailscalePeer);
     return kind === "loopback" || kind === "lan" || kind === "tailnet" || kind === "vpn";
   } catch {
     return false;
@@ -195,7 +199,7 @@ export function indirectUploadRoute(
 /** A loopback or LAN host answers within a few seconds or is not there. */
 export function isNearbyAddress(httpBaseUrl: string): boolean {
   try {
-    const kind = directAddressKind(new URL(httpBaseUrl).hostname);
+    const kind = directAddressKind(hostnameOf(httpBaseUrl));
     return kind === "loopback" || kind === "lan";
   } catch {
     return false;
@@ -260,13 +264,15 @@ function routeAddressKey(route: ConnectionRoute): string | null {
   }
 }
 
-const T3_CONNECT_NAME = "T3 Connect";
+export const T3_CONNECT_NAME = "T3 Connect";
 
-/** @public */
-export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mSource): string {
-  switch (connectionRouteKind(route)) {
-    case "relay":
-      return T3_CONNECT_NAME;
+/** What a direct address is called; a public one by its hostname. */
+export function addressLabelText(
+  kind: ReturnType<typeof directAddressKind>,
+  httpBaseUrl: string | null,
+  resolve: M = mSource,
+): string {
+  switch (kind) {
     case "loopback":
       return resolve(msg("This device"));
     case "lan":
@@ -274,19 +280,33 @@ export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mS
     case "tailnet":
       // Tailscale Serve answers over HTTPS on the machine's name; the same machine's
       // plain address is another route, so the two are told apart.
-      return routeHttpBaseUrl(route)?.startsWith("https:") === true
+      return httpBaseUrl?.startsWith("https:") === true
         ? resolve(msg("Tailscale HTTPS"))
         : "Tailscale";
     case "vpn":
       return "VPN";
+    case "public":
+      return (
+        (httpBaseUrl === null ? null : (parseUrl(httpBaseUrl)?.hostname ?? null)) ??
+        resolve(msg("Remote link"))
+      );
+  }
+}
+
+/** @public */
+export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mSource): string {
+  const kind = connectionRouteKind(route);
+  switch (kind) {
+    case "relay":
+      return T3_CONNECT_NAME;
     case "ssh": {
       const profile = Option.getOrNull(route.profile);
       return profile?._tag === "SshConnectionProfile"
         ? `SSH ${profile.target.username ? `${profile.target.username}@` : ""}${profile.target.hostname}`
         : "SSH";
     }
-    case "public":
-      return routeHostname(route) ?? resolve(msg("Remote link"));
+    default:
+      return addressLabelText(kind, routeHttpBaseUrl(route), resolve);
   }
 }
 
@@ -510,6 +530,23 @@ export function credentialConnectionId(connectionId: string): string {
 export function isLearned(route: ConnectionRoute): boolean {
   const profile = Option.getOrNull(route.profile);
   return profile?._tag === "BearerConnectionProfile" && profile.learned === true;
+}
+
+/**
+ * The route whose address the user typed, and can change. One found through another route borrows
+ * that route's sign-in, and T3 Connect keeps its own routes current.
+ */
+export const typedAddressRoute = (entry: ConnectionCatalogEntry): ConnectionRoute | undefined =>
+  connectionRoutes(entry).find(
+    (route) => route.target._tag === "BearerConnectionTarget" && !isLearned(route),
+  );
+
+/** Whether a route's address can be changed here. T3 Connect keeps the ones it knows current. */
+export function canEditRouteAddress(entry: ConnectionCatalogEntry, routeId: string): boolean {
+  const typed = typedAddressRoute(entry);
+  return (
+    typed !== undefined && !hasRelayRoute(entry) && connectionRouteId(typed.target) === routeId
+  );
 }
 
 export function isRelayLearnedRoute(route: ConnectionRoute): boolean {

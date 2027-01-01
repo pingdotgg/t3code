@@ -22,6 +22,10 @@ export declare class T3MarkdownView extends View {
   hugsContent: boolean;
   /** `$…$` stays as typed instead of being typeset as math (a user's own message). */
   literalMath: boolean;
+  /** Closed formulas in the prepared source for Android's line-based renderer. iOS parses them with md4c. */
+  mathJson: string;
+  /** Stable identity of this part of a reply across recycled timeline rows. */
+  mathScrollKey: string;
   /** A line break inside a paragraph stays a line break, as typed (a user's own message). */
   preserveSoftBreaks: boolean;
   /**
@@ -46,5 +50,11 @@ export declare class T3MarkdownView extends View {
   /** Block slot frames as JSON (`[{ id, y, height }]`) whenever laid out slots change. */
   setOnBlockSlotsLayout(listener?: (layoutJson: string) => void): void;
   /** Pre-parses and pre-lays out a non-streaming document off the scroll critical path. */
-  prewarm(markdown: string, styleJson: string, linksJson: string, width: number): void;
+  prewarm(
+    markdown: string,
+    styleJson: string,
+    linksJson: string,
+    width: number,
+    mathJson: string,
+  ): void;
 }

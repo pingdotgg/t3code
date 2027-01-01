@@ -1,4 +1,5 @@
-import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
 import * as Schema from "effect/Schema";
 
@@ -228,6 +229,13 @@ export function connectionProjectionPhase(
       return "disconnected";
   }
 }
+
+/**
+ * Whether the host has answered this connection or attempt. A machine that is switched off keeps
+ * its first attempt in `preparing` for seconds.
+ */
+export const hostAnswered = ({ phase, stage }: SupervisorConnectionState): boolean =>
+  phase === "connected" || (phase === "connecting" && stage !== "preparing");
 
 export const AVAILABLE_CONNECTION_STATE: SupervisorConnectionState = Object.freeze({
   desired: false,

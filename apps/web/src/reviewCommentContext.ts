@@ -1,5 +1,7 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
-import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
+import type { TextDocument } from "@pierre/diffs/edit";
+import { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
+import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import {
@@ -67,7 +69,7 @@ export function formatReviewCommentFence(language: string, contents: string): st
 export { inferReviewCommentFenceLanguage };
 
 /** Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`. */
-function fileLineRange(contents: string, startLine: number, endLine: number): string[] {
+export function fileLineRange(contents: string, startLine: number, endLine: number): string[] {
   return contents.split(/\r\n|\r|\n/, Math.min(endLine, 0xffffffff)).slice(startLine - 1);
 }
 
@@ -79,17 +81,38 @@ export function fileReviewCommentMatches(comment: ReviewCommentContext, contents
   );
 }
 
+type FileCommentDocument = Pick<
+  TextDocument,
+  "lineCount" | "offsetAt" | "getLineLength" | "getTextSlice"
+>;
+
+/** Rebuilding comments on every edit can use the editor's line index and LF-normalized text. */
+function fileCommentDiff(
+  contents: string | FileCommentDocument,
+  startLine: number,
+  endLine: number,
+) {
+  if (typeof contents === "string") return fileLineRange(contents, startLine, endLine).join("\n");
+  if (startLine > contents.lineCount) return "";
+  const last = Math.min(endLine, contents.lineCount) - 1;
+  const quote = contents.getTextSlice(
+    contents.offsetAt({ line: startLine - 1, character: 0 }),
+    contents.offsetAt({ line: last, character: contents.getLineLength(last) }),
+  );
+  // Draft comments can outlive the editor. Detach slices that would keep its file buffer alive.
+  return ` ${quote}`.slice(1);
+}
+
 export function buildFileReviewComment(input: {
   id: string;
   filePath: string;
   startLine: number;
   endLine: number;
   text: string;
-  contents: string;
+  contents: string | FileCommentDocument;
 }): ReviewCommentContext {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
-  const selectedLines = fileLineRange(input.contents, startLine, endLine);
   const trimmedText = input.text.trim();
   const sectionId = `file:${input.filePath}`;
   return {
@@ -106,7 +129,7 @@ export function buildFileReviewComment(input: {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
     rangeLabel: startLine === endLine ? `L${startLine}` : `L${startLine} to L${endLine}`,
     text: trimmedText,
-    diff: selectedLines.join("\n"),
+    diff: fileCommentDiff(input.contents, startLine, endLine),
     fenceLanguage: inferReviewCommentFenceLanguage(input.filePath),
   };
 }

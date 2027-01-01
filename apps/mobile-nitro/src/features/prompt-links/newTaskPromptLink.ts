@@ -16,14 +16,15 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type LinkedPrompt,
   type PromptLinkPullRequest,
   type PromptLinkRepository,
   promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
-import { Atom, type AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -334,7 +335,9 @@ function cloneRepository(
 
 function resolveLink(linkSearch: string, nav: NewTaskPromptLinkNavigation) {
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
-  const parsed = parseNewThreadLink(linkSearch, m);
+  const parsed = parseNewThreadLink(linkSearch, m, {
+    projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+  });
   if (!parsed.ok) {
     alert(m(msg("Could not open link")), parsed.error);
     return;

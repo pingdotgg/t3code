@@ -1,10 +1,7 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  SourceControlProviderKind,
-  type PullRequestDetailView,
-  type PullRequestDiffResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestDetailView, PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { cloneElement } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -83,7 +80,7 @@ const diffAtoms = await vi.hoisted(async () => {
     testFileDiffAtom: Atom.make(() =>
       AsyncResult.success({
         patch:
-          filePatch("early-0.ts") +
+          filePatch("early-0.ts").replace(" one()", "-one()\n+  one()") +
           filePatch("early-1.test.ts", "testOnly()") +
           filePatch("early-2.generated.ts") +
           (mocks.refreshed ? filePatch("early-3.ts") : ""),
@@ -443,10 +440,14 @@ it("scrolls to a file asked for as the tab opens", async () => {
 });
 
 // regression: #42199 an agent's push re-keyed every file and dropped the comment being typed
-it("keeps an unfinished inline comment when a background refresh changes another file", async () => {
+it("keeps an inline draft across whitespace toggles and background refreshes", async () => {
   const { environmentId } = setup({ paged: false });
   mocks.withTestFile = true;
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    diffFilesCollapsed: false,
+    diffIgnoreWhitespace: false,
+  });
   using _preferences = {
     [Symbol.dispose]() {
       __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
@@ -473,14 +474,22 @@ it("keeps an unfinished inline comment when a background refresh changes another
     />
   );
   const container = document.createElement("div");
-  container.className = "flex h-[700px] w-[900px]";
+  container.className = "flex flex-col h-[700px] w-[900px]";
   await using screen = await render(reviewTab(0), { container });
   const header = screen.getByText("early-0.ts", { exact: true }).first();
   await expect.element(header).toBeVisible();
   const root = header.element().getRootNode() as ShadowRoot;
-  await userEvent.click(root.querySelector<HTMLElement>('[data-column-number="1"]')!);
+  const addedLine = root.querySelector<HTMLElement>(
+    '[data-column-number="1"][data-line-type="change-addition"]',
+  );
+  await userEvent.click(addedLine!);
   const input = () => screen.getByRole("textbox", { name: "Comment on lines early-0.ts:1" });
   await input().fill("Unsent review note");
+
+  for (const name of ["Hide whitespace changes", "Show whitespace changes"]) {
+    await screen.getByRole("button", { name }).click();
+    await expect.element(input()).toHaveValue("Unsent review note");
+  }
 
   mocks.refreshed = true;
   await screen.rerender(reviewTab(1));
@@ -658,6 +667,45 @@ it("comes back at the diff scroll position it left when remounted", async () => 
   await using screen = await render(tab(0), { container: pagedContainer() });
   await expect.element(screen.getByText(/\.ts$/).first()).toBeInTheDocument();
   await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
+});
+
+it("comes back at each commit's own scroll position when switching between loaded commits", async () => {
+  const { tab } = setup({ paged: true });
+  const surface = () => document.querySelector<HTMLElement>(".diff-render-surface")!;
+  const element = tab(0);
+  const at = (selectedCommitOid: string | null) =>
+    cloneElement(element, {
+      selectedCommitOid,
+      detail: {
+        ...element.props.detail,
+        commits: [
+          { oid: "abc1234", messageHeadline: "One commit", committedDate: "2026-09-01T00:00:00Z" },
+        ],
+      },
+    });
+  const scrollTo = async (scrollTop: number) => {
+    surface().scrollTop = scrollTop;
+    surface().dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(surface().scrollTop).toBe(scrollTop));
+  };
+  await using screen = await render(at(null), { container: pagedContainer() });
+  await expect.element(screen.getByText("early-0.ts", { exact: true })).toBeVisible();
+  await scrollTo(600);
+
+  await screen.rerender(at("abc1234"));
+  await expect
+    .element(screen.getByRole("button", { name: "Diff scope: One commit" }))
+    .toBeVisible();
+  await scrollTo(300);
+
+  await screen.rerender(at(null));
+  await expect
+    .element(screen.getByRole("button", { name: "Diff scope: All commits" }))
+    .toBeVisible();
+  await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
+
+  await screen.rerender(at("abc1234"));
+  await vi.waitFor(() => expect(surface().scrollTop).toBe(300));
 });
 
 it("refreshes inline review pagination when comment count or cursor changes", async () => {

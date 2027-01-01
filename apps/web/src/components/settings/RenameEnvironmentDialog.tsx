@@ -1,11 +1,13 @@
 import {
-  AuthSettingsWriteScope,
-  ENVIRONMENT_NAME_MAX_LENGTH,
-  type EnvironmentId,
-  type ServerConfig,
-} from "@t3tools/contracts";
+  environmentRenameLock,
+  resolveEnvironmentNameEdit,
+} from "@t3tools/client-runtime/environment-identity";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ENVIRONMENT_NAME_MAX_LENGTH } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { useRef, useState } from "react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { useEnvironmentScope } from "~/state/session";
@@ -39,16 +41,13 @@ function RenameEnvironmentForm({
   readonly onSaveStart: () => () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { environmentId, serverConfig } = target;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const blocked =
-    serverConfig === null
-      ? gt`Connect to this environment to rename it.`
-      : serverConfig.environment.capabilities.environmentName !== true
-        ? gt`Update T3 Code on this environment to rename it.`
-        : !canWriteSettings
-          ? gt`Your session on this environment cannot change its settings.`
-          : null;
+  const blocked = environmentRenameLock(
+    { environment: serverConfig?.environment ?? null, canWriteSettings },
+    m,
+  );
   // Follows the live name until edited, so a rename from another device is not undone here.
   const [draft, setDraft] = useState<string | null>(null);
   const name = draft ?? target.label;
@@ -60,6 +59,22 @@ function RenameEnvironmentForm({
     blocked === null &&
     trimmed !== target.label &&
     trimmed.length <= ENVIRONMENT_NAME_MAX_LENGTH;
+
+  // An input method's text is provisional until its composition ends, so the limit waits for that.
+  const textBeforeComposition = useRef<string | null>(null);
+  const changeName = (next: string) => setDraft(next === target.label ? null : next);
+  const acceptEdit = (input: HTMLInputElement, text: string) => {
+    const proposedText = input.value;
+    const afterCaret = proposedText.length - (input.selectionEnd ?? proposedText.length);
+    const next = resolveEnvironmentNameEdit({ text, proposedText, afterCaret });
+    if (next !== proposedText) {
+      const caret = Math.max(0, next.length - afterCaret);
+      // Written here because React moves the caret to the end when it corrects the value itself.
+      input.value = next;
+      input.setSelectionRange(caret, caret);
+    }
+    changeName(next);
+  };
 
   const save = async () => {
     if (!canSave) return;
@@ -97,11 +112,19 @@ function RenameEnvironmentForm({
           <Input
             id="environment-label"
             value={name}
-            onChange={(event) =>
-              setDraft(event.target.value === target.label ? null : event.target.value)
-            }
+            onChange={(event) => {
+              if (textBeforeComposition.current === null) acceptEdit(event.currentTarget, name);
+              else changeName(event.currentTarget.value);
+            }}
+            onCompositionStart={(event) => {
+              textBeforeComposition.current = event.currentTarget.value;
+            }}
+            onCompositionEnd={(event) => {
+              const text = textBeforeComposition.current ?? name;
+              textBeforeComposition.current = null;
+              acceptEdit(event.currentTarget, text);
+            }}
             placeholder={gt`Machine name`}
-            maxLength={ENVIRONMENT_NAME_MAX_LENGTH}
             disabled={saving || blocked !== null}
             autoFocus
           />

@@ -1,15 +1,14 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
   PULL_REQUEST_LIST_PROJECT_LIMIT,
-  type EnvironmentId,
-  type ProjectId,
   type PullRequestListCursors,
   type PullRequestListEntry,
   type PullRequestListProjectError,
   type PullRequestListResult,
   type PullRequestProviderSummary,
-  type RepositoryIdentity,
-  type SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";
@@ -106,7 +105,7 @@ export function mergePullRequestLists(
       const held = entries.get(entry.url);
       if (
         held === undefined ||
-        (held.environmentId === environmentId && entry.updatedAt > held.updatedAt)
+        (held.environmentId === environmentId && comparePullRequestsByRecency(entry, held) < 0)
       ) {
         entries.set(entry.url, { ...entry, environmentId });
       }
