@@ -122,6 +122,9 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
 // Go's HTTP client and Antigravity's stream reader write transport drops without an HTTP status.
 // Protobuf field tags (such as `0x32` = '2') can follow strings directly, so avoid `\b` at the end.
 const STREAM_IDLE_TIMEOUT = /\brequest failed: stream idle timeout\b/;
+// With an API key, agy reports a dropped stream without the "stream reading error" prefix.
+const STREAM_READING_EOF =
+  /\b(?:stream reading error: (?:[^\n]{0,256}\b)?|generating and executing: )unexpected EOF(?![A-Za-z_])/;
 const NETWORK_ISSUE_BANNER =
   /There was a network issue connecting to the server, please try again\./;
 const TRANSPORT_ERROR_LINE =
@@ -133,6 +136,10 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
+  /** The error step, when the stream dropped before any answer. */
+  readonly lostStreamAt: number | undefined;
+  /** The previous prompt ended that way too, in a session that has answered before. */
+  readonly repeatedStreamEof: boolean;
   readonly promptFinished: boolean;
   readonly blankReply: boolean;
 }
@@ -171,9 +178,36 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
   return typeof index === "number" ? index : -1;
 };
 
+const isStreamEofStep = (type: unknown, payload: unknown) => {
+  if (type !== ERROR_STEP_TYPE || !(payload instanceof Uint8Array)) return false;
+  const text = new TextDecoder().decode(payload);
+  // An HTTP error can quote the same words in its body.
+  return (
+    STREAM_READING_EOF.test(text) && API_ERROR.exec(text) === null && statusError(text) === null
+  );
+};
+
+/**
+ * A fresh session helps only if this one ever answered. A checkpoint shortened the history, so
+ * this drop is not the same failure again.
+ */
+const freshSessionCanHelp = (database: NodeSqlite.DatabaseSync, turnStartIndex: number) =>
+  database
+    .prepare(
+      `SELECT 1 WHERE EXISTS (SELECT 1 FROM steps WHERE step_type = ? AND status = ?)
+         AND NOT EXISTS (SELECT 1 FROM steps WHERE idx > ? AND step_type = ? AND status = ?)`,
+    )
+    .get(
+      PLANNER_RESPONSE_STEP_TYPE,
+      DONE_STEP_STATUS,
+      turnStartIndex,
+      CHECKPOINT_STEP_TYPE,
+      DONE_STEP_STATUS,
+    ) !== undefined;
+
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
 const lastStepAfter =
-  (index: number, turnStartIndex: number, steered: boolean) =>
+  (index: number, turnStartIndex: number, steered: boolean, previousLostStream: boolean) =>
   (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
     const columns = new Set(
       database
@@ -239,15 +273,32 @@ const lastStepAfter =
       compacted =
         input?.payload instanceof Uint8Array && antigravityIsCompactInput(input.payload) === true;
     }
+    // A dropped stream leaves its planner step behind unfinished.
     const reachedModel =
       database
-        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+        .prepare(
+          `SELECT 1 FROM steps WHERE idx > ? AND step_type = ?
+           ${hasStatus ? `AND status = ${DONE_STEP_STATUS}` : ""} LIMIT 1`,
+        )
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    const payload = row.payload instanceof Uint8Array ? row.payload : null;
+    const lostStreamAt =
+      hasStatus &&
+      !reachedModel &&
+      typeof row.idx === "number" &&
+      isStreamEofStep(row.type, payload)
+        ? row.idx
+        : undefined;
     return {
       type: row.type,
       status,
-      payload: row.payload instanceof Uint8Array ? row.payload : null,
+      payload,
       reachedModel,
+      lostStreamAt,
+      repeatedStreamEof:
+        lostStreamAt !== undefined &&
+        previousLostStream &&
+        freshSessionCanHelp(database, turnStartIndex),
       promptFinished: plannerFinal || compacted,
       blankReply,
     };
@@ -335,6 +386,7 @@ function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
   now: DateTime.Utc | undefined,
+  sessionStuck = false,
 ):
   | {
       readonly failure: OrchestrationV2ProviderFailure;
@@ -400,6 +452,18 @@ function turnFailure(
     );
   }
   if (apiError === null) {
+    if (sessionStuck) {
+      return {
+        failure: makeProviderFailure({
+          class: "transport_error",
+          message:
+            "Antigravity lost its connection to the server again before it could answer. The next message starts a fresh Antigravity session with this thread's context.",
+          code: "NETWORK_ERROR",
+          retryable: true,
+        }),
+        threadDisposition: "broken",
+      };
+    }
     const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
     if (streamIdleTimeout || NETWORK_ISSUE_BANNER.test(text) || TRANSPORT_ERROR_LINE.test(text)) {
       const failure = makeProviderFailure({
@@ -468,7 +532,10 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: {
+    readonly retired?: boolean;
+    readonly hasBackgroundWork?: Effect.Effect<boolean>;
+  },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | typeof BLANK_REPLY | "completed">;
 
 interface PromptBaseline {
@@ -483,6 +550,11 @@ interface PromptBaseline {
 // Where each check's prompt started, so a prompt-steer or a usage read can cover the whole turn.
 // A usage read adds the token for where it ended.
 const promptBaselines = new WeakMap<object, PromptBaseline>();
+
+// The error step of each session log whose latest prompt lost its stream before an answer, so
+// the next prompt knows without reading the log. Losing an entry costs one more failed prompt.
+const lostStreams = new Map<string, number>();
+const MAX_LOST_STREAMS = 256;
 
 /** The same file as before the prompt, or one this prompt created, still unlinked. */
 const sameSessionLog = Effect.fnUntraced(function* ({
@@ -682,16 +754,19 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         turnBaseline.identity.ino === before.identity.ino))
       ? turnBaseline.startIndex
       : startIndex;
+  const logPath = NodePath.join(before.root, ...segments);
+  const previousLostStream = lostStreams.get(logPath) === turnStartIndex;
+  if (!previousLostStream) lostStreams.delete(logPath);
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
+    options?: Parameters<PromptOutcomeCheck>[1],
   ) {
     const file = (yield* sameSessionLog({ ...before, sessionId }))?.path;
     const step =
       file !== undefined
         ? yield* readSteps(
             file,
-            lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined),
+            lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined, previousLostStream),
           ).pipe(
             Effect.tapError(() =>
               Effect.logWarning("Could not read the Antigravity session log after the prompt."),
@@ -702,7 +777,16 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
-    const failure = turnFailure(result.stopReason, step, now);
+    if (step?.lostStreamAt !== undefined) {
+      const oldest = lostStreams.keys().next().value;
+      if (oldest !== undefined && lostStreams.size >= MAX_LOST_STREAMS) lostStreams.delete(oldest);
+      lostStreams.set(logPath, step.lostStreamAt);
+    }
+    // A fresh session ends the work this one still runs, so it waits for a later failure.
+    const sessionStuck =
+      step?.repeatedStreamEof === true &&
+      !(options?.hasBackgroundWork !== undefined && (yield* options.hasBackgroundWork));
+    const failure = turnFailure(result.stopReason, step, now, sessionStuck);
     if (failure !== undefined) return failure;
     if (step?.blankReply === true && result.stopReason === "end_turn") return BLANK_REPLY;
     // The prompt finished but session/prompt never answered.

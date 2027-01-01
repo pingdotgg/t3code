@@ -52,6 +52,7 @@ import {
   type CursorNativeGoal,
   readStoredGoal,
 } from "./nativeGoal.ts";
+import { steerWithImages } from "./steerImages.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { type CursorWorkerEnvironment, cursorStoreRoot } from "./workerEnvironment.ts";
 
@@ -212,13 +213,18 @@ export type CursorBackgroundShellEvent =
       readonly outputPath: string | undefined;
     });
 
+type SteerImages = SDKUserMessage["images"];
+
 export interface CursorAgentSdkRun {
   readonly runId: string;
   readonly agentId: string;
   readonly wait: Effect.Effect<RunResult, CursorAgentSdkRunnerError>;
   readonly cancel: Effect.Effect<void, CursorAgentSdkRunnerError>;
   /** Absent on test doubles that never steer. The live runner always sets it. */
-  readonly steer?: (text: string) => Effect.Effect<SteerAckOutcome, CursorAgentSdkRunnerError>;
+  readonly steer?: (
+    text: string,
+    images?: SteerImages,
+  ) => Effect.Effect<SteerAckOutcome, CursorAgentSdkRunnerError>;
 }
 
 export interface CursorContextUsage {
@@ -398,6 +404,7 @@ export type CursorAgentSdkProtocolLogEvent =
       readonly payload: {
         readonly type: "run.steer";
         readonly runId: string;
+        /** Images sent with the steer stay out of the log. */
         readonly text: string;
       };
     }
@@ -1206,7 +1213,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                 }),
               ),
             ),
-            steer: Effect.fn("CursorAgentSdkRun.steer")((text: string) =>
+            steer: Effect.fn("CursorAgentSdkRun.steer")((text: string, images?: SteerImages) =>
               log({
                 direction: "outgoing",
                 stage: "decoded",
@@ -1218,7 +1225,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               }).pipe(
                 Effect.andThen(
                   Effect.tryPromise({
-                    try: () => run.steer?.(text) ?? Promise.resolve("revert_to_followup" as const),
+                    try: () => steerWithImages(run, text, images),
                     catch: (cause) => runnerError(cause, "run.steer"),
                   }),
                 ),
