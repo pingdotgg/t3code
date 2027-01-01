@@ -7,6 +7,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
+import { mSource, msg, type M } from "gt-i18n";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
@@ -17,6 +18,24 @@ const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
 
 export function threadOutboxRetryDelayMs(attempt: number): number {
   return Math.min(1_000 * 2 ** Math.max(0, attempt - 1), THREAD_OUTBOX_MAX_RETRY_DELAY_MS);
+}
+
+const THREAD_OUTBOX_MAX_UNATTENDED_AGE_MS = 12 * 60 * 60 * 1_000;
+
+/**
+ * Whether a message waited so long since Send that the user must send it again. A reconnect can
+ * come days later, when running the request could surprise them.
+ */
+export function isThreadOutboxMessageExpired(sentAt: string, now: number): boolean {
+  return now - Date.parse(sentAt) > THREAD_OUTBOX_MAX_UNATTENDED_AGE_MS;
+}
+
+export function threadOutboxExpiredReason(resolve: M = mSource): string {
+  return resolve(
+    msg(
+      "This waited more than 12 hours to send, so it was not sent. Check it, then send it again.",
+    ),
+  );
 }
 
 export type ThreadOutboxDeliveryAction = "wait" | "remove" | "send";

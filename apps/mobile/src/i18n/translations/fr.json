@@ -4105,6 +4105,7 @@
   "9d8419ae066f8832": "Réordonner",
   "912fa18b4e5bb780": "Rouvrir",
   "1fd83569bffef27c": "Annuler le report",
+  "949d7cf7ab330f8a": "Ce message a attendu plus de 12 heures avant l’envoi, il n’a donc pas été envoyé. Vérifiez-le, puis renvoyez-le.",
   "ffb70d35dc17a8fa": "Choisir les dépôts",
   "3b547051bce84063": "Aucun dépôt",
   "89a13c7190850571": "Tous les dépôts",
@@ -5844,6 +5845,8 @@
   "7c2deafa0f649acf": ["Retirez des pièces jointes du brouillon avant de restaurer ce message. Un message peut contenir au maximum ", ["max"], " pièces jointes."],
   "4cbc877d12a5a1c1": "Le message non envoyé n’a pas pu être restauré.",
   "ef1c884368ed50a4": "Le message n’a pas pu être envoyé.",
+  "7650035bfe73559d": "Les anciens messages n’ont pas été envoyés",
+  "a5936fc628f3b855": "Les messages qui ont attendu plus de 12 heures sont de retour dans vos brouillons. Vérifiez-les avant de les renvoyer.",
   "c47a7c5b9dbf582f": "Une pièce jointe n’a pas pu être envoyée.",
   "a4ef3b14c4cb1d21": [
     [

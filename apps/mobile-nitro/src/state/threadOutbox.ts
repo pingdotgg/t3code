@@ -7,9 +7,11 @@ import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups"
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { provideAtomRuntime, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  isThreadOutboxMessageExpired,
   pendingThreadCreationShell,
   resolveThreadOutboxDeliveryAction,
   shouldRetryThreadOutboxDelivery,
+  threadOutboxExpiredReason,
   threadOutboxRetryDelayMs,
 } from "@t3tools/client-runtime/state/thread-outbox";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -364,6 +366,16 @@ function fail(chat: QueuedNewChat, message: string) {
   return settleChats((current) => current.messageId === chat.messageId, message);
 }
 
+/** Leaves a chat that waited too long for Retry or Delete; whether it did. Its row says why. */
+async function failExpired(chat: QueuedNewChat): Promise<boolean> {
+  if (!isThreadOutboxMessageExpired(chat.createdAt, Date.now())) return false;
+  await settleChats(
+    (current) => current.messageId === chat.messageId,
+    threadOutboxExpiredReason(mNow),
+  );
+  return true;
+}
+
 /**
  * One `startTurn` whose bootstrap creates the thread and, for a new worktree, prepares it first,
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
@@ -379,6 +391,7 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat);
       return;
     }
+    if (await failExpired(chat)) return;
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
@@ -388,6 +401,8 @@ async function deliver(chat: QueuedNewChat) {
     }
     const workspace = await pullRequestWorkspace(chat, signal);
     if (workspace === null || signal.aborted) return;
+    // The phone can sleep for hours during the upload.
+    if (await failExpired(chat)) return;
     const isWorktree = workspace.workspaceMode === "worktree";
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -396,6 +411,8 @@ async function deliver(chat: QueuedNewChat) {
         environmentId: chat.environmentId,
         input: {
           commandId: chat.commandId,
+          // A resend from in there could come days later, past the age check.
+          resendAfterSocketLoss: false,
           creationSource: "mobile",
           threadId: chat.threadId,
           message: {
@@ -623,7 +640,8 @@ export function retryQueuedChat(messageId: MessageId): Promise<boolean> {
     const chats = readOutbox().map((chat) => {
       if (chat.messageId !== messageId) return chat;
       const { failure: _failure, ...retry } = chat;
-      return retry;
+      // Retry is a new Send, so the chat's age starts over.
+      return { ...retry, createdAt: new Date().toISOString() };
     });
     try {
       await writeOutbox(chats);

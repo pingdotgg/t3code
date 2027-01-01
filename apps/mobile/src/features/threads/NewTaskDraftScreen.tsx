@@ -769,9 +769,11 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
-    const message = flow.buildPendingTaskMessage(creationMetadata, {
-      currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
-    });
+    // The ids are fixed when the screen opens; the outbox measures the message's age from Send.
+    const message = flow.buildPendingTaskMessage(
+      { ...creationMetadata, createdAt: new Date().toISOString() },
+      { currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName },
+    );
     if (!message) {
       return null;
     }

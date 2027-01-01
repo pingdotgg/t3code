@@ -17,6 +17,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  isThreadOutboxMessageExpired,
+  threadOutboxExpiredReason,
+} from "@t3tools/client-runtime/state/thread-outbox";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -385,6 +389,21 @@ export const queuedMessageThreadExists = Effect.fn("ThreadOutbox.threadExists")(
     { refresh: true },
   ).pipe(Effect.catch(() => retryDelivery));
   return threads[queuedMessage.threadId] !== undefined;
+});
+
+/**
+ * Whether a message waited too long to send. One the server already has only lost its reply;
+ * resending it replays that reply, while handing it back would invite a second run.
+ */
+const isExpired = Effect.fn("ThreadOutbox.isExpired")(function* (message: QueuedThreadMessage) {
+  const now = yield* Clock.currentTimeMillis;
+  if (!isThreadOutboxMessageExpired(message.createdAt, now)) return false;
+  if (message.creation !== undefined) return !(yield* queuedMessageThreadExists(message));
+  const confirmed = yield* deliveryCommand(threadEnvironment.confirmSideChatTurn, {
+    environmentId: message.environmentId,
+    input: { threadId: message.threadId, messageId: message.messageId },
+  });
+  return AsyncResult.isSuccess(confirmed) ? !confirmed.value : yield* retryDelivery;
 });
 
 export const removeAcknowledgedExistingThreadMessage = Effect.fn(
@@ -899,6 +918,32 @@ export function createThreadOutboxDelivery(): {
     nameUnsentMessages();
   });
 
+  // Messages expire together after a long time offline; one notice covers them all.
+  let expiredNoticeOpen = false;
+  const restoreExpiredMessage = Effect.fn("ThreadOutbox.restoreExpiredMessage")(function* (
+    queuedMessage: QueuedThreadMessage,
+  ) {
+    const m = yield* Effect.promise(() => getMessages());
+    yield* restoreQueuedMessage(queuedMessage, threadOutboxExpiredReason(m));
+    if (expiredNoticeOpen || disposed || queuedMessage.restoreToDraft === false) return;
+    // Still queued: a full draft or an open editor kept it from being handed back.
+    if (yield* confirmQueued(queuedMessage)) return;
+    expiredNoticeOpen = true;
+    const close = () => {
+      expiredNoticeOpen = false;
+    };
+    Dialog.alert(
+      m(msg("Old messages were not sent")),
+      m(
+        msg(
+          "Messages that waited more than 12 hours are back in your drafts. Check them before you send them again.",
+        ),
+      ),
+      [{ text: m(msg("OK")), onPress: close }],
+      { onDismiss: close },
+    );
+  });
+
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
     thread: EnvironmentThreadShell,
@@ -1026,6 +1071,8 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    // The phone can sleep for hours during the upload.
+    if (yield* isExpired(persistedMessage)) return yield* restoreExpiredMessage(persistedMessage);
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1264,53 +1311,58 @@ export function createThreadOutboxDelivery(): {
         startFromOrigin: false,
       };
     }
+    if (yield* isExpired(persistedMessage)) return yield* restoreExpiredMessage(persistedMessage);
     const launch = { revision: deliveryRevision, workspace };
     launchedCreations.set(persistedMessage.messageId, launch);
     launchingCreationIds.add(persistedMessage.messageId);
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
-      input: buildProjectThreadStartTurnInput(
-        {
-          projectId: creation.projectId,
-          projectCwd,
-          threadId: queuedMessage.threadId,
-          commandId: queuedMessage.commandId,
-          messageId: queuedMessage.messageId,
-          createdAt: queuedMessage.createdAt,
-          titleText: queuedMessage.text,
-          ...serializeComposerMessageForServer(
-            trimMessageText(queuedMessage.text),
-            uploadedComposerContext(
-              queuedMessage.context,
-              queuedMessage.attachments,
-              prepared.attachments,
+      input: {
+        // A resend from in there could come days later, past the age check.
+        resendAfterSocketLoss: false,
+        ...buildProjectThreadStartTurnInput(
+          {
+            projectId: creation.projectId,
+            projectCwd,
+            threadId: queuedMessage.threadId,
+            commandId: queuedMessage.commandId,
+            messageId: queuedMessage.messageId,
+            createdAt: queuedMessage.createdAt,
+            titleText: queuedMessage.text,
+            ...serializeComposerMessageForServer(
+              trimMessageText(queuedMessage.text),
+              uploadedComposerContext(
+                queuedMessage.context,
+                queuedMessage.attachments,
+                prepared.attachments,
+              ),
             ),
-          ),
-          uploadedAttachments: prepared.attachments,
-          modelSelection: sendSettings.modelSelection,
-          runtimeMode: sendSettings.runtimeMode,
-          interactionMode: sendSettings.interactionMode,
-          workspaceMode: workspace.workspaceMode,
-          branch: workspace.branch,
-          worktreePath: workspace.worktreePath,
-          startFromOrigin: workspace.startFromOrigin ?? false,
-          ...(workspace.repositories === undefined
-            ? {}
-            : { worktreeRepositories: workspace.repositories }),
-          ...(creation.group &&
-          appAtomRegistry.get(
-            serverEnvironment.threadGroupsEnabledAtom(queuedMessage.environmentId),
-          )
-            ? {
-                group: currentThreadGroup(
-                  creation.group,
-                  appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-                ),
-              }
-            : {}),
-        },
-        m,
-      ),
+            uploadedAttachments: prepared.attachments,
+            modelSelection: sendSettings.modelSelection,
+            runtimeMode: sendSettings.runtimeMode,
+            interactionMode: sendSettings.interactionMode,
+            workspaceMode: workspace.workspaceMode,
+            branch: workspace.branch,
+            worktreePath: workspace.worktreePath,
+            startFromOrigin: workspace.startFromOrigin ?? false,
+            ...(workspace.repositories === undefined
+              ? {}
+              : { worktreeRepositories: workspace.repositories }),
+            ...(creation.group &&
+            appAtomRegistry.get(
+              serverEnvironment.threadGroupsEnabledAtom(queuedMessage.environmentId),
+            )
+              ? {
+                  group: currentThreadGroup(
+                    creation.group,
+                    appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+                  ),
+                }
+              : {}),
+          },
+          m,
+        ),
+      },
     });
     if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;
     const failure = reportCommandFailure(queuedMessage, deliveryResult, "start-turn", m);
@@ -1542,6 +1594,8 @@ export function createThreadOutboxDelivery(): {
           environmentConnected: environment?.connectionState === "connected",
         });
         if (liveDeliveryAction !== "send") return;
+        if (yield* isExpired(nextQueuedMessage))
+          return yield* restoreExpiredMessage(nextQueuedMessage);
       }
       if (deliveryAction === "remove") {
         if (creation !== undefined) {

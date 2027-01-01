@@ -4116,6 +4116,7 @@
   "9d8419ae066f8832": "Reordenar",
   "912fa18b4e5bb780": "Reabrir",
   "1fd83569bffef27c": "Cancelar adiamento",
+  "949d7cf7ab330f8a": "Isto esperou mais de 12 horas para ser enviado, por isso não foi enviado. Confira e envie novamente.",
   "ffb70d35dc17a8fa": "Escolher repositórios",
   "3b547051bce84063": "Nenhum repositório",
   "89a13c7190850571": "Todos os repositórios",
@@ -5782,6 +5783,8 @@
   "7c2deafa0f649acf": ["Remova os anexos do rascunho antes de restaurar esta mensagem. As mensagens podem conter no máximo ", ["max"], " anexos."],
   "4cbc877d12a5a1c1": "Não foi possível restaurar a mensagem não enviada.",
   "ef1c884368ed50a4": "Não foi possível enviar a mensagem.",
+  "7650035bfe73559d": "As mensagens antigas não foram enviadas",
+  "a5936fc628f3b855": "As mensagens que esperaram mais de 12 horas voltaram para seus rascunhos. Confira-as antes de enviá-las novamente.",
   "c47a7c5b9dbf582f": "Não foi possível enviar um anexo.",
   "a4ef3b14c4cb1d21": [
     [

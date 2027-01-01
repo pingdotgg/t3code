@@ -4417,6 +4417,7 @@
   "9d8419ae066f8832": "Zmień kolejność",
   "912fa18b4e5bb780": "Cofnij dokończenie",
   "1fd83569bffef27c": "Obudź",
+  "949d7cf7ab330f8a": "To czekało na wysłanie ponad 12 godzin, więc nie zostało wysłane. Sprawdź treść, a potem wyślij ponownie.",
   "ffb70d35dc17a8fa": "Wybierz repozytoria",
   "3b547051bce84063": "Brak repozytoriów",
   "89a13c7190850571": "Wszystkie repozytoria",
@@ -6237,6 +6238,8 @@
   "7c2deafa0f649acf": ["Usuń załączniki ze szkicu przed przywróceniem tej wiadomości. Wiadomości mogą zawierać co najwyżej ", ["max"], " załączników."],
   "4cbc877d12a5a1c1": "Nie udało się przywrócić niewysłanej wiadomości.",
   "ef1c884368ed50a4": "Nie udało się wysłać wiadomości.",
+  "7650035bfe73559d": "Stare wiadomości nie zostały wysłane",
+  "a5936fc628f3b855": "Wiadomości, które czekały ponad 12 godzin, wróciły do szkiców. Sprawdź je, zanim wyślesz je ponownie.",
   "c47a7c5b9dbf582f": "Załącznika nie udało się wysłać.",
   "a4ef3b14c4cb1d21": [
     [
