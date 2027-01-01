@@ -10,10 +10,11 @@ import type {
   OrchestrationV2NativeChildWork,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
-  AcpNativeCompaction,
-  AcpNativeCompactionReader,
+  AcpCompactionResult,
   AcpPromptBackgroundActivity,
+  AcpRecordedCompaction,
   AcpSubagentTranscriptEntry,
+  AcpTurnRecord,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import * as DateTime from "effect/DateTime";
@@ -375,7 +376,6 @@ const TranscriptLine = Schema.Struct({
   model: Schema.optional(Schema.String),
   input_tokens: Schema.optional(Schema.Number),
   cache_read_tokens: Schema.optional(Schema.Number),
-  output_tokens: Schema.optional(Schema.Number),
   tool_calls: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, args: Schema.optional(Schema.Unknown) })),
   ),
@@ -425,50 +425,45 @@ function transcriptPromptTokenCount(step: TranscriptStep): number | undefined {
   return Number.isInteger(total) && total >= 0 ? total : undefined;
 }
 
-function transcriptCheckpointStatus(
-  status: string | undefined,
-): "completed" | "failed" | "cancelled" | undefined {
-  const normalized = status?.trim().toUpperCase();
-  if (normalized === "DONE" || normalized === "COMPLETED") return "completed";
-  if (normalized === "ERROR" || normalized === "FAILED") return "failed";
-  if (normalized === "CANCELED" || normalized === "CANCELLED") return "cancelled";
-  return undefined;
+function transcriptCompaction(
+  step: TranscriptStep,
+  afterTokenCount: number | undefined,
+): AcpCompactionResult | undefined {
+  const status = ({ DONE: "completed", ERROR: "failed", CANCELED: "cancelled" } as const)[
+    step.status?.trim().toUpperCase() ?? ""
+  ];
+  if (status === undefined) return undefined;
+  const summary = step.content?.trim() || step.error?.trim();
+  return {
+    status,
+    summary: summary ? capText(summary, ASSISTANT_TEXT_CAP) : undefined,
+    beforeTokenCount: transcriptPromptTokenCount(step),
+    afterTokenCount: status === "completed" ? afterTokenCount : undefined,
+  };
 }
 
-function transcriptCheckpointSummary(step: TranscriptStep): string | undefined {
-  const raw = step.content?.trim() || step.error?.trim() || "";
-  return raw.length > 0 ? capText(raw, ASSISTANT_TEXT_CAP) : undefined;
-}
-
-function subagentCheckpointEntry(
+function subagentCheckpointEntries(
   steps: ReadonlyArray<TranscriptStep>,
   stepIndex: number,
   prefix: string,
-): AcpSubagentTranscriptEntry | undefined {
+): ReadonlyArray<AcpSubagentTranscriptEntry> {
   const step = steps[stepIndex]!;
-  const status = transcriptCheckpointStatus(step.status);
-  if (status === undefined) return undefined;
-  const summary = transcriptCheckpointSummary(step);
-  const beforeTokenCount = transcriptPromptTokenCount(step);
-  let afterTokenCount: number | undefined;
-  if (status === "completed") {
-    for (let cursor = stepIndex + 1; cursor < steps.length; cursor += 1) {
-      const candidate = steps[cursor]!;
-      if (candidate.type === "CHECKPOINT") break;
-      if (candidate.type !== "PLANNER_RESPONSE") continue;
-      afterTokenCount = transcriptPromptTokenCount(candidate);
-      break;
-    }
-  }
-  return {
-    kind: "compaction",
-    itemId: `${prefix}step:${step.step_index}:compaction`,
-    status,
-    ...(summary === undefined ? {} : { summary }),
-    ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
-    ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
-    createdAt: parseTranscriptTimestamp(step.created_at),
-  };
+  const next = steps
+    .slice(stepIndex + 1)
+    .find(({ type }) => type === "CHECKPOINT" || type === "PLANNER_RESPONSE");
+  const compaction = transcriptCompaction(
+    step,
+    next?.type === "PLANNER_RESPONSE" ? transcriptPromptTokenCount(next) : undefined,
+  );
+  if (compaction === undefined) return [];
+  return [
+    {
+      kind: "compaction",
+      itemId: `${prefix}step:${step.step_index}:compaction`,
+      createdAt: parseTranscriptTimestamp(step.created_at),
+      ...compaction,
+    },
+  ];
 }
 
 function stringField(
@@ -875,8 +870,7 @@ export function transcriptToSubagentEntries(
     const createdAt = parseTranscriptTimestamp(step.created_at);
 
     if (step.type === "CHECKPOINT") {
-      const compaction = subagentCheckpointEntry(steps, index, prefix);
-      if (compaction !== undefined) entries.push(compaction);
+      entries.push(...subagentCheckpointEntries(steps, index, prefix));
       continue;
     }
 
@@ -990,8 +984,7 @@ export function transcriptToSubagentEntries(
           });
         }
         for (const checkpointIndex of checkpointIndices) {
-          const compaction = subagentCheckpointEntry(steps, checkpointIndex, prefix);
-          if (compaction !== undefined) entries.push(compaction);
+          entries.push(...subagentCheckpointEntries(steps, checkpointIndex, prefix));
         }
       }
       continue;
@@ -2121,57 +2114,88 @@ async function stoppedSwarmWorker(
 }
 
 /**
- * The model named on the latest `PLANNER_RESPONSE` since the last user prompt in the session's
- * `transcript.jsonl` tail. agy reports the model it ran only there, not over ACP.
+ * The model on the latest `PLANNER_RESPONSE` since the last user prompt, and the `CHECKPOINT`
+ * compactions since `since`, from the tail of the session's `transcript.jsonl`. agy reports
+ * neither over ACP.
  */
-export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedModel")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
-    if (!NATIVE_ID.test(input.sessionId)) return undefined;
-    const read = async (): Promise<string | undefined> => {
-      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return undefined;
-      const transcript = await antigravityManagedPath(
-        profileRoot,
-        [
-          "antigravity-acp",
-          "brain",
-          input.sessionId,
-          ".system_generated",
-          "logs",
-          "transcript.jsonl",
-        ],
-        "file",
-      );
-      if (transcript === undefined) return undefined;
-      const handle = await NodeFSP.open(
-        transcript.path,
-        NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
-      );
-      try {
-        const stat = await handle.stat();
-        if (!stat.isFile()) return undefined;
-        const start = Math.max(0, stat.size - TRANSCRIPT_BYTE_CAP);
-        const buffer = Buffer.alloc(stat.size - start);
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-        const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
-        for (let index = lines.length - 1; index >= 0; index -= 1) {
-          const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
-          if (step === undefined) continue;
-          if (step.type === "USER_INPUT") return undefined;
-          const model = step.type === "PLANNER_RESPONSE" ? step.model?.trim() : undefined;
-          if (model) return model;
+export const readAntigravityTurnRecord = Effect.fn("readAntigravityTurnRecord")(function* (input: {
+  readonly profileDirectory: string;
+  readonly sessionId: string;
+  readonly since: DateTime.Utc;
+}) {
+  const empty: AcpTurnRecord = { compactions: [] };
+  if (!NATIVE_ID.test(input.sessionId)) return empty;
+  // `created_at` has whole seconds.
+  const sinceMillis = Math.floor(DateTime.toEpochMillis(input.since) / 1000) * 1000;
+  const read = async (): Promise<AcpTurnRecord> => {
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return empty;
+    const transcript = await antigravityManagedPath(
+      profileRoot,
+      [
+        "antigravity-acp",
+        "brain",
+        input.sessionId,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl",
+      ],
+      "file",
+    );
+    if (transcript === undefined) return empty;
+    const handle = await NodeFSP.open(
+      transcript.path,
+      NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+    );
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) return empty;
+      const start = Math.max(0, stat.size - TRANSCRIPT_BYTE_CAP);
+      const buffer = Buffer.alloc(stat.size - start);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+      const contents = buffer.toString("utf8", 0, bytesRead);
+      const lines = contents.split("\n");
+      // Most turns never compact, so they need no step before the latest reply.
+      const compacted = contents.includes('"CHECKPOINT"');
+      const compactions: Array<AcpRecordedCompaction> = [];
+      let model: string | undefined;
+      let promptSeen = false;
+      let nextReplyTokens: number | undefined;
+      for (let index = lines.length - 1; index >= 0; index -= 1) {
+        const step = Option.getOrUndefined(decodeTranscriptLine(lines[index]!));
+        if (step === undefined) continue;
+        const createdAt = parseTranscriptTimestamp(step.created_at);
+        const inTurn = createdAt !== undefined && DateTime.toEpochMillis(createdAt) >= sinceMillis;
+        if (step.type === "USER_INPUT") promptSeen = true;
+        if (step.type === "PLANNER_RESPONSE") {
+          if (!promptSeen) model ??= step.model?.trim() || undefined;
+          nextReplyTokens = transcriptPromptTokenCount(step);
         }
-        return undefined;
-      } finally {
-        await handle.close();
+        if (step.type === "CHECKPOINT") {
+          const compaction = inTurn ? transcriptCompaction(step, nextReplyTokens) : undefined;
+          if (compaction !== undefined && createdAt !== undefined) {
+            const compactionId = `checkpoint:${step.step_index}`;
+            compactions.unshift({ compactionId, createdAt, ...compaction });
+          }
+          nextReplyTokens = undefined;
+        }
+        if (
+          (promptSeen || model !== undefined) &&
+          (!compacted || (createdAt !== undefined && !inTurn))
+        ) {
+          break;
+        }
       }
-    };
-    return yield* Effect.tryPromise({
-      try: read,
-      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-    }).pipe(Effect.orElseSucceed(() => undefined));
-  },
-);
+      return { model, compactions };
+    } finally {
+      await handle.close();
+    }
+  };
+  return yield* Effect.tryPromise({
+    try: read,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => empty));
+});
 
 /**
  * True when `agy` still owes a reply: to a queued or dequeued high-priority wake, or to a tool
@@ -2687,229 +2711,3 @@ export const readAntigravityPromptBackgroundActivity = Effect.fn(
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
   }).pipe(Effect.orElseSucceed(() => undefined));
 });
-
-interface NativeCompactionReaderState {
-  offset: number;
-  dev: number | undefined;
-  ino: number | undefined;
-  remainder: Buffer;
-  deferred: AcpNativeCompaction | undefined;
-  broken: boolean;
-}
-
-/**
- * Incrementally reads Antigravity root-session `CHECKPOINT` steps from `transcript.jsonl`.
- * Initializes at EOF on attach so historical checkpoints are never replayed, handles partial
- * trailing lines across polls, and attaches `afterTokenCount` from the next `PLANNER_RESPONSE`.
- */
-export function createAntigravityNativeCompactionReader(
-  profileDirectory: string,
-): AcpNativeCompactionReader {
-  const states = new Map<string, NativeCompactionReaderState>();
-
-  const resolveTranscriptPath = async (sessionId: string) => {
-    const profileRoot = await antigravityProfileRoot(profileDirectory);
-    if (profileRoot === undefined) return undefined;
-    return (
-      await antigravityManagedPath(
-        profileRoot,
-        ["antigravity-acp", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl"],
-        "file",
-      )
-    )?.path;
-  };
-
-  const attachAtEof = async (sessionId: string): Promise<void> => {
-    if (!NATIVE_ID.test(sessionId) || states.has(sessionId)) return;
-    try {
-      const transcriptPath = await resolveTranscriptPath(sessionId);
-      if (transcriptPath === undefined) {
-        states.set(sessionId, {
-          offset: 0,
-          dev: undefined,
-          ino: undefined,
-          remainder: Buffer.alloc(0),
-          deferred: undefined,
-          broken: false,
-        });
-        return;
-      }
-      const handle = await NodeFSP.open(
-        transcriptPath,
-        NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
-      );
-      try {
-        const stat = await handle.stat();
-        if (!stat.isFile()) {
-          states.set(sessionId, {
-            offset: 0,
-            dev: undefined,
-            ino: undefined,
-            remainder: Buffer.alloc(0),
-            deferred: undefined,
-            broken: true,
-          });
-          return;
-        }
-        states.set(sessionId, {
-          offset: stat.size,
-          dev: stat.dev,
-          ino: stat.ino,
-          remainder: Buffer.alloc(0),
-          deferred: undefined,
-          broken: false,
-        });
-      } finally {
-        await handle.close();
-      }
-    } catch {
-      states.set(sessionId, {
-        offset: 0,
-        dev: undefined,
-        ino: undefined,
-        remainder: Buffer.alloc(0),
-        deferred: undefined,
-        broken: true,
-      });
-    }
-  };
-
-  const readSinceAttach = async (
-    sessionId: string,
-    options?: { readonly settle?: boolean },
-  ): Promise<ReadonlyArray<AcpNativeCompaction>> => {
-    if (!NATIVE_ID.test(sessionId)) return [];
-    let state = states.get(sessionId);
-    if (state === undefined) {
-      await attachAtEof(sessionId);
-      return [];
-    }
-    try {
-      if (state.broken) return [];
-      const transcriptPath = await resolveTranscriptPath(sessionId);
-      if (transcriptPath === undefined) {
-        if (state.dev !== undefined) state.broken = true;
-        return [];
-      }
-      const handle = await NodeFSP.open(
-        transcriptPath,
-        NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
-      );
-      try {
-        const stat = await handle.stat();
-        if (!stat.isFile()) {
-          state.broken = true;
-          return [];
-        }
-        if (state.dev !== undefined && (stat.dev !== state.dev || stat.ino !== state.ino)) {
-          state.broken = true;
-          return [];
-        }
-        if (stat.size < state.offset) {
-          state.broken = true;
-          return [];
-        }
-        state.dev = stat.dev;
-        state.ino = stat.ino;
-        if (stat.size === state.offset) return [];
-        const unread = stat.size - state.offset;
-        if (unread > MAX_SCAN_BYTES) {
-          state.broken = true;
-          state.remainder = Buffer.alloc(0);
-          return [];
-        }
-        const chunk = Buffer.alloc(unread);
-        let totalRead = 0;
-        while (totalRead < unread) {
-          const { bytesRead } = await handle.read(
-            chunk,
-            totalRead,
-            unread - totalRead,
-            state.offset + totalRead,
-          );
-          if (bytesRead === 0) break;
-          totalRead += bytesRead;
-        }
-        state.offset += totalRead;
-        const fresh = totalRead === chunk.length ? chunk : chunk.subarray(0, totalRead);
-        const combined =
-          state.remainder.length === 0 ? fresh : Buffer.concat([state.remainder, fresh]);
-        const lastNewline = combined.lastIndexOf(0x0a);
-        if (lastNewline === -1) {
-          if (combined.length > MAX_STEP_BYTES) {
-            state.broken = true;
-            state.remainder = Buffer.alloc(0);
-            return [];
-          }
-          state.remainder = Buffer.from(combined);
-          return [];
-        }
-        const tail = combined.subarray(lastNewline + 1);
-        if (tail.length > MAX_STEP_BYTES) {
-          state.broken = true;
-          state.remainder = Buffer.alloc(0);
-          return [];
-        }
-        state.remainder = Buffer.from(tail);
-        const lines = combined.subarray(0, lastNewline).toString("utf8").split("\n");
-        const emitted: Array<AcpNativeCompaction> = [];
-        const emittedIndex = new Map<string, number>();
-        for (const line of lines) {
-          if (line.length === 0) continue;
-          const step = Option.getOrUndefined(decodeTranscriptLine(line));
-          if (step === undefined) continue;
-          if (step.type === "CHECKPOINT") {
-            const status = transcriptCheckpointStatus(step.status);
-            if (status === undefined) continue;
-            const summary = transcriptCheckpointSummary(step);
-            const beforeTokenCount = transcriptPromptTokenCount(step);
-            const compaction: AcpNativeCompaction = {
-              compactionId: `checkpoint:${step.step_index}`,
-              status,
-              createdAt: parseTranscriptTimestamp(step.created_at),
-              ...(summary === undefined ? {} : { summary }),
-              ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
-            };
-            const existing = emittedIndex.get(compaction.compactionId);
-            if (existing !== undefined) {
-              emitted[existing] = compaction;
-            } else {
-              emittedIndex.set(compaction.compactionId, emitted.length);
-              emitted.push(compaction);
-            }
-            state.deferred = status === "completed" ? compaction : undefined;
-          } else if (step.type === "PLANNER_RESPONSE" && state.deferred !== undefined) {
-            const afterTokenCount = transcriptPromptTokenCount(step);
-            if (afterTokenCount !== undefined) {
-              const updated: AcpNativeCompaction = {
-                ...state.deferred,
-                afterTokenCount,
-              };
-              const existing = emittedIndex.get(updated.compactionId);
-              if (existing !== undefined) {
-                emitted[existing] = updated;
-              } else {
-                emittedIndex.set(updated.compactionId, emitted.length);
-                emitted.push(updated);
-              }
-            }
-            state.deferred = undefined;
-          }
-        }
-        return emitted;
-      } finally {
-        await handle.close();
-      }
-    } catch {
-      if (state.dev !== undefined) state.broken = true;
-      return [];
-    } finally {
-      if (options?.settle === true) state.deferred = undefined;
-    }
-  };
-
-  return {
-    attach: (sessionId) => Effect.promise(() => attachAtEof(sessionId)),
-    read: (sessionId, options) => Effect.promise(() => readSinceAttach(sessionId, options)),
-  };
-}

@@ -804,206 +804,98 @@ describe("AntigravityAdapter compaction", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect(
-    "emits native CHECKPOINT compactions, redelivers instructions, deduplicates /compact and protocol updates, and clears stale usage on turn end",
-    () =>
-      Effect.gen(function* () {
-        const profile = yield* makeAgyProfile("t3-agy-native-ckpt-");
-        const logsDir = yield* Path.Path.pipe(
-          Effect.map((p) =>
-            p.join(
-              profile.dir,
-              "antigravity-acp",
-              "brain",
-              SESSION_ID,
-              ".system_generated",
-              "logs",
-            ),
-          ),
+  it.effect("shows each compaction agy records once and keeps only current context usage", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-checkpoint-");
+      const steps: Array<ReturnType<typeof tStep>> = [];
+      const record = (type: string, content: string, input_tokens: number) => {
+        const created_at = "2026-12-20T10:00:00Z";
+        steps.push(tStep(steps.length, type, content, { input_tokens, created_at }));
+        return profile.writeTranscript(SESSION_ID, steps).pipe(Effect.orDie);
+      };
+      const usage = (used: number) => ({ ...AGY_USAGE, used });
+      const prompts: ReadonlyArray<(ctrl: FakeAcpRuntimeController) => Effect.Effect<void>> = [
+        // agy reports the old context's usage for the compaction, then the next reply's drops.
+        Effect.fn(function* (ctrl) {
+          yield* ctrl.emitSessionUpdate(usage(40_000));
+          for (const summary of ["First summary.", "Second summary."]) {
+            yield* record("CHECKPOINT", summary, 41_000);
+            yield* ctrl.emitSessionUpdate(usage(41_500));
+            // The first reply is recorded without tokens, so its compaction never gets a count.
+            yield* summary === "First summary."
+              ? Effect.void
+              : record("PLANNER_RESPONSE", "Going on.", 3_500);
+            yield* ctrl.emitSessionUpdate(usage(3_600));
+          }
+        }, Effect.orDie),
+        // `/compact` ends the turn on the checkpoint.
+        Effect.fn(function* (ctrl) {
+          yield* record("CHECKPOINT", "Manual summary.", 10_000);
+          yield* ctrl.emitSessionUpdate(usage(10_400));
+        }, Effect.orDie),
+        // A later agy may also report the compaction over ACP, after its record was read.
+        Effect.fn(function* (ctrl) {
+          yield* ctrl.emitSessionUpdate(usage(20_000));
+          yield* record("CHECKPOINT", "Recorded summary.", 20_000);
+          yield* record("PLANNER_RESPONSE", "Going on.", 2_000);
+          yield* ctrl.emitSessionUpdate(usage(2_100));
+          yield* ctrl.emitSessionUpdate({
+            sessionUpdate: "compaction_update",
+            compactionId: "protocol-1",
+            status: "completed",
+            summary: [{ type: "text", text: "Protocol summary." }],
+          });
+        }, Effect.orDie),
+      ];
+      let prompt = 0;
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onStart: (ctrl) =>
+            ctrl
+              .emitAvailableCommands([{ name: "compact", description: "Compact" }])
+              .pipe(Effect.as(agyStartResult())),
+          onPrompt: (_payload, _options, ctrl) =>
+            prompts[prompt++]!(ctrl).pipe(Effect.as(END_TURN)),
+        },
+      });
+      const settle = Effect.fn(function* (turn: AdapterHarness.TurnHandle) {
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const rows = new Map(
+          agy.harness
+            .turnItems(turn)
+            .flatMap((item) => (item.type === "compaction" ? [[item.id, item] as const] : [])),
         );
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        yield* fs.makeDirectory(logsDir, { recursive: true });
-        const transcriptPath = path.join(logsDir, "transcript.jsonl");
-        const appendTranscript = (step: Record<string, unknown>) =>
-          fs
-            .writeFileString(transcriptPath, `${JSON.stringify(step)}\n`, { flag: "a" })
-            .pipe(Effect.orDie);
-        let promptOrdinal = 0;
+        return {
+          rows: [...rows.values()].map((row) => [
+            row.summary,
+            row.beforeTokenCount,
+            row.afterTokenCount,
+          ]),
+          used: agy.thread.currentProviderThread().contextUsage?.usedTokens,
+        };
+      });
 
-        const agy = yield* openAgyHarness({
-          instanceId: ProviderInstanceId.make("antigravity-native-ckpt-test"),
-          profileDirectory: profile.dir,
-          runtime: {
-            onStart: Effect.fn("nativeCkpt.onStart")(function* (ctrl) {
-              yield* ctrl.emitAvailableCommands([
-                { name: "compact", description: "Compact the conversation" },
-              ]);
-              return agyStartResult();
-            }),
-            onPrompt: Effect.fn("nativeCkpt.onPrompt")(function* (_payload, _opts, ctrl) {
-              promptOrdinal += 1;
-              if (promptOrdinal === 1) {
-                yield* appendTranscript({
-                  step_index: 0,
-                  source: "SYSTEM",
-                  type: "CHECKPOINT",
-                  status: "DONE",
-                  created_at: "2026-12-20T10:00:00Z",
-                  input_tokens: 1_000,
-                  cache_read_tokens: 40_000,
-                  content: "Auto summary.",
-                });
-                yield* ctrl.emitSessionUpdate({
-                  sessionUpdate: "usage_update",
-                  used: 41_000,
-                  size: 1_048_576,
-                });
-                yield* appendTranscript({
-                  step_index: 1,
-                  source: "MODEL",
-                  type: "PLANNER_RESPONSE",
-                  status: "DONE",
-                  input_tokens: 3_000,
-                  cache_read_tokens: 500,
-                  content: "After compact.",
-                });
-                yield* ctrl.emitSessionUpdate({
-                  sessionUpdate: "usage_update",
-                  used: 3_500,
-                  size: 1_048_576,
-                });
-                return END_TURN;
-              }
-              if (promptOrdinal === 3) {
-                yield* appendTranscript({
-                  step_index: 2,
-                  source: "SYSTEM",
-                  type: "CHECKPOINT",
-                  status: "DONE",
-                  input_tokens: 2_000,
-                  cache_read_tokens: 8_000,
-                  content: "Manual summary.",
-                });
-                return END_TURN;
-              }
-              if (promptOrdinal === 4) {
-                yield* ctrl.emitSessionUpdate(AGY_USAGE);
-                yield* appendTranscript({
-                  step_index: 3,
-                  source: "SYSTEM",
-                  type: "CHECKPOINT",
-                  status: "DONE",
-                  input_tokens: 9_000,
-                  content: "Interrupted summary.",
-                });
-                return { stopReason: "cancelled" as const };
-              }
-              if (promptOrdinal === 5) {
-                yield* ctrl.emitSessionUpdate({
-                  sessionUpdate: "compaction_update",
-                  compactionId: "proto-1",
-                  status: "completed",
-                  summary: [{ type: "text", text: "Protocol summary." }],
-                });
-                yield* appendTranscript({
-                  step_index: 4,
-                  source: "SYSTEM",
-                  type: "CHECKPOINT",
-                  status: "DONE",
-                  input_tokens: 12_000,
-                  content: "Transcript duplicate.",
-                });
-                yield* ctrl.emitSessionUpdate(AGY_USAGE);
-                return END_TURN;
-              }
-              return END_TURN;
-            }),
-          },
-        });
-
-        const promptText = (index: number) =>
-          agy
-            .controller()
-            .prompts()
-            .at(index)
-            ?.prompt.flatMap((block) => (block.type === "text" ? [block.text] : []))
-            .join("\n") ?? "";
-
-        // 1. Mid-turn auto-compaction emits item and attaches afterTokenCount on the next planner reply.
-        const turn1 = yield* agy.thread.startTurn("Start work.");
-        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
-        const turn1Compactions = agy.harness
-          .turnItems(turn1)
-          .filter((item) => item.type === "compaction");
-        assert.lengthOf(turn1Compactions, 1);
-        assert.deepEqual(
-          [
-            turn1Compactions[0]?.title,
-            turn1Compactions[0]?.status,
-            turn1Compactions[0]?.type === "compaction" ? turn1Compactions[0].summary : undefined,
-            turn1Compactions[0]?.type === "compaction"
-              ? turn1Compactions[0].beforeTokenCount
-              : undefined,
-            turn1Compactions[0]?.type === "compaction"
-              ? turn1Compactions[0].afterTokenCount
-              : undefined,
-          ],
-          ["Context compacted", "completed", "Auto summary.", 41_000, 3_500],
-        );
-
-        // 2. Next turn redelivers T3 instructions after the native compaction.
-        const turn2 = yield* agy.thread.startTurn("Continue after auto compaction.");
-        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
-        assert.include(promptText(1), "T3 Code interaction mode: Default");
-
-        // 3. Manual /compact uses the rich checkpoint item instead of a bare synthetic fallback.
-        const turn3 = yield* agy.thread.compact("Compact the conversation.");
-        assert.equal((yield* turn3.awaitTerminal()).status, "completed");
-        const turn3Compactions = agy.harness
-          .turnItems(turn3)
-          .filter((item) => item.type === "compaction");
-        assert.lengthOf(turn3Compactions, 1);
-        assert.deepEqual(
-          [
-            turn3Compactions[0]?.title,
-            turn3Compactions[0]?.type === "compaction" ? turn3Compactions[0].summary : undefined,
-            turn3Compactions[0]?.type === "compaction"
-              ? turn3Compactions[0].beforeTokenCount
-              : undefined,
-          ],
-          ["Context compacted", "Manual summary.", 10_000],
-        );
-        assert.isNull(agy.thread.currentProviderThread().contextUsage);
-
-        // 4. Cancelled turn still surfaces turn-end CHECKPOINT and clears stale contextUsage.
-        yield* Queue.takeAll(agy.promptCallbacks);
-        const turn4 = yield* agy.thread.startTurn("Run until cancelled.");
-        yield* Queue.take(agy.promptCallbacks);
-        yield* TestClock.adjust("5 seconds");
-        assert.equal((yield* turn4.awaitTerminal()).status, "cancelled");
-        const turn4Compactions = agy.harness
-          .turnItems(turn4)
-          .filter((item) => item.type === "compaction");
-        assert.lengthOf(turn4Compactions, 1);
-        assert.equal(
-          turn4Compactions[0]?.type === "compaction" ? turn4Compactions[0].summary : undefined,
-          "Interrupted summary.",
-        );
-        assert.isNull(agy.thread.currentProviderThread().contextUsage);
-
-        // 5. Protocol ACP compaction_update suppresses duplicate transcript checkpoint items.
-        const turn5 = yield* agy.thread.startTurn("Protocol compaction turn.");
-        assert.equal((yield* turn5.awaitTerminal()).status, "completed");
-        const turn5Compactions = agy.harness
-          .turnItems(turn5)
-          .filter((item) => item.type === "compaction");
-        assert.lengthOf(turn5Compactions, 1);
-        assert.equal(
-          turn5Compactions[0]?.type === "compaction" ? turn5Compactions[0].summary : undefined,
-          "Protocol summary.",
-        );
-      }).pipe(Effect.provide(layerSession)),
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Start work.")), {
+        rows: [
+          ["First summary.", 41_000, undefined],
+          ["Second summary.", 41_000, 3_500],
+        ],
+        used: 3_600,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.compact("Compact the conversation.")), {
+        rows: [["Manual summary.", 10_000, undefined]],
+        used: undefined,
+      });
+      assert.deepEqual(yield* settle(yield* agy.thread.startTurn("Continue.")), {
+        rows: [["Protocol summary.", 20_000, 2_000]],
+        used: 2_100,
+      });
+      assert.include(
+        encodeJson(agy.controller().prompts().at(2)?.prompt),
+        "T3 Code interaction mode: Default",
+      );
+    }).pipe(Effect.provide(layerSession)),
   );
 });
 
