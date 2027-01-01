@@ -455,7 +455,10 @@ export function evaluatePullRequestWatch(
     remarks === null
       ? watch.activeReviewIds
       : remarks
-          .filter((remark) => remark.kind === "review" && remark.reviewState !== "DISMISSED")
+          .filter(
+            (remark) =>
+              remark.kind === "review" && remark.reviewState?.toUpperCase() !== "DISMISSED",
+          )
           .map((remark) => remark.id)
           .sort();
   const through = Date.parse(watch.remarksThrough);
@@ -464,7 +467,7 @@ export function evaluatePullRequestWatch(
   const fresh = (remarks ?? []).filter((remark) => {
     if (
       remark.kind === "review" &&
-      remark.reviewState === "DISMISSED" &&
+      remark.reviewState?.toUpperCase() === "DISMISSED" &&
       previousReviews.has(remark.id)
     )
       return true;
@@ -720,8 +723,10 @@ function changeLines(
           const body = snippet(remark.body);
           const verdict = remark.reviewState ?? "reviewed";
           const said =
-            verdict === "DISMISSED"
-              ? "review dismissed"
+            verdict.toUpperCase() === "DISMISSED"
+              ? body
+                ? `review dismissed: "${body}"`
+                : "review dismissed"
               : body.length > 0
                 ? `"${body}"`
                 : remark.approvalConfirmed === false

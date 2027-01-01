@@ -1287,6 +1287,7 @@ export function toPullRequestWatchFingerprint(
       newestEdit(pr.comments),
       pr.reviews?.totalCount ?? 0,
       newestEdit(pr.reviews),
+      pr.dismissals.filteredCount,
       pr.reviewThreads.totalCount,
     ].join(" "),
   };
