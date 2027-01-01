@@ -111,6 +111,13 @@ const readTool = (filePath: string, content?: string, totalLines = 1) =>
         }),
   }) as ToolCallPayload;
 
+// Cursor's SDK leaves an image's bytes out of a read's result.
+const imageRead = { content: "", totalLines: 0, fileSize: 2048 };
+
+const imageArgs = { description: "A small orange fox in flat vector style", filePath: "fox.png" };
+const generatedImage = (callId: string, filePath: string) =>
+  toolOk(callId, "generateImage", imageArgs, { filePath });
+
 const lsNode = (
   absPath: string,
   childrenFiles: ReadonlyArray<string> = [],
@@ -1247,6 +1254,9 @@ describe("CursorAdapter", () => {
               "read-file",
               readTool("src/env.ts", "---\nfile body", 2),
             ),
+            toolOk("read-image", "read", { path: "shots/home.png" }, imageRead),
+            toolErr("read-missing-image", "read", { path: "shots/gone.png" }, { message: "error" }),
+            toolDelta("tool-call-started", "read-open-image", readTool("shots/open.png")),
             toolOk(
               "ls-nested",
               "ls",
@@ -1444,7 +1454,20 @@ describe("CursorAdapter", () => {
               ? [{ title: item.title, input: item.input }]
               : [],
           ),
-        [{ title: "Read src/env.ts", input: { path: "src/env.ts" } }],
+        [
+          { title: "Read src/env.ts", input: { path: "src/env.ts" } },
+          { title: "Read shots/home.png", input: { path: "shots/home.png" } },
+        ],
+      );
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem: item }) =>
+            item.type === "dynamic_tool" && item.viewedImagePath !== undefined
+              ? [[item.nativeItemRef?.nativeId, item.status, item.viewedImagePath]]
+              : [],
+          ),
+        [["read-image", "completed", "shots/home.png"]],
       );
       assert.deepEqual(
         harness
@@ -1819,6 +1842,7 @@ describe("CursorAdapter", () => {
             readTool("live.json", "{}"),
             "nested",
           ) as CursorTaskUpdate,
+          generatedImage("live-image", "/assets/live.jpg") as CursorTaskUpdate,
           { type: "step-completed", stepId: 1, stepDurationMs: 1 },
         ],
         [
@@ -1831,6 +1855,15 @@ describe("CursorAdapter", () => {
               webFetchToolCall: {
                 args: { url: "https://example.com" },
                 result: { success: { url: "https://example.com", markdown: "Example" } },
+              },
+            },
+          },
+          {
+            toolCall: {
+              toolCallId: "saved-image",
+              generateImageToolCall: {
+                args: imageArgs,
+                result: { success: { filePath: "/assets/saved.jpg", imageData: "aW1hZ2U=" } },
               },
             },
           },
@@ -1853,8 +1886,10 @@ describe("CursorAdapter", () => {
         "Read live.json": "completed",
         "Read saved.json": "completed",
         "https://example.com": "completed",
-        "Saved answer.": "completed",
+        "Generate image": "completed",
+        "Saved answer.\n\n![](</assets/live.jpg>)\n\n![](</assets/saved.jpg>)": "completed",
       });
+      assert.notInclude(JSON.stringify(events), "aW1hZ2U=");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -1953,7 +1988,6 @@ describe("CursorAdapter", () => {
             } as ToolCallPayload),
             toolErr("edit-failed", "edit", {}, { message: "path: Invalid input", path: "" }),
             toolErr("read-failed", "read", {}, "path: Invalid input"),
-            toolOk("image-blank", "generateImage", { filePath: " " }, {}),
             toolOk("edit-none", "edit", {}, edited),
             toolOk("write-blank", "write", { path: "  ", fileText: "x" }, {}),
             toolOk("delete-empty", "delete", { path: "" }, {}),
@@ -1990,7 +2024,6 @@ describe("CursorAdapter", () => {
           ["edit-started", "edit", "interrupted"],
           ["edit-failed", "edit", "failed"],
           ["read-failed", "Read file", "failed"],
-          ["image-blank", "generated-image", "completed"],
           ["edit-none", "edit", "completed"],
           ["write-blank", "write", "completed"],
           ["delete-empty", "delete", "completed"],
@@ -2001,6 +2034,88 @@ describe("CursorAdapter", () => {
         .turnItems()
         .find((item) => item.type === "file_change" && item.status === "failed");
       assert.propertyVal(failedEdit, "diffStr", "path: Invalid input");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("shows generated images under the reply, also when the turn is stopped", () =>
+    Effect.gen(function* () {
+      const say = (text: string): ReadonlyArray<InteractionUpdate> => [
+        { type: "text-delta", text },
+        { type: "step-completed", stepId: 1, stepDurationMs: 1 },
+      ];
+      const turns: ReadonlyArray<ReadonlyArray<InteractionUpdate>> = [
+        [
+          ...say("Drawing."),
+          generatedImage("a", "/assets/fox.jpg"),
+          generatedImage("b", "/assets/fox-2.jpg"),
+          generatedImage("c", "/assets/owl.jpg"),
+          toolErr("d", "generateImage", imageArgs, { message: "No image was generated." }),
+          toolOk("e", "generateImage", imageArgs, {}),
+          ...say("Here. ![owl](/assets/owl.jpg)"),
+          { type: "turn-ended" },
+        ],
+        [
+          ...say("Drawing again."),
+          generatedImage("f", "/assets/cat.jpg"),
+          toolDelta("tool-call-started", "g", { type: "generateImage", args: imageArgs }),
+        ],
+      ];
+      const { harness, thread } = yield* openCursorHarness({
+        onSend: Effect.fn("CursorImages.onSend")(function* ({
+          emitDelta,
+          agentId,
+          runId,
+          sendIndex,
+        }) {
+          for (const update of turns[sendIndex - 1] ?? []) yield* emitDelta(update);
+          const stopped = yield* Deferred.make<void>();
+          return {
+            agentId,
+            runId,
+            wait:
+              sendIndex === 1
+                ? Effect.succeed(cursorRunResult("finished", { id: runId }))
+                : Deferred.await(stopped).pipe(
+                    Effect.as(cursorRunResult("cancelled", { id: runId })),
+                  ),
+            cancel: Deferred.succeed(stopped, undefined).pipe(Effect.asVoid),
+          };
+        }),
+      });
+      const rows = (turn: Parameters<typeof harness.turnItems>[0]) =>
+        harness
+          .turnItems(turn)
+          .toSorted((left, right) => left.ordinal - right.ordinal)
+          .flatMap((item): ReadonlyArray<unknown> =>
+            item.type === "assistant_message"
+              ? [item.text]
+              : item.type === "dynamic_tool"
+                ? [[item.status, item.output]]
+                : [],
+          );
+
+      const first = yield* thread.turn("Draw.");
+      assert.deepEqual(rows(first.turn), [
+        "Drawing.",
+        ["completed", "/assets/fox.jpg"],
+        ["completed", "/assets/fox-2.jpg"],
+        ["completed", "/assets/owl.jpg"],
+        ["failed", "No image was generated."],
+        ["completed", undefined],
+        "Here. ![owl](/assets/owl.jpg)\n\n![](</assets/fox.jpg>)\n\n![](</assets/fox-2.jpg>)",
+      ]);
+
+      const second = yield* thread.startTurn("Draw again.");
+      yield* second.awaitStarted();
+      yield* second.interrupt();
+      assert.equal((yield* second.awaitTerminal()).status, "interrupted");
+      assert.deepEqual(rows(second), [
+        "Drawing again.",
+        ["completed", "/assets/cat.jpg"],
+        ["interrupted", undefined],
+        "![](</assets/cat.jpg>)",
+      ]);
+      assert.include(harness.assistantText(second), "![](</assets/cat.jpg>)");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
