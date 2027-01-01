@@ -33,7 +33,7 @@ export function ThreadSearchRecents(
     hasQuery: props.hasQuery,
   });
   if (dismissed !== wasDismissed) setDismissed(dismissed);
-  if (dismissed) return null;
+  if (dismissed || props.searches.length === 0) return null;
   return (
     <View
       layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}

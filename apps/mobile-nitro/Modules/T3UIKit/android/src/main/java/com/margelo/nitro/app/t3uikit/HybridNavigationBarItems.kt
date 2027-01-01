@@ -49,6 +49,7 @@ private constructor(
       }
     }
 
+  override var searchClosesOnClear: Boolean = false
   override var filters: Array<NavigationFilter> = emptyArray()
     set(value) {
       field = value
@@ -501,6 +502,7 @@ private constructor(
       toolbar,
       palette,
       searchPlaceholder ?: "",
+      searchClosesOnClear,
       onText = { onSearchTextChanged?.callAndForget(it) },
       onSubmit = { onSearchSubmitted?.callAndForget(it) },
       onClosed = { onSearchClosed(toolbar, opened) },

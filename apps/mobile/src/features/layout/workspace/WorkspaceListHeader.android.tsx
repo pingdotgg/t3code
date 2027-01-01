@@ -89,11 +89,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         onOpen: openSearch,
         onClose: closeSearch,
         onSubmit: () => rememberSearch(search.value),
-        onClear: () => {
-          rememberSearch(search.value);
-          setSearchOpen(true);
-          search.onActiveChange?.(true);
-        },
+        onClear: closeSearch,
       }}
       menus={
         connectionState.hasConnections

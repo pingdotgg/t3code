@@ -13,6 +13,8 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
   var searchPlaceholder: String? {
     didSet { view.searchPlaceholder = searchPlaceholder }
   }
+  // Android only: UIKit's search field owns its clear button.
+  var searchClosesOnClear: Bool = false
 
   var filters: [NavigationFilter] = [] {
     didSet { view.filters = filters }

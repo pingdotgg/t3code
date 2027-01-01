@@ -3904,7 +3904,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 return;
               }
               setSearchFocused(false);
-              setRecentSearchesDismissed(false);
+              setRecentSearchesDismissed(isSearchingThreads);
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
@@ -4006,7 +4006,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onBlur={() => {
                     setTabbingOutOfRecentSearches(false);
                     setSearchFocused(false);
-                    setRecentSearchesDismissed(false);
+                    setRecentSearchesDismissed(isSearchingThreads);
                     clearSearchHighlight();
                   }}
                   onClick={() => {

@@ -140,6 +140,11 @@ it("reopens and clears recent searches", async () => {
   await expect.element(search).toHaveFocus();
   await expect.element(recent).not.toBeInTheDocument();
   await expect.element(threadRows).toHaveLength(2);
+  await userEvent.fill(search, "search-");
+  await refocus(search);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(recent).not.toBeInTheDocument();
+  await expect.element(threadRows).toHaveLength(2);
   await refocus(search);
   await expect.element(saved).toHaveLength(1);
   await userEvent.keyboard("{ArrowDown}{Enter}");

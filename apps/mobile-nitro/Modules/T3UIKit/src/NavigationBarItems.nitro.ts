@@ -49,6 +49,8 @@ export interface NavigationMenuItem {
 export declare class NavigationBarItems extends View {
   public constructor();
   searchPlaceholder: string | undefined;
+  /** Android: the search field's clear button also closes search. iOS has no such button. */
+  searchClosesOnClear: boolean;
   filters: NavigationFilter[];
   actions: NavigationAction[];
   /** When non-empty, an ellipsis button right of `actions` opens these as a native menu. */

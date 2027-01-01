@@ -1894,6 +1894,7 @@ function ChatsContent() {
           placeholder: m(msg("Search threads")),
           onChange: handleSearchChange,
           onActiveChange: setSearchOpen,
+          closesOnClear: true,
           field: searchField,
         }}
         {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
@@ -1927,7 +1928,7 @@ function ChatsContent() {
             : {})}
         />
       )}
-      {searchOpen && searchHistory.length > 0 ? (
+      {searchOpen ? (
         <ThreadSearchRecents
           hasQuery={query !== ""}
           searches={searchHistory}

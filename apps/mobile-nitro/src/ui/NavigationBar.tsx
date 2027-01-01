@@ -20,6 +20,7 @@ interface NativeProps extends SharedViewProps {
   statusColor?: string;
   statusIconColor?: string;
   searchPlaceholder?: string;
+  searchClosesOnClear?: boolean;
   filters?: NavigationFilter[];
   actions?: NavigationAction[];
   menuItems?: NavigationMenuItem[];
@@ -90,6 +91,9 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   ...viewPropsSetters,
   searchPlaceholder: (view, value) => {
     view.searchPlaceholder = value;
+  },
+  searchClosesOnClear: (view, value) => {
+    view.searchClosesOnClear = value ?? false;
   },
   filters: (view, value) => {
     const next = value ?? [];
@@ -190,6 +194,8 @@ export function NavigationBar(props: {
     readonly debounceMs?: number;
     /** Reports a blank field without the wait, so typing again at once cannot keep the old search. */
     readonly clearsAtOnce?: boolean;
+    /** Android: the field's clear button also closes search, for a search that covers its list. */
+    readonly closesOnClear?: boolean;
     /** Called with true when the field opens and false when it closes. */
     readonly onActiveChange?: (active: boolean) => void;
     /** Called with the field's text when the keyboard's Search key is pressed. */
@@ -441,6 +447,7 @@ export function NavigationBar(props: {
     <NativeNavigationBar
       layout={BAR_LAYOUT}
       {...(search === undefined ? {} : { searchPlaceholder: search.placeholder })}
+      searchClosesOnClear={search?.closesOnClear ?? false}
       filters={filters === undefined ? [] : [...filters.items]}
       actions={effectiveActions}
       menuItems={effectiveMenuItems}

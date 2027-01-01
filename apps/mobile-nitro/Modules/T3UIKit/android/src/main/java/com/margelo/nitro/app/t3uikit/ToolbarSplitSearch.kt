@@ -188,6 +188,7 @@ internal class ToolbarSearch(
   private val toolbar: Toolbar,
   private val palette: AndroidNavigationChrome.Palette,
   private val hint: String,
+  private val closesOnClear: Boolean,
   private val onText: (String) -> Unit,
   private val onSubmit: (String) -> Unit,
   private val onClosed: () -> Unit,
@@ -260,7 +261,7 @@ internal class ToolbarSearch(
       contentDescription = "Clear search"
       alpha = 0f
       visibility = View.INVISIBLE
-      setOnClickListener { field.setText("") }
+      setOnClickListener { if (closesOnClear) close() else field.setText("") }
     }
     val glyphSize = context.dp(20f)
     pill.addView(glyph, FrameLayout.LayoutParams(glyphSize, glyphSize, Gravity.CENTER_VERTICAL or Gravity.START).apply {
