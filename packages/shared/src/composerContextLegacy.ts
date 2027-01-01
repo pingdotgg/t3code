@@ -419,12 +419,13 @@ function urlScanner(text: string): (at: number) => boolean {
 }
 
 // Most prompts have no code, so they skip the Markdown scan when a thread opens.
-const MAYBE_MARKDOWN_CODE = /[`\t]|~~~| {4}|<!--/;
+const MARKDOWN_CODE_MARKERS = ["`", "~~~", "    ", "\t", "<!--"];
 
 /** First standalone `label` outside Markdown code, paths and addresses, or -1. */
 export function indexOfStandaloneTerminalLabel(text: string, label: string): number {
   if (!text.includes(label)) return -1;
-  const prose = MAYBE_MARKDOWN_CODE.test(text) ? blankMarkdownCode(text) : text;
+  const mayHaveCode = MARKDOWN_CODE_MARKERS.some((marker) => text.includes(marker));
+  const prose = mayHaveCode ? blankMarkdownCode(text) : text;
   const isInsideUrl = urlScanner(text);
   let at = prose.indexOf(label);
   // Alternation instead of a character class: on Electron 44's V8 (15.2) a class
