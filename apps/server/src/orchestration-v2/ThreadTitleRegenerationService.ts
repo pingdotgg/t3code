@@ -8,7 +8,7 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
 } from "@t3tools/contracts/orchestrationV2";
-import { type ServerSettingsError, textGeneratorForSelection } from "@t3tools/contracts/settings";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -184,7 +184,7 @@ const make = Effect.gen(function* () {
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
-    let walkedProviders = false;
+    const tried = new Set<string>();
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -253,12 +253,6 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
-      const { instanceId } = settings.textGenerationModelSelection;
-      walkedProviders =
-        !textGeneratorForSelection(settings, instanceId) &&
-        !!context.message.trim() &&
-        !context.attachments.length &&
-        !settings.threadTitleInstructions;
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
@@ -283,10 +277,11 @@ const make = Effect.gen(function* () {
         ? { status: "unchanged" as const }
         : { status: "renamed" as const, title: result.title };
     }).pipe(
+      (task) => TextGeneration.retryNaming(task, tried),
       Effect.retry({
         times: input.kind.type === "initial" ? 2 : 0,
         schedule: Schedule.exponential("2 seconds"),
-        while: (error) => !walkedProviders && isRetryableFailure(error),
+        while: (error) => !tried.size && isRetryableFailure(error),
       }),
       timeoutResponse({
         operation: "generateThreadTitle",
