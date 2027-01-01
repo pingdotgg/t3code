@@ -4,8 +4,12 @@ import {
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestFilesViewedResult, PullRequestRef } from "@t3tools/contracts/pullRequest";
-
+import {
+  MAX_FILES_VIEWED_PRESSES,
+  type PullRequestFilesViewedResult,
+  type PullRequestRef,
+} from "@t3tools/contracts/pullRequest";
+import * as Arr from "effect/Array";
 import { getMessages, msg } from "gt-react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -65,7 +69,7 @@ interface FilesViewedScope {
   readonly listeners: Set<() => void>;
   readonly unsubscribeAnswers: () => void;
   overlay: FileViewedOverlay;
-  queued: Map<string, FileViewedPress>;
+  readonly queued: Map<string, FileViewedPress>;
   readonly sentBy: Map<string, number>;
   requests: number;
   timer: ReturnType<typeof setTimeout> | null;
@@ -105,11 +109,7 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
     );
   };
 
-  const flush = (key: string, scope: FilesViewedScope) => {
-    scope.timer = null;
-    const batch = toFileViewedBatch(scope.queued);
-    if (batch.length === 0) return;
-    scope.queued = new Map();
+  const sendBatch = (key: string, scope: FilesViewedScope, batch: FilesViewedBatch) => {
     const request = ++scope.requests;
     for (const file of batch) scope.sentBy.set(file.path, request);
     void deps.send(scope.target, batch).then((result) => {
@@ -139,6 +139,15 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
       for (const path of mine) scope.answeredFrom.add(path);
       deps.refresh(scope.target);
     });
+  };
+
+  const flush = (key: string, scope: FilesViewedScope) => {
+    scope.timer = null;
+    const files = toFileViewedBatch(scope.queued);
+    scope.queued.clear();
+    for (const batch of Arr.chunksOf(files, MAX_FILES_VIEWED_PRESSES)) {
+      sendBatch(key, scope, batch);
+    }
   };
 
   const acquire = (
