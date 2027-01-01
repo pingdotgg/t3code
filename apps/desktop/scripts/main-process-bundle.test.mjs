@@ -16,6 +16,7 @@ it("keeps lazy Linux imports and worker bundles from executing desktop startup t
       "src/app/DesktopWaylandOutputWorker.ts",
       "src/backend/DesktopBackendRecoveryWorker.ts",
       "src/electron/WindowsForegroundFocusWorker.ts",
+      "src/preview/ViewportPngWorker.ts",
       "src/snapShot/GlobalShiftShortcutWorker.ts",
       "src/snapShot/RegionSnapShotWorker.ts",
       "src/snapShot/SnapShotAccessibilityWorker.ts",
@@ -24,6 +25,7 @@ it("keeps lazy Linux imports and worker bundles from executing desktop startup t
       NodeFSP.mkdir(NodePath.join(directory, "src/app"), { recursive: true }),
       NodeFSP.mkdir(NodePath.join(directory, "src/backend"), { recursive: true }),
       NodeFSP.mkdir(NodePath.join(directory, "src/electron"), { recursive: true }),
+      NodeFSP.mkdir(NodePath.join(directory, "src/preview"), { recursive: true }),
       NodeFSP.mkdir(NodePath.join(directory, "src/snapShot"), { recursive: true }),
     ]);
     await Promise.all([

@@ -579,7 +579,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const context = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
-  const encodeViewport = makeViewportEncoder(
+  const encodeViewport = yield* makeViewportEncoder(
     path.join(__dirname, "preview", "ViewportPngWorker.cjs"),
   );
   const encodeViewportPng = async (image: Electron.NativeImage) =>

@@ -847,7 +847,8 @@ export const make = Effect.gen(function* () {
               )
                 return sendUnlessStale();
               return captureViewport().then((image) => {
-                if (!image || image.isEmpty() || stale()) return sendUnlessStale();
+                if (!image || image.isEmpty() || tab.viewportOverride !== null || stale())
+                  return sendUnlessStale();
                 frame = image;
                 return undefined;
               });
@@ -1116,9 +1117,15 @@ export const make = Effect.gen(function* () {
         if (tab.screenshotTurn?.clipped) {
           // Chromium emulates the old viewport for a clipped capture. If navigation drops
           // its reply, the new document keeps that size even when the webview resizes.
-          void debuggee.debugger
-            .sendCommand("Emulation.clearDeviceMetricsOverride")
-            .catch(() => {});
+          // The next screenshot starts now, and capturePage would not queue behind this clear.
+          const clearing = {};
+          tab.viewportOverride = clearing;
+          void debuggee.debugger.sendCommand("Emulation.clearDeviceMetricsOverride").then(
+            () => {
+              if (tab.viewportOverride === clearing) tab.viewportOverride = null;
+            },
+            () => {},
+          );
         }
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
       },
