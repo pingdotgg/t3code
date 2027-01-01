@@ -37,7 +37,7 @@ Where AgentVela has its own implementation, AgentVela wins.
 
 ## Migrations
 
-AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`165` after `164_ContextHandoffWindowIndex`), add the migration test, and get each migration-bearing fix approved before porting it.
+AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above the highest recorded one, so an upstream migration copied under its own number is skipped without an error. Give it the next free number in `apps/server/src/persistence/Migrations` (`167` after `166_RefreshEscapeSearchText`), add the migration test, and get each migration-bearing fix approved before porting it.
 
 ## Current state
 
@@ -55,7 +55,8 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 3b    | The next sixth, through `8d34f6c7cf` (`#61688`)                                                             | Ported, 153 commits |
 | 3c    | The next sixth, through `05b5721bc2` (`#62775`)                                                             | Ported, 120 commits |
 | 3d    | The next sixth, through `eaed19f0cf` (`#60748`)                                                             | Ported, 142 commits |
-| 3e–3f | The rest of the server and provider fixes, in upstream order                                                | Open                |
+| 3e    | The next sixth, through `fa61b8afa6` (`#64497`), and four older Git and Forgejo fixes                       | Ported, 162 commits |
+| 3f    | The rest of the server and provider fixes, in upstream order                                                | Open                |
 | 4–5   | Other fixes and performance: web and desktop, then mobile                                                   | Open                |
 | 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
 
@@ -114,11 +115,28 @@ Things to know about 3d:
 - These do not apply because the feature they fix is not here: `8dc4afb683` and `3f4d0cd427` (T3 Connect), `62c9ccb57d` and `136ea92ecd` (telemetry and feedback), `fadb184762` and `0aabe83fbb` (moving threads between computers), `c41ae4d633` and `d437477b83` (machine load), `39bff0816b` (automatic provider installs), `17719dd5d7` (MCP servers), and `22e0cb8046` (a bounded history read this server never does).
 - `b5f6e1c8d4` (`#63323`) and `7838e259d0` (`#62709`) wait for batch 4. `d6b131ec64` is left out because it changes attachment text extraction that upstream itself replaced later in the window.
 
-The port turned up gaps that later batches close:
+Things to know about 3e:
+
+- The four older fixes are `#47614`, `#47608`, `#47624` and `#48871`. They were in `v0.1.17` but not in the tree: change counts of a reopened repository, branches fetched in the background, `git init` in the terminal, and Forgejo repositories with an external issue tracker.
+- Migration `165` is upstream's `128`, which came with `#48925`; it adds one index. Migration `166` is upstream's `181` and indexes messages with Markdown escapes again. On the 3 GB copy, with 31,819 messages, they take 0.2 and 2.1 seconds.
+- Large databases give space back in hours instead of days, and Reclaim works on them (`#64302`). The notice about it can no longer be dismissed. The cleanup of old tool calls that upstream put next to it (`#63120`) is not in.
+- Agents see different tool behavior. `t3_worktree_handoff` has no `continuationPrompt` and continues your original request in the new worktree (`#64579`). `t3_thread_send` in steer mode starts a turn when none is running (`#64639`). `t3_thread_list` and `t3_project_list` return shorter rows, while the CLI and linked environments still get full ones (`#64640`). `pull_request_read` leaves out passed checks and saves large diffs to a file under the attachments folder (`#64637`, `#64705`). None of these was measured with the model evals.
+- Side chats fork directly and stay in their original project (`#59996`), and a finished side chat notifies like any other thread (`#63999`).
+- The top folder inside the Linux CLI archive is now `AgentVela-linux-<arch>`, without a version, and files that change every release are written last (`#63942`). The Windows app carries that archive for WSL, so its updates can reuse the unchanged part. Installers strip the folder, and the file name keeps its version.
+- Fixes from before this window came along because others build on them: `#48925`, `#45843`, `#46399`, `#49395`, `#47525`, `#47208` and `#48987`. `#59996` and the script-number helper of `cef4491dcc` (`#62492`) came forward from batch 4.
+- Two commits here fix gaps that `v0.1.18` still has. `#48987` made Stop read only some runs, so it computed a wrong retry time for a usage limit that refused twice, and it missed a question left over from a restart. `#61344` keeps a delegated task open for such a question, but a linked environment following the task was told there was none.
+- When only one client shows a checkout, opening or closing the commit dialog reads the Git status again (`#47614`). Here one status stream serves both modes, so each switch looks like a first subscriber.
+- Parts with nothing to act on here are left out: synced claude.ai skills (`#63973`), thread moving (`#64353`), TanStack Source in branch lookups (`#64615`) and the fallback model (`#64766`).
+- These do not apply because the feature they fix is not here: `322e1412bb` (`t3 usage`), `0c320fcdc6` and `283517ffbe` (user MCP servers), `b9d7e315da` (a text-cutting helper) and `d6eccea3d5` (launcher trial refusal).
+- `f7d544a664` (`#64448`), which speeds up releases, is not in. It changes `release.yml` and macOS signing, and this fork's release pipeline differs.
+- `13221a669f` (`#62422`) waits for batch 4 with the other Markdown clipboard fixes.
+
+The port turned up these gaps:
 
 - `62adefa2c3` (`#45719`), a time limit on the Windows installer's PowerShell check, is still missing. It belongs to batch 4.
-- `e4b5e11e23` (`#49611`) is in the history but not in the tree: after `agentvela service uninstall`, installing an older version is refused as a downgrade. It belongs to batch 3.
+- `e4b5e11e23` (`#49611`) is in `v0.1.17` but not in the tree: after `agentvela service uninstall`, installing an older version is refused as a downgrade. It belongs to batch 3.
 - Cursor does not yet confirm that its worker received a prompt. That part of `#64149` needs `@cursor/sdk` 1.7.0 (`27b12d1f74`, `#63729`); the upgrade is approved for batch 3.
+- These commits from before the window are in `v0.1.17` but not in the tree, and nobody has decided on them yet: `c57dd425b0` (`#47143`), `63f7006a05` (`#47104`), `35d3784d19` (`#28829`), `37a319e8af` (`#45824`), `346e9b9b1e` (`#57071`), `7183ecbaaa` (`#47191`), `75ba1e99ba` (`#48965`), `e1b810e48f` (`#48089`), `c344f335ab` (`#49384`), `bb93db04cc` (`#56301`), `aaa233c009` (`#48844`), `02fe7262e0` (`#47115`), `ce39d46114` (`#42115`) and the feature `861a51a6c4` (`#26164`).
 
 Three gaps in the client fixes are the same in `v0.1.18` and stay open here:
 
