@@ -160,8 +160,10 @@ describe("review verdicts", () => {
 
     expect(
       latestPullRequestReviewOutcomes({
+        author: { login: "Sam", name: null, avatarUrl: null },
         commits: [],
         comments: [
+          { ...review("self", "sam", "COMMENTED", "2026-07-01T00:00:00Z"), body: "For context" },
           {
             ...review("reset", "sasha", "APPROVED", "2026-07-04T00:00:00Z"),
             approvalConfirmed: false,

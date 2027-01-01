@@ -187,11 +187,14 @@ export function pullRequestChecksSummary(
 }
 
 export function pullRequestReviewSummary(
-  pr: Pick<PullRequestDetail, "reviewers">,
-  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers"> | null,
+  pr: Pick<PullRequestDetail, "reviewers"> & Pick<PullRequestActivity, "author">,
+  activity: Pick<
+    PullRequestActivity,
+    "author" | "comments" | "commits" | "currentApprovers"
+  > | null,
   resolve: MessageResolver,
 ) {
-  const reviews = pullRequestReviewerEntries(activity);
+  const reviews = pullRequestReviewerEntries(activity, pr.author);
   const requested = reviews.filter((review) => review.reviewState === "CHANGES_REQUESTED");
   const approved = reviews.filter(
     (review) => review.reviewState === "APPROVED" && !review.outdated,

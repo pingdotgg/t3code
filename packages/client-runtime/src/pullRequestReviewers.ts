@@ -32,9 +32,14 @@ export function newestPullRequestCommitTime(commits: PullRequestActivity["commit
 }
 
 export function pullRequestReviewerEntries(
-  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers"> | null,
+  activity: Pick<
+    PullRequestActivity,
+    "author" | "comments" | "commits" | "currentApprovers"
+  > | null,
+  fallbackAuthor?: PullRequestActor | null,
 ): ReadonlyArray<ReviewSummaryEntry> {
   if (!activity) return [];
+  const authorLogin = (activity.author ?? fallbackAuthor)?.login.toLowerCase();
   const latest = new Map<string, PullRequestComment>();
   const comments = new Map<string, PullRequestComment>();
   for (const review of activity.comments) {
@@ -44,6 +49,7 @@ export function pullRequestReviewerEntries(
       continue;
     const into = state === "COMMENTED" ? comments : latest;
     const key = review.author?.login.toLowerCase() ?? `ghost:${review.id}`;
+    if (state === "COMMENTED" && key === authorLogin) continue;
     const previous = into.get(key);
     if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
       into.set(key, { ...review, reviewState: state });

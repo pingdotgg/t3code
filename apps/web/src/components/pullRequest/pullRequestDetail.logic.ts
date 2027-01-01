@@ -430,7 +430,7 @@ interface PullRequestReviewOutcomeEntry {
 }
 
 export function latestPullRequestReviewOutcomes(
-  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers">,
+  activity: Pick<PullRequestActivity, "author" | "comments" | "commits" | "currentApprovers">,
 ): ReadonlyArray<PullRequestReviewOutcomeEntry> {
   return pullRequestReviewerEntries(activity).map((review) => ({
     key: review.author?.login ?? `ghost:${review.id}`,
