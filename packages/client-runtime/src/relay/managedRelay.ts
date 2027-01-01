@@ -17,6 +17,7 @@ import {
   RelayExchangeDpopAccessTokenEndpoint,
   RelayGetEnvironmentStatusEndpoint,
   RelayJwtSubjectTokenType,
+  type RelayAgentActivitySnapshotQuery,
   type RelayAgentActivitySnapshotResponse,
   type RelayLiveActivityRegistrationRequest,
   RelayMobileRegistrationScope,
@@ -418,9 +419,11 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly payload: RelayEnvironmentLinkRequest;
     }) => Effect.Effect<RelayEnvironmentLinkResponse, ManagedRelayClientError>;
+    /** With `linkedAt`, `ok` is false when that link is gone. One made since then stays. */
     readonly unlinkEnvironment: (input: {
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+      readonly linkedAt?: string;
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
     readonly getT3ChatLink: (input: {
       readonly clerkToken: string;
@@ -468,9 +471,11 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly payload: RelayLiveActivityRegistrationRequest;
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
-    readonly getAgentActivitySnapshot: (input: {
-      readonly clerkToken: string;
-    }) => Effect.Effect<RelayAgentActivitySnapshotResponse, ManagedRelayClientError>;
+    readonly getAgentActivitySnapshot: (
+      input: RelayAgentActivitySnapshotQuery & {
+        readonly clerkToken: string;
+      },
+    ) => Effect.Effect<RelayAgentActivitySnapshotResponse, ManagedRelayClientError>;
     readonly resetTokenCache: Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayClient") {}
@@ -511,6 +516,35 @@ function proofCreationErrorFields(error: ManagedRelayDpopProofCreationError) {
     url: error.url,
     cause: error,
   };
+}
+
+const RELAY_FAULT_ERRORS: ReadonlySet<string> = new Set<RelayProtectedErrorType["_tag"]>([
+  "RelayInternalError",
+  "RelayEnvironmentLinkUnavailableError",
+]);
+
+/**
+ * The relay gave no decision: it did not answer, could not be reached, or failed (5xx). A host it
+ * can't reach is the host's failure.
+ * False for every refusal, and for any answer this client does not recognize.
+ */
+export function isRelayOutage(error: ManagedRelayClientError): boolean {
+  if (error._tag === "ManagedRelayRequestTimeoutError") return true;
+  if (error._tag !== "ManagedRelayRequestFailedError") return false;
+  if (error.relayError !== undefined) return RELAY_FAULT_ERRORS.has(error.relayError._tag);
+  return error.status === undefined ? error.transportFailed === true : error.status >= 500;
+}
+
+/** The relay says this sign-in or link no longer counts, perhaps in a way only newer clients know. */
+export function isRelayRefusal(error: ManagedRelayClientError): boolean {
+  if (error._tag !== "ManagedRelayRequestFailedError") return false;
+  const { relayError, status } = error;
+  if (relayError === undefined) return status === 401 || status === 403;
+  return (
+    relayError._tag === "RelayAuthInvalidError" ||
+    (relayError._tag === "RelayEnvironmentConnectNotAuthorizedError" &&
+      relayError.reason === "environment_link_not_found")
+  );
 }
 
 function isRejectedDpopAccessToken(error: ManagedRelayClientError): boolean {
@@ -671,7 +705,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     }),
     getAgentActivitySnapshot: (): DpopProofTarget => ({
       method: RelayAgentActivitySnapshotEndpoint.method,
-      url: urlBuilder.mobile.getAgentActivitySnapshot(),
+      url: urlBuilder.mobile.getAgentActivitySnapshot({ query: {} }),
     }),
     registerLiveActivity: (): DpopProofTarget => ({
       method: RelayRegisterLiveActivityEndpoint.method,
@@ -1004,6 +1038,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           .unlinkEnvironment({
             headers: bearerHeaders(input.clerkToken),
             params: { environmentId: input.environmentId },
+            query: input.linkedAt === undefined ? {} : { linkedAt: input.linkedAt },
           })
           .pipe(
             Effect.mapError(relayRequestError("unlink relay environment")),
@@ -1205,6 +1240,9 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           (authorization) =>
             client.mobile
               .getAgentActivitySnapshot({
+                query: input.liveActivityEnvironmentId
+                  ? { liveActivityEnvironmentId: input.liveActivityEnvironmentId }
+                  : {},
                 headers: dpopHeaders(authorization),
               })
               .pipe(

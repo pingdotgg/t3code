@@ -9,9 +9,8 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { threadLimitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
 import {
   effectiveSnoozed,
-  isIndefiniteSnooze,
   isThreadWokeUnseen,
-  snoozeWakeLabel,
+  snoozeRemainingLabel,
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -130,18 +129,10 @@ export function ThreadLifecycleRow(props: {
     setPending(false);
   };
 
-  const wake =
-    lifecycle === "snoozed" &&
-    snoozedUntil !== null &&
-    !isIndefiniteSnooze(snoozedUntil) &&
-    Date.parse(snoozedUntil) > Date.parse(now)
-      ? snoozeWakeLabel(snoozedUntil, { now }, m)
-      : null;
   const label =
     lifecycle === "snoozed"
-      ? wake === null
-        ? m(msg({ context: "thread state" })`Snoozed`)
-        : m(msg`Snoozed, ${{ time: wake }} left`)
+      ? (snoozeRemainingLabel(snoozedUntil, { now }, m) ??
+        m(msg({ context: "thread state" })`Snoozed`))
       : lifecycle === "settled"
         ? m(msg({ context: "thread state" })`Settled`)
         : m(msg("Woke from snooze"));

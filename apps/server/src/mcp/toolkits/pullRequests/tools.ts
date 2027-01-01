@@ -9,6 +9,7 @@ import {
   PullRequestCheck,
   PullRequestCommentKind,
   PullRequestChecksState,
+  PullRequestFilePath,
   PullRequestInvolvement,
   PullRequestListState,
   PullRequestMergeability,
@@ -298,7 +299,7 @@ export const CHILD_PULL_REQUEST_REPORT_NEXT =
 
 /** Small models link despite the standing instructions, but act on what a call just returned. */
 export const OPENED_PULL_REQUEST_NEXT =
-  "T3 linked this PR to the thread, so do not call link_pull_request. If the user wants this thread open after merges, make both calls before merging: unlink_pull_request, then t3_thread_organize unsettle. If they want no PR links, call unlink_pull_request.";
+  "Already linked. Use unlink_pull_request only if the user wants no links. To keep the thread open, pass settleThread:false on pull_request_merge.";
 
 export const LinkPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
@@ -326,7 +327,7 @@ export type LinkPullRequestsResult = typeof LinkPullRequestsResult.Type;
 
 /** A PR opened from a CLI never shows OPENED_PULL_REQUEST_NEXT. */
 export const UNLINKED_PULL_REQUEST_NEXT =
-  "Do not link it again. Its merge can still settle this thread: if the user wants the thread open, call t3_thread_organize unsettle before merging.";
+  "Do not relink. A branch merge can still settle this thread. To keep it open, pass settleThread:false on pull_request_merge.";
 
 export const UnlinkPullRequestResult = Schema.Struct({
   host: Schema.String,
@@ -459,8 +460,7 @@ const UnlinkPullRequestTool = Tool.make("unlink_pull_request", {
   .annotate(Tool.OpenWorld, false);
 
 const UnlinkPullRequestsTool = Tool.make("unlink_pull_requests", {
-  description:
-    "Unlink a thread's PRs whose last known state is in `states`. Use it instead of one `unlink_pull_request` per PR. PRs with no known state stay linked.",
+  description: "Bulk unlink PRs by last known state. Unknown states stay linked.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),
@@ -630,6 +630,9 @@ const ReadComment = Schema.Struct({
   editedAt: Schema.optional(Schema.String),
 });
 
+// Agents read this from the check's description.
+const { unreported: _unreported, ...checkRunFields } = PullRequestCheck.fields;
+
 export const ReadPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
   title: Schema.String,
@@ -661,9 +664,7 @@ export const ReadPullRequestResult = Schema.Struct({
   }),
   body: Schema.optional(Schema.String),
   checkRuns: Schema.optional(
-    Schema.Array(
-      Schema.Struct({ ...PullRequestCheck.fields, description: Schema.optional(Schema.String) }),
-    ),
+    Schema.Array(Schema.Struct({ ...checkRunFields, description: Schema.optional(Schema.String) })),
   ),
   passedAndSkippedRunsCursor: Schema.optional(Schema.String).annotate({
     description: "Set when checkRuns leaves out passed, skipped and neutral runs. Lists every run.",
@@ -730,7 +731,10 @@ export const ReadPullRequestResult = Schema.Struct({
   diff: Schema.optional(
     Schema.Struct({
       patch: Schema.optional(Schema.String),
-      files: Schema.optional(Schema.String).annotate({ description: "git diff --numstat" }),
+      files: Schema.optional(Schema.String).annotate({
+        description:
+          "Additions, deletions, path and change details. - for binary, ? for unknown counts.",
+      }),
       patchFile: Schema.optional(Schema.String).annotate({
         description: "Holds the patch when it is too large to return.",
       }),
@@ -930,8 +934,11 @@ const RespondToPullRequestTool = Tool.make("pull_request_respond", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
+// Decoding from plain String leaves length checks out of advertised JSON Schema, matching other MCP tools.
+const ReviewLineCommentPath = Schema.String.pipe(Schema.decodeTo(PullRequestFilePath));
+
 export const ReviewLineComment = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: ReviewLineCommentPath,
   line: PositiveInt,
   startLine: Schema.optional(PositiveInt),
   side: Schema.optional(
@@ -966,11 +973,12 @@ const ReviewPullRequestTool = Tool.make("pull_request_review", {
 
 const MergePullRequestTool = Tool.make("pull_request_merge", {
   description:
-    "Merge a PR. Refuses if the head moved from expectedHeadSha (headSha in pull_request_read).",
+    "Merge a PR. Copy expectedHeadSha from pull_request_read headSha. Set settleThread false for work left, questions or a keep-open request, true when done.",
   parameters: Schema.Struct({
     ...ThreadPullRequestInput.fields,
     expectedHeadSha: TrimmedNonEmptyString,
     method: Schema.optional(PullRequestMergeMethod),
+    settleThread: Schema.optional(Schema.Boolean),
     auto: Schema.optional(
       Schema.Boolean.annotate({
         description: "Merge when required checks pass. GitLab: a push cancels.",
@@ -978,7 +986,7 @@ const MergePullRequestTool = Tool.make("pull_request_merge", {
     ),
     stack: Schema.optional(
       Schema.Boolean.annotate({
-        description: "Merge this PR and every open stack layer below it at once.",
+        description: "Include all open layers below this PR.",
       }),
     ),
   }),
