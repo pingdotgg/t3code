@@ -57,6 +57,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow())),
   );
 
+  // regression: #70681
+  it.effect("finds a blocking branch in another case only where the disk ignores case", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-branch-case-" });
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const localBranchNames = ["main", "Feature", "Release/one"];
+      const find = (branch: string) =>
+        workflow.findConflictingBranch({ cwd, branch, localBranchNames });
+      const names = ["feature/topic", "release", "release/two", "features/topic", "main/topic"];
+      yield* driver.execute({ operation: "test.setupRepo", cwd, args: ["init", "-b", "main"] });
+      for (const [ignoreCase, expected] of [
+        ["true", ["Feature", "Release/one", undefined, undefined, "main"]],
+        ["false", [undefined, undefined, undefined, undefined, "main"]],
+      ] as const) {
+        yield* driver.execute({
+          operation: "test.setupRepo",
+          cwd,
+          args: ["config", "core.ignoreCase", ignoreCase],
+        });
+        assert.deepEqual(yield* Effect.forEach(names, find), [...expected]);
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerGitWorkflow())),
+  );
+
   // Status polls on a WSL drive mount relax the stat check while the index refresh runs.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "shows a WSL drive checkout's hidden edit once a slow refresh finishes, and never pulls over it",

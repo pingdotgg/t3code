@@ -253,9 +253,11 @@ const make = Effect.gen(function* () {
       taskPlan === null ||
       (!taskPlan.laysOutFolder && !isTemporaryWorktreeBranch(input.branch))
     ) {
-      const conflict = localBranchNames.find(
-        (name) => name.startsWith(`${input.branch}/`) || input.branch.startsWith(`${name}/`),
-      );
+      const conflict = yield* gitWorkflow.findConflictingBranch({
+        cwd: projectCwd,
+        branch: input.branch,
+        localBranchNames,
+      });
       if (conflict !== undefined) {
         return yield* failure(
           "invalid_request",

@@ -636,9 +636,11 @@ const make = Effect.gen(function* () {
       });
     // Provisioning flattens temporary names that collide, so only explicit names are refused.
     if (isTemporaryWorktreeBranch(branch)) return;
-    const conflictingBranch = localBranches.find(
-      (existing) => existing.startsWith(`${branch}/`) || branch.startsWith(`${existing}/`),
-    );
+    const conflictingBranch = yield* git.findConflictingBranch({
+      cwd,
+      branch,
+      localBranchNames: localBranches,
+    });
     if (conflictingBranch !== undefined)
       return yield* new ThreadLaunchBranchConflictError({
         projectId: project.id,

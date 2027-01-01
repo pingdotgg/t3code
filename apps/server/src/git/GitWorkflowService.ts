@@ -113,6 +113,12 @@ export class GitWorkflowService extends Context.Service<
       readonly worktreePath: string;
     }) => Effect.Effect<void, GitCommandError>;
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
+    /** The local branch that is a parent or child of `branch`, which Git cannot create beside it. */
+    readonly findConflictingBranch: (input: {
+      readonly cwd: string;
+      readonly branch: string;
+      readonly localBranchNames: ReadonlyArray<string>;
+    }) => Effect.Effect<string | undefined>;
     readonly fetchRemote: (input: {
       readonly cwd: string;
       readonly remoteName: string;
@@ -558,6 +564,25 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       return ensureGitCommand("GitWorkflowService.listLocalBranchNames", cwd).pipe(
         Effect.andThen(git.listLocalBranchNames(cwd)),
       );
+    }),
+    findConflictingBranch: Effect.fn("GitWorkflowService.findConflictingBranch")(function* ({
+      cwd,
+      branch,
+      localBranchNames,
+    }) {
+      const nests = (left: string, right: string) =>
+        left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
+      const conflict = localBranchNames.find((name) => nests(name, branch));
+      if (conflict !== undefined) return conflict;
+      const caseConflict = localBranchNames.find((name) =>
+        nests(name.toLowerCase(), branch.toLowerCase()),
+      );
+      if (caseConflict === undefined) return undefined;
+      // Branches are files, so these only collide on a disk that ignores case.
+      const ignoreCase = yield* git
+        .readConfigValue(cwd, "core.ignoreCase")
+        .pipe(Effect.orElseSucceed(() => null));
+      return ignoreCase === "true" ? caseConflict : undefined;
     }),
     fetchRemote: Effect.fn("GitWorkflowService.fetchRemote")(function (input) {
       return ensureGitCommand("GitWorkflowService.fetchRemote", input.cwd).pipe(
