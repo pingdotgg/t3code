@@ -16,6 +16,7 @@ import {
 import type { EnvironmentCatalogState } from "./connections.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState, ShellSyncError } from "./shell.ts";
+import type { RpcSession } from "../rpc/session.ts";
 import {
   createSteadyShellAtoms,
   EMPTY_STEADY_SHELLS_STATE,
@@ -94,6 +95,7 @@ const shell = (
   session: phase === "synchronizing" || phase === "live" ? session : null,
   rowActions,
   confirmedResumes,
+  synchronizedSession: null,
 });
 const shown = (state: SteadyShellsState, environmentId: EnvironmentId) =>
   state.shells.get(environmentId)?.shown;
@@ -753,6 +755,31 @@ describe("createSteadyShellAtoms", () => {
     expect(shown()).toEqual([[], []]);
     vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
     expect(shown()).toEqual([[A], [A]]);
+
+    // A new socket replaced A's and brought its rows up to date. Phones publish in groups, so the
+    // list never saw it synchronize.
+    registry.set(shellStates(A), {
+      ...EMPTY_SHELL_STATE,
+      status: "live",
+      commandHistory: { synchronizedSession: {} as RpcSession },
+    });
+    expect(registry.get(steady.unconfirmedAtom(A))).toBe(false);
+    expect(shown()).toEqual([[], []]);
+    registry.set(foreground, 2);
+    vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
+    expect(shown()).toEqual([
+      [A, B],
+      [A, B],
+    ]);
+    registry.set(
+      connections(B),
+      AsyncResult.success<SupervisorConnectionState>({
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        phase: "connected",
+        confirmedResumes: 2,
+      }),
+    );
 
     // A's probe times out, as traced on a device: a first attempt, a backoff, then a second
     // attempt. Its rows stay stale throughout; the header stops once the list no longer waits.
