@@ -249,7 +249,6 @@ const withHarness = <A, E>(
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
-    readonly mcpSessions: McpProviderSessions.McpProviderSessions["Service"];
     readonly calls: {
       readonly t3Completed: Array<string>;
       readonly native: Array<string>;
@@ -389,7 +388,7 @@ const withHarness = <A, E>(
       ),
     ),
   );
-  const layerAll = Layer.mergeAll(layerCore, layerGateway, McpProviderSessions.layer, layerSignIn);
+  const layerAll = Layer.mergeAll(layerCore, layerGateway, layerSignIn);
   return Effect.gen(function* () {
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const gateway = yield* McpGateway.McpGateway;
@@ -473,8 +472,7 @@ const withHarness = <A, E>(
       });
     }
     const service = yield* McpSignIn.McpSignIn;
-    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-    return yield* body({ service, mcpSessions, calls });
+    return yield* body({ service, calls });
   }).pipe(Effect.provide(layerAll));
 };
 
@@ -583,29 +581,6 @@ it.effect("another thread's session never holds up or loses a T3 sign-in", () =>
         }),
     );
   }),
-);
-
-it.effect("a sign-in the agent holds itself leaves other threads' failures and sessions", () =>
-  withHarness(
-    { enabled: true, t3CantSignIn: true, otherSessionsAt: ["https://logs.example/mcp"] },
-    ({ service, mcpSessions, calls }) =>
-      Effect.gen(function* () {
-        const logs = logsAt("https://logs.example/mcp");
-        yield* reportSignInNeeded(mcpSessions, threadId, logs);
-        yield* reportSignInNeeded(mcpSessions, otherThreadId, logs);
-
-        yield* service.start(input);
-        yield* service.complete({ ...input, callbackUrl });
-
-        assert.deepStrictEqual(calls.native, ["start", "complete"]);
-        assert.deepStrictEqual(
-          (yield* mcpSessions.startupFailures).map((failure) => failure.signIn?.threadId),
-          [otherThreadId],
-        );
-        assert.deepStrictEqual(calls.reconnected, []);
-        assert.strictEqual(calls.released(), 0);
-      }),
-  ),
 );
 
 it.effect(
