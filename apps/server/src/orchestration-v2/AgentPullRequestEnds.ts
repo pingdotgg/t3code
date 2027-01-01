@@ -6,6 +6,8 @@ import * as Layer from "effect/Layer";
 export interface AgentPullRequestEnd {
   readonly named: ReadonlySet<number> | "any";
   readonly succeeded: boolean;
+  /** It may only have armed auto-merge, leaving the merge to the host. */
+  readonly mayArmAutoMerge: boolean;
 }
 
 /**

@@ -7,6 +7,13 @@ export const isChangeRequestCloseCommand = (command: string) =>
     (definition) => definition.changeRequestCloseCommand?.test(command) === true,
   );
 
+/**
+ * Whether a merge command may only arm auto-merge, which glab does without a flag. The CLIs still
+ * merge at once when nothing holds the change request back, so the host has to say which it was.
+ */
+export const mayArmAutoMerge = (command: string) =>
+  /\s--auto\b|\bglab\s+mr\s+(?:merge|accept)\b/u.test(command);
+
 // A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
 // leaves after the match, runs to the end. A closed one right after `=` stays in that word and is
 // unquoted before matching, so `--id="19"` names 19 and `--subject="20"` names none, while the

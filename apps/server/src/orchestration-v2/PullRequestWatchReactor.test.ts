@@ -2101,12 +2101,18 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
-  it.effect("keeps an agent's own merge known until the read that ends its watch silently", () =>
+  it.effect.each([
+    // Merging by hand leaves an auto-merge armed earlier on the pull request.
+    { name: "agent-merge", command: "gh pr merge 7 --squash", autoMerge: true, wakes: false },
+    { name: "agent-auto-now", command: "gh pr merge 7 --auto", autoMerge: false, wakes: false },
+    { name: "agent-auto-later", command: "gh pr merge 7 --auto", autoMerge: true, wakes: true },
+    { name: "agent-glab-later", command: "glab mr merge 7", autoMerge: true, wakes: true },
+  ])("wakes only for a merge the host's auto-merge made: $name", (merge) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const { byThread } = yield* AgentPullRequestEnds.AgentPullRequestEnds;
-      const { threadId, key } = yield* createWatchedThread("agent-merge");
+      const { threadId, key } = yield* createWatchedThread(merge.name);
       const baselineRead = yield* Deferred.make<void>();
       const mergeRead = yield* Deferred.make<void>();
       const hostAnswers = yield* Deferred.make<void>();
@@ -2127,7 +2133,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                   if (!merged) return detail;
                   yield* Deferred.succeed(mergeRead, undefined);
                   yield* Deferred.await(hostAnswers);
-                  return { ...detail, state: "merged" as const };
+                  return {
+                    ...detail,
+                    state: "merged" as const,
+                    autoMergeEnabled: merge.autoMerge,
+                  };
                 }),
               changes: () =>
                 Deferred.succeed(baselineRead, undefined).pipe(Effect.as(Stream.never)),
@@ -2142,13 +2152,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* eventSink.write({
         events: [
           {
-            id: EventId.make("agent-merge-command"),
+            id: EventId.make(`${merge.name}-command`),
             type: "turn-item.updated",
             threadId,
             driver,
             occurredAt: now,
             payload: {
-              id: TurnItemId.make("agent-merge-command"),
+              id: TurnItemId.make(`${merge.name}-command`),
               threadId,
               runId: null,
               nodeId: null,
@@ -2163,7 +2173,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
               completedAt: now,
               updatedAt: now,
               type: "command_execution",
-              input: `gh pr merge ${key.number} --squash`,
+              input: merge.command,
               output: "",
               exitCode: 0,
             },
@@ -2184,7 +2194,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* reactor.sweep;
       assert.isUndefined(yield* watchOf);
       const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
-      assert.deepEqual(messages, []);
+      assert.deepEqual(
+        messages.flatMap((message) => message.notification?.summary ?? []),
+        merge.wakes ? [`#${key.number}: merged, stopped watching`] : [],
+      );
     }),
   );
 

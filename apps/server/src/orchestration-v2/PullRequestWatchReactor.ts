@@ -18,6 +18,7 @@ import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shar
 import {
   changeRequestsClosedBy,
   isChangeRequestCloseCommand,
+  mayArmAutoMerge,
 } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -647,15 +648,18 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const finished = (
     groupKey: string,
     target: WatchTarget,
-    detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">,
+    detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy"> &
+      Partial<Pick<PullRequestDetail, "autoMergeEnabled">>,
   ) => {
     const reason = detail.state === "merged" ? "merged" : "closed";
     const agentCommands = agentEndsOf(target);
     // The agent needs no wake for a merge or close it made itself. Anything ending later, as a
-    // `--auto` merge does, is news.
-    const endedByAgent = agentCommands.some(({ succeeded }) => succeeded);
+    // `--auto` merge does, is news. Hosts keep auto-merge on a pull request it merged.
+    const endedByAgent = agentCommands.some(
+      (end) => end.succeeded && !(end.mayArmAutoMerge && detail.autoMergeEnabled === true),
+    );
     // A running command can still fail because someone else ended it first. Its end reads again.
-    if (!endedByAgent && agentCommands.length > 0) return Effect.void;
+    if (!endedByAgent && agentCommands.some(({ succeeded }) => !succeeded)) return Effect.void;
     return endedByAgent
       ? record(target, null).pipe(Effect.tap(() => ended(target, reason)))
       : hold({
@@ -1198,7 +1202,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             ? commandIndicatesFailure(item)
             : item.type === "dynamic_tool" &&
               compactDynamicToolOutput(item.output, item.toolName)?.isError === true);
-        commands.set(item.id, { named: closes, succeeded });
+        commands.set(item.id, {
+          named: closes,
+          succeeded,
+          mayArmAutoMerge: item.type === "command_execution" && mayArmAutoMerge(item.input),
+        });
         if (isOrchestrationV2WorkActive(item.status)) return Effect.void;
         finished.add(item.id);
         const done = Effect.sync(() => {
