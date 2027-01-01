@@ -15,7 +15,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import { GitCommandError } from "@t3tools/contracts/git";
-import { withGitCheckoutLease } from "../workspace/workspaceLease.ts";
+import { withGitCheckoutLease, workspaceKey } from "../workspace/workspaceLease.ts";
 import * as ServerConfig from "../config.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
@@ -94,6 +94,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
           ),
           { startImmediately: true },
         );
+        // The competing fiber resumes first from the shared path lookup and reaches the lease.
+        yield* workspaceKey(cwd);
         assert.deepEqual(events, ["topic"]);
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(next);
