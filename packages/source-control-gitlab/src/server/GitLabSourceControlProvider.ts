@@ -118,7 +118,7 @@ function refineUnknownGitLabRemote(input: SourceControlUnknownRemoteRefinementIn
 
   return {
     kind: SourceControlProviderKind.make("gitlab"),
-    name: "GitLab Self-Hosted",
+    name: host === "gitlab.com" ? "GitLab" : "GitLab Self-Hosted",
     baseUrl: input.context.provider.baseUrl,
   } as const;
 }
