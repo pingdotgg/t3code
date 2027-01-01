@@ -8,9 +8,8 @@ import type * as Scope from "effect/Scope";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
-  cursorSlashSkillNames,
+  cursorInvokedSkillNames,
   discoverCursorSkills,
-  hasCursorSkillMention,
   probeCursorSkills,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
@@ -215,8 +214,8 @@ describe("Cursor skills", () => {
   );
 
   it("rewrites only discovered skill mentions into Cursor slash invocations", () => {
-    expect(hasCursorSkillMention("use $Review_Pr:V2 here")).toBe(true);
-    expect(hasCursorSkillMention("please $review this")).toBe(true);
+    expect(cursorInvokedSkillNames("use $Review_Pr:V2 here")).toEqual(new Set(["Review_Pr:V2"]));
+    expect(cursorInvokedSkillNames("please $review this")).toEqual(new Set(["review"]));
     expect(
       rewriteCursorSkillMentions("use $review, keep $HOME and 5$review", new Set(["review"])),
     ).toBe("use /review, keep $HOME and 5$review");
@@ -225,6 +224,11 @@ describe("Cursor skills", () => {
     );
     const rewritten = rewriteCursorSkillMentions("请用，$review。", new Set(["review"]));
     expect(rewritten).toBe("请用，/review。");
-    expect(cursorSlashSkillNames(rewritten)).toEqual(new Set(["review"]));
+    expect(cursorInvokedSkillNames(rewritten)).toEqual(new Set(["review"]));
+  });
+
+  it("keeps emphasized skill chips and slash invocations in prompt order", () => {
+    const prompt = "Use **$review** then /plan and *$check now*. Skip ~/deploy.";
+    expect([...cursorInvokedSkillNames(prompt)]).toEqual(["review", "plan", "check"]);
   });
 });
