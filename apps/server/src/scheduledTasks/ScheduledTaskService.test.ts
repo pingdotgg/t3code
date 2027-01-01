@@ -2205,3 +2205,73 @@ it.effect(
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("a recurring task runs again after the writes that end its run fail", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const dueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const launches = yield* Ref.make<ReadonlyArray<string>>([]);
+    const probes = new Map<string, Deferred.Deferred<void>>();
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      scheduler: {
+        register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+          name === "scheduled-tasks"
+            ? Effect.context<R>().pipe(
+                Effect.flatMap((context) =>
+                  Ref.set(dueWork, work.pipe(Effect.orDie, Effect.provideContext(context))),
+                ),
+              )
+            : Effect.void,
+      },
+      decorateLaunch: (real) => ({
+        ...real,
+        isNonGitProject: () => Effect.succeed(false),
+        launch: (input) =>
+          Effect.gen(function* () {
+            const title = input.title ?? "";
+            yield* Ref.update(launches, (all) => [...all, title]);
+            const probe = probes.get(title);
+            if (probe !== undefined) yield* Deferred.succeed(probe, undefined);
+            return makeStubLaunchResult(ThreadId.make(`thread:${title}`), input);
+          }),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const save = (title: string) =>
+        service.upsert({
+          id: ScheduledTaskId.make(`task:${title}`),
+          title,
+          prompt: "Run task",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: ProjectId.make("project:test"),
+          threadMode: "new_thread",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+      const { task } = yield* save("recurring");
+      yield* sql`CREATE TRIGGER disk_full BEFORE UPDATE OF last_run_status ON scheduled_tasks
+        WHEN OLD.last_run_status = 'running'
+        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`;
+      yield* Effect.exit(service.runNow({ id: task.id }));
+      assert.deepEqual(yield* Ref.get(launches), ["recurring"]);
+      yield* sql`DROP TRIGGER disk_full`;
+
+      // Each round's new task proves the due scan ran; recovery may take a round of its own.
+      for (const title of ["probe-1", "probe-2", "probe-3", "probe-4"]) {
+        const probe = yield* Deferred.make<void>();
+        probes.set(title, probe);
+        yield* save(title);
+        yield* TestClock.adjust("61 seconds");
+        yield* Effect.flatten(Ref.get(dueWork));
+        yield* Deferred.await(probe);
+      }
+      const runs = (yield* Ref.get(launches)).filter((title) => title === "recurring");
+      assert.isAbove(runs.length, 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
