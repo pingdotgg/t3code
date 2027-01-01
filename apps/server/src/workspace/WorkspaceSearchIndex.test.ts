@@ -68,6 +68,7 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     expect(yield* paths("!other/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
     expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
+    expect(yield* paths("api/[a-z]+")).toEqual(["src/api.ts"]);
     expect(yield* paths("src/ api/users")).toEqual(["src/api.ts"]);
     expect(yield* paths("/api/")).toEqual(["src/api.ts"]);
     expect(yield* paths("tail;$")).toEqual(["other/crlf.txt"]);

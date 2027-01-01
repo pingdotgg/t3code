@@ -982,6 +982,19 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
           "feature/taken",
           "ThreadLaunchBranchExistsError",
         ]);
+        const otherCase = Effect.forEach(["Feature/Idle", "Feature/Idle/topic"], (branch) =>
+          check(branch),
+        );
+        yield* command(["config", "core.ignoreCase", "false"]);
+        assert.deepEqual(yield* otherCase, [
+          ["Feature/Idle", "accepted"],
+          ["Feature/Idle/topic", "accepted"],
+        ]);
+        yield* command(["config", "core.ignoreCase", "true"]);
+        assert.deepEqual(yield* otherCase, [
+          ["Feature/Idle", "ThreadLaunchBranchExistsError"],
+          ["Feature/Idle/topic", "ThreadLaunchBranchConflictError"],
+        ]);
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
