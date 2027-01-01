@@ -74,7 +74,13 @@ export function costTypeSegments(cost: CategoryCost): readonly ShareSegment[] {
       value: cost.input,
       color: TYPE_COLORS.input,
     },
-    { label: msg("Cache read"), value: cost.cacheRead, color: TYPE_COLORS.cacheRead },
+    {
+      label: cost.cacheReadUsesInputRate
+        ? msg("Cache read (includes input-rate estimate)")
+        : msg("Cache read"),
+      value: cost.cacheRead,
+      color: TYPE_COLORS.cacheRead,
+    },
     { label: msg("Cache write"), value: cost.cacheWrite, color: TYPE_COLORS.cacheWrite },
     { label: msg("Output"), value: cost.output, color: TYPE_COLORS.output },
     {

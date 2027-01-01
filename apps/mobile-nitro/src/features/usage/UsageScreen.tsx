@@ -923,7 +923,12 @@ function UsageShareBar(props: {
         {visible.map((segment) => (
           <View key={segment.label} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <ColorKey color={segment.color} />
-            <Text fontSize={14} color={theme.secondary}>
+            <Text
+              fontSize={14}
+              color={theme.secondary}
+              numberOfLines={0}
+              layout={{ flexShrink: 1 }}
+            >
               {segment.label}
             </Text>
             <Text fontSize={14} color={theme.foreground}>
@@ -960,7 +965,10 @@ function BreakdownSection(props: {
             color: colors.input,
           },
           {
-            label: m(msg("Cache read")),
+            label:
+              !tokens && categoryCost.cacheReadUsesInputRate
+                ? m(msg("Cache read (includes input-rate estimate)"))
+                : m(msg("Cache read")),
             value: tokens ? merged.cachedInputTokens : categoryCost.cacheRead,
             color: colors.cacheRead,
           },

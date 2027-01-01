@@ -2707,6 +2707,7 @@
   "e08a6f51e72ab50f": "Cost",
   "79eeb28b12199fd3": "By type",
   "5012753505e77a68": "Input",
+  "4ec39891019674df": "Cache read (includes input-rate estimate)",
   "28b61d66af6934a2": "Cache read",
   "8a51da6d48b38844": "Cache write",
   "df402692553d8fd4": "Other output",

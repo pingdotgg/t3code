@@ -52,6 +52,8 @@ export type UsageTokenTotals = typeof UsageTokenTotals.Type;
 export const UsageCategoryCost = Schema.Struct({
   input: Schema.Number,
   cacheRead: Schema.Number,
+  /** At least one model-priced cache read used the input rate because its own rate was missing. */
+  cacheReadUsesInputRate: Schema.optional(Schema.Boolean),
   cacheWrite: Schema.Number,
   output: Schema.Number,
 });

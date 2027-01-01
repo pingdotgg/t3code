@@ -867,7 +867,10 @@ function BreakdownSection(props: {
       color: colors.input,
     },
     {
-      label: gt`Cache read`,
+      label:
+        !tokens && categoryCost.cacheReadUsesInputRate
+          ? gt`Cache read (includes input-rate estimate)`
+          : gt`Cache read`,
       value: tokens ? props.merged.cachedInputTokens : categoryCost.cacheRead,
       color: colors.cacheRead,
     },
@@ -979,7 +982,7 @@ function ShareBar(props: {
         {visible.map((segment) => (
           <View key={segment.label} className="flex-row items-center gap-1.5">
             <View className="size-2 rounded-sm" style={{ backgroundColor: segment.color }} />
-            <Text className="text-sm text-foreground-muted">{segment.label}</Text>
+            <Text className="shrink text-sm text-foreground-muted">{segment.label}</Text>
             <Text className="text-sm tabular-nums text-foreground">
               {props.metric === "tokens"
                 ? formatTokens(segment.value, locale)

@@ -11953,6 +11953,7 @@
   "b29c533ced7a7884": "Tokens procesados por día y proveedor",
   "5785fd3d7b2b3e8d": "Coste por día y proveedor",
   "5012753505e77a68": "Entrada",
+  "4ec39891019674df": "Lectura de caché (incluye estimación a tarifa de entrada)",
   "28b61d66af6934a2": "Lectura de caché",
   "8a51da6d48b38844": "Escritura de caché",
   "0d0ebe731397aaf5": "Salida",

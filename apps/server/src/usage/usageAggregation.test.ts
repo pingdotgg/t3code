@@ -6,7 +6,7 @@ import {
   resolveModelAliases,
   UsageAggregator,
 } from "./usageAggregation.ts";
-import type { RateTable } from "./usagePricing.ts";
+import { parseRateTable, type RateTable } from "./usagePricing.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
 const rates: RateTable = new Map([
@@ -167,6 +167,48 @@ describe("UsageAggregator", () => {
       ["2026-08-06", "2026-08-07T02:37:00.000Z"],
       ["2026-08-06", "2026-08-07T03:37:00.000Z"],
     ]);
+  });
+
+  it("keeps input-rate estimates for cache reads through direct and file rollups", () => {
+    const rateModel = "opencode_go/deepseek-v4.1-flash";
+    const options = {
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates: parseRateTable({
+        [rateModel]: { input_cost_per_token: 3e-7, output_cost_per_token: 1.2e-6 },
+      }),
+    };
+    const estimated = record({
+      provider: "opencode",
+      model: "deepseek-v4.1-flash",
+      rateModel,
+      totals: {
+        uncachedInputTokens: 1000,
+        cachedInputTokens: 1_000_000,
+        cacheCreationTokens: 0,
+        outputTokens: 200,
+        reasoningTokens: 0,
+      },
+    });
+    const uncached = { ...estimated, totals: { ...estimated.totals, cachedInputTokens: 0 } };
+    const direct = new UsageAggregator(options);
+    const cached = new UsageAggregator(options);
+    for (const row of [uncached, estimated, uncached]) {
+      direct.add(row);
+      for (const entry of preAggregateFileRecords([row], options).buckets) {
+        cached.addPreAggregated(entry);
+      }
+    }
+    const buckets = direct.finish().buckets;
+    expect(cached.finish().buckets).toEqual(buckets);
+    expect(buckets[0]).toMatchObject({
+      costUsd: expect.closeTo(0.30162, 6),
+      costSource: "modelPriced",
+      categoryCostUsd: { cacheRead: 0.3, cacheReadUsesInputRate: true },
+      unpricedRecords: 0,
+      pricedCachedInputTokens: 0,
+    });
   });
 
   it("keeps reported costs separate from cache savings coverage without a model rate", () => {

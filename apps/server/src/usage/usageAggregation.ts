@@ -374,6 +374,23 @@ export function makeUsageDayFormatter(timeZone: string): (timestampMs: number) =
   return makeDayFormatter(timeZone);
 }
 
+function addCategoryCost(bucket: MutableBucket, add: UsageCategoryCost | null): void {
+  if (add === null) return;
+  const sum = bucket.categoryCostUsd;
+  bucket.categoryCostUsd =
+    sum === null
+      ? add
+      : {
+          input: sum.input + add.input,
+          cacheRead: sum.cacheRead + add.cacheRead,
+          ...(sum.cacheReadUsesInputRate || add.cacheReadUsesInputRate
+            ? { cacheReadUsesInputRate: true }
+            : {}),
+          cacheWrite: sum.cacheWrite + add.cacheWrite,
+          output: sum.output + add.output,
+        };
+}
+
 function accumulateRecord(
   bucket: MutableBucket,
   record: UsageRecord,
@@ -389,19 +406,7 @@ function accumulateRecord(
   totals.outputTokens += record.totals.outputTokens;
   totals.reasoningTokens += record.totals.reasoningTokens;
   bucket.costUsd += priced.costUsd;
-  if (priced.categoryCostUsd !== null) {
-    const sum = bucket.categoryCostUsd;
-    const add = priced.categoryCostUsd;
-    bucket.categoryCostUsd =
-      sum === null
-        ? add
-        : {
-            input: sum.input + add.input,
-            cacheRead: sum.cacheRead + add.cacheRead,
-            cacheWrite: sum.cacheWrite + add.cacheWrite,
-            output: sum.output + add.output,
-          };
-  }
+  addCategoryCost(bucket, priced.categoryCostUsd);
   if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
   if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
   bucket.speedPremiumUsd += priced.speedPremiumUsd;
@@ -598,19 +603,7 @@ export class UsageAggregator {
     if (entry.sessionIds.some((id) => this.#ranByT3(entry.provider, id))) {
       bucket.t3CostUsd += entry.costUsd;
     }
-    if (entry.categoryCostUsd !== null) {
-      const sum = bucket.categoryCostUsd;
-      const add = entry.categoryCostUsd;
-      bucket.categoryCostUsd =
-        sum === null
-          ? add
-          : {
-              input: sum.input + add.input,
-              cacheRead: sum.cacheRead + add.cacheRead,
-              cacheWrite: sum.cacheWrite + add.cacheWrite,
-              output: sum.output + add.output,
-            };
-    }
+    addCategoryCost(bucket, entry.categoryCostUsd);
     bucket.fastCostUsd += entry.fastCostUsd;
     bucket.ultrafastCostUsd += entry.ultrafastCostUsd;
     bucket.speedPremiumUsd += entry.speedPremiumUsd;
@@ -756,6 +749,7 @@ export class UsageAggregator {
           ? {}
           : {
               categoryCostUsd: {
+                ...category,
                 input: roundUsd(category.input),
                 cacheRead: roundUsd(category.cacheRead),
                 cacheWrite: roundUsd(category.cacheWrite),

@@ -2707,6 +2707,7 @@
   "e08a6f51e72ab50f": "Coste",
   "79eeb28b12199fd3": "Por tipo",
   "5012753505e77a68": "Entrada",
+  "4ec39891019674df": "Lectura de caché (incluye estimación a tarifa de entrada)",
   "28b61d66af6934a2": "Lectura de caché",
   "8a51da6d48b38844": "Escritura de caché",
   "df402692553d8fd4": "Otra salida",

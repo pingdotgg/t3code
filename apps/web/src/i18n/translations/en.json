@@ -11429,6 +11429,7 @@
   "b29c533ced7a7884": "Daily processed tokens by provider",
   "5785fd3d7b2b3e8d": "Daily cost by provider",
   "5012753505e77a68": "Input",
+  "4ec39891019674df": "Cache read (includes input-rate estimate)",
   "28b61d66af6934a2": "Cache read",
   "8a51da6d48b38844": "Cache write",
   "0d0ebe731397aaf5": "Output",

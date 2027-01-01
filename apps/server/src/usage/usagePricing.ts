@@ -587,6 +587,8 @@ export function priceUsageWithCacheSavings(
     record.speed === "standard"
       ? 0
       : listCostUsd - sumCategories(costByCategory(record, ratesAt(rate, "standard", record)));
+  const cacheReadUsesInputRate =
+    reported === null && effectiveRates.cacheReadCostPerToken === null && listCost.cacheRead > 0;
   const scale = reported === null ? 1 : reported / listCostUsd;
   return {
     costUsd: reported ?? listCostUsd,
@@ -594,6 +596,7 @@ export function priceUsageWithCacheSavings(
     categoryCostUsd: {
       input: listCost.input * scale,
       cacheRead: listCost.cacheRead * scale,
+      ...(cacheReadUsesInputRate ? { cacheReadUsesInputRate } : {}),
       cacheWrite: listCost.cacheWrite * scale,
       output: listCost.output * scale,
     },

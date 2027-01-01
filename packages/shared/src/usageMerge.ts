@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_MERGE_COMPATIBLE_SINCE,
   type UsageBucket,
+  type UsageCategoryCost,
   type UsageProviderKind,
   type UsageSource,
   type UsageSourceFingerprint,
@@ -108,11 +109,7 @@ export class CacheSavings {
   }
 }
 
-export interface CategoryCost {
-  readonly input: number;
-  readonly cacheRead: number;
-  readonly cacheWrite: number;
-  readonly output: number;
+export interface CategoryCost extends UsageCategoryCost {
   readonly unsplit: number;
 }
 
@@ -594,6 +591,7 @@ export function mergeUsage(
   const savings = new CacheSavings();
   let providerReportedRecords = 0;
   let unpricedRecords = 0;
+  let cacheReadUsesInputRate = false;
   const categoryCost = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   const speedCost = { fast: 0, ultrafast: 0, premium: 0 };
 
@@ -666,6 +664,7 @@ export function mergeUsage(
       if (bucket.categoryCostUsd !== undefined) {
         categoryCost.input += bucket.categoryCostUsd.input;
         categoryCost.cacheRead += bucket.categoryCostUsd.cacheRead;
+        cacheReadUsesInputRate ||= bucket.categoryCostUsd.cacheReadUsesInputRate === true;
         categoryCost.cacheWrite += bucket.categoryCostUsd.cacheWrite;
         categoryCost.output += bucket.categoryCostUsd.output;
       }
@@ -819,6 +818,7 @@ export function mergeUsage(
     },
     categoryCost: {
       ...categoryCost,
+      ...(cacheReadUsesInputRate ? { cacheReadUsesInputRate } : {}),
       unsplit: Math.max(
         0,
         costUsd -
