@@ -1268,7 +1268,25 @@ describe("UsageService", () => {
               },
             },
           }) + "\n";
-        const original = call("a", "parent", "claude-example-7.3");
+        const start =
+          encodeUnknownJsonString({ type: "session.start", data: { sessionId: "parent" } }) + "\n";
+        const compaction = (id: string) =>
+          encodeUnknownJsonString({
+            type: "session.compaction_complete",
+            id,
+            timestamp: "2026-08-01T10:16:00Z",
+            data: {
+              tokensRemoved: 50000,
+              compactionTokensUsed: {
+                model: "summary-model",
+                inputTokens: 50,
+                cacheReadTokens: 30,
+                cacheWriteTokens: 5,
+                outputTokens: 7,
+              },
+            },
+          }) + "\n";
+        const original = start + call("a", "parent", "claude-example-7.3") + compaction("summary");
         const child = call("b", "child", "unknown-model");
         const fork = NodePath.join(root, "fork", "events.jsonl");
         yield* Effect.promise(async () => {
@@ -1311,7 +1329,16 @@ describe("UsageService", () => {
           assert.isEmpty(pending.buckets);
           yield* setAccess("allowed");
           const first = yield* read(service);
-          assert.lengthOf(first.buckets, 2);
+          assert.lengthOf(first.buckets, 3);
+          const summary = first.buckets.find((b) => b.model === "summary-model");
+          assert.strictEqual(summary?.records, 1);
+          assert.deepStrictEqual(summary?.totals, {
+            uncachedInputTokens: 15,
+            cachedInputTokens: 30,
+            cacheCreationTokens: 5,
+            outputTokens: 7,
+            reasoningTokens: 0,
+          });
           const priced = first.buckets.find((b) => b.model === "claude-example-7.3");
           assert.strictEqual(priced?.provider, "githubCopilot");
           assert.strictEqual(priced?.records, 2);
@@ -1328,9 +1355,11 @@ describe("UsageService", () => {
             1,
           );
           yield* service.awaitPersisted;
-          yield* Effect.promise(() => NodeFSP.appendFile(fork, call("e", "fork", "unknown-model")));
+          yield* Effect.promise(() =>
+            NodeFSP.appendFile(fork, call("e", "fork", "unknown-model") + compaction("next")),
+          );
           const restarted = yield* UsageService.make;
-          assert.strictEqual(totalOutputTokens(yield* read(restarted)), 80);
+          assert.strictEqual(totalOutputTokens(yield* read(restarted)), 94);
           yield* restarted.awaitPersisted;
           yield* setAccess("allowed", NodePath.join(home, "other-copilot"));
           const moved = yield* UsageService.make;

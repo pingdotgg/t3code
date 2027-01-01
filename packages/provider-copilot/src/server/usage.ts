@@ -16,35 +16,59 @@ import * as Schema from "effect/Schema";
 
 import type { CopilotSettings } from "../settings.ts";
 
-const Entry = Schema.Struct({
-  type: Schema.Literal("session.usage_record"),
-  id: Schema.NonEmptyString,
-  timestamp: Schema.String,
-  data: Schema.Struct({
-    usage: Schema.Struct({
-      accounting: Schema.Struct({ sourceSessionId: Schema.NonEmptyString }),
-      model: TrimmedNonEmptyString,
-      inputTokens: Schema.optional(Schema.Unknown),
-      outputTokens: Schema.optional(Schema.Unknown),
-      cacheReadTokens: Schema.optional(Schema.Unknown),
-      cacheWriteTokens: Schema.optional(Schema.Unknown),
-      reasoningTokens: Schema.optional(Schema.Unknown),
+const ScanState = Schema.Struct({ sessionId: Schema.mutableKey(Schema.String) });
+const Identity = { id: Schema.NonEmptyString, timestamp: Schema.String };
+const Tokens = {
+  model: TrimmedNonEmptyString,
+  inputTokens: Schema.optional(Schema.Unknown),
+  outputTokens: Schema.optional(Schema.Unknown),
+  cacheReadTokens: Schema.optional(Schema.Unknown),
+  cacheWriteTokens: Schema.optional(Schema.Unknown),
+  reasoningTokens: Schema.optional(Schema.Unknown),
+};
+const Entry = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("session.start"),
+    data: Schema.Struct({ sessionId: Schema.NonEmptyString }),
+  }),
+  Schema.Struct({
+    ...Identity,
+    type: Schema.Literal("session.usage_record"),
+    data: Schema.Struct({
+      usage: Schema.Struct({
+        ...Tokens,
+        accounting: Schema.Struct({ sourceSessionId: Schema.NonEmptyString }),
+      }),
     }),
   }),
-});
+  Schema.Struct({
+    ...Identity,
+    type: Schema.Literal("session.compaction_complete"),
+    data: Schema.Struct({ compactionTokensUsed: Schema.Struct(Tokens) }),
+  }),
+]);
 const decodeEntry = Schema.decodeUnknownOption(Entry);
 
 // Copilot uses dotted Claude versions where the API rate table uses dashes.
 const rateModel = (model: string) => model.replace(/^(claude-[a-z]+-\d+)\.(\d+)(?=-|$)/u, "$1-$2");
 
-function parseRecord(value: unknown): readonly UsageRecord[] {
+function parseRecord(value: unknown, state: typeof ScanState.Type): readonly UsageRecord[] {
   const decoded = decodeEntry(value);
   if (Option.isNone(decoded)) return [];
-  const {
-    timestamp,
-    id,
-    data: { usage },
-  } = decoded.value;
+  const entry = decoded.value;
+  if (entry.type === "session.start") {
+    state.sessionId = entry.data.sessionId;
+    return [];
+  }
+  // Compaction calls carry their own usage but omit the source session.
+  const { timestamp, id } = entry;
+  const usage =
+    entry.type === "session.usage_record" ? entry.data.usage : entry.data.compactionTokensUsed;
+  const sessionId =
+    entry.type === "session.usage_record"
+      ? entry.data.usage.accounting.sourceSessionId
+      : state.sessionId;
+  if (!sessionId) return [];
   const timestampMs = parseTimestampMs(timestamp);
   if (timestampMs === null) return [];
 
@@ -72,7 +96,7 @@ function parseRecord(value: unknown): readonly UsageRecord[] {
       timestampMs,
       model,
       ...(rate === model ? {} : { rateModel: rate }),
-      sessionId: usage.accounting.sourceSessionId,
+      sessionId,
       totals,
       // Copilot's cost is in premium requests. Usage prices the tokens at API rates.
       reportedCostUsd: null,
@@ -83,32 +107,36 @@ function parseRecord(value: unknown): readonly UsageRecord[] {
   ];
 }
 
-const format: TranscriptUsageFormat<unknown> = {
+const tokenFields = {
+  model: true,
+  inputTokens: true,
+  outputTokens: true,
+  cacheReadTokens: true,
+  cacheWriteTokens: true,
+  reasoningTokens: true,
+} as const;
+
+const format: TranscriptUsageFormat<typeof ScanState.Type> = {
+  state: { initial: () => ({ sessionId: "" }), schema: ScanState },
   selectFields: {
     type: true,
     id: true,
     timestamp: true,
     data: {
-      usage: {
-        accounting: { sourceSessionId: true },
-        model: true,
-        inputTokens: true,
-        outputTokens: true,
-        cacheReadTokens: true,
-        cacheWriteTokens: true,
-        reasoningTokens: true,
-      },
+      sessionId: true,
+      usage: { ...tokenFields, accounting: { sourceSessionId: true } },
+      compactionTokensUsed: tokenFields,
     },
   },
-  usageMarkers: ['"session.usage_record"'],
-  parseLine: (line) => {
+  usageMarkers: ['"session.start"', '"session.usage_record"', '"session.compaction_complete"'],
+  parseLine: (line, state) => {
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
     } catch {
       return [];
     }
-    return parseRecord(parsed);
+    return parseRecord(parsed, state);
   },
   parseProjected: parseRecord,
 };
