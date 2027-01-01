@@ -5,6 +5,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { findAssistantCitationText } from "./assistantCitations.ts";
+import { markdownMathRanges } from "./markdownMath.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 
 type MarkdownNode = Root | RootContent;
@@ -34,17 +35,21 @@ interface Piece {
     | { readonly kind: "escaped" | "code"; readonly start: number; readonly end: number };
 }
 
+type MathRanges = ReturnType<typeof markdownMathRanges>;
+
 function textSource(
   node: MarkdownNode,
   parent: MarkdownNode | null,
   markdown: string,
+  math: MathRanges,
 ): Piece["source"] {
   const start = node.position?.start.offset;
   const end = node.position?.end.offset;
   if (start === undefined || end === undefined || node.type !== "text") return undefined;
   const raw = markdown.slice(start, end);
   // Math changes the characters; an autolink's text is its URL.
-  if (raw.includes("$")) return undefined;
+  if (raw.includes("$") || math.some((range) => range.start < end && start < range.end))
+    return undefined;
   if (parent?.type === "link" && !markdown.startsWith("[", parent.position?.start.offset ?? 0))
     return undefined;
   // `[label]` and `[label][]` find their definition by the text a mark would change.
@@ -56,6 +61,7 @@ function collectPieces(
   node: MarkdownNode,
   parent: MarkdownNode | null,
   markdown: string,
+  math: MathRanges,
   pieces: Piece[],
 ): void {
   if (
@@ -81,7 +87,7 @@ function collectPieces(
     return;
   }
   if ("value" in node) {
-    const source = textSource(node, parent, markdown);
+    const source = textSource(node, parent, markdown, math);
     pieces.push(source ? { text: node.value, source } : { text: node.value });
     return;
   }
@@ -89,7 +95,7 @@ function collectPieces(
   const inline = INLINE_PARENTS.has(node.type);
   node.children.forEach((child, index) => {
     if (index > 0 && !inline) pieces.push({ text: "\n" });
-    collectPieces(child, node, markdown, pieces);
+    collectPieces(child, node, markdown, math, pieces);
   });
 }
 
@@ -103,7 +109,7 @@ export function highlightAssistantCitation(
   citation: Pick<AssistantCitation, "text" | "start" | "end" | "prefix" | "suffix">,
 ): string | null {
   const pieces: Piece[] = [];
-  collectPieces(parser.parse(markdown), null, markdown, pieces);
+  collectPieces(parser.parse(markdown), null, markdown, markdownMathRanges(markdown), pieces);
 
   // Whitespace collapses as in the citation's own offsets; `rawIndex` maps back to the pieces.
   let normalized = "";
