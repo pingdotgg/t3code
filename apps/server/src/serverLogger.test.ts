@@ -1,3 +1,5 @@
+import * as NodeUtil from "node:util";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -9,6 +11,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Tracer from "effect/Tracer";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestConsole from "effect/testing/TestConsole";
 
@@ -135,6 +139,36 @@ describe("ServerLoggerLive", () => {
       assert.notInclude(body, "ticket-secret");
       assert.notInclude(body, "proof-secret");
     }),
+  );
+
+  it.effect("prints the reason below a logged error without its connection ticket", () =>
+    Effect.gen(function* () {
+      const reason = new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({
+          request: HttpClientRequest.get("http://localhost:3773/ws?wsTicket=ticket-secret"),
+          cause: new Error("bad port"),
+        }),
+      });
+      yield* logInSpanThrough(
+        {},
+        Effect.logWarning("Connection failed", {
+          cause: new ExternalLauncherBrowserSpawnError({
+            target: "http://localhost:3773",
+            command: "xdg-open",
+            args: [],
+            cause: reason,
+          }),
+        }),
+      );
+
+      const printed = (yield* TestConsole.logLines)
+        .map((line) => (Array.isArray(line) ? NodeUtil.format(...line) : NodeUtil.format(line)))
+        .join("\n");
+      assert.include(printed, "command: 'xdg-open'");
+      assert.include(printed, "bad port");
+      assert.include(printed, "wsTicket=<redacted>");
+      assert.notInclude(printed, "ticket-secret");
+    }).pipe(Effect.provide(TestConsole.layer)),
   );
 
   describe("startup pairing URL", () => {
