@@ -267,6 +267,9 @@ export function makeCursorAgentOptions(input: {
     model: cursorSdkModelSelection(input.modelSelection, input.models, input.sdkModels),
     name: `T3 Code ${input.threadId}`,
     mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
+    // The SDK approves the agent's own mode switches and reports none of them, so only T3 sets
+    // the mode. The SDK keeps this per open agent, while T3 can change the mode on any turn.
+    disallowedTools: ["switchMode"],
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
