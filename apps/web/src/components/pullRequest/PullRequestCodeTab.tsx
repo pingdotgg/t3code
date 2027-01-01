@@ -892,7 +892,9 @@ function PullRequestCodeTab({
       (draft !== restored?.anchor ||
         (files.includes(draftFile) &&
           isLineInFileDiff(draftFile, draftAnchor.side, draftAnchor.line)))) ||
-      (draftFile === undefined && (loadedSlices.length === 0 || nextCursor !== null)));
+      (draftFile === undefined &&
+        diffQuery.error === null &&
+        (loadedSlices.length === 0 || nextCursor !== null)));
   const markedLines =
     isDraftOpen && draft !== null && draftFileKey !== null
       ? { id: draftFileKey, range: draft.range }

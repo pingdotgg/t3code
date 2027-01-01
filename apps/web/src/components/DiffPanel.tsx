@@ -1073,8 +1073,12 @@ export default function DiffPanel({
     collapsed:
       collapsedDiffFileKeys.has(fileKey) || fileDiff.cacheKey?.endsWith(":pending") === true,
   }));
+  // A file that failed to load keeps its placeholder, but nothing is on its way.
   const pendingFiles = renderableFiles.filter(
-    (file) => file.cacheKey?.endsWith(":pending") && isFileShown(file),
+    (file) =>
+      file.cacheKey?.endsWith(":pending") &&
+      isFileShown(file) &&
+      fileStates.get(resolveFileDiffPath(file))?.error !== true,
   );
   const allDiffFilesCollapsed = areAllDiffFilesCollapsed(shownFileKeys, collapsedDiffFileKeys);
   const diffLineStat = sourceLineStat ?? getDiffLineStat(renderableFiles);
