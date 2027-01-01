@@ -1800,6 +1800,56 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #70964 restart recovery tells the agent only about work this roster lists
+  it.effect("lists a background process Mistral Vibe started", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { agentId: "mistral-vibe" },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentInfo: { name: "@mistralai/mistral-vibe", version: "3.2.10" },
+            agentCapabilities: { loadSession: true },
+          }),
+          onPrompt: emitPrompt(
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "effect-1",
+              title: "Starting sleep 60",
+              kind: "execute",
+              status: "in_progress",
+              rawInput: { command: "sleep 60", description: "Run sleep command" },
+              _meta: { tool_name: "process.start", effect_kind: "process" },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "effect-1",
+              kind: "execute",
+              status: "completed",
+              content: [{ type: "content", content: { type: "text", text: "Started sleep 60" } }],
+              rawOutput: {
+                tool_name: "process.start",
+                processId: "process-1",
+                status: "running",
+                exitCode: null,
+              },
+              _meta: { tool_name: "process.start", effect_kind: "process" },
+            },
+            u.chunk("Started it in the background."),
+          ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "completed");
+      assert.deepEqual(
+        reg.harness
+          .eventsOf("provider_thread.updated")
+          .at(-1)
+          ?.providerThread.pendingBackgroundTasks?.map((task) => task.kind),
+        ["command"],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("lists nothing after a Stop restarts the agent, whatever the server still lists", () =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({
