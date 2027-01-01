@@ -47,7 +47,7 @@ import {
   useEnvironmentScopeDenied,
 } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { DisabledButtonOverlay, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { dismissKeyboard } from "../../ui/uikit.ts";
 import { accessLabel, LINK_ACCESS_CHOICES } from "../thread/LinkRequestCard.tsx";
@@ -166,6 +166,9 @@ export function LinkEnvironmentScreen() {
   };
 
   const selectedAccess = LINK_ACCESS_CHOICES.find((choice) => choice.access === draft.access);
+  const machineValue =
+    machine?.label ??
+    (selected === ANOTHER_ADDRESS ? m(msg("Another address…")) : m(msg("Choose a machine")));
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
@@ -202,16 +205,15 @@ export function LinkEnvironmentScreen() {
           <ValueRow
             key="picker"
             label={m(msg("Machine"))}
-            value={
-              machine?.label ??
-              (selected === ANOTHER_ADDRESS
-                ? m(msg("Another address…"))
-                : m(msg("Choose a machine")))
-            }
+            value={machineValue}
             {...(machines.length === 0 ? {} : { chevron: "menu" as const })}
             disabled={busy}
             menu={
-              machines.length === 0 ? undefined : (
+              machines.length === 0 ? (
+                <DisabledButtonOverlay
+                  accessibilityTitle={`${m(msg("Machine"))}, ${machineValue}`}
+                />
+              ) : (
                 <MenuOverlay
                   accessibilityTitle={m(msg("Machine"))}
                   items={[

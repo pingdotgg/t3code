@@ -11,7 +11,7 @@ import {
   serializeEditorDoc,
 } from "./richTextDoc.ts";
 
-type ListPaste = JSONContent & { wholeTasks?: boolean };
+type ListPaste = JSONContent & { wholeTasks?: JSONContent[] };
 
 /**
  * Several lines pasted at the start of a list item continue its list: a pasted list of the same
@@ -44,10 +44,21 @@ export function listToPaste(
       ...lines.map((line, index) => lineItem(line, index + 1)),
     ];
     if (list.type.name === "taskList" && lines.length > 0) {
-      return { type: list.type.name, content: items, wholeTasks: true };
+      return { type: list.type.name, content: items, wholeTasks: items.slice(0, -1) };
     }
   } else if (blocks.every((block) => block.type === "paragraph")) {
     items = blocks.map(lineItem);
+    // Plain lines fill an empty task, which keeps its own checkmark.
+    const fillsTask = !item.firstChild?.content.size;
+    if (
+      list.type.name === "taskList" &&
+      !fillsTask &&
+      blocks.length > 1 &&
+      !blocks.at(-1)?.content?.length
+    ) {
+      const wholeTasks = blocks.slice(0, -1).map((line, index) => lineItem(line, index + 1));
+      return { type: list.type.name, content: items, wholeTasks };
+    }
   } else {
     return undefined;
   }
@@ -88,7 +99,11 @@ export function pasteList(tr: Transaction, pastedList: ListPaste): void {
   const pasted = tr.doc.type.schema.nodeFromJSON(pastedList);
   if (pastedList.wholeTasks && tr.selection.empty && $from.index(-1) === 0) {
     // The final newline ends the pasted tasks. Leave the original item and its checkmark intact.
-    tr.insert($from.before(-1), pasted.content.content.slice(0, -1));
+    const { schema } = tr.doc.type;
+    tr.insert(
+      $from.before(-1),
+      pastedList.wholeTasks.map((task) => schema.nodeFromJSON(task)),
+    );
     return;
   }
   // Open edges join the first item to the caret's item and the last to the rest of it.
