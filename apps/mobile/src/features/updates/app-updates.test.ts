@@ -1,4 +1,4 @@
-import { AppState } from "react-native";
+import { AppState, type AppStateStatus } from "react-native";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -9,6 +9,80 @@ import {
   type AppUpdateClient,
   type AppUpdateEnvironment,
 } from "./app-updates";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
+import { createVoiceInputTarget } from "../voice-input/voiceInputSession";
+
+const voice = vi.hoisted(() => ({
+  finish: undefined as ((transcript: string) => void) | undefined,
+}));
+
+vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: vi.fn() }));
+vi.mock("../../native/voiceRecorder", () => ({ createVoiceRecorder: vi.fn() }));
+vi.mock("../../state/preferences", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  const AsyncResult = await import("effect/reactivity/AsyncResult");
+  return {
+    mobilePreferencesAtom: Atom.make(AsyncResult.success({})),
+    saveMobilePreferences: {},
+  };
+});
+vi.mock("../voice-input/voiceDestination", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    cloudVoiceKeysAtom: vi.fn(),
+    disconnectedVoiceDestinationAtom: Atom.make(null),
+    voiceGrantAtom: Atom.make(null),
+    voiceSpeechStatusAtom: vi.fn(),
+    voiceRouteAtom: Atom.make({
+      transcriber: {
+        prepare: async () => ({
+          locale: "en-US",
+          transcribe: () =>
+            new Promise<string>((resolve) => {
+              voice.finish = resolve;
+            }),
+        }),
+      },
+    }),
+  };
+});
+vi.mock("../showcase/nativeShowcaseScene", () => ({ getNativeShowcaseScene: () => null }));
+vi.mock("../../lib/audioSession", () => ({
+  acquireAudioSession: () => ({}),
+  activateAudioSession: async () => true,
+  releaseAudioSession: async () => {},
+}));
+vi.mock("expo-audio", () => ({
+  AudioModule: {
+    AudioRecorder: class {
+      uri = "file:///voice.m4a";
+      addListener = () => ({ remove: () => {} });
+      prepareToRecordAsync = async () => {};
+      record = () => {};
+      stop = async () => {};
+      release = () => {};
+      getStatus = () => ({ isRecording: false, durationMillis: 0 });
+      getAvailableInputs = () => [];
+    },
+  },
+  RecordingPresets: { HIGH_QUALITY: {} },
+  requestRecordingPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
+}));
+vi.mock("expo-file-system", () => ({
+  File: class {
+    delete() {}
+  },
+}));
+vi.mock("expo-keep-awake", () => ({
+  activateKeepAwakeAsync: async () => {},
+  deactivateKeepAwake: async () => {},
+}));
+vi.mock("react-native-reanimated", () => ({
+  makeMutable: (value: unknown) => ({ value, set: () => {} }),
+}));
+vi.mock("../../state/use-composer-drafts", () => ({ flushComposerDrafts: async () => {} }));
+vi.mock("../../state/thread-outbox", () => ({ flushThreadOutbox: async () => {} }));
 
 vi.mock("expo-updates", () => ({
   isEnabled: true,
@@ -22,6 +96,7 @@ vi.mock("react-native", () => ({
     currentState: "active",
     addEventListener: vi.fn(() => ({ remove: vi.fn() })),
   },
+  Platform: { OS: "ios" },
 }));
 
 function makeUpdateClient(overrides: Partial<AppUpdateClient> = {}): AppUpdateClient {
@@ -173,5 +248,49 @@ describe("installAppUpdateChecks", () => {
     dispose();
 
     expect(remove).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a downloaded update and dictation", () => {
+  it("keeps the transcript when the app is left while transcribing", async () => {
+    const listeners = new Set<(state: AppStateStatus) => void>();
+    vi.mocked(AppState.addEventListener).mockImplementation((_type, listener) => {
+      listeners.add(listener as (state: AppStateStatus) => void);
+      return { remove: () => listeners.delete(listener as (state: AppStateStatus) => void) };
+    });
+    const moveTo = async (state: AppStateStatus) => {
+      AppState.currentState = state;
+      for (const listener of Array.from(listeners)) listener(state);
+      await vi.dynamicImportSettled();
+    };
+    let draft = "Check";
+    const draftsAtReload: string[] = [];
+    const client = makeAvailableUpdateClient({
+      reloadAsync: vi.fn(async () => {
+        draftsAtReload.push(draft);
+      }),
+    });
+    await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral() });
+
+    const { session } = appAtomRegistry.get(voiceInputAtom);
+    await session.start(
+      createVoiceInputTarget(
+        "thread",
+        () => draft,
+        (text) => (draft = text),
+        { start: 5, end: 5 },
+      ),
+    );
+    const stopped = session.controller.stop();
+    await vi.waitFor(() => expect(voice.finish).toBeDefined());
+
+    await moveTo("background");
+    voice.finish!("the schedule");
+    await stopped;
+    await moveTo("active");
+    await moveTo("background");
+
+    await vi.waitFor(() => expect(client.reloadAsync).toHaveBeenCalled());
+    expect(draftsAtReload).toEqual(["Check the schedule"]);
   });
 });
