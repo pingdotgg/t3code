@@ -102,6 +102,8 @@ export type PreviewStreamInput =
       readonly keyCode?: number;
       /** Only for printable keys without Ctrl or Meta. */
       readonly text?: string;
+      /** A further down of a key still held, as the keyboard event reports it. */
+      readonly repeat?: boolean;
       readonly modifiers: number;
     }
   | { readonly type: "text"; readonly text: string }

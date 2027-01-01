@@ -4,6 +4,7 @@ import {
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
+  PREVIEW_UNLOAD_BINDING_PREFIX,
 } from "@t3tools/contracts/desktopBrowser";
 import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
@@ -152,6 +153,14 @@ const watchFrameDetach =
 
 type DownloadCopy = (source: string, fileName: string) => Effect.Effect<void>;
 
+interface RelayedKey {
+  readonly key: string;
+  readonly code: string;
+  /** CDP's modifier bits. */
+  readonly modifiers: number;
+  readonly sender: "agent" | "viewer";
+}
+
 interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
   readonly debuggee: DesktopBrowserTabDebugger;
@@ -177,8 +186,10 @@ interface AttachedTab {
    * but over some cross-site frames, such as a rounded one, only after the send has returned.
    */
   relayedPresses: number;
-  /** How many of those the agent sent; the rest are a viewer's. */
-  agentPresses: number;
+  /** The key downs among them, so a shortcut can tell its own key from one relayed to the page. */
+  readonly relayedKeys: Set<RelayedKey>;
+  /** How often the server began unloading the page to close it; it stays attached meanwhile. */
+  unloadsStarted: number;
   /** The guest's last press was made at this window, not relayed for the agent or a viewer. */
   pressedLocally: boolean;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
@@ -263,8 +274,16 @@ export class DesktopBrowserHost extends Context.Service<
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     /** Whether a person at this window made the page's last press; true for a page nothing relays to. */
     readonly pressedLocally: (source: Electron.WebContents) => boolean;
-    /** Whose relayed press is reaching the page right now; null when a press is made at this window. */
-    readonly relayedPress: (source: Electron.WebContents) => "agent" | "viewer" | null;
+    /**
+     * Whose relayed key down Electron is reporting as `input`, which is then no longer awaited;
+     * null for a key pressed at this window.
+     */
+    readonly takeRelayedKey: (
+      source: Electron.WebContents,
+      input: Electron.Input,
+    ) => "agent" | "viewer" | null;
+    /** How often the server began unloading the page to close it. */
+    readonly unloadsStarted: (source: Electron.WebContents) => number;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -711,14 +730,21 @@ export const make = Effect.gen(function* () {
         }
       };
       let pressSent = false;
-      const agentPress = fromAgent(owner) ? 1 : 0;
+      let relayedKey: RelayedKey | null = null;
       const beforeDispatch = () => {
         checkInput();
         if (fromAgent(owner) && claimsPage(method, params)) tab.agentOwnsPage = true;
         if (pressSent || !method.startsWith("Input.") || !RELAYED_PRESS.has(params["type"])) return;
         pressSent = true;
         tab.relayedPresses += 1;
-        tab.agentPresses += agentPress;
+        if (method !== "Input.dispatchKeyEvent") return;
+        relayedKey = {
+          key: String(params["key"] ?? "").toLowerCase(),
+          code: String(params["code"] ?? ""),
+          modifiers: typeof params["modifiers"] === "number" ? params["modifiers"] : 0,
+          sender: fromAgent(owner) ? "agent" : "viewer",
+        };
+        tab.relayedKeys.add(relayedKey);
       };
       // Input can wait its turn or be refused, and a person's press until then is still theirs.
       checkInput();
@@ -757,7 +783,7 @@ export const make = Effect.gen(function* () {
           ).finally(() => {
             if (!pressSent) return;
             tab.relayedPresses -= 1;
-            tab.agentPresses -= agentPress;
+            if (relayedKey) tab.relayedKeys.delete(relayedKey);
           }));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
@@ -770,6 +796,12 @@ export const make = Effect.gen(function* () {
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
+          if (
+            method === "Runtime.addBinding" &&
+            String(params["name"]).startsWith(PREVIEW_UNLOAD_BINDING_PREFIX)
+          ) {
+            tab.unloadsStarted += 1;
+          }
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
             sessionId === undefined && method === "Page.startScreencast"
@@ -974,7 +1006,8 @@ export const make = Effect.gen(function* () {
       agentLedAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
       relayedPresses: 0,
-      agentPresses: 0,
+      relayedKeys: new Set(),
+      unloadsStarted: 0,
       pressedLocally: false,
       onLocalInput: (_event, input) => {
         if (!LOCAL_PRESS.has(input.type)) return;
@@ -1207,11 +1240,24 @@ export const make = Effect.gen(function* () {
     return tab === undefined || tab.pressedLocally;
   };
 
-  const relayedPress = (source: Electron.WebContents) => {
+  const takeRelayedKey = (source: Electron.WebContents, input: Electron.Input) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    if (tab === undefined || tab.relayedPresses === 0) return null;
-    return tab.agentPresses > 0 ? "agent" : "viewer";
+    if (tab === undefined) return null;
+    const modifiers =
+      (input.alt ? 1 : 0) | (input.control ? 2 : 0) | (input.meta ? 4 : 0) | (input.shift ? 8 : 0);
+    const key = input.key.toLowerCase();
+    for (const relayed of tab.relayedKeys) {
+      if (relayed.modifiers !== modifiers) continue;
+      if (relayed.key !== key && (relayed.code === "" || relayed.code !== input.code)) continue;
+      tab.relayedKeys.delete(relayed);
+      return relayed.sender;
+    }
+    return null;
   };
+
+  const unloadsStarted = (source: Electron.WebContents) =>
+    [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source)
+      ?.unloadsStarted ?? 0;
 
   let latestSubscription = 0;
   const announceAll = Effect.suspend(() => {
@@ -1264,7 +1310,8 @@ export const make = Effect.gen(function* () {
     personTookPage,
     agentLedPage,
     pressedLocally,
-    relayedPress,
+    takeRelayedKey,
+    unloadsStarted,
   });
 });
 

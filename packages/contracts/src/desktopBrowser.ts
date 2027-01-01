@@ -54,3 +54,6 @@ export const DesktopBrowserCommand = Schema.Union([
   }),
 ]);
 export type DesktopBrowserCommand = typeof DesktopBrowserCommand.Type;
+
+/** The server adds a page binding with this prefix as it starts unloading a desktop tab to close it. */
+export const PREVIEW_UNLOAD_BINDING_PREFIX = "__t3PreviewUnloaded";

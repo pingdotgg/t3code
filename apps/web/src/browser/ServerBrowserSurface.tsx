@@ -936,6 +936,7 @@ export function ServerBrowserSurface(props: {
       code: event.code,
       keyCode: event.keyCode,
       ...(action === "down" && text !== undefined ? { text } : {}),
+      ...(action === "down" && event.repeat ? { repeat: true } : {}),
       modifiers: previewStreamModifiers(event),
     });
     // Some Android keyboards edit the textarea even when keydown is prevented.

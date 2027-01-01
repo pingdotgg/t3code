@@ -2196,8 +2196,16 @@ it.effect(
         expect(contexts[0]!.page.viewportSize()).toEqual({ width: 1000, height: 700 });
 
         yield* viewer.input({ type: "key", action: "down", key: "Control", code: "ControlLeft" });
-        // A held key sends further downs; the page and the desktop's shortcuts need to tell.
+        // A further down is a repeat only when the viewer's keyboard says so: macOS sends no keyup
+        // for a letter pressed with Command, so a second down can be a new press.
         yield* viewer.input({ type: "key", action: "down", key: "Control", code: "ControlLeft" });
+        yield* viewer.input({
+          type: "key",
+          action: "down",
+          key: "Control",
+          code: "ControlLeft",
+          repeat: true,
+        });
         expect(
           session.send.mock.calls.flatMap(([method, input]) => {
             const sent = input as { key?: string; autoRepeat?: boolean } | undefined;
@@ -2205,7 +2213,7 @@ it.effect(
               ? [sent.autoRepeat]
               : [];
           }),
-        ).toEqual([undefined, true]);
+        ).toEqual([undefined, undefined, true]);
         yield* viewer.input({ type: "key", action: "up", key: "Control", code: "ControlLeft" });
         yield* viewer.input({
           type: "mouse",

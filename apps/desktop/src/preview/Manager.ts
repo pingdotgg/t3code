@@ -1733,18 +1733,26 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         return;
       }
       if (isPreviewRefreshShortcut(input, hostPlatform)) {
-        const relayed = browserHost.relayedPress(wc);
+        const relayed = browserHost.takeRelayedKey(wc, input);
         // An agent's key is the page's. A viewer on another device types without this window's focus.
         if (relayed === "agent" || (relayed === null && !holdsKeyboardFocus(wc))) return;
         event.preventDefault();
         if (input.isAutoRepeat) return;
+        const unloads = browserHost.unloadsStarted(wc);
         runFork(
           leaveBusyPage(wc).pipe(
             Effect.andThen(Ref.get(attachedRef)),
             Effect.andThen((attached) =>
               attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
-                // The probe can outlast the guest: a replaced one no longer shows this tab.
-                if (attached.get(wc.id)?.attachmentId !== attachmentId || wc.isDestroyed()) return;
+                // The probe can outlast the guest: a replaced one no longer shows this tab, and
+                // one the server began closing meanwhile must not load its page again.
+                if (
+                  attached.get(wc.id)?.attachmentId !== attachmentId ||
+                  wc.isDestroyed() ||
+                  browserHost.unloadsStarted(wc) !== unloads
+                ) {
+                  return;
+                }
                 leavingGuests.add(wc.id);
                 wc.reload();
               }),
