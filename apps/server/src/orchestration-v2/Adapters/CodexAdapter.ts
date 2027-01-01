@@ -103,7 +103,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import {
-  rewriteOutsideExpandedAssistantCitations,
+  rewriteUserTextOfExpandedCitations,
   userTextSegmentsOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
 import { matchSkillMentions, SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
@@ -566,7 +566,7 @@ function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declin
  * Codex only parses `$name` as a skill mention.
  */
 function codexSkillMentionText(text: string): string {
-  return rewriteOutsideExpandedAssistantCitations(text, (segment) =>
+  return rewriteUserTextOfExpandedCitations(text, (segment) =>
     segment.replace(SKILL_MENTION_PATTERN, "$1$$$2"),
   );
 }
@@ -2956,7 +2956,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const waitForMentionedPlugin = (text: string) =>
           text.includes(":") &&
           userTextSegmentsOfExpandedCitations(text).some((segment) =>
-            matchSkillMentions(segment).some(({ name }) => name.includes(":")),
+            segment.matchAll(SKILL_MENTION_PATTERN).some((match) => match[2]?.includes(":")),
           )
             ? pluginSkillsReady
             : Effect.void;
@@ -10728,7 +10728,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Declining runs the message as the next turn.
               if (
                 userTextSegmentsOfExpandedCitations(turnInput.message.text).some(
-                  (segment) => matchSkillMentions(segment).length > 0,
+                  (segment) => segment.search(SKILL_MENTION_PATTERN) !== -1,
                 ) &&
                 steerInvokesCodexSkill(
                   turnInput.message.text,

@@ -24,13 +24,6 @@ const FILE_CHANGE_TOOLS = new Set<string>(piMcpConfig.FILE_CHANGE_TOOLS);
 
 type RuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 
-type InlineCitationComment = { readonly text: string; readonly code: number[] };
-type InlineCitationRange = {
-  readonly start: number;
-  readonly end: number;
-  readonly comments: InlineCitationComment[];
-};
-
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 type JsonRpcResponse = {
@@ -50,44 +43,6 @@ type McpTool = {
 function env(name: string): string | undefined {
   const value = process.env[name];
   return value && value.length > 0 ? value : undefined;
-}
-
-function parseInlineCitationRanges(value: string | undefined): InlineCitationRange[] {
-  if (value === undefined) return [];
-  try {
-    const parsed: unknown = JSON.parse(decodeURIComponent(value));
-    if (!Array.isArray(parsed)) return [];
-    return parsed.flatMap((range): InlineCitationRange[] => {
-      const record =
-        typeof range === "object" && range !== null
-          ? (range as Record<string, unknown>)
-          : undefined;
-      if (
-        record === undefined ||
-        typeof record.start !== "number" ||
-        typeof record.end !== "number" ||
-        !Array.isArray(record.comments)
-      )
-        return [];
-      const comments = record.comments.flatMap((comment): InlineCitationComment[] => {
-        const commentRecord =
-          typeof comment === "object" && comment !== null
-            ? (comment as Record<string, unknown>)
-            : undefined;
-        if (
-          commentRecord === undefined ||
-          typeof commentRecord.text !== "string" ||
-          !Array.isArray(commentRecord.code) ||
-          commentRecord.code.some((offset: unknown) => typeof offset !== "number")
-        )
-          return [];
-        return [{ text: commentRecord.text, code: commentRecord.code as number[] }];
-      });
-      return [{ start: record.start, end: record.end, comments }];
-    });
-  } catch {
-    return [];
-  }
 }
 
 function runtimeMode(): RuntimeMode {
@@ -397,26 +352,21 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Mentions in inline handoff history are history, not this turn's skill, and `$name` in code is a
-  // variable. T3 parses the code, as start and end offsets after the history. Both are for the next
-  // input only, and only if no other extension changed its length, or they could hide a skill.
+  // variable. T3 parses the code and quoted replies, as start and end offsets after the history, and
+  // sends the `$name`s in the user's comments on those quotes. All are for the next input only, and
+  // only if no other extension changed its length, or they could hide a skill.
   let inlineContext:
-    | { length: number; promptLength: number; code: number[]; citations: InlineCitationRange[] }
+    | { length: number; promptLength: number; skips: number[]; commentMentions: string[] }
     | undefined;
   pi.registerCommand(piMcpConfig.INLINE_CONTEXT_COMMAND, {
     description: "Tell T3 Code's skill loader which parts of the next prompt name no skill",
     handler: async (args) => {
       const parts = args.trim().split(" ");
-      const citationMarker = parts.indexOf("--citations");
-      const numeric = citationMarker === -1 ? parts : parts.slice(0, citationMarker);
-      const [length = 0, promptLength = 0, ...code] = numeric.map(Number);
-      inlineContext = {
-        length,
-        promptLength,
-        code,
-        citations: parseInlineCitationRanges(
-          citationMarker === -1 ? undefined : parts[citationMarker + 1],
-        ),
-      };
+      const mentionsFrom = parts.findIndex((part) => /^\p{Sc}/u.test(part));
+      const offsets = mentionsFrom === -1 ? parts : parts.slice(0, mentionsFrom);
+      const [length = 0, promptLength = 0, ...skips] = offsets.map(Number);
+      const commentMentions = parts.slice(offsets.length);
+      inlineContext = { length, promptLength, skips, commentMentions };
     },
   });
 
@@ -426,51 +376,39 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const context = inlineContext?.promptLength === event.text.length ? inlineContext : undefined;
     inlineContext = undefined;
     const ownText = event.text.slice(context?.length ?? 0);
-    const code = context?.code ?? [];
-    const citationRanges = context?.citations ?? [];
+    const skips = context?.skips ?? [];
     if (!/\p{Sc}/u.test(ownText)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    const loadMentions = async (
-      text: string,
-      codeRanges: number[] = [],
-      skipCitationRanges = false,
-    ) => {
-      let passed = 0;
-      for (const match of text.matchAll(PI_SKILL_MENTION_PATTERN)) {
-        if (
-          skipCitationRanges &&
-          citationRanges.some(({ start, end }) => match.index >= start && match.index < end)
-        )
-          continue;
-        // Inside a range, an odd number of its sorted boundaries has passed.
-        while (codeRanges[passed] !== undefined && codeRanges[passed]! <= match.index) passed++;
-        if (passed % 2 === 1) continue;
-        // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
-        const token = match[1] ?? "";
-        let end = token.length;
-        while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
-        const name = token.slice(0, end);
-        if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
-        const command = commands.find((candidate) => candidate.name === "skill:" + name);
-        if (command === undefined) continue;
-        seen.add(name);
-        const path = command.sourceInfo.path;
-        try {
-          const body = stripFrontmatter(await NodeFSP.readFile(path, "utf8")).trim();
-          blocks.push(
-            `<skill name="${name}" location="${path}">\nReferences are relative to ${NodePath.dirname(path)}.\n\n${body}\n</skill>`,
-          );
-        } catch {
-          ctx.ui.notify(`Could not load skill ${name} from ${path}.`, "error");
-        }
+    const tokens: string[] = [];
+    let passed = 0;
+    for (const match of ownText.matchAll(PI_SKILL_MENTION_PATTERN)) {
+      // Inside a range, an odd number of its sorted boundaries has passed.
+      while (skips[passed] !== undefined && skips[passed]! <= match.index) passed++;
+      if (passed % 2 === 0) tokens.push(match[1] ?? "");
+    }
+    tokens.push(...(context?.commentMentions ?? []).map((mention) => mention.slice(1)));
+    for (const token of tokens) {
+      // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
+      let end = token.length;
+      while (end > 0 && PI_SKILL_TRAILING_PUNCTUATION.has(token.charAt(end - 1))) end--;
+      const name = token.slice(0, end);
+      if (name === "" || seen.has(name) || PI_CURRENCY_NAME_PATTERN.test(name)) continue;
+      const command = commands.find((candidate) => candidate.name === "skill:" + name);
+      if (command === undefined) continue;
+      seen.add(name);
+      const path = command.sourceInfo.path;
+      try {
+        const body = stripFrontmatter(await NodeFSP.readFile(path, "utf8")).trim();
+        blocks.push(
+          `<skill name="${name}" location="${path}">\nReferences are relative to ${NodePath.dirname(path)}.\n\n${body}\n</skill>`,
+        );
+      } catch {
+        ctx.ui.notify(`Could not load skill ${name} from ${path}.`, "error");
       }
-    };
-    await loadMentions(ownText, code, true);
-    for (const { comments } of citationRanges)
-      for (const { text, code: commentCode } of comments) await loadMentions(text, commentCode);
+    }
     if (blocks.length === 0) return;
     return {
       action: "transform",

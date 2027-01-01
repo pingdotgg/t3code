@@ -18,7 +18,8 @@ export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
-// Tells the extension how much of the next prompt is handed-off history: "<history length> <prompt length>".
+// Tells the extension what in the next prompt names no skill, and the mentions in quote comments:
+// "<history length> <prompt length> [<start> <end>]... [$name]...".
 export const PI_T3_INLINE_CONTEXT_COMMAND = "t3-inline-context";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction

@@ -9,7 +9,7 @@ import type {
   ToolCall,
 } from "@cursor/sdk";
 import {
-  rewriteOutsideExpandedAssistantCitations,
+  rewriteUserTextOfExpandedCitations,
   splitsSurrogatePair,
   userTextSegmentsOfExpandedCitations,
 } from "@t3tools/shared/assistantCitations";
@@ -71,6 +71,7 @@ import {
   cursorSlashSkillNames,
   discoverCursorSkills,
   hasCursorSkillMention,
+  hasCursorSlashSkill,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
@@ -3085,30 +3086,30 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           const ownText = rawText.slice(inlineContextLength);
           if (
             !userTextSegmentsOfExpandedCitations(ownText).some(
-              (segment) =>
-                hasCursorSkillMention(segment) || cursorSlashSkillNames(segment).size > 0,
+              (segment) => hasCursorSkillMention(segment) || hasCursorSlashSkill(segment),
             )
           )
             return rawText;
           const skillsByName = yield* Cache.get(cursorSkills, cwd);
-          const text = rewriteOutsideExpandedAssistantCitations(ownText, (segment) =>
-            rewriteCursorSkillMentions(segment, new Set(skillsByName.keys())),
+          const skillNames = new Set(skillsByName.keys());
+          const text = rewriteUserTextOfExpandedCitations(ownText, (segment) =>
+            rewriteCursorSkillMentions(segment, skillNames),
           );
-          const invoked = yield* Effect.forEach(
-            new Set(
-              userTextSegmentsOfExpandedCitations(text).flatMap((segment) => [
-                ...cursorSlashSkillNames(segment),
-              ]),
+          const userOnlyNames = new Set(
+            [...skillsByName].flatMap(([name, skill]) =>
+              skill.userInvocationOnly === true ? [name] : [],
             ),
-            (name) => {
-              const skill = skillsByName.get(name);
-              return skill?.userInvocationOnly === true
-                ? fileSystem.readFileString(skill.path).pipe(
-                    Effect.map((contents) => [{ name, contents }]),
-                    Effect.orElseSucceed(() => []),
-                  )
-                : Effect.succeed([]);
-            },
+          );
+          const invokedNames = new Set(
+            userTextSegmentsOfExpandedCitations(text).flatMap((segment) =>
+              cursorSlashSkillNames(segment, userOnlyNames),
+            ),
+          );
+          const invoked = yield* Effect.forEach(invokedNames, (name) =>
+            fileSystem.readFileString(skillsByName.get(name)!.path).pipe(
+              Effect.map((contents) => [{ name, contents }]),
+              Effect.orElseSucceed(() => []),
+            ),
           );
           return appendCursorInvokedSkills(
             rawText.slice(0, inlineContextLength) + text,

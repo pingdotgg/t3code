@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+
 import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
 
 const skillPath = (name: string) => `/home/me/.claude/skills/${name}/SKILL.md`;
@@ -13,35 +15,19 @@ const skillMap = (names: Iterable<string>) =>
 
 const SKILLS = skillMap(["2spec", "implement", "review", "re-release-version"]);
 
-const citation = {
-  version: 1 as const,
-  environmentId: "environment" as never,
-  threadId: "thread" as never,
-  messageId: "message" as never,
-  text: "You can run $review to check this.",
-  start: 0,
-  end: 34,
-  prefix: "",
-  suffix: "",
-};
-
-const secondCitation = {
-  ...citation,
-  messageId: "message-2" as never,
-  text: "The second quote is also relevant.",
-};
-
-const expandedCitation = (comment?: string) =>
-  expandAssistantCitationsForProvider(
-    serializeAssistantCitation(comment === undefined ? citation : { ...citation, comment }),
-  );
-
-const expandedSecondCitation = (comment?: string) =>
-  expandAssistantCitationsForProvider(
-    serializeAssistantCitation(
-      comment === undefined ? secondCitation : { ...secondCitation, comment },
-    ),
-  );
+const quote = (comment?: string) =>
+  serializeAssistantCitation({
+    version: 1,
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("thread"),
+    messageId: MessageId.make("message"),
+    text: "Run $review on it.",
+    start: 0,
+    end: 18,
+    prefix: "",
+    suffix: "",
+    ...(comment === undefined ? {} : { comment }),
+  });
 
 describe("planClaudeSkillDispatch", () => {
   // regression: #9128 skills picked from the composer did not run
@@ -106,84 +92,25 @@ describe("planClaudeSkillDispatch", () => {
     });
   });
 
-  it("does not dispatch a skill named only inside an expanded assistant citation", () => {
-    expect(planClaudeSkillDispatch(`What does this mean?\n\n${expandedCitation()}`, SKILLS)).toBe(
-      undefined,
-    );
-  });
+  it("dispatches from the user's prose and quote comments, never from the quote", () => {
+    const plan = (text: string) =>
+      planClaudeSkillDispatch(expandAssistantCitationsForProvider(text), SKILLS);
+    expect(plan(`${quote()} What does this mean?`)).toBeUndefined();
+    expect(plan(quote("```\n$review\n```"))).toBeUndefined();
 
-  it("keeps citation JSON intact when dispatching a user skill before a citation", () => {
-    const prompt = `$review the quote\n\n${expandedCitation()}`;
-    const result = planClaudeSkillDispatch(prompt, SKILLS);
-    expect(result?.commandText).toBe("/review the quote\n\n[assistant-quote-1]");
-    expect(result?.leadingText).toContain("<assistant_citations>");
-    expect(result?.leadingText).toContain("You can run $review to check this.");
-    expect(result?.leadingText).not.toContain("/review to check this");
-  });
-
-  it("dispatches a skill in a citation comment without passing the JSON as arguments", () => {
-    const result = planClaudeSkillDispatch(expandedCitation("$review check this"), SKILLS);
-    expect(result?.commandText).toBe("/review check this");
-    expect(result?.leadingText).toContain("<assistant_citations>");
-    expect(result?.leadingText).toContain("You can run $review to check this.");
-  });
-
-  it("keeps inline comment-less citations intact without inserting blank lines", () => {
-    const marker = serializeAssistantCitation(citation);
-    const prompt = expandAssistantCitationsForProvider(`$review ${marker} carefully`);
-    const result = planClaudeSkillDispatch(prompt, SKILLS);
-    expect(result?.commandText).toBe("/review [assistant-quote-1] carefully");
-  });
-
-  it("does not fabricate a whitespace boundary after a commented citation marker", () => {
-    const marker = serializeAssistantCitation({ ...citation, comment: "note" });
-    const prompt = expandAssistantCitationsForProvider(`${marker}$review`);
-    expect(planClaudeSkillDispatch(prompt, SKILLS)).toBeUndefined();
-  });
-
-  it("keeps each citation comment's Markdown code-fence state independent", () => {
-    const first = expandedCitation("```sh\nexample");
-    const second = expandedSecondCitation("$review this");
-    expect(planClaudeSkillDispatch(`${first}\n\n${second}`, SKILLS)?.commandText).toBe(
-      "/review this",
-    );
-
-    const fencedSecond = expandedSecondCitation("```\n$review\n```");
-    expect(planClaudeSkillDispatch(`${first}\n\n${fencedSecond}`, SKILLS)).toBeUndefined();
-    expect(
-      planClaudeSkillDispatch(expandedCitation("```sh\n$review\n```"), SKILLS),
-    ).toBeUndefined();
-  });
-
-  it("preserves inline citation order when selecting the final Claude skill", () => {
-    const marker = serializeAssistantCitation({ ...citation, comment: "$review this" });
-    const prompt = expandAssistantCitationsForProvider(`${marker} then $implement now`);
-    const result = planClaudeSkillDispatch(prompt, SKILLS);
-    expect(result?.commandText).toBe("/implement now");
-    expect(result?.leadingText).toContain("/review this then /implement now");
-
-    const tightMarker = serializeAssistantCitation({ ...citation, comment: "use $review" });
-    const tightPrompt = expandAssistantCitationsForProvider(`${tightMarker}now please`);
-    const tightResult = planClaudeSkillDispatch(tightPrompt, SKILLS);
-    expect(tightResult?.commandText).toBe("/review now please");
-    expect(tightResult?.leadingText).toContain("use /review now please");
-    expect(tightResult?.leadingText).not.toContain("/reviewnow");
-  });
-
-  it("keeps every expanded citation block when dispatching across joined steers", () => {
-    const prompt = `$review first quote\n\n${expandedCitation()}\n\nAlso fix ${expandedSecondCitation()}`;
-    const result = planClaudeSkillDispatch(prompt, SKILLS);
-    expect(result?.commandText).toContain("[assistant-quote-1]");
-    expect(result?.leadingText).toContain("<assistant_citations>");
-    expect(result?.leadingText).toContain('"message-2"');
-  });
-
-  it("applies the inline-history offset before removing citation blocks", () => {
-    const history = `${expandedCitation()}\n\n`;
-    const result = planClaudeSkillDispatch(`${history}$review the diff`, SKILLS, history.length);
-    expect(result).toEqual({
-      leadingText: history.trim(),
-      commandText: "/review the diff",
+    const prose = expandAssistantCitationsForProvider(`$implement ${quote()}`);
+    expect(planClaudeSkillDispatch(prose, SKILLS)).toEqual({
+      leadingText: undefined,
+      commandText: prose.replace("$implement", "/implement"),
     });
+
+    const comment = plan(quote("please $implement this"));
+    expect(comment?.commandText).toBe("/implement this");
+    expect(comment?.leadingText).toContain('"text": "Run $review on it."');
+    expect(comment?.leadingText).toContain('"comment": "please /implement this"');
+
+    const both = plan(`$implement ${quote("$re-release-version first")}`);
+    expect(both?.commandText).toMatch(/^\/implement \[assistant-quote-1\]/);
+    expect(both?.leadingText).toContain('"comment": "/re-release-version first"');
   });
 });

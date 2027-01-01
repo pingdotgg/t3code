@@ -4,14 +4,11 @@ import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchem
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
-  expandedAssistantCitationRanges,
   expandAssistantCitationsForProvider,
   formatAssistantCitationHref,
   parseAssistantCitationHref,
-  reindexExpandedAssistantCitationIds,
-  rewriteOutsideExpandedAssistantCitations,
+  rewriteUserTextOfExpandedCitations,
   serializeAssistantCitation,
-  userTextPartsOfExpandedCitations,
   userTextSegmentsOfExpandedCitations,
   withAssistantCitationComment,
 } from "./assistantCitations.ts";
@@ -143,76 +140,21 @@ describe("assistant citation references", () => {
     expect(expanded).not.toContain("t3-citation://");
   });
 
-  it("returns expanded citation ranges with only user-authored comments", () => {
-    const marker = serializeAssistantCitation({ ...citation, comment: "$review this" });
-    const expanded = expandAssistantCitationsForProvider(`Before ${marker}`);
-    const [range] = expandedAssistantCitationRanges(expanded);
-    expect(range).toBeDefined();
-    expect(expanded.slice(range!.start, range!.end)).toContain("<assistant_citations>");
-    expect(range?.citations).toStrictEqual([{ id: "assistant-quote-1", comment: "$review this" }]);
-  });
-
-  it("places non-empty citation comments at their markers without injecting blanks for comment-less quotes", () => {
-    const commented = serializeAssistantCitation({ ...citation, comment: "$review this" });
-    const expandedCommented = expandAssistantCitationsForProvider(
-      `${commented} then $implement now`,
-    );
-    expect(
-      userTextPartsOfExpandedCitations(expandedCommented).map(({ text, citationComment }) => [
-        text,
-        citationComment,
-      ]),
-    ).toEqual([
-      ["[assistant-quote-1]", false],
-      ["$review this", true],
-      [" then $implement now", false],
+  it("separates what the user wrote from the quotes and rewrites only that", () => {
+    const quote = { ...citation, text: "Run $review.", comment: "```sh\n$review" };
+    const first = expandAssistantCitationsForProvider(`Why? ${serializeAssistantCitation(quote)}`);
+    const expanded = `${first}\n\nThen $review`;
+    expect(userTextSegmentsOfExpandedCitations(expanded)).toEqual([
+      "Why? [assistant-quote-1]",
+      "\n\nThen $review",
+      "```sh\n$review",
     ]);
-
-    const commentless = serializeAssistantCitation(citation);
-    const expandedCommentless = expandAssistantCitationsForProvider(
-      `$review ${commentless} carefully`,
+    const rewritten = rewriteUserTextOfExpandedCitations(expanded, (text) =>
+      text.replace("$review", "/review"),
     );
-    expect(userTextPartsOfExpandedCitations(expandedCommentless)).toEqual([
-      { text: "$review [assistant-quote-1] carefully", citationComment: false },
-    ]);
-
-    const adjacent = serializeAssistantCitation({ ...citation, comment: "note" });
-    const expandedAdjacent = expandAssistantCitationsForProvider(`${adjacent}$review`);
-    expect(userTextSegmentsOfExpandedCitations(expandedAdjacent)).toEqual([
-      "[assistant-quote-1]$review",
-      "note",
-    ]);
-  });
-
-  it("rewrites citation comments without touching quoted fields", () => {
-    const expanded = expandAssistantCitationsForProvider(
-      serializeAssistantCitation({
-        ...citation,
-        text: "Quoted $review text",
-        comment: "Please $review this",
-      }),
-    );
-
-    const rewritten = rewriteOutsideExpandedAssistantCitations(expanded, (text) =>
-      text.replace(/\$review/g, "/review"),
-    );
-
-    expect(rewritten).toContain('"text": "Quoted $review text"');
-    expect(rewritten).toContain('"comment": "Please /review this"');
-  });
-
-  it("reindexes citation blocks expanded independently before joining", () => {
-    const first = expandAssistantCitationsForProvider(serializeAssistantCitation(citation));
-    const second = expandAssistantCitationsForProvider(
-      serializeAssistantCitation({ ...citation, messageId: MessageId.make("assistant-two") }),
-    );
-
-    const reindexed = reindexExpandedAssistantCitationIds(`${first}\n\n${second}`);
-
-    expect(reindexed).toMatch(/^\[assistant-quote-1\][\s\S]*\n\n\[assistant-quote-2\]/);
-    expect(reindexed.match(/"id": "assistant-quote-[12]"/g)).toEqual([
-      '"id": "assistant-quote-1"',
-      '"id": "assistant-quote-2"',
+    expect(rewritten.endsWith("</assistant_citations>\n\nThen /review")).toBe(true);
+    expect(readProviderContext(rewritten)).toEqual([
+      { id: "assistant-quote-1", citation: { ...quote, comment: "```sh\n/review" } },
     ]);
   });
 

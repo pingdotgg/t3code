@@ -1715,23 +1715,25 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       });
       const turn = yield* thread.startTurn("Work.");
       yield* turn.awaitStarted();
-      const cite = (comment: string) =>
+      const cite = (comment: string, text = "My attempt to invoke $zebra-probe was blocked.") =>
         expandAssistantCitationsForProvider(
           serializeAssistantCitation({
             version: 1,
             environmentId: EnvironmentId.make("environment-1"),
             threadId: ThreadId.make("thread-1"),
             messageId: MessageId.make("message-1"),
-            text: "My attempt to invoke $zebra-probe was blocked.",
+            text,
             start: 0,
-            end: 46,
-            prefix: "Use $zebra-probe now. ",
-            suffix: " Then $zebra-probe again.",
+            end: text.length,
+            prefix: "",
+            suffix: "",
             comment,
           }),
         );
       const steered = yield* turn.steer(cite("Why was it blocked?")).pipe(Effect.result);
-      const commented = yield* turn.steer(cite("$zebra-probe again")).pipe(Effect.result);
+      const commented = yield* turn
+        .steer(cite("$zebra-probe again", "The build failed."))
+        .pipe(Effect.result);
       const needsOwnTurn = (text: string) =>
         adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
       assert.isFalse(yield* needsOwnTurn(cite("Why was it blocked?")));
@@ -1749,119 +1751,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         1,
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect(
-    "detects leading and isolated citation-comment skills without rewriting quoted sigils",
-    () =>
-      Effect.gen(function* () {
-        const release = yield* Deferred.make<void>();
-        const { adapter, thread, controller } = yield* openCodexHarness({
-          scenario: "steer-cited-skill-comment-isolation",
-          client: {
-            onTurnStart: ({ threadId, turnId, controller }) =>
-              Deferred.await(release).pipe(
-                Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
-              ),
-            onRequest: (method, params, _ctrl, fallback) =>
-              method === "skills/list"
-                ? Effect.succeed({
-                    data: ((params as { readonly cwds?: ReadonlyArray<string> }).cwds ?? []).map(
-                      (cwd) => ({
-                        cwd,
-                        errors: [],
-                        skills: [
-                          {
-                            name: "zebra-probe",
-                            description: "Prints the probe code.",
-                            enabled: true,
-                            path: `${cwd}/.agents/skills/zebra-probe/SKILL.md`,
-                            scope: "repo",
-                          },
-                        ],
-                      }),
-                    ),
-                  })
-                : fallback(),
-          },
-        });
-        const makeCitation = (messageId: string, text: string, comment: string) =>
-          serializeAssistantCitation({
-            version: 1,
-            environmentId: EnvironmentId.make("environment-1"),
-            threadId: ThreadId.make("thread-1"),
-            messageId: MessageId.make(messageId),
-            text,
-            start: 0,
-            end: text.length,
-            prefix: "",
-            suffix: "",
-            comment,
-          });
-        const startPrompt = expandAssistantCitationsForProvider(
-          makeCitation("message-sigil", "Quoted €zebra-probe text.", "€zebra-probe this"),
-        );
-        const turn = yield* thread.startTurn(startPrompt);
-        yield* turn.awaitStarted();
-
-        const leadingComment = expandAssistantCitationsForProvider(
-          makeCitation("message-leading", "The build failed.", "$zebra-probe this"),
-        );
-        const unclosedFence = expandAssistantCitationsForProvider(
-          `${makeCitation("message-fence-1", "First quote.", "```sh\nexample")} ${makeCitation(
-            "message-fence-2",
-            "Second quote.",
-            "please $zebra-probe this",
-          )}`,
-        );
-        const fenceInversion = expandAssistantCitationsForProvider(
-          `${makeCitation("message-inv-1", "First quote.", "```sh\nexample")} ${makeCitation(
-            "message-inv-2",
-            "Second quote.",
-            "```\n$zebra-probe\n```",
-          )}`,
-        );
-
-        const leadingSteer = yield* turn.steer(leadingComment).pipe(Effect.result);
-        const unclosedFenceSteer = yield* turn.steer(unclosedFence).pipe(Effect.result);
-        const fenceInversionSteer = yield* turn.steer(fenceInversion).pipe(Effect.result);
-
-        const needsOwnTurn = (text: string) =>
-          adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
-        assert.isTrue(yield* needsOwnTurn(leadingComment));
-        assert.isTrue(yield* needsOwnTurn(unclosedFence));
-        assert.isFalse(yield* needsOwnTurn(fenceInversion));
-
-        yield* Deferred.succeed(release, undefined);
-        yield* turn.awaitTerminal();
-
-        assert.equal(
-          leadingSteer._tag === "Failure" ? leadingSteer.failure._tag : leadingSteer._tag,
-          "ProviderAdapterSteerDeclinedError",
-        );
-        assert.equal(
-          unclosedFenceSteer._tag === "Failure"
-            ? unclosedFenceSteer.failure._tag
-            : unclosedFenceSteer._tag,
-          "ProviderAdapterSteerDeclinedError",
-        );
-        assert.equal(fenceInversionSteer._tag, "Success");
-        assert.lengthOf(
-          controller.requests().filter((request) => request.method === "turn/steer"),
-          1,
-        );
-
-        const startRequest = controller
-          .requests()
-          .find((request) => request.method === "turn/start");
-        const startText = (
-          startRequest?.params as
-            | { readonly input?: ReadonlyArray<{ readonly type?: string; readonly text?: string }> }
-            | undefined
-        )?.input?.find((item) => item.type === "text")?.text;
-        assert.include(startText ?? "", '"text": "Quoted €zebra-probe text."');
-        assert.include(startText ?? "", '"comment": "$zebra-probe this"');
-      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>

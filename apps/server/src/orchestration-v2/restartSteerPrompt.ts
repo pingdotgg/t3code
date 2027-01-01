@@ -10,11 +10,8 @@ import {
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import {
-  expandAssistantCitationsForProvider,
-  reindexExpandedAssistantCitationIds,
-} from "@t3tools/shared/assistantCitations";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
@@ -89,22 +86,17 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         !modelSelectionsEqual(
           (message.followsThreadSelection === true ? thread : queued).modelSelection,
           run.modelSelection,
-        )
+        ) ||
+        // Claude expands one skill per message, so a steer naming one keeps its own turn.
+        (session.driver === "claudeAgent" &&
+          hasClaudeSkillMention(expandAssistantCitationsForProvider(message.text)))
       )
         break;
       const text = promptPartText(
         withMessageReferences(message, session, false),
         previous.createdBy,
       );
-      // Claude expands one skill per message, so a steer naming one keeps its own turn.
-      if (
-        session.driver === "claudeAgent" &&
-        hasClaudeSkillMention(expandAssistantCitationsForProvider(message.text))
-      )
-        break;
-      const joined = reindexExpandedAssistantCitationIds(
-        [promptText, text].filter((part) => part !== "").join("\n\n"),
-      );
+      const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
       const files = [...attachments, ...message.attachments];
       if (
         joined.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ||
@@ -162,11 +154,9 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
     const promptMessages = [...carriedSteers, providerMessage];
-    const promptText = reindexExpandedAssistantCitationIds(
-      promptMessages
-        .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy))
-        .join("\n\n"),
-    );
+    const promptText = promptMessages
+      .map((part, index) => promptPartText(part, promptMessages[index - 1]?.createdBy))
+      .join("\n\n");
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
     return {
       promptText,

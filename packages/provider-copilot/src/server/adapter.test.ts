@@ -1,6 +1,6 @@
 import { CopilotClient } from "@microsoft/copilot-sdk";
 import { assert, describe, it, vi } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { TOOL_STOPPED_AWAITING_APPROVAL } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -1172,7 +1172,7 @@ describe("CopilotAdapter", () => {
       ),
     );
 
-    it.effect("does not load a skill named only in handed-off history", () =>
+    it.effect("does not load a skill named only in handed-off history or a quoted reply", () =>
       Effect.scoped(
         Effect.gen(function* () {
           const sent: Array<CopilotMessageOptions> = [];
@@ -1189,100 +1189,25 @@ describe("CopilotAdapter", () => {
           yield* thread.turn(text, { inlineContextLength: text.length - userText.length });
           assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
           assert.notInclude(sent[1]?.prompt, "DEPLOY INSTRUCTIONS");
-        }),
-      ),
-    );
-
-    it.effect("does not load a skill named only in an expanded assistant citation", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const sent: Array<CopilotMessageOptions> = [];
-          const { copilot, thread } = yield* open({
-            onSend: (session, message) => {
-              sent.push(message);
-              session.reply(message, "ok");
-            },
-          });
-          yield* thread.turn("hello");
-          copilot.session.skills = { review: "REVIEW INSTRUCTIONS" };
-          const citation = serializeAssistantCitation({
-            version: 1,
-            environmentId: "environment" as never,
-            threadId: "thread" as never,
-            messageId: "message" as never,
-            text: "You can run $review to check this.",
-            start: 0,
-            end: 34,
-            prefix: "",
-            suffix: "",
-          });
-          const text = expandAssistantCitationsForProvider(`${citation} What does this mean?`);
-          yield* thread.turn(text);
-          assert.notInclude(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
-          assert.include(sent[1]?.prompt, "<assistant_citations>");
-        }),
-      ),
-    );
-
-    it.effect(
-      "keeps each citation comment's Markdown fence state independent without space-padding prose",
-      () =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const sent: Array<CopilotMessageOptions> = [];
-            const { copilot, thread } = yield* open({
-              onSend: (session, message) => {
-                sent.push(message);
-                session.reply(message, "ok");
-              },
-            });
-            yield* thread.turn("hello");
-            copilot.session.skills = {
-              deploy: "DEPLOY INSTRUCTIONS",
-              review: "REVIEW INSTRUCTIONS",
-            };
-            const base = {
-              version: 1 as const,
-              environmentId: "environment" as never,
-              threadId: "thread" as never,
-              text: "Quoted line.",
+          const cited = expandAssistantCitationsForProvider(
+            serializeAssistantCitation({
+              version: 1,
+              environmentId: EnvironmentId.make("environment"),
+              threadId: ThreadId.make("thread"),
+              messageId: MessageId.make("message"),
+              text: "Run $deploy now.",
               start: 0,
-              end: 12,
+              end: 16,
               prefix: "",
               suffix: "",
-            };
-            const unclosedFence = serializeAssistantCitation({
-              ...base,
-              messageId: "message-1" as never,
-              comment: "```sh\nexample",
-            });
-            const validComment = serializeAssistantCitation({
-              ...base,
-              messageId: "message-2" as never,
               comment: "$review this",
-            });
-            const fencedComment = serializeAssistantCitation({
-              ...base,
-              messageId: "message-3" as never,
-              comment: "```\n$deploy\n```",
-            });
-            yield* thread.turn(
-              expandAssistantCitationsForProvider(
-                `${unclosedFence}\n\n${validComment}\n\n${fencedComment}`,
-              ),
-            );
-            assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
-            assert.notInclude(sent[1]?.prompt, "DEPLOY INSTRUCTIONS");
-
-            const adjacent = serializeAssistantCitation({
-              ...base,
-              messageId: "message-4" as never,
-              comment: "note",
-            });
-            yield* thread.turn(expandAssistantCitationsForProvider(`${adjacent}$review`));
-            assert.notInclude(sent[2]?.prompt, "REVIEW INSTRUCTIONS");
-          }),
-        ),
+            }),
+          );
+          yield* thread.turn(cited);
+          assert.include(sent[2]?.prompt, "REVIEW INSTRUCTIONS");
+          assert.notInclude(sent[2]?.prompt, "DEPLOY INSTRUCTIONS");
+        }),
+      ),
     );
 
     it.effect("registers saved models before a session runs on them", () =>

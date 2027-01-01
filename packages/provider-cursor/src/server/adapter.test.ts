@@ -26,11 +26,11 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
@@ -2289,7 +2289,7 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
-  it.effect("does not load a skill named only in handed-off history", () =>
+  it.effect("does not load a skill named only in handed-off history, a quoted reply or code", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -2319,88 +2319,25 @@ describe("CursorAdapter", () => {
       yield* thread.turn(text, { inlineContextLength: text.length - userText.length });
       assert.include(sent[0], "Instructions for review.");
       assert.notInclude(sent[0], "Instructions for deploy.");
-    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
-  );
-
-  it.effect(
-    "ignores fenced slash skills and isolates citation comment fences without space-padding prose",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const sent: Array<string> = [];
-        const { workspace, thread } = yield* openCursorHarness({
-          agentId: "native-cursor-citations",
-          onSend: ({ input, agentId, runId }) => {
-            sent.push(typeof input.message === "string" ? input.message : input.message.text);
-            return Effect.succeed({
-              agentId,
-              runId,
-              wait: Effect.succeed(cursorRunResult("finished", { id: runId })),
-              cancel: Effect.void,
-            });
-          },
-        });
-        for (const name of ["grill-me", "review"]) {
-          const dir = path.join(workspace, ".cursor", "skills", name);
-          yield* fileSystem.makeDirectory(dir, { recursive: true });
-          yield* fileSystem.writeFileString(
-            path.join(dir, "SKILL.md"),
-            `---\nname: ${name}\ndisable-model-invocation: true\n---\nInstructions for ${name}.`,
-          );
-        }
-        const base = {
-          version: 1 as const,
-          environmentId: EnvironmentId.make("environment:cursor"),
-          threadId: ThreadId.make("thread:cursor"),
-          text: "Quoted line.",
+      const cited = expandAssistantCitationsForProvider(
+        serializeAssistantCitation({
+          version: 1,
+          environmentId: EnvironmentId.make("environment"),
+          threadId: ThreadId.make("thread"),
+          messageId: MessageId.make("message"),
+          text: "Run $deploy now.",
           start: 0,
-          end: 12,
+          end: 16,
           prefix: "",
           suffix: "",
-        };
-        const fencedSlash = serializeAssistantCitation({
-          ...base,
-          messageId: MessageId.make("message:1"),
-          comment: "```\n/grill-me\n```",
-        });
-        yield* thread.turn(expandAssistantCitationsForProvider(fencedSlash));
-        assert.notInclude(sent[0], "Instructions for grill-me.");
-
-        const unclosedFence = serializeAssistantCitation({
-          ...base,
-          messageId: MessageId.make("message:2"),
-          comment: "```sh\nexample",
-        });
-        const validComment = serializeAssistantCitation({
-          ...base,
-          messageId: MessageId.make("message:3"),
-          comment: "$review this",
-        });
-        const fencedComment = serializeAssistantCitation({
-          ...base,
-          messageId: MessageId.make("message:4"),
-          comment: "```\n/grill-me\n```",
-        });
-        yield* thread.turn(
-          expandAssistantCitationsForProvider(
-            `${unclosedFence}\n\n${validComment}\n\n${fencedComment}`,
-          ),
-        );
-        assert.include(sent[1], "Instructions for review.");
-        assert.notInclude(sent[1], "Instructions for grill-me.");
-
-        const adjacent = serializeAssistantCitation({
-          ...base,
-          messageId: MessageId.make("message:5"),
-          comment: "note",
-        });
-        yield* thread.turn(
-          expandAssistantCitationsForProvider(`${adjacent}/grill-me ${adjacent}$review`),
-        );
-        assert.notInclude(sent[2], "Instructions for grill-me.");
-        assert.notInclude(sent[2], "Instructions for review.");
-      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+          comment: "$review this, not\n```\n/deploy\n```",
+        }),
+      );
+      yield* thread.turn(cited);
+      assert.include(sent[1], "Instructions for review.");
+      assert.include(sent[1], "Run $deploy now.");
+      assert.notInclude(sent[1], "Instructions for deploy.");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
   it.effect("reopens a fresh session when a cached worker session is no longer alive", () =>

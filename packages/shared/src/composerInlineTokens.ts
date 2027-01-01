@@ -66,7 +66,7 @@ export const SKILL_MENTION_PATTERN = new RegExp(
 );
 
 /** `items` must be in text order. */
-function excludeMarkdownCode<T extends { readonly start: number; readonly end: number }>(
+export function excludeMarkdownCode<T extends { readonly start: number; readonly end: number }>(
   text: string,
   items: ReadonlyArray<T>,
 ): T[] {

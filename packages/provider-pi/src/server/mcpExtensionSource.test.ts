@@ -1050,45 +1050,13 @@ describe("Pi skill references", () => {
       const own = await hook({ text: withCode }, ctx);
       assert.include(own?.text, "Instructions for skill:review");
       assert.notInclude(own?.text, "Instructions for skill:deploy");
+      const quoted = "Why `$deploy`?";
+      await hook.setInlineContext(`0 ${quoted.length} 4 14 $review,`);
+      const commented = await hook({ text: quoted }, ctx);
+      assert.include(commented?.text, "Instructions for skill:review");
+      assert.notInclude(commented?.text, "Instructions for skill:deploy");
       const later = await hook({ text: "$review ".padEnd(text.length, "a") }, ctx);
       assert.include(later?.text, "Instructions for skill:review");
-    } finally {
-      await NodeFSP.rm(directory, { recursive: true });
-    }
-  });
-
-  it("does not load skills mentioned in markdown code inside citation comments", async () => {
-    const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-skill-citation-"));
-    try {
-      const skills = ["deploy", "review"].map((name) => ({
-        name: `skill:${name}`,
-        source: "skill",
-        sourceInfo: { path: NodePath.join(directory, `${name}.md`) },
-      }));
-      for (const { name, sourceInfo } of skills)
-        await NodeFSP.writeFile(sourceInfo.path, `Instructions for ${name}`);
-      const hook = await loadInputHook(skills);
-      const comment = "Why did you mention `echo $review now`? Please use $deploy.";
-      const codeStart = comment.indexOf("`");
-      const codeEnd = comment.indexOf("`", codeStart + 1) + 1;
-      const text = `Earlier answer\n\n<assistant_citations>\n${JSON.stringify([
-        { citation: { comment } },
-      ])}\n</assistant_citations>`;
-      const citationStart = text.indexOf("\n\n<assistant_citations>");
-      await hook.setInlineContext(
-        `0 ${text.length} --citations ${encodeURIComponent(
-          JSON.stringify([
-            {
-              start: citationStart,
-              end: text.length,
-              comments: [{ text: comment, code: [codeStart, codeEnd] }],
-            },
-          ]),
-        )}`,
-      );
-      const result = await hook({ text }, { ui: { notify: assert.fail } });
-      assert.include(result?.text ?? "", "Instructions for skill:deploy");
-      assert.notInclude(result?.text ?? "", "Instructions for skill:review");
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }

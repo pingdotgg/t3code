@@ -29,6 +29,10 @@ import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/pro
 import { handoffBudget } from "@t3tools/provider-core/server/handoffBudget";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compactDynamicToolOutput, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
@@ -1184,17 +1188,32 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "tells Pi where handed-off history ends and code is before the prompt",
+    "tells Pi which parts of the next prompt name a skill",
     Effect.gen(function* () {
       const { fake, thread } = yield* openPi();
       const history = "Earlier conversation:\nUser: $deploy the release\n\nUser message:\n";
-      const text = `${history}$review \`echo $deploy now\``;
+      const cited = expandAssistantCitationsForProvider(
+        serializeAssistantCitation({
+          version: 1,
+          environmentId: EnvironmentId.make("environment"),
+          threadId: ThreadId.make("thread"),
+          messageId: MessageId.make("message"),
+          text: "Run $deploy now.",
+          start: 0,
+          end: 16,
+          prefix: "",
+          suffix: "",
+          comment: "$review this, not `echo $deploy now`",
+        }),
+      );
+      const own = `$review \`echo $deploy now\` ${cited}`;
+      const text = history + own;
       yield* thread.startTurn(text, { inlineContextLength: history.length });
       const command = yield* fake.takeRequest("prompt");
       const prompt = yield* fake.takeRequest("prompt");
       assert.equal(
         command["message"],
-        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length} 8 26`,
+        `/${PI_T3_INLINE_CONTEXT_COMMAND} ${history.length} ${text.length} 8 26 ${own.indexOf("\n\n<assistant_citations>")} ${own.length} $review`,
       );
       assert.equal(prompt["message"], text);
     }),
