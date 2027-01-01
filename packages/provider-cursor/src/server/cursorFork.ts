@@ -19,6 +19,7 @@ const MAX_FORK_BYTES = 512 * 1024 * 1024;
 const BLOBS_PER_BATCH = 100;
 
 const tooLarge = () => new Error("The saved Grok Build conversation is too large to copy");
+const incomplete = () => new Error("Part of the saved Grok Build conversation is missing");
 
 /**
  * The checkpoint that holds the conversation as `runId` left it. The next run starts from this
@@ -62,23 +63,29 @@ async function listBlobs(store: LocalAgentStore, agentId: string) {
 
 async function readBlob(store: LocalAgentStore, agentId: string, blobId: string) {
   const data = await store.checkpoints.get({ agentId, blobId });
-  if (data === null) throw new Error("Part of the saved Grok Build conversation is missing");
+  if (data === null) throw incomplete();
   return data;
 }
 
-/** Removes a copy that will not be used. */
-export async function discardCursorFork(store: LocalAgentStore, agentId: string) {
-  const filter = { agentIds: [agentId] };
-  await store.checkpoints.delete({ filter }).catch(() => undefined);
-  await store.agents.delete({ filter }).catch(() => undefined);
+// The SDK skips messages and turns it cannot find, so a gap in the copy would pass unnoticed.
+function missesHistory(state: object, blobIds: ReadonlySet<string>) {
+  return ["rootPromptMessagesJson", "turns"].some((field) => {
+    const refs: unknown = Reflect.get(state, field);
+    return (
+      Array.isArray(refs) &&
+      refs.some(
+        (ref) => ref instanceof Uint8Array && !blobIds.has(Buffer.from(ref).toString("hex")),
+      )
+    );
+  });
 }
 
 /**
- * Copies an agent's saved conversation into a new, independent agent and returns its id.
- * The SDK has no fork call, so this copies the checkpoint blobs and the key that reads them.
- * A failed or interrupted copy leaves nothing behind.
+ * Prepares an independent copy of an agent's saved conversation as a new agent.
+ * The SDK has no fork call, so `copy` copies the checkpoint blobs and the key that reads them.
+ * The caller owns the copy: `discard` removes it when `copy` fails or nobody takes the agent.
  */
-export const forkCursorAgent = Effect.fn("forkCursorAgent")(function* <E>(input: {
+export const prepareCursorFork = Effect.fn("prepareCursorFork")(function* <E>(input: {
   readonly source: CursorForkSource;
   readonly sourceStore: LocalAgentStore | undefined;
   readonly targetStore: LocalAgentStore | undefined;
@@ -118,9 +125,8 @@ export const forkCursorAgent = Effect.fn("forkCursorAgent")(function* <E>(input:
       checkpointAfterRun(sourceStore, source.agentId, source.afterRunId),
     );
     const blobIds = yield* step(() => listBlobs(sourceStore, source.agentId));
-    if (!blobIds.includes(checkpoint.rootBlobId)) {
-      return yield* fail("Part of the saved Grok Build conversation is missing");
-    }
+    const copied = new Set(blobIds);
+    if (!copied.has(checkpoint.rootBlobId)) return yield* Effect.fail(input.toError(incomplete()));
     // Measured before any write, because the orchestrator retries a failed fork.
     let bytes = 0;
     yield* eachBlob(blobIds, async (blobId) => {
@@ -130,55 +136,61 @@ export const forkCursorAgent = Effect.fn("forkCursorAgent")(function* <E>(input:
 
     // Holds the key to the blobs. The owner of a run still going in the source is not the copy's.
     const { localRunOwner: _owner, ...sdkMetadata } = sourceAgent.sdkMetadata ?? {};
-    return yield* Effect.gen(function* () {
-      yield* step(() =>
-        targetStore.agents.create({
-          agent: {
-            agentId,
-            cwd: targetCwd,
-            status: "idle",
-            activeRunId: null,
-            name: input.name ?? null,
-            createdAt: now,
-            updatedAt: now,
-            latestCheckpoint: checkpoint,
-            sdkMetadata,
-          },
-        }),
-      );
-      yield* eachBlob(blobIds, async (blobId) => {
-        const data = await readBlob(sourceStore, source.agentId, blobId);
-        await targetStore.checkpoints.create({ agentId, blobId, data });
+    yield* step(() =>
+      targetStore.agents.create({
+        agent: {
+          agentId,
+          cwd: targetCwd,
+          status: "idle",
+          activeRunId: null,
+          name: input.name ?? null,
+          createdAt: now,
+          updatedAt: now,
+          latestCheckpoint: checkpoint,
+          sdkMetadata,
+        },
+      }),
+    );
+    yield* eachBlob(blobIds, async (blobId) => {
+      const data = await readBlob(sourceStore, source.agentId, blobId);
+      await targetStore.checkpoints.create({ agentId, blobId, data });
+    });
+    yield* step(async () => {
+      const { checkpointStore } = await input.createAgentPlatform({
+        workspaceRef: targetCwd,
+        localStore: targetStore,
       });
-      yield* step(async () => {
-        const { checkpointStore } = await input.createAgentPlatform({
-          workspaceRef: targetCwd,
-          localStore: targetStore,
-        });
-        const state = await checkpointStore.loadLatest(agentId);
-        if (typeof state !== "object" || state === null) {
-          throw new Error("The saved Grok Build conversation could not be read");
-        }
-        // The goal stays with the source. Even a paused or cleared goal can start again.
-        if (Reflect.get(state, "goalState") !== undefined) {
-          Reflect.set(state, "goalState", undefined);
-          await checkpointStore.saveCheckpoint(agentId, state);
-        }
-      });
-      return agentId;
-    }).pipe(Effect.onError(() => Effect.promise(() => discardCursorFork(targetStore, agentId))));
+      const state = await checkpointStore.loadLatest(agentId);
+      if (typeof state !== "object" || state === null) {
+        throw new Error("The saved Grok Build conversation could not be read");
+      }
+      if (missesHistory(state, copied)) throw incomplete();
+      // The goal stays with the source. Even a paused or cleared goal can start again.
+      if (Reflect.get(state, "goalState") !== undefined) {
+        Reflect.set(state, "goalState", undefined);
+        await checkpointStore.saveCheckpoint(agentId, state);
+      }
+    });
   });
 
-  // Without a hold, the SQLite store reopens the agent's database for every blob.
-  return yield* Effect.acquireUseRelease(
-    Effect.sync(() => [
-      sourceStore.retainAgent?.(source.agentId),
-      targetStore.retainAgent?.(agentId),
-    ]),
-    () => copy,
-    (holds) =>
-      Effect.promise(async () => {
-        for (const release of holds) await release?.().catch(() => undefined);
-      }),
-  );
+  return {
+    agentId,
+    // Without a hold, the SQLite store reopens the agent's database for every blob.
+    copy: Effect.acquireUseRelease(
+      Effect.sync(() => [
+        sourceStore.retainAgent?.(source.agentId),
+        targetStore.retainAgent?.(agentId),
+      ]),
+      () => copy,
+      (holds) =>
+        Effect.promise(async () => {
+          for (const release of holds) await release?.().catch(() => undefined);
+        }),
+    ),
+    discard: Effect.promise(async () => {
+      const filter = { agentIds: [agentId] };
+      await targetStore.checkpoints.delete({ filter }).catch(() => undefined);
+      await targetStore.agents.delete({ filter }).catch(() => undefined);
+    }),
+  };
 });

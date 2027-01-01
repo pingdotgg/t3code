@@ -133,6 +133,8 @@ export type CursorWorkerRequest =
       readonly id: number;
       readonly type: "closeSession";
       readonly sessionId: number;
+      /** Also deletes the copy a fork made, when the caller gave up before taking it. */
+      readonly discard?: boolean;
     }
   | {
       readonly id: number;

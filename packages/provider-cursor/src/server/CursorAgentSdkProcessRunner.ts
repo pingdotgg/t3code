@@ -818,11 +818,16 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         const sessionClosedDone = yield* Deferred.make<void>();
         const closeWorkerSession = Effect.suspend(() => {
           sessionClosed = true;
+          // A fork nobody took leaves no copy behind.
+          const discard = input.forkFrom !== undefined && !handedOff;
           return worker
             .drainBackgroundShellStops(sessionId)
             .pipe(
               Effect.andThen(
-                worker.request((id) => ({ id, type: "closeSession", sessionId }), "agent.close"),
+                worker.request(
+                  (id) => ({ id, type: "closeSession", sessionId, discard }),
+                  "agent.close",
+                ),
               ),
               Effect.timeoutOption(WORKER_CLOSE_TIMEOUT),
               Effect.ignore,
