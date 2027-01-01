@@ -3855,6 +3855,75 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return true;
   });
 
+  /**
+   * Files older than the checkpoint that it does not hold, such as an ignored folder the turn
+   * renamed: deleted, nothing could bring them back. `diffArgs` finds only exact renames, whose
+   * contents the checkpoint holds. A merely similar file can have lines no other copy has.
+   */
+  const listOlderUnrecorded = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    { topLevel, capturedAt }: GitPreparedRestore,
+    diffArgs: ReadonlyArray<string>,
+  ) {
+    const older = new Set<string>();
+    const since = Exit.getSuccess(yield* capturedAt.pipe(Effect.exit));
+    if (Option.isNone(since)) return older;
+    const changed: Array<{ readonly entry: string; readonly deleted: boolean }> = [];
+    const renamed = new Set<string>();
+    yield* streamLines(operation, cwd, diffArgs, (line) => {
+      const [header = "", entry] = line.split("\t");
+      if (entry !== undefined) changed.push({ entry, deleted: header.endsWith(" D") });
+      if (entry !== undefined && header.endsWith(" R100")) renamed.add(entry);
+    });
+    // SQLite keeps recent writes beside the database, in files it makes again.
+    const databaseOf = (entry: string) => entry.replace(/-(?:wal|shm|journal)("?)$/, "$1");
+    const databases = new Set(
+      changed.flatMap(({ entry, deleted }) =>
+        deleted && databaseOf(entry) !== entry ? [databaseOf(entry)] : [],
+      ),
+    );
+    const onDisk = (yield* Effect.forEach(
+      changed,
+      ({ entry, deleted }) =>
+        fileSystem.lstat(path.join(topLevel, unquoteGitPatchPath(entry))).pipe(
+          Effect.map(({ type, birthtime, nlink, dev, ino }) => {
+            // A file system that keeps no creation time reports zero.
+            const madeAt = Option.match(birthtime, {
+              onNone: () => 0,
+              onSome: (at) => at.getTime(),
+            });
+            return [
+              {
+                entry,
+                links: Option.getOrElse(nlink, () => 1n),
+                inode: Option.match(ino, { onNone: () => "", onSome: (id) => `${dev}:${id}` }),
+                old:
+                  (deleted || (renamed.has(entry) && databases.has(entry))) &&
+                  type !== "Directory" &&
+                  madeAt > 0 &&
+                  madeAt < since.value,
+              },
+            ];
+          }),
+          Effect.orElseSucceed(() => []),
+        ),
+      { concurrency: 32 },
+    )).flat();
+    const names = new Map<string, bigint>();
+    for (const { inode } of onDisk) names.set(inode, (names.get(inode) ?? 0n) + 1n);
+    // An installed package is a link to an older file. It can go while the restore leaves a name
+    // for that file elsewhere, as it can when the inode is unknown. A database's recent writes are in
+    // no other name.
+    for (const { entry, links, inode, old } of onDisk) {
+      const isLastName = links <= 1n || (inode !== "" && names.get(inode)! >= links);
+      if (old && (isLastName || databases.has(entry))) older.add(entry);
+    }
+    for (const { entry, deleted } of changed)
+      if ((deleted || renamed.has(entry)) && older.has(databaseOf(entry))) older.add(entry);
+    return older;
+  });
+
   /** Deletes what the checkpoint lacks. False when a file could not be removed. */
   const removeTargeted = Effect.fnUntraced(function* (
     cwd: string,
@@ -4310,6 +4379,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         input.currentCheckpointRef === undefined
           ? undefined
           : capturedRefTrees.get(refTreeKey(input.cwd, input.currentCheckpointRef));
+      let older: ReadonlySet<string> = new Set();
       if (
         prepared !== undefined &&
         currentTree !== undefined &&
@@ -4358,9 +4428,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
         const linked = yield* removeNewLinks(operation, input.cwd, prepared, changedFolders);
+        older = yield* listOlderUnrecorded(
+          operation,
+          input.cwd,
+          prepared,
+          diffTree("--find-renames=100%"),
+        );
         const cleanDirs = prepared.cleanDryRunDirs ?? [];
         const plan =
-          prepared.cleanDryRunDirs === undefined || linked || diff?.stdoutTruncated
+          prepared.cleanDryRunDirs === undefined ||
+          linked ||
+          older.size > 0 ||
+          diff?.stdoutTruncated
             ? undefined
             : CheckpointTargetedRestore.planTargetedRestore({
                 diff: diff?.stdout ?? "",
@@ -4441,8 +4520,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const ignored = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
         if (ignoredAtCheckpoint?.prefix) nestedIgnored = ignoredAtCheckpoint.paths;
         yield* streamLines(operation, input.cwd, addedArgs, (line) => {
-          if (!ignored.has(line) && !ignoredAtCheckpoint?.paths.has(line)) return;
-          if (!/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.add(line);
+          if (!ignored.has(line) && !ignoredAtCheckpoint?.paths.has(line) && !older.has(line))
+            return;
+          if (older.has(line) || !/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.add(line);
         });
       }
       // A checkpoint's first parent is HEAD at capture. A file only that parent has was tracked but
@@ -4470,7 +4550,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 "--diff-filter=D",
                 commitOid,
               ],
-              (line) => paths.delete(line),
+              (line) => older.has(line) || paths.delete(line),
             );
       yield* dropRecordedDeletions(stagedIgnored);
       // A nested restore leaves parent rules untouched. Keep these entries indexed through
@@ -4627,13 +4707,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }
       // The turn's ignore rules can still apply here: in a new file clean has yet to remove, or above
       // a nested workspace. A file they expose is in no checkpoint, so it stays indexed through clean.
-      if (ignoredAtCheckpoint !== undefined && ignoredAtCheckpoint.paths.size > 0) {
+      if ((ignoredAtCheckpoint?.paths.size ?? 0) > 0 || older.size > 0) {
         const since = prepared === undefined ? undefined : Exit.getSuccess(prepared.capturedAt);
         const exposed = new Set(
           yield* Effect.filter(
             yield* listUntrackedPaths(operation, input.cwd, scope),
             (entry) => {
-              if (!ignoredAtCheckpoint.paths.has(entry)) return Effect.succeed(false);
+              if (older.has(entry)) return Effect.succeed(true);
+              if (!ignoredAtCheckpoint?.paths.has(entry)) return Effect.succeed(false);
               if (!/(?:^"?|\/)\.gitignore"?$/i.test(entry)) return Effect.succeed(true);
               // Kept, the turn's own rule file would go on hiding its other files.
               return fileSystem
