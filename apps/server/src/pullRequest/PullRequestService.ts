@@ -150,32 +150,24 @@ const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 const CHECKS_CACHE_TTL = Duration.seconds(15);
-// Ended pull requests rarely change, and a turn, write or refresh drops them sooner. These still
-// expire because hosts answer failed sub-reads with fallbacks, and a closed one can be reopened.
+// Ended pull requests rarely change, and a write or refresh drops them sooner. These still expire
+// because hosts answer failed sub-reads with fallbacks, and a closed one can be reopened.
 const SETTLED_MERGED_CACHE_TTL = Duration.hours(6);
 const SETTLED_CLOSED_CACHE_TTL = Duration.hours(1);
-const CLOSED_FINAL_AFTER_MS = Duration.toMillis(Duration.hours(24));
-const closedLongAgo = (
-  value: { readonly state: PullRequestState; readonly closedAt?: string | null | undefined },
-  nowMs: number,
-) =>
-  value.state === "closed" &&
-  value.closedAt != null &&
-  nowMs - Date.parse(value.closedAt) >= CLOSED_FINAL_AFTER_MS;
 /** Undefined while the pull request or its checks can still be expected to change. */
-const settledTimeToLive = (value: PullRequestChecks, closedIsFinal: boolean) => {
-  if (value.state === "open" || (value.state === "closed" && !closedIsFinal)) return undefined;
-  const settled =
-    (value.workflowApprovalsRequired ?? 0) === 0 &&
-    value.checks.every(
-      (check) =>
-        check.placeholder !== true &&
-        check.status !== "pending" &&
-        check.status !== "action-required",
-    );
-  if (!settled) return undefined;
-  return value.state === "merged" ? SETTLED_MERGED_CACHE_TTL : SETTLED_CLOSED_CACHE_TTL;
-};
+const settledTimeToLive = (value: PullRequestChecks) =>
+  value.state === "open" ||
+  (value.workflowApprovalsRequired ?? 0) > 0 ||
+  value.checks.some(
+    (check) =>
+      check.placeholder === true ||
+      check.status === "pending" ||
+      check.status === "action-required",
+  )
+    ? undefined
+    : value.state === "merged"
+      ? SETTLED_MERGED_CACHE_TTL
+      : SETTLED_CLOSED_CACHE_TTL;
 const REPORTED_STATE_DEDUPE_MS = 5 * 60 * 1_000;
 const DIFF_CACHE_TTL = Duration.seconds(60);
 const EVERY_READ_SCOPE = "all";
@@ -221,7 +213,6 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
-const checksClosedLongAgo = Symbol("pullRequestChecksClosedLongAgo");
 const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
@@ -3978,7 +3969,14 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(held)
       : read.pipe(
           Effect.tap((value) =>
-            shouldReplaceHeldSummary(key, value) ? lastGoodSummary.record(key, value) : Effect.void,
+            shouldReplaceHeldSummary(key, value)
+              ? lastGoodSummary
+                  .record(key, value)
+                  .pipe(
+                    Effect.andThen(dropOtherState(detailCache, key, value.state)),
+                    Effect.andThen(dropOtherState(checksCache, key, value.state)),
+                  )
+              : Effect.void,
           ),
         );
   };
@@ -4108,16 +4106,15 @@ const make = Effect.gen(function* () {
   type HeldChecks = PullRequestChecks & {
     readonly observedAt: number;
     readonly [checksAskedAt]?: number;
-    readonly [checksClosedLongAgo]?: boolean;
   };
   type ChecksRead = Effect.Effect<HeldChecks, PullRequestError>;
-  // GitHub's detail includes the same checks, so a read of them waits for a detail read that runs
-  // and takes those. A refresh changes the key, so they never come from before it. A routed read
-  // first asks for free whether they changed; skipped, that would only be paid in a later read.
+  // GitHub's and Bitbucket's detail include the same checks, so a read of them waits for a detail
+  // read that runs and takes those. A refresh changes the key, so they never come from before it. A
+  // routed read first asks for free whether they changed; skipped, that would only be paid later.
   const orChecksOfRunningDetail: (kind: string, key: string, read: ChecksRead) => ChecksRead =
     Effect.fn("PullRequestService.orChecksOfRunningDetail")(function* (kind, key, read) {
       if (
-        kind !== "github" ||
+        (kind !== "github" && kind !== "bitbucket") ||
         (yield* routingCredential) !== null ||
         Option.isSome(yield* Cache.getSuccess(detailCache, key))
       )
@@ -4126,15 +4123,27 @@ const make = Effect.gen(function* () {
       const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
       if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
       const { state, checks, observedAt = askedAt, workflowApprovalsRequired } = detail.value.value;
+      // Bitbucket's detail answers a failed checks read with none.
+      if (kind === "bitbucket" && checks.length === 0) return yield* read;
       return {
         state,
         checks,
         observedAt,
         [checksAskedAt]: askedAt,
-        ...(closedLongAgo(detail.value.value, askedAt) ? { [checksClosedLongAgo]: true } : {}),
         ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
       };
     });
+  /** A newer reading with another state, such as a reopen, outlives what was held before it. */
+  const dropOtherState = <A extends { readonly state: PullRequestState } | null, E, R>(
+    cache: Cache.Cache<string, A, E, R>,
+    key: string,
+    state: PullRequestState,
+  ) =>
+    Effect.flatMap(Cache.getSuccess(cache, key), (held) =>
+      Option.isSome(held) && held.value !== null && held.value.state !== state
+        ? Cache.invalidate(cache, key)
+        : Effect.void,
+    );
   const checksCache = yield* Cache.makeWith(
     (key: string) => {
       const input = refOfCacheKey(key);
@@ -4170,23 +4179,17 @@ const make = Effect.gen(function* () {
     {
       capacity: LINKED_READ_CACHE_CAPACITY,
       // Expire from the read's start so checks seeded from a slow detail read keep their age.
-      timeToLive: (exit, key) => {
+      timeToLive: (exit) => {
         if (!Exit.isSuccess(exit)) return Duration.zero;
         if (exit.value === null) return CHECKS_CACHE_TTL;
-        const nowMs = clock.currentTimeMillisUnsafe();
-        const known = lastGoodDetail.peek(key) ?? lastGoodSummary.peek(key);
-        const settled = settledTimeToLive(
-          exit.value,
-          exit.value[checksClosedLongAgo] === true ||
-            (known !== undefined && closedLongAgo(known, nowMs)),
-        );
+        const settled = settledTimeToLive(exit.value);
         if (settled !== undefined) return settled;
         return Duration.millis(
           Math.max(
             0,
             (exit.value[checksAskedAt] ?? exit.value.observedAt) +
               Duration.toMillis(CHECKS_CACHE_TTL) -
-              nowMs,
+              clock.currentTimeMillisUnsafe(),
           ),
         );
       },
@@ -4224,20 +4227,13 @@ const make = Effect.gen(function* () {
       return detailUncached(ref).pipe(
         Effect.tap(
           Effect.fn("PullRequestService.recordDetailStats")(function* (value: PullRequestDetail) {
-            // Checks held from before a reopen would otherwise outlive it by up to an hour.
-            const heldChecks = yield* Cache.getSuccess(checksCache, key);
-            if (
-              value.state !== "closed" &&
-              Option.isSome(heldChecks) &&
-              heldChecks.value?.state === "closed"
-            ) {
-              yield* Cache.invalidate(checksCache, key);
-            }
-            // GitHub and Azure detail include the same checks; the checks TTL counts from their observation.
-            // Azure detail answers a failed policy read with no checks, which must not be cached.
+            yield* dropOtherState(checksCache, key, value.state);
+            // These details include the same checks; the checks TTL counts from their observation.
+            // Azure and Bitbucket answer a failed checks read with none, which must not be cached.
             if (
               (value.provider === "github" ||
-                (value.provider === "azure-devops" && value.checks.length > 0)) &&
+                ((value.provider === "azure-devops" || value.provider === "bitbucket") &&
+                  value.checks.length > 0)) &&
               value.observedAt !== undefined &&
               !(yield* Cache.has(checksCache, key))
             ) {
@@ -4245,9 +4241,6 @@ const make = Effect.gen(function* () {
                 state: value.state,
                 checks: value.checks,
                 observedAt: value.observedAt,
-                ...(closedLongAgo(value, clock.currentTimeMillisUnsafe())
-                  ? { [checksClosedLongAgo]: true }
-                  : {}),
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}
                   : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
@@ -4271,15 +4264,10 @@ const make = Effect.gen(function* () {
     },
     {
       capacity: LINKED_READ_CACHE_CAPACITY,
-      timeToLive: (exit) => {
-        if (!Exit.isSuccess(exit)) return Duration.zero;
-        return (
-          settledTimeToLive(
-            exit.value,
-            closedLongAgo(exit.value, clock.currentTimeMillisUnsafe()),
-          ) ?? detailTimeToLive(exit.value.state)
-        );
-      },
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit)
+          ? (settledTimeToLive(exit.value) ?? detailTimeToLive(exit.value.state))
+          : Duration.zero,
     },
   );
   const summaryFromDetail = (
@@ -4978,8 +4966,17 @@ const make = Effect.gen(function* () {
     yield* forgetProviderReads();
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
-    yield* Cache.invalidateAll(detailCache);
-    yield* Cache.invalidateAll(checksCache);
+    // Settled merged ones stay, or every turn would read each one shown from the host again.
+    for (const key of Array.from(yield* Cache.keys(detailCache))) {
+      const held = yield* Cache.getSuccess(detailCache, key);
+      if (
+        Option.isNone(held) ||
+        held.value.state !== "merged" ||
+        settledTimeToLive(held.value) === undefined
+      ) {
+        yield* Cache.invalidate(detailCache, key);
+      }
+    }
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
