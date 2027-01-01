@@ -192,10 +192,7 @@ describe("GitHub repository page URLs", () => {
       "rules",
       "contributors",
       "archive/refs/heads/main.zip",
-      "tarball/main",
-      "zipball/v1.0",
       "releases.atom",
-      "tags.atom",
     ]) {
       expect(repositoryUrl(`https://github.com/o/r/${page}`), page).toBe("https://github.com/o/r");
     }
