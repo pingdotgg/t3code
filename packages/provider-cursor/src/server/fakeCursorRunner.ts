@@ -38,7 +38,7 @@ export const cursorRunResult = (
 
 export interface CursorSendContext {
   readonly input: Omit<CursorAgentSdk.CursorAgentSdkSendInput<never>, "onDelta">;
-  readonly emitDelta: (update: InteractionUpdate) => Effect.Effect<void>;
+  readonly emitDelta: (update: CursorAgentSdk.CursorAgentSdkUpdate) => Effect.Effect<void>;
   readonly agentId: string;
   readonly runId: string;
   readonly sendIndex: number;
@@ -83,7 +83,7 @@ export const makeCursorRunner = (
             send: Effect.fn("CursorFake.send")(function* (sendInput) {
               const sendIndex = ++runCounter;
               const runId = `native-cursor-run-${sendIndex}`;
-              const emitDelta = (update: InteractionUpdate) =>
+              const emitDelta = (update: CursorAgentSdk.CursorAgentSdkUpdate) =>
                 sendInput.onDelta === undefined
                   ? Effect.void
                   : sendInput.onDelta(update).pipe(Effect.ignore);
