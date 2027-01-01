@@ -54,6 +54,11 @@ export function createBrowserPcmCapture(
     | { readonly resolve: () => void; readonly reject: (error: Error) => void }
     | undefined;
 
+  const saveRecording = (recorded: Float32Array<ArrayBuffer>[]) => {
+    if (!recorded.length) return;
+    recordingUri = URL.createObjectURL(new Blob(recorded, { type: "application/octet-stream" }));
+  };
+
   const cleanupCapture = () => {
     clearTimeout(muteTimeout);
     muteTimeout = undefined;
@@ -174,7 +179,7 @@ export function createBrowserPcmCapture(
             input.onLevel(data);
             return;
           }
-          // Kept while streaming too, so a dropped stream still leaves the recording to send.
+          // Kept while streaming too, so a failed stream still leaves the recording to send.
           chunks.push(data);
           feed?.(data);
         };
@@ -225,10 +230,7 @@ export function createBrowserPcmCapture(
       worklet.port.postMessage("stop");
       try {
         await pending;
-        if (chunks.length) {
-          const blob = new Blob(chunks, { type: "application/octet-stream" });
-          recordingUri = URL.createObjectURL(blob);
-        }
+        if (!feed) saveRecording(chunks);
       } finally {
         clearTimeout(timeout);
         cleanupCapture();
@@ -260,9 +262,19 @@ export function createBrowserPcmCapture(
           .then((prepared) => {
             destination = prepared;
             if (canStream() && prepared.streaming) {
-              streaming = prepared.streaming;
+              const recorded = chunks;
+              const { finish } = prepared.streaming;
+              streaming = {
+                ...prepared.streaming,
+                // Copying the whole recording would delay every Stop, so only a failure does it.
+                finish: (finishOptions) =>
+                  finish(finishOptions).catch((error: unknown) => {
+                    if (!finishOptions.signal.aborted) saveRecording(recorded);
+                    throw error;
+                  }),
+              };
               feed = prepared.streaming.feed;
-              for (const chunk of chunks) feed(chunk);
+              for (const chunk of recorded) feed(chunk);
             }
             return prepared;
           })

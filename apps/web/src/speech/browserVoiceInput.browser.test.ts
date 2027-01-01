@@ -251,7 +251,7 @@ it.each(["has no connection", "answers as it is cancelled"])(
 it("streams the opening audio in order when the destination becomes ready during capture", async () => {
   using microphone = capture();
   const feed = vi.fn();
-  const finish = vi.fn(async () => "hello");
+  const finish = vi.fn(async () => "hello").mockRejectedValueOnce(new Error("stream dropped"));
   const ready = Promise.withResolvers<void>();
   const platform = createBrowserPcmCapture(
     {
@@ -283,11 +283,16 @@ it("streams the opening audio in order when the destination becomes ready during
   microphone.feed(continuing);
   await platform.recorder.stop();
   expect(feed.mock.calls).toEqual([[opening], [continuing]]);
-  // All of it is kept, in case the stream drops before it finishes.
+  // Saving copies the whole recording, so Stop leaves it until the stream fails.
+  expect(platform.recorder.uri).toBeNull();
+  await expect(transcription.streaming!.finish({ signal: abort.signal })).rejects.toThrow(
+    "stream dropped",
+  );
   const kept = await (await fetch(platform.recorder.uri!)).arrayBuffer();
   expect(new Float32Array(kept)).toEqual(new Float32Array([0.1, 0.2]));
   platform.deleteRecording(platform.recorder.uri!);
-  await expect(transcription.streaming?.finish({ signal: abort.signal })).resolves.toBe("hello");
+  await expect(transcription.streaming!.finish({ signal: abort.signal })).resolves.toBe("hello");
+  expect(platform.recorder.uri).toBeNull();
 });
 
 it.each([
