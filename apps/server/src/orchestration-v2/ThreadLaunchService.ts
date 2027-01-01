@@ -784,7 +784,7 @@ const make = Effect.gen(function* () {
       // Blocking setup can configure the run's login. The primary can still start early.
       const branchCheckout =
         input.workspaceStrategy.type !== "root" && initialMessage
-          ? yield* Deferred.make<string>()
+          ? yield* Deferred.make<string | null>()
           : undefined;
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
         function* (cwd: string, message: ThreadLaunchInitialMessage) {
@@ -1367,8 +1367,12 @@ const make = Effect.gen(function* () {
       } else {
         yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
       }
-      if (branchCheckout && worktreePath !== null)
-        yield* Deferred.succeed(branchCheckout, worktreePath);
+      // An existing checkout can start a blocking script without observing its completion.
+      // In that case there is no confirmed login for an automatic backup.
+      if (branchCheckout) {
+        const unobserved = setup.status === "started" && !setup.async && !setup.completion;
+        yield* Deferred.succeed(branchCheckout, unobserved ? null : worktreePath);
+      }
       // The agent must start on the branch name the thread will show.
       if (branchRename !== null) yield* Fiber.join(branchRename);
       yield* setupTracker.markUncancellable(threadId);

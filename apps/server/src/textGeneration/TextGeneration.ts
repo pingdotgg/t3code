@@ -195,6 +195,7 @@ export const make = Effect.gen(function* () {
       const attempt = Effect.gen(function* () {
         // Wait outside the installation gate. Setup may change the provider or disable it.
         const cwd = naming.backupCwd ? yield* naming.backupCwd : naming.cwd;
+        if (cwd === null) return yield* failure;
         const target = yield* resolveBackup(failure);
         // An explicit provider option can route a shared ACP model to another account.
         if (
@@ -213,19 +214,32 @@ export const make = Effect.gen(function* () {
               return yield* failure;
             const instance = yield* registry.getInstance(target.instanceId);
             if (!instance) return yield* failure;
+            const workspace = yield* instance.usageLimitKeyForCwd?.(cwd) ?? Effect.undefined;
+            if (workspace && operation === "generateThreadTitle") return yield* failure;
             const provider = yield* instance.snapshot.getSnapshot;
-            if (!eligible(provider, target.model, DateTime.toEpochMillis(yield* DateTime.now)))
+            // The saved login's windows cannot speak for a checkout credential.
+            const account = workspace
+              ? { ...provider, usageLimits: workspace.usageLimits }
+              : provider;
+            if (!eligible(account, target.model, DateTime.toEpochMillis(yield* DateTime.now)))
               return yield* failure;
-            // The instance snapshot cannot confirm a checkout-specific allowance.
+            // A provider update can outlast a title request or a usage window.
+            const current = yield* resolveBackup(failure);
             if (
-              operation === "generateThreadTitle" &&
-              instance.usageLimitKeyForCwd &&
-              (yield* instance.usageLimitKeyForCwd(cwd))
+              current?.instanceId !== target.instanceId ||
+              current.model !== target.model ||
+              current.options?.some((option) => option.id === "provider")
             )
               return yield* failure;
+            // The context window can change the wire model and its cost. Drop chat effort.
+            const options = current.options?.filter((option) => option.id === "contextWindow");
             return yield* invoke(
               instance.textGeneration,
-              { instanceId: target.instanceId, model: target.model },
+              {
+                instanceId: current.instanceId,
+                model: current.model,
+                ...(options?.length ? { options } : {}),
+              },
               { message: text, cwd },
             ).pipe(Effect.provideService(TextGenerationOperations.RequireExactModel, true));
           }),
