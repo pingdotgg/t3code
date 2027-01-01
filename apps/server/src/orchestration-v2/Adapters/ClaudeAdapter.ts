@@ -41,6 +41,7 @@ import {
   createClaudeAutoMemoryRestoreCollector,
   isUnchangedSinceRemovedWrite,
 } from "./claudeAutoMemoryRollback.ts";
+import { claudeContextReply } from "./claudeContextReply.ts";
 import {
   CLAUDE_COMPACTION_TITLE,
   claudeCompactionCutPoint,
@@ -3715,9 +3716,10 @@ function assistantTextFromSdkMessage(
   if (message.type !== "assistant") {
     return null;
   }
+  const text = textFromClaudeContent(message.message.content);
   return {
     nativeItemId: message.uuid,
-    text: textFromClaudeContent(message.message.content),
+    text: message.context_usage === undefined ? text : claudeContextReply(text),
   };
 }
 
