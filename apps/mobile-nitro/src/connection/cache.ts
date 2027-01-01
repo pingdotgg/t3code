@@ -467,7 +467,11 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         // This app is the store's only writer, and `wanted` rules out its own readers.
         if (!wanted() || !storedThreadIsOlderThan(stored, snapshot)) return false;
         yield* writeThread(target, encoded.value);
-        return true;
+        // A clear since the save began dropped or deleted the write, and one still running holds it.
+        return (
+          clearOrder.generation(environmentId) === target.generation &&
+          !clearOrder.isClearing(environmentId)
+        );
       },
     ),
     removeThread: Effect.fn("NitroCache.removeThread")((environmentId, threadId) => {
