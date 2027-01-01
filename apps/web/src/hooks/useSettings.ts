@@ -1,21 +1,21 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useRef, useSyncExternalStore, use } from "react";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderInstanceMutation,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
 import {
   DEFAULT_SERVER_SETTINGS,
-  AuthSettingsWriteScope,
   requiredScopesForServerSettingsPatch,
-  type EnvironmentId,
-  type ProviderInstanceMutation,
-  type ProviderInstanceId,
   ServerSettings,
+  DEFAULT_CLIENT_SETTINGS,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
-import {
   type ClientSettingsPatch,
   type ClientSettings,
-  DEFAULT_CLIENT_SETTINGS,
   type EnvironmentIdentificationMode,
   type UnifiedSettings,
 } from "@t3tools/contracts/settings";
@@ -41,7 +41,8 @@ import {
 import * as Equal from "effect/Equal";
 import * as Struct from "effect/Struct";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { toastManager } from "~/components/ui/toast";
 import { isHostedStaticApp } from "~/hostedPairing";
 import { environmentCatalog } from "~/connection/catalog";
@@ -65,6 +66,11 @@ let clientSettingsHydrationStatus: ClientSettingsHydrationStatus = "pending";
 let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
 let clientSettingsPersistenceQueue: Promise<void> = Promise.resolve();
+const queuedClientSettingsPatches: Array<{
+  patch: ClientSettingsPatch;
+  persist: typeof defaultClientSettingsPersistence;
+  saved: Promise<void>;
+}> = [];
 let deferredClientSettingsPatchCount = 0;
 let unsubscribeOtherTabClientSettings: (() => void) | null = null;
 
@@ -170,11 +176,18 @@ async function hydrateClientSettings(): Promise<void> {
   return clientSettingsHydrationPromise;
 }
 
+// A refresh or update may finish after the user has already edited the same settings.
+function publishPersistedClientSettings(settings: ClientSettings): void {
+  const next = queuedClientSettingsPatches.length === 0 ? settings : { ...settings };
+  for (const { patch } of queuedClientSettingsPatches) Object.assign(next, patch);
+  replaceClientSettingsSnapshot(next);
+}
+
 function refreshClientSettingsFromOtherTab(): void {
   void enqueueClientSettingsPersistence(async () => {
     const persistedSettings = await ensureLocalApi().persistence.getClientSettings();
     if (persistedSettings) {
-      replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+      publishPersistedClientSettings({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
     }
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} refresh failed`, {
@@ -203,12 +216,16 @@ export function persistClientSettingsPatch(
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
+  const last = queuedClientSettingsPatches.at(-1);
   if (deferPatch) {
     deferredClientSettingsPatchCount += 1;
-  } else {
+  } else if (last?.saved === clientSettingsPersistenceQueue && last.persist === persist) {
+    // Combine only adjacent patches whose save hasn't started. Show every input immediately.
+    last.patch = { ...last.patch, ...patch };
     replaceClientSettingsSnapshot({ ...getClientSettingsSnapshot(), ...patch });
+    return last.saved;
   }
-  return enqueueClientSettingsPersistence(async () => {
+  const saved = enqueueClientSettingsPersistence(async () => {
     if (deferPatch) {
       try {
         if (clientSettingsHydrationStatus !== "ready") {
@@ -217,13 +234,9 @@ export function persistClientSettingsPatch(
       } finally {
         deferredClientSettingsPatchCount -= 1;
       }
-    }
-    // Also reapplies an optimistic patch that a refresh from another tab replaced.
-    const current = getClientSettingsSnapshot();
-    if (
-      !Object.entries(patch).every(([key, value]) => current[key as keyof ClientSettings] === value)
-    ) {
-      replaceClientSettingsSnapshot({ ...current, ...patch });
+      replaceClientSettingsSnapshot({ ...getClientSettingsSnapshot(), ...patch });
+    } else {
+      queuedClientSettingsPatches.shift();
     }
     await persist(getClientSettingsSnapshot());
   }).catch((error) => {
@@ -232,6 +245,11 @@ export function persistClientSettingsPatch(
       ...safeErrorLogAttributes(error),
     });
   });
+  if (!deferPatch) {
+    queuedClientSettingsPatches.push({ patch, persist, saved: clientSettingsPersistenceQueue });
+    replaceClientSettingsSnapshot({ ...getClientSettingsSnapshot(), ...patch });
+  }
+  return saved;
 }
 
 /** Reapply to newer snapshots after pending writes to avoid losing concurrent changes. */
@@ -248,7 +266,7 @@ export async function persistClientSettingsUpdate(
       const next = update(current);
       await persist(next);
       if (getClientSettingsSnapshot() === current) {
-        replaceClientSettingsSnapshot(next);
+        publishPersistedClientSettings(next);
         return next;
       }
     }
@@ -459,7 +477,17 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
       });
       return;
     }
-    return save({ environmentId, input: { patch: prepared } });
+    const result = await save({ environmentId, input: { patch: prepared } });
+    if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: m(msg("Model preferences not saved")),
+        description:
+          error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : undefined,
+      });
+    }
+    return result;
   };
 }
 
@@ -687,6 +715,7 @@ export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsHydrationStatus = "pending";
   clientSettingsHydrationPromise = null;
   clientSettingsPersistenceQueue = Promise.resolve();
+  queuedClientSettingsPatches.length = 0;
   deferredClientSettingsPatchCount = 0;
   unsubscribeOtherTabClientSettings?.();
   unsubscribeOtherTabClientSettings = null;

@@ -1,14 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
+  ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   attachmentUploadError,
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import { verifyPersistedAttachmentUpload } from "@t3tools/client-runtime/state/attachments";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { uploadComposerAttachment } from "../lib/attachmentUpload";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
@@ -41,7 +43,8 @@ import {
   flushComposerDrafts,
   setComposerDraftAttachmentUpload,
 } from "./use-composer-drafts";
-import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
+import { environmentsGranting } from "./launch-fresh";
+import { environmentSession, readEnvironmentScope } from "./session";
 import { workspaceConnections } from "./workspace";
 
 const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError);
@@ -184,17 +187,8 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   const connected = environments.filter(
     (environment) => environment.connectionState === "connected",
   );
-  const operableEnvironmentIds = new Set<EnvironmentId>();
-  for (const { environmentId } of connected) {
-    if (
-      sessionHasScope(
-        get(environmentSession.sessionStateAtom(environmentId)),
-        AuthOrchestrationOperateScope,
-      )
-    ) {
-      operableEnvironmentIds.add(environmentId);
-    }
-  }
+  const queuedMessagesByThreadKey = get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+  const connectedEnvironmentIds = new Set(connected.map(({ environmentId }) => environmentId));
   // A switched off environment is "available" and stops its uploads.
   const disconnected = new Set(
     environments
@@ -203,12 +197,21 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   );
   const requests = composerAttachmentUploadRequests({
     drafts: get(composerDraftUploadSourcesAtom),
-    queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+    queuedMessagesByThreadKey,
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     knownEnvironmentIds: environments.map((environment) => environment.environmentId),
-    connectedEnvironmentIds: new Set(connected.map((environment) => environment.environmentId)),
+    connectedEnvironmentIds,
     disconnectedEnvironmentIds: disconnected,
-    operableEnvironmentIds,
+    operableEnvironmentIds: environmentsGranting(
+      get,
+      AuthOrchestrationOperateScope,
+      connectedEnvironmentIds,
+      new Set(
+        flattenQueuedThreadMessages(queuedMessagesByThreadKey).map(
+          ({ environmentId }) => environmentId,
+        ),
+      ),
+    ),
     serverConfigs: get(environmentServerConfigsAtom),
   });
   return { requests, disconnected };
@@ -259,7 +262,7 @@ const createComposerUploadRegistry = () =>
   createAttachmentUploadRegistry<ComposerAttachmentUploadRequest>({
     key: (request) => composerAttachmentUploadKey(request.environmentId, request.attachment.id),
     environmentId: (request) => request.environmentId,
-    concurrencyPerEnvironment: 3,
+    concurrencyPerEnvironment: ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
     address: ({ environmentId }) =>
       Option.getOrUndefined(
         appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),

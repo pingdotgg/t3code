@@ -1,15 +1,15 @@
 import {
-  AuthSessionId,
   AuthAdministrativeClientScopes,
   AuthStandardClientScopes,
   AuthEnvironmentScopes,
+  AuthWebSocketTicketUse,
   type AuthClientMetadata,
   type AuthClientSession,
   type AuthEnvironmentScope,
-  AuthWebSocketTicketUse,
-  RuntimeMode,
   type ServerAuthSessionMethod,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -398,6 +398,13 @@ export const SessionCredentialError = Schema.Union([
 ]);
 export type SessionCredentialError = typeof SessionCredentialError.Type;
 
+/** T3 Connect let a device in. Sessions renewed during an outage keep their first approval. */
+export interface ConnectApproval {
+  readonly approvedAt: number;
+  /** The account sign-in on that device. */
+  readonly signInId: string;
+}
+
 export class SessionStore extends Context.Service<
   SessionStore,
   {
@@ -416,7 +423,13 @@ export class SessionStore extends Context.Service<
       readonly replaceSessionId?: AuthSessionId;
       /** Keeps the session alive this long past each renewal; `ttl` then bounds only the token. */
       readonly renewalWindow?: Duration.Duration;
+      readonly connectApproval?: ConnectApproval;
     }) => Effect.Effect<IssuedSession, SessionCredentialInternalError>;
+    /** The approval behind a T3 Connect session, even an expired one, unless it was revoked. */
+    readonly readConnectApproval: (
+      token: string,
+      proofKeyThumbprint: string,
+    ) => Effect.Effect<ConnectApproval, SessionCredentialError>;
     /** Trades a renewable token, even an expired one, for a fresh token on the same session. */
     readonly renew: (
       token: string,
@@ -509,6 +522,8 @@ const SessionClaims = Schema.Struct({
   plk: Schema.optionalKey(Schema.Literal(1)),
   /** Signed, so only sessions issued as renewable can renew. */
   rnw: Schema.optionalKey(Schema.Literal(1)),
+  /** Signed, so a client can't change when T3 Connect approved it or for which sign-in. */
+  cap: Schema.optionalKey(Schema.Struct({ at: Schema.Number, sid: Schema.String })),
   iat: Schema.Number,
   exp: Schema.Number,
 });
@@ -646,6 +661,9 @@ const make = Effect.gen(function* () {
         expiresAt: row.value.expiresAt,
         lastConnectedAt: row.value.lastConnectedAt,
         connected,
+        ...(row.value.proofKeyThumbprint
+          ? { proofKeyThumbprint: row.value.proofKeyThumbprint }
+          : {}),
       }),
     );
   });
@@ -753,6 +771,9 @@ const make = Effect.gen(function* () {
         ...(input?.runtimeModeCeiling ? { rtc: input.runtimeModeCeiling } : {}),
         ...(input?.peerLink === true ? { plk: 1 as const } : {}),
         ...(input?.renewalWindow ? { rnw: 1 as const } : {}),
+        ...(input?.connectApproval
+          ? { cap: { at: input.connectApproval.approvedAt, sid: input.connectApproval.signInId } }
+          : {}),
         iat: issuedAt.epochMilliseconds,
         exp: expiresAt.epochMilliseconds,
       };
@@ -812,6 +833,7 @@ const make = Effect.gen(function* () {
           expiresAt: sessionExpiresAt,
           lastConnectedAt: null,
           connected: false,
+          ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
         }),
       );
 
@@ -992,6 +1014,36 @@ const make = Effect.gen(function* () {
         (cause) => new SessionCredentialVerificationError({ sessionId, cause }),
       ),
   );
+
+  const readConnectApproval: SessionStore["Service"]["readConnectApproval"] = Effect.fn(
+    "SessionStore.readConnectApproval",
+  )(function* (token, proofKeyThumbprint) {
+    const [encodedPayload, signature, extra] = token.split(".");
+    if (!encodedPayload || !signature || extra !== undefined) {
+      return yield* new MalformedSessionTokenError({});
+    }
+    if (!(yield* signer.verify(encodedPayload, signature))) {
+      return yield* new InvalidSessionTokenSignatureError({});
+    }
+    const { sid, jkt, cap } = yield* decodeSessionClaims(base64UrlDecodeUtf8(encodedPayload)).pipe(
+      Effect.mapError((cause) => new InvalidSessionTokenPayloadError({ cause })),
+    );
+    if (cap === undefined || jkt !== proofKeyThumbprint) {
+      return yield* new SessionTokenNotRenewableError({ sessionId: sid });
+    }
+    const row = yield* authSessions
+      .getById({ sessionId: sid })
+      .pipe(
+        Effect.mapError(
+          (cause) => new SessionCredentialVerificationError({ sessionId: sid, cause }),
+        ),
+      );
+    if (Option.isNone(row)) return yield* new UnknownSessionTokenError({ sessionId: sid });
+    const { revokedAt } = row.value;
+    if (revokedAt !== null)
+      return yield* new SessionTokenRevokedError({ sessionId: sid, revokedAt });
+    return { approvedAt: cap.at, signInId: cap.sid };
+  });
 
   const renew: SessionStore["Service"]["renew"] = Effect.fn("SessionStore.renew")(
     function* (token, input) {
@@ -1203,6 +1255,7 @@ const make = Effect.gen(function* () {
           expiresAt: row.expiresAt,
           lastConnectedAt: row.lastConnectedAt,
           connected: connectedSessions.has(row.sessionId),
+          ...(row.proofKeyThumbprint ? { proofKeyThumbprint: row.proofKeyThumbprint } : {}),
         }),
       );
     },
@@ -1370,6 +1423,7 @@ const make = Effect.gen(function* () {
     cookieName,
     legacyCookieName,
     issue,
+    readConnectApproval,
     renew,
     extend,
     verify,

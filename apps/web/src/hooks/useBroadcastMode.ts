@@ -3,7 +3,9 @@ import { isElementOfAnyWindow, isShadowRootOfAnyWindow } from "~/lib/ownerWindow
 import { useLayoutEffect } from "react";
 import { useClientSettings, useClientSettingsHydrated } from "./useSettings";
 
-const textBlock = "p, .line, [data-line], li, td, th, h1, h2, h3, h4, h5, h6, blockquote";
+// Scan each chip separately so a recording's 1:07 and the next $ don't form a price.
+const composerChip = '.composer-tiptap [contenteditable="false"]';
+const textBlock = `p, .line, [data-line], li, td, th, h1, h2, h3, h4, h5, h6, blockquote, ${composerChip}`;
 
 function inlineText(root: Node) {
   const block = isElementOfAnyWindow(root) && root.matches(textBlock);
@@ -16,7 +18,8 @@ function inlineText(root: Node) {
       parts.push({ node, start, end: text.length });
     } else if (node !== root && isElementOfAnyWindow(node) && (!block || node.matches(textBlock))) {
       // Outside rich text, join only adjacent text siblings. Nested blocks own their ranges.
-      text += "\n";
+      // A chip is not whitespace, which price patterns can span.
+      text += block && node.matches(composerChip) ? "\uFFFC" : "\n";
     } else {
       for (let child = node.firstChild; child; child = child.nextSibling) collect(child);
     }

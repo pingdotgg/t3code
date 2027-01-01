@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { compactBranchLabel, resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
+import type { ThreadOutline } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
@@ -14,7 +14,8 @@ import {
   threadPullRequestKeyOf,
   truncateEnd,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
 import { msg, plural, part, select } from "gt-i18n";
 import { useRef } from "react";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -25,11 +26,7 @@ import { commandError } from "../../../state/forge.ts";
 import { useReconciledThreadPullRequests } from "../../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../../state/threadList.ts";
-import {
-  environmentThreadShells,
-  projectAtomOrNone,
-  threadEnvironment,
-} from "../../../state/threads.ts";
+import { environmentThreadShells, threadEnvironment } from "../../../state/threads.ts";
 import type { MenuItem } from "../../../ui/NavigationBar.tsx";
 import { showAlert } from "../../../ui/uikit.ts";
 import {
@@ -127,7 +124,7 @@ export function quickActionIcon(kind: string, action: string | undefined): strin
  */
 export function useThreadGitMenu(input: {
   readonly threadRef: ScopedThreadRef;
-  readonly projection: ThreadStructure | null;
+  readonly projection: ThreadOutline | null;
   readonly navigation: StackNavigationProp<DetailRoutes>;
   readonly onOpenReview?: () => void;
   readonly onOpenGitOverview?: () => void;
@@ -143,8 +140,7 @@ export function useThreadGitMenu(input: {
   const { threadRef, projection, navigation } = input;
   const m = useMessages();
   const git = useThreadGit(threadRef);
-  const { status, target, shell } = git;
-  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
+  const { status, target, shell, project } = git;
   const supportsPullRequestLinks = useAtomValue(
     environmentServerConfigsAtom,
     (configs) => configs.get(threadRef.environmentId) !== undefined,
@@ -342,7 +338,7 @@ export function useThreadGitMenu(input: {
       title: m(msg("Review changes")),
       icon: "text.bubble",
       disabled: !(isRepo || repositoriesOnly),
-      subtitle: repositoriesOnly ? m(msg("Turn diffs")) : m(msg("Turn diffs and worktree changes")),
+      subtitle: m(msg("Turn diffs and worktree changes")),
       onPress: () =>
         input.onOpenReview ? input.onOpenReview() : navigation.push("ThreadReview", threadRef),
     },

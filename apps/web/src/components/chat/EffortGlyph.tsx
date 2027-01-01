@@ -1,4 +1,4 @@
-import type { ProviderOptionDescriptor } from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
 import { ZapIcon } from "lucide-react";
 

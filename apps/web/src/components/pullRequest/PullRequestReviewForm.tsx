@@ -1,5 +1,6 @@
 import { useAtomCommand } from "~/state/use-atom-command";
-import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts/pullRequest";
 import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
 import { getMessages, msg, useGT, useMessages, type Msg } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
@@ -181,13 +182,11 @@ export function PullRequestReviewForm({
           aria-label={gt`Review summary`}
           onValueChange={(next) => setSummary(reviewKey, next)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
-            if (
-              selectedVerdict !== undefined &&
-              isCommentSubmitShortcut(event, body, pending || speech.preparing, true)
-            ) {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (selectedVerdict !== undefined && isCommentSubmitShortcut(event)) {
               event.preventDefault();
               event.stopPropagation();
+              if (event.repeat) return;
               speech.submitAfterDictation((text) => void submit(selectedVerdict, text));
             }
           }}

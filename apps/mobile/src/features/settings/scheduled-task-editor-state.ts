@@ -1,11 +1,17 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { rebaseMobileScheduledTaskDraft } from "@t3tools/client-runtime/scheduled-task-draft-rebase";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import type { NavigationState, PartialState } from "@react-navigation/native";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { findLinkedRoute } from "../../lib/appLinking";
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { hasScheduledTaskDraftChanges, type ScheduledTaskDraft } from "./scheduledTaskDraft";
+import {
+  editDraft,
+  hasScheduledTaskDraftChanges,
+  type ScheduledTaskDraft,
+} from "./scheduledTaskDraft";
 
 export type ScheduledTaskEditor = {
   readonly environmentId: EnvironmentId;
@@ -15,8 +21,11 @@ export type ScheduledTaskEditor = {
 
 type ScheduledTaskEditorSession = {
   readonly id: number;
+  /** What the form opened with; fields the user has not changed follow live task updates. */
   readonly initial: ScheduledTaskEditor | null;
   readonly current: ScheduledTaskEditor | null;
+  /** Fields of `current` that stay the user's even where they equal `initial` again. */
+  readonly kept?: ReadonlySet<PropertyKey> | undefined;
   readonly saving: boolean;
 };
 
@@ -61,7 +70,27 @@ export function updateScheduledTaskEditor(
     id: session?.id ?? 0,
     initial: session ? session.initial : previous,
     current: typeof update === "function" ? update(previous) : update,
+    kept: session?.kept,
     saving: session?.saving ?? false,
+  });
+}
+
+/** Takes a live update of the task being edited: what the user changed stays, the rest follows. */
+export function rebaseScheduledTaskEditor(environmentId: EnvironmentId, task: ScheduledTask): void {
+  const session = appAtomRegistry.get(scheduledTaskEditorSessionAtom);
+  if (!session?.initial || !session.current) return;
+  const { initial, current } = session;
+  const edited = current.draft.task;
+  if (current.environmentId !== environmentId || edited?.id !== task.id || edited === task) return;
+  const { base, draft, kept } = rebaseMobileScheduledTaskDraft(
+    { base: initial.draft, draft: current.draft, kept: session.kept },
+    editDraft(task),
+  );
+  appAtomRegistry.set(scheduledTaskEditorSessionAtom, {
+    ...session,
+    initial: { ...initial, draft: base },
+    current: { ...current, draft },
+    kept,
   });
 }
 
@@ -87,7 +116,11 @@ export function markScheduledTaskEditorSaved(): void {
   newTaskLinkAwaitsDiscard = false;
   const session = appAtomRegistry.get(scheduledTaskEditorSessionAtom);
   if (session) {
-    appAtomRegistry.set(scheduledTaskEditorSessionAtom, { ...session, initial: session.current });
+    appAtomRegistry.set(scheduledTaskEditorSessionAtom, {
+      ...session,
+      initial: session.current,
+      kept: undefined,
+    });
   }
 }
 

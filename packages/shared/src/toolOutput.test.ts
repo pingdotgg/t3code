@@ -13,8 +13,8 @@ import {
 } from "./toolOutput.ts";
 
 describe("compactDynamicToolOutput", () => {
-  it("extracts IDs through the MCP result envelopes used by T3 summaries", () => {
-    const metadata = { threadId: "thread-1", messageId: "message-1" };
+  it("extracts IDs and outcomes through the MCP result envelopes used by T3 summaries", () => {
+    const metadata = { threadId: "thread-1", messageId: "message-1", watching: false };
     const json = JSON.stringify({ ...metadata, response: "Private response body" });
     for (const value of [
       { ...metadata, response: "Private response body" },
@@ -138,6 +138,12 @@ describe("toolOutputIndicatesFailure", () => {
 });
 
 describe("commandIndicatesFailure", () => {
+  it("trusts a successful tool result over error text, but an exit code takes precedence", () => {
+    const result = { output: "Error: ENOENT", outputIndicatesFailure: false };
+    expect(commandIndicatesFailure(result)).toBe(false);
+    expect(commandIndicatesFailure({ ...result, exitCode: 2 })).toBe(true);
+  });
+
   it("reads a failure at the end of long output without an exit code", () => {
     const log = "compiling module\n".repeat(4_000);
     expect(commandIndicatesFailure({ output: `${log}<exited with exit code 1>` })).toBe(true);

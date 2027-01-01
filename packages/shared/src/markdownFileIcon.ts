@@ -1,3 +1,4 @@
+import { INLINE_CODE_POSITION_PATTERN } from "./markdownLinks.ts";
 import { fileBasename } from "./path.ts";
 import { videoMimeType } from "./video.ts";
 
@@ -70,8 +71,6 @@ const MARKDOWN_FILE_ICONS = [
 ] as const;
 
 export type MarkdownFileIcon = (typeof MARKDOWN_FILE_ICONS)[number];
-
-const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+)?$/;
 
 const FILE_ICON_BY_NAME: Readonly<Record<string, MarkdownFileIcon>> = {
   ".babelrc": "babel",
@@ -253,6 +252,8 @@ const FILE_ICON_BY_EXTENSION: Readonly<Record<string, MarkdownFileIcon>> = {
   graphql: "graphql",
   gz: "zip",
   h: "c",
+  heic: "image",
+  heif: "image",
   hh: "cpp",
   hpp: "cpp",
   hxx: "cpp",
@@ -275,6 +276,7 @@ const FILE_ICON_BY_EXTENSION: Readonly<Record<string, MarkdownFileIcon>> = {
   "mdx.tsx": "markdown",
   mjs: "javascript",
   mts: "typescript",
+  otf: "font",
   png: "image",
   postcss: "css",
   py: "python",
@@ -299,9 +301,12 @@ const FILE_ICON_BY_EXTENSION: Readonly<Record<string, MarkdownFileIcon>> = {
   tfstate: "terraform",
   tfvars: "terraform",
   tgz: "zip",
+  tif: "image",
+  tiff: "image",
   ts: "typescript",
   tsv: "table",
   tsx: "react",
+  ttf: "font",
   txt: "text",
   woff: "font",
   woff2: "font",
@@ -317,7 +322,7 @@ const FILE_ICON_BY_EXTENSION: Readonly<Record<string, MarkdownFileIcon>> = {
 
 /** The icon of a file link or path, by its name and then its longest known extension. */
 export function resolveMarkdownFileIcon(value: string): MarkdownFileIcon {
-  const basename = fileBasename(value).replace(POSITION_SUFFIX_PATTERN, "").toLowerCase();
+  const basename = fileBasename(value).replace(INLINE_CODE_POSITION_PATTERN, "").toLowerCase();
   if (videoMimeType({ name: basename, mimeType: "" }) !== null) return "video";
   if (Object.hasOwn(FILE_ICON_BY_NAME, basename)) return FILE_ICON_BY_NAME[basename]!;
   if (basename.startsWith("tsconfig.") && basename.endsWith(".json")) {
