@@ -118,8 +118,8 @@ export function connectionRouteStatus(
     readonly active: ConnectionRoute | null;
     readonly refusedRouteIds: ReadonlyArray<string>;
     readonly failure: SupervisorConnectionState["lastFailure"];
-    /** T3 Connect's own word on the machine's tunnel. */
-    readonly relayOffline: boolean;
+    /** T3 Connect's own word on the machine's tunnel, null until it was asked. */
+    readonly relayStatus: "online" | "offline" | null;
   },
   resolve: M = mSource,
 ): EnvironmentStatusLine | null {
@@ -132,10 +132,11 @@ export function connectionRouteStatus(
     return { text: resolve(msg("Sign-in refused")), tone: "danger" };
   }
   const relay = route.target._tag === "RelayConnectionTarget";
-  if (relay && input.relayOffline) {
+  if (relay && input.relayStatus === "offline") {
     return { text: resolve(msg({ context: "connection status" })`Offline`), tone: "danger" };
   }
   if (input.connected) {
+    if (relay && input.relayStatus === null) return null;
     return { text: resolve(msg({ context: "a route that can be used" })`Ready`), tone: "muted" };
   }
   // A failed try went over every route, but the failure only speaks for the kind it names.

@@ -21,12 +21,12 @@ import {
   ENVIRONMENT_ACTIONS,
   environmentPageActions,
 } from "@t3tools/client-runtime/environment-page";
+import { Discovery } from "@t3tools/client-runtime/relay";
 import { connectionRouteKind } from "@t3tools/client-runtime/connection";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { firstSentence } from "@t3tools/client-runtime/provider-page-text";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessReadScope } from "@t3tools/contracts/auth";
-import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -376,11 +376,8 @@ function RouteRow({ routeId }: { readonly routeId: string }) {
   const { presentation, access, state } = useEnvironmentPage();
   const { entry, refusedRouteIds } = presentation;
   const { environmentId } = entry.target;
-  const relayOffline = useAtomValue(
-    relayEnvironmentDiscovery.stateValueAtom,
-    ({ environments }) =>
-      Option.getOrNull(environments.get(environmentId)?.status ?? Option.none())?.status ===
-      "offline",
+  const relayStatus = useAtomValue(relayEnvironmentDiscovery.stateValueAtom, (state) =>
+    Discovery.relayTunnelStatus(state, environmentId),
   );
   const route = connectionRoutes(entry).find(({ target }) => connectionRouteId(target) === routeId);
   if (route === undefined) return null;
@@ -392,7 +389,7 @@ function RouteRow({ routeId }: { readonly routeId: string }) {
       active: access.route,
       refusedRouteIds,
       failure: state.lastFailure,
-      relayOffline,
+      relayStatus,
     },
     m,
   );

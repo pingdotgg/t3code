@@ -373,6 +373,41 @@ describe("RelayEnvironmentDiscovery", () => {
     }),
   );
 
+  it.effect("a page asks about the tunnel of one connected machine", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(true, { isConnected: () => Effect.succeed(true) });
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "offline"),
+          );
+        }
+        const [shown, other] = environments.map(({ environmentId }) => environmentId);
+        const tunnel = (environmentId: EnvironmentId) =>
+          SubscriptionRef.get(discovery.state).pipe(
+            Effect.map((state) =>
+              RelayEnvironmentDiscovery.relayTunnelStatus(state, environmentId),
+            ),
+          );
+        yield* discovery.check(shown!);
+        expect(yield* Ref.get(harness.statusCalls)).toBe(0);
+
+        yield* discovery.relist;
+        expect(yield* Ref.get(harness.statusCalls)).toBe(0);
+        expect(yield* tunnel(shown!)).toBeNull();
+
+        yield* discovery.check(shown!);
+        expect(yield* Ref.get(harness.statusCalls)).toBe(1);
+        expect(yield* Ref.get(harness.listCalls)).toBe(1);
+        expect(yield* tunnel(shown!)).toBe("offline");
+        expect(yield* tunnel(other!)).toBeNull();
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("checks only machines without a connection after launch, and all of them later", () =>
     Effect.gen(function* () {
       const [connected, other] = environments;

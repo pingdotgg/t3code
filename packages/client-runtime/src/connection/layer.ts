@@ -186,8 +186,8 @@ export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
     readonly routeOrder?: ConnectionDriver.RouteOrder;
     /**
      * Leaves machines that are connected out of the T3 Connect status checks at launch, on a
-     * return to the app and after an outage. Only for a client that shows nothing about the tunnel
-     * of a machine it reaches directly.
+     * return to the app and after an outage. A page that shows the tunnel of a machine reached
+     * directly asks about it with `RelayEnvironmentDiscovery.check`.
      */
     readonly skipConnectedStatusChecks?: boolean;
   };

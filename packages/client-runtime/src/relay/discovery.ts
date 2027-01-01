@@ -55,6 +55,8 @@ export class RelayEnvironmentDiscovery extends Context.Service<
     readonly refresh: Effect.Effect<void>;
     /** The same when nobody asked for it, which leaves out the machines that are connected. */
     readonly relist: Effect.Effect<void>;
+    /** Asks about the tunnel of one listed machine, also while it is connected another way. */
+    readonly check: (environmentId: EnvironmentId) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/relay/discovery/RelayEnvironmentDiscovery") {}
 
@@ -75,6 +77,13 @@ export function relayEnvironmentRegistration(
   if (state.environments.has(environmentId)) return "registered";
   return state.listed ? "unregistered" : "unknown";
 }
+
+/** T3 Connect's last word on a machine's tunnel. Null while nobody has asked. */
+export const relayTunnelStatus = (
+  state: RelayEnvironmentDiscoveryState,
+  environmentId: string,
+): RelayEnvironmentStatusResponse["status"] | null =>
+  Option.getOrNull(state.environments.get(environmentId)?.status ?? Option.none())?.status ?? null;
 
 function validateStatus(
   environment: RelayClientEnvironmentRecord,
@@ -406,6 +415,19 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
   const refresh = list(undefined);
   const relist = list(options?.isConnected);
 
+  const check = Effect.fn("RelayEnvironmentDiscovery.check")(
+    function* (environmentId: EnvironmentId) {
+      if ((yield* connectivity.status) === "offline") return;
+      // A list that is running ends first, and then has the machine.
+      const entry = (yield* SubscriptionRef.get(state)).environments.get(environmentId);
+      if (entry === undefined) return;
+      const generation = yield* Ref.get(accountGeneration);
+      yield* refreshStatus(generation, yield* session.clerkToken, entry.environment);
+    },
+    Effect.catch((error) => Effect.logDebug("Relay tunnel check failed", { error })),
+    (self) => refreshLock.withPermits(1)(self),
+  );
+
   // Relists only when the account's registrations changed, so foregrounding keeps unchanged rows;
   // their statuses are rechecked in place because a host may have been updated meanwhile.
   const checkRegistrations = Effect.fn("RelayEnvironmentDiscovery.checkRegistrations")(
@@ -543,5 +565,5 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
     Effect.forkScoped,
   );
 
-  return RelayEnvironmentDiscovery.of({ state, refresh, relist });
+  return RelayEnvironmentDiscovery.of({ state, refresh, relist, check });
 });
