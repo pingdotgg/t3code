@@ -25,17 +25,16 @@ export function formatTokens(value: number, locale = "en-US"): string {
   if (Math.abs(roundedInt) < 1e3) {
     return numberFormatter(locale, 0).format(roundedInt === 0 ? 0 : roundedInt);
   }
-  let scaled = value / 1e3;
   let unit = 0;
   // Choose the unit after rounding, so 999,999 reads 1M rather than 1000K.
-  while (
-    Math.abs(Number(scaled.toFixed(fractionDigits(scaled)))) >= 1e3 &&
-    unit < TOKEN_SUFFIXES.length - 1
-  ) {
-    scaled /= 1e3;
+  while (Math.abs(value) / 1e3 ** (unit + 1) >= 999.5 && unit < TOKEN_SUFFIXES.length - 1) {
     unit += 1;
   }
-  const digits = fractionDigits(scaled);
-  const rounded = Number(scaled.toFixed(digits));
+  const digits = fractionDigits(value / 1e3 ** (unit + 1));
+  // Round the count itself half-up: toFixed rounds the binary value, and Hermes on iOS
+  // rounds Intl.NumberFormat half-even.
+  const rounded =
+    (Math.sign(value) * Math.round(Math.abs(value) / 10 ** (3 * (unit + 1) - digits))) /
+    10 ** digits;
   return `${numberFormatter(locale, digits).format(rounded)}${TOKEN_SUFFIXES[unit]}`;
 }
