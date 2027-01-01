@@ -1150,8 +1150,15 @@ describe("PullRequestSyncReactor", () => {
       linked: [],
     },
     {
-      name: "nothing when a hidden create runs beside a quoted read of an existing one",
-      input: 'echo "$(gh pr create --fill >/dev/null)" "$(gh pr view other --json url -q .url)"',
+      name: "nothing when a quoted create runs beside a read of another branch's pull request",
+      input:
+        'NEW="$(gh pr create --fill)" && echo "$(gh -R owner/repository pr view other --json url -q .url)"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "nothing when a quoted heredoc with a hyphenated tag only mentions a create",
+      input: 'body="$(cat <<\'PR-BODY\'\ngh pr create --fill\nPR-BODY\n)"\necho "$PR_URL"',
       output: "https://github.com/owner/repository/pull/124",
       linked: [],
     },

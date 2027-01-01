@@ -89,15 +89,16 @@ const PUSH_COMMAND = new RegExp(
 // `"a "'`b`'" c"`.
 const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
-const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
+// The tag is a whole shell word, quoted or not, as in `<<'PR-BODY'`.
+const HEREDOC_OPENER = /<<-?[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"`\\])+)/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
 const COMMAND_SEPARATORS = new RegExp(COMMAND_SEPARATOR, "gu");
 // Commands that print other change requests' URLs, so output beside them proves nothing.
 const LISTS_CHANGE_REQUESTS =
   /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u;
-// Every other pull request command may print the URL of one that exists, as `view` and `edit` do.
-// These print none on a line of its own.
-const READS_CHANGE_REQUEST = /\b(?:(?:gh|src)\s+pr|glab\s+mr)\s+(?!(?:checks|merge|ready)\b)/u;
+// Any other pull request command may print the URL of one that exists, as `view` and `edit` do.
+// The tool's name is left out, since options can come between, as in `gh -R owner/repo pr view`.
+const READS_CHANGE_REQUEST = /\b[pm]r(?=\s)(?!\s+(?:checks|merge|ready)\b)/u;
 // Reads of the signed-in account that cannot print a URL on a line of its own: just the login, or
 // the unfiltered response where it opens the script. Later on, a capture or group around it could
 // pass it to a filter that prints the profile's website.
@@ -119,8 +120,9 @@ function shellScript(input: string): string {
 
 function heredocOpener(script: string, at: number) {
   HEREDOC_OPENER.lastIndex = at;
-  const [, , tag] = HEREDOC_OPENER.exec(script) ?? [];
-  return tag === undefined ? undefined : { end: HEREDOC_OPENER.lastIndex, tag };
+  const [, word] = HEREDOC_OPENER.exec(script) ?? [];
+  if (word === undefined) return undefined;
+  return { end: HEREDOC_OPENER.lastIndex, tag: word.replace(/['"\\]/gu, "") };
 }
 
 /** Where a heredoc body starting after the newline at `lineStart` ends, or at EOF. */
@@ -180,9 +182,8 @@ function scanScript(script: string, start: number, depth: number): ScannedScript
   const pieces: Array<CarriedText> = [];
   const pending: Array<{ readonly opener: number; readonly tag: string }> = [];
   let wordStart = true;
-  let parentheses = 0;
-  // How many parentheses were open before a `((`, inside which `<<` shifts, as in `$((1 << 2))`.
-  let arithmetic: number | undefined;
+  // Whether each open parenthesis holds arithmetic, where `<<` shifts, as in `$((1 << 2))`.
+  const open: Array<boolean> = [];
   const carry = (end: number, kind: CarriedText["kind"], runs?: ReadonlyArray<ScannedScript>) => {
     pieces.push({ start: index, end: Math.min(end, script.length), kind, ...(runs && { runs }) });
     index = end;
@@ -217,20 +218,18 @@ function scanScript(script: string, start: number, depth: number): ScannedScript
       index += 3;
       wordStart = false;
     } else {
-      const heredoc =
-        char === "<" && arithmetic === undefined ? heredocOpener(script, index) : undefined;
+      const heredoc = char === "<" && !open.at(-1) ? heredocOpener(script, index) : undefined;
       if (heredoc !== undefined) {
         pending.push({ opener: index, tag: heredoc.tag });
         index = heredoc.end;
         wordStart = false;
       } else {
         if (char === "(") {
-          if (script[index + 1] === "(") arithmetic ??= parentheses;
-          parentheses++;
+          const nested = open.at(-1) === true && script[index - 1] !== "$";
+          open.push(nested || script[index + 1] === "(");
         } else if (char === ")") {
-          if (parentheses === 0 && depth > 0) break;
-          parentheses--;
-          if (parentheses === arithmetic) arithmetic = undefined;
+          if (open.length === 0 && depth > 0) break;
+          open.pop();
         }
         wordStart = /[\s;&|(]/u.test(char);
         index++;
@@ -322,16 +321,18 @@ type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "comma
 export function changeRequestsCreatedBy(input: string, output: string) {
   if (!CREATE_COMMANDS.some(({ command }) => command.test(input))) return [];
   const script = shellScript(input);
-  const unquoted = unquotedCode(script);
+  const scanned = scanScript(script, 0, 0);
+  const unquoted = unquotedCode(script, scanned);
   // A create that only runs in a `"$(...)"` prints into a string, which hides whose URL came out.
   // It counts only when nothing else in the script names or may have read that change request.
   const captured = createCommandCount(unquoted) === 0;
   const codeOf = captured ? shellCode : unquotedCode;
-  const code = captured ? shellCode(script) : unquoted;
+  const code = captured ? shellCode(script, scanned) : unquoted;
   const creates = createCommandCount(code);
   if (creates === 0) return [];
   // Lookups go before quoted text does, which would hide what they filter by.
-  const otherCommands = codeOf(script.replace(ACCOUNT_LOOKUP, ""))
+  const withoutLookups = script.replace(ACCOUNT_LOOKUP, "");
+  const otherCommands = (withoutLookups === script ? code : codeOf(withoutLookups))
     .split(COMMAND_SEPARATOR)
     .filter((part) => createCommandCount(part) === 0)
     .join("\n");
