@@ -275,6 +275,39 @@ describe("CopilotAdapter", () => {
     );
 
     it.effect.each([
+      { name: "its continuation is dropped", offered: true },
+      { name: "Copilot goes idle without working", offered: false },
+    ])("publishes the thread once no wake is owed because $name", ({ offered }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundAgent });
+          yield* thread.turn("Launch an agent");
+          const owesWake = () =>
+            harness.session.owesBackgroundWake!(thread.currentProviderThread());
+          let owedBefore = 0;
+          if (offered) {
+            finishBackgroundAgent(copilot.session);
+            const { request } = yield* (yield* ProviderContinuationRequests).take;
+            assert.isTrue(yield* owesWake());
+            owedBefore = harness.eventsOf("provider_thread.updated").length;
+            yield* request.clearIfCurrent!();
+          } else {
+            owedBefore = harness.eventsOf("provider_thread.updated").length;
+            copilot.session.emit("system.notification", {
+              content: "done",
+              kind: { type: "agent_idle" },
+            });
+            copilot.session.idle();
+          }
+          yield* harness.awaitMatchingEvent(
+            () => harness.eventsOf("provider_thread.updated").length > owedBefore,
+          );
+          assert.isFalse(yield* owesWake());
+        }),
+      ),
+    );
+
+    it.effect.each([
       { name: "Copilot's own sign-in", token: undefined, expected: undefined },
       {
         name: "an instance token",

@@ -5,10 +5,12 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Continuations from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -35,6 +37,7 @@ it.effect.each([
     const root = yield* fileSystem.makeTempDirectoryScoped();
     const wakes = yield* Queue.unbounded<Continuations.ProviderContinuationRequest>();
     const wakeChecked = yield* Queue.unbounded<boolean>();
+    const quiescence = Quiescence.makeController();
     let wakeDropped = false;
     let beforeWakeRead: Effect.Effect<void> = Effect.void;
     const common = {
@@ -213,8 +216,8 @@ it.effect.each([
             ),
           ),
         );
-        // Let settlement finish with earlier roster events, which would recheck the hold.
-        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 500 }));
+        // Settlement must finish with earlier roster events first, since they recheck the hold.
+        yield* quiescence.awaitIdle;
         // The adapter clears the wake before its roster event; a wait can check in between.
         wakeDropped = true;
         assert.isFalse(yield* server.delegatedTaskResultPending(childId));
@@ -303,6 +306,10 @@ it.effect.each([
       assert.equal(completions.length, 1);
       assert.include(completions[0]!.text, final);
       assert.equal(sdk.processCount(), 1);
-    }).pipe(Effect.provide(runtime));
+    }).pipe(
+      Effect.provide(
+        runtime.pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
+      ),
+    );
   }).pipe(Effect.provide(AdapterHarness.testLayer()), Effect.scoped),
 );

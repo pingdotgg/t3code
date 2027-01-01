@@ -1626,10 +1626,16 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         yield* handleOutput(turn.lane, event);
       });
 
+      /** A delegated task held open by an owed wake settles only on a thread update. */
+      const clearWake = Effect.fnUntraced(function* (state: ThreadState) {
+        state.wake = null;
+        yield* publishThread(state);
+      });
+
       const dropWake = Effect.fnUntraced(function* (state: ThreadState) {
         const { wake, session } = state;
         if (wake === null) return;
-        state.wake = null;
+        yield* clearWake(state);
         for (const held of wake.held) if (held.type === "request") held.request.cancel();
         const settled = wake.held.some(
           (held) => held.type === "event" && held.event.type === "assistant.idle",
@@ -1674,10 +1680,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           state.wake = { held: [], offered: false };
         }
         const { wake } = state;
-        if (type === "assistant.idle" && !wake.offered) {
-          state.wake = null;
-          return;
-        }
+        if (type === "assistant.idle" && !wake.offered) return yield* clearWake(state);
         wake.held.push(held);
         if (!works || wake.offered) return;
         wake.offered = true;
