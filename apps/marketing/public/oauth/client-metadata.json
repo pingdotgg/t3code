@@ -1,0 +1,9 @@
+{
+  "client_id": "https://t3.codes/oauth/client-metadata.json",
+  "client_name": "T3 Code",
+  "client_uri": "https://t3.codes",
+  "redirect_uris": ["http://127.0.0.1/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}
