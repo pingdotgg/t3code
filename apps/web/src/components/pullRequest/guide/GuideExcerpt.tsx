@@ -97,20 +97,21 @@ export function useGuideCommentDraft(
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   if (isRestoring && restored && file) {
     setIsRestoring(false);
-    const anchor = getReviewPositionAnchor(restored.anchor.draft.position);
-    // Never put it back on lines of a file that changed meanwhile, or on one that folded again:
-    // without a box to cancel it would block other comments.
-    if (
-      restored.anchor.fileVersion === buildFileDiffContentVersion(file) &&
-      isLineDrawn(toViewerSide(anchor.side), anchor.line)
-    ) {
+    // Never put it back on lines of a file that changed meanwhile.
+    if (restored.anchor.fileVersion === buildFileDiffContentVersion(file)) {
       setDraft(restored.anchor.draft);
     }
   }
+  const anchor = draft && getReviewPositionAnchor(draft.position);
   return {
     viewKey,
     restored,
     draft,
+    // A restored one can be on a line that folded again. Its box shows once that is unfolded, and
+    // until then must not hold up other comments.
+    isOpen:
+      anchor !== null &&
+      (draft !== restored?.anchor.draft || isLineDrawn(toViewerSide(anchor.side), anchor.line)),
     open: (next: CommentDraft) => {
       unsentGuideComments.delete(viewKey);
       setDraft(next);
@@ -231,7 +232,7 @@ function ExcerptDiff({
   onOpenFile: (path: string) => void;
 }) {
   const m = useMessages();
-  const { draft } = commentDraft;
+  const { draft, isOpen } = commentDraft;
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const loadExcerptFiles = excerptLoader(excerpt, file, slice.rows, loadDiffFiles);
@@ -288,7 +289,7 @@ function ExcerptDiff({
     else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(m);
   };
   const gt = useGT();
-  const interactive = commenting !== null && draft === null;
+  const interactive = commenting !== null && !isOpen;
 
   const options = {
     diffStyle: "unified" as const,
@@ -313,7 +314,7 @@ function ExcerptDiff({
         fileDiff={slice.fileDiff}
         options={options}
         lineAnnotations={annotations}
-        selectedLines={draft?.range ?? null}
+        selectedLines={isOpen && draft ? draft.range : null}
         renderAnnotation={(annotation) => (
           <div className="font-sans">
             {annotation.metadata.markers.length > 0 ? (

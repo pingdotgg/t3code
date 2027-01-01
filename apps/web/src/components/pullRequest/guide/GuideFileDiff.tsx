@@ -52,7 +52,7 @@ export function GuideFileDiff({
     file,
     (side, line) => isLineInFileDiff(file, side === "deletions" ? "left" : "right", line),
   );
-  const { draft } = commentDraft;
+  const { draft, isOpen } = commentDraft;
   // Loading the unchanged lines rewrites the diff it is given; the excerpts read the same file
   // as a patch, so this view expands a copy of its own.
   const expandable = cloneFileDiffMetadata(file);
@@ -92,7 +92,7 @@ export function GuideFileDiff({
     if (next !== null) commentDraft.open(next);
     else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(m);
   };
-  const interactive = commenting !== null && draft === null;
+  const interactive = commenting !== null && !isOpen;
 
   const options = {
     diffStyle: "unified" as const,
@@ -115,7 +115,7 @@ export function GuideFileDiff({
         fileDiff={expandable}
         options={options}
         lineAnnotations={annotations}
-        selectedLines={draft?.range ?? null}
+        selectedLines={isOpen && draft ? draft.range : null}
         renderAnnotation={(annotation) => (
           <div className="font-sans">
             {annotation.metadata.pending.map((comment) => (
