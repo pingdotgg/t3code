@@ -704,7 +704,7 @@ it.layer(
           },
           {
             name: "feedback",
-            description: "Send this thread and Codex logs to OpenAI",
+            description: "Send this thread, related Codex sessions and logs to OpenAI",
             input: { hint: "Describe the issue (optional)" },
           },
         ]);
