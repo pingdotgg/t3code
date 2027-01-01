@@ -49,6 +49,7 @@ const DETAIL_RESPONSE = JSON.stringify({
               body: "Repro attached.",
               createdAt: "2026-07-02T00:00:00Z",
               url: "https://github.com/acme/web/issues/42#issuecomment-1",
+              isMinimized: false,
               reactionGroups: [
                 {
                   content: "THUMBS_UP",
@@ -68,6 +69,20 @@ const DETAIL_RESPONSE = JSON.stringify({
                   named: { nodes: [] },
                 },
               ],
+            },
+            {
+              __typename: "IssueComment",
+              id: "IC_2",
+              author: {
+                __typename: "User",
+                login: "spammer",
+                avatarUrl: "https://avatars/spammer",
+              },
+              body: "Buy followers.",
+              createdAt: "2026-07-02T01:00:00Z",
+              url: "https://github.com/acme/web/issues/42#issuecomment-2",
+              isMinimized: true,
+              reactionGroups: [],
             },
           ],
         },
@@ -594,13 +609,15 @@ describe("GitHubIssueTracker", () => {
                 }
               : operation === "IssueDetail"
                 ? detail
-                : operation === "IssueNodeId"
-                  ? {
-                      data: {
-                        repository: { issue: { id: "I_42", state: "OPEN", stateReason: null } },
-                      },
-                    }
-                  : { data: { search: { pageInfo: page, nodes: [] } } };
+                : operation === "LinkedIssue"
+                  ? { data: { _0_repository: detail.data.repository } }
+                  : operation === "IssueNodeId"
+                    ? {
+                        data: {
+                          repository: { issue: { id: "I_42", state: "OPEN", stateReason: null } },
+                        },
+                      }
+                    : { data: { search: { pageInfo: page, nodes: [] } } };
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -628,6 +645,9 @@ describe("GitHubIssueTracker", () => {
       expect(listing.items).toEqual([]);
       const target = { ...scope, key: "42" };
       expect((yield* api.getIssue(target)).key).toBe("42");
+      expect(yield* api.getIssueSummaries({ ...scope, keys: ["42"] })).toMatchObject([
+        { key: "42" },
+      ]);
       // The issue is still proven to be one, and its states are GitHub's own.
       expect(yield* Effect.flip(api.setState({ ...target, state: "Backlog" }))).toMatchObject({
         detail: 'A GitHub issue has no "Backlog" state.',
@@ -638,6 +658,8 @@ describe("GitHubIssueTracker", () => {
         "IssueSearch",
         "IssueDetailWithStatus",
         "IssueDetail",
+        "LinkedIssueWithStatus",
+        "LinkedIssue",
         "IssueStatuses",
         "IssueNodeId",
       ]);
@@ -692,8 +714,8 @@ body:
     attributes:
       label: Area
       description: Which part is affected?
-      options: [Web, Server]
-      default: 1
+      options: [null, Web, Server]
+      default: 2
     validations:
       required: true
   - type: textarea
@@ -788,24 +810,24 @@ Redact secrets before uploading.`);
     }),
   );
 
-  it.effect("accepts YAML scalars and null optional keys in issue forms and config", () =>
+  it.effect("accepts the YAML that GitHub accepts in issue forms and config", () =>
     Effect.gen(function* () {
       const blob = (text: string) => ({ __typename: "Blob", isTruncated: false, text });
       const config = blob("blank_issues_enabled:\n");
       const form = `name: Runtime bug
+description: Replaced by the repeated key.
 description: Report a runtime bug.
 title:
-labels: [bug, 2.5]
+labels: [bug, null, 2.5]
 assignees:
 body:
   - { type: dropdown, id: , attributes: { label: Node, description: , options: [20, 3.11, false], default: 0, multiple: }, validations: { required: } }
   - { type: checkboxes, attributes: { label: Flags, options: [{ label: 20, required: true }, { label: false, required: }] } }
-  - { type: input, attributes: { label: Count, placeholder: 1.5, value: 0, render: } }
-  - { type: textarea, attributes: , validations: }`;
+  - { type: input, attributes: { label: Count, placeholder: 1.5, value: 0, render: true } }
+  - { type: textarea, attributes: { render: }, validations: }
+  - { type: input, attributes: }`;
       const nonFinite =
         "name: Bad\ndescription: Bad\nbody: [{ type: input, attributes: { value: .nan } }]";
-      const nullOption =
-        "name: Bad\ndescription: Bad\nbody: [{ type: dropdown, attributes: { options: [20, null] } }]";
       const api = yield* tracker(() => {}, {
         issueTemplates: [],
         templateDirectory: {
@@ -814,7 +836,6 @@ body:
             { name: "config.yml", object: config },
             { name: "scalars.yml", object: blob(form) },
             { name: "non_finite.yml", object: blob(nonFinite) },
-            { name: "null_option.yml", object: blob(nullOption) },
           ],
         },
       });
@@ -830,7 +851,7 @@ body:
             title: "",
             labels: ["bug", "2.5"],
             assignees: [],
-            body: "### Node\n\nChoose one:\n\n- 20 (default)\n- 3.11\n- false\n\n### Flags\n\n- [ ] 20 (required)\n- [ ] false\n\n### Count\n\nExample:\n> 1.5\n\n0\n\n### textarea",
+            body: "### Node\n\nChoose one:\n\n- 20 (default)\n- 3.11\n- false\n\n### Flags\n\n- [ ] 20 (required)\n- [ ] false\n\n### Count\n\nExample:\n> 1.5\n\nFormat: true\n\n0\n\n### textarea\n\n### input",
           },
         ],
       });
@@ -899,6 +920,8 @@ body:
         },
         commentsCursor: "Y3Vyc29y",
       });
+      // A comment a maintainer hid on GitHub does not reach readers or agents.
+      expect(issue.comments.map((comment) => comment.id)).toEqual(["IC_1"]);
       // The viewer is left out of `actors` and shown as "You"; an empty group is dropped.
       expect(issue.comments[0]?.reactions).toEqual([
         { content: "thumbs-up", count: 2, actors: ["theo"], viewerHasReacted: true },

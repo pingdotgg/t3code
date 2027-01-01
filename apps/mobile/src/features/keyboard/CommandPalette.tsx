@@ -58,7 +58,7 @@ import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
-import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
@@ -110,6 +110,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   toggleBoringSidebar: "folder",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
+  wrapped: "star",
   archive: "archivebox",
   files: "doc.text",
   agents: "person.2",
@@ -343,6 +344,13 @@ export function CommandPalette(props: {
         run: () => runCommand("newTask"),
       },
       {
+        key: "arrangeThreads",
+        kind: "action",
+        title: gt`Arrange threads`,
+        searchTerms: ["reorder", "organize", "pin", "group", "sort"],
+        run: () => runCommand("arrangeThreads"),
+      },
+      {
         key: "addProject",
         kind: "action",
         title: gt`Add project`,
@@ -399,6 +407,13 @@ export function CommandPalette(props: {
         title: gt`MCP servers`,
         searchTerms: ["tools", "mcp", "sign in", "oauth"],
         run: () => openSettings(navigation, "SettingsTools"),
+      },
+      {
+        key: "wrapped",
+        kind: "action",
+        title: gt`Open Wrapped 2026`,
+        searchTerms: ["wrapped", "year", "recap", "review", "stats", "share"],
+        run: () => navigation.navigate("Wrapped"),
       },
       {
         key: "usage",
@@ -831,6 +846,7 @@ export function CommandPalette(props: {
                   contentMatchByKey,
                   query: search.query,
                 }}
+                onTouchStart={search.holdOrder}
                 keyboardShouldPersistTaps="handled"
                 keyExtractor={(item) => item.key}
                 estimatedItemSize={ROW_MIN_HEIGHT}

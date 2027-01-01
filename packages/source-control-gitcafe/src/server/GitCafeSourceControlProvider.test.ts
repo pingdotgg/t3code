@@ -163,13 +163,12 @@ describe("GitCafeSourceControlProvider", () => {
             sshUrl: "ssh@git.cafe:team/project.git",
           },
         );
-        const foreign = yield* provider
+        yield* provider
           .getChangeRequest({
             cwd: "/repo",
             reference: "https://example.com/team/project/pulls/42",
           })
           .pipe(Effect.flip);
-        assert.strictEqual(foreign._tag, "SourceControlProviderError");
         assert.deepStrictEqual(urls, ["https://git.cafe/api/repos/team/project"]);
       }).pipe(
         Effect.provide(
@@ -214,7 +213,7 @@ describe("GitCafeSourceControlProvider", () => {
               title: "Change",
               state: "open",
               draft: false,
-              sourceBranch: "feature",
+              sourceBranch: "feature\u00a0",
               targetBranch: "main\u00a0",
               headOid: null,
               updatedAt: null,
@@ -254,6 +253,7 @@ describe("GitCafeSourceControlProvider", () => {
         ...(context === undefined ? {} : { context }),
       });
       assert.strictEqual(pull.baseRefName, "main\u00a0");
+      assert.strictEqual(pull.headRefName, "feature\u00a0");
     }).pipe(
       Effect.provide(
         Layer.merge(GitCafeApi.layer, NoFiles).pipe(

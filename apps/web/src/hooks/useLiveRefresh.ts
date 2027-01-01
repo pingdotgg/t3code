@@ -1,5 +1,8 @@
 import { useEffect, useEffectEvent, useId } from "react";
 
+import { isPageInView, subscribePageInView } from "../lib/documentActivity";
+import { useOwnerWindow } from "../lib/ownerWindow";
+
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
 
 const LIVE_REFRESH_INTERVAL_MS = 5 * 60_000;
@@ -45,6 +48,7 @@ const lastRefreshedAtByView = new Map<string, number>();
 
 let lastInteractedAt = 0;
 const interactionWatchers = new Set<() => void>();
+const interactionDocumentRefs = new WeakMap<Document, number>();
 const INTERACTION_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
 const noteInteraction = () => {
   const now = Date.now();
@@ -53,20 +57,35 @@ const noteInteraction = () => {
   if (wasIdle) for (const resume of interactionWatchers) resume();
 };
 
-function watchInteraction(resume: () => void): () => void {
-  if (interactionWatchers.size === 0) {
-    lastInteractedAt = Date.now();
+function listenForInteraction(doc: Document): () => void {
+  const count = interactionDocumentRefs.get(doc) ?? 0;
+  if (count === 0) {
     for (const event of INTERACTION_EVENTS) {
-      document.addEventListener(event, noteInteraction, { passive: true });
+      doc.addEventListener(event, noteInteraction, { passive: true });
     }
   }
+  interactionDocumentRefs.set(doc, count + 1);
+  return () => {
+    const remaining = (interactionDocumentRefs.get(doc) ?? 0) - 1;
+    if (remaining > 0) {
+      interactionDocumentRefs.set(doc, remaining);
+      return;
+    }
+    interactionDocumentRefs.delete(doc);
+    for (const event of INTERACTION_EVENTS) {
+      doc.removeEventListener(event, noteInteraction);
+    }
+  };
+}
+
+function watchInteraction(doc: Document, resume: () => void): () => void {
+  if (interactionWatchers.size === 0) lastInteractedAt = Date.now();
+  // A pop-out stays in view beside the main window, so work in either one counts.
+  const stopListening = [...new Set([document, doc])].map(listenForInteraction);
   interactionWatchers.add(resume);
   return () => {
     interactionWatchers.delete(resume);
-    if (interactionWatchers.size > 0) return;
-    for (const event of INTERACTION_EVENTS) {
-      document.removeEventListener(event, noteInteraction);
-    }
+    for (const stop of stopListening) stop();
   };
 }
 
@@ -97,12 +116,13 @@ export function useLiveRefresh(
   });
   const fallbackViewId = useId();
   const viewId = key ?? fallbackViewId;
+  const view = useOwnerWindow();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh interval tied to page visibility and user interaction listeners
   useEffect(() => {
     if (!enabled) return;
     const read = (now: number) => runRefresh(viewId, now);
-    const visible = () => document.visibilityState === "visible";
+    const visible = () => isPageInView(view);
     const onArrival = () => {
       const now = Date.now();
       if (now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
@@ -134,7 +154,7 @@ export function useLiveRefresh(
       syncTimer();
     };
 
-    const stopWatchingInteraction = watchInteraction(() => {
+    const stopWatchingInteraction = watchInteraction(view.document, () => {
       onArrival();
       syncTimer();
     });
@@ -146,13 +166,16 @@ export function useLiveRefresh(
       }
     } else onArrival();
     syncTimer();
+    // Returning through the main window also counts for a pop-out in view beside it.
     window.addEventListener("focus", onArrival);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    view.addEventListener("focus", onArrival);
+    const stopWatchingView = subscribePageInView(onVisibilityChange, view);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", onArrival);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      view.removeEventListener("focus", onArrival);
+      stopWatchingView();
       stopWatchingInteraction();
     };
-  }, [enabled, viewId, intervalMs, refreshOnShow]);
+  }, [enabled, viewId, intervalMs, refreshOnShow, view]);
 }

@@ -1,4 +1,3 @@
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -20,7 +19,7 @@ import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { memo, useState } from "react";
 
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -47,16 +46,7 @@ function repositoryRowDescription(
   if (summary === null) return error ?? resolve(msg("Checking status"));
   if (!summary.isRepository) return resolve(msg("Not a Git repository"));
   const branch = summary.branch ?? resolve(msg("Detached HEAD"));
-  if (summary.changedFiles === 0) return resolve(msg`${{ branch }} · Clean`);
-  return resolve(
-    msg`${{ branch }} · ${plural(
-      { count: summary.changedFiles },
-      {
-        one: part`${{ count: summary.changedFiles }} file`,
-        other: part`${{ count: summary.changedFiles }} files`,
-      },
-    )} · +${{ insertions: formatDiffCount(summary.insertions) }} −${{ deletions: formatDiffCount(summary.deletions) }}`,
-  );
+  return summary.changedFiles === 0 ? resolve(msg`${{ branch }} · Clean`) : branch;
 }
 
 const RepositoryRow = memo(function RepositoryRow(props: {
