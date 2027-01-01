@@ -2242,7 +2242,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const ids = ["sh_one", "sh_two"];
       let withheld = false;
-      let interruptedAt: number | undefined;
+      const interruptSent = yield* Deferred.make<void>();
       const { harness, thread } = yield* openResumed(
         [
           ...promptSeq(),
@@ -2263,12 +2263,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         {
           beforeRequest: (path) => {
             if (withheld && path.startsWith("/api/shell/")) return Effect.never;
-            if (!path.endsWith("/interrupt")) return Effect.void;
-            return Clock.currentTimeMillis.pipe(
-              Effect.map((now) => {
-                interruptedAt ??= now;
-              }),
-            );
+            return path.endsWith("/interrupt")
+              ? Deferred.succeed(interruptSent, undefined)
+              : Effect.void;
           },
         },
       );
@@ -2278,16 +2275,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         (e) => e.providerThread.pendingBackgroundTasks?.length === ids.length,
       );
       withheld = true;
-      const stoppedAt = yield* Clock.currentTimeMillis;
-      const stop = yield* turn
-        .interrupt({ requestRuntimeRestart: true })
-        .pipe(Effect.andThen(Clock.currentTimeMillis), Effect.forkScoped);
-      yield* TestClock.adjust("30 seconds");
-      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
-      assert.isDefined(interruptedAt);
-      assert.isAtMost(interruptedAt! - stoppedAt, 1_000);
+      const stop = yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.await(interruptSent);
       // The server gives a Stop 15 seconds, however many commands do not answer.
-      assert.isBelow((yield* Fiber.join(stop)) - stoppedAt, 15_000);
+      yield* TestClock.adjust("13 seconds");
+      yield* Fiber.join(stop);
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
     }),
   );
 
