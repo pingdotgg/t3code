@@ -1,9 +1,13 @@
 import type { SDKJsonValue } from "@cursor/sdk";
 
+import { disabledCursorSkillsMarker, hideDisabledCursorSkills } from "./disabledSkills.ts";
+
 /** Changes to the context Cursor's SDK sends with one run. Plain data, so it crosses to the worker. */
 export interface CursorRequestContextEdits {
   /** T3's instructions, kept as a rule so they outlive compaction. */
   readonly instructions?: string;
+  /** Names of the skills the user switched off. */
+  readonly disabledSkills?: ReadonlyArray<string>;
 }
 
 interface CursorRule {
@@ -14,13 +18,14 @@ interface CursorRule {
 /** The `RequestContext` protobuf message Cursor builds a conversation's opening context from. */
 interface CursorRequestContext {
   rules: Array<CursorRule>;
+  agentSkills: Array<CursorRule>;
   readonly getType: () => {
     readonly fromJson: (json: SDKJsonValue) => CursorRequestContext;
   };
 }
 
 /** Edits, in place, a private copy of each request context one agent's run builds. */
-type CursorRequestContextHook = (context: CursorRequestContext) => void;
+type CursorRequestContextHook = (context: CursorRequestContext) => Promise<void>;
 
 interface RequestContextResult {
   readonly result:
@@ -63,7 +68,7 @@ function hookRequestContext(resources: Resources, hook: CursorRequestContextHook
         if (result.result.case !== "success") return result;
         const edited = result.clone();
         if (edited.result.case === "success" && edited.result.value.requestContext !== undefined) {
-          hook(edited.result.value.requestContext);
+          await hook(edited.result.value.requestContext);
         }
         return edited;
       },
@@ -77,8 +82,11 @@ function addCursorRule(context: CursorRequestContext, rule: SDKJsonValue) {
   context.rules.push(...context.getType().fromJson({ rules: [rule] }).rules);
 }
 
-function editsHook({ instructions }: CursorRequestContextEdits): CursorRequestContextHook {
-  return (context) => {
+function editsHook({
+  instructions,
+  disabledSkills,
+}: CursorRequestContextEdits): CursorRequestContextHook {
+  return async (context) => {
     if (instructions !== undefined) {
       // Cursor rereads ordinary rules only after a compaction. It rereads saved user rules on
       // every turn, so changed instructions and older conversations pick them up at once.
@@ -89,6 +97,10 @@ function editsHook({ instructions }: CursorRequestContextEdits): CursorRequestCo
         source: "CURSOR_RULE_SOURCE_USER",
         isSavedUserRule: true,
       });
+    }
+    if (disabledSkills !== undefined && disabledSkills.length > 0) {
+      await hideDisabledCursorSkills(context, disabledSkills);
+      addCursorRule(context, disabledCursorSkillsMarker(disabledSkills));
     }
   };
 }

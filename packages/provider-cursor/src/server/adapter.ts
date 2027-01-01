@@ -8,6 +8,7 @@ import type {
   SettingSource,
   ToolCall,
 } from "@cursor/sdk";
+import { isSkillDisabled } from "@t3tools/shared/agentTools";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -3355,6 +3356,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               ),
             ),
         });
+        // Read as each turn starts; its steers hide the same skills as the run they join.
+        let disabledSkills: ReadonlyArray<string> = [];
         const resolveCursorSkillText = Effect.fn("CursorAdapter.resolveCursorSkillText")(function* (
           rawText: string,
           cwd: string | undefined,
@@ -3364,7 +3367,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           const ownText = rawText.slice(inlineContextLength);
           if (!hasCursorSkillMention(ownText) && cursorSlashSkillNames(ownText).size === 0)
             return rawText;
-          const skillsByName = yield* Cache.get(cursorSkills, cwd);
+          const known = yield* Cache.get(cursorSkills, cwd);
+          const skillsByName =
+            disabledSkills.length === 0
+              ? known
+              : new Map([...known].filter(([name]) => !isSkillDisabled(disabledSkills, name)));
           const text = rewriteCursorSkillMentions(ownText, new Set(skillsByName.keys()));
           const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
             const skill = skillsByName.get(name);
@@ -3502,6 +3509,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 environment,
               },
             );
+            disabledSkills = mcpSession?.tools?.disabledSkills ?? [];
             told.restore(agent.nativeThreadId, turnInput.providerThread);
             const interrupted = yield* Ref.get(interruptedPrompt);
             const runCheckpointed = (runId?: string) =>
@@ -3588,9 +3596,16 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   message,
                   summarize: compacted,
                   resume: resume === "native",
-                  ...(durableInstructions === undefined
+                  ...(!durable || (durableInstructions === undefined && disabledSkills.length === 0)
                     ? {}
-                    : { requestContext: { instructions: durableInstructions } }),
+                    : {
+                        requestContext: {
+                          ...(durableInstructions === undefined
+                            ? {}
+                            : { instructions: durableInstructions }),
+                          ...(disabledSkills.length === 0 ? {} : { disabledSkills }),
+                        },
+                      }),
                   options: {
                     model: cursorSdkModelSelection(
                       turnInput.modelSelection,

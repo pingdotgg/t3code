@@ -142,6 +142,7 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
   options: {
     readonly browserToolsAvailable?: boolean;
     readonly capabilities?: ReadonlyArray<string>;
+    readonly disabledSkills?: ReadonlyArray<string>;
   } = {},
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -156,6 +157,9 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
     ...(options.capabilities === undefined
       ? {}
       : { capabilities: new Set(options.capabilities as ReadonlyArray<"device" | "preview">) }),
+    ...(options.disabledSkills === undefined
+      ? {}
+      : { tools: { servers: [], disabledSkills: options.disabledSkills, fingerprint: "test" } }),
   });
   return mcpSessions;
 });
@@ -2560,6 +2564,67 @@ describe("CursorAdapter", () => {
       );
       assert.include(sent[0], "What is 17 + 25?");
       assert.notInclude(sent[0], "## T3 Code orchestration");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.live("hides the skills the user switched off from the request context and the prompt", () =>
+    Effect.gen(function* () {
+      const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-disabled-skills-");
+      const skills = path.join(home, ".cursor", "skills");
+      const pluginSkills = path.join(home, ".cursor", "plugins", "local", "acme", "skills");
+      for (const [dir, name, extra] of [
+        [path.join(skills, "review"), "review", ""],
+        [path.join(skills, "deploy"), "deploy", "disable-model-invocation: true\n"],
+        [path.join(skills, "house-style"), "house-style", "alwaysApply: true\n"],
+        [path.join(pluginSkills, "guide"), "Acme Guide", ""],
+      ] as const) {
+        yield* fileSystem.makeDirectory(dir, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(dir, "SKILL.md"),
+          `---\nname: ${name}\ndescription: About ${name}.\n${extra}---\nBody of ${name}.`,
+        );
+      }
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const threadId = ThreadId.make("cursor-disabled-skills-thread");
+      yield* seedMcpSession(threadId, { disabledSkills: ["Deploy", "house-style", "acme-guide"] });
+      const sent: Array<string> = [];
+      const { thread } = yield* openCursorHarness({
+        threadId,
+        model: "composer-2",
+        cwd: home,
+        environment: { CURSOR_API_KEY: "synthetic-cursor-api-key" },
+        open: (openInput) =>
+          runner
+            .open({
+              ...openInput,
+              options: {
+                ...openInput.options,
+                local: { cwd: home, settingSources: ["user", "plugins"] },
+              },
+            })
+            .pipe(
+              Effect.map((session) => ({
+                ...session,
+                send: (input) => {
+                  sent.push(typeof input.message === "string" ? input.message : input.message.text);
+                  const { options: _options, ...withoutMcp } = input;
+                  return session.send(withoutMcp);
+                },
+              })),
+            ),
+      });
+      yield* thread.startTurn("$review $deploy Ship it.");
+
+      const context = (yield* Deferred.await(backend.requestContext)).toString();
+      // The SDK sends a skill twice: as a rule and as an agent skill.
+      assert.equal(context.split("Body of review.").length - 1, 2);
+      assert.notInclude(context, "Body of deploy.");
+      assert.notInclude(context, "Body of house-style.");
+      assert.notInclude(context, "Body of Acme Guide.");
+      assert.include(sent[0], "/review $deploy Ship it.");
+      assert.notInclude(sent[0], "Body of deploy.");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
