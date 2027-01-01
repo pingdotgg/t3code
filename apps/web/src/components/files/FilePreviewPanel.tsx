@@ -97,7 +97,14 @@ import { isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { composerTargetKey, type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { useShallow } from "zustand/react/shallow";
+import {
+  composerTargetKey,
+  DraftId,
+  queuedRunEditThreadRef,
+  resolveComposerDraftKey,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import {
   buildFileReviewComment,
   fileLineRange,
@@ -131,13 +138,14 @@ import {
   type FileCommentAnnotationEntry,
   type FileCommentAnnotationGroup,
   type FileCommentLineAnnotation,
+  filterFileCommentAnnotations,
   formatFileCommentRange,
   nextFileCommentId,
   normalizeFileCommentRange,
   remapFileCommentAnnotations,
   promptFileCommentEntries,
-  restoreFileCommentAnnotations,
-  syncFileCommentAnnotations,
+  reconcileThreadFileCommentAnnotations,
+  restoreThreadFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
@@ -1212,11 +1220,65 @@ function WorkspaceSourcePreview({
   return <SourceFilePreview {...props} name={name} text={text} cacheKey={cacheKey} />;
 }
 
+function isDraftKeyForThread(
+  draftThreadsByThreadKey: Record<
+    string,
+    { readonly environmentId: EnvironmentId; readonly threadId: ScopedThreadRef["threadId"] }
+  >,
+  draftKey: string,
+  threadRef: ScopedThreadRef,
+): boolean {
+  const queuedRef = queuedRunEditThreadRef(draftKey);
+  if (
+    queuedRef !== null &&
+    queuedRef.environmentId === threadRef.environmentId &&
+    queuedRef.threadId === threadRef.threadId
+  ) {
+    return true;
+  }
+  const draftSession = draftThreadsByThreadKey[draftKey];
+  return (
+    draftSession !== undefined &&
+    draftSession.environmentId === threadRef.environmentId &&
+    draftSession.threadId === threadRef.threadId
+  );
+}
+
+function collectThreadReviewComments(
+  draftsByThreadKey: Record<
+    string,
+    { readonly reviewComments: ReadonlyArray<ReviewCommentContext> }
+  >,
+  draftThreadsByThreadKey: Record<
+    string,
+    { readonly environmentId: EnvironmentId; readonly threadId: ScopedThreadRef["threadId"] }
+  >,
+  threadRef: ScopedThreadRef,
+  activeDraftKey: string,
+  threadDraftKey: string | null,
+  seenTargetKeys: ReadonlySet<string>,
+): Record<string, ReadonlyArray<ReviewCommentContext>> {
+  const result: Record<string, ReadonlyArray<ReviewCommentContext>> = {};
+  for (const [draftKey, draft] of Object.entries(draftsByThreadKey)) {
+    if (draft.reviewComments.length === 0) continue;
+    if (
+      draftKey === activeDraftKey ||
+      draftKey === threadDraftKey ||
+      seenTargetKeys.has(draftKey) ||
+      isDraftKeyForThread(draftThreadsByThreadKey, draftKey, threadRef)
+    ) {
+      result[draftKey] = draft.reviewComments;
+    }
+  }
+  return result;
+}
+
 interface EditableFileSurfaceProps {
   environmentId: EnvironmentId;
   projectId?: ProjectId | undefined;
   cwd: string;
   relativePath: string;
+  threadRef: ScopedThreadRef;
   composerDraftTarget: ScopedThreadRef | DraftId;
   contents: string;
   resolvedTheme: "light" | "dark";
@@ -1237,6 +1299,7 @@ function EditableFileSurface({
   projectId,
   cwd,
   relativePath,
+  threadRef,
   composerDraftTarget,
   contents,
   resolvedTheme,
@@ -1252,12 +1315,46 @@ function EditableFileSurface({
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
-  const reviewComments = useComposerDraftStore(
-    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
+  const activeDraftKey = useComposerDraftStore(
+    (store) =>
+      resolveComposerDraftKey(store, composerDraftTarget) ?? composerTargetKey(composerDraftTarget),
   );
+  const [seenTargetKeys, setSeenTargetKeys] = useState<ReadonlySet<string>>(
+    () => new Set([activeDraftKey]),
+  );
+  if (!seenTargetKeys.has(activeDraftKey)) {
+    const nextSeen = new Set(seenTargetKeys);
+    nextSeen.add(activeDraftKey);
+    setSeenTargetKeys(nextSeen);
+  }
+  const liveReviewCommentsByTarget = useComposerDraftStore(
+    useShallow((store) =>
+      collectThreadReviewComments(
+        store.draftsByThreadKey,
+        store.draftThreadsByThreadKey,
+        threadRef,
+        activeDraftKey,
+        resolveComposerDraftKey(store, threadRef),
+        seenTargetKeys,
+      ),
+    ),
+  );
+  const sendingReviewCommentsByTarget = useComposerDraftStore(
+    useShallow((store) =>
+      collectThreadReviewComments(
+        store.sendingDraftsByThreadKey,
+        store.draftThreadsByThreadKey,
+        threadRef,
+        activeDraftKey,
+        resolveComposerDraftKey(store, threadRef),
+        seenTargetKeys,
+      ),
+    ),
+  );
+  const reviewComments = liveReviewCommentsByTarget[activeDraftKey] ?? EMPTY_REVIEW_COMMENTS;
   const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
-    restoreFileCommentAnnotations(reviewComments, relativePath, contents),
+    restoreThreadFileCommentAnnotations(liveReviewCommentsByTarget, relativePath, contents),
   );
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
   const selectedRange =
@@ -1284,26 +1381,23 @@ function EditableFileSurface({
   const hasOpenCommentForm = lineAnnotations.some((annotation) =>
     annotation.metadata.entries.some((entry) => entry.kind === "draft"),
   );
-  const [syncedReviewComments, setSyncedReviewComments] = useState(reviewComments);
-  const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
-  const [syncedComposerDraftTargetKey, setSyncedComposerDraftTargetKey] =
-    useState(composerDraftTargetKey);
-  const composerDraftTargetChanged = syncedComposerDraftTargetKey !== composerDraftTargetKey;
+  const [syncedLiveReviewCommentsByTarget, setSyncedLiveReviewCommentsByTarget] = useState(
+    liveReviewCommentsByTarget,
+  );
+  const [syncedSendingReviewCommentsByTarget, setSyncedSendingReviewCommentsByTarget] = useState(
+    sendingReviewCommentsByTarget,
+  );
+  const [syncedActiveDraftKey, setSyncedActiveDraftKey] = useState(activeDraftKey);
+  const activeDraftKeyChanged = syncedActiveDraftKey !== activeDraftKey;
   const contentsChanged = contents !== (editedContents ?? externalFile.contents);
-  const reviewCommentsChanged = syncedReviewComments !== reviewComments;
-  if (contentsChanged || reviewCommentsChanged || composerDraftTargetChanged) {
+  const liveCommentsChanged = syncedLiveReviewCommentsByTarget !== liveReviewCommentsByTarget;
+  const sendingCommentsChanged =
+    syncedSendingReviewCommentsByTarget !== sendingReviewCommentsByTarget;
+  if (contentsChanged || liveCommentsChanged || sendingCommentsChanged || activeDraftKeyChanged) {
+    const previousActiveDraftKey = syncedActiveDraftKey;
     let nextAnnotations = lineAnnotations;
-    if (composerDraftTargetChanged) {
-      setSyncedComposerDraftTargetKey(composerDraftTargetKey);
-      // Pierre keys groups by index. Keep the slots before an open form so it stays mounted.
-      nextAnnotations = hasOpenCommentForm
-        ? lineAnnotations.map((annotation) => ({
-            ...annotation,
-            metadata: {
-              entries: annotation.metadata.entries.filter((entry) => entry.kind === "draft"),
-            },
-          }))
-        : [];
+    if (activeDraftKeyChanged) {
+      setSyncedActiveDraftKey(activeDraftKey);
     }
     if (contentsChanged) {
       setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
@@ -1323,22 +1417,23 @@ function EditableFileSurface({
           .slice(start, entry.endLine)
           .some((line, index) => line !== linesAfter[start + index]);
       };
-      if (nextAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
-        nextAnnotations = nextAnnotations.flatMap((annotation) => {
-          const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
-          return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
-        });
-      }
+      nextAnnotations = filterFileCommentAnnotations(nextAnnotations, (entry) => !isStale(entry));
     }
-    if (reviewCommentsChanged) {
-      setSyncedReviewComments(reviewComments);
+    if (liveCommentsChanged) {
+      setSyncedLiveReviewCommentsByTarget(liveReviewCommentsByTarget);
     }
-    nextAnnotations = syncFileCommentAnnotations(
-      nextAnnotations,
-      reviewComments,
+    if (sendingCommentsChanged) {
+      setSyncedSendingReviewCommentsByTarget(sendingReviewCommentsByTarget);
+    }
+    nextAnnotations = reconcileThreadFileCommentAnnotations({
+      current: nextAnnotations,
+      previousActiveTargetKey: previousActiveDraftKey,
+      activeTargetKey: activeDraftKey,
+      liveCommentsByTarget: liveReviewCommentsByTarget,
+      sendingCommentsByTarget: sendingReviewCommentsByTarget,
       relativePath,
-      contents,
-    );
+      contents: contentsChanged ? contents : (editedContents ?? externalFile.contents),
+    });
     if (nextAnnotations !== lineAnnotations) {
       setLineAnnotations(nextAnnotations);
     }
@@ -1355,6 +1450,57 @@ function EditableFileSurface({
       editorRef.current = null;
       onEditorChange(null);
     },
+  };
+
+  const reconcileTrackedCommentsToStore = (
+    annotations: ReadonlyArray<FileCommentLineAnnotation>,
+    nextText: Parameters<typeof buildFileReviewComment>[0]["contents"],
+  ) => {
+    const entriesByTarget = new Map<string, Map<string, FileCommentAnnotationEntry>>();
+    for (const annotation of annotations) {
+      for (const entry of annotation.metadata.entries) {
+        if (entry.kind !== "comment" || entry.targetKey === undefined) continue;
+        let byId = entriesByTarget.get(entry.targetKey);
+        if (!byId) {
+          byId = new Map();
+          entriesByTarget.set(entry.targetKey, byId);
+        }
+        byId.set(entry.id, entry);
+      }
+    }
+    if (entriesByTarget.size === 0) return;
+    const store = useComposerDraftStore.getState();
+    const fileSectionId = `file:${relativePath}`;
+    for (const [targetKey, byId] of entriesByTarget) {
+      const draft = store.draftsByThreadKey[targetKey];
+      if (!draft || draft.reviewComments.length === 0) continue;
+      let changed = false;
+      const nextComments = draft.reviewComments.map((stored) => {
+        const entry = byId.get(stored.id);
+        if (!entry || stored.sectionId !== fileSectionId) return stored;
+        const updated = buildFileReviewComment({
+          id: stored.id,
+          filePath: relativePath,
+          startLine: entry.startLine,
+          endLine: entry.endLine,
+          text: stored.text,
+          contents: nextText,
+        });
+        if (
+          stored.startIndex === updated.startIndex &&
+          stored.endIndex === updated.endIndex &&
+          stored.rangeLabel === updated.rangeLabel &&
+          stored.diff === updated.diff
+        ) {
+          return stored;
+        }
+        changed = true;
+        return updated;
+      });
+      if (changed) {
+        store.setReviewComments(DraftId.make(targetKey), nextComments);
+      }
+    }
   };
 
   const editorBaseline = uniformLineEndings(externalFile.contents);
@@ -1385,33 +1531,25 @@ function EditableFileSurface({
         ? lineAnnotations
         : remapFileCommentAnnotations(nextLineAnnotations, lineAnnotations, changes, editedText);
     setLineAnnotations(remapped);
-    for (const annotation of remapped) {
-      for (const entry of annotation.metadata.entries) {
-        if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
-        addReviewComment(
-          composerDraftTarget,
-          buildFileReviewComment({
-            id: entry.id,
-            filePath: relativePath,
-            startLine: entry.startLine,
-            endLine: entry.endLine,
-            text: entry.text,
-            contents: editedText,
-          }),
-        );
-      }
-    }
+    reconcileTrackedCommentsToStore(remapped, editedText);
   };
 
-  const removeAnnotationEntry = (entryId: string) => {
+  const removeAnnotationEntry = (entryId: string, kind: FileCommentAnnotationEntry["kind"]) => {
     setSelectedRange(null);
-    removeReviewComment(composerDraftTarget, entryId);
-    setLineAnnotations((current) => {
-      return current.flatMap((annotation) => {
-        const entries = annotation.metadata.entries.filter((entry) => entry.id !== entryId);
-        return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
-      });
-    });
+    if (kind === "comment") {
+      removeReviewComment(composerDraftTarget, entryId);
+    }
+    setLineAnnotations((current) =>
+      filterFileCommentAnnotations(current, (entry) =>
+        kind === "draft"
+          ? !(entry.kind === "draft" && entry.id === entryId)
+          : !(
+              entry.kind === "comment" &&
+              entry.targetKey === activeDraftKey &&
+              entry.id === entryId
+            ),
+      ),
+    );
   };
 
   const currentContents = () =>
@@ -1421,7 +1559,7 @@ function EditableFileSurface({
     setSelectedRange(null);
     const entry = lineAnnotations
       .flatMap((annotation) => annotation.metadata.entries)
-      .find((candidate) => candidate.id === entryId);
+      .find((candidate) => candidate.kind === "draft" && candidate.id === entryId);
     if (entry) {
       addReviewComment(
         composerDraftTarget,
@@ -1435,18 +1573,26 @@ function EditableFileSurface({
         }),
       );
     }
-    setLineAnnotations((current) =>
-      current.map((annotation) => ({
+    const ownerKey =
+      resolveComposerDraftKey(useComposerDraftStore.getState(), composerDraftTarget) ??
+      activeDraftKey;
+    setLineAnnotations((current) => {
+      const updated = current.map((annotation) => ({
         ...annotation,
         metadata: {
           entries: annotation.metadata.entries.map((annotationEntry) =>
-            annotationEntry.id === entryId
-              ? { ...annotationEntry, kind: "comment", text }
+            annotationEntry.kind === "draft" && annotationEntry.id === entryId
+              ? { ...annotationEntry, kind: "comment" as const, targetKey: ownerKey, text }
               : annotationEntry,
           ),
         },
-      })),
-    );
+      }));
+      return updated.some(({ metadata }) =>
+        metadata.entries.some((annotationEntry) => annotationEntry.kind === "draft"),
+      )
+        ? updated
+        : updated.filter(({ metadata }) => metadata.entries.length > 0);
+    });
   };
 
   const quoteAnnotationEntry = (entryId: string, text: string) => {
@@ -1463,7 +1609,7 @@ function EditableFileSurface({
     setSelectedRange(null);
     const entry = lineAnnotations
       .flatMap((annotation) => annotation.metadata.entries)
-      .find((candidate) => candidate.id === entryId);
+      .find((candidate) => candidate.kind === "draft" && candidate.id === entryId);
     if (entry) {
       addReviewComment(
         composerDraftTarget,
@@ -1478,12 +1624,10 @@ function EditableFileSurface({
       );
     }
     setLineAnnotations((current) =>
-      current.flatMap((annotation) => {
-        const entries = annotation.metadata.entries.filter(
-          (annotationEntry) => annotationEntry.id !== entryId,
-        );
-        return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
-      }),
+      filterFileCommentAnnotations(
+        current,
+        (annotationEntry) => !(annotationEntry.kind === "draft" && annotationEntry.id === entryId),
+      ),
     );
     if (entry) {
       dismissChatOverlaysIn(view);
@@ -1603,6 +1747,9 @@ function EditableFileSurface({
     noteLongLines(fileContainer);
     onPostRender(fileContainer, instance, phase);
     onEditablePostRender(instance.file, phase);
+    if (phase !== "unmount") {
+      reconcileTrackedCommentsToStore(lineAnnotations, editedContents ?? externalFile.contents);
+    }
 
     if (selectionFrameRef.current !== null) {
       cancelAnimationFrame(selectionFrameRef.current);
@@ -1649,10 +1796,11 @@ function EditableFileSurface({
             selectedLines={selectedRange}
             lineAnnotations={lineAnnotations}
             renderAnnotation={(annotation) => {
-              // Sent comments stay annotated so a failed send can restore them at remapped lines.
+              // Sent and inactive-target comments stay annotated so they remap on edit.
               const entries = promptFileCommentEntries(
                 annotation.metadata.entries,
                 promptCommentIds,
+                activeDraftKey,
               );
               if (entries.length === 0) return null;
               return (
@@ -1671,9 +1819,9 @@ function EditableFileSurface({
                       kind={entry.kind}
                       rangeLabel={formatFileCommentRange(entry.startLine, entry.endLine, messages)}
                       text={entry.text}
-                      onCancel={() => removeAnnotationEntry(entry.id)}
+                      onCancel={() => removeAnnotationEntry(entry.id, "draft")}
                       onComment={(text) => submitAnnotationEntry(entry.id, text)}
-                      onDelete={() => removeAnnotationEntry(entry.id)}
+                      onDelete={() => removeAnnotationEntry(entry.id, "comment")}
                       {...(entry.kind === "draft"
                         ? {
                             secondaryAction: {
@@ -2675,6 +2823,7 @@ function FilePreviewPanelContent({
                   projectId={projectId}
                   cwd={cwd}
                   relativePath={relativePath}
+                  threadRef={threadRef}
                   composerDraftTarget={composerDraftTarget}
                   contents={file.data.contents}
                   resolvedTheme={resolvedTheme}

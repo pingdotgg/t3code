@@ -9,6 +9,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import {
   type FileCommentLineAnnotation,
+  filterFileCommentAnnotations,
+  promptFileCommentEntries,
+  reconcileThreadFileCommentAnnotations,
   remapFileCommentAnnotations,
   restoreFileCommentAnnotations,
   syncFileCommentAnnotations,
@@ -193,6 +196,380 @@ describe("file comment annotations", () => {
     expect(remapFileCommentAnnotations(current, current, changes, editedText)).toEqual(
       expected ? annotated(expected[0], expected[1]) : [],
     );
+  });
+
+  it("keeps live inactive comments, drops cancelled queued edits, and reclaims sent comments across target switches", () => {
+    const original = "one\ntwo\nthree\n";
+    const shifted = "\none\ntwo\nthree\n";
+    const mainComment = buildFileReviewComment({
+      id: "main-comment",
+      filePath: "a.ts",
+      startLine: 2,
+      endLine: 2,
+      text: "Main note",
+      contents: original,
+    });
+    const queuedComment = buildFileReviewComment({
+      id: "queued-comment",
+      filePath: "a.ts",
+      startLine: 2,
+      endLine: 2,
+      text: "Queued note",
+      contents: original,
+    });
+
+    // Switching main -> queued keeps main's live comment tracked (hidden on queued) and adds queued's comment.
+    const initial = restoreFileCommentAnnotations([mainComment], "a.ts", original, "main");
+    const onQueued = reconcileThreadFileCommentAnnotations({
+      current: initial,
+      previousActiveTargetKey: "main",
+      activeTargetKey: "queued",
+      liveCommentsByTarget: { main: [mainComment], queued: [queuedComment] },
+      sendingCommentsByTarget: {},
+      relativePath: "a.ts",
+      contents: original,
+    });
+    expect(onQueued).toEqual([
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [
+            {
+              id: "main-comment",
+              kind: "comment",
+              targetKey: "main",
+              startLine: 2,
+              endLine: 2,
+              text: "Main note",
+            },
+            {
+              id: "queued-comment",
+              kind: "comment",
+              targetKey: "queued",
+              startLine: 2,
+              endLine: 2,
+              text: "Queued note",
+            },
+          ],
+        },
+      },
+    ]);
+    expect(
+      promptFileCommentEntries(
+        onQueued[0]!.metadata.entries,
+        new Set(["queued-comment"]),
+        "queued",
+      ),
+    ).toEqual([onQueued[0]!.metadata.entries[1]]);
+
+    // Cancelling queued (clearing its draft and returning to main) drops queued's comment so a later
+    // edit + reopen cannot bypass fileReviewCommentMatches.
+    const afterCancel = reconcileThreadFileCommentAnnotations({
+      current: onQueued,
+      previousActiveTargetKey: "queued",
+      activeTargetKey: "main",
+      liveCommentsByTarget: { main: [mainComment] },
+      sendingCommentsByTarget: {},
+      relativePath: "a.ts",
+      contents: original,
+    });
+    expect(afterCancel).toEqual([
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [
+            {
+              id: "main-comment",
+              kind: "comment",
+              targetKey: "main",
+              startLine: 2,
+              endLine: 2,
+              text: "Main note",
+            },
+          ],
+        },
+      },
+    ]);
+    const reopenedAfterEdit = reconcileThreadFileCommentAnnotations({
+      current: afterCancel,
+      previousActiveTargetKey: "main",
+      activeTargetKey: "queued",
+      liveCommentsByTarget: { main: [mainComment], queued: [queuedComment] },
+      sendingCommentsByTarget: {},
+      relativePath: "a.ts",
+      contents: "one\nchanged\nthree\n",
+    });
+    expect(
+      reopenedAfterEdit
+        .flatMap(({ metadata }) => metadata.entries)
+        .some((e) => e.id === "queued-comment"),
+    ).toBe(false);
+
+    // A sent comment from main remapped to L3 is reclaimed at L3 when opened as a queued edit (hydrated at L2).
+    const remappedSent: FileCommentLineAnnotation[] = [
+      {
+        lineNumber: 3,
+        metadata: {
+          entries: [
+            {
+              id: "main-comment",
+              kind: "comment",
+              targetKey: "main",
+              startLine: 3,
+              endLine: 3,
+              text: "Main note",
+            },
+          ],
+        },
+      },
+    ];
+    const reclaimed = reconcileThreadFileCommentAnnotations({
+      current: remappedSent,
+      previousActiveTargetKey: "main",
+      activeTargetKey: "queued",
+      liveCommentsByTarget: { queued: [mainComment] },
+      sendingCommentsByTarget: {},
+      relativePath: "a.ts",
+      contents: shifted,
+    });
+    expect(reclaimed).toEqual([
+      {
+        lineNumber: 3,
+        metadata: {
+          entries: [
+            {
+              id: "main-comment",
+              kind: "comment",
+              targetKey: "queued",
+              startLine: 3,
+              endLine: 3,
+              text: "Main note",
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("preserves empty group slots before an open draft when filtering out an earlier comment", () => {
+    const comment: FileCommentLineAnnotation = {
+      lineNumber: 1,
+      metadata: {
+        entries: [
+          {
+            id: "c1",
+            kind: "comment",
+            targetKey: "main",
+            startLine: 1,
+            endLine: 1,
+            text: "Earlier",
+          },
+        ],
+      },
+    };
+    const draft: FileCommentLineAnnotation = {
+      lineNumber: 2,
+      metadata: {
+        entries: [{ id: "d1", kind: "draft", startLine: 2, endLine: 2, text: "" }],
+      },
+    };
+    const afterDelete = filterFileCommentAnnotations(
+      [comment, draft],
+      (entry) => entry.id !== "c1",
+    );
+    expect(afterDelete).toEqual([{ lineNumber: 1, metadata: { entries: [] } }, draft]);
+    // Once the draft itself is removed, empty slots compact away.
+    expect(filterFileCommentAnnotations(afterDelete, (entry) => entry.id !== "d1")).toEqual([]);
+  });
+
+  it("does not duplicate a comment on delete + sync + undo when submitted and synced entries share canonical identity", () => {
+    const doc = "dup\ndup\nend\n";
+    const comment = buildFileReviewComment({
+      id: "c1",
+      filePath: "a.ts",
+      startLine: 1,
+      endLine: 1,
+      text: "Fix dup",
+      contents: doc,
+    });
+    const beforeDelete: FileCommentLineAnnotation[] = [
+      {
+        lineNumber: 1,
+        metadata: {
+          entries: [
+            {
+              id: "c1",
+              kind: "comment",
+              targetKey: "main",
+              startLine: 1,
+              endLine: 1,
+              text: "Fix dup",
+            },
+          ],
+        },
+      },
+    ];
+    const deleteChange = [
+      {
+        range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } },
+        start: 0,
+        end: 4,
+        text: "",
+      },
+    ];
+    const afterDeleteText = "dup\nend\n";
+    const afterDelete = remapFileCommentAnnotations(beforeDelete, beforeDelete, deleteChange, {
+      charAt: (offset) => afterDeleteText.charAt(offset),
+      positionAt: (offset) => ({ line: afterDeleteText.slice(0, offset).split("\n").length - 1 }),
+    });
+    expect(afterDelete).toEqual([]);
+
+    // Sync re-adds the comment on the identical surviving line 1.
+    const resynced = syncFileCommentAnnotations(
+      afterDelete,
+      [comment],
+      "a.ts",
+      afterDeleteText,
+      "main",
+    );
+    expect(resynced).toHaveLength(1);
+
+    // Undoing restores `beforeDelete` via editorAnnotations; matching canonical key prevents duplicates.
+    const undoChange = [
+      {
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+        start: 0,
+        end: 0,
+        text: "dup\n",
+      },
+    ];
+    const afterUndo = remapFileCommentAnnotations(beforeDelete, resynced, undoChange, {
+      charAt: (offset) => doc.charAt(offset),
+      positionAt: (offset) => ({ line: doc.slice(0, offset).split("\n").length - 1 }),
+    });
+    expect(afterUndo).toEqual(beforeDelete);
+  });
+
+  it("splits shared-group entries whose endLines diverge and keeps an open draft at its existing index", () => {
+    const edited = "line 1\n\n\nline 3\n";
+    const editChange = [
+      {
+        range: { start: { line: 1, character: 0 }, end: { line: 1, character: 0 } },
+        start: 7,
+        end: 7,
+        text: "\n",
+      },
+    ];
+    const editedText = {
+      charAt: (offset: number) => edited.charAt(offset),
+      positionAt: (offset: number) => ({ line: edited.slice(0, offset).split("\n").length - 1 }),
+    };
+
+    // Hidden L1-L2 entry + visible L2 entry share lineNumber 2; Enter at start of blank L2 diverges them.
+    const sharedComments: FileCommentLineAnnotation[] = [
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [
+            {
+              id: "span",
+              kind: "comment",
+              targetKey: "inactive",
+              startLine: 1,
+              endLine: 2,
+              text: "Span",
+            },
+            {
+              id: "single",
+              kind: "comment",
+              targetKey: "active",
+              startLine: 2,
+              endLine: 2,
+              text: "Blank line",
+            },
+          ],
+        },
+      },
+    ];
+    expect(
+      remapFileCommentAnnotations(sharedComments, sharedComments, editChange, editedText),
+    ).toEqual([
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [
+            {
+              id: "span",
+              kind: "comment",
+              targetKey: "inactive",
+              startLine: 1,
+              endLine: 2,
+              text: "Span",
+            },
+          ],
+        },
+      },
+      {
+        lineNumber: 3,
+        metadata: {
+          entries: [
+            {
+              id: "single",
+              kind: "comment",
+              targetKey: "active",
+              startLine: 3,
+              endLine: 3,
+              text: "Blank line",
+            },
+          ],
+        },
+      },
+    ]);
+
+    // When a shared group contains an open draft that moves to L3, the draft stays at index 0.
+    const sharedWithDraft: FileCommentLineAnnotation[] = [
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [
+            {
+              id: "span",
+              kind: "comment",
+              targetKey: "main",
+              startLine: 1,
+              endLine: 2,
+              text: "Span",
+            },
+            { id: "draft", kind: "draft", startLine: 2, endLine: 2, text: "" },
+          ],
+        },
+      },
+    ];
+    expect(
+      remapFileCommentAnnotations(sharedWithDraft, sharedWithDraft, editChange, editedText),
+    ).toEqual([
+      {
+        lineNumber: 3,
+        metadata: {
+          entries: [{ id: "draft", kind: "draft", startLine: 3, endLine: 3, text: "" }],
+        },
+      },
+      {
+        lineNumber: 2,
+        metadata: {
+          entries: [
+            {
+              id: "span",
+              kind: "comment",
+              targetKey: "main",
+              startLine: 1,
+              endLine: 2,
+              text: "Span",
+            },
+          ],
+        },
+      },
+    ]);
   });
 });
 

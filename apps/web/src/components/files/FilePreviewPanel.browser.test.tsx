@@ -217,7 +217,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
-import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
@@ -1691,6 +1691,477 @@ describe("source file highlight quoting", () => {
     await expect
       .element(screen.getByRole("textbox", { name: "Comment on lines L2" }))
       .toHaveValue("Still typing");
+  });
+
+  it("remaps an inactive target's comment in both the editor and draft store across target switches and file switches", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const mainThread = { environmentId, threadId: ThreadId.make("inactive-remap-thread") };
+    const queuedDraftId = queuedRunEditDraftId(mainThread, "run-1");
+    const files: Record<string, string> = {
+      "src/a.ts": "const one = 1;\nconst two = 2;\nconst three = 3;\n",
+      "src/b.ts": "export const other = true;\n",
+    };
+    useComposerDraftStore.getState().addReviewComment(
+      mainThread,
+      buildFileReviewComment({
+        id: "main-comment",
+        filePath: "src/a.ts",
+        startLine: 2,
+        endLine: 2,
+        text: "Check line two",
+        contents: files["src/a.ts"]!,
+      }),
+    );
+
+    const view = (relativePath: string, target: typeof mainThread | DraftId) => {
+      const contents =
+        state.optimistic?.relativePath === relativePath
+          ? state.optimistic.contents
+          : files[relativePath]!;
+      state.file = {
+        relativePath,
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+          {filePreview(relativePath, null, null, mainThread, target)}
+        </div>
+      );
+    };
+
+    const insertBlankFirstLine = async (container: Element) => {
+      const editor = await vi.waitFor(() => {
+        const content = container
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+        expect(content?.textContent).toContain("const one = 1;");
+        return content!;
+      });
+      await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+      await userEvent.keyboard("{Home}{Enter}");
+    };
+
+    await using screen = await render(view("src/a.ts", mainThread));
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("Check line two"));
+
+    // Switch to queued edit (no comments), edit a.ts, then cancel back to main thread.
+    await screen.rerender(view("src/a.ts", queuedDraftId));
+    await vi.waitFor(() => expect(screen.container.textContent).not.toContain("Check line two"));
+    await insertBlankFirstLine(screen.container);
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore
+          .getState()
+          .getComposerDraft(mainThread)
+          ?.reviewComments.find((c) => c.id === "main-comment"),
+      ).toMatchObject({ startIndex: 2, endIndex: 2, rangeLabel: "L3", diff: "const two = 2;" }),
+    );
+    files["src/a.ts"] = state.optimistic!.contents;
+
+    await screen.rerender(view("src/a.ts", mainThread));
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector('[slot="annotation-3"] [data-diff-comment-annotation]')
+          ?.textContent ?? "",
+      ).toContain("Check line two"),
+    );
+
+    // Switch to queued edit, switch to b.ts and back to a.ts (remounting EditableFileSurface),
+    // insert another blank line in a.ts, and cancel back to main thread.
+    await screen.rerender(view("src/a.ts", queuedDraftId));
+    state.optimistic = null;
+    await screen.rerender(view("src/b.ts", queuedDraftId));
+    await vi.waitFor(() =>
+      expect(
+        screen.container
+          .querySelector("diffs-container")
+          ?.shadowRoot?.querySelector('[data-content][contenteditable="true"]')?.textContent,
+      ).toContain("export const other = true;"),
+    );
+    await screen.rerender(view("src/a.ts", queuedDraftId));
+    await insertBlankFirstLine(screen.container);
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore
+          .getState()
+          .getComposerDraft(mainThread)
+          ?.reviewComments.find((c) => c.id === "main-comment"),
+      ).toMatchObject({ startIndex: 3, endIndex: 3, rangeLabel: "L4", diff: "const two = 2;" }),
+    );
+
+    await screen.rerender(view("src/a.ts", mainThread));
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector('[slot="annotation-4"] [data-diff-comment-annotation]')
+          ?.textContent ?? "",
+      ).toContain("Check line two"),
+    );
+  });
+
+  it("does not resurrect a cancelled queued-edit comment when the file is edited before reopening", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const mainThread = { environmentId, threadId: ThreadId.make("cancel-queued-no-resurrect") };
+    const queuedDraftId = queuedRunEditDraftId(mainThread, "run-1");
+    const original = "const one = 1;\nconst foo = 2;\nconst three = 3;\n";
+    const serverComment = buildFileReviewComment({
+      id: "queued-foo",
+      filePath: "src/foo.ts",
+      startLine: 2,
+      endLine: 2,
+      text: "Check foo",
+      contents: original,
+    });
+    const view = (target: typeof mainThread | DraftId) => {
+      const contents = state.optimistic?.contents ?? original;
+      state.file = {
+        relativePath: "src/foo.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+          {filePreview("src/foo.ts", null, null, mainThread, target)}
+        </div>
+      );
+    };
+
+    useComposerDraftStore.getState().setReviewComments(queuedDraftId, [serverComment]);
+    await using screen = await render(view(queuedDraftId));
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("Check foo"));
+
+    // Cancel queued edit: clears queued draft and returns to main thread.
+    useComposerDraftStore.getState().clearComposerContent(queuedDraftId);
+    useComposerDraftStore.getState().clearDraftThread(queuedDraftId);
+    await screen.rerender(view(mainThread));
+    await vi.waitFor(() => expect(screen.container.textContent).not.toContain("Check foo"));
+
+    // Edit L2 (replace foo with bar) and insert blank L1 in the still-open editor.
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content?.textContent).toContain("const foo = 2;");
+      return content!;
+    });
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="2"]')!);
+    await userEvent.keyboard("{Home}{Shift>}{End}{/Shift}const bar = 2;");
+    await vi.waitFor(() => expect(state.optimistic?.contents).toContain("const bar = 2;"));
+
+    // Reopen queued edit with the server's original record (`foo` at L2).
+    useComposerDraftStore.getState().setReviewComments(queuedDraftId, [serverComment]);
+    await screen.rerender(view(queuedDraftId));
+
+    expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull();
+    expect(
+      useComposerDraftStore
+        .getState()
+        .getComposerDraft(queuedDraftId)
+        ?.reviewComments.find((c) => c.id === "queued-foo"),
+    ).toMatchObject({ startIndex: 1, endIndex: 1, diff: "const foo = 2;" });
+
+    // Also verify the line-shift case: cancel queued edit, insert a blank line at L1, reopen.
+    const secondQueuedDraftId = queuedRunEditDraftId(mainThread, "run-2");
+    const shiftOriginal = "const one = 1;\nconst baz = 2;\nconst three = 3;\n";
+    const shiftComment = buildFileReviewComment({
+      id: "queued-baz",
+      filePath: "src/baz.ts",
+      startLine: 2,
+      endLine: 2,
+      text: "Check baz",
+      contents: shiftOriginal,
+    });
+    const shiftView = (target: typeof mainThread | DraftId) => {
+      const contents =
+        state.optimistic?.relativePath === "src/baz.ts" ? state.optimistic.contents : shiftOriginal;
+      state.file = {
+        relativePath: "src/baz.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+          {filePreview("src/baz.ts", null, null, mainThread, target)}
+        </div>
+      );
+    };
+
+    state.optimistic = null;
+    useComposerDraftStore.getState().setReviewComments(secondQueuedDraftId, [shiftComment]);
+    await screen.rerender(shiftView(secondQueuedDraftId));
+    await vi.waitFor(() => expect(screen.container.textContent).toContain("Check baz"));
+
+    useComposerDraftStore.getState().clearComposerContent(secondQueuedDraftId);
+    useComposerDraftStore.getState().clearDraftThread(secondQueuedDraftId);
+    await screen.rerender(shiftView(mainThread));
+    await vi.waitFor(() => expect(screen.container.textContent).not.toContain("Check baz"));
+
+    const bazEditor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content?.textContent).toContain("const baz = 2;");
+      return content!;
+    });
+    await userEvent.click(bazEditor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard("{Home}{Enter}");
+    await vi.waitFor(() => expect(state.optimistic?.contents).toBe(`\n${shiftOriginal}`));
+
+    useComposerDraftStore.getState().setReviewComments(secondQueuedDraftId, [shiftComment]);
+    await screen.rerender(shiftView(secondQueuedDraftId));
+
+    expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull();
+    expect(
+      useComposerDraftStore
+        .getState()
+        .getComposerDraft(secondQueuedDraftId)
+        ?.reviewComments.find((c) => c.id === "queued-baz"),
+    ).toMatchObject({ startIndex: 1, endIndex: 1, diff: "const baz = 2;" });
+  });
+
+  it("keeps a sent comment at its remapped line and reconciles the store when opened as a queued edit", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const mainThread = { environmentId, threadId: ThreadId.make("sent-reopen-queued") };
+    const queuedDraftId = queuedRunEditDraftId(mainThread, "run-1");
+    const original = "const one = 1;\nconst two = 2;\nconst three = 3;\n";
+    const view = (target: typeof mainThread | DraftId) => {
+      const contents = state.optimistic?.contents ?? original;
+      state.file = {
+        relativePath: "src/queued.ts",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+          {filePreview("src/queued.ts", null, null, mainThread, target)}
+        </div>
+      );
+    };
+
+    await using screen = await render(view(mainThread));
+    await clickGutterLine(screen.container, 2);
+    await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Fix line two");
+    await userEvent.click(screen.getByRole("button", { name: "Comment", exact: true }));
+    const sent = await vi.waitFor(() => {
+      const comment = useComposerDraftStore.getState().getComposerDraft(mainThread)
+        ?.reviewComments[0];
+      expect(comment).toBeDefined();
+      return comment!;
+    });
+
+    // Send clears main draft (message is now queued).
+    useComposerDraftStore.getState().clearComposerContent(mainThread);
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull(),
+    );
+
+    // Insert a blank line at L1 in the still-open editor (remaps sent comment to L3).
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content?.textContent).toContain("const one = 1;");
+      return content!;
+    });
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard("{Home}{Enter}");
+    await vi.waitFor(() => expect(state.optimistic?.contents).toBe(`\n${original}`));
+
+    // Click Edit on the queued message: hydrates the sent comment (same id, original L2).
+    useComposerDraftStore.getState().setReviewComments(queuedDraftId, [sent]);
+    await screen.rerender(view(queuedDraftId));
+
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector('[slot="annotation-3"] [data-diff-comment-annotation]')
+          ?.textContent ?? "",
+      ).toContain("Fix line two"),
+    );
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore
+          .getState()
+          .getComposerDraft(queuedDraftId)
+          ?.reviewComments.find((c) => c.id === sent.id),
+      ).toMatchObject({ startIndex: 2, endIndex: 2, rangeLabel: "L3", diff: "const two = 2;" }),
+    );
+  });
+
+  it("does not duplicate a submitted comment across delete, sync, and undo", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const undoThread = { environmentId, threadId: ThreadId.make("delete-sync-undo-thread") };
+    const original = "const dup = 1;\nconst dup = 1;\nconst end = 3;\n";
+    state.file = {
+      relativePath: "src/dup.ts",
+      contents: original,
+      byteLength: original.length,
+      truncated: false,
+    };
+
+    await using screen = await render(
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/dup.ts", null, null, undoThread)}
+      </div>,
+    );
+    await clickGutterLine(screen.container, 1);
+    await screen.getByRole("textbox", { name: "Comment on lines L1" }).fill("Fix dup");
+    await userEvent.click(screen.getByRole("button", { name: "Comment", exact: true }));
+    await vi.waitFor(() =>
+      expect(screen.container.querySelectorAll("[data-diff-comment-annotation]")).toHaveLength(1),
+    );
+
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content?.textContent).toContain("const dup = 1;");
+      return content!;
+    });
+    // Delete line 1 completely so the comment drops while the surviving line 1 still matches its quote.
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard("{Home}{Shift>}{ArrowDown}{/Shift}{Backspace}");
+    await vi.waitFor(() =>
+      expect(state.optimistic?.contents).toBe("const dup = 1;\nconst end = 3;\n"),
+    );
+
+    // Trigger sync by adding another comment, re-attaching the L1 comment on the surviving line 1.
+    useComposerDraftStore.getState().addReviewComment(
+      undoThread,
+      buildFileReviewComment({
+        id: "second-comment",
+        filePath: "src/dup.ts",
+        startLine: 2,
+        endLine: 2,
+        text: "Check end",
+        contents: state.optimistic!.contents,
+      }),
+    );
+    await vi.waitFor(() => {
+      const texts = Array.from(
+        screen.container.querySelectorAll("[data-diff-comment-annotation]"),
+      ).map((node) => node.textContent ?? "");
+      expect(texts.filter((text) => text.includes("Fix dup"))).toHaveLength(1);
+    });
+
+    // Undo the line deletion; canonical identity prevents a duplicate annotation from being restored.
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    await vi.waitFor(() => expect(state.optimistic?.contents).toBe(original));
+    const fixDupNodes = Array.from(
+      screen.container.querySelectorAll("[data-diff-comment-annotation]"),
+    ).filter((node) => (node.textContent ?? "").includes("Fix dup"));
+    expect(fixDupNodes).toHaveLength(1);
+  });
+
+  it("keeps an open draft mounted when deleting an earlier comment inline", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const deleteThread = { environmentId, threadId: ThreadId.make("inline-delete-keeps-draft") };
+    const contents = "const one = 1;\nconst two = 2;\n";
+    state.file = {
+      relativePath: "src/delete-draft.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+
+    await using screen = await render(
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/delete-draft.ts", null, null, deleteThread)}
+      </div>,
+    );
+    await clickGutterLine(screen.container, 1);
+    await screen.getByRole("textbox", { name: "Comment on lines L1" }).fill("Delete me");
+    await userEvent.click(screen.getByRole("button", { name: "Comment", exact: true }));
+    await clickGutterLine(screen.container, 2);
+    await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Keep my typed draft");
+
+    await userEvent.click(screen.getByRole("button", { name: "Delete comment" }));
+
+    await vi.waitFor(() => expect(screen.container.textContent).not.toContain("Delete me"));
+    await expect
+      .element(screen.getByRole("textbox", { name: "Comment on lines L2" }))
+      .toHaveValue("Keep my typed draft");
+  });
+
+  it("moves a visible comment to L3 when a shared group diverges on a blank line", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const divergeThread = { environmentId, threadId: ThreadId.make("diverge-endlines-thread") };
+    const queuedDraftId = queuedRunEditDraftId(divergeThread, "run-1");
+    const original = "const one = 1;\n\nconst three = 3;\n";
+    state.file = {
+      relativePath: "src/diverge.ts",
+      contents: original,
+      byteLength: original.length,
+      truncated: false,
+    };
+    useComposerDraftStore.getState().addReviewComment(
+      divergeThread,
+      buildFileReviewComment({
+        id: "hidden-span",
+        filePath: "src/diverge.ts",
+        startLine: 1,
+        endLine: 2,
+        text: "Hidden span",
+        contents: original,
+      }),
+    );
+    useComposerDraftStore.getState().addReviewComment(
+      queuedDraftId,
+      buildFileReviewComment({
+        id: "visible-blank",
+        filePath: "src/diverge.ts",
+        startLine: 2,
+        endLine: 2,
+        text: "Visible blank note",
+        contents: original,
+      }),
+    );
+
+    await using screen = await render(
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/diverge.ts", null, null, divergeThread, queuedDraftId)}
+      </div>,
+    );
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector('[slot="annotation-2"] [data-diff-comment-annotation]')
+          ?.textContent ?? "",
+      ).toContain("Visible blank note"),
+    );
+
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content?.textContent).toContain("const three = 3;");
+      return content!;
+    });
+    // Pressing Enter at start of blank L2 keeps hidden-span on L1-L2 and moves visible-blank to L3.
+    await userEvent.click(editor.querySelector<HTMLElement>('[data-line="2"]')!);
+    await userEvent.keyboard("{Home}{Enter}");
+
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector('[slot="annotation-3"] [data-diff-comment-annotation]')
+          ?.textContent ?? "",
+      ).toContain("Visible blank note"),
+    );
+    expect(
+      useComposerDraftStore
+        .getState()
+        .getComposerDraft(queuedDraftId)
+        ?.reviewComments.find((c) => c.id === "visible-blank"),
+    ).toMatchObject({ startIndex: 2, endIndex: 2, rangeLabel: "L3" });
   });
 
   it("keeps a file comment's full range through an edit inside it, undo and redo", async () => {
