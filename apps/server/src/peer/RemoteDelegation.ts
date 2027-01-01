@@ -58,6 +58,7 @@ import {
   resolveInteractionMode,
   resolveRuntimeMode,
   taskPrompt,
+  taskReplayConflict,
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
@@ -521,6 +522,12 @@ const make = Effect.gen(function* () {
       const taskEvent = recorded.storedEvents.find(
         (stored) => stored.event.type === "subagent.updated",
       );
+      if (
+        recorded.replayed &&
+        taskEvent?.event.type === "subagent.updated" &&
+        taskEvent.event.payload.prompt !== task
+      )
+        return yield* taskReplayConflict();
       const taskId =
         taskEvent?.event.type === "subagent.updated"
           ? taskEvent.event.payload.id
