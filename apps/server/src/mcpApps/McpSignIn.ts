@@ -22,6 +22,7 @@ import {
   type ProviderMcpSignInStartResult,
   ProviderMcpSignInError,
 } from "@t3tools/contracts/provider";
+import type { McpStartupFailure } from "@t3tools/contracts/server";
 import type {
   ServerSettings as ServerSettingsValue,
   ServerSettingsError,
@@ -152,16 +153,28 @@ const make = Effect.gen(function* () {
   const notices = yield* McpSignInNotices.McpSignInNotices;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const signedIn = Effect.fn("McpSignIn.signedIn")(
-    function* (server: string, target: ProviderMcpSignInStartInput | McpGatewayServerInput) {
+    function* (
+      server: string,
+      target: ProviderMcpSignInStartInput | McpGatewayServerInput,
+      /** Where the server is configured, when the sign-in also serves other threads' sign-ins. */
+      sharedFrom?: McpGatewayServerInput,
+    ) {
+      const configuredIn = (
+        entry: Pick<McpStartupFailure, "definedBy" | "projectId">,
+        { projectId }: McpGatewayServerInput,
+      ) =>
+        projectId === undefined
+          ? entry.definedBy === "settings"
+          : entry.definedBy === "project" && entry.projectId === projectId;
       yield* mcpSessions.clearStartupFailures(
         (entry) =>
           entry.name === server &&
           (!("threadId" in target)
-            ? target.projectId === undefined
-              ? entry.definedBy === "settings"
-              : entry.definedBy === "project" && entry.projectId === target.projectId
-            : entry.signIn?.threadId === target.threadId &&
-              entry.signIn.providerThreadId === target.providerThreadId),
+            ? configuredIn(entry, target)
+            : entry.signIn !== undefined &&
+              ((entry.signIn.threadId === target.threadId &&
+                entry.signIn.providerThreadId === target.providerThreadId) ||
+                (sharedFrom !== undefined && configuredIn(entry, sharedFrom)))),
       );
       if (Option.isNone(settings)) return;
       const current = yield* settings.value.getSettings;
@@ -245,7 +258,7 @@ const make = Effect.gen(function* () {
    * reopens it through the gateway. A busy one picks the sign-in up when it next reopens.
    */
   const reopenThroughGateway = Effect.fn("McpSignIn.reopenThroughGateway")(
-    function* (input: ProviderMcpSignInStartInput) {
+    function* (input: ProviderMcpSignInStartInput, keepProcessWork: boolean) {
       const projection = yield* threadManagement.getThreadRecords(input.threadId, [
         "providerThreads",
       ]);
@@ -284,6 +297,7 @@ const make = Effect.gen(function* () {
         ownProviderThreadIds: [],
         throughRunOrdinal: 0,
         keepIf: unfinished,
+        keepProcessWork,
         reason: "manual_shutdown",
         detail: `Signed in to ${input.server}; reopening through T3's MCP gateway.`,
       });
@@ -409,16 +423,20 @@ const make = Effect.gen(function* () {
 
   const connectSignedIn = Effect.fn("McpSignIn.connectSignedIn")(function* (
     input: ProviderMcpSignInStartInput,
+    /** Another thread's session, whose dev server the person signing in didn't ask to stop. */
+    other = false,
   ) {
     const routed = Option.isSome(gateway)
       ? yield* gateway.value.routes(input.threadId, input.server)
       : false;
     // A route recorded for the server as it was configured then would reach the old address.
-    if (!routed || !(yield* routeCurrent(input))) return yield* reopenThroughGateway(input);
+    if (!routed || !(yield* routeCurrent(input))) {
+      return yield* reopenThroughGateway(input, other);
+    }
     const live = yield* resolve(input).pipe(Effect.option);
     if (Option.isNone(live)) return;
     const reconnect = live.value.mcpSignIn.reconnect;
-    if (reconnect === undefined) return yield* reopenThroughGateway(input);
+    if (reconnect === undefined) return yield* reopenThroughGateway(input, other);
     yield* reconnect({ providerThread: live.value.providerThread, server: input.server });
   });
 
@@ -458,11 +476,10 @@ const make = Effect.gen(function* () {
                   );
                   if (candidate?.transport.url !== url) return;
                   if (!(yield* client.holdsToken(candidate))) return;
-                  yield* connectSignedIn({
-                    threadId,
-                    providerThreadId: thread.id,
-                    server: server.name,
-                  });
+                  yield* connectSignedIn(
+                    { threadId, providerThreadId: thread.id, server: server.name },
+                    true,
+                  );
                 }).pipe(Effect.ignoreCause),
               { discard: true },
             ),
@@ -494,9 +511,8 @@ const make = Effect.gen(function* () {
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
-        yield* signedIn(input.server, input);
         // T3 holds the grant for every thread, so the others waiting on it are signed in too.
-        yield* signedIn(input.server, target.definedIn);
+        yield* signedIn(input.server, input, target.definedIn);
         // They connect after this thread, even if it can't, and the sign-in doesn't wait for them.
         yield* connectSignedIn(input).pipe(
           Effect.ensuring(

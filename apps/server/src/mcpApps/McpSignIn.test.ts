@@ -40,6 +40,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as PortScanner from "../preview/PortScanner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSignIn from "./McpSignIn.ts";
 
@@ -244,6 +245,8 @@ const withHarness = <A, E>(
     readonly othersWorking?: boolean;
     /** Other threads, each with an idle session of its own offered `logs` at one address. */
     readonly otherSessionsAt?: ReadonlyArray<string>;
+    /** The other thread whose agent left a dev server running. */
+    readonly listening?: ThreadId;
     /** How a live session connects the server again, for the signing thread or the other one. */
     readonly reconnect?: (own: boolean) => Effect.Effect<void, ProviderMcpSignInError>;
   },
@@ -332,6 +335,13 @@ const withHarness = <A, E>(
       runEffectWorker: false,
       settings: { providerInstances: { [claude]: { driver, enabled: true } } },
     },
+  ).pipe(
+    Layer.provide(
+      PortScanner.layerTestWith({
+        hasAgentServerForThreads: (threads) =>
+          Effect.succeed(options.listening !== undefined && threads.has(options.listening)),
+      }),
+    ),
   );
   const layerOAuth = Layer.succeed(
     McpClientOAuth.McpClientOAuth,
@@ -537,8 +547,14 @@ it.effect("reopens other threads' idle sessions the T3 sign-in also serves", () 
     {
       enabled: true,
       noReconnect: true,
-      // The first has the same name at another address, signed in on its own.
-      otherSessionsAt: ["https://project.example/mcp", "https://logs.example/mcp"],
+      // The first has the same name at another address, signed in on its own. The second's agent
+      // left a dev server running, which closing its session would stop.
+      otherSessionsAt: [
+        "https://project.example/mcp",
+        "https://logs.example/mcp",
+        "https://logs.example/mcp",
+      ],
+      listening: ThreadId.make(`${otherThreadId}-1`),
     },
     ({ service, calls }) =>
       Effect.gen(function* () {
@@ -546,7 +562,7 @@ it.effect("reopens other threads' idle sessions the T3 sign-in also serves", () 
         yield* service.complete({ ...input, callbackUrl });
         // The others connect in the background, in order.
         yield* Deferred.await(calls.lastReleased);
-        assert.deepStrictEqual(calls.releasedSessions, [providerSessionId, "provider-session-b-1"]);
+        assert.deepStrictEqual(calls.releasedSessions, [providerSessionId, "provider-session-b-2"]);
       }),
   ),
 );
@@ -1323,9 +1339,14 @@ it.effect("signing in from one thread clears the failure of every thread the sig
             const servedOwner = ownsLogs ? owner : undefined;
             yield* reportSignInNeeded(mcpSessions, threadId, served, servedOwner);
             yield* reportSignInNeeded(mcpSessions, otherThreadId, served, servedOwner);
+            // It failed for another reason, which no sign-in fixes.
+            const failed = ThreadId.make("thread-failed");
+            yield* reportSignInNeeded(mcpSessions, failed, served, servedOwner);
+            yield* mcpSessions.reportStartup(failed, claude, served.name, { canDisable: false });
+            const unserved = ThreadId.make("thread-unserved");
             yield* reportSignInNeeded(
               mcpSessions,
-              ThreadId.make("thread-unserved"),
+              unserved,
               ownsLogs ? environmentLogs : projectLogs,
               ownsLogs ? undefined : owner,
             );
@@ -1333,10 +1354,16 @@ it.effect("signing in from one thread clears the failure of every thread the sig
             yield* service.start(input);
             yield* service.complete({ ...input, callbackUrl });
 
-            // The other server of that name still needs its sign-in.
+            // The other failure stays, and the other server of that name still needs its sign-in.
             assert.deepStrictEqual(
-              (yield* mcpSessions.startupFailures).map((failure) => failure.projectId),
-              [ownsLogs ? null : owner],
+              (yield* mcpSessions.startupFailures).map((failure) => [
+                failure.projectId,
+                failure.signIn?.threadId,
+              ]),
+              [
+                [servedOwner ?? null, undefined],
+                [ownsLogs ? null : owner, unserved],
+              ],
             );
           }),
       );
