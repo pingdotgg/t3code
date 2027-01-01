@@ -49,10 +49,10 @@ describe("highlightAssistantCitation", () => {
       "If a \\=\\= b then ==mark it==.",
     ],
     [
-      "text near a formula, which stays as written",
-      "Mark it.\n\nx == y and \\(a == b\\) holds.",
+      "text near formulas, which stay as written",
+      "Mark it.\n\nx == y and \\(a == b\\) holds.\n\nx == y and $a == b$ holds.",
       "Mark it",
-      "==Mark it==.\n\nx \\=\\= y and \\(a == b\\) holds.",
+      "==Mark it==.\n\nx \\=\\= y and \\(a == b\\) holds.\n\nx \\=\\= y and $a == b$ holds.",
     ],
     ["text touching an equals sign", "Set x=y=z here.", "y", "Set x\\===y==\\=z here."],
     [

@@ -25,7 +25,7 @@ const INLINE_PARENTS = new Set([
 
 /**
  * Rendered text, and how a mark can reach it: inside a text node whose characters map one to one
- * onto the source, or around a whole code span. A text node with escapes or entities can't take a
+ * onto the source, or around a whole code span. A text node with escapes, entities or `$` can't take a
  * mark, but its literal `==` still needs escaping.
  */
 interface Piece {
@@ -48,13 +48,14 @@ function textSource(
   if (start === undefined || end === undefined || node.type !== "text") return undefined;
   const raw = markdown.slice(start, end);
   // Math changes the characters; an autolink's text is its URL.
-  if (raw.includes("$") || math.some((range) => range.start <= start && end <= range.end))
-    return undefined;
+  if (math.some((range) => range.start <= start && end <= range.end)) return undefined;
   if (parent?.type === "link" && !markdown.startsWith("[", parent.position?.start.offset ?? 0))
     return undefined;
   // `[label]` and `[label][]` find their definition by the text a mark would change.
   if (parent?.type === "linkReference" && parent.referenceType !== "full") return undefined;
-  return raw === node.value ? { kind: "text", start } : { kind: "escaped", start, end };
+  return raw === node.value && !raw.includes("$")
+    ? { kind: "text", start }
+    : { kind: "escaped", start, end };
 }
 
 function collectPieces(
