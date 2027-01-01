@@ -787,6 +787,28 @@ describe("composerDraftStore context persistence", () => {
       expect(savedDraft()).toBeUndefined();
     });
 
+    it.each([
+      ["with an edited prompt", "edited here"],
+      ["with no other edit", "draft"],
+    ])(
+      "saves a return to Supervised over the mode the other tab picked: %s",
+      async (_name, prompt) => {
+        const { uploader: picker, editor } = await openTabs((uploader) => {
+          seedText(uploader);
+          seedSettings(uploader);
+        });
+        picker.setRuntimeMode(threadRef, "auto-accept-edits");
+        await vi.advanceTimersByTimeAsync(300);
+        expect(savedDraft()?.runtimeMode).toBe("auto-accept-edits");
+
+        editor.setRuntimeMode(threadRef, "auto-accept-edits");
+        editor.setPrompt(threadRef, prompt);
+        editor.setRuntimeMode(threadRef, "approval-required");
+        window.dispatchEvent(new Event("beforeunload"));
+        expect(savedDraft()).toMatchObject({ prompt, runtimeMode: "approval-required" });
+      },
+    );
+
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");
