@@ -341,17 +341,24 @@ const migrateSavedEnvironmentRecords = Effect.fn(
       }),
     );
     const token = yield* savedEnvironments.getSecret(record.environmentId).pipe(
-      Effect.catchIf(
-        (error) =>
-          error._tag === "DesktopSavedEnvironmentSecretDecodeError" ||
-          (error._tag === "DesktopSavedEnvironmentSecretProtectionError" &&
-            error.operation === "decrypt-secret"),
-        (error) =>
+      Effect.catchTags({
+        DesktopSavedEnvironmentSecretDecodeError: (error) =>
           Effect.logWarning(
             "Could not migrate a legacy bearer token; continuing with other saved environments.",
-            { environmentId: record.environmentId, cause: error },
+            { environmentId: error.environmentId, errorTag: error._tag },
           ).pipe(Effect.as(Option.none<string>())),
-      ),
+        DesktopSavedEnvironmentSecretProtectionError: (error) =>
+          error.operation === "decrypt-secret"
+            ? Effect.logWarning(
+                "Could not migrate a legacy bearer token; continuing with other saved environments.",
+                {
+                  environmentId: error.environmentId,
+                  errorTag: error._tag,
+                  operation: error.operation,
+                },
+              ).pipe(Effect.as(Option.none<string>()))
+            : Effect.fail(error),
+      }),
       Effect.mapError(
         (cause) =>
           new DesktopConnectionCatalogStoreMigrationError({
