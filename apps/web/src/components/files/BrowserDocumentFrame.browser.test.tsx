@@ -137,7 +137,9 @@ describe("HtmlRenderDocument", () => {
 
   it("closes the selection toolbar of an inline preview on Escape", async () => {
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><span>Revenue</span><script>
-      addEventListener("keydown", ({ key }) => parent.postMessage({ pressed: key }, "*"));
+      // Runs before the preview's own Escape handling, so a selection report is waiting for its frame.
+      addEventListener("keydown", () => document.dispatchEvent(new Event("selectionchange")), true);
+      addEventListener("keydown", ({ key }) => requestAnimationFrame(() => parent.postMessage({ pressed: key }, "*")));
     </script></body></html>`);
     const pressed = vi.fn();
     const listener = new AbortController();
