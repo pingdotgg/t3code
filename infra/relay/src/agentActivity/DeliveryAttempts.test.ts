@@ -171,6 +171,41 @@ describe("DeliveryAttempts", () => {
     );
   });
 
+  it.effect.each([
+    { outcome: { transportError: "unavailable" }, release: true },
+    { outcome: { apnsStatus: 429 }, release: true },
+    { outcome: { apnsStatus: 503 }, release: true },
+    { outcome: { apnsStatus: 200 }, release: false },
+    { outcome: { apnsStatus: 410 }, release: false },
+    { outcome: { apnsReason: "stale" }, release: false },
+  ])(
+    "keeps the delivery record and releases only temporary failures: $outcome",
+    ({ outcome, release }) => {
+      const updates: Array<Record<string, unknown>> = [];
+      const db = {
+        update: () => ({
+          set: (values: Record<string, unknown>) => {
+            updates.push(values);
+            return { where: () => Effect.void };
+          },
+        }),
+      } as unknown as RelayDb.RelayDb["Service"];
+      return Effect.gen(function* () {
+        const attempts = yield* DeliveryAttempts.DeliveryAttempts;
+        yield* attempts.completeSourceJob({ sourceJobId: "job", ...outcome });
+        expect(updates[0]).toMatchObject(outcome);
+        expect(updates[0]?.sourceJobId === null).toBe(release);
+      }).pipe(
+        Effect.provide(
+          DeliveryAttempts.layer.pipe(
+            Layer.provide(NodeCryptoLayer.layer),
+            Layer.provide(Layer.succeed(RelayDb.RelayDb, db)),
+          ),
+        ),
+      );
+    },
+  );
+
   const pruneWith = (batches: ReadonlyArray<number>) => {
     const deleteCalls: number[] = [];
     const fakeDb = {

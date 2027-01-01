@@ -5,32 +5,40 @@ const NativeControls = requireOptionalNativeModule<{
   readonly isProtectedDataAvailable?: () => Promise<boolean>;
 }>("T3NativeControls");
 
-let protectedDataAvailable: Promise<void> | undefined;
+let ready = false;
+let startup: Promise<void> | undefined;
+let finishStartup: (() => void) | undefined;
 
-// A locked iOS background launch cannot read startup storage. Cache readiness
-// for this launch only; later device locks do not pause an initialized runtime.
+// Later locks don't pause an initialized runtime. A new background wake can
+// also find the phone unlocked after a locked launch, before activation.
+export async function canAccessStartupData(): Promise<boolean> {
+  if (ready) return true;
+  if (
+    Platform.OS !== "ios" ||
+    AppState.currentState === "active" ||
+    (await NativeControls?.isProtectedDataAvailable?.().catch(() => false))
+  ) {
+    ready = true;
+    finishStartup?.();
+  }
+  return ready;
+}
+
 export function whenProtectedDataAvailable(): Promise<void> {
-  protectedDataAvailable ??= new Promise((resolve) => {
-    const isAvailable = NativeControls?.isProtectedDataAvailable;
-    if (Platform.OS !== "ios" || AppState.currentState === "active") {
-      resolve();
-      return;
-    }
+  if (ready) return Promise.resolve();
+  startup ??= new Promise((resolve) => {
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") done();
+      if (state === "active") {
+        ready = true;
+        finishStartup?.();
+      }
     });
-    function done() {
+    finishStartup = () => {
       subscription.remove();
+      finishStartup = undefined;
       resolve();
-    }
-    isAvailable?.().then(
-      (available) => {
-        if (available) done();
-      },
-      () => {
-        // A failed check does not establish readiness; activation still can.
-      },
-    );
+    };
+    void canAccessStartupData();
   });
-  return protectedDataAvailable;
+  return startup;
 }

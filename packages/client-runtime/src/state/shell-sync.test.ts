@@ -26,6 +26,7 @@ import {
   PrimaryConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
+import * as Wakeups from "../connection/wakeups.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
@@ -100,7 +101,9 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
     clearVcsRefs: () => Effect.void,
     clear: () => Effect.void,
   });
+  const background = Wakeups.makeBackgroundRefresh();
   const state = yield* makeEnvironmentShellState().pipe(
+    Effect.provideService(Wakeups.ConnectionWakeups, { changes: Stream.never, background }),
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     Effect.provideService(Persistence.EnvironmentCacheStore, cache),
     Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, {
@@ -124,7 +127,7 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
     );
   });
   yield* send({ kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT }, () => true);
-  return { state, send };
+  return { state, send, background };
 });
 
 describe("environment shell synchronization", () => {
@@ -311,6 +314,40 @@ describe("environment shell synchronization", () => {
         { ...resetRow, title: "After completion" },
       ]);
     }),
+  );
+
+  it.effect(
+    "flushes the latest shell on a scheduled background wake before the normal save delay",
+    () =>
+      Effect.gen(function* () {
+        const saved: number[] = [];
+        const h = yield* makePersistenceHarness((_id, snapshot) =>
+          Effect.sync(() => {
+            saved.push(snapshot.snapshotSequence);
+          }),
+        );
+        yield* h.send({ kind: "synchronized" }, () => true);
+        const refresh = yield* h.background
+          .request(TARGET.environmentId, null)
+          .pipe(Effect.forkChild);
+        yield* SubscriptionRef.changes(h.state).pipe(
+          Stream.filter((value) => value.status === "synchronizing"),
+          Stream.runHead,
+        );
+        yield* h.send(
+          {
+            kind: "thread.updated",
+            sequence: 2,
+            location: "active",
+            thread: { ...v2ThreadShell, title: "Done" },
+          },
+          (snapshot) => snapshot.snapshotSequence === 2,
+        );
+        expect(saved).toEqual([]);
+        yield* h.send({ kind: "synchronized" }, () => true);
+        yield* Fiber.join(refresh);
+        expect(saved).toEqual([2]);
+      }),
   );
 
   it.effect("skips unchanged shell writes, persists resets and flushes changed rows", () =>

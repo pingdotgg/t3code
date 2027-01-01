@@ -195,10 +195,15 @@ const make = Effect.gen(function* () {
     }),
     completeSourceJob: Effect.fn("relay.delivery_attempts.complete_source_job")(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": input.sourceJobId });
-      // Only unindexed columns change, so with the table's fillfactor headroom this stays a HOT update.
+      // Keep the failure for diagnostics, but let a later publish claim the same notification.
+      const retryable =
+        input.transportError !== undefined ||
+        input.apnsStatus === 429 ||
+        (input.apnsStatus ?? 0) >= 500;
       yield* db
         .update(relayDeliveryAttempts)
         .set({
+          ...(retryable ? { sourceJobId: null } : {}),
           apnsStatus: input.apnsStatus ?? null,
           apnsReason: input.apnsReason ?? null,
           apnsId: input.apnsId ?? null,

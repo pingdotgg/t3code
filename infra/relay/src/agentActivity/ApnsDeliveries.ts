@@ -23,9 +23,11 @@ import * as Stream from "effect/Stream";
 
 import {
   isExpiredAgentActivityState,
+  MAX_SUMMARY_TEXT_LENGTH,
   notificationForActivity,
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
+  truncateText,
 } from "./agentActivityPayloads.ts";
 import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
 import * as Apns from "./ApnsClient.ts";
@@ -79,14 +81,6 @@ type ChosenLiveActivityDelivery =
       readonly aggregate: RelayAgentActivityAggregateState | null;
       readonly alert: ApnsLiveActivityAlert | null;
     };
-
-type ChosenPushNotificationDelivery = {
-  readonly kind: "push_notification";
-  readonly token: string;
-  readonly notification: ApnsNotificationPayload;
-};
-
-type ChosenDelivery = ChosenLiveActivityDelivery | ChosenPushNotificationDelivery;
 
 export type ApnsDeliveryError =
   | ApnsDeliveryQueue.ApnsDeliveryQueueError
@@ -190,7 +184,25 @@ function shouldUpdateLiveActivity(input: {
   );
 }
 
-// Aggregate rows may belong to unrelated threads; fallback pushes use the published state.
+// A rename while waiting should update the card quietly. An identical card cannot
+// confirm that the separate device push succeeded; its own delivery claim does that.
+function isActivityRename(
+  target: LiveActivities.TargetRow,
+  state: RelayAgentActivityState,
+): boolean {
+  if (!target.activity_push_token) return false;
+  const shown = parseAggregate(target.last_aggregate_json)?.activities.find(
+    (row) => row.environmentId === state.environmentId && row.threadId === state.threadId,
+  );
+  if (shown?.phase !== state.phase) return false;
+  return (
+    shown.threadTitle !== truncateText(state.threadTitle, MAX_SUMMARY_TEXT_LENGTH) ||
+    shown.projectTitle !== truncateText(state.projectTitle, MAX_SUMMARY_TEXT_LENGTH) ||
+    shown.modelTitle !== truncateText(state.modelTitle, MAX_SUMMARY_TEXT_LENGTH)
+  );
+}
+
+// Aggregate rows may be truncated or belong to unrelated threads; pushes use the published state.
 function notificationForState(input: {
   readonly target: LiveActivities.TargetRow;
   readonly state?: RelayAgentActivityState | null;
@@ -202,16 +214,16 @@ function notificationForState(input: {
   }
   const preferences = parsePreferences(input.target.preferences_json);
   if (!shouldAlertForActivity({ ...state, preferences, nowMs: input.nowMs })) return null;
+  if (isActivityRename(input.target, state)) return null;
   return notificationForActivity({ ...state, status: statusForPhase(state.phase) });
 }
 
-// Suppressed Live Activity updates must not fall back to alert pushes or unchanged replays would ring.
 function chooseLiveActivityDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
   readonly nowMs: number;
   readonly replay?: boolean;
-}): ChosenLiveActivityDelivery | "suppressed" | null {
+}): ChosenLiveActivityDelivery | null {
   const preferences = parsePreferences(input.target.preferences_json);
   if (preferences?.liveActivitiesEnabled === false) {
     return input.target.activity_push_token
@@ -270,30 +282,6 @@ function chooseLiveActivityDelivery(input: {
               nowMs: input.nowMs,
               includeUnobserved: true,
             })),
-      }
-    : "suppressed";
-}
-
-function chooseDelivery(input: {
-  readonly target: LiveActivities.TargetRow;
-  readonly aggregate: RelayAgentActivityAggregateState | null;
-  readonly state?: RelayAgentActivityState | null;
-  readonly nowMs: number;
-  readonly replay?: boolean;
-}): ChosenDelivery | null {
-  const liveActivityDelivery = chooseLiveActivityDelivery(input);
-  if (liveActivityDelivery === "suppressed") {
-    return null;
-  }
-  if (liveActivityDelivery) {
-    return liveActivityDelivery;
-  }
-  const notification = input.replay ? null : notificationForState(input);
-  return notification && input.target.push_token
-    ? {
-        kind: "push_notification",
-        token: input.target.push_token,
-        notification,
       }
     : null;
 }
@@ -494,7 +482,7 @@ export class ApnsDeliveries extends Context.Service<
       body: unknown,
     ) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryError>;
     readonly processBatch: (
-      stream: Stream.Stream<{ readonly body: unknown }>,
+      stream: Stream.Stream<{ readonly body: unknown; readonly retry: () => void }>,
     ) => Effect.Effect<void, Arr.NonEmptyArray<ApnsDeliveryError>>;
     readonly sendPushNotification: (input: {
       readonly target: LiveActivityDeliveryTarget;
@@ -762,6 +750,7 @@ const make = Effect.gen(function* () {
       });
     } else if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
+        token: input.token,
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
@@ -903,6 +892,7 @@ const make = Effect.gen(function* () {
       );
     if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
+        token: input.token,
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: "push_notification",
@@ -1029,6 +1019,17 @@ const make = Effect.gen(function* () {
           group,
           (message) =>
             processSignedJob(message.body).pipe(
+              Effect.tap((result) => {
+                // The queue backs off for 30s. Apple's 15-minute delay for 5xx exceeds the job lifetime.
+                if (
+                  !result.ok &&
+                  (result.apnsStatus === null ||
+                    (result.apnsStatus === 429 && result.apnsReason === "TooManyRequests"))
+                ) {
+                  return Effect.sync(() => message.retry());
+                }
+                return Effect.void;
+              }),
               Effect.withSpan("relay.apn_delivery_queue.process_message"),
             ),
           { discard: true },
@@ -1044,34 +1045,32 @@ const make = Effect.gen(function* () {
     processBatch,
     sendForTarget: Effect.fnUntraced(function* (input) {
       if (!config.apns) return null;
-      const delivery = chooseDelivery(input);
-      if (!delivery) {
-        return null;
-      }
-      if (delivery.kind === "push_notification") {
-        const result = yield* deliveryQueue.enqueuePushNotification({
-          userId: input.target.user_id,
-          deviceId: input.target.device_id,
-          token: delivery.token,
-          bundleId: input.target.bundle_id,
-          apsEnvironment: input.target.aps_environment,
-          notification: delivery.notification,
-        });
-        return result;
-      }
+      const pushToken = input.target.push_token;
       const notification = input.replay ? null : notificationForState(input);
-      // Use the end alert only when no companion notification will ring, preserving feedback for Live-Activity-only users.
-      const alert = input.replay
-        ? null
-        : delivery.kind === "live_activity_end"
-          ? notification && input.target.push_token
-            ? null
-            : alertForTerminalAggregate({
+      const pushResult =
+        notification && pushToken
+          ? yield* deliveryQueue.enqueuePushNotification({
+              userId: input.target.user_id,
+              deviceId: input.target.device_id,
+              token: pushToken,
+              bundleId: input.target.bundle_id,
+              apsEnvironment: input.target.aps_environment,
+              notification,
+            })
+          : null;
+      const delivery = chooseLiveActivityDelivery(input);
+      if (!delivery) return pushResult;
+      // The card rings only for devices that cannot receive the push.
+      const alert =
+        input.replay || pushToken
+          ? null
+          : delivery.kind === "live_activity_end"
+            ? alertForTerminalAggregate({
                 aggregate: delivery.aggregate,
                 preferences: parsePreferences(input.target.preferences_json),
               })
-          : delivery.alert;
-      const result = yield* deliveryQueue.enqueueLiveActivity({
+            : delivery.alert;
+      return yield* deliveryQueue.enqueueLiveActivity({
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: delivery.kind,
@@ -1081,17 +1080,6 @@ const make = Effect.gen(function* () {
         aggregate: delivery.aggregate,
         alert,
       });
-      if (delivery.kind === "live_activity_end" && notification && input.target.push_token) {
-        yield* deliveryQueue.enqueuePushNotification({
-          userId: input.target.user_id,
-          deviceId: input.target.device_id,
-          token: input.target.push_token,
-          bundleId: input.target.bundle_id,
-          apsEnvironment: input.target.aps_environment,
-          notification,
-        });
-      }
-      return result;
     }),
   });
 });

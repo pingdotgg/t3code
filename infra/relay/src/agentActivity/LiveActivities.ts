@@ -121,6 +121,7 @@ export class LiveActivities extends Context.Service<
       readonly userId: string;
       readonly deviceId: string;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
+      readonly token: string;
       readonly invalidatedAt: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
   }
@@ -377,6 +378,7 @@ const make = Effect.gen(function* () {
                 and(
                   eq(relayMobileDevices.userId, input.userId),
                   eq(relayMobileDevices.deviceId, input.deviceId),
+                  eq(relayMobileDevices.pushToken, input.token),
                 ),
               );
             return;
@@ -395,6 +397,7 @@ const make = Effect.gen(function* () {
               and(
                 eq(relayLiveActivities.userId, input.userId),
                 eq(relayLiveActivities.deviceId, input.deviceId),
+                eq(relayLiveActivities.activityPushToken, input.token),
               ),
             );
         }).pipe(

@@ -11,6 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { Cookies, FetchHttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 
@@ -690,6 +691,29 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     }).pipe(Effect.provide(layerRelayTest));
   });
 
+  it.effect("repairs a missing relay token on cold start and after time away", () => {
+    const registrations = stubDeviceRelay("ios");
+    const signIn = () =>
+      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
+    signIn();
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      expect(registrations).toHaveLength(1);
+      __resetAgentAwarenessRemoteRegistrationForTest();
+      signIn();
+      yield* runBackgroundOperations();
+      expect(registrations).toHaveLength(2);
+      yield* refreshAgentAwarenessRegistration();
+      expect(registrations).toHaveLength(2);
+      yield* TestClock.adjust("1 hour");
+      yield* refreshAgentAwarenessRegistration();
+      expect(registrations).toHaveLength(3);
+    }).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
+      Effect.provide(layerRelayTest),
+    );
+  });
+
   it.effect("continues queued device registration after a failed auth lookup", () => {
     Constants.expoConfig!.extra = {
       relay: {
@@ -783,9 +807,9 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     },
   );
 
-  const stubAndroidDeviceRelay = () => {
-    vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
-    vi.spyOn(Platform, "Version", "get").mockReturnValue(36);
+  function stubDeviceRelay(os: "android" | "ios") {
+    vi.spyOn(Platform, "OS", "get").mockReturnValue(os);
+    vi.spyOn(Platform, "Version", "get").mockReturnValue(os === "ios" ? 18 : 36);
     const registrations: Array<{
       readonly preferences: { readonly notificationsEnabled: boolean };
     }> = [];
@@ -807,10 +831,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     });
     Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test" } };
     return registrations;
-  };
+  }
 
   it.effect("does not report notifications ready when its push token lookup fails", () => {
-    const registrations = stubAndroidDeviceRelay();
+    const registrations = stubDeviceRelay("android");
     vi.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValue(
       new Error("Default FirebaseApp is not initialized"),
     );
@@ -840,7 +864,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
   });
 
   it.effect("keeps notifications enabled when a refresh cannot read the push token", () => {
-    const registrations = stubAndroidDeviceRelay();
+    const registrations = stubDeviceRelay("android");
     vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
       type: "android",
       data: "fcm-token",

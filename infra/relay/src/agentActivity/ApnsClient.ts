@@ -225,6 +225,8 @@ function makePushNotificationRequest(input: {
           body: input.notification.body,
         },
         sound: "default",
+        // Also wakes the app in the background to load the thread before the user opens it.
+        "content-available": 1,
         "thread-id": notificationThreadId(input.notification),
       },
       // Expo iOS exposes userInfo.body as notification.content.data for remote pushes.

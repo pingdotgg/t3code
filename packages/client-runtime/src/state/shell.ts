@@ -259,6 +259,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   }, persistenceLock.withPermit);
   const persist = () => persistLatest(false);
   const flushLiveShellSnapshot = persistLatest(true);
+  const background = Option.getOrUndefined(wakeups)?.background;
+  const refresh =
+    background &&
+    (yield* background.watch(environmentId, null, () =>
+      Queue.offerUnsafe(reloadRequests, undefined),
+    ));
 
   // Register before scoped worker fibers so reverse finalizer order interrupts
   // those fibers first and this flush sees a stable latestLiveSnapshot.
@@ -310,6 +316,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // time, so neither can overwrite what the other wrote in between.
   const snapshotWriteLock = yield* Semaphore.make(1);
 
+  let flushAfterLinks = false;
   const applyLocked = Effect.fnUntraced(function* (
     items: ReadonlyArray<OrchestrationV2ShellStreamItem>,
     /** What an authoritative snapshot among the items descends from. */
@@ -323,6 +330,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const disconnected = initial.status === "empty" || initial.status === "cached";
     let waiting = yield* Ref.get(awaitingCompletion);
     let next = initial;
+    let synchronized = false;
     let receivedAuthoritativeSnapshot = false;
     let snapshotRequired = false;
     let deltas: Array<ShellStreamEvent> = [];
@@ -379,6 +387,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       flushDeltas();
       if (item.kind === "synchronized") {
         waiting = false;
+        synchronized = true;
         if (Option.isSome(next.snapshot)) {
           next = {
             ...next,
@@ -437,6 +446,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     yield* SubscriptionRef.set(state, next);
     if (next.snapshot !== initial.snapshot && Option.isSome(next.snapshot)) {
       yield* Queue.offer(persistence, next.snapshot.value);
+    }
+    if (refresh && synchronized && !snapshotRequired && next.status === "live") {
+      flushAfterLinks = pendingLinkRows.size > 0;
+      if (!flushAfterLinks) yield* refresh.synchronized(flushLiveShellSnapshot);
     }
   });
 
@@ -512,6 +525,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       const latest = Option.isSome(filled) ? filled.value : live.value.snapshot;
       yield* Ref.set(latestLive, Option.some({ snapshot: latest, origin: live.value.origin }));
       yield* Queue.offer(persistence, latest);
+      if (refresh && flushAfterLinks) {
+        flushAfterLinks = false;
+        yield* refresh.synchronized(flushLiveShellSnapshot);
+      }
     },
     (effect) => snapshotWriteLock.withPermit(effect),
   );
@@ -670,6 +687,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           sameShellIdentity(early.identity, identity)
             ? earlyExit.value
             : null;
+        flushAfterLinks = false;
+        refresh?.begin();
         yield* Ref.set(activeSubscription, { session, identity });
         yield* Ref.set(awaitingCompletion, true);
         yield* setSynchronizing;

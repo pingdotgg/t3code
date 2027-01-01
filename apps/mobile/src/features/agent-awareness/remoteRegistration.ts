@@ -101,7 +101,7 @@ const registeredActivityPushTokens = new Map<string, number>();
 // Refreshes can overlap (sign-in, foreground, retry); only the newest read may
 // repaint, so a slow older response never overwrites newer rows.
 let widgetSnapshotReads = 0;
-let androidDeviceReplayedAt: number | null = null;
+let deviceRegisteredAt: number | null = null;
 let lastNativePushToken: string | null = null;
 let registeredWithPushToken = false;
 let nativePushTokenRotations = 0;
@@ -209,7 +209,7 @@ export function setAgentAwarenessRelayTokenProvider(
     if (provider) {
       publishWidget({ kind: "loading" });
     }
-    androidDeviceReplayedAt = null;
+    deviceRegisteredAt = null;
     deviceRegistrationGeneration++;
     activeDeviceRegistration = null;
     pendingDeviceRegistration = null;
@@ -258,7 +258,7 @@ export function releaseAgentAwarenessRelayTokenProvider(): void {
   deviceRegistrationGeneration++;
   activeDeviceRegistration = null;
   pendingDeviceRegistration = null;
-  androidDeviceReplayedAt = null;
+  deviceRegisteredAt = null;
   pushTokenSubscription?.remove();
   pushTokenSubscription = null;
   appStateSubscription?.remove();
@@ -422,19 +422,19 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
   }
   const payload = body;
   const signature = `${relayConfig.url}|${registrationSignature(payload)}`;
-  // Android registration also silently replays the current card. Collapse
-  // foreground bursts, but repair missed pushes on cold start or a return
-  // after time away, just like re-registering an iOS activity token.
+  // A matching local signature cannot tell us if APNs invalidated the relay's token.
+  // Android registration also replays the current card, so it refreshes more often.
   const now = yield* Clock.currentTimeMillis;
-  const needsAndroidReplay =
-    body.platform === "android" &&
-    (androidDeviceReplayedAt === null ||
-      now - androidDeviceReplayedAt >= ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS);
+  const interval =
+    body.platform === "android" ? ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS : 60 * 60_000;
+  const needsRefresh =
+    (body.platform === "android" || Boolean(body.pushToken)) &&
+    (deviceRegisteredAt === null || now - deviceRegisteredAt >= interval);
   if (
     persisted &&
     persisted.identity === identity &&
     persisted.signature === signature &&
-    !needsAndroidReplay
+    !needsRefresh
   ) {
     setRegistrationStatus("registered", Boolean(payload.pushToken));
     return;
@@ -451,7 +451,7 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
     // stale success must not overwrite either.
     return;
   }
-  if (body.platform === "android") androidDeviceReplayedAt = yield* Clock.currentTimeMillis;
+  deviceRegisteredAt = yield* Clock.currentTimeMillis;
   setRegistrationStatus("registered", Boolean(payload.pushToken));
   yield* storage.saveAgentAwarenessRegistrationRecord({ identity, signature }).pipe(
     Effect.catch((error) =>
@@ -891,7 +891,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   pendingDeviceRegistration = null;
   registrationStatus = "unknown";
   registeredWithPushToken = false;
-  androidDeviceReplayedAt = null;
+  deviceRegisteredAt = null;
   lastNativePushToken = null;
   nativePushTokenRotations = 0;
   registrationStatusListeners.clear();

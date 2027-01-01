@@ -152,6 +152,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const lastAcceptBoundedSnapshot = yield* Ref.make<true | undefined>(undefined);
   const lastAcceptCompactTurnItems = yield* Ref.make<true | undefined>(undefined);
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+  const background = ConnectionWakeups.makeBackgroundRefresh();
   const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>(
@@ -268,7 +269,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     Effect.provideService(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
     Effect.provideService(
       ConnectionWakeups.ConnectionWakeups,
-      ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
+      ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups), background }),
     ),
   );
   if (options?.historyPaging !== "no-http") {
@@ -318,6 +319,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     savedThreads,
     removedThreads,
     wakeups,
+    background,
     replaceSession: SubscriptionRef.set(
       supervisorSession,
       Option.some(testSession(client, sessionConfig)),
@@ -2764,6 +2766,44 @@ describe("EnvironmentThreads", () => {
       // lets the next attempt start while the consumer still drains them.
       Effect.provideService(Scheduler.MaxOpsBeforeYield, 5),
     ),
+  );
+
+  it.effect("a background refresh waits for replay and persists the thread before returning", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* Queue.offer(harness.inputs, synchronized());
+      yield* awaitThreadState(harness.observed, (state) => state.status === "live");
+      const refresh = yield* harness.background
+        .request(TARGET.environmentId, THREAD_ID)
+        .pipe(Effect.forkChild);
+      yield* awaitSubscriptionCount(harness, 2);
+      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      yield* Queue.offerAll(harness.inputs, [
+        titleUpdated("Background", CACHED_SNAPSHOT_SEQUENCE + 1),
+        synchronized(),
+      ]);
+      yield* Fiber.join(refresh);
+      expect((yield* Ref.get(harness.savedThreads)).at(-1)).toMatchObject({
+        snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+        projection: { thread: { title: "Background" } },
+      });
+    }),
+  );
+
+  it.effect("a second wake still finishes when the first caller expires during replay", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* Queue.offer(harness.inputs, synchronized());
+      yield* awaitThreadState(harness.observed, (state) => state.status === "live");
+      const request = harness.background.request(TARGET.environmentId, THREAD_ID);
+      const first = yield* request.pipe(Effect.forkChild);
+      yield* awaitSubscriptionCount(harness, 2);
+      const second = yield* request.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Fiber.interrupt(first);
+      yield* Queue.offer(harness.inputs, synchronized());
+      yield* Fiber.join(second);
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+    }),
   );
 
   it.effect("skips an unknown event type and resumes after it", () =>

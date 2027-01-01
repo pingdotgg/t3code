@@ -18,6 +18,7 @@ import {
   sanitizeApnsNotificationPayload,
 } from "./agentActivityPayloads.ts";
 import {
+  apnsNotificationJobId,
   expiresAtForJob,
   makeApnsDeliveryJobPayload,
   signApnsDeliveryJob,
@@ -150,19 +151,13 @@ const make = Effect.gen(function* () {
           "relay.thread_id": input.notification.threadId,
         });
         const now = yield* DateTime.now;
-        const jobId = yield* random.uuidV4().pipe(
-          Effect.mapError(
-            (cause) =>
-              new ApnsDeliveryQueueSendError({
-                operation: "generate-job-id",
-                jobId: null,
-                kind: "push_notification",
-                userId: input.userId,
-                deviceId: input.deviceId,
-                cause,
-              }),
-          ),
-        );
+        const jobId = yield* apnsNotificationJobId({
+          secret: config.apnsDeliveryJobSigningSecret,
+          userId: input.userId,
+          deviceId: input.deviceId,
+          token: input.token,
+          notification: input.notification,
+        }).pipe(Effect.provideService(Mac.Mac, mac));
         yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": jobId });
         const payload = makeApnsDeliveryJobPayload({
           kind: "push_notification",

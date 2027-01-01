@@ -138,6 +138,7 @@ describe("ApnsClient", () => {
             body: "Input: Project",
           },
           sound: "default",
+          "content-available": 1,
           "thread-id": "env/thread",
         },
         body: {

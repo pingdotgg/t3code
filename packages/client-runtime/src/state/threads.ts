@@ -397,29 +397,28 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
-  yield* Effect.addFinalizer(() =>
-    Effect.suspend(() => {
-      const { state: current, sequence: snapshotSequence } = committed;
-      return Option.match(current.data, {
-        onNone: () => Effect.void,
-        onSome: (projection) =>
-          !current.history.expanded
-            ? persist(
-                snapshotToPersist(
-                  snapshotSequence,
-                  projection,
-                  current.history,
-                  committed.acceptsBoundedSnapshots === true,
-                ),
-              )
-            : // The consumer may still be waiting out its delay; an expanded thread queues
-              // only cache repairs, which must survive leaving the thread.
-              queuedSnapshot !== undefined && queuedSnapshot !== savedSnapshot
-              ? persist(queuedSnapshot)
-              : Effect.void,
-      });
-    }),
-  );
+  const flushThread = Effect.suspend(() => {
+    const { state: current, sequence: snapshotSequence } = committed;
+    return Option.match(current.data, {
+      onNone: () => Effect.void,
+      onSome: (projection) =>
+        !current.history.expanded
+          ? persist(
+              snapshotToPersist(
+                snapshotSequence,
+                projection,
+                current.history,
+                committed.acceptsBoundedSnapshots === true,
+              ),
+            )
+          : // The consumer may still be waiting out its delay; an expanded thread queues
+            // only cache repairs, which must survive leaving the thread.
+            queuedSnapshot !== undefined && queuedSnapshot !== savedSnapshot
+            ? persist(queuedSnapshot)
+            : Effect.void,
+    });
+  });
+  yield* Effect.addFinalizer(() => flushThread);
 
   yield* runCachePersistence(persistence, persist).pipe(Effect.forkScoped);
 
@@ -727,8 +726,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // replays them). Both run under applyLock: each batch lands wholly before or after an attempt.
   let attempt: unknown;
   let catchUp: OrchestrationV2ThreadStreamItem[] = [];
+  // A stream defect parks the subscription until something resubscribes it.
+  const resubscribes = yield* Queue.unbounded<void>();
+  const background = Option.getOrUndefined(wakeups)?.background;
+  const refresh =
+    background &&
+    (yield* background.watch(environmentId, threadId, () =>
+      Queue.offerUnsafe(resubscribes, undefined),
+    ));
   const startAttempt = applyLock.withPermits(1)(
     Effect.sync(() => {
+      refresh?.begin();
       attempt = undefined;
       catchUp = [];
     }),
@@ -777,6 +785,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }
         yield* applyEventsLocked(events, live);
         yield* remember;
+        if (completes && refresh) yield* refresh.synchronized(flushThread);
       }),
     );
   });
@@ -1054,8 +1063,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       (yield* Ref.get(socketOnlyOpen)) && Option.isNone((yield* SubscriptionRef.get(state)).data)
     );
   });
-  // A stream defect parks the subscription until something resubscribes it.
-  const resubscribes = yield* Queue.unbounded<void>();
   // A resumed replay that dies (an event this client cannot decode) dies the same
   // way from the same cursor, so later attempts reload the full snapshot until one applies.
   const resuming = yield* Ref.make(false);

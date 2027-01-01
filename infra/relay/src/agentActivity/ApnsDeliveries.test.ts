@@ -26,6 +26,7 @@ import * as DeliveryAttempts from "./DeliveryAttempts.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as ApnsDeliveryQueue from "./ApnsDeliveryQueue.ts";
+import { statusForPhase } from "./agentActivityAggregate.ts";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as ApnsDeliveries from "./ApnsDeliveries.ts";
 import * as ApnsClient from "./ApnsClient.ts";
@@ -397,14 +398,6 @@ describe("ApnsDeliveries", () => {
         expect(queuedJobs).toMatchObject([
           {
             payload: {
-              kind: "live_activity_end",
-              target: {
-                token: "activity-token",
-              },
-            },
-          },
-          {
-            payload: {
               kind: "push_notification",
               target: {
                 token: "apns-device-token",
@@ -420,11 +413,182 @@ describe("ApnsDeliveries", () => {
               },
             },
           },
+          {
+            payload: {
+              kind: "live_activity_end",
+              target: {
+                token: "activity-token",
+              },
+            },
+          },
         ]);
         expect(attempts).toEqual([]);
       }).pipe(Effect.provide(layerFor({ attempts, queuedJobs })));
     },
   );
+
+  it.effect.each([
+    { label: "approval", phase: "waiting_for_approval", body: "Approval: Project" },
+    { label: "input", phase: "waiting_for_input", body: "Input: Project" },
+    { label: "completion", phase: "completed", body: "Done: Project" },
+    { label: "failure", phase: "failed", body: "Failed: Project" },
+    { label: "a card with no delivered baseline", phase: "completed", shown: null },
+    {
+      label: "a published thread the card has no room for",
+      phase: "completed",
+      hidden: true,
+      cards: 0,
+    },
+    {
+      label: "another request in the same phase",
+      phase: "waiting_for_approval",
+      shown: { phase: "waiting_for_approval", updatedAt: "1969-12-31T23:59:00.000Z" },
+    },
+    { label: "no device token", phase: "waiting_for_approval", pushToken: null, pushes: 0 },
+    { label: "a replay", phase: "waiting_for_approval", replay: true, pushes: 0 },
+    {
+      label: "a matching card without a confirmed device push",
+      phase: "waiting_for_approval",
+      shown: { phase: "waiting_for_approval", status: "Approval" },
+      cards: 0,
+    },
+    {
+      label: "a rename while waiting",
+      phase: "waiting_for_approval",
+      shown: {
+        phase: "waiting_for_approval",
+        threadTitle: "Old title",
+        updatedAt: "1969-12-31T23:59:00.000Z",
+      },
+      pushes: 0,
+    },
+    { label: "a stale completion", phase: "completed", nowMs: 180_000, pushes: 0 },
+    {
+      label: "disabled notifications",
+      phase: "waiting_for_approval",
+      preferences: { notificationsEnabled: false },
+      pushes: 0,
+    },
+    {
+      label: "a disabled event",
+      phase: "waiting_for_approval",
+      preferences: { notifyOnApproval: false },
+      pushes: 0,
+    },
+  ] as ReadonlyArray<{
+    readonly label: string;
+    readonly phase: RelayAgentActivityState["phase"];
+    readonly body?: string;
+    readonly shown?: Partial<RelayAgentActivityAggregateState["activities"][number]> | null;
+    readonly hidden?: boolean;
+    readonly pushToken?: null;
+    readonly replay?: boolean;
+    readonly nowMs?: number;
+    readonly preferences?: object;
+    readonly pushes?: number;
+    readonly cards?: number;
+  }>)("rings through the device push beside a silent Live Activity: $label", (testCase) => {
+    const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+    const published = { ...state, phase: testCase.phase, deepLink: "/threads/env/thread" };
+    const shown =
+      testCase.shown === null
+        ? null
+        : { ...aggregate, activities: [{ ...aggregate.activities[0]!, ...testCase.shown }] };
+    const pushes = testCase.pushes ?? 1;
+
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      yield* deliveries.sendForTarget({
+        target: {
+          ...target,
+          push_token: testCase.pushToken === null ? null : "apns-device-token",
+          preferences_json: JSON.stringify({
+            ...JSON.parse(enabledPreferences),
+            ...testCase.preferences,
+          }),
+          last_aggregate_json:
+            shown === null
+              ? null
+              : JSON.stringify(
+                  testCase.hidden
+                    ? {
+                        ...shown,
+                        activities: [
+                          { ...shown.activities[0]!, threadId: ThreadId.make("other-thread") },
+                        ],
+                      }
+                    : shown,
+                ),
+        },
+        aggregate: testCase.hidden
+          ? {
+              ...aggregate,
+              activities: [
+                { ...aggregate.activities[0]!, threadId: ThreadId.make("other-thread") },
+              ],
+            }
+          : {
+              ...aggregate,
+              activities: [
+                {
+                  ...aggregate.activities[0]!,
+                  phase: testCase.phase,
+                  status: statusForPhase(testCase.phase),
+                },
+              ],
+            },
+        state: published,
+        nowMs: testCase.nowMs ?? 5_000,
+        ...(testCase.replay ? { replay: true } : {}),
+      });
+
+      const payloads = queuedJobs.map((job) => job.payload);
+      const pushed = payloads.filter((payload) => payload.kind === "push_notification");
+      expect(pushed).toHaveLength(pushes);
+      if (pushes > 0) {
+        expect(pushed[0]).toMatchObject({
+          target: { token: "apns-device-token" },
+          notification: {
+            title: "Thread",
+            ...(testCase.body === undefined ? {} : { body: testCase.body }),
+            environmentId: "env",
+            threadId: "thread",
+            deepLink: "/threads/env/thread",
+          },
+        });
+      }
+      const cards = payloads.filter((payload) => payload.kind === "live_activity_update");
+      expect(cards).toHaveLength(testCase.cards ?? 1);
+      if (cards.length > 0) {
+        expect(cards[0]?.alert ?? null).toEqual(
+          testCase.pushToken === null ? { title: "Thread", body: "Approval: Project" } : null,
+        );
+      }
+    }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
+  });
+
+  it.effect("keys a repeated push to one job, and a later request to another", () => {
+    const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+    const waiting = { ...state, phase: "waiting_for_approval" as const };
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      for (const published of [
+        waiting,
+        waiting,
+        { ...waiting, updatedAt: "1970-01-01T00:00:01.000Z" },
+      ]) {
+        yield* deliveries.sendForTarget({
+          target: { ...target, activity_push_token: null, push_token: "apns-device-token" },
+          aggregate: null,
+          state: published,
+          nowMs: 5_000,
+        });
+      }
+      const [first, repeated, later] = queuedJobs.map((job) => job.payload.jobId);
+      expect(repeated).toBe(first);
+      expect(later).not.toBe(first);
+    }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
+  });
 
   it.effect("does not queue alert pushes when notification permission is disabled", () => {
     const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
@@ -805,7 +969,9 @@ describe("ApnsDeliveries", () => {
         }),
       );
       const batch = yield* Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
-        deliveries.processBatch(Stream.fromIterable(jobs.map((body) => ({ body })))),
+        deliveries.processBatch(
+          Stream.fromIterable(jobs.map((body) => ({ body, retry: () => expect.unreachable() }))),
+        ),
       ).pipe(
         Effect.provide(
           layerFor({
@@ -1032,6 +1198,58 @@ describe("ApnsDeliveries", () => {
     },
   );
 
+  it.effect.each([
+    { status: 0, reason: "NetworkError", retry: true },
+    { status: 429, reason: "TooManyRequests", retry: true },
+    { status: 429, reason: "TooManyProviderTokenUpdates", retry: false },
+    { status: 410, reason: "Unregistered", retry: false },
+    { status: 503, reason: "ServiceUnavailable", retry: false },
+  ])(
+    "chooses short queue retries for connection failures and device rate limits: $reason",
+    ({ status, reason, retry }) => {
+      const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+      const waiting = { ...state, phase: "waiting_for_approval" as const };
+      const device = { ...target, activity_push_token: null, push_token: "device-token" };
+      return Effect.gen(function* () {
+        const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+        yield* deliveries.sendForTarget({
+          target: device,
+          aggregate: null,
+          state: waiting,
+          nowMs: 0,
+        });
+        expect(queuedJobs).toHaveLength(1);
+        let retries = 0;
+        yield* deliveries.processBatch(
+          Stream.make({
+            body: queuedJobs[0]!,
+            retry: () => {
+              retries++;
+            },
+          }),
+        );
+        expect(retries).toBe(retry ? 1 : 0);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            attempts: [],
+            queuedJobs,
+            config: signingConfig,
+            currentTargets: [device],
+            currentActivityStates: [waiting],
+            execute: (request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  status === 0 ? Response.error() : Response.json({ reason }, { status }),
+                ),
+              ),
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("retries an in-flight device's jobs without cancelling other devices", () => {
     const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
     let executeCount = 0;
@@ -1073,7 +1291,11 @@ describe("ApnsDeliveries", () => {
     return Effect.gen(function* () {
       const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
       const result = yield* Effect.exit(
-        deliveries.processBatch(Stream.fromIterable((yield* signed).map((body) => ({ body })))),
+        deliveries.processBatch(
+          Stream.fromIterable(
+            (yield* signed).map((body) => ({ body, retry: () => expect.unreachable() })),
+          ),
+        ),
       );
 
       expect(result._tag).toBe("Failure");
@@ -1141,6 +1363,7 @@ describe("ApnsDeliveries", () => {
         {
           userId: target.user_id,
           deviceId: target.device_id,
+          token: "apns-device-token",
           kind: "push_notification",
         },
       ]);
@@ -1201,6 +1424,7 @@ describe("ApnsDeliveries", () => {
         {
           userId: target.user_id,
           deviceId: target.device_id,
+          token: target.activity_push_token,
           kind: "live_activity_update",
         },
       ]);

@@ -78,6 +78,17 @@ afterEach(async () => {
 });
 
 describe("protected storage startup", () => {
+  it("can finish locked startup on a later unlocked wake before foregrounding", async () => {
+    mocks.isProtectedDataAvailable.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const { whenProtectedDataAvailable, canAccessStartupData } = await import("./protectedData");
+    const startup = whenProtectedDataAvailable();
+    expect(await canAccessStartupData()).toBe(true);
+    await startup;
+    expect(mocks.listeners.size).toBe(0);
+    expect(await canAccessStartupData()).toBe(true);
+    expect(mocks.isProtectedDataAvailable).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     { launch: "background", state: "background", checkRejects: false },
     { launch: "background with a failed native check", state: "background", checkRejects: true },

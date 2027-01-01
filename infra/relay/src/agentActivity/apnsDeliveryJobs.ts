@@ -318,6 +318,35 @@ const signingKey = (secret: Redacted.Redacted<string>) =>
 const payloadBytes = (payload: ApnsDeliveryJobPayload) =>
   new TextEncoder().encode(stableStringify(payload));
 
+// The environment retries publishes and repeats them after a restart. Keying the job by what the
+// alert announces lets the delivery claim drop repeats instead of ringing again.
+export const apnsNotificationJobId = Effect.fn("relay.apns_delivery_jobs.notification_job_id")(
+  function* (input: {
+    readonly secret: Redacted.Redacted<string>;
+    readonly userId: string;
+    readonly deviceId: string;
+    readonly token: string;
+    readonly notification: ApnsNotificationPayload;
+  }) {
+    const mac = yield* Mac.Mac;
+    const identity = stableStringify([
+      "push_notification",
+      input.userId,
+      input.deviceId,
+      input.token,
+      input.notification.environmentId,
+      input.notification.threadId,
+      input.notification.phase,
+      input.notification.updatedAt,
+    ]);
+    const id = yield* signingKey(input.secret).pipe(
+      Effect.flatMap((key) => mac.sign(key, new TextEncoder().encode(identity))),
+      Effect.orDie,
+    );
+    return Base64Url.encode(id);
+  },
+);
+
 export const signApnsDeliveryJob = Effect.fn("relay.apns_delivery_jobs.sign")(function* (input: {
   readonly secret: Redacted.Redacted<string>;
   readonly payload: ApnsDeliveryJobPayload;
