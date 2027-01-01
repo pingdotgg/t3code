@@ -137,6 +137,7 @@ describe("DesktopPreReadyPlatform", () => {
     getSwitchValueMock.mockReturnValue("");
     let desktopName = "t3code.desktop";
     let desktopEntry = previousEntry;
+    let stagedEntry: string | undefined;
     let iconInstalled = false;
     let handler: string | undefined;
     const iconSource = "/tmp/.mount_T3/resources/app.asar/apps/desktop/prod-resources/icon.png";
@@ -150,9 +151,12 @@ describe("DesktopPreReadyPlatform", () => {
       desktopName = name;
     });
     writeFileSyncMock.mockImplementation((path: string, contents: string | Buffer) => {
-      if (path.endsWith(".tmp")) desktopEntry = String(contents);
+      if (path.endsWith(".tmp")) stagedEntry = String(contents);
       if (path === "/xdg/com.t3tools.T3Code/open-url") handler = String(contents);
       if (path === iconPath) iconInstalled = Buffer.compare(Buffer.from(contents), iconBytes) === 0;
+    });
+    renameSyncMock.mockImplementation((_from: string, to: string) => {
+      if (to === "/xdg/applications/com.t3tools.T3Code.desktop") desktopEntry = stagedEntry;
     });
 
     return Effect.scoped(
@@ -188,12 +192,6 @@ describe("DesktopPreReadyPlatform", () => {
           "icon must not be copied out of the app bundle",
         );
         assert.isTrue(identity.iconInstalled, "icon must be written from the bundled bytes");
-        assert.deepEqual(renameSyncMock.mock.calls, [
-          [
-            `/xdg/applications/com.t3tools.T3Code.desktop.${process.pid}.tmp`,
-            "/xdg/applications/com.t3tools.T3Code.desktop",
-          ],
-        ]);
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });

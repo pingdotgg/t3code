@@ -153,7 +153,11 @@ const LinuxDesktopEntryConfig = Config.all({
   relaunchedByUpdater: trimmedString("APPIMAGE_SILENT_INSTALL"),
 });
 
-function writeFileAtomically(path: string, contents: string): void {
+// The portal may be reading the live entry, and most launches leave it unchanged.
+function replaceFileIfChanged(path: string, contents: string): void {
+  try {
+    if (NodeFS.readFileSync(path, "utf8") === contents) return;
+  } catch {}
   const staging = `${path}.${process.pid}.tmp`;
   NodeFS.writeFileSync(staging, contents, "utf8");
   NodeFS.renameSync(staging, path);
@@ -339,7 +343,7 @@ export const configureAfterSingleInstanceLock = Effect.fn(
             if (NodeFS.readlinkSync(linkPath) === process.execPath) execTarget = linkPath;
           } catch {}
         }
-        writeFileAtomically(
+        replaceFileIfChanged(
           desktopEntryPath,
           renderUrlHandlerDesktopEntry({
             displayName: resolveDesktopAppBranding({
