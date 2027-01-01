@@ -946,6 +946,36 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("stops a subagent that outlived its turn and waits for Muse to end it", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      yield* fake.emit("item/started", { turnId: nativeId, item: subagentItem(nativeId) });
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+      yield* turn.awaitTerminal();
+
+      const stop = yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
+      const call = yield* fake.takeCall("subagent/stop");
+      assert.strictEqual(call.params.subagentId, "subagent-1");
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+      yield* fake.emit("item/updated", {
+        turnId: nativeId,
+        item: subagentItem(nativeId, {
+          revision: 2,
+          controlStatus: "resultReady",
+          result: { summary: "Child task cancelled", errorKind: "cancelled" },
+        }),
+      });
+      yield* Fiber.join(stop);
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (event) => event.subagent.status === "interrupted",
+      );
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("resumes the requested native session and reads the same session snapshot", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();

@@ -285,6 +285,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       const pending = new Map<RuntimeRequestId, PendingRequest>();
       const seenTerminals = new Set<string>();
       const observedChildren = new Map<string, ActiveTurn>();
+      const childStops = new Map<string, Deferred.Deferred<void>>();
       const childrenByItemId = new Map<string, ChildContext>();
       const agentTitles = new Map<string, string>();
       const finishedBackground: Array<BackgroundWorkReport> = [];
@@ -712,7 +713,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         )
           return;
         const time = yield* DateTime.now;
-        const status = terminal ?? itemStatus(item);
+        const status =
+          terminal ??
+          (item.controlStatus === "resultReady" && item.result?.errorKind === "cancelled"
+            ? "interrupted"
+            : itemStatus(item));
         if (item.kind === "subagent" || item.kind === "workflow") {
           const wasRunning = observedChildren.has(item.itemId);
           if (status === "running") observedChildren.set(item.itemId, turn);
@@ -723,7 +728,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               outcome:
                 status === "completed"
                   ? "completed"
-                  : status === "cancelled"
+                  : status === "cancelled" || status === "interrupted"
                     ? "cancelled"
                     : "failed",
             });
@@ -744,6 +749,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         };
         if (item.kind === "subagent") {
           yield* publishNativeSubagent(turn, item, base, status, time);
+          const stop = streaming ? undefined : childStops.get(item.itemId);
+          if (stop) yield* Deferred.succeed(stop, undefined);
           return;
         }
         const text = item.text ?? item.summary?.join("\n") ?? item.fallbackText ?? "";
@@ -2292,6 +2299,24 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           providerPayload: items,
         };
       });
+      const stopChild = Effect.fnUntraced(function* (child: {
+        readonly itemId: string;
+        readonly subagentId: string;
+        readonly ended: Deferred.Deferred<void>;
+      }) {
+        // Muse refuses to stop a subagent that just ended, but its end still arrives.
+        const refusal = yield* request("subagent/stop", {
+          subagentId: child.subagentId,
+          reason: "Stopped by the user",
+        }).pipe(Effect.as(undefined), Effect.catch(Effect.succeed));
+        yield* Deferred.await(child.ended).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.mapError(
+            (cause) => refusal ?? protocolError("Muse did not confirm the subagent's stop", cause),
+          ),
+          Effect.ensuring(Effect.sync(() => childStops.delete(child.itemId))),
+        );
+      });
       const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
         instanceId: options.instanceId,
         driver: MUSE_PROVIDER,
@@ -2395,6 +2420,25 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         interruptTurn: Effect.fn("MuseAdapter.interruptTurn")(
           function* (args) {
             const turn = active;
+            // turn/interrupt does not reach a subagent that outlived its turn.
+            if (
+              !turn &&
+              args.requestRuntimeRestart === true &&
+              validateThread(args.providerThread)
+            ) {
+              const children = [...observedChildren].flatMap(([itemId, owner]) => {
+                const item = owner.items.get(itemId);
+                if (item?.kind !== "subagent" || !item.subagentId) return [];
+                const ended = Deferred.makeUnsafe<void>();
+                childStops.set(itemId, ended);
+                return [{ itemId, subagentId: item.subagentId, ended }];
+              });
+              yield* Effect.forEach(children, stopChild, {
+                concurrency: "unbounded",
+                discard: true,
+              });
+              if (children.length > 0 && observedChildren.size === 0) return;
+            }
             // Recovering an ended turn is done unless Muse still runs work Stop cannot end.
             if (
               !turn &&
