@@ -490,6 +490,9 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  // Windows rejects overlapping renames onto one backup name.
+  const backupPermit = yield* Semaphore.make(1);
+
   // Electron regenerates its key when the OS keyring entry is lost, orphaning the catalog for
   // good. Read it as empty so the user can reconnect, but keep a copy first: the catalog stays
   // in place until the next save replaces it, and the content-derived name keeps repeated and
@@ -521,7 +524,7 @@ export const make = Effect.gen(function* () {
         { catalogPath, backupPath, reason: decryptError._tag },
       );
     }
-  });
+  }, backupPermit.withPermits(1));
 
   const decryptDocument = Effect.fn("desktop.connectionCatalogStore.decryptDocument")(
     function* (snapshot: {
@@ -609,8 +612,6 @@ export const make = Effect.gen(function* () {
     return catalog;
   });
 
-  // Windows rejects overlapping renames onto one backup name.
-  const corruptBackupPermit = yield* Semaphore.make(1);
   const preserveCorruptCatalog = Effect.fn("desktop.connectionCatalogStore.preserveCorruptCatalog")(
     function* (bytes: Uint8Array) {
       const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
@@ -631,7 +632,7 @@ export const make = Effect.gen(function* () {
         { catalogPath, backupPath },
       );
     },
-    corruptBackupPermit.withPermits(1),
+    backupPermit.withPermits(1),
   );
 
   return DesktopConnectionCatalogStore.of({
