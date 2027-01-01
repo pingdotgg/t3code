@@ -783,6 +783,17 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
       }),
     );
 
+  // The SDK caches its model catalog on the platform, and `Agent.create` with a custom store
+  // builds a new platform every time.
+  const workspacePlatform = (workspaceRef: string, lease: WorkspaceStoreLease) =>
+    (lease.platform ??= sdk
+      .load()
+      .createAgentPlatform({ workspaceRef, localStore: lease.store })
+      .catch((cause) => {
+        lease.platform = undefined;
+        throw cause;
+      }));
+
   return CursorAgentSdkRunner.of({
     open: Effect.fn("CursorAgentSdkRunner.open")(function* (input) {
       const { Agent, createAgentPlatform } = yield* Effect.try({
@@ -888,32 +899,18 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               })
             : undefined;
         const openedAgent = yield* Effect.tryPromise({
-          try: async () => {
-            if (
-              input.operation === "create" &&
-              forkedAgentId === undefined &&
-              input.options.cloud === undefined &&
-              ownedStoreLease !== undefined &&
-              typeof input.options.local?.cwd === "string"
-            ) {
-              // The SDK's model catalog cache belongs to the platform, not the shared store.
-              const workspacePlatform = await (ownedStoreLease.platform ??= createAgentPlatform({
-                workspaceRef: input.options.local.cwd,
-                localStore: ownedStoreLease.store,
-              }).catch((cause) => {
-                ownedStoreLease.platform = undefined;
-                throw cause;
-              }));
-              return workspacePlatform.createAgent(effectiveOptions);
-            }
-            return forkedAgentId !== undefined
+          try: () =>
+            forkedAgentId !== undefined
               ? Agent.resume(forkedAgentId, effectiveOptions)
               : input.operation === "create"
-                ? Agent.create(effectiveOptions)
+                ? ownedStoreLease === undefined || storeWorkspace === undefined
+                  ? Agent.create(effectiveOptions)
+                  : workspacePlatform(storeWorkspace, ownedStoreLease).then((shared) =>
+                      shared.createAgent(effectiveOptions),
+                    )
                 : resolvedStorePlatform === undefined
                   ? Agent.resume(input.agentId!, effectiveOptions)
-                  : resolvedStorePlatform.resumeAgent(input.agentId!, effectiveOptions);
-          },
+                  : resolvedStorePlatform.resumeAgent(input.agentId!, effectiveOptions),
           catch: (cause) => runnerError(cause, `agent.${input.operation}`),
         });
         yield* log({
