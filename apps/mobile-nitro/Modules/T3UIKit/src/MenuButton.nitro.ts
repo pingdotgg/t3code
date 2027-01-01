@@ -17,6 +17,8 @@ export declare class MenuButton extends View {
   items: NavigationFilter[];
   accessibilityTitle: string;
   opensOnLongPress: boolean;
+  /** Ignores touches, and is read as a disabled button. */
+  disabled: boolean;
   setOnSelect(listener: ((id: string) => void) | undefined): void;
   setOnPress(listener: (() => void) | undefined): void;
 }
