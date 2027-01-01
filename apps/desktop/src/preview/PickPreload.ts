@@ -1712,7 +1712,11 @@ function startAnnotation(
       event.pointerType === "pen" &&
       !pressedPens.has(event.pointerId);
     if (event.pointerId !== drag.pointerId && !wslPenMove) return;
-    if (!primaryDown) return cancelDrag();
+    // Releasing the primary button while another stays down sends pointermove, not pointerup.
+    if (!primaryDown) {
+      if (event.button === 0 && event.buttons !== 0) return onPointerUp(event);
+      return cancelDrag();
+    }
     const point = dragPoint(event);
     const { start: dragStart, stroke: activeStroke } = drag;
     if (!activeStroke) {
@@ -1781,15 +1785,16 @@ function startAnnotation(
   };
 
   const onPointerUp = (event: PointerEvent): void => {
-    pressedPens.delete(event.pointerId);
+    if (event.type === "pointerup") pressedPens.delete(event.pointerId);
     if (!drag) return;
     const ownsDrag = event.pointerId === drag.pointerId;
     if (!ownsDrag && isAnnotationNode(event.target as Element)) return;
     event.preventDefault();
     event.stopPropagation();
     if (!ownsDrag) return;
-    const { start: dragStart, stroke } = drag;
+    const { start: dragStart, stroke, capture, pointerId } = drag;
     drag = null;
+    if (capture?.hasPointerCapture(pointerId)) capture.releasePointerCapture(pointerId);
     if (!stroke) {
       const point = dragPoint(event);
       const rect = normalizeRect(dragStart.x, dragStart.y, point.x, point.y);

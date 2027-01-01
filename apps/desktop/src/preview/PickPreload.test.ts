@@ -130,6 +130,19 @@ it("finishes a region at the preview edge even when released outside", () => {
   expect(region?.style.width).toBe("50px");
 });
 
+it("finishes a region when the left button is released with the right still held", () => {
+  const root = startAnnotation();
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "r" }));
+  window.dispatchEvent(new PointerEvent("pointerdown", { buttons: 1 }));
+  window.dispatchEvent(new PointerEvent("pointermove", { button: 2, buttons: 3 }));
+  window.dispatchEvent(
+    new PointerEvent("pointermove", { button: 0, buttons: 2, clientX: 50, clientY: 60 }),
+  );
+  window.dispatchEvent(new PointerEvent("pointerup", { button: 2, clientX: 80, clientY: 90 }));
+
+  expect(root.querySelector<HTMLElement>("[data-region-id]")?.style.width).toBe("50px");
+});
+
 it("accepts WSLg pen moves during a mouse stroke but isolates a second press", () => {
   const root = startAnnotation();
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "d" }));
