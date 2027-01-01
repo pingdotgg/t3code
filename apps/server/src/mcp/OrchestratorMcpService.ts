@@ -2420,7 +2420,10 @@ const make = Effect.gen(function* () {
       );
     }
 
-    const inheritedSelection = input.parent.thread.modelSelection;
+    const inheritedSelection = yield* ServerSettings.selectionToInherit(
+      serverSettings,
+      input.parent.thread,
+    );
     const requestedModel = input.target?.model;
     const antigravityTarget =
       requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
@@ -3189,7 +3192,9 @@ const make = Effect.gen(function* () {
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
-      let modelSelection = parent?.thread.modelSelection;
+      let modelSelection =
+        parent &&
+        (yield* ServerSettings.selectionToInherit(serverSettings, { ...parent.thread, projectId }));
       if (modelSelection === undefined) {
         modelSelection = yield* projectDefaultModelSelection(project);
         if (isAgentCaller(scope)) {
@@ -3678,7 +3683,8 @@ const make = Effect.gen(function* () {
         toScan.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
-      const inherited = parent?.thread.modelSelection;
+      const inherited =
+        parent && (yield* ServerSettings.selectionToInherit(serverSettings, parent.thread));
       const callerSettings = resolveProjectSettings(
         settings,
         parent?.thread.projectId ?? null,

@@ -52,7 +52,7 @@ With Codex, Claude, Grok Build, and OpenCode 2.2.5+, send `/goal <criteria>` (fo
 
 ## Custom models and defaults
 
-Choose a default in **Settings → Threads** on web or desktop. A project's available default takes priority over the environment's. Without either, T3 Code tries your last selection. Add unlisted models in the provider’s **Models** section under **Settings → Providers** except for Antigravity.
+Choose a default in **Settings → Threads** on web or desktop. A project's available default takes priority over the environment's. Without either, T3 Code tries your last selection. Ultracode stays on only in the thread where you turn it on, unless your default model has it on. Add unlisted models in the provider’s **Models** section under **Settings → Providers** except for Antigravity.
 
 Use Tab or Right Arrow to accept a suggested prompt (space on mobile) or Escape to dismiss. Suggestions use your plan. Disable **Settings → Threads → Suggest next prompt** to stop requests.
 

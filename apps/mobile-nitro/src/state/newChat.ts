@@ -20,6 +20,7 @@ import {
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
+  inheritedModelSelection,
   modelSelectionsEqual,
   normalizeSelectionOptions,
   trimMessageText,
@@ -411,7 +412,11 @@ export function defaultNewThreadModel(
     lastUsed !== null &&
     lastOption !== null &&
     (!lastOption.isLegacy || lastOption.driver === "antigravity")
-      ? normalizeSelectionOptions(lastUsed, lastOption.driver, lastOption.capabilities)
+      ? normalizeSelectionOptions(
+          inheritedModelSelection(lastUsed),
+          lastOption.driver,
+          lastOption.capabilities,
+        )
       : null;
   const defaultSelection =
     usableDefault ??
