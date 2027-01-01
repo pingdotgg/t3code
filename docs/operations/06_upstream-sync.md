@@ -58,8 +58,8 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 3e    | The next sixth, through `fa61b8afa6` (`#64497`), and four older Git and Forgejo fixes                       | Ported, 162 commits |
 | 3f    | The rest, through `137283e9ab` (`#65148`), and nine older server and provider fixes                         | Ported, 133 commits |
 | 4a    | The first 171 of 667 web, desktop and shared fixes, through `c809266607` (`#60922`), and 35 older fixes     | Ported, 167 commits |
-| 4b    | So far: seven older fixes that the audits of batches 3 and 4a found missing                                 | Ported, 7 commits   |
-| 4b–5  | The other web, desktop and shared fixes, then mobile                                                        | Open                |
+| 4b    | The next 165, through `60863d9108` (`#62151`), and 12 older fixes                                           | Ported, 160 commits |
+| 4c–5  | The other web, desktop and shared fixes, then mobile                                                        | Open                |
 | 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
 
 Some commits came forward because later fixes build on them: `#60345`, `#53260` and `#61030` in batch 1a, and `#59604`, `#63508` and `#63601` in batch 1b. Batch 1b also takes `#64395`, which adds migration `153_WorkflowStepMessage`. A commit that leaves out part of its upstream fix has a `Not ported:` line in its message.
@@ -167,9 +167,21 @@ Things to know about the seven older fixes at the start of 4b:
 - Only two parts of `#47191` are in: workflow steps stay out of thread search, and project search ignores the home folder's name. The archive lists use the same path rule, as upstream does. Pasting a full path into the archive search therefore finds nothing.
 - The model-facing device instructions and the eval changes of `#46221` are not ported.
 
+Things to know about the rest of 4b:
+
+- Five more older commits came along because fixes build on them: `#46890`, `#47137`, `#47254`, `#49055` and the client half of `#47146`, which an earlier sync had missed. Smaller pieces of `#49247` (the mobile Markdown parse cache), `#60073` (model maker names) and `#61469` (changed paths on web) are part of the fixes that need them.
+- `@` mentions of a project in the composer match its folder name and no longer the whole path (`#49055`).
+- On a desktop app that runs under WSLg, pasting a Windows screenshot reads the image through PowerShell (`#60912`). This adds the desktop IPC channel `desktop:take-wsl-image-paste`, which answers only within a second of Ctrl+V in the focused window.
+- Web and mobile now decide which pull request actions to offer with the same rules in `packages/client-runtime/src/pullRequestActions.ts` (`#61428`). "Update branch" shows only for a branch that is behind and mergeable, and auto-merge does not show for one with conflicts.
+- Relative times come from `packages/client-runtime/src/relativeTime.ts` on both clients (`#61429`). Each sentence is one message with a `select` for the unit, so a translation can place the time where its language needs it.
+- Live clocks stop while their window is hidden (`visibleClock.ts`, `#61850`). Upstream also adds a desktop IPC message for this. It is left out because the main window here keeps its timer throttling while a panel is popped out. `useOwnerWindow` in `lib/ownerWindow.ts` stands in for upstream's `OwnerWindowContext`.
+- An answered question card here shows the question from the request when the answer stores none, so find in thread counts it (`#61086`). Upstream neither shows nor counts it.
+- Two fixes are left out because of what they would do here: `aa893fc2cc` (`#61596`) would replace translated sign-in progress in Settings with the server's English text, and `c85eed6937` (`#61392`) passes on a variable that nothing here reads.
+- These do not apply because the code they fix is not here: `0345c2a4cb`, `3e68467487` and `b091fadcc9`, `1c9d987750` (telemetry consent), `ba721d1d6e` (usage limits in the server configuration), `97c014c897` (sidebar row layout), `2f5ad6d58b` (read-aloud), `18c8d04f50` (whole threads in their own window), `c22d8f32f2`, `4006d31887`, `2d84203da5` and `bda99363d2` (voice messages), `8978e668ac`, `a582660c16` and `60863d9108`. `1e5a1e1625` is covered by `clipboardNavigator()`.
+
 Older commits that are not taken: `bb93db04cc` (`#56301`) needs the quota code this fork removed, `861a51a6c4` (`#26164`) is a feature this fork removed on purpose, `9c2f55756f` (`#51951`) belongs to Simlock, and `e1b810e48f` (`#48089`) saves little once `#47115` is in.
 
-After all batches, audit the other older gaps: 2,427 upstream commits from 2026-11-29 through `v0.1.17` are not in the tree, 2,022 of them fixes. Some were left out on purpose or do not apply; nobody has gone through them yet. To list them again, compare the `(#number)` in the upstream titles with the titles on `main`. One is known to matter: `c62790181d` (`#47089`), without which a failed browser stream that reports a long setup command throws, because a WebSocket close reason holds 123 bytes.
+After all batches, audit the other older gaps: 2,427 upstream commits from 2026-11-29 through `v0.1.17` are not in the tree, 2,022 of them fixes. Some were left out on purpose or do not apply; nobody has gone through them yet. To list them again, compare the `(#number)` in the upstream titles with the titles on `main`. One is known to matter: `c62790181d` (`#47089`), without which a failed browser stream that reports a long setup command throws, because a WebSocket close reason holds 123 bytes. Another is `a42d8487d0` (`#46335`): a composer code block that contains an indented closing fence ends at that fence once it is sent.
 
 Still open after batch 3:
 
