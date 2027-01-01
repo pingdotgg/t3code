@@ -269,6 +269,20 @@ const undecodable = (name: string) =>
   });
 const execStart = (sid = SESSION) => ev("session.execution.started", { sessionID: sid });
 const execOk = (sid = SESSION) => ev("session.execution.succeeded", { sessionID: sid });
+/** OpenCode names a run's idle message after its end event: `evt_x` is stored as `msg_x`. */
+const execEnd = (id: string): ProviderReplayEntry => ({
+  type: "emit_inbound",
+  frame: {
+    type: "sdk.event",
+    event: {
+      id,
+      created: 1,
+      type: "session.execution.succeeded",
+      data: { sessionID: SESSION },
+      durable: { aggregateID: SESSION, seq: 1, version: 1 },
+    },
+  },
+});
 const execFail = (error: Record<string, unknown>, sid = SESSION) =>
   ev("session.execution.failed", { sessionID: sid, error });
 const execInt = (sid = SESSION, extra: Record<string, unknown> = {}) =>
@@ -4009,82 +4023,100 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("[#70343] shows the answer to a command that reported while the stream was down", () =>
-    Effect.gen(function* () {
-      const id = "sh_gap";
-      const command = "sleep 1; echo done";
-      const ended = shellInfo(id, { command, status: "exited", exit: 0 });
-      const gate = makeProviderReplayGate(["stream-down"]);
-      const offer =
-        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
-      const assistant = (messageId: string, text: string, created: number) => ({
-        id: messageId,
-        time: { created, completed: created },
-        type: "assistant",
-        agent: "build",
-        model: defaultModel,
-        content: [{ type: "text", text }],
-        finish: "stop",
-      });
-      const { harness, thread } = yield* openResumed(
-        [
-          ...promptSeq("<any>", PROMPT_ID),
-          execStart(),
-          ...toolOk(
-            "call-shell",
-            "shell",
-            { command, background: true },
-            [{ type: "text", text: "Launched" }],
-            { shellID: id },
-          ),
-          ...shellOut("", 0),
-          execOk(),
-          ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "stream-down"),
-          { type: "runtime_exit", status: "success" },
-          out("event.subscribe"),
-          ...emptyShells,
-          ...req("shell.get", { id }, dirResp(ended)),
-          ...shellOut("done\n", 5),
-          ...activeSeq(),
-          ...req("message.list", "<any>", {
-            data: [
-              idleMsg("msg_idle_wake", "succeeded", 6),
-              assistant("msg_assistant_wake", "It is done.", 5),
-              {
-                id: "msg_report",
-                time: { created: 4 },
-                type: "synthetic",
-                sessionID: SESSION,
-                text: `<background-result kind="shell" id="${id}" state="completed" command="${command}">\ndone\n\n</background-result>`,
-                description: command,
-                metadata: { source: "shell", shellID: id, jobID: id, state: "completed", exit: 0 },
-              },
-              idleMsg("msg_idle_first", "succeeded", 3),
-              assistant("msg_assistant", "Started it.", 2),
-              userMsg(PROMPT_ID, "hi"),
-            ],
-            cursor: {},
-          }),
-        ],
-        { version: "2.2.1", replayGate: gate, processExit: Effect.never },
-      ).pipe(offerLayer((request) => Deferred.succeed(offer, request).pipe(Effect.asVoid)));
-      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-      gate.release("stream-down");
-      yield* harness.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
-      );
-      const offered = yield* Deferred.await(offer).pipe(
-        Effect.timeoutOption("5 seconds"),
-        TestClock.withLive,
-      );
-      assert.isTrue(Option.isSome(offered), "the run that answers the command was never offered");
-      if (Option.isNone(offered)) return;
-      const continuation = yield* startContinuation(thread, offered.value);
-      const terminal = yield* continuation.awaitTerminal();
-      assert.equal(terminal.status, "completed");
-      assert.deepEqual(asstTexts(harness, terminal.providerTurnId), ["It is done."]);
-    }),
+  it.effect(
+    "[#70343] shows the answer to a command that reported while the stream was down, once",
+    () =>
+      Effect.gen(function* () {
+        const id = "sh_gap";
+        const command = "sleep 1; echo done";
+        const ended = shellInfo(id, { command, status: "exited", exit: 0 });
+        const gate = makeProviderReplayGate(["stream-down"]);
+        const offers =
+          yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const assistant = (messageId: string, text: string, created: number) => ({
+          id: messageId,
+          time: { created, completed: created },
+          type: "assistant",
+          agent: "build",
+          model: defaultModel,
+          content: [{ type: "text", text }],
+          finish: "stop",
+        });
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command, background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: id },
+            ),
+            ...shellOut("", 0),
+            execOk(),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "stream-down"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...emptyShells,
+            ...req("shell.get", { id }, dirResp(ended)),
+            ...shellOut("done\n", 5),
+            ...activeSeq(),
+            ...req("message.list", "<any>", {
+              data: [
+                idleMsg("msg_wake", "succeeded", 6),
+                assistant("msg_assistant_wake", "It is done.", 5),
+                {
+                  id: "msg_report",
+                  time: { created: 4 },
+                  type: "synthetic",
+                  sessionID: SESSION,
+                  text: `<background-result kind="shell" id="${id}" state="completed" command="${command}">\ndone\n\n</background-result>`,
+                  description: command,
+                  metadata: {
+                    source: "shell",
+                    shellID: id,
+                    jobID: id,
+                    state: "completed",
+                    exit: 0,
+                  },
+                },
+                idleMsg("msg_idle_first", "succeeded", 3),
+                assistant("msg_assistant", "Started it.", 2),
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              cursor: {},
+            }),
+            // The stream was back before that run began, so it brings the run again, then a later one.
+            execStart(),
+            delivered("msg_report"),
+            textEnded("msg_assistant_wake", "It is done."),
+            execEnd("evt_wake"),
+            execStart(),
+            textEnded("msg_assistant_later", "One more thing."),
+            execEnd("evt_later"),
+          ],
+          { version: "2.2.1", replayGate: gate, processExit: Effect.never },
+        ).pipe(offerLayer((request) => Queue.offer(offers, request).pipe(Effect.asVoid)));
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        gate.release("stream-down");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
+        );
+        for (const [suffix, answer] of [
+          ["wake", "It is done."],
+          ["later", "One more thing."],
+        ] as const) {
+          yield* startContinuation(thread, yield* Queue.take(offers), suffix);
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === answer,
+          );
+        }
+        assert.deepEqual(asstTexts(harness), ["It is done.", "One more thing."]);
+        assert.equal(yield* Queue.size(offers), 0);
+      }),
   );
 
   it.effect("[#70343] shows an answer still being written when the stream comes back", () =>
@@ -4122,13 +4154,23 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...req("message.list", "<any>", {
             data: [
               {
+                id: "msg_wake_2",
+                time: { created: 7, completed: 7 },
+                type: "assistant",
+                agent: "build",
+                model: defaultModel,
+                content: [{ type: "text", text: "Looking again." }],
+                finish: "tool-calls",
+              },
+              idleMsg("msg_wake", "succeeded", 6),
+              {
                 id: "msg_wake_1",
                 time: { created: 5, completed: 5 },
                 type: "assistant",
                 agent: "build",
                 model: defaultModel,
                 content: [{ type: "text", text: "Reading it." }],
-                finish: "tool-calls",
+                finish: "stop",
               },
               {
                 id: "msg_report",
@@ -4144,11 +4186,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ],
             cursor: {},
           }),
+          // History already holds the end of the first run and the start of the next.
+          textEnded("msg_wake_1", "Reading it."),
+          execEnd("evt_wake"),
+          execStart(),
+          textEnded("msg_wake_2", "Looking again."),
           ev(
             "session.text.ended",
             {
               sessionID: SESSION,
-              assistantMessageID: "msg_wake_2",
+              assistantMessageID: "msg_wake_3",
               ordinal: 0,
               text: "It is done.",
             },
@@ -4164,7 +4211,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       gate.release("answer");
       const terminal = yield* continuation.awaitTerminal();
       assert.equal(terminal.status, "completed");
-      assert.deepEqual(asstTexts(harness, terminal.providerTurnId), ["Reading it.", "It is done."]);
+      assert.deepEqual(asstTexts(harness, terminal.providerTurnId), [
+        "Reading it.",
+        "Looking again.",
+        "It is done.",
+      ]);
     }),
   );
 

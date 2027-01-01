@@ -300,6 +300,8 @@ interface Wake {
   readonly ended: Map<string, EndedShell>;
   /** What OpenCode stored of this run while the event stream was down. */
   readonly missed?: MissedRun;
+  /** Not offered yet: the new stream may be repeating a run already read from history. */
+  unconfirmed?: boolean;
 }
 
 interface MissedRun {
@@ -327,8 +329,8 @@ interface ThreadState {
   readonly scriptJobs: Set<string>;
   /** Exited shells of a subagent whose reports, which wake it, OpenCode has yet to queue. */
   readonly awaitedShellReports: Set<string>;
-  /** Commands that ended with the event stream down and no turn running, by ID, with their start. */
-  readonly missedShells: Map<string, DateTime.Utc>;
+  /** Messages of runs history shows as over, which the new stream may repeat until a later run. */
+  recovered: ReadonlySet<string> | undefined;
   /** Work that died with the server, on the root thread until the agent is told. */
   readonly lostTasks: Array<OrchestrationV2PendingBackgroundTask>;
   /** Present until a resume inventory succeeds. Reports received meanwhile outrank a stale list. */
@@ -1225,7 +1227,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       providerThread,
       scriptJobs: new Set(),
       awaitedShellReports: new Set(),
-      missedShells: new Map(),
+      recovered: undefined,
       lostTasks: [],
       imageJobs: new Map(),
       goalRevision: 0,
@@ -1313,6 +1315,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return state.active === undefined ? undefined : { state, turn: state.active };
     };
 
+    /** Commands that ended with the event stream down and no turn running, by thread and ID. */
+    const missedShells = new Map<ThreadState, Map<string, DateTime.Utc>>();
     const shellInfo = new Map<string, Shell.Info & { readonly directory?: string | undefined }>();
     /** Shells whose completion report arrived before `session.tool.success`. */
     const endedShells = new Map<string, EndedShell>();
@@ -2742,8 +2746,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 streamFailure !== undefined &&
                 shell.state.subagent === undefined &&
                 shell.state.active === undefined
-              )
-                shell.state.missedShells.set(id, shell.startedAt);
+              ) {
+                const ended = missedShells.get(shell.state) ?? new Map<string, DateTime.Utc>();
+                missedShells.set(shell.state, ended.set(id, shell.startedAt));
+              }
             } else {
               if (shell.published !== true || needsOutputRow(shell))
                 yield* emitShell(id, "running");
@@ -3824,6 +3830,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       type === "session.execution.failed" ||
       type === "session.execution.interrupted";
 
+    /** The stored message an event belongs to. OpenCode derives an idle message's ID from the end event. */
+    const messageOfEvent = (event: OpenCode2Client.OpenCode2StreamEvent) => {
+      if (event.type === "unreadable.execution.started") return undefined;
+      if (event.type === "unreadable.execution.ended")
+        return event.eventID === undefined ? undefined : SessionMessage.ID.fromEvent(event.eventID);
+      if (
+        event.type === "session.execution.succeeded" ||
+        event.type === "session.execution.failed" ||
+        event.type === "session.execution.interrupted"
+      )
+        return SessionMessage.ID.fromEvent(event.id);
+      if (event.type === "session.inbox.delivered") return event.data.inboxID;
+      return stringField(event.data, "assistantMessageID");
+    };
+
     const startCall = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
@@ -4142,6 +4163,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ...(missed === undefined ? {} : { missed }),
       };
       state.wakes.push(wake);
+      if (missed === undefined && state.recovered !== undefined) {
+        wake.unconfirmed = true;
+        return;
+      }
       yield* Effect.logInfo("OpenCode started a turn on its own; asking for a continuation.", {
         providerThreadId: state.providerThread.id,
       });
@@ -4594,6 +4619,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
+    // Its run was offered from history, so only what history lacks is kept, such as a later report.
+    const dropRepeat = Effect.fnUntraced(function* (state: ThreadState, wake: Wake) {
+      wake.dropped = true;
+      state.wakes.splice(state.wakes.indexOf(wake), 1);
+      for (const event of wake.events) {
+        const sessionId = sessionOfEvent(event);
+        if (sessionId === state.sessionId && messageOfEvent(event) !== undefined) continue;
+        const held = sessionId === undefined ? undefined : holderOf(sessionId)?.wakes.at(-1);
+        if (held !== undefined) held.events.push(event);
+        else yield* route(event, sessionId);
+      }
+    });
+
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
       if (event.type === "mcp.status.changed") {
         for (const { mcp } of threads.values()) {
@@ -4734,14 +4772,28 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const holder = sessionId === undefined ? undefined : holderOf(sessionId);
       const held = holder?.wakes.at(-1);
+      const ends = event.type === "unreadable.execution.ended" || executionEnd(event.type);
+      const messageId = messageOfEvent(event);
+      const repeats =
+        messageId !== undefined && threads.get(sessionId ?? "")?.recovered?.has(messageId) === true;
+      // The turn or wake in progress is already past this end.
+      if (ends && repeats && held?.unconfirmed !== true) return;
       if (holder !== undefined && held !== undefined) {
-        held.events.push(event);
         if (
+          held.unconfirmed === true &&
           sessionId === holder.sessionId &&
-          (event.type === "unreadable.execution.ended" || executionEnd(event.type))
+          (ends || messageId !== undefined)
         ) {
-          held.running = false;
+          if (!repeats) {
+            held.unconfirmed = false;
+            holder.recovered = undefined;
+            yield* offerWake(holder, held);
+          } else if (ends) {
+            return yield* dropRepeat(holder, held);
+          }
         }
+        held.events.push(event);
+        if (ends && sessionId === holder.sessionId) held.running = false;
         return;
       }
       return yield* route(event, sessionId);
@@ -5280,10 +5332,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // the stream was down is read from history and then held like one seen live.
     const recoverMissedRun = Effect.fn("OpenCode2Adapter.recoverMissedRun")(function* (
       state: ThreadState,
+      shellStarts: ReadonlyMap<string, DateTime.Utc>,
       running: boolean,
       requests: ReadonlyArray<AskedRequest>,
     ) {
-      const unread = new Map(state.missedShells);
+      const unread = new Map(shellStarts);
       const oldest = Math.min(...[...unread.values()].map(DateTime.toEpochMillis));
       const reports: Array<SessionMessage.Synthetic> = [];
       const read = yield* OpenCode2Client.paginate(
@@ -5317,13 +5370,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const idle = since.findIndex((message) => message.type === "idle");
       yield* lock.withPermit(
         Effect.gen(function* () {
-          state.missedShells.clear();
+          missedShells.delete(state);
           if (state.active !== undefined || (!running && idle < 0)) return;
           // With no report stored, a run still winding down after Stop is not the answer.
           if (first === undefined && state.unsettled) return;
           for (const report of reports) yield* onReport(state, report.id, report);
+          const messages = running ? since : since.slice(idle);
+          // The new stream may have opened before these runs ended, and then it repeats them. A
+          // running session's newest messages are still to be finished by it.
+          const over = running
+            ? messages.slice(1).filter((message) => message.type === "idle")
+            : [...reports, ...messages];
+          state.recovered =
+            over.length === 0 ? undefined : new Set(over.map((message) => message.id));
           yield* onWake(state, {
-            messages: running ? since : since.slice(idle),
+            messages,
             requests,
             ended: !running,
           });
@@ -5342,13 +5403,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.subagent === undefined && (hasBackground(state) || state.lostTasks.length > 0),
       );
       const marked = [...threads.values()].some((state) => state.unsettled);
-      const missed = [...threads.values()].filter((state) => state.missedShells.size > 0);
       if (
         running.length === 0 &&
         background.length === 0 &&
         busy.size === 0 &&
         !marked &&
-        missed.length === 0 &&
+        missedShells.size === 0 &&
         strays.size === 0
       ) {
         return;
@@ -5453,10 +5513,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           client.permission.list({ sessionID }),
           client.session.form.list({ sessionID }),
         ]);
-        asked.set(sessionId, [
-          ...permissions.map((request) => ({ type: "permission" as const, request })),
-          ...forms.map((form) => ({ type: "form" as const, form })),
-        ]);
+        if (missedShells.has(owner)) {
+          asked.set(sessionId, [
+            ...permissions.map((request) => ({ type: "permission" as const, request })),
+            ...forms.map((form) => ({ type: "form" as const, form })),
+          ]);
+        }
         yield* lock.withPermit(
           Effect.gen(function* () {
             if (ownerOf(sessionId) !== owner || requestTurn(sessionId)?.turn !== turn) return;
@@ -5483,9 +5545,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }),
       );
       // Last, as a retry of this reconcile would drop the run it offers.
-      for (const state of missed) {
-        yield* recoverMissedRun(state, state.sessionId in active, asked.get(state.sessionId) ?? []);
-      }
+      yield* Effect.forEach(
+        [...missedShells],
+        ([state, starts]) =>
+          recoverMissedRun(
+            state,
+            starts,
+            state.sessionId in active,
+            asked.get(state.sessionId) ?? [],
+          ),
+        { concurrency: 4, discard: true },
+      );
     });
 
     const reconnect = Effect.gen(function* () {
