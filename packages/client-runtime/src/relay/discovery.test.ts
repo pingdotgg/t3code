@@ -351,7 +351,7 @@ describe("RelayEnvironmentDiscovery", () => {
           expect(listed.get(connected!.environmentId)?.availability).toBe("online");
           expect(listed.get(other!.environmentId)?.availability).toBe("offline");
         });
-        yield* discovery.refresh;
+        yield* discovery.relist;
         yield* relists(1);
         expect(yield* Ref.get(harness.statusCalls)).toBe(1);
 
@@ -397,7 +397,7 @@ describe("RelayEnvironmentDiscovery", () => {
           SubscriptionRef.get(discovery.state).pipe(
             Effect.map((state) => state.environments.get(environment.environmentId)?.availability),
           );
-        const launch = yield* Effect.forkChild(discovery.refresh);
+        const launch = yield* Effect.forkChild(discovery.relist);
         // A machine that is not connected does not wait for the one that is.
         yield* SubscriptionRef.changes(discovery.state).pipe(
           Stream.filter(
@@ -414,6 +414,36 @@ describe("RelayEnvironmentDiscovery", () => {
         yield* discovery.refresh;
         expect(yield* availability(connected!)).toBe("offline");
         expect(yield* Ref.get(harness.statusCalls)).toBe(3);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("a refresh checks every machine, also when the launch got no list", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(true, { isConnected: () => Effect.succeed(true) });
+      yield* Effect.gen(function* () {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        const requests = yield* Ref.get(harness.statusRequests);
+        for (const environment of environments) {
+          yield* Deferred.succeed(
+            requests.get(environment.environmentId)!,
+            status(environment, "offline"),
+          );
+        }
+        yield* Ref.set(
+          harness.listFailure,
+          new ManagedRelay.ManagedRelayRequestTimeoutError({
+            activity: "Relay environment listing",
+            timeoutMs: 10_000,
+            traceId: null,
+          }),
+        );
+        yield* discovery.relist;
+        expect((yield* SubscriptionRef.get(discovery.state)).listed).toBe(false);
+
+        yield* Ref.set(harness.listFailure, null);
+        yield* discovery.refresh;
+        expect(yield* Ref.get(harness.statusCalls)).toBe(environments.length);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

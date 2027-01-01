@@ -139,7 +139,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
             // The first state replays what discovery holds. Discovery lists only on request, and
             // nothing else asks before a settings page opens, so ask once this subscription is live.
             asked = true;
-            yield* discovery.refresh.pipe(Effect.forkIn(scope));
+            yield* discovery.relist.pipe(Effect.forkIn(scope));
             return;
           }
           const generation = current.relayGeneration;
