@@ -797,6 +797,7 @@ function readingPosition(
 }
 
 interface FileRevealState {
+  retryFocus?: boolean;
   frameId: number | null;
   cancelGuard: (() => void) | null;
   handledRequestId: number | null;
@@ -893,6 +894,11 @@ function createFileLineReveal(
       state.revealedScrollTop = null;
       state.scrollContainer = null;
       return;
+    }
+
+    if (state.retryFocus) {
+      state.retryFocus = false;
+      queueMicrotask(onRestore);
     }
 
     const contents = instance.file?.contents;
@@ -2021,7 +2027,7 @@ function FilePreviewPanelContent({
       }),
   });
   const isCopied = hasCopied && copiedPath === previewPath;
-  const contentFocusRef = useRef<HTMLDivElement>(null);
+  const contentFocusRef = useRef<HTMLTextAreaElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
   const positionKey = useContext(PreviewPositionKey);
   const stateKey = positionKey ?? relativePath;
@@ -2035,7 +2041,11 @@ function FilePreviewPanelContent({
     const hasCaret = Boolean(editor.getViewState().selections?.length);
     const state = stateKey === null ? undefined : revealStatesByPath.get(stateKey);
     // Wait for the restored rows before asking the editor for its first visible line.
-    if (!hasCaret && state?.cancelRestore) return;
+    if (!hasCaret && state?.cancelRestore) {
+      // Let the browser collect text until the editor can place the caret.
+      content.readOnly = false;
+      return;
+    }
     const useLink =
       revealLine !== null &&
       (state?.handledRequestId !== revealRequestId ||
@@ -2052,9 +2062,16 @@ function FilePreviewPanelContent({
       content.ownerDocument.activeElement === content
     ) {
       focusWrappedLine(editor, state.scrollContainer);
+      // Scrolling can cancel a restore before the virtualizer mounts the new rows.
+      state.retryFocus = !editor.getViewState().selections?.length;
     }
   });
   const handleEditorChange = (editor: FileEditor | null) => {
+    const content = contentFocusRef.current;
+    if (content && editor !== fileEditorRef.current) {
+      content.value = "";
+      content.readOnly = true;
+    }
     fileEditorRef.current = editor;
     focusEditorFromContent();
   };
@@ -2486,14 +2503,30 @@ function FilePreviewPanelContent({
             // Panel focus lands here and passes to the editor once it attaches. sr-only keeps the
             // 1px box workspace focus needs, and clips it so clicks in the file never reach it.
             // The hand-off waits a microtask: workspace focus checks that focus stayed here.
-            <div
+            <textarea
               ref={contentFocusRef}
               tabIndex={-1}
               data-workspace-focus-default
               data-file-content-focus
               aria-label={gt`File contents`}
               className="sr-only"
+              readOnly
+              autoComplete="off"
+              spellCheck={false}
               onFocus={() => queueMicrotask(focusEditorFromContent)}
+              onBlur={(event) => {
+                const field = event.currentTarget;
+                const newText = field.value;
+                field.value = "";
+                field.readOnly = true;
+                const editor = fileEditorRef.current;
+                if (!newText || !editor || !event.relatedTarget || stateKey === null) return;
+                // Only transfer text when focus passes to this file's editor.
+                const scroller = revealStatesByPath.get(stateKey)?.scrollContainer;
+                if (event.relatedTarget !== scroller?.querySelector("diffs-container")) return;
+                const range = editor.getViewState().selections?.[0];
+                if (range) editor.applyEdits([{ range, newText }]);
+              }}
             />
           ) : null}
           {isFolder || showsKeptDocument ? null : relativePath && attachment ? (

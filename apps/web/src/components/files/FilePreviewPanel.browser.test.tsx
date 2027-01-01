@@ -588,9 +588,9 @@ describe("source file line selection", () => {
     await point("pointerup", 3);
 
     await vi.waitFor(() =>
-      expect(screen.container.querySelector("textarea")?.getAttribute("aria-label")).toBe(
-        "Comment on lines L1 to L3",
-      ),
+      expect(
+        screen.container.querySelector('textarea[aria-label="Comment on lines L1 to L3"]'),
+      ).not.toBeNull(),
     );
   });
 });
