@@ -363,7 +363,12 @@ interface TerminalSessionState {
   outputDeltaTrailingHighSurrogate: boolean;
   pendingHistoryControlSequence: PendingHistorySequence;
   /** Recent queries history omits, by output sequence, for a viewer that missed them. */
-  omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
+  omittedQueries: Array<{
+    readonly sequence: number;
+    readonly data: string;
+    /** Nothing followed it in its chunk. */
+    readonly endsOutput: boolean;
+  }>;
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -667,8 +672,11 @@ function advanceEventSequence(session: TerminalSessionState): {
   return { updatedAt, sequence: session.eventSequence };
 }
 
-function recordOmittedQueries(session: TerminalSessionState, sequence: number, data: string) {
-  const queries = [...session.omittedQueries, { sequence, data }];
+function recordOmittedQueries(
+  session: TerminalSessionState,
+  query: TerminalSessionState["omittedQueries"][number],
+) {
+  const queries = [...session.omittedQueries, query];
   let length = queries.reduce((total, query) => total + query.data.length, 0);
   while (length > MAX_OMITTED_QUERIES_LENGTH) length -= queries.shift()!.data.length;
   session.omittedQueries = queries;
@@ -3474,7 +3482,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           }
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
-            recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
+            const data = omitted.join("");
+            recordOmittedQueries(session, {
+              sequence: eventStamp.sequence,
+              data,
+              endsOutput: nextEvent.data.endsWith(data),
+            });
           }
           recordOutputDelta(
             session,
@@ -4920,7 +4933,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             currentViewer() !== viewer ||
             viewer.behindStreams > 0 ||
             !session.omittedQueries.includes(query) ||
-            session.outputDeltas.at(-1)?.sequence !== query.sequence
+            !query.endsOutput ||
+            session.outputDeltas.at(-1)?.sequence !== query.sequence ||
+            activePastes.has(process)
           ) {
             return;
           }
