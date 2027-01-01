@@ -28,6 +28,7 @@ import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.
 const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
+const BELOW_TITLE_INSET_LAYOUT = { paddingLeft: PROJECT_ICON_SIZE + 8 } as const;
 
 // One object per shape, so a re-rendered row hands the native view the layout it already has.
 const lineLayouts = new Map<number, ReturnType<typeof makeLineLayout>>();
@@ -604,7 +605,11 @@ export function ThreadRowLines(props: {
                 </View>
               ) : null}
             </View>
-            {isTitleLine && props.belowTitle ? props.belowTitle : null}
+            {isTitleLine && props.belowTitle ? (
+              <View layout={hasLeadingProjectIcon ? BELOW_TITLE_INSET_LAYOUT : undefined}>
+                {props.belowTitle}
+              </View>
+            ) : null}
           </View>
         );
       })}

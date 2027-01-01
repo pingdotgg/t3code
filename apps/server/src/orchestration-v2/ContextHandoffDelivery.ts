@@ -22,13 +22,23 @@ export const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_CO
 
 /** A raw DEL in a prompt can make Claude Code send a cut-off request (anthropics/claude-code#94055). */
 export const withVisibleDel = (text: string) => text.replaceAll("\u007f", "␡");
-const quoteStoredText = (text: string) => withVisibleDel(quoteSlashCommands(text));
+export const quoteStoredText = (text: string) => withVisibleDel(quoteSlashCommands(text));
 
 /** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
 export const isSlashCommandMessage = (message: {
   readonly role: string;
   readonly text: string;
 }): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
+
+/** Turns that send no ordinary prompt. A provider's wake-up only drains its buffered output. */
+export const defersInlineContext = (message: {
+  readonly role: string;
+  readonly text: string;
+  readonly createdBy: string;
+  readonly creationSource: string;
+}): boolean =>
+  isSlashCommandMessage(message) ||
+  (message.createdBy === "agent" && message.creationSource === "provider");
 
 /** `git/hello` for `/git/hello WORLD`. A path has the same shape, so check the name against the provider's commands. */
 export const groupedCommandName = (text: string): string | undefined =>

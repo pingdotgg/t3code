@@ -1581,6 +1581,7 @@ function startAnnotation(
   dragHandle.addEventListener("pointermove", onEditorPointerMove);
   dragHandle.addEventListener("pointerup", onEditorPointerUp);
   dragHandle.addEventListener("pointercancel", onEditorPointerUp);
+  dragHandle.addEventListener("lostpointercapture", onEditorPointerUp);
 
   // A scroll moves the page under a still pointer without a pointermove.
   const paintHoverOutline = (): void => {
@@ -1863,6 +1864,7 @@ function startAnnotation(
     dragHandle.removeEventListener("pointermove", onEditorPointerMove);
     dragHandle.removeEventListener("pointerup", onEditorPointerUp);
     dragHandle.removeEventListener("pointercancel", onEditorPointerUp);
+    dragHandle.removeEventListener("lostpointercapture", onEditorPointerUp);
     for (const type of PAGE_ISOLATED_EVENTS) host.removeEventListener(type, stopAtOverlay);
     window.removeEventListener("toggle", onPageToggle, true);
     detachObserver.disconnect();
