@@ -33,6 +33,7 @@ import type { CheckoutInvestigationRequest } from "./checkoutInvestigation.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { type CursorForkSource, prepareCursorFork } from "./cursorFork.ts";
 import { makeMcpLeaseCache } from "./mcpLeaseCache.ts";
+import { withCursorStartupRequests } from "./startupRequests.ts";
 import {
   CURSOR_QUESTION_UNANSWERED,
   type CursorQuestionHandler,
@@ -1088,16 +1089,24 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             sendInput.summarize === true
               ? startSdkRun(signal)
               : mcpLeases.run(sendInput.options?.mcpServers, () => startSdkRun(signal));
-          const startWhenReady = (signal: AbortSignal) =>
-            onPromptReady === undefined
-              ? startLeasedRun(signal)
-              : listeningForPromptReady(
-                  () =>
-                    Effect.runPromiseWith(context)(onPromptReady, {
-                      signal: startSignalFor(signal),
-                    }),
-                  () => startLeasedRun(signal),
-                );
+          const startWhenReady = (signal: AbortSignal) => {
+            const start = (closeStartupRequests = () => {}) =>
+              listeningForPromptReady(
+                () => {
+                  closeStartupRequests();
+                  return onPromptReady === undefined
+                    ? Promise.resolve()
+                    : Effect.runPromiseWith(context)(onPromptReady, {
+                        signal: startSignalFor(signal),
+                      });
+                },
+                () => startLeasedRun(signal),
+              );
+            if (input.options.local !== undefined) {
+              return withCursorStartupRequests(startSignalFor(signal), start);
+            }
+            return onPromptReady === undefined ? startLeasedRun(signal) : start();
+          };
           const startRun = () =>
             Effect.tryPromise({
               try: (signal) =>
