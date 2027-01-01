@@ -191,20 +191,32 @@ function buildReader(ast: SchemaAST.AST): Read | undefined {
   }
 }
 
-/** Rows mostly repeat these values, so each distinct one is decoded once per cache read. */
-export function memoizeRead(decode: (value: unknown) => Option.Option<unknown>): Read {
-  const byText = new Map<string, unknown>();
-  const memoized = (key: string, value: unknown) => {
-    if (!byText.has(key)) byText.set(key, Option.getOrUndefined(decode(value)));
-    return byText.get(key);
-  };
+/** Far more than one launch reads, and a bound on what the values of old rows take. */
+const MAX_KEPT_VALUES = 1_024;
+
+/** Calls `decode` once for each distinct JSON value, and gives equal ones the same result. */
+export function oncePerValue<A>(decode: (value: unknown) => A): (value: unknown) => A {
+  const kept = new Map<unknown, A>();
   return (value) => {
-    // Most values are null or an empty list, which need no `JSON.stringify` call for each row.
-    if (value === null) return memoized("null", value);
-    if (Array.isArray(value) && value.length === 0) return memoized("[]", value);
-    return memoized(JSON.stringify(value), value);
+    // Most values need no `JSON.stringify` call. Quoted text equals the text of no other value.
+    const key =
+      typeof value === "string" || (typeof value === "object" && value !== null)
+        ? Array.isArray(value) && value.length === 0
+          ? "[]"
+          : JSON.stringify(value)
+        : value;
+    const held = kept.get(key);
+    if (held !== undefined || kept.has(key)) return held as A;
+    const decoded = decode(value);
+    if (kept.size >= MAX_KEPT_VALUES) kept.clear();
+    kept.set(key, decoded);
+    return decoded;
   };
 }
+
+/** Rows mostly repeat these values, so each distinct one is decoded once per cache read. */
+export const memoizeRead = (decode: (value: unknown) => Option.Option<unknown>): Read =>
+  oncePerValue((value) => Option.getOrUndefined(decode(value)));
 
 /**
  * Reads parsed JSON that already has the form `schema` encodes, without running its codec. It is
