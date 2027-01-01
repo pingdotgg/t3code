@@ -15,6 +15,19 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { cursorStoreRoot } from "./workerEnvironment.ts";
+import type { CursorStartupRequests } from "./startupRequests.ts";
+
+const readStartupRequests = () =>
+  (
+    Reflect.get(globalThis, Symbol.for("@cursor/sdk.startupRequests")) as
+      | (() => CursorStartupRequests | undefined)
+      | undefined
+  )?.();
+
+interface PluginReply {
+  readonly name: string;
+  readonly clone: () => PluginReply;
+}
 
 const cursorSdkMock = vi.hoisted(() => {
   const closeExecutionOrder: Array<string> = [];
@@ -159,6 +172,53 @@ const layerTest = CursorAgentSdk.layer.pipe(
 );
 
 describe("CursorAgentSdkRunner", () => {
+  it.effect("shares one plugin list while a send prepares, except for refreshes and failures", () =>
+    Effect.gen(function* () {
+      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const session = yield* runner.open({
+        operation: "create",
+        options: { local: { cwd: process.cwd() } },
+        threadId: ThreadId.make("startup-requests"),
+        providerSessionId: ProviderSessionId.make("startup-requests"),
+      });
+      const send = cursorSdkMock.send.getMockImplementation()!;
+      cursorSdkMock.send.mockImplementationOnce(async (message, options) => {
+        const requests = readStartupRequests()!;
+        const transport = {};
+        const reply = (name: string): PluginReply => ({ name, clone: () => reply(name) });
+        const load = vi.fn(async () => reply("first"));
+        load.mockRejectedValueOnce(new Error("dashboard unavailable"));
+        await requests.plugins(transport, load).catch(() => undefined);
+
+        const shared = await Promise.all([
+          requests.plugins(transport, load),
+          requests.plugins(transport, load),
+        ]);
+        assert.deepStrictEqual(
+          shared.map(({ name }) => name),
+          ["first", "first"],
+        );
+        assert.notStrictEqual(shared[0], shared[1]);
+        assert.equal(load.mock.calls.length, 2);
+
+        load.mockResolvedValueOnce(reply("refreshed"));
+        await requests.plugins(transport, load, true);
+        assert.equal((await requests.plugins(transport, load)).name, "refreshed");
+        assert.equal(load.mock.calls.length, 3);
+
+        const promptReady = Reflect.get(globalThis, Symbol.for("@cursor/sdk.promptReady")) as
+          | (() => Promise<void> | undefined)
+          | undefined;
+        await promptReady?.();
+        assert.isUndefined(readStartupRequests());
+        return send(message, options);
+      });
+      const run = yield* session.send({ message: "go" });
+      yield* run.wait;
+      yield* session.close;
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("resumes from the original store after the working directory changes", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
