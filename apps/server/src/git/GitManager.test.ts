@@ -5006,6 +5006,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["push", upstreamDir, "main"]);
       if (newer === "origin") yield* runGit(repoDir, ["push", forkDir, "main"]);
       yield* runGit(repoDir, ["fetch", newer]);
+      // Git moves a remote's tracking ref even on a push to its path, so put the other one back.
+      const stale = newer === "origin" ? "upstream" : "origin";
+      yield* runGit(repoDir, ["update-ref", `refs/remotes/${stale}/main`, "HEAD~1"]);
       yield* configureVisibleRemoteUrlWithLocalRewrite(
         repoDir,
         "upstream",
