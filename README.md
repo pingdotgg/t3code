@@ -1,3 +1,35 @@
+> **Fork addition — SRP native integration (unofficial fork).**
+>
+> This is an unofficial fork of T3 Code with the
+> [Smart Repository Protocol (SRP)](https://github.com/DevSmartSrp/smart-repository-protocol)
+> integrated natively: a generator engine (`packages/srp-engine`) that
+> proposes a `.srp/` declaration for any repository you open, process
+> gates injected into the agent context, an SRP panel with a generator
+> thread (human approval before anything is written), contract
+> preflight warnings on checkpoint diffs, session summaries proposed as
+> knowledge records, candidate rules proposed from repeated approved
+> decisions (never auto-applied), a deterministic scan of the agent
+> surface (secrets, over-broad permissions, missing approval gates,
+> injection-shaped instructions; warnings with evidence), declared
+> planner/reviewer/security roles, a visible context budget, declared
+> contract effects (`x-effects`: filesystem, network, clock, random,
+> environment, process — undeclared is never "none"), an impact report
+> on every preflight (contracts reached and untouched, each with its
+> reason), and a deterministic replay command for the preflight verdict.
+> Start with [SRP-CASE-STUDY.md](./SRP-CASE-STUDY.md) for what was built,
+> and [docs/SRP-EXPERIMENT.md](./docs/SRP-EXPERIMENT.md) for the
+> comparative experiment, the evidence, and the honest limits.
+>
+> **Try it:** unsigned installers for macOS (arm64 `.dmg`), Windows
+> (`.exe`) and Linux (AppImage) are on the
+> [releases page](https://github.com/DevSmartSrp/t3code/releases/tag/srp-v0.1.18-srp.1),
+> with first-open instructions for each system.
+>
+> Not affiliated with or endorsed by T3 Tools. The upstream MIT
+> license is preserved; the upstream README follows unchanged below.
+
+---
+
 <p align="center">
   <a href="https://t3.codes">
     <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />

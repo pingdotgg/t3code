@@ -233,7 +233,10 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildSrpInstructions,
+  buildWorkspaceInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
   CODEX_DRIVER_KIND,
@@ -1085,12 +1088,20 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
+    // SRP declaration of the thread's repository, as its own entry so it
+    // reaches the model with or without T3 Code's MCP tools.
+    const srpInstructions = buildSrpInstructions(input.runtimePolicy.cwd);
+    const srpContext =
+      srpInstructions === ""
+        ? undefined
+        : { t3_code_srp: { kind: "application" as const, value: srpInstructions } };
     const additionalContext =
       t3Context === undefined &&
       workspaceContext === undefined &&
+      srpContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+        : { ...t3Context, ...workspaceContext, ...srpContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,

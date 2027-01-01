@@ -1,0 +1,17 @@
+{
+  "compatibility": "unknown",
+  "consumers": [
+    "urn:srp:srp.example.org:component:t3code/outside-agents"
+  ],
+  "identity": "urn:srp:srp.example.org:contract:t3code/acesso-mcp-externo",
+  "operations": [
+    "ler-projetos-e-threads",
+    "lancar-e-mensagear-threads",
+    "eventos-mcp"
+  ],
+  "x-paths": [
+    "apps/server/src/mcp/"
+  ],
+  "provider": "urn:srp:srp.example.org:component:t3code/server",
+  "version": "0.1.0"
+}

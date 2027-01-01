@@ -1,0 +1,1 @@
+{"devDependencies":{"@types/node":"catalog:","vite-plus":"catalog:"},"exports":{"./engine":"./src/engine.ts"},"license":"MIT","name":"@t3tools/srp-engine","private":true,"scripts":{"test":"vp test run --config ../../vite.config.ts --dir ."},"type":"module"}

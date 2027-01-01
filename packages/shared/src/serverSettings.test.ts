@@ -823,3 +823,30 @@ describe("resolveReviewGuideModelSelection", () => {
     ).toBe(openCode);
   });
 });
+
+describe("Devin Cloud settings patch", () => {
+  it("merges a partial devinCloud patch without dropping the rest", () => {
+    const withKey = applyServerSettingsPatch(
+      DEFAULT_SERVER_SETTINGS,
+      decodeServerSettingsPatch({
+        devinCloud: { apiKey: "cog_fixture", organizationId: "org-fixture" },
+      }),
+    );
+    expect(withKey.devinCloud).toEqual({
+      apiKey: "cog_fixture",
+      organizationId: "org-fixture",
+      wikiAutoUpdate: { enabled: true, intervalMinutes: 60 },
+      sshHosts: [],
+    });
+    const toggled = applyServerSettingsPatch(
+      withKey,
+      decodeServerSettingsPatch({ devinCloud: { wikiAutoUpdate: { enabled: false } } }),
+    );
+    expect(toggled.devinCloud).toEqual({
+      apiKey: "cog_fixture",
+      organizationId: "org-fixture",
+      wikiAutoUpdate: { enabled: false, intervalMinutes: 60 },
+      sshHosts: [],
+    });
+  });
+});

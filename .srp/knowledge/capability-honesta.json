@@ -1,0 +1,24 @@
+{
+  "confidence": {
+    "assessed_at": "2026-12-28T00:00:00Z",
+    "assessor": "urn:srp:srp.example.org:repository:t3code-case-study",
+    "basis": "docs/internals/03_providers.md (leitura pública 2026-12-28)",
+    "value": 0.95
+  },
+  "created_at": "2026-12-28T00:00:00Z",
+  "definition": {
+    "description": "Adapter declara apenas o que o provider suporta; capability ligada que falha em runtime é bug, e permission mode nunca é emulado por auto-resposta de aprovação.",
+    "label": "Declarar só capability real",
+    "language": "pt-BR"
+  },
+  "id": "urn:srp:srp.example.org:knowledge:t3code/capability-honesta",
+  "issuer": "urn:srp:srp.example.org:repository:t3code-case-study",
+  "schema": "urn:srp:srp.example.org:schema:knowledge-object@0.1.0",
+  "type": "business-rule",
+  "version": {
+    "created_at": "2026-12-28T00:00:00Z",
+    "id": "urn:srp:srp.example.org:knowledge:t3code/capability-honesta@1",
+    "number": 1,
+    "status": "active"
+  }
+}

@@ -57,6 +57,7 @@
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",
+    "@t3tools/srp-engine": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

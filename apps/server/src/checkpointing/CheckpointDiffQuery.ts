@@ -32,6 +32,8 @@ import {
   type CheckpointServiceError,
 } from "./Errors.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
+import { preflightDiff } from "@t3tools/srp-engine/engine";
+
 import { collapseBinaryFormatPatches } from "../vcs/binaryFormatDiff.ts";
 import { isGitImport, parseTurnDiffFilesFromNumstat, type TurnDiffFileSummary } from "./Diffs.ts";
 
@@ -82,6 +84,7 @@ function buildTurnDiffResult(
   },
   diff: string,
   repositories?: ReadonlyArray<ThreadTurnRepositoryDiff>,
+  srpPreflight?: OrchestrationGetTurnDiffResultType["srpPreflight"],
 ): OrchestrationGetTurnDiffResultType {
   return {
     threadId: input.threadId,
@@ -89,7 +92,34 @@ function buildTurnDiffResult(
     toTurnCount: input.toTurnCount,
     diff,
     ...(repositories === undefined ? {} : { repositories }),
+    ...(srpPreflight === undefined ? {} : { srpPreflight }),
   };
+}
+
+/**
+ * SRP preflight of the turn's diff against the repository's declared
+ * contracts, attached to the diff result. Absent without a `.srp/`
+ * declaration; the gate verdict rides along. A preflight failure must
+ * not fail the diff itself.
+ */
+function srpPreflightForDiff(
+  repositoryRoot: string,
+  diff: string,
+): OrchestrationGetTurnDiffResultType["srpPreflight"] {
+  try {
+    const result = preflightDiff(repositoryRoot, diff);
+    if (result.status !== "declared") return undefined;
+    return {
+      status: result.status,
+      touchedContracts: [...result.touchedContracts],
+      warnings: result.warnings.map((warning) => ({ ...warning })),
+      coveredBy: [...result.coveredBy],
+      gate: result.gate,
+      requiredAction: result.requiredAction,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 type ContextCheckpoint = ProjectionCheckpointContext["checkpoints"][number];
@@ -433,6 +463,13 @@ export const make = Effect.gen(function* () {
           input,
           withTracked?.threadDiff ?? diff,
           withTracked?.repositories,
+          srpPreflightForDiff(
+            toScope.cwd,
+            [
+              withTracked?.threadDiff ?? diff,
+              ...(withTracked?.repositories ?? []).map((repository) => repository.diff),
+            ].join("\n"),
+          ),
         );
         if (!isTurnDiffResult(turnDiff)) {
           return yield* new CheckpointDiffResultInvalidError({

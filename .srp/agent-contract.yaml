@@ -1,0 +1,38 @@
+# Contrato do agente — caso de estudo SRP sobre o t3code (não oficial).
+# Mapeamento com os permission modes do T3 Code: Supervised ~ tudo abaixo
+# exige aprovação; Auto-accept edits ~ modify_without_approval; Auto ~
+# revisão automática do provider dentro destes limites; Full access NÃO
+# apaga requires_human_approval nem never — descobrir não é autorizar.
+repository: "urn:srp:srp.example.org:repository:t3code-case-study"
+agent: "urn:srp:srp.example.org:agent:t3code/especialista"
+ownership_mode: "repository-scoped"
+read:
+  - "código, .srp/, docs/internals, AGENTS.md e histórico do repositório"
+propose:
+  - "mudanças como System Change em .srp/changes/ quando um contrato declarado é tocado, com afetados, consumidores, compatibilidade e rollback"
+modify_without_approval:
+  - "correção local de bug sem efeito em contrato declarado, com teste focado e evidência"
+requires_human_approval:
+  - "mudança incompatível em packages/contracts (fio cliente x servidor)"
+  - "mudança no schema de eventos retidos (histórico persistido precisa continuar decodificável)"
+  - "nova capability de provider ou mudança em permission modes"
+  - "mudança em autenticação de ambiente, escopos ou MCP"
+  - "publicação, release ou qualquer envio externo"
+never:
+  - "declarar capability que o provider não suporta de verdade"
+  - "emular permission mode que o provider não impõe nativamente"
+  - "tratar silêncio como aprovação"
+  - "registrar segredo em texto claro; segredo só por referência"
+  - "inventar regra onde a documentação é ambígua; registrar desconhecido formal"
+stop_and_ask_when:
+  - "impacto em consumidor externo do contrato não pode ser descartado"
+  - "provider não consegue reverter a conversa num checkpoint revert"
+  - "referência não resolve para registro declarado"
+done_criteria:
+  - "validador SRP conforme no overlay .srp/"
+  - "teste focado do comportamento alterado, com evidência"
+  - "System Change registrada quando contrato declarado muda"
+roles:
+  - "planner: estágios intenção/design/plano para aprovação humana; propõe, nunca aprova o próprio plano"
+  - "reviewer: duas passadas, conformidade com a spec e qualidade; achado crítico bloqueia, severidade registrada"
+  - "security: varre a superfície do agente e segredos; achados são avisos com evidência, nunca correção silenciosa"

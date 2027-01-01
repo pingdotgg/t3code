@@ -56,6 +56,7 @@ import {
   EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -516,6 +517,41 @@ import {
 } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
+  SrpApplyOutcome,
+  SrpKnowledgeSearchResult,
+  SrpProjectState,
+  SrpProposal,
+  SrpRequestError,
+} from "./srp.ts";
+import {
+  DevinCloudAcceptProposalInput,
+  DevinCloudAcceptProposalResult,
+  DevinCloudCreateSessionInput,
+  DevinCloudGateProposalInput,
+  DevinCloudGateVerdict,
+  DevinCloudGetSessionInput,
+  DevinCloudImportWikiInput,
+  DevinCloudImportWikiResult,
+  DevinCloudListSessionsInput,
+  DevinCloudListSessionsResult,
+  DevinCloudRequestError,
+  DevinCloudSendMessageInput,
+  DevinCloudSession,
+  DevinCloudTerminateSessionInput,
+  DevinCloudWikiImportStatus,
+  DevinCloudWikiImportStatusInput,
+  DevinCloudCheckWikiUpdateInput,
+  DevinCloudCheckWikiUpdateResult,
+  DevinSshGateProposalInput,
+  DevinSshGateProposalResult,
+  DevinSshGetSessionInput,
+  DevinSshSession,
+  DevinSshStartSessionInput,
+  DevinSshTerminateSessionInput,
+  DevinSshTestHostInput,
+  DevinSshTestHostResult,
+} from "./devinCloud.ts";
+import {
   ProjectCloneActionInput,
   ProjectCloneActionResult,
   ProjectCloneListEvent,
@@ -557,6 +593,27 @@ export const WS_METHODS = {
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
   threadsMoveWorkspace: "threads.moveWorkspace",
+
+  srpGetProjectState: "srp.getProjectState",
+  srpGenerateProposal: "srp.generateProposal",
+  srpApplyProposal: "srp.applyProposal",
+  srpSearchKnowledge: "srp.searchKnowledge",
+
+  devinCloudListSessions: "devinCloud.listSessions",
+  devinCloudCreateSession: "devinCloud.createSession",
+  devinCloudGetSession: "devinCloud.getSession",
+  devinCloudSendMessage: "devinCloud.sendMessage",
+  devinCloudTerminateSession: "devinCloud.terminateSession",
+  devinCloudGateProposal: "devinCloud.gateProposal",
+  devinCloudAcceptProposal: "devinCloud.acceptProposal",
+  devinCloudImportWiki: "devinCloud.importWiki",
+  devinCloudWikiImportStatus: "devinCloud.wikiImportStatus",
+  devinCloudCheckWikiUpdate: "devinCloud.checkWikiUpdate",
+  devinCloudSshTestHost: "devinCloud.sshTestHost",
+  devinCloudSshStartSession: "devinCloud.sshStartSession",
+  devinCloudSshGetSession: "devinCloud.sshGetSession",
+  devinCloudSshTerminateSession: "devinCloud.sshTerminateSession",
+  devinCloudSshGateProposal: "devinCloud.sshGateProposal",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1920,6 +1977,136 @@ const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+const WsSrpGetProjectStateRpc = Rpc.make(WS_METHODS.srpGetProjectState, {
+  payload: Schema.Struct({ cwd: TrimmedNonEmptyString }),
+  success: SrpProjectState,
+  error: Schema.Union([SrpRequestError, EnvironmentAuthorizationError]),
+});
+
+// Generating writes nothing: the proposal is held server-side for review.
+const WsSrpGenerateProposalRpc = Rpc.make(WS_METHODS.srpGenerateProposal, {
+  payload: Schema.Struct({ cwd: TrimmedNonEmptyString }),
+  success: SrpProposal,
+  error: Schema.Union([SrpRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsSrpApplyProposalRpc = Rpc.make(WS_METHODS.srpApplyProposal, {
+  payload: Schema.Struct({
+    proposalId: TrimmedNonEmptyString,
+    /** Explicit human approval; without it the server writes nothing. */
+    approved: Schema.Boolean,
+  }),
+  success: SrpApplyOutcome,
+  error: Schema.Union([SrpRequestError, EnvironmentAuthorizationError]),
+});
+
+// Term search over declared knowledge, imported DeepWiki pages included.
+const WsSrpSearchKnowledgeRpc = Rpc.make(WS_METHODS.srpSearchKnowledge, {
+  payload: Schema.Struct({
+    cwd: TrimmedNonEmptyString,
+    query: TrimmedNonEmptyString,
+    limit: Schema.optionalKey(PositiveInt),
+  }),
+  success: SrpKnowledgeSearchResult,
+  error: Schema.Union([SrpRequestError, EnvironmentAuthorizationError]),
+});
+
+// Listing without a configured key returns configured:false, not an error.
+const WsDevinCloudListSessionsRpc = Rpc.make(WS_METHODS.devinCloudListSessions, {
+  payload: DevinCloudListSessionsInput,
+  success: DevinCloudListSessionsResult,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDevinCloudCreateSessionRpc = Rpc.make(WS_METHODS.devinCloudCreateSession, {
+  payload: DevinCloudCreateSessionInput,
+  success: DevinCloudSession,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDevinCloudGetSessionRpc = Rpc.make(WS_METHODS.devinCloudGetSession, {
+  payload: DevinCloudGetSessionInput,
+  success: DevinCloudSession,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDevinCloudSendMessageRpc = Rpc.make(WS_METHODS.devinCloudSendMessage, {
+  payload: DevinCloudSendMessageInput,
+  success: DevinCloudSession,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDevinCloudTerminateSessionRpc = Rpc.make(WS_METHODS.devinCloudTerminateSession, {
+  payload: DevinCloudTerminateSessionInput,
+  success: DevinCloudSession,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+// Gating judges evidence only; it accepts and writes nothing.
+const WsDevinCloudGateProposalRpc = Rpc.make(WS_METHODS.devinCloudGateProposal, {
+  payload: DevinCloudGateProposalInput,
+  success: DevinCloudGateVerdict,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDevinCloudAcceptProposalRpc = Rpc.make(WS_METHODS.devinCloudAcceptProposal, {
+  payload: DevinCloudAcceptProposalInput,
+  success: DevinCloudAcceptProposalResult,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+// Generated wiki documentation imports directly with declared provenance.
+const WsDevinCloudImportWikiRpc = Rpc.make(WS_METHODS.devinCloudImportWiki, {
+  payload: DevinCloudImportWikiInput,
+  success: DevinCloudImportWikiResult,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDevinCloudWikiImportStatusRpc = Rpc.make(WS_METHODS.devinCloudWikiImportStatus, {
+  payload: DevinCloudWikiImportStatusInput,
+  success: DevinCloudWikiImportStatus,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+// Manual check now; may reimport changed pages, so it operates.
+const WsDevinCloudCheckWikiUpdateRpc = Rpc.make(WS_METHODS.devinCloudCheckWikiUpdate, {
+  payload: DevinCloudCheckWikiUpdateInput,
+  success: DevinCloudCheckWikiUpdateResult,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+// A failed SSH connection is a result (ok: false), not a transport error.
+const WsDevinCloudSshTestHostRpc = Rpc.make(WS_METHODS.devinCloudSshTestHost, {
+  payload: DevinSshTestHostInput,
+  success: DevinSshTestHostResult,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDevinCloudSshStartSessionRpc = Rpc.make(WS_METHODS.devinCloudSshStartSession, {
+  payload: DevinSshStartSessionInput,
+  success: DevinSshSession,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDevinCloudSshGetSessionRpc = Rpc.make(WS_METHODS.devinCloudSshGetSession, {
+  payload: DevinSshGetSessionInput,
+  success: DevinSshSession,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsDevinCloudSshTerminateSessionRpc = Rpc.make(WS_METHODS.devinCloudSshTerminateSession, {
+  payload: DevinSshTerminateSessionInput,
+  success: DevinSshSession,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
+// Fetches the remote diff and gates it; approved: true also records acceptance.
+const WsDevinCloudSshGateProposalRpc = Rpc.make(WS_METHODS.devinCloudSshGateProposal, {
+  payload: DevinSshGateProposalInput,
+  success: DevinSshGateProposalResult,
+  error: Schema.Union([DevinCloudRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsShellOpenInEditorRpc = Rpc.make(WS_METHODS.shellOpenInEditor, {
   payload: LaunchEditorInput,
   error: Schema.Union([ExternalLauncherError, EnvironmentAuthorizationError]),
@@ -2992,6 +3179,25 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
   WsThreadsMoveWorkspaceRpc,
+  WsSrpGetProjectStateRpc,
+  WsSrpGenerateProposalRpc,
+  WsSrpApplyProposalRpc,
+  WsSrpSearchKnowledgeRpc,
+  WsDevinCloudListSessionsRpc,
+  WsDevinCloudCreateSessionRpc,
+  WsDevinCloudGetSessionRpc,
+  WsDevinCloudSendMessageRpc,
+  WsDevinCloudTerminateSessionRpc,
+  WsDevinCloudGateProposalRpc,
+  WsDevinCloudAcceptProposalRpc,
+  WsDevinCloudImportWikiRpc,
+  WsDevinCloudWikiImportStatusRpc,
+  WsDevinCloudCheckWikiUpdateRpc,
+  WsDevinCloudSshTestHostRpc,
+  WsDevinCloudSshStartSessionRpc,
+  WsDevinCloudSshGetSessionRpc,
+  WsDevinCloudSshTerminateSessionRpc,
+  WsDevinCloudSshGateProposalRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,

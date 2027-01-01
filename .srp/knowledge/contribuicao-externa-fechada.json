@@ -1,0 +1,24 @@
+{
+  "confidence": {
+    "assessed_at": "2026-12-28T00:00:00Z",
+    "assessor": "urn:srp:srp.example.org:repository:t3code-case-study",
+    "basis": "CONTRIBUTING.md (leitura pública 2026-12-28)",
+    "value": 0.95
+  },
+  "created_at": "2026-12-28T00:00:00Z",
+  "definition": {
+    "description": "Mantenedores declaram não querer PR externo de feature/arquitetura; feature vai para Ideas, fork sob MIT com marca própria. Qualquer proposta SRP nativa depende de aval deles.",
+    "label": "PR externo é só bug fix",
+    "language": "pt-BR"
+  },
+  "id": "urn:srp:srp.example.org:knowledge:t3code/contribuicao-externa-fechada",
+  "issuer": "urn:srp:srp.example.org:repository:t3code-case-study",
+  "schema": "urn:srp:srp.example.org:schema:knowledge-object@0.1.0",
+  "type": "business-rule",
+  "version": {
+    "created_at": "2026-12-28T00:00:00Z",
+    "id": "urn:srp:srp.example.org:knowledge:t3code/contribuicao-externa-fechada@1",
+    "number": 1,
+    "status": "active"
+  }
+}

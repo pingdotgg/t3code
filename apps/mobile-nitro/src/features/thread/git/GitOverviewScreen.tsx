@@ -26,6 +26,7 @@ import {
   termKind,
   useThreadGit,
 } from "./threadGit.ts";
+import { SrpProjectSection } from "./SrpProjectSection.tsx";
 import { statusSummary } from "./useThreadGitMenu.ts";
 
 const ITEM_ICONS: Record<GitActionMenuItem["icon"], string> = {
@@ -227,6 +228,7 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
             onPress={() => openFromInspector(() => navigation.push("GitBranches", threadRef))}
           />
         </GroupedSection>
+        <SrpProjectSection environmentId={environmentId} cwd={target?.cwd ?? null} />
         {worktreePath === null ? null : (
           <GroupedSection key="worktree" title={m(msg("Worktree"))}>
             <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>

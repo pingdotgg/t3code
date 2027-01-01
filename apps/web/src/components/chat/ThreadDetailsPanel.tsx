@@ -12,6 +12,7 @@ import { type EnvMode, type EnvironmentOption } from "../BranchToolbar.logic";
 import { BranchToolbar } from "../BranchToolbar";
 import GitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
+import { SrpProjectPanel } from "../SrpProjectPanel";
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
@@ -208,6 +209,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           workspace: visible.workspace,
           openIn: visible.openIn && props.showOpenInPicker,
           scripts: visible.scripts && props.activeProjectScripts !== undefined,
+          srp: visible.srp && props.gitCwd !== null,
           branch: offersGit && folderIsRepo && visible.branch,
           // Without a branch selector, linked pull requests and issues still need somewhere to show.
           pullRequests: !(offersGit && folderIsRepo) && visible.branch,
@@ -271,6 +273,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 onAddScript={props.onAddProjectScript}
                 onUpdateScript={props.onUpdateProjectScript}
                 onDeleteScript={props.onDeleteProjectScript}
+              />
+            ) : null,
+          srp:
+            show.srp && props.gitCwd ? (
+              <SrpProjectPanel
+                environmentId={props.environmentId}
+                projectId={props.projectId}
+                cwd={props.gitCwd}
               />
             ) : null,
           branch:

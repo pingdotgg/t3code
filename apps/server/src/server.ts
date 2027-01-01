@@ -103,6 +103,10 @@ import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+import * as SrpService from "./srp/SrpService.ts";
+import * as DevinCloudService from "./devin-cloud/DevinCloudService.ts";
+import * as DevinWikiImport from "./devin-cloud/DevinWikiImport.ts";
+import * as DevinSshHostService from "./devin-cloud/DevinSshHostService.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
@@ -735,9 +739,14 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   ),
 );
 
-const layerOrchestrationApplication = Layer.merge(
+const layerOrchestrationApplication = Layer.mergeAll(
   CheckpointDiffQuery.layer,
   NativeChildWorkQuery.layer,
+  SrpService.layer,
+  // Devin Cloud executor + DeepWiki importer, key from T3 settings per operation.
+  DevinCloudService.layerFromSettings,
+  DevinWikiImport.layerFromSettings,
+  DevinSshHostService.layerFromSettings,
 ).pipe(Layer.provideMerge(layerCheckpointStore), Layer.provideMerge(layerOrchestrationV2Runtime));
 
 const layerThreadSettlementWorker = Layer.effectDiscard(
@@ -812,6 +821,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   HeldHooksWaker.layer,
   HostTimeZone.layer,
   layerThreadSettlementWorker,
+  // Polls imported DeepWiki docs; sends nothing without a key or when disabled.
+  DevinWikiImport.layerAutoUpdateWorker,
   layerIdleCompactionWorker,
   StorageCleanup.layer.pipe(
     Layer.provide(

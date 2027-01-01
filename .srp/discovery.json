@@ -1,0 +1,23 @@
+{
+  "capabilities": [
+    "knowledge",
+    "semantic_identity",
+    "contracts",
+    "evidence",
+    "governance"
+  ],
+  "protocol_version": "0.1.0",
+  "published_at": "2026-12-28T00:00:00Z",
+  "publisher": "urn:srp:srp.example.org:repository:t3code-case-study",
+  "query": {
+    "mechanisms": [
+      "direct"
+    ],
+    "requires_authorization": true
+  },
+  "record_id": "t3code-case-study-discovery-1",
+  "record_version": "1.0.0",
+  "repository_id": "urn:srp:srp.example.org:repository:t3code-case-study",
+  "status": "ACTIVE",
+  "type": "discovery-descriptor"
+}

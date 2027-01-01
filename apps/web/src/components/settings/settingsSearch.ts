@@ -1380,6 +1380,17 @@ const SETTINGS_ROWS = [
     textGeneratorsOnly: true,
   },
   {
+    id: "devin-cloud",
+    title: msg("Devin Cloud"),
+    to: "/settings/providers",
+    searchTerms: [
+      msg(
+        "devin cloud sessions api key organization id service user personal access token srp gate proposal deepwiki ssh host remote desktop devin cli",
+      ),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
     id: "provider-auto-update",
     title: msg("Automatically update provider CLIs"),
     to: "/settings/providers",
