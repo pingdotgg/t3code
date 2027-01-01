@@ -28,6 +28,7 @@ Use `ProviderHost` instead of importing the server. Keep client exports browser 
   installer-owned binaries. Keep uploads outside the workspace.
 - Gate Stop on the provider's turn-start signal. Settle pending tools, subagents and requests
   on every exit. Check pending work and listening servers before recycling a process.
-- Report quota and rate limits as `usage_limit` with the reset time when known.
+- Report quota limits as `usage_limit` with the reset time when known. When the provider tells a
+  short rate limit apart, keep the ordinary failure class and set `rateLimited` on the event.
 - Bump `updatedAt` on every [manifest](../../apps/server/src/provider/model-manifest.json) edit.
   Replay real recordings through orchestration. Register every adapter in `adapterContract`.

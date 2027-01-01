@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
   isListedThreadLineage,
+  isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
 import { requestOutlivesRun } from "@t3tools/shared/agentAwareness";
@@ -18,7 +19,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 
-import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
+import type { EnvironmentThreadShell, PendingSubagentRequest, ThreadStructure } from "./models.ts";
 import {
   delegatedChildIsWorking,
   presentThreadShell,
@@ -26,6 +27,7 @@ import {
   threadFollowsConnection,
   threadRuntimeIsActive,
 } from "./models.ts";
+import { threadFamilyRead } from "./threadFamilies.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
@@ -522,10 +524,15 @@ export function createEnvironmentThreadShellAtoms(input: {
     environmentId: EnvironmentId,
     threadId: ThreadId,
   ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>;
+  readonly subagentsSourceAtom?: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Pick<ThreadStructure, "subagents"> | null>;
   /** Tags whose threads display lists leave out; null while the filter is off. */
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;
+  /** For a host that lists cached threads before it reads every config: true until it has. */
+  readonly hiddenThreadTagsUnreadAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
   /** The environment's Thread groups setting. While off, its threads read as having no group. */
   readonly threadGroupsEnabledAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
 }) {
@@ -1224,6 +1231,27 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
+  // Navigation also leaves out what an unread config could hide. hiddenThreadKeysAtom does not: an
+  // open thread or notification closes when it is hidden, and these may turn out to be visible.
+  const unlistedThreadKeysAtom = Atom.make((get) => {
+    const unread = input.hiddenThreadTagsUnreadAtom;
+    const environments = Array.from(
+      enabledEnvironmentIds(get(input.catalogValueAtom)),
+      (environmentId) => ({
+        environmentId,
+        unread: unread !== undefined && get(unread(environmentId)),
+      }),
+    );
+    if (!environments.some((environment) => environment.unread)) return get(hiddenThreadKeysAtom);
+    return hiddenThreadKeys(
+      environments.map(({ environmentId, unread }) => ({
+        environmentId,
+        threads: get(environmentThreadsAtom(environmentId)),
+        hiddenTags: unread ? "unread" : get(input.hiddenThreadTagsAtom(environmentId)),
+      })),
+    );
+  }).pipe(Atom.withLabel("environment-unlisted-thread-keys"));
+
   // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
   // Shells leave out older settled threads, so a missing continuation hides its copy only while
   // the destination is live and either removed it this generation or reads its family without
@@ -1246,21 +1274,42 @@ export function createEnvironmentThreadShellAtoms(input: {
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
     const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
+    const moved: Array<{
+      readonly environmentId: EnvironmentId;
+      readonly thread: OrchestrationV2ThreadShell;
+    }> = [];
     for (const environmentId of enabled) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const handoff = thread.handoff;
+        if (handoff?.state !== "departed" && thread.movedFrom === undefined) continue;
+        moved.push({ environmentId, thread });
         if (
           handoff?.state === "departed" &&
           enabled.has(handoff.environmentId) &&
           !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          get(
-            continuationGoneAtom(
-              threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
-            ),
-          )
+          get(continuationGoneAtom(threadKey(handoff)))
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }
+      }
+    }
+    if (next.size > 0) {
+      const earlierCopies = new Map<string, string[]>();
+      const link = (key: string, earlier: string) => {
+        const copies = earlierCopies.get(key);
+        if (copies === undefined) earlierCopies.set(key, [earlier]);
+        else copies.push(earlier);
+      };
+      for (const { environmentId, thread } of moved) {
+        const { handoff, movedFrom } = thread;
+        const key = threadKey({ environmentId, threadId: thread.id });
+        // Either end may lack its half: a stale source has no `handoff`, an older server no `movedFrom`.
+        if (movedFrom !== undefined) link(key, threadKey(movedFrom));
+        if (handoff?.state === "departed") link(threadKey(handoff), key);
+      }
+      // A Set's iteration also visits keys added during it, so this walks back through every move.
+      for (const key of next) {
+        for (const earlier of earlierCopies.get(key) ?? []) next.add(earlier);
       }
     }
     if (
@@ -1336,7 +1385,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   const liveNavigationThreadShellsAtom = Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
     const next: EnvironmentThreadShell[] = [];
     const underParent = get(delegatedUnderParentAtom);
-    const hidden = get(hiddenThreadKeysAtom);
+    const hidden = get(unlistedThreadKeysAtom);
     const liveDestinationCopies = get(movedCopyKeysAtom);
     const remote = get(remoteWorkAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
@@ -1436,7 +1485,39 @@ export function createEnvironmentThreadShellAtoms(input: {
     );
   });
 
+  const removalsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(input.shellStateAtom(environmentId)).removedAt),
+  );
+
+  // A replacement family can lag parent detail. Remember only children already known to be
+  // missing, so new children that finished offline can show before the family catches up.
+  const excludedSubagentIds = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get): ReadonlySet<ThreadId> | null => {
+      if (!input.subagentsSourceAtom || get(environmentRemovedAtom(ref.environmentId))) return null;
+      const read = threadFamilyRead(get(input.threadFamilyAtom(ref.environmentId, ref.threadId)));
+      const previous = Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
+      const removals = read === "settled" ? null : get(removalsAtom(ref.environmentId));
+      const source = get(input.subagentsSourceAtom(ref));
+      if (!source?.subagents.length) return read === "settled" ? null : previous;
+      const present = new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id));
+      const excluded = new Set<ThreadId>();
+      for (const { childThreadId, status } of source.subagents) {
+        if (
+          childThreadId !== null &&
+          (removals === null || removals.has(childThreadId) || previous?.has(childThreadId)) &&
+          !present.has(childThreadId) &&
+          !isOrchestrationV2WorkActive(status)
+        ) {
+          excluded.add(childThreadId);
+        }
+      }
+      return excluded.size > 0 ? excluded : null;
+    }).pipe(Atom.setIdleTTL(0));
+  });
+
   return {
+    excludedSubagentIdsAtom: (ref: ScopedThreadRef) => excludedSubagentIds(threadKey(ref)),
     environmentThreadsAtom,
     environmentThreadIndexAtom,
     environmentThreadRefsAtom,

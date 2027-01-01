@@ -11,6 +11,7 @@ import {
   type ConnectionRouteKind,
   connectionRouteLabelText,
   connectionRoutes,
+  hasRelayRoute,
 } from "./connection/routes.ts";
 import { managedUpdatesDenial } from "./contractLabels.ts";
 import {
@@ -109,6 +110,16 @@ export function environmentPageLine(
       };
 }
 
+/**
+ * Whether a machine is reached another way than through its saved tunnel. Its connection then says
+ * nothing about the tunnel, so a page that shows one asks T3 Connect.
+ */
+export const isReachedPastTunnel = (
+  entry: ConnectionCatalogEntry,
+  active: ConnectionRoute | null,
+): boolean =>
+  active !== null && active.target._tag !== "RelayConnectionTarget" && hasRelayRoute(entry);
+
 /** A route's state in one or two words. Null where this device knows nothing about it. */
 export function connectionRouteStatus(
   route: ConnectionRoute,
@@ -118,8 +129,8 @@ export function connectionRouteStatus(
     readonly active: ConnectionRoute | null;
     readonly refusedRouteIds: ReadonlyArray<string>;
     readonly failure: SupervisorConnectionState["lastFailure"];
-    /** T3 Connect's own word on the machine's tunnel. */
-    readonly relayOffline: boolean;
+    /** T3 Connect's own word on the machine's tunnel, null until it was asked. */
+    readonly relayStatus: "online" | "offline" | null;
   },
   resolve: M = mSource,
 ): EnvironmentStatusLine | null {
@@ -132,10 +143,11 @@ export function connectionRouteStatus(
     return { text: resolve(msg("Sign-in refused")), tone: "danger" };
   }
   const relay = route.target._tag === "RelayConnectionTarget";
-  if (relay && input.relayOffline) {
+  if (relay && input.relayStatus === "offline") {
     return { text: resolve(msg({ context: "connection status" })`Offline`), tone: "danger" };
   }
   if (input.connected) {
+    if (relay && input.relayStatus === null) return null;
     return { text: resolve(msg({ context: "a route that can be used" })`Ready`), tone: "muted" };
   }
   // A failed try went over every route, but the failure only speaks for the kind it names.

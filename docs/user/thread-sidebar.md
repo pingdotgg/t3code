@@ -14,7 +14,7 @@ Pick **No project** (`mod+alt+n` on web or desktop). **Turn into project** keeps
 
 ## Move or repair a thread
 
-Choose **Move to project…** on an idle thread. The conversation and link follow you. Files stay behind. [Moving between machines](./remote-access.md#continue-a-thread-on-another-machine) can transfer files too.
+Choose **Move to project…** on an idle thread. The conversation, its side chats and [subagents](./subagents.md), and its link follow you. Files stay behind. A side chat or subagent that is still working, or a subagent with its own worktree, blocks the move. [Moving between machines](./remote-access.md#continue-a-thread-on-another-machine) can transfer files too.
 
 For a missing workspace, restore it and choose **Check again**, **Choose folder** for a worktree, or **Continue without project** for an empty folder. **Change project folder** affects every thread using that project folder.
 
@@ -46,6 +46,9 @@ Change the rules in **Settings → Threads** or choose the thread title → **Au
 ## Resume after a usage limit
 
 Choose **Resume** in an empty composer after reset. If the provider gives a reset time, choose **Resume at reset** or **Snooze until reset**. Set defaults in **Settings → Threads**. Choose **Cancel auto-resume** to stop retries.
+
+- **Delegated work** can wait up to five minutes for a known quota reset. For longer waits, the parent receives the limit and reset time. Settling or archiving the parent prevents automatic retries of its local subagents. A **Resume at reset** choice on the child still applies. Cancel a task you’ve replaced so it stays stopped.
+- **Workflow steps** follow the workflow’s retry policy. You can still choose **Resume at reset** on a specific step.
 
 ## Side chats
 
