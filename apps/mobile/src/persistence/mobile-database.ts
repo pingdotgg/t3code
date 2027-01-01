@@ -201,10 +201,8 @@ export const HOME_KEY = "home";
 
 /**
  * Blocks the JS thread to read one small row per environment before the first screen draws.
- * Shares the connection `MobileDatabase` opens. Empty when the rows cannot be read.
- *
- * Leaves out a home row whose shell was written or deleted without it, as an older app version
- * does, and one without a stored config: nothing then says which threads the list must hide.
+ * Shares the connection `MobileDatabase` opens. Empty when the rows cannot be read. Leaves out a
+ * row whose shell was written or deleted without it, as an older app version does.
  */
 export function readHomeRowsSync(
   environmentIds: ReadonlyArray<EnvironmentId>,
@@ -216,6 +214,8 @@ export function readHomeRowsSync(
     const database = open();
     try {
       // `updated_at` comes after the payload, so without the index SQLite reads each whole shell.
+      // Without a readable config nothing says which threads to hide, and `json_extract` would fail
+      // the query for every environment.
       return database.getAllSync<HomeRow>(
         `SELECT home.environment_id AS environmentId, home.payload,
            json_extract(
@@ -231,6 +231,7 @@ export function readHomeRowsSync(
          CROSS JOIN client_cache AS config
            ON config.environment_id = home.environment_id
            AND config.kind = 'server-config' AND config.cache_key = 'config'
+           AND json_valid(config.payload)
          WHERE home.environment_id IN (${environmentIds.map(() => "?").join(", ")})
            AND home.kind = 'shell' AND home.cache_key = '${HOME_KEY}' AND home.schema_version = ?`,
         ...environmentIds,

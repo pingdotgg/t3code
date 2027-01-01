@@ -76,18 +76,19 @@ const storedProvider = {
   },
 };
 
+const ENVIRONMENT = {
+  environmentId: ENVIRONMENT_ID,
+  label: "Host",
+  platform: { os: "linux", arch: "x64" },
+  serverVersion: "1.0.0",
+  capabilities: { repositoryIdentity: true },
+};
 const storedConfig = (providers: ReadonlyArray<unknown>, extra: object = {}) =>
   JSON.stringify({
     schemaVersion: 1,
     environmentId: ENVIRONMENT_ID,
     config: {
-      environment: {
-        environmentId: ENVIRONMENT_ID,
-        label: "Host",
-        platform: { os: "linux", arch: "x64" },
-        serverVersion: "1.0.0",
-        capabilities: { repositoryIdentity: true },
-      },
+      environment: ENVIRONMENT,
       auth: {
         policy: "loopback-browser",
         bootstrapMethods: [],
@@ -162,14 +163,32 @@ it.effect("keeps a stored digest only for a config that it read completely", () 
     };
     const settings = encodeServerSettings(DEFAULT_SERVER_SETTINGS) as object;
     for (const complete of [
-      yield* decode([storedProvider, provider]),
-      yield* decode([storedProvider], { settings }),
+      // Read by the codec, for the lists that an older version left out.
+      yield* decode([storedProvider, { ...provider, models: storedProvider.models }]),
+      yield* decode([storedProvider], { settings, availableEditors: ["vscode"] }),
     ]) {
       expect(savedDigest(complete).stored).toBe(digest);
     }
     // What another app version stored and this one cannot read.
     const unreadable = { ...storedProvider, instanceId: "newer", status: "newer-status" };
+    const [described] = storedProvider.models;
+    const withModel = (capabilities: object, extra: object = {}) =>
+      decode([{ ...storedProvider, models: [{ ...described, ...extra, capabilities }] }]);
     const incomplete = {
+      "runtime mode": yield* decode([
+        { ...storedProvider, supportedRuntimeModes: ["full-access", "newer-mode"] },
+      ]),
+      "setup field": yield* decode([
+        { ...storedProvider, setup: { ...storedProvider.setup, newerField: true } },
+      ]),
+      "model field": yield* withModel(described!.capabilities!, { newerField: true }),
+      "model option": yield* withModel({
+        optionDescriptors: [{ id: "newer", label: "Newer", type: "newer-type" }],
+      }),
+      editor: yield* decode([storedProvider], { availableEditors: ["vscode", "newer-editor"] }),
+      "nested config field": yield* decode([storedProvider], {
+        environment: { ...ENVIRONMENT, platform: { ...ENVIRONMENT.platform, newerField: true } },
+      }),
       provider: yield* decode([storedProvider, unreadable]),
       "provider field": yield* decode([{ ...storedProvider, newerField: true }]),
       "config field": yield* decode([storedProvider], { newerField: true }),

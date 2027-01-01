@@ -12,10 +12,11 @@ export const startupShellsAtom = Atom.make(new Map<EnvironmentId, EnvironmentShe
   Atom.keepAlive,
   Atom.withLabel("mobile-startup-shells"),
 );
-/** The settings that say which of those rows to hide, until each environment's config is read. */
-export const startupListSettingsAtom = Atom.make<ReadonlyMap<EnvironmentId, ThreadListSettings>>(
-  new Map(),
-).pipe(Atom.keepAlive, Atom.withLabel("mobile-startup-list-settings"));
+/** The settings that say which rows to hide, while an environment's config is not read. */
+export const startupListSettingsAtom = Atom.make(new Map<EnvironmentId, ThreadListSettings>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile-startup-list-settings"),
+);
 
 export function showStartupShells(shells: ReadonlyMap<EnvironmentId, HomeShell>): void {
   if (shells.size === 0) return;

@@ -43,46 +43,59 @@ const DATE_KEYS = keysOf<KeysWith<Thread, DateTime.Utc>>({
   deletedAt: true,
 });
 
+/** What `typeof` gives for the stored field, or whether it can be null. */
+type Stored<Value> = null extends Value
+  ? "nullable"
+  : Value extends string
+    ? "string"
+    : Value extends number | DateTime.Utc
+      ? "number"
+      : Value extends boolean
+        ? "boolean"
+        : "object";
+const fieldsOf = <A>(fields: { readonly [K in RequiredKey<A>]: Stored<A[K]> }) =>
+  Object.entries<string>(fields);
+
 // A contract that adds a required field fails to compile here, and older rows then lack the field.
-const THREAD_KEYS = keysOf<RequiredKey<Thread>>({
-  createdBy: true,
-  creationSource: true,
-  id: true,
-  projectId: true,
-  title: true,
-  providerInstanceId: true,
-  modelSelection: true,
-  runtimeMode: true,
-  interactionMode: true,
-  branch: true,
-  worktreePath: true,
-  lineage: true,
-  forkedFrom: true,
-  activeProviderThreadId: true,
-  latestRunId: true,
-  activeRunId: true,
-  status: true,
-  pendingRuntimeRequest: true,
-  latestVisibleMessage: true,
-  latestUserMessageAt: true,
-  hasActionableProposedPlan: true,
-  itemCount: true,
-  visibleItemCount: true,
-  createdAt: true,
-  updatedAt: true,
-  archivedAt: true,
-  settledOverride: true,
-  settledAt: true,
-  deletedAt: true,
+const THREAD_FIELDS = fieldsOf<Thread>({
+  createdBy: "string",
+  creationSource: "string",
+  id: "string",
+  projectId: "string",
+  title: "string",
+  providerInstanceId: "string",
+  modelSelection: "object",
+  runtimeMode: "string",
+  interactionMode: "string",
+  branch: "nullable",
+  worktreePath: "nullable",
+  lineage: "object",
+  forkedFrom: "nullable",
+  activeProviderThreadId: "nullable",
+  latestRunId: "nullable",
+  activeRunId: "nullable",
+  status: "string",
+  pendingRuntimeRequest: "nullable",
+  latestVisibleMessage: "nullable",
+  latestUserMessageAt: "nullable",
+  hasActionableProposedPlan: "boolean",
+  itemCount: "number",
+  visibleItemCount: "number",
+  createdAt: "number",
+  updatedAt: "number",
+  archivedAt: "nullable",
+  settledOverride: "nullable",
+  settledAt: "nullable",
+  deletedAt: "nullable",
 });
-const PROJECT_KEYS = keysOf<RequiredKey<Project>>({
-  id: true,
-  title: true,
-  workspaceRoot: true,
-  defaultModelSelection: true,
-  scripts: true,
-  createdAt: true,
-  updatedAt: true,
+const PROJECT_FIELDS = fieldsOf<Project>({
+  id: "string",
+  title: "string",
+  workspaceRoot: "string",
+  defaultModelSelection: "nullable",
+  scripts: "object",
+  createdAt: "string",
+  updatedAt: "string",
 });
 
 /**
@@ -109,20 +122,24 @@ const withTime = <A extends object, K extends KeysWith<A, DateTime.Utc>>(
   key: K,
 ) => (value ? { ...value, [key]: DateTime.makeUnsafe(value[key] as DateTime.Utc) } : value);
 
-const isComplete = (row: object, keys: ReadonlyArray<string>) =>
-  keys.every((key) => (row as Record<string, unknown>)[key] !== undefined);
+const isComplete = (row: object, fields: ReadonlyArray<readonly [string, string]>) =>
+  fields.every(([key, type]) => {
+    const value = (row as Record<string, unknown>)[key];
+    return type === "nullable" ? value !== undefined : value !== null && typeof value === type;
+  });
 
 /**
  * What `writeHomeShell` stored. It runs before the first screen draws, so in place of a schema it
- * only checks that no required field is missing. Throws when one is.
+ * only checks what drawing a row would throw on: that each required field is there with its type,
+ * and that times are times. Throws when one is not.
  */
 export function readHomeShell(text: string): OrchestrationV2ShellSnapshot {
   const shell = JSON.parse(text) as Omit<OrchestrationV2ShellSnapshot, "threads"> & {
     readonly threads: ReadonlyArray<{ -readonly [K in keyof Thread]: Thread[K] }>;
   };
   if (
-    !shell.projects.every((project) => isComplete(project, PROJECT_KEYS)) ||
-    !shell.threads.every((thread) => isComplete(thread, THREAD_KEYS))
+    !shell.projects.every((project) => isComplete(project, PROJECT_FIELDS)) ||
+    !shell.threads.every((thread) => isComplete(thread, THREAD_FIELDS))
   ) {
     throw new Error("The stored list rows are incomplete.");
   }
@@ -130,6 +147,7 @@ export function readHomeShell(text: string): OrchestrationV2ShellSnapshot {
     for (const key of DATE_KEYS) {
       const time: unknown = thread[key];
       if (typeof time === "number") thread[key] = DateTime.makeUnsafe(time);
+      else if (time !== null && time !== undefined) throw new Error(`${key} is not a time.`);
     }
     if (thread.pendingRuntimeRequest) {
       thread.pendingRuntimeRequest = withTime(thread.pendingRuntimeRequest, "createdAt")!;

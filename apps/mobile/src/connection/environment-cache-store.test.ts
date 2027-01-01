@@ -39,7 +39,7 @@ import { makeSqliteTestDatabase } from "../persistence/mobile-database.testkit";
 import { setListScrolling } from "../lib/list-scroll-activity";
 import * as EnvironmentCacheStore from "./environment-cache-store";
 import { readHomeShells } from "./environment-cache-store";
-import { HOME_SHELL_VERSION } from "./home-shell-row";
+import { HOME_SHELL_VERSION, writeHomeShell } from "./home-shell-row";
 
 const make = () => EnvironmentCacheStore.make(async (text) => text);
 
@@ -580,7 +580,7 @@ describe("mobile SQLite environment cache store", () => {
       return { environmentId, memory, store, shellId, homeSequence };
     });
 
-    it.effect("are added once the launch is over, also in place of a row with fields missing", () =>
+    it.effect("are added once the launch is over, also in place of a damaged row", () =>
       Effect.gen(function* () {
         const { environmentId, memory, homeSequence } = yield* setup("older-version");
         const added = yield* Deferred.make<void>();
@@ -593,15 +593,28 @@ describe("mobile SQLite environment cache store", () => {
                 .pipe(Effect.tap(() => Deferred.succeed(added, undefined))),
           }),
         );
-        // Complete JSON, but each of these would throw while Home renders.
+        // Complete JSON, but each of these could throw while Home renders.
         const shell = Option.getOrThrow(
           yield* memory.database.loadCacheRow(environmentId, "shell", "snapshot"),
         );
-        for (const incomplete of ['"projects":[],"threads":[{}]', '"projects":[{}],"threads":[]']) {
+        const row = JSON.parse(writeHomeShell(SHELL_SNAPSHOT));
+        const withThread = (fields: object) => ({
+          threads: [{ ...row.threads[0], ...fields }],
+        });
+        const damages = [
+          { threads: [{}] },
+          { projects: [{}] },
+          withThread({ lineage: null }),
+          withThread({ updatedAt: null }),
+          withThread({ updatedAt: "2026-07-29T12:00:00.000Z" }),
+          withThread({ latestUserMessageAt: "yesterday" }),
+          withThread({ title: 1 }),
+        ];
+        for (const damage of damages) {
           yield* memory.database.addHomeRow(
             environmentId,
             HOME_SHELL_VERSION,
-            `{"snapshotSequence":1,${incomplete}}`,
+            JSON.stringify({ ...row, ...damage }),
             shell.updatedAt,
           );
           expect(memory.values.has(cacheId(environmentId, "shell", "home"))).toBe(true);

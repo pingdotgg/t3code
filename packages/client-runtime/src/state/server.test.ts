@@ -95,31 +95,47 @@ it.effect("hides tagged threads from the first read, before an environment's con
         cacheOf({}),
       ),
     );
-    const startup = Atom.make<ReadonlyMap<EnvironmentId, ThreadListSettings>>(
-      new Map([[ENVIRONMENT_ID, settings([" private"])]]),
+    const startup = Atom.make(
+      new Map<EnvironmentId, ThreadListSettings>([[ENVIRONMENT_ID, settings([" private"])]]),
     );
     const atoms = createServerEnvironmentAtoms(runtime, {
       initialConfigValueAtom: () => Atom.make(null),
       startupListSettingsAtom: startup,
     });
-    const registry = AtomRegistry.make();
-    const seen = yield* Queue.unbounded<ReadonlyArray<string> | null>();
-    registry.subscribe(
-      atoms.hiddenThreadTagsAtom(ENVIRONMENT_ID),
-      (tags) => Queue.offerUnsafe(seen, tags),
-      { immediate: true },
-    );
+    const openList = Effect.fn("openList")(function* () {
+      const registry = AtomRegistry.make();
+      const seen = yield* Queue.unbounded<ReadonlyArray<string> | null>();
+      registry.subscribe(
+        atoms.hiddenThreadTagsAtom(ENVIRONMENT_ID),
+        (tags) => Queue.offerUnsafe(seen, tags),
+        { immediate: true },
+      );
+      return { registry, seen };
+    });
+    const readConfig = (hiddenTags: ReadonlyArray<string>, source: "cache" | "live") => {
+      const config = { ...CONFIG, settings: settings(hiddenTags) } as unknown as ServerConfig;
+      return SubscriptionRef.set(
+        projection,
+        Option.some({ config, latestEvent: snapshotEvent(config), source }),
+      );
+    };
+    const { registry, seen } = yield* openList();
     // A host without these settings, as the web app is, would show the threads until the config.
     expect(registry.get(atoms.threadGroupsEnabledAtom(ENVIRONMENT_ID))).toBe(true);
     expect(registry.get(atoms.hiddenThreadTagsAtom(EnvironmentId.make("unknown")))).toBeNull();
 
-    const config = { ...CONFIG, settings: settings(["secret"]) } as unknown as ServerConfig;
-    yield* SubscriptionRef.set(
-      projection,
-      Option.some({ config, latestEvent: snapshotEvent(config), source: "live" }),
-    );
+    yield* readConfig(["secret"], "live");
     expect(yield* Queue.takeN(seen, 2)).toEqual([["private"], ["secret"]]);
     registry.dispose();
+
+    // The list opens again offline: it starts from the last filter, not from the launch's.
+    yield* SubscriptionRef.set(projection, Option.none());
+    const reopened = yield* openList();
+    expect(yield* Queue.take(reopened.seen)).toEqual(["secret"]);
+    // A cached config is newer than what the launch knew, so that one counts as well.
+    yield* readConfig(["secret", "work"], "cache");
+    expect(yield* Queue.take(reopened.seen)).toEqual(["secret", "work"]);
+    reopened.registry.dispose();
   }),
 );
 

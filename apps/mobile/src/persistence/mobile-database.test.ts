@@ -144,6 +144,11 @@ describe("startup cache rows", () => {
         },
       ]);
       expect(read([first, third]).sort()).toEqual([first, third]);
+      // One damaged config costs only its own environment the early rows.
+      yield* database.saveCache(second, "server-config", "config", 1, "{broken");
+      expect(read().sort()).toEqual([first, third]);
+      yield* database.saveCaches(second, [configRow(settings)], 0);
+      expect(read()).toHaveLength(3);
       expect(MobileDatabase.readHomeRowsSync([first], 2, openSync)).toEqual([]);
 
       // An older app version after a rollback: it writes or removes only the shell it knows.
