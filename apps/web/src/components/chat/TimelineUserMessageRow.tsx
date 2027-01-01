@@ -100,6 +100,7 @@ import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import {
+  CaptainTimelineContext,
   MESSAGE_HEADING_LEVEL,
   MessageAuthorHeading,
   OwnerMessageAuthorContext,
@@ -1449,6 +1450,7 @@ const ACTIONS_REVEAL_CLASS_NAME =
 
 function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const gt = useGT();
+  const isCaptain = use(CaptainTimelineContext);
   const intent = row.message.inputIntent;
   const delivery = resolveUserMessageDelivery({
     intent,
@@ -1466,7 +1468,10 @@ function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: 
   ) : cancelled ? (
     <span className="text-destructive">{gt({ context: "steer status" })`Cancelled`}</span>
   ) : null;
-  if (!delivery.isSteer) return <div className={className}>{problem}</div>;
+  // A captain takes every message at once, so how one reached it is not worth a label.
+  if (!delivery.isSteer || (isCaptain && problem === null)) {
+    return problem === null ? null : <div className={className}>{problem}</div>;
+  }
   return (
     <SharedTooltipTrigger
       render={<div className={className} data-user-message-intent={intent} />}

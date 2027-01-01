@@ -331,18 +331,28 @@ describe("runProcess", () => {
 
 // The server's spawner stack, as server.ts builds it.
 // Stands in for the server: leads its own process group and runs `commands` through the launcher.
-const spawnLauncherServer = (commands: string) =>
+// `helperPreload` is a module the helper loads first.
+const spawnLauncherServer = (commands: string, helperPreload?: string) =>
   NodeChildProcess.spawn(
     process.execPath,
     [
       "--input-type=module",
       "-e",
-      `import * as NodeServices from "@effect/platform-node/NodeServices";
+      `import * as NodeModule from "node:module";
+      import * as NodeServices from "@effect/platform-node/NodeServices";
       import * as Effect from "effect/Effect";
       import * as Layer from "effect/Layer";
       import * as ChildProcess from "effect/process/ChildProcess";
       import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
       import * as ProcessLauncher from ${JSON.stringify(import.meta.resolve("./process/ProcessLauncher.ts"))};
+      const preload = ${JSON.stringify(helperPreload)};
+      if (preload !== undefined) {
+        const childProcess = NodeModule.createRequire(import.meta.url)("node:child_process");
+        const spawn = childProcess.spawn;
+        childProcess.spawn = (command, args, options) =>
+          spawn(command, ["--import=data:text/javascript," + encodeURIComponent(preload), ...args], options);
+        NodeModule.syncBuiltinESMExports();
+      }
       const program = Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         ${commands}
@@ -360,6 +370,21 @@ const spawnLauncherServer = (commands: string) =>
       stdio: ["ignore", "inherit", "inherit"],
     },
   );
+
+// Keeps the helper inside its spawn call until the server is gone, so it reports to a closed channel.
+const holdSpawnUntilServerDies = `
+  import childProcess from "node:child_process";
+  import { syncBuiltinESMExports } from "node:module";
+  const { spawn } = childProcess;
+  const server = process.ppid;
+  childProcess.spawn = (...args) => {
+    const child = spawn(...args);
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    while (process.ppid === server) Atomics.wait(wait, 0, 0, 5);
+    Atomics.wait(wait, 0, 0, 100); // Its channel can close just after it is reparented.
+    return child;
+  };
+  syncBuiltinESMExports();`;
 
 const layerLaunched = ProcessRunner.layer.pipe(Layer.provide(ProcessLauncher.layerServer));
 
@@ -466,6 +491,7 @@ describe("ProcessRunner.layer", () => {
 
   // The desktop app force-kills a hung server through its process group, while agents such as
   // OpenCode lead their own group and would keep working with nobody left to stop them.
+  // The server dies before the helper reports the command, so the helper's write to it fails.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "kills a detached command when the server's whole process group is killed",
     () =>
@@ -483,12 +509,15 @@ describe("ProcessRunner.layer", () => {
           Deferred.doneUnsafe(started, Exit.succeed(String(chunk).trim().split(" ").map(Number))),
         );
         reader.once("exit", () => Deferred.doneUnsafe(died, Exit.void));
-        const server = spawnLauncherServer(`
+        const server = spawnLauncherServer(
+          `
           yield* spawner.spawn(ChildProcess.make(
             "sh",
             ["-c", 'exec > "$0"; echo $$ $PPID; exec sleep 1000', ${JSON.stringify(fifo)}],
             { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
-          ));`);
+          ));`,
+          holdSpawnUntilServerDies,
+        );
         const serverPid = server.pid;
         if (serverPid === undefined) return expect.fail("the server was not started");
         let command: number | undefined;
