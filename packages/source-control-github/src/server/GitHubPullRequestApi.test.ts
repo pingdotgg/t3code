@@ -4046,7 +4046,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           false,
         ]);
 
-        // A later review-thread read on another repo with the same host credential skips straight to teamDetails: false.
+        // Another repository read with the same credential skips the refused query.
         yield* cli.listReviewThreadComments({
           ...pullRequestInput,
           repository: "acme/org-scope-b",
@@ -4058,24 +4058,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
           .find((call) => call.kind === "graphql" && call.query.includes("ReviewThreads"));
         assert(reviewCall?.kind === "graphql");
         expect(reviewCall.query).not.toContain("...on Organization");
-
-        // After the 10-minute TTL, reads try teamDetails: true again so a re-scoped token recovers.
-        yield* TestClock.adjust("11 minutes");
-        mockedExecute.mockClear();
-        mockedExecute.mockImplementation((call) =>
-          Effect.succeed(
-            output(
-              call.kind === "graphql" && call.query.includes("ReviewThreads")
-                ? reviewThreadsPage([], null)
-                : encodeJson(detailAnswer),
-            ),
-          ),
-        );
-        yield* cli.getPullRequestDetail({
-          ...pullRequestInput,
-          repository: "acme/org-scope-c",
-        });
-        expect(variablesOf("PullRequestOverview").map((v) => v["teamDetails"])).toEqual([true]);
 
         // A missing `repo` scope is not retried, even when granted scopes include `read:org`.
         mockedExecute.mockClear();

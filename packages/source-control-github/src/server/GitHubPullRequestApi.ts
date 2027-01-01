@@ -2074,8 +2074,8 @@ export const make = Effect.gen(function* () {
     timeToLive: "10 minutes",
     lookup: (_key: string) => Effect.void,
   });
-  // Cache team-field scope refusals per credential and host for 10 minutes so later reads skip the
-  // doomed query, while a token that gains `read:org` reads team details again once the entry expires.
+  // Token scopes hold for every repository on a host, so this refusal is remembered per credential
+  // and host. It expires because a token can gain `read:org` without its fingerprint changing.
   const refusedTeamDetails = yield* Cache.make({
     capacity: 128,
     timeToLive: "10 minutes",
