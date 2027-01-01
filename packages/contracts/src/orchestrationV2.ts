@@ -4343,6 +4343,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     expectedProjectId: ProjectId,
     expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    /** Set by ThreadWorkspaceService after verifying the side chat's folder is missing. */
+    recoverToScratch: Schema.optional(Schema.Literal(true)),
   }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({
@@ -4420,6 +4422,19 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.link-origin.adopt"),
     commandId: CommandId,
     threadId: ThreadId,
+  }),
+  /**
+   * Turns a thread that claims a parent in `environmentId` into a thread of its own, launched
+   * from there. Changes nothing unless the claim still names that parent.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.delegated-from.release"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    environmentId: EnvironmentId,
+    parentThreadId: ThreadId,
+    /** `environmentId` is this environment's own, which the orchestrator does not know. */
+    sameEnvironment: Schema.optional(Schema.Boolean),
   }),
   /**
    * Sets where a thread is in a move to a linked environment, or clears it
