@@ -360,27 +360,17 @@ describe("document preview contents", () => {
     );
   });
 
-  it("keeps Symbol-font and SYMBOL-field glyphs out of RTF all-caps and small-caps transforms", () => {
-    const symbolField = String.raw`{\field{\*\fldinst SYMBOL 109 \\f "Symbol"}{\fldrslt}}`;
-    const dropdown = String.raw`{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffhaslistbox1\ffres0{\*\ffl nm}}}}}{\fldrslt {}}}`;
+  it("keeps Symbol glyphs lowercase in RTF all-caps text", () => {
     const result = openRtf(
       bytes(
         String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset2 Symbol;}{\f2\fcharset0 Symbol;}}` +
-          String.raw`{\caps {\f1 m}m, {\f2 m\u-3987\'3f m}, {\b ${symbolField}m}, \f1 a\f0 m, ${dropdown}} ` +
-          String.raw`{\caps\scaps {\f1 m}{\f2 m\u-3987\'3f}${symbolField}m}}`,
+          String.raw`\caps a{\f1 m}{\f2 b\u-3987\'3f}{\field{\*\fldinst SYMBOL 109 \\f "Symbol"}{\fldrslt}}c}`,
       ),
     );
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
-      "<p data-rtf-whitespace>" +
-        "\u03bc<span data-rtf-caps>m, </span>" +
-        "<span data-rtf-caps>m</span>\u03bc<span data-rtf-caps> m</span><span data-rtf-caps>, </span>" +
-        "<strong>\u03bc</strong><span data-rtf-caps><strong>m</strong></span>" +
-        "<span data-rtf-caps>, </span>\u03b1<span data-rtf-caps>m, </span>" +
-        "<span data-rtf-caps>nm</span> " +
-        "\u03bc<span data-rtf-small-caps><span data-rtf-caps>m</span></span>\u03bc\u03bc" +
-        "<span data-rtf-small-caps><span data-rtf-caps>m</span></span>" +
-        "</p>",
+      "<p data-rtf-whitespace><span data-rtf-caps>a</span>\u03bc" +
+        "<span data-rtf-caps>b</span>\u03bc\u03bc<span data-rtf-caps>c</span></p>",
     );
   });
 

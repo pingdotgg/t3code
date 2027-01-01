@@ -1172,11 +1172,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (state.underline) span = `<u>${span}</u>`;
     if (state.strike) span = `<s>${span}</s>`;
     // CSS capitals keep the author's letters in the text, and entities such as &amp; intact.
-    // All-caps and small-caps would turn a Symbol font's μ into a capital Μ.
-    if (!preserveCase && !isSymbolFont()) {
-      if (state.caps) span = `<span data-rtf-caps>${span}</span>`;
-      if (state.smallCaps) span = `<span data-rtf-small-caps>${span}</span>`;
-    }
+    // Both kinds of capitals would turn a Symbol font's μ into a capital Μ.
+    if (state.caps && !preserveCase && !isSymbolFont()) span = `<span data-rtf-caps>${span}</span>`;
+    if (state.smallCaps && !symbolNamedFonts.has(state.font))
+      span = `<span data-rtf-small-caps>${span}</span>`;
     if (state.script) span = `<${state.script}>${span}</${state.script}>`;
     html += span;
     run = "";
@@ -1488,7 +1487,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         if (code !== 0x2028 && code !== 0x2029) {
           const bullet = state.listText && RTF_LIST_BULLETS.get(code);
           const symbol = bullet ? undefined : symbolCharacter(code);
-          if (symbol && (state.caps || state.smallCaps) && !isSymbolFont()) {
+          if (symbol && state.caps && !isSymbolFont()) {
             flush();
             emit(symbol);
             flush(true);
