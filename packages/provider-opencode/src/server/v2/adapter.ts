@@ -4913,6 +4913,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ended.unsettled = false;
         return;
       }
+      // A turn can join a background run that ends before OpenCode queues our prompt.
+      // Commands have no prompt ID to match, and a reconnect can miss the inbox event.
+      const activeTurn = ended?.active;
+      if (
+        activeTurn?.submitting &&
+        !activeTurn.promptQueued &&
+        !activeTurn.interrupted &&
+        !activeTurn.missedEvents &&
+        activeTurn.before === undefined &&
+        promptOf(activeTurn.providerTurn) !== activeTurn.promptId
+      ) {
+        return;
+      }
       if (event.type === "unreadable.execution.started") {
         const turn = threads.get(event.sessionID)?.active;
         if (turn !== undefined) {
