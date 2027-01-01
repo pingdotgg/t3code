@@ -137,6 +137,7 @@ const QUIET_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 30;
 // Bounds how late a steady command's silent exit or new child is seen.
 const STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 5;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
+const QUERY_OWNER_REPLY_TIMEOUT = Duration.seconds(1);
 const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
@@ -400,6 +401,8 @@ interface TerminalViewer {
   behindStreams: number;
   /** Where its output stream left off; a reply from it answers the queries up to there. */
   delivered?: DeliveredOutput | undefined;
+  /** The query it answered in place of a silent owner; its other replies to it follow. */
+  tookOver?: TerminalSessionState["omittedQueries"][number];
 }
 
 interface PersistHistoryRequest {
@@ -4891,7 +4894,33 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
+    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) {
+      const currentViewer = () =>
+        viewerId === undefined ? undefined : terminalViewers.get(sessionKey)?.get(viewerId);
+      const viewer = currentViewer();
+      const through = viewer?.delivered?.sequence ?? -1;
+      const query = session.omittedQueries.findLast((omitted) => omitted.sequence <= through);
+      if (!viewer || !query) return;
+      // A sleeping client stays attached until its socket dies. When the owner leaves a query
+      // unanswered this viewer takes over, which also drops the old owner's late reply. Output
+      // after the query means its program may be gone, and the reply would be typed into the shell.
+      yield* Effect.gen(function* () {
+        yield* Effect.sleep(QUERY_OWNER_REPLY_TIMEOUT);
+        if (session.process !== process || currentViewer() !== viewer || viewer.behindStreams > 0) {
+          return;
+        }
+        if (session.omittedQueries.includes(query)) {
+          for (const other of terminalViewers.get(sessionKey)?.values() ?? []) {
+            other.answersQueries = false;
+          }
+          viewer.answersQueries = true;
+          if (session.outputDeltas.at(-1)?.sequence === query.sequence) viewer.tookOver = query;
+        }
+        if (viewer.tookOver !== query) return;
+        yield* write(input, viewerId);
+      }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(workerScope));
+      return;
+    }
     // Every viewer's emulator answers the queries it was handed, and native mobile replies are
     // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
     const delivered =
