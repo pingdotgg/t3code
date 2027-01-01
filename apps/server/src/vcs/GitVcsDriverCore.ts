@@ -64,7 +64,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
-import { gitBool } from "./checkpointCaptureIndex.ts";
+import { gitBool, lastConfigValue } from "./checkpointCaptureIndex.ts";
 import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
 import { indexRefreshCopyPath, removeIndexRefreshCopy } from "./gitIndexRefreshCopy.ts";
 import { EXCLUDE_NUL_FILES, isNulFile, isNulFileFailure } from "./gitNulFiles.ts";
@@ -1082,6 +1082,9 @@ function checkoutFailureDetail(
   );
 }
 
+const UPSTREAM_NOT_FETCHED_DETAIL =
+  "The upstream branch was not fetched from the remote. It may have been deleted or renamed. Switch branches, or fix the upstream or fetch settings from a terminal, then pull again.";
+
 // Pull merges, so Git words the same blocks differently from a checkout. Its stderr lists file
 // paths too, so only these fixed diagnoses may replace the generic failure message.
 const PULL_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
@@ -1095,17 +1098,14 @@ const PULL_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
     "Untracked files would be overwritten by the pull. Commit, move, or delete them, then pull again.",
   ],
   [
-    /^(?:error|fatal): (?:Pulling is not possible because you have unmerged files|You have not concluded your )/m,
+    /^(?:error|fatal): (?:(?:Pulling|Merging) is not possible because you have unmerged files|You have not concluded your )/m,
     "There are unresolved conflicts or an unfinished merge or cherry-pick. Finish or abort it, then pull again.",
   ],
   [
     /^fatal: Not possible to fast-forward/m,
     "Both this branch and its upstream have new commits. Merge or rebase the upstream branch, then pull again.",
   ],
-  [
-    /^Your configuration specifies to merge with the ref /m,
-    "The upstream branch was not fetched from the remote. It may have been deleted or renamed. Switch branches, or fix the upstream or fetch settings from a terminal, then pull again.",
-  ],
+  [/^Your configuration specifies to merge with the ref /m, UPSTREAM_NOT_FETCHED_DETAIL],
   // The same prefix also reports permission errors, which waiting cannot fix.
   [
     /^(?:error|fatal): (?:.+: )?Unable to create '.+\.lock': File exists/m,
@@ -7585,19 +7585,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const branchConfig = yield* executeGit(
       "GitVcsDriver.pullCurrentBranch.branchConfig",
       cwd,
-      ["config", "--null", "--get-regexp", `^branch\\.${branchPattern}\\.(remote|mergeoptions)$`],
+      [
+        "config",
+        "--null",
+        "--get-regexp",
+        `^(branch\\.${branchPattern}\\.remote|submodule\\.recurse)$`,
+      ],
       { allowNonZeroExit: true, env: { GIT_CONFIG: undefined } },
     );
-    let remote = "";
-    let mergeOptions = "";
-    // One `key\nvalue` per record. As in Git, the last value of a key wins.
-    for (const record of branchConfig.stdout.split("\0")) {
-      const end = record.indexOf("\n");
-      if (end === -1) continue;
-      const value = trimAsciiWhitespace(record.slice(end + 1));
-      if (record.slice(0, end).endsWith(".remote")) remote = value;
-      else mergeOptions = value;
-    }
+    const remote = trimAsciiWhitespace(
+      lastConfigValue(branchConfig.stdout, `branch.${refName}.remote`) ?? "",
+    );
     // The upstream-only retry leaves other remote-tracking refs stale, so a claimed status
     // fetch must still run after it.
     let fetchedUpstreamOnly = false;
@@ -7630,13 +7628,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["rev-parse", "HEAD"],
       true,
     ).pipe(Effect.map((stdout) => stdout.trim()));
-    // Git overwrites an ignored file the new commits track, and no copy is left. Pull has no flag
-    // against that, but its merge reads these options. Only `-c` reaches Git before 2.31, and it
-    // splits at the first `=`, so a branch name with one needs the environment.
-    const mergeOptionsKey = `branch.${refName}.mergeOptions`;
-    const keepIgnored = `${mergeOptions} --no-overwrite-ignore`.trim();
-    const configInEnv = refName.includes("=");
-    const configArgs = configInEnv ? [] : ["-c", `${mergeOptionsKey}=${keepIgnored}`];
     // After a successful pull, HEAD before and after decides the result, so its output is not
     // needed. A large fast-forward's diffstat can exceed the output cap, which must not fail a
     // pull Git applied.
@@ -7645,17 +7636,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       timeoutMs: null,
       appendTruncationMarker: true,
       allowNonZeroExit: true,
-      env: configInEnv
-        ? gitConfigEnv(yield* HostProcess.Environment, mergeOptionsKey, keepIgnored, hostPlatform)
-        : {},
+      env: { GIT_REFLOG_ACTION: "pull --ff-only" },
     };
-    let args = ["pull", "--ff-only"];
-    let result = yield* executeGitWithStableDiagnostics(
-      "GitVcsDriver.pullCurrentBranch.pull",
-      cwd,
-      [...configArgs, ...args],
-      options,
-    );
+    const run = (command: string[]) =>
+      executeGitWithStableDiagnostics("GitVcsDriver.pullCurrentBranch.pull", cwd, command, options);
+    // Git overwrites an ignored file the new commits track, and no copy is left. Pull has no flag
+    // against that, and its config names one branch, which a switch during the fetch leaves. So the
+    // merge runs here. Pull itself keeps the file on a branch without commits (HEAD prints as is)
+    // and when the fetch moves the checked out branch, which a plain fetch refuses.
+    let args = beforeSha === "HEAD" ? ["pull", "--ff-only"] : ["fetch"];
+    let result = yield* run(args);
+    if (result.exitCode !== 0 && /^fatal: refusing to fetch into /im.test(result.stderr)) {
+      args = ["pull", "--ff-only"];
+      result = yield* run(args);
+    }
     if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
       const [remote, mergeRefs, currentBranch, currentSha] = yield* Effect.all([
         readConfigValue(cwd, `branch.${refName}.remote`),
@@ -7685,14 +7679,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         currentBranch === refName &&
         currentSha === beforeSha
       ) {
-        args = ["pull", "--ff-only", "--", remote, mergeRef];
+        args = [...args, "--", remote, mergeRef];
         fetchedUpstreamOnly = true;
-        result = yield* executeGitWithStableDiagnostics(
-          "GitVcsDriver.pullCurrentBranch.pull",
-          cwd,
-          [...configArgs, ...args],
-          options,
-        );
+        result = yield* run(args);
+      }
+    }
+    if (result.exitCode === 0 && args[0] === "fetch") {
+      const gitDir = yield* runGitStdout("GitVcsDriver.pullCurrentBranch.gitDir", cwd, [
+        "rev-parse",
+        "--absolute-git-dir",
+      ]);
+      const pullError = (detail: string, cause?: unknown) =>
+        new GitCommandError({
+          ...gitCommandContext({ operation: "GitVcsDriver.pullCurrentBranch.pull", cwd, args }),
+          detail,
+          ...(cause === undefined ? {} : { cause }),
+        });
+      const fetchHead = yield* fileSystem
+        .readFileString(path.join(gitDir.replace(/\r?\n$/, ""), "FETCH_HEAD"))
+        .pipe(Effect.mapError((cause) => pullError("Could not read what Git fetched.", cause)));
+      // The other lines say "not-for-merge" between the tabs.
+      const targets = [...fetchHead.matchAll(/^([\da-f]+)\t\t/gm)].map((match) => match[1]!);
+      const [target] = targets;
+      if (target === undefined) return yield* pullError(UPSTREAM_NOT_FETCHED_DETAIL);
+      if (targets.length > 1) return yield* pullError("git pull failed");
+      args = ["merge", "--ff-only", "--no-overwrite-ignore", target];
+      result = yield* run(args);
+      const recurse = lastConfigValue(branchConfig.stdout, "submodule.recurse");
+      // Pull follows its merge with this, a plain merge does not.
+      if (result.exitCode === 0 && recurse !== undefined && gitBool(recurse)) {
+        args = ["submodule", "update", "--recursive", "--checkout"];
+        result = yield* run(args);
       }
     }
     if (result.exitCode !== 0) {

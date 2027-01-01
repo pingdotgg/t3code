@@ -1524,7 +1524,7 @@ describe("pullCurrentBranch", () => {
           const handle = yield* delegate.spawn(command);
           const isPull =
             ChildProcess.isStandardCommand(command) &&
-            command.args.includes("pull") &&
+            command.args[0] === "merge" &&
             command.args.includes("--ff-only");
           if (isPull) onPull?.(command.args.map(String));
           return isPull
@@ -1584,7 +1584,10 @@ describe("pullCurrentBranch", () => {
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command) || !command.args.includes("fetch"))
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !command.args.includes("--no-write-fetch-head")
+            )
               return handle;
             const commandCwd = String(command.options.cwd);
             if (commandCwd === targetPath) targetFetches++;
@@ -1799,12 +1802,12 @@ describe("pullCurrentBranch", () => {
           Effect.gen(function* () {
             if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
             const target = NodeFS.realpathSync.native(String(command.options.cwd)) === targetPath;
-            if (target && command.args.includes("pull")) {
+            if (target && command.args[0] === "fetch") {
               events.push("pull-spawn");
               yield* Deferred.succeed(pullStarted, undefined);
             }
             const handle = yield* delegate.spawn(command);
-            if (target && command.args.includes("fetch")) {
+            if (target && command.args.includes("--no-write-fetch-head")) {
               yield* Deferred.succeed(fetchStarted, undefined);
               yield* Deferred.await(releaseFetch);
               yield* handle.exitCode;
@@ -2013,28 +2016,34 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps an ignored file that the pulled commits would replace", () =>
-    Effect.gen(function* () {
-      const { cwd } = yield* cloneBehindRemote;
-      const fs = yield* FileSystem.FileSystem;
-      yield* writeTextFile(cwd, ".git/info/exclude", "remote.txt\n");
-      yield* writeTextFile(cwd, "remote.txt", "mine\n");
-      const head = yield* git(cwd, ["rev-parse", "HEAD"]);
-      const driver = yield* makeGitVcsDriverCore();
+  it.effect.each(["stays", "is switched during the fetch"] as const)(
+    "keeps an ignored file that the pulled commits would replace when the branch %s",
+    (branch) =>
+      Effect.gen(function* () {
+        const { cwd } = yield* cloneBehindRemote;
+        const fs = yield* FileSystem.FileSystem;
+        yield* writeTextFile(cwd, ".git/info/exclude", "remote.txt\n");
+        yield* writeTextFile(cwd, "remote.txt", "mine\n");
+        if (branch !== "stays") {
+          const command = `git -C '${cwd}' switch -qc other && git-upload-pack`;
+          yield* git(cwd, ["config", "remote.origin.uploadpack", command]);
+        }
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const driver = yield* makeGitVcsDriverCore();
 
-      const environment =
-        (yield* HostProcess.Platform) === "win32"
-          ? yield* HostProcess.Environment
-          : yield* environmentWithOlderGit;
+        const environment =
+          (yield* HostProcess.Platform) === "win32"
+            ? yield* HostProcess.Environment
+            : yield* environmentWithOlderGit;
 
-      const error = yield* driver
-        .pullCurrentBranch(cwd)
-        .pipe(Effect.flip, Effect.provideService(HostProcess.Environment, environment));
+        const error = yield* driver
+          .pullCurrentBranch(cwd)
+          .pipe(Effect.flip, Effect.provideService(HostProcess.Environment, environment));
 
-      assert.include(error.detail, "Untracked files would be overwritten by the pull.");
-      assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "mine\n");
-      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
-    }).pipe(Effect.provide(layerTest)),
+        assert.include(error.detail, "Untracked files would be overwritten by the pull.");
+        assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "mine\n");
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("pulls projects in subfolders of one checkout at the same time", () =>
@@ -2184,7 +2193,7 @@ describe("pullCurrentBranch", () => {
 
   // A slow smudge filter (LFS) can hold the checkout past 30 seconds; killing it there leaves a
   // half-updated working tree. The automatic pulls and pull request refresh use these defaults.
-  it.effect.each(["pull", "read-tree"] as const)(
+  it.effect.each(["merge", "read-tree"] as const)(
     "lets a slow %s checkout finish instead of killing it at 30 seconds",
     (subcommand) =>
       Effect.gen(function* () {
@@ -2211,7 +2220,7 @@ describe("pullCurrentBranch", () => {
         );
 
         const move =
-          subcommand === "pull"
+          subcommand === "merge"
             ? Effect.asVoid(driver.pullCurrentBranch(cwd))
             : Effect.asVoid(driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead }));
         const moving = yield* move.pipe(Effect.forkChild({ startImmediately: true }));
