@@ -315,49 +315,52 @@ interface OpenBlock {
   text: string;
   /** Who the block's node was last published for. A new call to a running child can move it. */
   publishedFor?: ThreadState["subagent"];
-  /** Deltas kept off `text` because a reconnect's history read may already hold them. They equal `text.slice(at, at + length)`. */
+  /**
+   * Deltas kept off `text` after a read of it. The event stream runs beside that read, so it can
+   * send deltas the read already holds: those equal `text.slice(at, at + length)` so far.
+   */
   replay?: {
-    /** Where the text that read returned ends. The new stream opened first, so deltas queued on it can repeat the end of it. */
-    readonly end: number;
-    readonly at: number;
-    readonly length: number;
-    /** They were that repeat. Unset while the next delta can still show otherwise. */
-    readonly dropped?: true;
+    /** Where the text that a reconnect's read added starts. */
+    readonly from: number;
+    at: number;
+    length: number;
+    /** Deltas sent while a second read is deciding whether the ones before them repeat `text`. */
+    later?: Array<string>;
   };
 }
 
-const MIN_REPLAY_LENGTH = 8;
-const LETTER = /\p{L}/u;
+const heldReplay = ({ text, replay }: OpenBlock): string =>
+  replay === undefined ? "" : text.slice(replay.at, replay.at + replay.length);
 
-/** The block's text with every delta it was sent, for a block no end event gives the text of. */
-const withReplay = ({ text, replay }: OpenBlock): string =>
-  replay === undefined
-    ? text
-    : text.slice(0, replay.end) +
-      text.slice(replay.at, replay.at + replay.length) +
-      text.slice(replay.end);
+/** The block's text with every delta it was sent, for when no read or end event will settle them. */
+const withReplay = (entry: OpenBlock): string =>
+  entry.text + heldReplay(entry) + (entry.replay?.later?.join("") ?? "");
 
-/** The text `delta` adds to a block history extended. Undefined while it may repeat that text. */
+/**
+ * The text `delta` adds to a block a read extended. Undefined while it may repeat that text; once
+ * the deltas held that way are that text's ending, `replay.later` is set for a read to decide.
+ */
 const pastReplay = (entry: OpenBlock, delta: string): string | undefined => {
   const { text, replay } = entry;
-  if (replay === undefined || replay.dropped || delta.length === 0) return delta;
-  const { end, length } = replay;
-  const held = text.slice(replay.at, replay.at + length);
-  const at = text.startsWith(delta, replay.at + length)
-    ? replay.at
-    : text.indexOf(held + delta, replay.at + 1);
-  if (at !== -1) {
-    entry.replay = { end, at, length: length + delta.length };
+  if (replay === undefined || delta.length === 0) return delta;
+  if (replay.later !== undefined) {
+    replay.later.push(delta);
     return undefined;
   }
-  // OpenCode builds an open block's text in history from whole deltas, so a repeat ends where that text does.
-  // A short one without a letter is kept: a new "0" after a recovered "10" is likelier than a repeat.
-  if (length > 0 && text.endsWith(held) && (length >= MIN_REPLAY_LENGTH || LETTER.test(held))) {
-    entry.replay = { end, at: end - length, length, dropped: true };
-    return delta;
+  const held = heldReplay(entry);
+  const at = text.startsWith(delta, replay.at + replay.length)
+    ? replay.at
+    : text.indexOf(held + delta, replay.at + 1);
+  if (at === -1) {
+    delete entry.replay;
+    return held + delta;
   }
-  delete entry.replay;
-  return held + delta;
+  replay.at = at;
+  replay.length += delta.length;
+  // OpenCode builds an open block's text from whole deltas, so a repeat ends where that text does.
+  // New text can end the same way, and only a read made after these deltas tells the two apart.
+  if (text.endsWith(delta) && text.endsWith(held + delta)) replay.later = [];
+  return undefined;
 };
 
 interface ThreadState {
@@ -1703,8 +1706,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         entry.text.length > 0 &&
         entry.publishedFor === state.subagent;
       entry.text = update(entry.text);
-      if (completed) turn.texts.delete(nativeId);
-      else turn.texts.set(nativeId, entry);
+      if (completed) {
+        turn.texts.delete(nativeId);
+        delete entry.replay;
+      } else turn.texts.set(nativeId, entry);
       if (entry.text.length === 0) return;
       // Reports match the verbatim answer, even whitespace. Replaying earlier text as final must preserve it.
       if (completed && kind === "text" && phase === undefined) turn.answer = entry.text;
@@ -4097,6 +4102,66 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emitSubagent(call);
     });
 
+    /** Reads an open block again to learn whether the deltas held since the last read repeat it. */
+    const settleReplay: (
+      state: ThreadState,
+      turn: ActiveTurn,
+      entry: OpenBlock,
+      replay: NonNullable<OpenBlock["replay"]>,
+    ) => Effect.Effect<void> = Effect.fn("OpenCode2Adapter.settleReplay")(
+      function* (state, turn, entry, replay) {
+        // Off the event lock, like every read. The deltas held were handled before it is sent, so it has them.
+        const read = yield* client.session.message
+          .get({
+            sessionID: Session.ID.make(state.sessionId),
+            messageID: SessionMessage.ID.make(entry.block.assistantMessageID),
+          })
+          .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT), Effect.option);
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            // The block's end or another reconnect's read settled it first.
+            if (state.active !== turn || entry.replay !== replay) return;
+            const message = Option.getOrUndefined(read);
+            const now =
+              message?.type === "assistant"
+                ? message.content.filter((part) => part.type === entry.kind)[entry.block.ordinal]
+                : undefined;
+            const later = replay.later ?? [];
+            if (now === undefined || !("text" in now) || !now.text.startsWith(entry.text)) {
+              const sent = withReplay(entry);
+              delete entry.replay;
+              return yield* emitText(state, turn, entry.block, entry.kind, () => sent, false);
+            }
+            // Deltas sent during the read may be in it too, so they are judged against what it returned.
+            entry.replay = { from: replay.from, at: replay.from, length: 0 };
+            const { text } = now;
+            if (text.length > entry.text.length) {
+              yield* emitText(state, turn, entry.block, entry.kind, () => text, false);
+            }
+            for (const [index, delta] of later.entries()) {
+              const added = pastReplay(entry, delta);
+              if (added !== undefined) {
+                yield* emitText(
+                  state,
+                  turn,
+                  entry.block,
+                  entry.kind,
+                  (shown) => shown + added,
+                  false,
+                );
+              } else if (entry.replay?.later !== undefined) {
+                entry.replay.later.push(...later.slice(index + 1));
+                return yield* Effect.forkIn(
+                  settleReplay(state, turn, entry, entry.replay),
+                  sessionScope,
+                );
+              }
+            }
+          }),
+        );
+      },
+    );
+
     const onTurnEvent = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
@@ -4125,7 +4190,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if ("delta" in data) {
             const open = turn.texts.get(`${data.assistantMessageID}:${kind}:${data.ordinal}`);
             const delta = open === undefined ? data.delta : pastReplay(open, data.delta);
-            if (delta === undefined) return;
+            if (delta === undefined) {
+              if (open?.replay?.later?.length === 0) {
+                yield* Effect.forkIn(settleReplay(state, turn, open, open.replay), sessionScope);
+              }
+              return;
+            }
             return yield* emitText(state, turn, data, kind, (text) => text + delta);
           }
           return yield* emitText(state, turn, data, kind, (text) =>
@@ -5451,7 +5521,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 );
                 const extended = turn.texts.get(nativeId);
                 if (extended !== undefined && extended.text.length > known) {
-                  extended.replay = { end: extended.text.length, at: known, length: 0 };
+                  extended.replay = { from: known, at: known, length: 0 };
                 }
                 continue;
               }

@@ -5369,104 +5369,146 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // The new stream opens before history is read, so its first deltas can already be in that text.
-  it.effect.each([
-    {
-      name: "drops deltas history already holds",
-      before: "Before",
-      recovered: "Before the gap and the end",
-      queued: [" the", " end", " came."],
-      live: ["Before the gap and the end", "Before the gap and the end came."],
-    },
-    {
-      name: "drops a short repeat",
-      before: "Before",
-      recovered: "Before gap and",
-      queued: [" and", " after."],
-      live: ["Before gap and", "Before gap and after."],
-    },
-    {
-      name: "drops a short repeat sent in two deltas",
-      before: "Before",
-      recovered: "Before the cat",
-      queued: [" ", "cat", " sat."],
-      live: ["Before the cat", "Before the cat sat."],
-    },
-    {
-      name: "drops a repeat whose first delta is also the recovered end",
-      before: "Intro\n",
-      recovered: "Intro\nSection\nabc abc abc\nSection\n",
-      queued: ["Section\n", "abc abc abc\n", "Section\n", "done"],
-      live: [
-        "Intro\nSection\nabc abc abc\nSection\n",
-        "Intro\nSection\nabc abc abc\nSection\ndone",
-      ],
-    },
-    {
-      name: "keeps a new delta that starts like the recovered end",
-      before: "Set timeout to ",
-      recovered: "Set timeout to 10",
-      queued: ["0 ms", " before retrying."],
-      live: [
-        "Set timeout to 10",
-        "Set timeout to 100 ms",
-        "Set timeout to 100 ms before retrying.",
-      ],
-    },
-    {
-      name: "keeps a new digit equal to the recovered end",
-      before: "Set timeout to ",
-      recovered: "Set timeout to 10",
-      queued: ["0", " ms"],
-      live: ["Set timeout to 10", "Set timeout to 100 ms"],
-    },
-    {
-      name: "keeps new deltas that repeat earlier recovered text",
-      before: "Before",
-      recovered: "Before the gap and more",
-      queued: [" the", " gap", " again."],
-      live: ["Before the gap and more", "Before the gap and more the gap again."],
-    },
-    {
-      name: "closes a block that got no end event with every delta",
-      before: "def f():\n",
-      recovered: "def f():\n    pass\n",
-      queued: ["    ", "pass", "\n", "done"],
-      live: ["def f():\n    pass\n", "def f():\n    pass\ndone"],
-      closed: "def f():\n    pass\n    pass\ndone",
-    },
-  ])("[#70079] $name after a reconnect", ({ before, recovered, queued, live, closed }) =>
-    Effect.gen(function* () {
-      const id = "msg_assistant_gap";
-      const delta = (d: string) =>
-        ev("session.text.delta", {
-          sessionID: SESSION,
-          assistantMessageID: id,
-          ordinal: 0,
-          delta: d,
-        });
-      const { harness, thread } = yield* openResumed([
-        ...promptSeq("<any>", PROMPT_ID),
-        delta(before),
-        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
-          content: [{ type: "text", text: recovered }],
-          finish: undefined,
-        }),
-        ...openRequests(),
-        ...queued.map(delta),
-        ...(closed === undefined ? [textEnded(id, live.at(-1)!)] : []),
-        execOk(),
-      ]);
-      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-      const items = harness
-        .eventsOf("turn_item.updated")
-        .flatMap(({ turnItem }) => (turnItem.type === "assistant_message" ? [turnItem] : []));
-      assert.deepEqual(
-        [...new Set(items.flatMap((item) => (item.streaming ? [item.text] : [])))],
-        [before, ...live],
-      );
-      assert.equal(items.at(-1)?.text, closed ?? live.at(-1));
-    }),
-  );
+  // Deltas that end like that text are held until a second read shows whether it has them.
+  {
+    const id = "msg_assistant_gap";
+    const delta = (d: string) =>
+      ev("session.text.delta", {
+        sessionID: SESSION,
+        assistantMessageID: id,
+        ordinal: 0,
+        delta: d,
+      });
+    const read = (text: string) =>
+      messageGet(id, {
+        type: "assistant",
+        agent: "build",
+        model: defaultModel,
+        content: [{ type: "text", text }],
+      });
+    it.effect.each([
+      {
+        name: "drops deltas history already holds",
+        before: "Before",
+        recovered: "Before the gap and the end",
+        after: [" the", " end", read("Before the gap and the end"), " came."],
+        live: ["Before the gap and the end", "Before the gap and the end came."],
+      },
+      {
+        name: "drops one short repeated delta",
+        before: "Before",
+        recovered: "Before gap and",
+        after: [" and", read("Before gap and"), " after."],
+        live: ["Before gap and", "Before gap and after."],
+      },
+      {
+        name: "drops a repeat whose first delta is also the recovered end",
+        before: "Intro\n",
+        recovered: "Intro\nSection\nabc\nSection\n",
+        after: [
+          "Section\n",
+          read("Intro\nSection\nabc\nSection\n"),
+          "abc\n",
+          "Section\n",
+          read("Intro\nSection\nabc\nSection\n"),
+          "done",
+        ],
+        live: ["Intro\nSection\nabc\nSection\n", "Intro\nSection\nabc\nSection\ndone"],
+      },
+      {
+        name: "drops a repeat that new text continues like earlier recovered text",
+        before: "Check",
+        recovered: "Check the logs, then check the logs",
+        after: [
+          " the",
+          " logs",
+          read("Check the logs, then check the logs"),
+          ", then",
+          " restart.",
+        ],
+        live: [
+          "Check the logs, then check the logs",
+          "Check the logs, then check the logs, then restart.",
+        ],
+      },
+      {
+        name: "drops a repeat and keeps a delta sent during the second read",
+        before: "Before",
+        recovered: "Before the end",
+        after: [
+          " the",
+          " end",
+          [read("Before the end")[0]!, delta(" came"), read("Before the end")[1]!],
+          ".",
+        ],
+        live: ["Before the end", "Before the end came", "Before the end came."],
+      },
+      {
+        name: "keeps new text equal to the recovered end",
+        before: "Open ",
+        recovered: "Open src/",
+        after: ["src", "/", read("Open src/src/"), "index.ts"],
+        live: ["Open src/", "Open src/src/", "Open src/src/index.ts"],
+      },
+      {
+        name: "keeps a new digit equal to the recovered end",
+        before: "Set timeout to ",
+        recovered: "Set timeout to 10",
+        after: ["0", read("Set timeout to 100"), " ms"],
+        live: ["Set timeout to 10", "Set timeout to 100", "Set timeout to 100 ms"],
+      },
+      {
+        name: "keeps a new delta that starts like the recovered end",
+        before: "Set timeout to ",
+        recovered: "Set timeout to 10",
+        after: ["0 ms", " before retrying."],
+        live: [
+          "Set timeout to 10",
+          "Set timeout to 100 ms",
+          "Set timeout to 100 ms before retrying.",
+        ],
+      },
+      {
+        name: "keeps new deltas that repeat earlier recovered text",
+        before: "Before",
+        recovered: "Before the gap and more",
+        after: [" the", " gap", " again."],
+        live: ["Before the gap and more", "Before the gap and more the gap again."],
+      },
+      {
+        name: "closes a block with every delta when neither a read nor its end settled them",
+        before: "def f():\n",
+        recovered: "def f():\n    pass\n",
+        after: ["    ", "pass", "\n", [read("")[0]!], "done"],
+        live: ["def f():\n    pass\n"],
+        closed: "def f():\n    pass\n    pass\ndone",
+      },
+    ])("[#70079] $name after a reconnect", ({ before, recovered, after, live, closed }) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed([
+          ...promptSeq("<any>", PROMPT_ID),
+          delta(before),
+          ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+            content: [{ type: "text", text: recovered }],
+            finish: undefined,
+          }),
+          ...openRequests(),
+          ...after.flatMap((entry) => (typeof entry === "string" ? [delta(entry)] : entry)),
+          ...(closed === undefined ? [textEnded(id, live.at(-1)!)] : []),
+          execOk(),
+        ]);
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        const items = harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) => (turnItem.type === "assistant_message" ? [turnItem] : []));
+        assert.deepEqual(
+          [...new Set(items.flatMap((item) => (item.streaming ? [item.text] : [])))],
+          [before, ...live],
+        );
+        assert.equal(items.at(-1)?.text, closed ?? live.at(-1));
+      }),
+    );
+  }
 
   it.effect("keeps blocks completed by history closed when the new stream catches up", () =>
     Effect.gen(function* () {
