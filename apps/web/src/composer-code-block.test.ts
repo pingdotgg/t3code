@@ -16,6 +16,8 @@ import {
   buildTiptapContent,
   ComposerCodeBlockExtension,
   ComposerListExtensions,
+  flatToMarkdown,
+  pmToFlat,
   serializeEditorDoc,
 } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
@@ -169,5 +171,9 @@ describe("convertCodeFenceOnEnter", () => {
     expect(block.attrs).toMatchObject({ fence, language, close: `\n${fence}` });
     expect(block.textContent).toBe("");
     expect(editor.state.selection.from).toBe(1);
+
+    const map = serializeEditorDoc(editor.state.doc);
+    const caret = flatToMarkdown(map, pmToFlat(map, editor.state.selection.from));
+    expect(caret).toBe(`${text}\n`.length);
   });
 });

@@ -473,7 +473,7 @@ function codeBlockSource(
   }
   // Close before a following block so rebuilding does not absorb it as code.
   if (!close && followed) close = `\n${fence}`;
-  return { open: `${fence}${language}${content ? "\n" : ""}`, content, close };
+  return { open: `${fence}${language}\n`, content, close };
 }
 
 const ComposerListItemExtension = ListItem.extend({
