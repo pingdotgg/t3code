@@ -215,6 +215,8 @@ describe("detectComposerTrigger", () => {
     for (const [text, query] of [
       ["see (@src", "src"],
       ["(@app/(home)/a.ts", "app/(home)/a.ts"],
+      ["(@app/(home)/a.ts，草稿(#123", "app/(home)/a.ts，草稿(#123"],
+      ["(@docs/说明，草稿/(#123", "docs/说明，草稿/(#123"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
         kind: "path",
@@ -223,7 +225,57 @@ describe("detectComposerTrigger", () => {
         rangeEnd: text.length,
       });
     }
-    for (const text of ["(@src/app.ts)", "foo(@bar"]) {
+    for (const text of ["(@src/app.ts)", "(@src/a.ts)foo(bar", "foo(@bar"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
+  });
+
+  it("keeps bracketed hashes inside punctuated file names while opening new bracketed PR mentions", () => {
+    for (const [text, query] of [
+      ["@docs/说明，草稿/(#123", "docs/说明，草稿/(#123"],
+      ["@docs/说明，草稿(#123", "docs/说明，草稿(#123"],
+    ] as const) {
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind: "path",
+        query,
+        rangeStart: 0,
+        rangeEnd: text.length,
+      });
+    }
+
+    expect(detectComposerTrigger("$review(#123", "$review(#123".length)).toEqual({
+      kind: "skill",
+      query: "review(#123",
+      rangeStart: 0,
+      rangeEnd: "$review(#123".length,
+    });
+
+    for (const text of [
+      "@src，(#123",
+      "@src，[#123",
+      "@src，#123",
+      "@src/a.ts:12，(#123",
+      "@src/a.ts:12，参见(#123",
+      "请用，$review，参见(#123",
+      "请用，:review，参见(#123",
+      "价格，$5，参见(#123",
+      "费用：￥100，参见(#123",
+      ":review，参见(#123",
+      "请用，$review，[#123",
+      "(@src/a.ts)，参见(#123",
+      "请看，(@src/a.ts)，见(#123",
+      "(@src/a.ts)，(#123",
+      "(@src/a.ts)(#123",
+    ]) {
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind: "pull-request",
+        query: "123",
+        rangeStart: text.lastIndexOf("#"),
+        rangeEnd: text.length,
+      });
+    }
+
+    for (const text of ["@src，#123。", "请看，/tmp/(#123"]) {
       expect(detectComposerTrigger(text, text.length)).toBeNull();
     }
   });

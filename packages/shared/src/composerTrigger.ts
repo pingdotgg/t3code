@@ -111,27 +111,69 @@ export function isLineReferenceQuery(query: string): boolean {
   return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
 }
 
+/** Whether a `)` in `query` closes the outer `(` of a `(@...` path mention. */
+function hasClosedOuterParen(query: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < query.length; i += 1) {
+    const char = query[i];
+    if (char === "(") depth += 1;
+    else if (char === ")") {
+      depth -= 1;
+      if (depth < 0) return true;
+    }
+  }
+  return false;
+}
+
+function isActivePathPrefix(prefix: string): boolean {
+  if (prefix.startsWith("@")) return !isLineReferenceQuery(prefix.slice(1));
+  if (prefix.startsWith("(@")) {
+    const query = prefix.slice(2);
+    return !isLineReferenceQuery(query) && !hasClosedOuterParen(query);
+  }
+  return false;
+}
+
 // A full-width currency sign like ￥ starts a skill even in `￥#123`.
 const MENTION_BOUNDARY = new RegExp(
   String.raw`${SCRIPT_PUNCTUATION.source}(?<!\p{Sc})|(?<=\p{Ps})#`,
   "gu",
 );
-const PATH_OR_SKILL_PREFIX = /^(?:\(?@|\p{Sc}|:(?=[\p{L}\p{N}_-]|$))/u;
+const SKILL_PREFIX = /^(?:\p{Sc}|:(?=[\p{L}\p{N}_-]|$))/u;
+const OPENING_BRACKETS_ONLY = /^\p{Ps}+$/u;
 
 // Keep punctuation in file names like `@说明，草稿`, but never fall back to an earlier
 // mention once another starts, even after the new one ends (`@src，#123。`).
 export function composerTokenStart(word: string): number {
   let start = 0;
+  let segmentStart = 0;
   let segment = word;
   for (const match of word.matchAll(MENTION_BOUNDARY)) {
     if (match[0] === "#") {
-      // A bracket can introduce a PR in prose, but can also belong to `@src/(#123`.
-      if (!segment.startsWith("/") && !PATH_OR_SKILL_PREFIX.test(segment)) start = match.index;
+      // A bracket can introduce a PR in prose or right after script punctuation (`@src，(#123`),
+      // but can also belong to an active path (`@docs/说明，草稿/(#123`), skill (`$review(#123`),
+      // or absolute path (`请看，/tmp/(#123`).
+      const activePath =
+        isActivePathPrefix(word.slice(start, match.index)) &&
+        !(
+          segmentStart > start && OPENING_BRACKETS_ONLY.test(word.slice(segmentStart, match.index))
+        );
+      if (!segment.startsWith("/") && !SKILL_PREFIX.test(segment) && !activePath) {
+        start = match.index;
+      }
       continue;
     }
     const next = match.index + match[0].length;
+    segmentStart = next;
     segment = word.slice(next);
-    if (segment.startsWith("#") || PATH_OR_SKILL_PREFIX.test(segment)) start = next;
+    if (
+      segment.startsWith("#") ||
+      segment.startsWith("@") ||
+      segment.startsWith("(@") ||
+      SKILL_PREFIX.test(segment)
+    ) {
+      start = next;
+    }
   }
   return start;
 }
@@ -185,7 +227,7 @@ function detectComposerPathTrigger(token: string, tokenStart: number, cursor: nu
   const query = match[1] ?? "";
   if (isLineReferenceQuery(query)) return null;
   // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
-  if (token[match.index - 1] === "(" && query.split(")").length > query.split("(").length) {
+  if (token[match.index - 1] === "(" && hasClosedOuterParen(query)) {
     return null;
   }
   return {
