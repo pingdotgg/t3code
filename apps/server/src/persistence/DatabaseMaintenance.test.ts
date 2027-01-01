@@ -378,12 +378,23 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           yield* Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* sql`
-            WITH RECURSIVE history(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM history WHERE n < 120)
+            WITH RECURSIVE history(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM history WHERE n < 180)
             INSERT INTO orchestration_events (
               event_id, aggregate_kind, stream_id, stream_version, event_type,
               occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-            ) SELECT 'event-' || n, 'thread', 'thread-1', n, 'turn-item.updated',
-              '1960-01-01T00:00:00.000Z', 'server', '{}', '{}', 2 FROM history
+            ) SELECT 'event-' || n, 'thread', iif(n <= 120, 'thread-1', 'deleted-thread'), n,
+              'turn-item.updated', '1960-01-01T00:00:00.000Z', 'server',
+              CASE WHEN n IN (60, 150) THEN json_object('promptSequence', n - 1) ELSE '{}' END,
+              '{}', 2 FROM history
+          `;
+            yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, deleted_at, payload_json
+            ) VALUES (
+              'deleted-thread', 'project-1', 'Old title', 'codex', 'full-access', 'default',
+              '1960-01-01T00:00:00.000Z', '1960-01-01T00:00:00.000Z', '1960-01-01T00:00:00.000Z', '{}'
+            )
           `;
             yield* sql`
             INSERT OR REPLACE INTO orchestration_v2_projection_metadata (
@@ -394,14 +405,16 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           `;
           }).pipe(Effect.provide(open));
 
-          // Rebuild one index without event 60, then restore its definition.
+          // Rebuild one index without events 60 and 150, then restore its definition.
           yield* Effect.sync(() => {
             using raw = new NodeSqlite.DatabaseSync(dbPath, { defensive: false });
             const name = "idx_orch_events_stream_version";
             const definition = String(
               raw.prepare("SELECT sql FROM sqlite_master WHERE name = ?").get(name)?.sql,
             );
-            raw.exec(`DROP INDEX ${name}; ${definition} WHERE event_id <> 'event-60'`);
+            raw.exec(
+              `DROP INDEX ${name}; ${definition} WHERE event_id NOT IN ('event-60', 'event-150')`,
+            );
             raw.exec("PRAGMA writable_schema = ON");
             raw.prepare("UPDATE sqlite_master SET sql = ? WHERE name = ?").run(definition, name);
             raw.exec("PRAGMA writable_schema = RESET");
@@ -418,17 +431,26 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
             };
           }).pipe(Effect.provide(open));
           const damaged = (yield* readState).problems;
-          assert.lengthOf(damaged, 2);
+          assert.lengthOf(damaged, 3);
 
           const pruned = yield* Effect.flatMap(
             ProjectionMaintenance.ProjectionMaintenanceV2,
             (projections) => projections.pruneEventStore(),
           ).pipe(Effect.provide(ProjectionMaintenance.layer.pipe(Layer.provide(open))));
-          assert.equal(pruned.deletedEventCount, 118);
+          assert.equal(pruned.deletedEventCount, 117);
+          assert.equal(pruned.purgedRowCount, 57);
           const afterCleanup = yield* readState;
-          assert.deepEqual(afterCleanup.events, ["event-60", "event-120"]);
-          // The refused delete left event 60 in every other index.
-          assert.lengthOf(afterCleanup.problems, 2);
+          // A kept event also keeps the one it borrows its prompt from.
+          assert.deepEqual(afterCleanup.events, [
+            "event-59",
+            "event-60",
+            "event-120",
+            "event-149",
+            "event-150",
+            "event-180",
+          ]);
+          // The refused deletes left both events in every other index.
+          assert.lengthOf(afterCleanup.problems, 3);
 
           yield* Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
@@ -438,8 +460,11 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           `;
           }).pipe(Effect.provide(open));
           const repaired = yield* maintenance.compact(dbPath, yield* maintenance.inspect(dbPath));
-          assert.equal(repaired.deletedEventCount, 1);
-          assert.deepEqual(yield* readState, { events: ["event-120"], problems: ["ok"] });
+          assert.equal(repaired.deletedEventCount, 2);
+          assert.deepEqual(yield* readState, {
+            events: ["event-120", "event-180"],
+            problems: ["ok"],
+          });
         }),
     );
 

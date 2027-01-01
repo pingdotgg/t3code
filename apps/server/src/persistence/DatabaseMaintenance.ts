@@ -21,7 +21,6 @@ import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
-import { isMissingIndexEntry } from "./Sqlite.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
@@ -401,12 +400,7 @@ const make = Effect.gen(function* () {
           const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
           yield* applyOfflinePragmas(sql);
           yield* onStep("prune-events");
-          const prune = maintenance.pruneEventStore(Effect.void, { offline: true });
-          const summary = yield* prune.pipe(
-            Effect.catchIf(isMissingIndexEntry, () =>
-              sql`REINDEX orchestration_events`.pipe(Effect.andThen(prune)),
-            ),
-          );
+          const summary = yield* maintenance.pruneEventStore(Effect.void, { offline: true });
           yield* onStep("vacuum");
           // VACUUM is required to enable incremental auto_vacuum on existing databases.
           yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
