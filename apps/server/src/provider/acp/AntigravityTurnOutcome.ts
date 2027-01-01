@@ -122,7 +122,9 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
 // Go's HTTP client and Antigravity's stream reader write transport drops without an HTTP status.
 // Protobuf field tags (such as `0x32` = '2') can follow strings directly, so avoid `\b` at the end.
 const STREAM_IDLE_TIMEOUT = /\brequest failed: stream idle timeout\b/;
-const STREAM_READING_EOF = /\bstream reading error: [^\n]{0,256}\bunexpected EOF(?![A-Za-z_])/;
+// With an API key, agy reports a dropped stream without the "stream reading error" prefix.
+const STREAM_READING_EOF =
+  /\b(?:stream reading error: (?:[^\n]{0,256}\b)?|generating and executing: )unexpected EOF(?![A-Za-z_])/;
 const NETWORK_ISSUE_BANNER =
   /There was a network issue connecting to the server, please try again\./;
 const TRANSPORT_ERROR_LINE =

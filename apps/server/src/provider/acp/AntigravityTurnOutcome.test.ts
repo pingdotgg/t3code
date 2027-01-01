@@ -763,7 +763,14 @@ describe("watchAntigravityPromptOutcome", () => {
       const input = [USER_INPUT, 3, text] as const;
       const answer = [PLANNER_RESPONSE, 3, text] as const;
       const aborted = [PLANNER_RESPONSE, 7, text] as const;
-      const eof = [ERROR_MESSAGE, 7, STREAM_UNEXPECTED_EOF_ERROR] as const;
+      // agy 1.6.7 with an API key; the adapter test covers the "stream reading error" wording.
+      const eof = [
+        ERROR_MESSAGE,
+        3,
+        Buffer.from(
+          "There was a network issue connecting to the server, please try again.\u0012>agent executor error: generating and executing: unexpected EOF",
+        ),
+      ] as const;
       const answered = [input, answer];
       const dropped = [input, aborted, eof];
 
