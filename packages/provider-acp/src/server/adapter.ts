@@ -11856,6 +11856,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               steer.attemptDispatched !== null && Deferred.isDoneUnsafe(steer.attemptDispatched),
           );
 
+        // Untraced: it shares the span of the retirement that calls it.
         /** The recorded outcome of a prompt that never answered; an allowed blank reply completes. */
         const retiredPromptOutcome = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
@@ -11917,10 +11918,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (recorded !== "completed" && recorded.blankReply !== true) {
                   return "skipped" as const;
                 }
-                const finalize =
+                const finalize = (keepsBackgroundWork: boolean) =>
                   recorded === "completed"
                     ? finalizeTurn(context, "completed")
-                    : finalizeTurn(context, "failed", recorded.failure);
+                    : finalizeTurn(context, "failed", recorded.failure, { keepsBackgroundWork });
                 // Bounded: Stop waits on this permit. A slow probe keeps the turn open.
                 const pendingReply =
                   flavor.hasPendingReply === undefined
@@ -11947,7 +11948,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   // Keep agy and its running commands alive; releasing foregroundIdle lets
                   // queued turns send a new prompt without cancelling background work.
                   yield* Deferred.succeed(context.foregroundIdle, undefined);
-                  yield* finalize;
+                  yield* finalize(true);
                   return "detached" as const;
                 }
                 // Recycling would kill native swarm work; the inactivity watchdog keeps tracking it.
@@ -11958,7 +11959,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* advanceRuntimeCallbackGeneration;
                 yield* requireRuntimeRestart;
                 yield* cancelPendingRuntimeRequests();
-                yield* finalize;
+                yield* finalize(false);
                 return "recycled" as const;
               }),
             );
