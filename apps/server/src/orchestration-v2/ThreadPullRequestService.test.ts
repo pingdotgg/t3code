@@ -320,7 +320,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     );
   };
 
-  it.effect("only shares branch arrivals within the same project and periodic sweep", () =>
+  it.effect("shares arrivals per project and stops extending batches when a turn queues", () =>
     Effect.gen(function* () {
       const project = defaultProject();
       const other = defaultProject({ id: ProjectId.make("other"), workspaceRoot: "/other" });
@@ -335,18 +335,37 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             url: "https://github.com/acme/project/pull/42",
           },
         });
+      const first = linked("one");
+      const turn = yield* Deferred.make<void>();
+      const handled = yield* Deferred.make<void>();
       const sizes = new Map<string, number>();
+      const queued: boolean[] = [];
+      let turnSize: number | undefined;
       const sweeps = yield* Queue.unbounded<void>();
       const dependencies = makeHarnessLayer({
         projects: [project, other],
-        threads: [linked("one"), linked("two"), linked("three", other.id)],
+        threads: [first, linked("two"), linked("three", other.id)],
+        domainEvents: Stream.fromEffect(
+          Effect.as(Deferred.await(turn), runCompletedEvent(first)),
+        ).pipe(
+          Stream.concat(Stream.fromEffectDrain(Deferred.succeed(handled, undefined))),
+          Stream.concat(Stream.never),
+        ),
         forwardDispatch: false,
         onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
         gitManager: {
-          branchPullRequest: ({ branch }) =>
+          branchPullRequest: ({ branch }, options) =>
             Effect.gen(function* () {
               const sweep = yield* SourceControlRateLimit.BranchSweep;
-              sizes.set(branch, sweep ? ++sweep.arrivals : 0);
+              const size = sweep ? ++sweep.arrivals : 0;
+              if (options?.refresh) turnSize = size;
+              else sizes.set(branch, size);
+              if (sweep && branch === first.branch) {
+                queued.push(sweep.queued());
+                yield* Deferred.succeed(turn, undefined);
+                yield* Deferred.await(handled);
+                queued.push(sweep.queued());
+              }
               return null;
             }),
         },
@@ -366,6 +385,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           expect([sizes.get("one"), sizes.get("two")].sort()).toEqual([1, 2]);
           expect(sizes.get("three")).toBe(1);
         }
+        expect(queued).toEqual([false, true, false, false]);
+        expect(turnSize).toBe(0);
       }).pipe(Effect.provide(dependencies));
     }),
   );
