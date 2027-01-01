@@ -918,6 +918,7 @@ function QueuedMessage(props: {
               event.preventDefault();
               props.onEdit?.();
             }}
+            aria-keyshortcuts={fold !== null ? "Space Shift+Space" : undefined}
             className={cn(
               "flex min-w-0 max-w-[80%] touch-none flex-col rounded-2xl border border-dashed text-start text-sm",
               props.onEdit && "cursor-pointer",
