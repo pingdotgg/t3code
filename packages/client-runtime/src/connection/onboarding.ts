@@ -37,7 +37,6 @@ import {
   SshConnectionProfile,
   SshConnectionRegistration,
 } from "./catalog.ts";
-import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import { mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
 import {
@@ -548,14 +547,15 @@ export const make = Effect.gen(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const httpClient = yield* HttpClient.HttpClient;
-  const connectivity = yield* Connectivity.Connectivity;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
 
   // Asked only after a request failed: an address on this device can answer while it is offline.
   const explainOffline = Effect.fnUntraced(function* (error: ConnectionTransientError) {
     const unanswered = error.reason === "network" || error.reason === "timeout";
-    if (!unanswered || (yield* connectivity.status) !== "offline") return yield* error;
+    if (!unanswered || (yield* SubscriptionRef.get(registry.networkStatus)) !== "offline") {
+      return yield* error;
+    }
     return yield* new ConnectionTransientError({
       reason: "network",
       ...translatableDetail(...DEVICE_OFFLINE_TEXT),

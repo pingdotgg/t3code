@@ -167,13 +167,14 @@ export function relayDiscoveryProblem(
   state: Pick<RelayEnvironmentDiscoveryState, "environments" | "offline" | "error">,
   resolve: M = mSource,
 ): { readonly message: string; readonly traceId: string | null } | null {
-  if (state.offline && state.environments.size === 0) {
-    return { message: resolveMarkedText(DEVICE_OFFLINE_TEXT, resolve), traceId: null };
-  }
   const error = Option.getOrNull(state.error);
-  if (error === null) return null;
-  return {
-    message: errorDisplayMessage(error, resolve) ?? error.message,
-    traceId: error.traceId ?? null,
-  };
+  if (error !== null) {
+    return {
+      message: errorDisplayMessage(error, resolve) ?? error.message,
+      traceId: error.traceId ?? null,
+    };
+  }
+  return state.offline && state.environments.size === 0
+    ? { message: resolveMarkedText(DEVICE_OFFLINE_TEXT, resolve), traceId: null }
+    : null;
 }
