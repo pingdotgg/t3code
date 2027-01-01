@@ -557,9 +557,7 @@ export function deriveThreadStructureRuntime(
   return {
     status: usageLimitedRun
       ? "failed"
-      : backgroundWorkHoldsRun &&
-          latestRunProjection?.status !== "failed" &&
-          latestRunProjection?.status !== "queued"
+      : backgroundWorkHoldsRun && latestRunProjection?.status !== "failed"
         ? "idle"
         : activityStatus,
     activeRunId,

@@ -565,19 +565,6 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(awaiting.thread.status).toBe("waiting");
           expect(awaiting.thread.latestRunId).toBe(activeRunId);
 
-          currentRuns = [makeRun({ id: activeRunId, ordinal: 1, status: "queued" })];
-          shellState = {
-            status: "queued",
-            latestRunId: activeRunId,
-            activeRunId: null,
-            activityRunStatus: null,
-          };
-          const queuedWatched = yield* service.readThread(makeScope(), {
-            threadId: parentThreadId,
-          });
-          expect(queuedWatched.thread.status).toBe("queued");
-          expect(queuedWatched.thread.latestRunId).toBe(activeRunId);
-
           currentRuns = [makeRun({ id: activeRunId, ordinal: 1, status: "failed" })];
           shellState = {
             status: "failed",

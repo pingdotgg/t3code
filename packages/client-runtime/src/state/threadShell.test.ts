@@ -1553,23 +1553,6 @@ describe("runningSubagentCount", () => {
     });
     expect(awaitingDelivery.runningSubagentCount).toBe(0);
 
-    const queuedWatched = presentThreadShell(environmentId, {
-      ...v2ThreadShell,
-      status: "queued",
-      activityRunStatus: null,
-      latestRunId: RunId.make("run-queued"),
-      pendingBackgroundTasks: [
-        {
-          taskId: "pull-request-watch:github.com/acme/app#42",
-          description: "Watching pull request #42",
-          kind: "monitor",
-          awaited: true,
-        },
-      ],
-    });
-    expect(queuedWatched.runtime?.status).toBe("queued");
-    expect(resolveThreadListStatus(queuedWatched)).toBe("working");
-
     disposeQuiet();
     disposeLive();
     registry.dispose();

@@ -303,12 +303,8 @@ export function derivePendingBackgroundWork(input: {
   if (hasActiveRun) {
     return [];
   }
-  // A rewind or a queued run that has not started yet leaves the thread's pull request watches in place.
-  if (
-    input.latestRun == null ||
-    input.latestRun.status === "queued" ||
-    rollbackEndedBackgroundWork(input)
-  ) {
+  // A rewind leaves the thread's pull request watches in place.
+  if (input.latestRun == null || rollbackEndedBackgroundWork(input)) {
     return pullRequestWatchTasks(input.pullRequests);
   }
   if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status)) {

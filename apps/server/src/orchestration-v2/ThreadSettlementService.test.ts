@@ -107,51 +107,34 @@ describe("isAutoSettlementCandidate", () => {
         NOW_MS,
       ),
     ).toBe(true);
-    // A pull request watch whose checks finished holds nothing, yet still keeps the thread.
-    expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
-        shell({
-          pendingBackgroundTasks: [
-            { taskId: "pull-request-watch:github.com/acme/app#1", kind: "monitor" },
-          ],
-        }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-  });
-
-  it("refuses auto-settlement when a visible pull request link has an active watch even without derived tasks", () => {
-    const watch = {
-      startedAt: DateTime.formatIso(at(-5 * 60_000)),
-      headSha: "abc123",
-      failedChecks: [],
-      passed: false,
-      passedChecks: [],
-      remarksThrough: DateTime.formatIso(at(-5 * 60_000)),
-      remarkIds: [],
-      conflicting: false,
-      wakes: 0,
-      until: "merged" as const,
+    // A pull request watch whose checks finished holds nothing, yet still keeps the thread, also
+    // while a queued run hides it from the pending tasks.
+    const watched = {
+      ...persistedLink("open", at(-DAY_MS)),
+      watch: {
+        startedAt: DateTime.formatIso(at(-DAY_MS)),
+        headSha: "abc123",
+        failedChecks: [],
+        passed: true,
+        passedChecks: [],
+        checksPending: false,
+        remarksThrough: DateTime.formatIso(at(-DAY_MS)),
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      },
     };
+    for (const status of ["completed", "queued"] as const) {
+      expect(
+        ThreadSettlementService.isAutoSettlementCandidate(
+          shell({ status, pullRequests: [watched] }),
+          NOW_MS,
+        ),
+      ).toBe(false);
+    }
     expect(
       ThreadSettlementService.isAutoSettlementCandidate(
-        shell({
-          pendingBackgroundTasks: [],
-          pullRequests: [{ ...persistedLink("merged", at(-10 * 60_000)), watch }],
-        }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-    // Dismissed tombstones and unwatched links do not hold settlement.
-    expect(
-      ThreadSettlementService.isAutoSettlementCandidate(
-        shell({
-          pendingBackgroundTasks: [],
-          pullRequests: [
-            { ...persistedLink("merged", at(-10 * 60_000)), source: "stack-dismissed", watch },
-            persistedLink("merged", at(-10 * 60_000)),
-          ],
-        }),
+        shell({ status: "queued", pullRequests: [{ ...watched, source: "stack-dismissed" }] }),
         NOW_MS,
       ),
     ).toBe(true);
