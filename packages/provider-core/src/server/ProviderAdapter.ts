@@ -816,7 +816,14 @@ export interface ProviderAdapterForkThreadInput {
   readonly sourceRunHasAssistantMessage?: Effect.Effect<boolean>;
   /** The message that started the run `providerTurnId` belongs to. */
   readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments"> &
-    Partial<Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource">>;
+    Partial<
+      Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource" | "notification">
+    >;
+  /** Reads the saved messages of an earlier source turn's run and the turn before it. */
+  readonly readEarlierTurn?: (turn: OrchestrationV2ProviderTurn) => Effect.Effect<{
+    readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+    readonly previous: OrchestrationV2ProviderTurn | undefined;
+  }>;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
@@ -925,6 +932,10 @@ export interface ProviderAdapterSessionRuntime {
   readonly canResumeAfterRestart?: boolean;
   /** How long an idle session stays open, when the provider does useful work while idle. */
   readonly idleTimeoutMs?: number;
+  /** A live process can retain its launch token after the instance settings change. */
+  readonly usageLoginForEvent?: (
+    event: ProviderAdapterEvent,
+  ) => ((workspaceKey?: string) => Effect.Effect<boolean>) | undefined;
   /** A running session may outlive the login whose allowance it reports. */
   readonly isUsageLoginCurrent?: (retryLogin?: ServerProviderAuth) => boolean;
   readonly events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>;
@@ -1140,6 +1151,8 @@ export interface ProviderAdapterSessionRuntime {
    * thread cannot leave Working. Marks with `needsUserAction` are then refused.
    */
   readonly holdsTurnForBackgroundWait?: true;
+  /** Time allowed to register a wait. Clearing a wait always uses the default timeout. */
+  readonly backgroundWaitTimeoutMs?: number;
   readonly interruptTurn: (
     input: ProviderAdapterInterruptInput,
   ) => Effect.Effect<void, ProviderAdapterError>;

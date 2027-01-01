@@ -2441,6 +2441,23 @@ describe("streaming v2 row projection", () => {
       );
       expect(previous.rows).toEqual(deriveMessagesTimelineRows(previous.input));
     };
+    const history = projection.rows[0];
+    const tool = initial.visibleTurnItems[4]!;
+    const id = TurnItemId.make("next-tool");
+    const appended = {
+      ...tool,
+      position: 6,
+      sourceItemId: id,
+      item: { ...tool.item, id, ordinal: 8 },
+    };
+    timelineInput = { ...timelineInput, visibleTurnItems: [...initial.visibleTurnItems, appended] };
+    check();
+    expect(projection.rows[0]).toBe(history);
+    const late = { ...appended, item: { ...appended.item, runId: initial.historyRunId } };
+    timelineInput = { ...timelineInput, visibleTurnItems: [...initial.visibleTurnItems, late] };
+    check();
+    timelineInput = initial.timelineInput;
+    check();
     timelineInput = {
       ...timelineInput,
       visibleTurnItems: timelineInput.visibleTurnItems.map((row) =>

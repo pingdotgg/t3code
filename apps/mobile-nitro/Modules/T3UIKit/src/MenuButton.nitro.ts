@@ -19,6 +19,8 @@ export declare class MenuButton extends View {
   opensOnLongPress: boolean;
   /** A change closes an open menu, e.g. a recycled cell showing another item. */
   resetKey: string;
+  /** Ignores touches, and is read as a disabled button. */
+  disabled: boolean;
   setOnSelect(listener: ((id: string) => void) | undefined): void;
   setOnPress(listener: (() => void) | undefined): void;
 }

@@ -4,6 +4,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.widget.Button
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
@@ -31,6 +32,12 @@ private constructor(
       if (field == value) return
       field = value
       openMenu?.dismiss()
+    }
+
+  override var disabled: Boolean = false
+    set(value) {
+      field = value
+      nativeState.view.isEnabled = !value
     }
 
   private var onSelectListener: Callback<(id: String) -> Unit>? = null
@@ -119,7 +126,10 @@ private constructor(
 
   companion object : HybridMenuButtonSpec.Companion {
     override fun constructor(): HybridMenuButton {
-      val view = NitroViewGroup(AndroidHost.context)
+      val view =
+        object : NitroViewGroup(AndroidHost.context) {
+          override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+        }
       return HybridMenuButton(ViewState(view))
     }
   }

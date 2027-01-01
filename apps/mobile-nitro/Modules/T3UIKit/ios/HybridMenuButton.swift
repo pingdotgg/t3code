@@ -26,6 +26,10 @@ final class HybridMenuButton: HybridMenuButtonSpec {
     didSet { if resetKey != oldValue { view.contextMenuInteraction?.dismissMenu() } }
   }
 
+  var disabled: Bool = false {
+    didSet { view.isEnabled = !disabled }
+  }
+
   func setOnSelect(listener: (any Callback<(String), Void>)?) throws {
     view.onSelect = listener
   }
