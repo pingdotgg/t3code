@@ -42,12 +42,16 @@ class T3WebSocketModule : Module() {
 
     OnDestroy {
       dispatcher.cancelAll()
-      for (socket in adopted.values) socket.socket.cancel()
+      for (socket in adopted.values) socket.abandon()
       adopted.clear()
     }
 
     Function("rememberEarlySocket") { url: String ->
       appContext.reactContext?.let { EarlySockets.remember(it, url) }
+    }
+
+    Function("clearEarlySockets") {
+      appContext.reactContext?.let(EarlySockets::clear)
     }
 
     // The functions below are only for a socket from before JavaScript, by the id this returns.

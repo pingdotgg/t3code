@@ -15,10 +15,16 @@ internal data class EarlySocketTarget(val url: String, val accessToken: String)
 
 /**
  * Picks the sockets to open before JavaScript runs. The URLs are hints without a credential: the
- * token comes from the connection catalog, so a sign-out or a removed machine needs no clean-up here.
+ * token comes from the connection catalog.
  */
 internal object EarlySocketPlan {
-  fun targets(urls: Collection<String>, catalog: JSONObject, nowMs: Long): List<EarlySocketTarget> {
+  /** [accountId] is the saved T3 Connect account, blank from the moment it signs out. */
+  fun targets(
+    urls: Collection<String>,
+    catalog: JSONObject,
+    accountId: String?,
+    nowMs: Long
+  ): List<EarlySocketTarget> {
     val disabled = catalog.optJSONArray("disabledEnvironmentIds") ?: JSONArray()
     val disabledIds = (0 until disabled.length()).map(disabled::optString)
     val lastRoutes = catalog.objects("lastConnectedRoutes").map {
@@ -34,22 +40,30 @@ internal object EarlySocketPlan {
       // Only TLS proves which machine answers. A LAN address can be another one's by now.
       val origin = tlsOrigin(url) ?: return@mapNotNull null
       profiles.filter { tlsOrigin(it.optString("wsBaseUrl")) == origin }
-        .mapNotNull { credential(catalog, it) }
+        .mapNotNull { credential(catalog, it, accountId) }
         .find { it.optLong("expiresAtEpochMs") - nowMs >= MIN_TOKEN_LIFE_MS }
         ?.let { EarlySocketTarget(url, it.getString("accessToken")) }
     }
   }
 
-  private fun credential(catalog: JSONObject, profile: JSONObject): JSONObject? =
-    if (profile.optString("authorization") == "t3-connect") {
+  /** The catalog drops an account's tokens only some time after the account itself is gone. */
+  private fun credential(catalog: JSONObject, profile: JSONObject, accountId: String?) = when {
+    profile.optString("authorization") == "t3-connect" -> {
       val environmentId = profile.optString("environmentId")
-      catalog.objects("remoteDpopTokens").find { it.optString("environmentId") == environmentId }
-    } else {
+      catalog.objects("remoteDpopTokens").find {
+        it.optString("environmentId") == environmentId &&
+          !accountId.isNullOrEmpty() && it.optString("accountId") == accountId
+      }
+    }
+    // This profile names no account, so a switch is covered by clearing the saved URLs.
+    profile.optString("pairedOver") == "t3-connect" && accountId.isNullOrEmpty() -> null
+    else -> {
       val id = credentialId(profile.optString("connectionId"))
       catalog.objects("credentials").find { it.optString("connectionId") == id }
         ?.optJSONObject("credential")
         ?.takeIf { it.optString("_tag") == "DpopConnectionCredential" }
     }
+  }
 
   /** `credentialConnectionId` of client-runtime: a learned route borrows a paired route's token. */
   private fun credentialId(routeId: String) =

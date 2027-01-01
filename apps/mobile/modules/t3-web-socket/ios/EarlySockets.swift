@@ -4,31 +4,36 @@ import Security
 import T3NativeControls
 import UIKit
 
-struct EarlySocketTarget: Equatable {
+struct EarlySocketTarget {
   let url: URL
   let accessToken: String
 }
 
 /// Picks the sockets to open before JavaScript runs. The URLs are hints without a credential: the
-/// token comes from the connection catalog, so a sign-out or a removed machine needs no clean-up here.
+/// token comes from the connection catalog.
 enum EarlySocketPlan {
   /// JavaScript renews a token 60 s before it expires, so one older than this would not be adopted.
   private static let minTokenLifeMs = 90_000.0
 
-  static func targets(urls: [String], catalog: [String: Any], nowMs: Double) -> [EarlySocketTarget] {
+  /// `accountId` is the saved T3 Connect account, blank from the moment it signs out.
+  static func targets(
+    urls: [String], catalog: [String: Any], accountId: String?, nowMs: Double
+  ) -> [EarlySocketTarget] {
     let profiles = objects(catalog, "profiles").filter { $0["_tag"] as? String == "BearerConnectionProfile" }
     return urls.compactMap { text in
       // Only TLS proves which machine answers. A LAN address can be another one's by now.
       guard let origin = tlsOrigin(text), let url = URL(string: text) else { return nil }
       for profile in profiles where tlsOrigin(profile["wsBaseUrl"] as? String ?? "") == origin {
-        if let token = token(catalog, profile, nowMs) { return EarlySocketTarget(url: url, accessToken: token) }
+        if let token = token(catalog, profile, accountId ?? "", nowMs) { return EarlySocketTarget(url: url, accessToken: token) }
       }
       return nil
     }
   }
 
   /// The profile's token, if its machine is on and connected over this route last.
-  private static func token(_ catalog: [String: Any], _ profile: [String: Any], _ nowMs: Double) -> String? {
+  private static func token(
+    _ catalog: [String: Any], _ profile: [String: Any], _ accountId: String, _ nowMs: Double
+  ) -> String? {
     guard let environmentId = profile["environmentId"] as? String,
       let routeId = profile["connectionId"] as? String,
       !(catalog["disabledEnvironmentIds"] as? [String] ?? []).contains(environmentId),
@@ -36,9 +41,16 @@ enum EarlySocketPlan {
         $0["environmentId"] as? String == environmentId && $0["routeId"] as? String == routeId
       })
     else { return nil }
+    // The catalog drops an account's tokens only some time after the account itself is gone.
     let credential: [String: Any]?
     if profile["authorization"] as? String == "t3-connect" {
-      credential = objects(catalog, "remoteDpopTokens").first { $0["environmentId"] as? String == environmentId }
+      credential = objects(catalog, "remoteDpopTokens").first {
+        $0["environmentId"] as? String == environmentId
+          && !accountId.isEmpty && $0["accountId"] as? String == accountId
+      }
+    } else if profile["pairedOver"] as? String == "t3-connect", accountId.isEmpty {
+      // This profile names no account, so a switch is covered by clearing the saved URLs.
+      credential = nil
     } else {
       credential = objects(catalog, "credentials")
         .first { $0["connectionId"] as? String == credentialId(routeId) }
@@ -104,8 +116,9 @@ enum EarlySocketPlan {
 }
 
 /// Opens last launch's sockets while JavaScript still loads.
-final class EarlySockets {
-  struct Waiting {
+/// `lock` guards all of its state.
+final class EarlySockets: @unchecked Sendable {
+  struct Waiting: Sendable {
     let url: URL
     let authorization: String
     let task: URLSessionWebSocketTask
@@ -117,10 +130,12 @@ final class EarlySockets {
   private static let adoptWithin = Duration.seconds(8)
   private static let defaultsKey = "t3.early-sockets"
   private static let catalogKey = "t3code.connection-catalog.v1"
+  private static let accountKey = "t3code.cloud.relay-account"
   private static let proofKey = "t3code.cloud.dpop-proof-key"
 
   private let lock = NSLock()
   private var waiting: [Waiting] = []
+  private var wanted = false
 
   /// Keeps the latest URL for each host.
   static func remember(_ url: String) {
@@ -131,15 +146,31 @@ final class EarlySockets {
     UserDefaults.standard.set(urls, forKey: defaultsKey)
   }
 
+  /// For an account that leaves.
+  static func clear() {
+    UserDefaults.standard.removeObject(forKey: defaultsKey)
+    shared.stop()
+  }
+
+  /// Also for a dial that is still reading its credentials.
+  func stop() {
+    lock.withLock { wanted = false }
+    closeWaiting()
+  }
+
   func start() {
+    lock.withLock { wanted = true }
     let urls = UserDefaults.standard.dictionary(forKey: Self.defaultsKey) as? [String: String] ?? [:]
     guard !urls.isEmpty else { return }
     DispatchQueue.global(qos: .userInitiated).async {
       // An unreadable store or key leaves the connect to JavaScript, which reports it.
-      guard let catalog = readSecureStore(Self.catalogKey) else { return }
+      guard let catalog = readJSON(Self.catalogKey) else { return }
+      let accountId = readSecureStore(Self.accountKey).flatMap { String(data: $0, encoding: .utf8) }
       let nowMs = Date().timeIntervalSince1970 * 1_000
-      let targets = EarlySocketPlan.targets(urls: Array(urls.values), catalog: catalog, nowMs: nowMs)
-      guard !targets.isEmpty, let key = readSecureStore(Self.proofKey) else { return }
+      let targets = EarlySocketPlan.targets(
+        urls: Array(urls.values), catalog: catalog, accountId: accountId, nowMs: nowMs
+      )
+      guard !targets.isEmpty, let key = readJSON(Self.proofKey) else { return }
       for target in targets {
         guard let proof = try? EarlySocketPlan.proof(
           key: key, target: target, nowMs: nowMs, id: UUID().uuidString.lowercased()
@@ -155,12 +186,14 @@ final class EarlySockets {
     let (task, delegate) = makeSocketTask(
       url: target.url, protocols: [], headers: ["authorization": authorization, "dpop": proof], module: nil
     )
-    lock.withLock {
+    let waits = lock.withLock { () -> Bool in
+      guard wanted else { return false }
       waiting.append(Waiting(
         url: target.url, authorization: authorization, task: task, delegate: delegate, since: .now
       ))
+      return true
     }
-    task.resume()
+    if waits { task.resume() } else { task.cancel() }
   }
 
   /// The socket that `url` and `authorization` would open again, if it is still good.
@@ -190,8 +223,8 @@ final class EarlySockets {
   }
 }
 
-/// Reads JSON that expo-secure-store saved with its default options, which needs JavaScript otherwise.
-private func readSecureStore(_ key: String) -> [String: Any]? {
+/// Reads what expo-secure-store saved with its default options, which needs JavaScript otherwise.
+private func readSecureStore(_ key: String) -> Data? {
   let query: [CFString: Any] = [
     kSecClass: kSecClassGenericPassword,
     kSecAttrService: "app:no-auth",
@@ -200,28 +233,41 @@ private func readSecureStore(_ key: String) -> [String: Any]? {
     kSecReturnData: true,
   ]
   var item: CFTypeRef?
-  guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data
-  else { return nil }
-  return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+  guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
+  return item as? Data
+}
+
+private func readJSON(_ key: String) -> [String: Any]? {
+  readSecureStore(key).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
 }
 
 public final class EarlySocketsSubscriber: ExpoAppDelegateSubscriber {
-  private var observer: NSObjectProtocol?
+  private var started = false
 
   public func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
-    // A push or a background task launches the app too, and needs no socket. Only a launch the
-    // user sees connects a scene, right after this.
-    observer = NotificationCenter.default.addObserver(
-      forName: UIScene.willConnectNotification, object: nil, queue: nil
-    ) { [weak self] _ in
-      guard let self, let observer = self.observer else { return }
-      NotificationCenter.default.removeObserver(observer)
-      self.observer = nil
-      EarlySockets.shared.start()
-    }
+    let center = NotificationCenter.default
+    center.addObserver(
+      self, selector: #selector(sceneWillEnterForeground),
+      name: UIScene.willEnterForegroundNotification, object: nil
+    )
+    center.addObserver(
+      self, selector: #selector(sceneDidEnterBackground),
+      name: UIScene.didEnterBackgroundNotification, object: nil
+    )
     return true
+  }
+
+  /// A push or a background task launches the app too, and can connect a scene, but needs no socket.
+  @objc private func sceneWillEnterForeground() {
+    guard !started else { return }
+    started = true
+    EarlySockets.shared.start()
+  }
+
+  @objc private func sceneDidEnterBackground() {
+    EarlySockets.shared.stop()
   }
 }

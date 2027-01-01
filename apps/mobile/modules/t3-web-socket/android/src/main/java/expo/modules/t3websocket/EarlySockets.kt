@@ -1,5 +1,6 @@
 package expo.modules.t3websocket
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -29,6 +30,7 @@ internal class EarlySocket(
   private val held = ArrayDeque<Pair<String, Map<String, Any?>>>()
   private var events: SocketEvents? = null
   private var open = false
+  private var abandoned = false
   lateinit var socket: WebSocket
 
   /** Ended sockets are not adopted, so JavaScript dials as it would have. */
@@ -38,8 +40,19 @@ internal class EarlySocket(
 
   /** Sends what happened so far, then every later event, in order. */
   fun deliverTo(events: SocketEvents) = synchronized(lock) {
+    if (abandoned) return
     while (held.isNotEmpty()) held.removeFirst().let { (name, body) -> events(name, body) }
     this.events = events
+  }
+
+  /** Cancels without another event, also if [deliverTo] is still to come. */
+  fun abandon() {
+    synchronized(lock) {
+      abandoned = true
+      events = null
+      held.clear()
+    }
+    socket.cancel()
   }
 
   fun close(code: Int, reason: String) {
@@ -48,6 +61,7 @@ internal class EarlySocket(
   }
 
   private fun emit(name: String, vararg body: Pair<String, Any?>) {
+    if (abandoned) return
     val event = mapOf("id" to id, *body)
     val events = events
     if (events == null) held.addLast(name to event) else events(name, event)
@@ -102,20 +116,28 @@ internal class EarlySockets(
   private val ids = AtomicInteger(1)
   private val waiting = mutableListOf<Waiting>()
 
+  /** A target that fails leaves the others, and its own connect to JavaScript. */
   fun open(targets: List<EarlySocketTarget>, proof: (EarlySocketTarget) -> String) {
     if (targets.isEmpty()) return
     val client = client()
-    for (target in targets) {
-      val socket = EarlySocket(ids.getAndIncrement(), target.url, "DPoP ${target.accessToken}")
-      val request = Request.Builder()
-        .url(target.url)
-        .header("authorization", socket.authorization)
-        .header("dpop", proof(target))
-        .build()
-      socket.socket = client.newWebSocket(request, socket)
-      synchronized(waiting) { waiting += Waiting(socket, network(), now()) }
-    }
-    executor.schedule(::closeWaiting, adoptWithinMs, TimeUnit.MILLISECONDS)
+    for (target in targets) runCatching { open(client, target, proof(target)) }
+  }
+
+  private fun open(client: OkHttpClient, target: EarlySocketTarget, proof: String) {
+    val socket = EarlySocket(ids.getAndIncrement(), target.url, "DPoP ${target.accessToken}")
+    val request = Request.Builder()
+      .url(target.url)
+      .header("authorization", socket.authorization)
+      .header("dpop", proof)
+      .build()
+    socket.socket = client.newWebSocket(request, socket)
+    val entry = Waiting(socket, network(), now())
+    synchronized(waiting) { waiting += entry }
+    executor.schedule(
+      { if (synchronized(waiting) { waiting.remove(entry) }) socket.close(1000, "") },
+      adoptWithinMs,
+      TimeUnit.MILLISECONDS
+    )
   }
 
   /** The socket that [url] and [authorization] would open again, if it is still good. */
@@ -138,7 +160,7 @@ internal class EarlySockets(
     events: SocketEvents
   ) = executor.execute { socket.deliverTo(events) }
 
-  private fun closeWaiting() {
+  fun closeWaiting() {
     val unused = synchronized(waiting) { waiting.toList().also { waiting.clear() } }
     for (entry in unused) entry.socket.close(1000, "")
   }
@@ -146,16 +168,23 @@ internal class EarlySockets(
   companion object {
     private const val PREFERENCES = "t3.early-sockets"
     private const val CATALOG_KEY = "t3code.connection-catalog.v1"
+    private const val ACCOUNT_KEY = "t3code.cloud.relay-account"
     private const val PROOF_KEY = "t3code.cloud.dpop-proof-key"
 
     @Volatile
     var launched: EarlySockets? = null
       private set
 
+    /** A push or a background job starts the process too, and needs no socket. */
+    private fun isForeground(): Boolean {
+      val process = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)
+      return process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
     fun start(context: Context) {
       val urls =
         preferences(context).all.values.filterIsInstance<String>()
-      if (urls.isEmpty()) return
+      if (urls.isEmpty() || !isForeground()) return
       val connectivity = context.getSystemService(ConnectivityManager::class.java)
       val executor = Executors.newSingleThreadScheduledExecutor { Thread(it, "t3-early-sockets") }
       val sockets = EarlySockets(executor, network = { connectivity?.activeNetwork })
@@ -164,10 +193,17 @@ internal class EarlySockets(
         // An unreadable store or key leaves the connect to JavaScript, which reports it.
         runCatching {
           val catalog = readSecureStore(context, CATALOG_KEY) ?: return@execute
-          val targets =
-            EarlySocketPlan.targets(urls, JSONObject(catalog), System.currentTimeMillis())
+          val accountId = readSecureStore(context, ACCOUNT_KEY)
+          val targets = EarlySocketPlan.targets(
+            urls,
+            JSONObject(catalog),
+            accountId,
+            System.currentTimeMillis()
+          )
           if (targets.isEmpty()) return@execute
           val key = JSONObject(readSecureStore(context, PROOF_KEY) ?: return@execute)
+          // The reads take a while, and the user can have left.
+          if (!isForeground()) return@execute
           sockets.open(targets) {
             EarlySocketPlan.proof(key, it, System.currentTimeMillis(), UUID.randomUUID().toString())
           }
@@ -182,6 +218,12 @@ internal class EarlySockets(
     fun remember(context: Context, url: String) {
       val origin = EarlySocketPlan.tlsOrigin(url) ?: return
       preferences(context).edit().putString(origin, url).apply()
+    }
+
+    /** For an account that leaves. On disk before this returns, as the app can end right after. */
+    fun clear(context: Context) {
+      preferences(context).edit().clear().commit()
+      launched?.closeWaiting()
     }
   }
 }

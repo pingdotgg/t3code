@@ -14,3 +14,16 @@ export function rememberEarlySocket(
   if (!url.startsWith("wss:") || headers?.authorization?.startsWith("DPoP ") !== true) return;
   socket.addEventListener("open", () => native.rememberEarlySocket?.(url), { once: true });
 }
+
+/**
+ * Called when the signed-in account changes, before the catalog drops its tokens, so that a launch
+ * in between opens nothing for it. Not through `expo`, which Node tests cannot load.
+ */
+export function clearEarlySockets(): void {
+  const { expo } = globalThis as {
+    readonly expo?: {
+      readonly modules?: { readonly T3WebSocket?: { clearEarlySockets?(): void } };
+    };
+  };
+  expo?.modules?.T3WebSocket?.clearEarlySockets?.();
+}

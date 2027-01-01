@@ -1,6 +1,7 @@
 import { createRelaySessionRestore } from "@t3tools/client-runtime/relay";
 import * as SecureStore from "expo-secure-store";
 
+import { clearEarlySockets } from "../../native/nativeBootstrap";
 import { appAtomRegistry } from "../../state/atom-registry";
 
 const RELAY_ACCOUNT_KEY = "t3code.cloud.relay-account";
@@ -11,7 +12,13 @@ const RELAY_ACCOUNT_KEY = "t3code.cloud.relay-account";
  */
 export const relaySessionRestore = createRelaySessionRestore(appAtomRegistry, {
   get: () => SecureStore.getItem(RELAY_ACCOUNT_KEY),
-  set: (accountId) => SecureStore.setItem(RELAY_ACCOUNT_KEY, accountId),
+  set: (accountId) => {
+    clearEarlySockets();
+    SecureStore.setItem(RELAY_ACCOUNT_KEY, accountId);
+  },
   // Deleting is asynchronous and could land after the next account's save.
-  remove: () => SecureStore.setItem(RELAY_ACCOUNT_KEY, ""),
+  remove: () => {
+    clearEarlySockets();
+    SecureStore.setItem(RELAY_ACCOUNT_KEY, "");
+  },
 });

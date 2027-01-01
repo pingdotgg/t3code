@@ -1,7 +1,8 @@
 import ExpoModulesCore
 import Foundation
 
-private final class Connection {
+/// The module's lock guards it.
+private final class Connection: @unchecked Sendable {
   let id: Int
   var task: URLSessionWebSocketTask?
   var finished = false
@@ -16,7 +17,8 @@ private final class Connection {
 /// A WebSocket client that offers permessage-deflate. React Native's SocketRocket never does,
 /// so a large snapshot reached an iPhone uncompressed. URLSession offers the extension on every
 /// handshake with no public switch, which is what we want here.
-public final class T3WebSocketModule: Module {
+/// `lock` guards all of its state.
+public final class T3WebSocketModule: Module, @unchecked Sendable {
   private var connections: [Int: Connection] = [:]
   private var nextId = 1
   private let lock = NSLock()
@@ -36,6 +38,10 @@ public final class T3WebSocketModule: Module {
 
     Function("rememberEarlySocket") { (url: String) in
       EarlySockets.remember(url)
+    }
+
+    Function("clearEarlySockets") {
+      EarlySockets.clear()
     }
 
     Function("sendText") { (id: Int, text: String) in
@@ -206,14 +212,14 @@ func makeSocketTask(
   return (task, delegate)
 }
 
-final class SessionDelegate: NSObject, URLSessionWebSocketDelegate {
+/// Its state is used only on `queue`, after `init`.
+final class SessionDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
   static let queue: OperationQueue = {
     let queue = OperationQueue()
     queue.maxConcurrentOperationCount = 1
     return queue
   }()
 
-  // Both only change on `queue`.
   private weak var module: T3WebSocketModule?
   /// What happened before JavaScript took this socket over. Nil once it has an owner.
   private var held: [(T3WebSocketModule) -> Void]?

@@ -27,7 +27,7 @@ class EarlySocketPlanTest {
       ],
       "credentials": [{"connectionId": "paired",
         "credential": {"_tag": "DpopConnectionCredential", "accessToken": "paired-token", "expiresAtEpochMs": $expiresAt}}],
-      "remoteDpopTokens": [{"environmentId": "env", "accessToken": "connect-token", "expiresAtEpochMs": $expiresAt}],
+      "remoteDpopTokens": [{"environmentId": "env", "accountId": "me", "accessToken": "connect-token", "expiresAtEpochMs": $expiresAt}],
       "disabledEnvironmentIds": [],
       "lastConnectedRoutes": [
         {"environmentId": "env", "routeId": "learned:env:https://mac.tail1234.ts.net@paired"}
@@ -36,8 +36,8 @@ class EarlySocketPlanTest {
     """
   )
 
-  private fun tokens(catalog: JSONObject, url: String = URL) =
-    EarlySocketPlan.targets(listOf(url), catalog, NOW).map { it.accessToken }
+  private fun tokens(catalog: JSONObject, url: String = URL, account: String? = "me") =
+    EarlySocketPlan.targets(listOf(url), catalog, account, NOW).map { it.accessToken }
 
   @Test
   fun takesTheTokenOfTheRouteThatConnectedLast() {
@@ -46,6 +46,23 @@ class EarlySocketPlanTest {
     connect.getJSONArray("profiles").getJSONObject(0).put("authorization", "t3-connect")
     assertEquals(listOf("connect-token"), tokens(connect))
     assertEquals(emptyList<String>(), tokens(catalog().apply { remove("lastConnectedRoutes") }))
+  }
+
+  /** Signing out blanks the saved account first. The catalog still holds its tokens for a while. */
+  @Test
+  fun leavesTheTokensOfAnAccountThatIsGone() {
+    for (name in listOf("authorization", "pairedOver")) {
+      val catalog = catalog()
+      catalog.getJSONArray("profiles").getJSONObject(0).put(name, "t3-connect")
+      assertEquals(1, tokens(catalog).size)
+      assertEquals(emptyList<String>(), tokens(catalog, account = ""))
+      assertEquals(emptyList<String>(), tokens(catalog, account = null))
+    }
+    val switched = catalog()
+    switched.getJSONArray("profiles").getJSONObject(0).put("authorization", "t3-connect")
+    assertEquals(emptyList<String>(), tokens(switched, account = "someone-else"))
+    // A machine paired directly belongs to no account.
+    assertEquals(listOf("paired-token"), tokens(catalog(), account = ""))
   }
 
   @Test

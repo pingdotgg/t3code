@@ -1,5 +1,6 @@
 package expo.modules.t3websocket
 
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -80,10 +81,28 @@ class EarlySocketsTest {
   @Test
   fun closesASocketNobodyAdopts() {
     val sockets = EarlySockets(executor, adoptWithinMs = 1_000)
-    sockets.start()
+    // A later target that fails must not leave this one open.
+    sockets.open(listOf(EarlySocketTarget(url, "token"), EarlySocketTarget(url, "bad"))) {
+      check(it.accessToken != "bad")
+      "proof"
+    }
     assertNotNull(serverOpened.poll(5, TimeUnit.SECONDS))
     assertEquals(1000, serverClosed.poll(5, TimeUnit.SECONDS))
     assertNull(sockets.adopt(url, "DPoP token"))
+  }
+
+  @Test
+  fun staysSilentOnceAbandoned() {
+    val sockets = EarlySockets(executor, adoptWithinMs = 60_000)
+    sockets.start()
+    assertNotNull(serverOpened.poll(5, TimeUnit.SECONDS))
+    val socket = sockets.adopt(url, "DPoP token")!!
+    socket.abandon()
+    val events = LinkedBlockingQueue<String>()
+    sockets.deliver(socket) { name, _ -> events.put(name) }
+    socket.onFailure(socket.socket, IOException("Canceled"), null)
+    executor.submit {}.get(5, TimeUnit.SECONDS)
+    assertEquals(0, events.size)
   }
 
   @Test
