@@ -115,11 +115,16 @@ export function usePullRequestCompletions(input: {
     select: (completion: PullRequestCompletion) => {
       if (trigger === null || caret === null) return;
       const next = insertPullRequestCompletion(caret.text, trigger, completion.token);
-      // The native edit reports itself through onTextChanged; setText would clear undo.
-      if (ref.current?.isFocused !== true || !replaceFocusedText(next.edit)) {
-        ref.current?.setText(next.text);
+      // Scrolling to the suggestions blurs the field, and the native edit needs focus for a moment.
+      const field = ref.current;
+      const blurred = field?.isFocused === false;
+      if (blurred) field.focus();
+      // The edit reports itself through onTextChanged; setText would clear the undo history.
+      if (!replaceFocusedText(next.edit)) {
+        field?.setText(next.text);
         input.onChangeText(next.text);
       }
+      if (blurred) field.blur();
       setClosed(next.stillTriggers ? { text: next.text, rangeStart: trigger.rangeStart } : null);
       setCaret({ text: next.text, at: next.cursor });
     },
