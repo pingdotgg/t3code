@@ -89,10 +89,11 @@ export function normalizeBitbucketPullRequestRecord(
   const headRepositoryOwnerLogin = raw.source.repository
     ? repositoryOwner(raw.source.repository)
     : null;
+  // Unknown when either side is unnamed: callers treat a known same-repository head differently.
   const isCrossRepository =
-    headRepositoryNameWithOwner !== null &&
-    baseRepositoryNameWithOwner !== null &&
-    headRepositoryNameWithOwner !== baseRepositoryNameWithOwner;
+    headRepositoryNameWithOwner !== null && baseRepositoryNameWithOwner !== null
+      ? headRepositoryNameWithOwner !== baseRepositoryNameWithOwner
+      : undefined;
 
   return {
     number: raw.id,
@@ -104,7 +105,7 @@ export function normalizeBitbucketPullRequestRecord(
     state: normalizeBitbucketPullRequestState(raw.state),
     ...(raw.draft === true ? { isDraft: true } : {}),
     updatedAt: raw.updated_on ?? Option.none(),
-    ...(isCrossRepository ? { isCrossRepository: true } : {}),
+    ...(isCrossRepository === undefined ? {} : { isCrossRepository }),
     ...(headRepositoryNameWithOwner ? { headRepositoryNameWithOwner } : {}),
     ...(headRepositoryOwnerLogin ? { headRepositoryOwnerLogin } : {}),
   };

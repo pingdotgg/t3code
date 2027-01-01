@@ -184,6 +184,7 @@ function latestOwnedPullRequest(
   thread: ProjectionStore.ProjectionSettlementCandidate,
   links: ReadonlyArray<SettlementPullRequestLink>,
   branchLink: SettlementPullRequestLink | undefined,
+  branchLinkKeys: ReadonlyArray<string>,
 ) {
   const owns = threadOwnsPullRequest(thread, branchLink);
   if (!links.some(owns)) return null;
@@ -198,11 +199,15 @@ function latestOwnedPullRequest(
   if (latest.snapshot === null) return null;
   const branch = thread.branchPullRequest;
   // A choice about the branch's pull request can be saved under either name of a moved repository.
-  const keys =
-    branch != null && isBranchPullRequestLink(latest, branch)
-      ? [...new Set([threadPullRequestKeyOf(latest), ...settlementKeysOfReference(branch)])]
-      : [threadPullRequestKeyOf(latest)];
-  return { ...latest.snapshot, keys };
+  // The lookup that found `branchLink` knows both before discovery saves the branch reference.
+  const keys = new Set([
+    threadPullRequestKeyOf(latest),
+    ...(latest === branchLink ? branchLinkKeys : []),
+    ...(branch != null && isBranchPullRequestLink(latest, branch)
+      ? settlementKeysOfReference(branch)
+      : []),
+  ]);
+  return { ...latest.snapshot, keys: [...keys] };
 }
 
 function needsPullRequestLookup(thread: ProjectionStore.ProjectionSettlementCandidate): boolean {
@@ -363,7 +368,9 @@ export function resolveAutoSettlementAt(input: {
   if (hasUnfinishedLink) {
     pullRequest = null;
   } else if (links.length > 0) {
-    pullRequest = latestOwnedPullRequest(thread, links, branchLink) ?? input.pullRequest;
+    pullRequest =
+      latestOwnedPullRequest(thread, links, branchLink, input.pullRequest?.keys ?? []) ??
+      input.pullRequest;
   }
   if (!isAutoSettlementCandidate(thread, input.nowMs)) return null;
   const activityAtMs = threadActivityAtMs(thread);

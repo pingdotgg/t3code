@@ -279,6 +279,26 @@ describe("resolveAutoSettlementAt", () => {
           thread: { ...thread, settleOnMerge: { [`github.com/${chosen}/repo#42`]: false } },
         }),
       ).toBeNull();
+      // A branch lookup can find the link before discovery saves the branch reference.
+      const lookup = {
+        ...input,
+        thread: { ...thread, branchPullRequest: null },
+        pullRequest: {
+          state: "merged" as const,
+          mergedAt: DateTime.formatIso(at(-1_000)),
+          keys: ["github.com/new/repo#42", "github.com/old/repo#42"],
+          explicitlyLinked: true,
+        },
+      };
+      expect(ThreadSettlementService.resolveAutoSettlementAt(lookup)).toEqual(
+        thread.latestRunCompletedAt,
+      );
+      expect(
+        ThreadSettlementService.resolveAutoSettlementAt({
+          ...lookup,
+          thread: { ...lookup.thread, settleOnMerge: { [`github.com/${chosen}/repo#42`]: false } },
+        }),
+      ).toBeNull();
     }
   });
 
