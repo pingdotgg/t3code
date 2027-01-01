@@ -14,6 +14,11 @@ import {
 import { SERVER_SETTINGS_DEFAULTS_DIGEST } from "@t3tools/contracts/settings";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import {
+  decodeSocketFrames,
+  SOCKET_FRAME_CODECS_QUERY_PARAM,
+  SOCKET_ZSTD_CODEC,
+} from "@t3tools/shared/socketFrameCodec";
+import {
   DEFAULT_SOCKET_ACK_WINDOW,
   joinSocketFrameParts,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
@@ -46,6 +51,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
 import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
+import { SocketZstdDecoder } from "./socketZstdDecoder.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
   ConnectionAttemptError,
@@ -458,6 +464,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
 ) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
+  // Unset once it fails, so a broken decoder costs one reconnect instead of a reconnect loop.
+  let zstdDecoder = yield* SocketZstdDecoder;
   const cacheStore = yield* Effect.serviceOption(Persistence.EnvironmentCacheStore);
   const keybindingsOverridesOnly =
     options.omitKeybindings !== true && options.keybindingsOverridesOnly === true;
@@ -596,15 +604,25 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       });
       return socket;
     };
+    const openZstdDecoder = zstdDecoder;
     const socketUrl = withSearchParams(connection.socketUrl, {
       [SOCKET_FRAME_PARTS_QUERY_PARAM]: "1",
       [SOCKET_ACK_WINDOW_QUERY_PARAM]: String(DEFAULT_SOCKET_ACK_WINDOW),
+      ...(openZstdDecoder && { [SOCKET_FRAME_CODECS_QUERY_PARAM]: SOCKET_ZSTD_CODEC }),
     });
     const layerSocket = Layer.effect(
       Socket.Socket,
       Effect.gen(function* () {
         const clock = yield* Clock.Clock;
-        const socket = joinSocketFrameParts(yield* Effect.service(Socket.Socket));
+        const opened = yield* Effect.service(Socket.Socket);
+        // The server compresses each part after splitting, so frames are decoded before joining.
+        const socket = joinSocketFrameParts(
+          openZstdDecoder === undefined
+            ? opened
+            : decodeSocketFrames(opened, openZstdDecoder, () => {
+                zstdDecoder = undefined;
+              }),
+        );
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
           pingTimeout,

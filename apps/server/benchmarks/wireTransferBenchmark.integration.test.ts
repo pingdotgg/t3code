@@ -99,6 +99,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as ServerHttp from "../src/http.ts";
+import { RPC_WEBSOCKET_OPTIONS } from "../src/rpcFrameSocket.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
@@ -1122,7 +1123,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             NodeHttpServer.layer(NodeHttp.createServer, {
               host: "127.0.0.1",
               port: 0,
-              websocket: { perMessageDeflate: true },
+              websocket: RPC_WEBSOCKET_OPTIONS,
             }),
           ),
         ),
@@ -1151,6 +1152,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           cookie: "",
           perMessageDeflate: remote,
           frameParts: true,
+          zstdFrames: remote,
         }).pipe(
           Effect.tap((socket) =>
             Effect.sync(() => {
