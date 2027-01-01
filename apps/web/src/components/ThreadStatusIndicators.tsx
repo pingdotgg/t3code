@@ -69,6 +69,7 @@ import { useEnvironmentQuery } from "../state/query";
 import {
   linkedPullRequestDetailAtom,
   useLinkedThreadPullRequestSummary,
+  useRepositoryLabel,
   useSharedPullRequestSummary,
   useSharedThreadPullRequestBadge,
 } from "../state/pullRequests";
@@ -940,11 +941,17 @@ function LinkedPullRequestMiniListItem({
 }) {
   const m = useMessages();
   const pr = useLinkedPullRequestStatus(environmentId, projectId, line.link)?.pr ?? null;
+  const repository = useRepositoryLabel({
+    environmentId,
+    projectId,
+    host: line.link.host,
+    repository: line.link.repository,
+  });
   return (
     <ThreadPullRequestMiniListItem
       number={line.link.number}
       url={line.link.url}
-      title={pr?.title ?? line.link.repository}
+      title={pr?.title ?? repository}
       presentation={
         pr === null
           ? null

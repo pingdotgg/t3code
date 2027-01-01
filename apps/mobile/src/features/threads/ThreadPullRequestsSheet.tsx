@@ -41,7 +41,9 @@ export function ThreadPullRequestsSheet(
     project: selectedThreadProject,
     runtime: selectedEnvironmentRuntime,
   });
-  const rowInputs = { lines, actions };
+  const environmentId = selectedThread?.environmentId ?? "";
+  const projectId = selectedThread?.projectId ?? null;
+  const rowInputs = { lines, actions, environmentId, projectId };
   const term = changeRequestTermKind(actions.terminology);
   const title = gt`${select(
     { term },
@@ -61,6 +63,8 @@ export function ThreadPullRequestsSheet(
         extraData={rowInputs}
         renderItem={({ item, index }) => (
           <LinkedPullRequestRow
+            environmentId={environmentId}
+            projectId={projectId}
             line={item}
             separator={index < lines.length - 1}
             surfaceClassName="text-screen"

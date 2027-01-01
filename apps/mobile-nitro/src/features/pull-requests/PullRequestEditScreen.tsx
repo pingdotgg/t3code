@@ -1,3 +1,4 @@
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { isPullRequestEditValueValid } from "@t3tools/client-runtime/pull-request-editing";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -30,6 +31,7 @@ export function PullRequestEditScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestEdit"];
+  const repositoryName = useRepositoryLabel(params);
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
@@ -131,9 +133,7 @@ export function PullRequestEditScreen() {
         : m(msg("Edit comment"));
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar
-        title={{ text: title, subtitle: `#${params.number} · ${params.repository}` }}
-      />
+      <NavigationBar title={{ text: title, subtitle: `#${params.number} · ${repositoryName}` }} />
       <ScrollPage
         lazy
         gap={12}

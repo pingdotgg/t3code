@@ -30,7 +30,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { cn } from "../../lib/cn";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { useChildThreadInputs } from "../../state/entities";
+import { useChildThreadInputs, useRepositoryLabel } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { environmentThreadShells } from "../../state/threads";
@@ -302,6 +302,8 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 link ? (
                   <WatchRow
                     key={item.taskId}
+                    environmentId={target.environmentId}
+                    projectId={thread?.projectId ?? null}
                     link={link}
                     showRepository={showRepository}
                     onOpen={openPr}
@@ -366,10 +368,14 @@ function BackgroundCommand({
 }
 
 function WatchRow({
+  environmentId,
+  projectId,
   link,
   showRepository,
   onOpen,
 }: {
+  environmentId: EnvironmentId;
+  projectId: string | null;
   link: ThreadPullRequestLink;
   showRepository: boolean;
   onOpen: (url: string) => Promise<boolean>;
@@ -390,14 +396,20 @@ function WatchRow({
       : null;
   const reviewLabel =
     pr?.reviewDecision === "changes-requested" ? review?.accessibleLabel : review?.label;
-  const title = pr?.title ?? `${link.repository} #${link.number}`;
+  const repository = useRepositoryLabel({
+    environmentId,
+    projectId,
+    host: link.host,
+    repository: link.repository,
+  });
+  const title = pr?.title ?? `${repository} #${link.number}`;
   return (
     <Pressable
       accessibilityRole="button"
       onPress={() => void onOpen(link.url)}
       accessibilityLabel={[
         title,
-        link.repository,
+        repository,
         state?.label,
         conflict?.label,
         review?.accessibleLabel,
@@ -426,7 +438,7 @@ function WatchRow({
           />
           {showRepository && pr?.title ? (
             <Text className="shrink text-2xs text-foreground-muted" numberOfLines={1}>
-              {link.repository}
+              {repository}
             </Text>
           ) : null}
           {conflict || review ? (

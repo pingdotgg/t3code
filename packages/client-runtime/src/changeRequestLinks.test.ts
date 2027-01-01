@@ -7,6 +7,7 @@ import {
   findProjectOnChangeRequestHost,
   projectChangeRequestUrl,
   pullRequestReferenceHostTarget,
+  repositoryLabel,
   resolveChangeRequestLinkTarget,
   resolvePullRequestPreviewTarget,
 } from "./changeRequestLinks.ts";
@@ -35,6 +36,47 @@ describe("findProjectOnChangeRequestHost", () => {
         number: 7,
       }),
     ).toBe(backend);
+  });
+});
+
+describe("repositoryLabel", () => {
+  const local = EnvironmentId.make("local");
+  const project = (id: string, environmentId: EnvironmentId, host: string, name: string) => ({
+    id: ProjectId.make(id),
+    environmentId,
+    repositoryIdentity: {
+      canonicalKey: `${host}/${name.toLowerCase()}`,
+      provider: SourceControlProviderKind.make(host === "git.cafe" ? "gitcafe" : "github"),
+      displayName: name,
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: `https://${host}/${name}.git`,
+      },
+    } satisfies RepositoryIdentity,
+  });
+  const link = {
+    environmentId: local,
+    projectId: "own",
+    host: "github.com",
+    repository: "acme/render",
+  };
+
+  it("spells a link's repository as the thread's project does, else as another project", () => {
+    const own = project("own", local, "github.com", "Acme/Render");
+    const sibling = project("sibling", local, "github.com", "ACME/render");
+    expect(repositoryLabel([sibling, own], link)).toBe("Acme/Render");
+    expect(repositoryLabel([sibling, own], { ...link, projectId: "other" })).toBe("ACME/render");
+    expect(repositoryLabel([sibling, own], { ...link, host: undefined })).toBe("Acme/Render");
+  });
+
+  it("keeps the link's spelling when no project in its environment has the repository", () => {
+    const projects = [
+      project("own", local, "git.cafe", "Acme/Render"),
+      project("remote", EnvironmentId.make("remote"), "github.com", "Acme/Render"),
+      project("fork", local, "github.com", "Fork/Render"),
+    ];
+    expect(repositoryLabel(projects, link)).toBe("acme/render");
   });
 });
 

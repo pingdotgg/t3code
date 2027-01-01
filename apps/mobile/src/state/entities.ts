@@ -1,3 +1,7 @@
+import {
+  repositoryLabel,
+  type RepositoryLabelTarget,
+} from "@t3tools/client-runtime/change-request-links";
 import { useAtomValue } from "@effect/atom-react";
 import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
 
@@ -68,6 +72,18 @@ export function waitForProject(
 
 export function useProjects(): ReadonlyArray<EnvironmentProject> {
   return useAtomValue(environmentProjects.projectsAtom);
+}
+
+/** A linked or routed pull request's repository with its project's capitalization. */
+export function useRepositoryLabel({
+  environmentId,
+  projectId,
+  host,
+  repository,
+}: RepositoryLabelTarget): string {
+  return useAtomValue(environmentProjects.projectsAtom, (projects) =>
+    repositoryLabel(projects, { environmentId, projectId, host, repository }),
+  );
 }
 
 export function useThreadShells(): ReadonlyArray<EnvironmentThreadShell> {

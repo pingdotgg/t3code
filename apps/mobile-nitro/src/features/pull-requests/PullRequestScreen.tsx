@@ -1,3 +1,4 @@
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_ACTIVITY_FILTER,
@@ -841,6 +842,7 @@ export function PullRequestScreen() {
   const identity: PullRequestHeaderIdentity | null = pr ?? summary;
   const project = useAtomValue(projectAtomOrNone(params.environmentId, params.projectId));
   // A PR opened from a link may have no summary, so a failed load would leave nothing to link to.
+  const repositoryName = useRepositoryLabel(params);
   const routeLink = pullRequestReferenceHostTarget(params, project?.repositoryIdentity);
   const link =
     identity ??
@@ -1456,8 +1458,8 @@ export function PullRequestScreen() {
                 title={{
                   text: `#${params.number}`,
                   subtitle: connected
-                    ? params.repository
-                    : m(msg`${{ repository: params.repository }} · Offline`),
+                    ? repositoryName
+                    : m(msg`${{ repository: repositoryName }} · Offline`),
                 }}
                 {...(canUseInspector
                   ? {

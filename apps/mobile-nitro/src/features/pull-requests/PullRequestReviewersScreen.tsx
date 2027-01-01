@@ -1,3 +1,4 @@
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   hostReviewerQuery,
@@ -67,6 +68,7 @@ export function PullRequestReviewersScreen() {
   const theme = useTheme();
   const m = useMessages();
   const params = useRoute().params as DetailRoutes["PullRequestReviewers"];
+  const repositoryName = useRepositoryLabel(params);
   const target = pullRequestTarget(params);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
@@ -168,7 +170,7 @@ export function PullRequestReviewersScreen() {
       <NavigationBar
         title={{
           text: m(msg("Request review")),
-          subtitle: `#${params.number} · ${params.repository}`,
+          subtitle: `#${params.number} · ${repositoryName}`,
         }}
         {...(listCandidates
           ? {

@@ -1,3 +1,4 @@
+import { repositoryLabel } from "@t3tools/client-runtime/change-request-links";
 import {
   composerSearchQuery,
   settleComposerSearch,
@@ -948,7 +949,10 @@ function MenuPopover(props: {
               description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
                 entry.repository.toLowerCase() === props.repository?.toLowerCase()
                   ? ""
-                  : `${entry.repository} · `
+                  : `${repositoryLabel(appAtomRegistry.get(environmentProjects.projectsAtom), {
+                      ...entry,
+                      environmentId,
+                    })} · `
               }${entry.title}`,
             }))
           : [

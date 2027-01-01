@@ -1,3 +1,4 @@
+import { useRepositoryLabel } from "../../state/entities";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useAtomRefresh } from "@effect/atom-react";
@@ -78,6 +79,7 @@ export function PullRequestReviewSheet({
   }
 >) {
   const params = route.params;
+  const repositoryName = useRepositoryLabel(params);
   const gt = useGT();
   const m = useMessages();
   const target = pullRequestTarget(params);
@@ -160,7 +162,7 @@ export function PullRequestReviewSheet({
       subtitle={`#${params.number} · ${
         reviewing && reviewedHeadSha
           ? gt`reviewing ${{ sha: reviewedHeadSha.slice(0, 7) }}`
-          : params.repository
+          : repositoryName
       }`}
       busy={submission.busy}
       footer={

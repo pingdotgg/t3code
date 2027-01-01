@@ -14,7 +14,7 @@ import { useId, useRef, useState } from "react";
 import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
-import { linkedPullRequestDetailAtom } from "~/state/pullRequests";
+import { linkedPullRequestDetailAtom, useRepositoryLabel } from "~/state/pullRequests";
 import { environmentThreadShells } from "~/state/threads";
 import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
@@ -112,9 +112,15 @@ function LinkPullRequestPreview({
   const preview = useEnvironmentQuery(
     target !== null && settledUrl === link.url ? linkedPullRequestDetailAtom(target) : null,
   ).data;
+  const repository = useRepositoryLabel({
+    environmentId,
+    projectId: projectId ?? null,
+    host: link.host,
+    repository: link.repository,
+  });
   const identity = (
     <p className="flex min-w-0 items-baseline gap-1 text-muted-foreground text-xs">
-      <MiddleTruncate value={`${link.host}/${link.repository}`} />
+      <MiddleTruncate value={`${link.host}/${repository}`} />
       <span className="shrink-0 tabular-nums">#{link.number}</span>
     </p>
   );

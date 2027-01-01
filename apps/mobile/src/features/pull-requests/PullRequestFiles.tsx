@@ -1,3 +1,4 @@
+import { useRepositoryLabel } from "../../state/entities";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -492,6 +493,7 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+  const repositoryName = useRepositoryLabel(params);
   const files = useChangedFiles(params);
   const { diff, filter, viewed, parsed, loading } = files;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -506,7 +508,7 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader
         title={gt`Changed files`}
-        subtitle={`#${params.number} · ${params.commit?.slice(0, 7) ?? params.repository}`}
+        subtitle={`#${params.number} · ${params.commit?.slice(0, 7) ?? repositoryName}`}
         onClose={() => navigation.goBack()}
         menus={[
           {

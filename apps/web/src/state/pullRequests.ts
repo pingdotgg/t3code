@@ -1,4 +1,8 @@
-import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
+import {
+  findProjectOnChangeRequestHost,
+  repositoryLabel,
+  type RepositoryLabelTarget,
+} from "@t3tools/client-runtime/change-request-links";
 import {
   mergePullRequestLists,
   type MergedPullRequestList,
@@ -893,6 +897,18 @@ export function linkedThreadPullRequestReference(
     own === undefined ? candidates : [own, ...candidates.filter((candidate) => candidate !== own)];
   const projectId = findProjectOnChangeRequestHost(ordered, link)?.id ?? threadProjectId;
   return projectId === null ? null : { projectId, ...link };
+}
+
+/** A linked or routed pull request's repository with its project's capitalization. */
+export function useRepositoryLabel({
+  environmentId,
+  projectId,
+  host,
+  repository,
+}: RepositoryLabelTarget): string {
+  return useAtomValue(environmentProjects.projectsAtom, (projects) =>
+    repositoryLabel(projects, { environmentId, projectId, host, repository }),
+  );
 }
 
 const linkedThreadPullRequestSummaries = Atom.family((key: string) => {

@@ -34,6 +34,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -2263,4 +2264,45 @@ it("attaches a desktop SnapShot to the chat in use, beside or over the main one"
 
   expect(imageNames(sideChatRef)).toEqual(["closed.png", "side.png", "maximized.png"]);
   expect(imageNames(parentRef)).toEqual(["main.png"]);
+});
+
+it("shows a linked pull request's repository with the project's capitalization", async () => {
+  const thread = {
+    ...threadWithHistory("linked-casing", 1),
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "acme/render",
+        number: 7,
+        url: "https://github.com/acme/render/pull/7",
+        source: "manual" as const,
+        linkedAt: "2026-01-01T00:00:00.000Z",
+        snapshot: null,
+        stack: null,
+      },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread], {
+    repositoryIdentity: {
+      canonicalKey: "github.com/acme/render",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "git@github.com:Acme/Render.git",
+      },
+      provider: SourceControlProviderKind.make("github"),
+      displayName: "Acme/Render",
+      owner: "Acme",
+      name: "Render",
+    },
+  });
+  await page.viewport(1400, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  act(() =>
+    useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, thread.id), "pull-requests"),
+  );
+  const panel = page.getByLabelText("Workspace panel: Linked items");
+  await vi.waitFor(() => expect(panel.element().textContent).toContain("1 linked"));
+  expect(panel.element().textContent).toContain("Acme/Render");
+  expect(panel.element().textContent).not.toContain("acme/render");
 });
