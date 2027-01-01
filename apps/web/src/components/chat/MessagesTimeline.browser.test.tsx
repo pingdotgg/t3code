@@ -3382,6 +3382,100 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
   });
 });
 
+it("follows the end and pages in a thread pop-out while the main window draws no frames", async () => {
+  setup();
+  const routeThreadKey = `environment-local:thread-popout-follow-${Math.random().toString(36).slice(2)}`;
+  function FollowingTimeline({ entries }: { entries: Entry[] }) {
+    const [staticProps] = useState(baseProps);
+    const listRef = useRef<LegendListRef | null>(null);
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey,
+      activeThreadKey: routeThreadKey,
+      isServerThread: false,
+      detailLoaded: false,
+      conversationRows: [],
+      workRows: [],
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: null,
+      setTimelineAnchor: () => {},
+    });
+    return (
+      <div style={{ display: "flex", flexDirection: "column", height: "320px", width: "600px" }}>
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          routeThreadKey={routeThreadKey}
+          displayThreadKey={routeThreadKey}
+          timelineEntries={entries}
+          liveFollowEnabled={follow.timelineLiveFollowEnabled}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+          onFooterGrow={follow.onTimelineFooterGrowStable}
+        />
+        <textarea
+          onKeyDown={(event) => {
+            if (event.key === "PageUp") {
+              follow.onComposerPageScrollKeyDownStable(event.key, event.repeat);
+            }
+          }}
+          onKeyUp={(event) => follow.onComposerPageScrollKeyUpStable(event.key)}
+        />
+      </div>
+    );
+  }
+  const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  for (const style of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
+    popoutWindow.document.head.append(popoutWindow.document.importNode(style, true));
+  }
+  const timeline = (entries: Entry[]) =>
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <PortalContainerContext value={popoutWindow.document.body}>
+          <FollowingTimeline entries={entries} />
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    );
+  const history = Array.from({ length: 20 }, (_, index) => [
+    message(`Question ${index}`, {}, `popout-user-${index}`),
+    message(`Answer ${index}\n\n${"line\n\n".repeat(4)}`, { role: "assistant" }, `popout-${index}`),
+  ]).flat();
+  await using screen = await render(timeline(history));
+  const viewport = popoutWindow.document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  const distanceFromEnd = () => viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+  await vi.waitFor(() => {
+    expect(viewport.scrollTop).toBeGreaterThan(1_000);
+    expect(distanceFromEnd()).toBeLessThanOrEqual(1);
+  });
+
+  // A Wayland compositor sends no frames to a window on a hidden workspace.
+  using _frames = stubGlobal("requestAnimationFrame", () => 0);
+  await screen.rerender(timeline([...history, message("Sent", {}, "popout-sent")]));
+  await vi.waitFor(() => {
+    expect(
+      popoutWindow.document.querySelector('[data-timeline-row-id="entry-popout-sent"]'),
+    ).not.toBeNull();
+    expect(distanceFromEnd()).toBeLessThanOrEqual(1);
+  });
+
+  const composer = popoutWindow.document.querySelector("textarea")!;
+  const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+  const press = (type: "keydown" | "keyup") =>
+    act(async () => {
+      composer.dispatchEvent(new PopoutKeyboardEvent(type, { bubbles: true, key: "PageUp" }));
+    });
+  await press("keydown");
+  await press("keyup");
+  await vi.waitFor(() => expect(distanceFromEnd()).toBeGreaterThan(200));
+});
+
 it("captures rendered opening text when replying to a formatted response in a thread pop-out", async () => {
   const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
   if (popoutWindow === null) throw new Error("expected pop-out window to open");
