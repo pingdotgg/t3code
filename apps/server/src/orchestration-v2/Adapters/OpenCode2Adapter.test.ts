@@ -4582,6 +4582,102 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  const reconnectsOf = (harness: AdapterHarness.AdapterHarness) =>
+    harness
+      .eventsOf("provider_session.updated")
+      .filter((e) => e.providerSession.startupPhase === "connecting");
+
+  it.effect("waits longer before each reconnect while new event streams end at once", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        ...Array.from({ length: 4 }, () => [
+          ...reconnected({ [SESSION]: { type: "running" } }),
+          ...openRequests(),
+        ]).flat(),
+        execOk(),
+      ]);
+      const start = DateTime.toEpochMillis(yield* DateTime.now);
+      const turn = yield* thread.startTurn("hi");
+      for (const [lost, seconds] of [
+        [2, 2],
+        [3, 4],
+        [4, 8],
+      ] as const) {
+        yield* harness.awaitEventOf(
+          "provider_session.updated",
+          () => reconnectsOf(harness).length >= lost,
+        );
+        yield* TestClock.adjust(Duration.seconds(seconds));
+      }
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        reconnectsOf(harness).map(
+          (e) => DateTime.toEpochMillis(e.providerSession.updatedAt) - start,
+        ),
+        [0, 0, 2000, 6000],
+      );
+    }),
+  );
+
+  it.effect("reconnects at once for a message sent while it waits to reconnect", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed(
+        [
+          ...Array.from({ length: 2 }, () => [
+            { type: "runtime_exit" as const, status: "success" as const },
+            out("event.subscribe"),
+          ]).flat(),
+          ...reqData(
+            "session.get",
+            { sessionID: SESSION },
+            sessionInfo({ permissions: externalT3Rules }),
+          ),
+          ...promptSeq(),
+          execOk(),
+        ],
+        { external: true },
+      );
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        () => reconnectsOf(harness).length === 2,
+      );
+      // The test clock stands still, so only the message can end the wait.
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
+  );
+
+  it.effect("sends a message when the reopened event stream ends during its setup", () =>
+    Effect.gen(function* () {
+      const directoryRead = reqData(
+        "session.get",
+        { sessionID: SESSION },
+        sessionInfo({ permissions: externalT3Rules }),
+      );
+      const ended = [
+        { type: "runtime_exit" as const, status: "success" as const },
+        out("event.subscribe"),
+      ];
+      const reopenedAgain = yield* Deferred.make<void>();
+      let subscribes = 0;
+      const { thread } = yield* openResumed(
+        [...ended, ...directoryRead, ...ended, ...directoryRead, ...promptSeq(), execOk()],
+        {
+          external: true,
+          beforeResponse: (path) => {
+            if (path === "/api/event" && ++subscribes === 3)
+              return Deferred.succeed(reopenedAgain, undefined).pipe(Effect.asVoid);
+            return path.endsWith(SESSION) && subscribes > 1
+              ? Deferred.await(reopenedAgain)
+              : Effect.void;
+          },
+        },
+      );
+      // The test clock stands still, so a pause before the second reconnect would never end.
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
+  );
+
   it.effect.each([
     { name: "external 503s", external: true, status: 503, tries: 5 },
     { name: "owned 401", external: false, status: 401, tries: 1 },
@@ -6100,6 +6196,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         },
       );
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      // The reopened stream lasts, so its loss is a new one and reconnects at once.
+      yield* TestClock.adjust("2 seconds");
       refreshing = true;
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
     }),

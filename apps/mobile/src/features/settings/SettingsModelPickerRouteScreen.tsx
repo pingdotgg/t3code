@@ -1,5 +1,6 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
 import {
   modelKeptNote,
   providerFitsModelSetting,
@@ -54,8 +55,9 @@ export function SettingsModelPickerRouteScreen({
   const selection = picked?.selection ?? saved;
 
   const offersProvider = (provider: ServerProvider) => providerFitsModelSetting(setting, provider);
+  const textConfig = config && textGenerationConfig(config);
   const models = buildModelOptions(
-    config && { ...config, providers: config.providers.filter(offersProvider) },
+    textConfig && { ...textConfig, providers: textConfig.providers.filter(offersProvider) },
     selection,
     undefined,
     target.projectId,
@@ -83,6 +85,7 @@ export function SettingsModelPickerRouteScreen({
       cwd={null}
       providerGroups={groupByProvider(models)}
       offersProvider={offersProvider}
+      textGeneration
       selectedModel={selection}
       prompt=""
       onPromptChange={() => {}}
