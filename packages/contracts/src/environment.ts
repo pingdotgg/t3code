@@ -342,6 +342,11 @@ export const RepositoryIdentity = Schema.Struct({
   /** Work tree root, or the git dir for a bare repository. */
   rootPath: Schema.optionalKey(TrimmedNonEmptyString),
   displayName: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * The path the server is mounted below, `gitlab` for `https://host/gitlab/team/app`. Repository
+   * names from web addresses start with it; the server's own name for the repository does not.
+   */
+  serverPath: Schema.optionalKey(TrimmedNonEmptyString),
   provider: Schema.optionalKey(SourceControlProviderKind),
   owner: Schema.optionalKey(TrimmedNonEmptyString),
   name: Schema.optionalKey(TrimmedNonEmptyString),
@@ -353,6 +358,16 @@ export function repositoryGroupingKeyOf(
   identity: Pick<RepositoryIdentity, "canonicalKey" | "origin">,
 ): string {
   return identity.origin?.canonicalKey ?? identity.canonicalKey;
+}
+
+/** `repository` as its server names it: without the path that starts its web address. */
+export function repositoryLabel(repository: string, serverPath: string | undefined): string {
+  if (!serverPath || !repository.toLowerCase().startsWith(`${serverPath.toLowerCase()}/`)) {
+    return repository;
+  }
+  const name = repository.slice(serverPath.length + 1);
+  // A group can be called like the path, but a web address has a group and a project after it.
+  return name.includes("/") ? name : repository;
 }
 
 export function repositoryGroupingDisplayNameOf(identity: RepositoryIdentity): string | undefined {

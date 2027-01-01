@@ -1530,6 +1530,52 @@ it.effect("refuses a repository that does not belong to the requested project", 
   }),
 );
 
+// regression: #20226. A link saved by number before its first sync kept only the remote's name, which
+// below /gitlab is also the web name of `team/app`.
+it.effect("refuses a saved name that can mean two projects", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const host = "code.example.com";
+    const checkout = project({
+      id: "p1",
+      title: "app",
+      workspaceRoot: "/a",
+      repository: "gitlab/team/app",
+      provider: "gitlab",
+      host,
+      remoteUrl: `git@${host}:gitlab/team/app.git`,
+    });
+    const service = yield* makeService({
+      projects: [
+        {
+          ...checkout,
+          repositoryIdentity: {
+            ...checkout.repositoryIdentity!,
+            displayName: "gitlab/gitlab/team/app",
+            serverPath: "gitlab",
+          },
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+          getDiff: () => {
+            reads++;
+            return Effect.succeed({ patch: "", truncated: false, nextCursor: null });
+          },
+        }),
+      ],
+    });
+    const read = (repository: string) =>
+      service.diff({ projectId: "p1" as ProjectId, host, repository, number: 7 });
+
+    const error = yield* read("gitlab/team/app").pipe(Effect.flip);
+    assert.include(error.message, "can mean two projects");
+    assert.strictEqual(reads, 0);
+    yield* read("gitlab/gitlab/team/app");
+    assert.strictEqual(reads, 1);
+  }),
+);
+
 it.effect("resolves a project's repository identity when its shell has none cached", () =>
   Effect.gen(function* () {
     const resolved = project({

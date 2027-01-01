@@ -1450,6 +1450,23 @@ const make = Effect.gen(function* () {
             (host === undefined || host === candidate.host),
         );
         if (match !== undefined) return Effect.succeed(match);
+        if (
+          supported.some(
+            ({ kind, host: ownHost, project }) =>
+              (host === undefined || host === ownHost) &&
+              project.repositoryIdentity != null &&
+              sourceControlDefinitions
+                .get(kind)
+                .isAmbiguousRepository?.(project.repositoryIdentity, repository),
+          )
+        ) {
+          return Effect.fail(
+            new PullRequestOperationError({
+              operation: "resolveRepository",
+              detail: `${repository} can mean two projects on this server. To use this project's, unlink it and link it again by its number.`,
+            }),
+          );
+        }
         if (host === undefined) {
           if (own === undefined) {
             return Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }));

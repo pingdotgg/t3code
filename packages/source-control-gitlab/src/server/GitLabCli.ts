@@ -1,5 +1,9 @@
+import { repositoryLabel } from "@t3tools/contracts/environment";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
@@ -33,6 +37,11 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
+/** An API route below a project named by its encoded path rather than its id. */
+const PROJECT_ROUTE = /^projects\/([^/?]+%2F[^/?]+)/iu;
+/** A `subfolder`, or an `api_host` with a path, in glab's YAML settings. */
+const PATH_SETTING =
+  /^[^#\n]*\b(?:subfolder["']?:[^\S\n]*(?!["']{2})[^\s#]|api_host["']?:[^\S\n]*["']?(?:https?:\/\/)?[^\s"'/#]+\/[^\s"'#])/imu;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -339,6 +348,18 @@ export class GitLabCli extends Context.Service<
       readonly stdin?: string;
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
+
+    /**
+     * The path `host` is mounted below, `gitlab` for `https://host/gitlab/team/app`; empty when it
+     * has none.
+     */
+    readonly serverPath: (host: string) => Effect.Effect<string, GitLabCliError>;
+
+    /** The API's name for `repository`, which is named as its web address does. */
+    readonly apiProjectPath: (input: {
+      readonly host?: string | undefined;
+      readonly repository: string;
+    }) => Effect.Effect<string, GitLabCliError>;
 
     /** The name `glab` saved the login for `host:port` under, which may leave out the port. */
     readonly loginHost: (host: string) => Effect.Effect<string>;
@@ -710,13 +731,83 @@ export const make = Effect.gen(function* () {
       );
   });
 
-  const execute: GitLabCli["Service"]["execute"] = (input) =>
+  const runCommand: GitLabCli["Service"]["execute"] = (input) =>
     run(input, (error) =>
       GitLabCliCommandError.fromVcsError(
         { operation: "execute", command: "glab", cwd: input.cwd },
         error,
       ),
     );
+
+  // Most servers have no path, and a look into glab's settings file tells so without starting glab.
+  // Only glab knows which of its settings apply to a host, so it is asked in every other case.
+  const mayHavePath = Effect.gen(function* () {
+    const { GITLAB_SUBFOLDER, GITLAB_API_HOST, GLAB_CONFIG_DIR, XDG_CONFIG_HOME } = environment;
+    if (GITLAB_SUBFOLDER || GITLAB_API_HOST || GLAB_CONFIG_DIR) return true;
+    const read = (directory: string) =>
+      fileSystem.readFileString(`${directory}/glab-cli/config.yml`).pipe(
+        Effect.map((text) => (PATH_SETTING.test(text) ? "path" : "none")),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("missing")),
+        Effect.orElseSucceed(() => "path"),
+      );
+    const settings = yield* Effect.forEach(
+      [XDG_CONFIG_HOME || `${home}/.config`, `${home}/Library/Application Support`],
+      read,
+    );
+    return !settings.includes("none") || settings.includes("path");
+  });
+
+  // glab needs the path a server is mounted below for every request, so its settings have it. They
+  // are read without asking the server: no outage can change which project a name means.
+  const serverPaths = yield* Cache.makeWith(
+    Effect.fnUntraced(function* (host: string) {
+      if (!(yield* mayHavePath)) return "";
+      const setting = (key: string) =>
+        // Inside a checkout, glab would add that checkout's own settings.
+        runCommand({ cwd: home, host, args: ["config", "get", key, "--host", host] }).pipe(
+          Effect.map(({ stdout }) => stdout.trim()),
+        );
+      // Most servers have no path and need both answers, so neither read waits for the other.
+      const [subfolder, apiHost] = yield* Effect.all([setting("subfolder"), setting("api_host")], {
+        concurrency: 2,
+      });
+      let path = subfolder;
+      if (path === "") {
+        // Before glab 1.87 only `api_host` could have the path. It can also name another server.
+        const hostname = (value: string) => hostOf(value).replace(/:\d+$/, "");
+        if (hostname(apiHost) === hostname(host)) {
+          path = apiHost.replace(/^(?:[a-z]+:\/\/)?[^/]*/iu, "");
+        }
+      }
+      return path.replace(/^\/+|\/+$/gu, "");
+    }),
+    {
+      capacity: 64,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(15) : Duration.zero),
+    },
+  );
+  const serverPath: GitLabCli["Service"]["serverPath"] = (host) =>
+    host === "gitlab.com" ? Effect.succeed("") : Cache.get(serverPaths, host);
+
+  const apiProjectPath: GitLabCli["Service"]["apiProjectPath"] = ({ host, repository }) => {
+    const path = repository.trim();
+    // A name below a path has at least three parts.
+    return host === undefined || path.split("/").length < 3
+      ? Effect.succeed(path)
+      : serverPath(host).pipe(Effect.map((mount) => repositoryLabel(path, mount)));
+  };
+
+  const execute: GitLabCli["Service"]["execute"] = (input) => {
+    if (input.args[0] !== "api") return runCommand(input);
+    const host = input.host ?? input.callerNamedHost;
+    return Effect.forEach(input.args, (arg) => {
+      const route = PROJECT_ROUTE.exec(arg);
+      if (route === null) return Effect.succeed(arg);
+      return apiProjectPath({ host, repository: decodeURIComponent(route[1]!) }).pipe(
+        Effect.map((path) => `projects/${encodeURIComponent(path)}${arg.slice(route[0].length)}`),
+      );
+    }).pipe(Effect.flatMap((args) => runCommand({ ...input, args })));
+  };
 
   const executeMergeRequest = (input: {
     readonly cwd: string;
@@ -771,6 +862,8 @@ export const make = Effect.gen(function* () {
 
   return GitLabCli.of({
     execute,
+    serverPath,
+    apiProjectPath,
     loginHost,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
