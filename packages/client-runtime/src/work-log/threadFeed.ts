@@ -2533,7 +2533,7 @@ function mobileAgentRows(
           groupId,
           count: routine.length - 2,
           expanded: showAll,
-          summary: subagentGroupSummary(items, resolve).label,
+          summary: subagentGroupSummary(items, total, resolve).label,
         }
       : undefined;
   const last = toggle && agents.findLast((activity) => visible.has(activity));

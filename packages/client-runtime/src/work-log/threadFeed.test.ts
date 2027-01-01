@@ -2002,10 +2002,11 @@ describe("buildThreadFeed", () => {
   });
 
   it.each([
-    ["running", "pending", "1 active agent"],
-    ["completed", "running", "1 active agent"],
-    ["completed", "completed", "1 agent"],
-  ] as const)("counts one linked agent for %s and %s tasks", (first, second, label) => {
+    ["linked", "running", "pending", "1 active agent"],
+    ["linked", "completed", "running", "1 active agent"],
+    ["linked", "completed", "completed", "1 agent"],
+    ["local", "completed", "completed", "1 agent"],
+  ] as const)("counts one %s agent for %s and %s follow-ups", (location, first, second, label) => {
     const followUp = (
       id: string,
       ordinal: number,
@@ -2020,35 +2021,47 @@ describe("buildThreadFeed", () => {
       origin: "app_owned",
       driver: ProviderDriverKind.make("antigravity"),
       providerInstanceId: ProviderInstanceId.make("antigravity"),
-      childThreadId: null,
-      remoteChild: {
-        environmentId: EnvironmentId.make("linked"),
-        threadId: ThreadId.make("remote-thread"),
-        label: "Linked",
-      },
+      childThreadId: location === "local" ? ThreadId.make("local-thread") : null,
+      remoteChild:
+        location === "local"
+          ? undefined
+          : {
+              environmentId: EnvironmentId.make("linked"),
+              threadId: ThreadId.make("remote-thread"),
+              label: "Linked",
+            },
       prompt: id,
       result: null,
     });
     const startedAt = "2026-06-20T00:00:01.000Z";
-    const completedAt = second === "completed" ? "2026-06-20T00:00:05.000Z" : null;
-    const presented = deriveThreadFeedPresentation(
-      buildThreadFeed([
-        projected(userMessage(), 0),
-        projected(followUp("follow-up-1", 2, first), 1),
-        projected(followUp("follow-up-2", 3, second), 2),
-        ...(completedAt ? [projected({ ...assistantMessage(completedAt), ordinal: 4 }, 3)] : []),
-      ]),
-      { runId, status: completedAt ? "completed" : "running", startedAt, completedAt },
-      new Set(),
-      new Set(),
-      completedAt ? null : startedAt,
-      false,
-      undefined,
-      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
-    );
-    const fold = presented.find((entry) => entry.type === "run-fold");
+    const completedAt = second === "completed" ? "2026-06-20T00:00:06.000Z" : null;
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(followUp("initial", 2, "completed"), 1),
+      projected(followUp("follow-up-1", 3, first), 2),
+      projected(followUp("follow-up-2", 4, second), 3),
+      ...(completedAt ? [projected({ ...assistantMessage(completedAt), ordinal: 5 }, 4)] : []),
+    ]);
+    const present = (expanded: boolean) =>
+      deriveThreadFeedPresentation(
+        feed,
+        { runId, status: completedAt ? "completed" : "running", startedAt, completedAt },
+        new Set(expanded ? [runId] : []),
+        new Set(),
+        completedAt ? null : startedAt,
+        false,
+        undefined,
+        { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+      );
+    const fold = present(false).find((entry) => entry.type === "run-fold");
     if (!fold) throw new Error("Expected a collapsed work row");
     expect(runFoldAgentsLink(fold, mSource)).toEqual({ label, active: completedAt === null });
+    const group = present(true).find(
+      (entry) => entry.type === "activity-group" && entry.agentToggle,
+    );
+    expect(group).toMatchObject({
+      agentToggle: { count: 1, summary: completedAt ? "Ran 1 subagent" : "Kicked off 1 subagent" },
+    });
   });
 
   // regression: #40551 a finished status after the children is the parent parking, not new work

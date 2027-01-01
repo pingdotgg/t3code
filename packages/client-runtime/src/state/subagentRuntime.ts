@@ -128,22 +128,22 @@ export function countLiveSubagentTurnItems(
   return countSubagentTurnItems(items, "live", workflowAgents);
 }
 
-/** Follow-ups to one linked thread count once. A finished task must not hide a live follow-up. */
+/** Follow-ups to one child thread count once. A finished task must not hide a live follow-up. */
 export function countSubagentTurnItems(
   items: Iterable<OrchestrationV2TurnItem>,
   scope: "live" | "total",
   workflowAgents?: WorkflowAgentCounts,
 ): number {
   let count = 0;
-  let remoteThreads: Set<string> | undefined;
+  let childThreads: Set<string> | undefined;
   for (const item of items) {
     if (item.type !== "subagent") continue;
     if (scope === "live" && !isOrchestrationV2WorkActive(item.status)) continue;
-    if (item.remoteChild !== undefined) {
-      const key = scopedThreadKey(item.remoteChild);
-      remoteThreads ??= new Set<string>();
-      if (remoteThreads.has(key)) continue;
-      remoteThreads.add(key);
+    const key = item.childThreadId ?? (item.remoteChild && scopedThreadKey(item.remoteChild));
+    if (key !== undefined) {
+      childThreads ??= new Set<string>();
+      if (childThreads.has(key)) continue;
+      childThreads.add(key);
     }
     count += workflowAgents?.get(item.subagentId)?.[scope] ?? 1;
   }
