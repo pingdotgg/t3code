@@ -74,15 +74,20 @@ const stderrSummary = (stderr: string): string => {
 };
 
 // sudo's own refusals when -n cannot ask for a password. The spawn below runs with LC_ALL=C, so
-// these messages stay in English regardless of the user's locale.
+// these messages stay in English regardless of the user's locale. sudo-rs prints the
+// "interactive authentication" variant.
 const NON_INTERACTIVE_SUDO_REFUSAL =
-  /^sudo: (?:a password is required|a terminal is required|no tty present|sorry, user .+ is not allowed)/i;
+  /^sudo: (?:a password is required|interactive authentication is required|a terminal is required|no tty present|sorry, user .+ is not allowed)/i;
+
+const isNonInteractiveSudoRefusal = (stderr: string): boolean =>
+  stderr.split(/\r?\n/).some((line) => NON_INTERACTIVE_SUDO_REFUSAL.test(line.trim()));
 
 class DebInstallCommandError extends Schema.TaggedError<DebInstallCommandError>()(
   "DebInstallCommandError",
   {
     command: Schema.String,
     exitCode: Schema.NullOr(Schema.Number),
+    // First stderr line only, bounded: the full output stays in the log.
     stderr: Schema.String,
     // sudo -n refused to elevate, so running another command through it cannot help.
     elevationRefused: Schema.Boolean,
@@ -90,8 +95,7 @@ class DebInstallCommandError extends Schema.TaggedError<DebInstallCommandError>(
   },
 ) {
   override get message(): string {
-    const detail = stderrSummary(this.stderr);
-    return `Command ${this.command} exited with code ${this.exitCode}${detail ? `: ${detail}` : ""}${this.hint}`;
+    return `Command ${this.command} exited with code ${this.exitCode}${this.stderr ? `: ${this.stderr}` : ""}${this.hint}`;
   }
 }
 
@@ -106,8 +110,12 @@ const resolveInstallCommand = (
   nonInteractiveSudo: boolean,
 ): ResolvedCommand => {
   if (nonInteractiveSudo && !updater.isRunningAsRoot() && !updater.hasCommand("sudo")) {
+    const installerPath = updater.installerPath;
+    const manualInstall = installerPath
+      ? `dpkg -i ${installerPath}`
+      : "dpkg -i <path-to-downloaded>.deb";
     throw new Error(
-      "Could not authorize the update: sudo is not installed and no graphical password prompt is available. Install the downloaded .deb manually with dpkg.",
+      `Could not authorize the update: sudo is not installed and no graphical password prompt is available. Install the downloaded .deb manually as root: ${manualInstall}`,
     );
   }
   let resolved: ResolvedCommand | undefined;
@@ -155,19 +163,19 @@ const runInstallCommand = (
     child.once("close", (status) => {
       if (status === 0) return resolve();
       updater._logger.error(stderr);
-      const summary = stderrSummary(stderr);
+      const detail = stderrSummary(stderr);
       const elevationRefused =
-        cmd === "sudo" && args[0] === "-n" && NON_INTERACTIVE_SUDO_REFUSAL.test(summary);
+        cmd === "sudo" && args[0] === "-n" && isNonInteractiveSudoRefusal(stderr);
       const installerPath = commandWithArgs[0] === "dpkg" ? commandWithArgs[2] : undefined;
       const hint =
         elevationRefused && installerPath
-          ? `. No graphical session is available to ask for a password. Install the update manually: sudo dpkg -i ${installerPath}`
+          ? `. Elevation was refused. Install the update manually: sudo dpkg -i ${installerPath}`
           : "";
       reject(
         new DebInstallCommandError({
           command: cmd,
           exitCode: status,
-          stderr,
+          stderr: detail,
           elevationRefused,
           hint,
         }),
@@ -213,6 +221,17 @@ const runWithSudoInBackground = async (
         updater._logger.warn(
           `Non-interactive sudo fallback failed: ${sudoError instanceof Error ? sudoError.message : String(sudoError)}`,
         );
+        // Keep the helper's diagnostics, but carry the refusal so apt-get is not retried
+        // through the same refused sudo.
+        if (isDebInstallCommandError(sudoError) && sudoError.elevationRefused) {
+          throw new DebInstallCommandError({
+            command: error.command,
+            exitCode: error.exitCode,
+            stderr: error.stderr,
+            elevationRefused: true,
+            hint: sudoError.hint,
+          });
+        }
       }
     }
     throw error;

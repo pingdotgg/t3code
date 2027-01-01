@@ -281,6 +281,102 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
     }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
   );
 
+  it.live("finds a sudo refusal after an earlier stderr warning and skips apt-get", () =>
+    Effect.gen(function* () {
+      const deb = yield* makeDebTools({ display: "", waylandDisplay: "" });
+      yield* writeDebTools(deb, {
+        pkexec: `echo "pkexec $*" >> '${deb.ranPath}'\nexit 1`,
+        sudo: `echo "sudo $*" >> '${deb.ranPath}'\necho "sudo: unable to resolve host t3" >&2\necho "sudo: a password is required" >&2\nexit 1`,
+        dpkg: `echo "dpkg $*" >> '${deb.ranPath}'`,
+        "apt-get": `echo "apt-get $*" >> '${deb.ranPath}'\nexit 1`,
+      });
+      yield* stubEnvironment(deb.env);
+
+      const { exit, ran, relaunches } = yield* startDebInstall(deb);
+      assert.isTrue(Exit.isFailure(exit));
+      const rendered = String(Exit.isFailure(exit) && exit.cause);
+      assert.include(rendered, `Command sudo exited with code 1: sudo: unable to resolve host t3`);
+      assert.include(rendered, `Install the update manually: sudo dpkg -i ${deb.installerPath}`);
+      assert.deepStrictEqual(ran, [`sudo -n /bin/bash -c dpkg -i ${deb.installerPath}`]);
+      assert.strictEqual(relaunches, 0);
+    }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+  );
+
+  it.live("treats sudo-rs interactive authentication refusals like password refusals", () =>
+    Effect.gen(function* () {
+      const deb = yield* makeDebTools({ display: "", waylandDisplay: "" });
+      yield* writeDebTools(deb, {
+        pkexec: `echo "pkexec $*" >> '${deb.ranPath}'\nexit 1`,
+        sudo: `echo "sudo $*" >> '${deb.ranPath}'\necho "sudo: interactive authentication is required" >&2\nexit 1`,
+        dpkg: `echo "dpkg $*" >> '${deb.ranPath}'`,
+        "apt-get": `echo "apt-get $*" >> '${deb.ranPath}'\nexit 1`,
+      });
+      yield* stubEnvironment(deb.env);
+
+      const { exit, ran, relaunches } = yield* startDebInstall(deb);
+      assert.isTrue(Exit.isFailure(exit));
+      const rendered = String(Exit.isFailure(exit) && exit.cause);
+      assert.include(
+        rendered,
+        `Command sudo exited with code 1: sudo: interactive authentication is required`,
+      );
+      assert.include(rendered, `Install the update manually: sudo dpkg -i ${deb.installerPath}`);
+      assert.deepStrictEqual(ran, [`sudo -n /bin/bash -c dpkg -i ${deb.installerPath}`]);
+      assert.strictEqual(relaunches, 0);
+    }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+  );
+
+  it.live("keeps the helper error and skips apt-get when sudo refuses after pkexec 127", () =>
+    Effect.gen(function* () {
+      const deb = yield* makeDebTools({ display: ":0", waylandDisplay: "" });
+      yield* writeDebTools(deb, {
+        pkexec: `echo "pkexec $*" >> '${deb.ranPath}'\necho "No authentication agent found." >&2\nexit 127`,
+        sudo: `echo "sudo $*" >> '${deb.ranPath}'\necho "sudo: a password is required" >&2\nexit 1`,
+        dpkg: `echo "dpkg $*" >> '${deb.ranPath}'`,
+        "apt-get": `echo "apt-get $*" >> '${deb.ranPath}'\nexit 1`,
+      });
+      yield* stubEnvironment(deb.env);
+
+      const { exit, ran, relaunches } = yield* startDebInstall(deb);
+      assert.isTrue(Exit.isFailure(exit));
+      const rendered = String(Exit.isFailure(exit) && exit.cause);
+      assert.include(
+        rendered,
+        `Command pkexec exited with code 127: No authentication agent found.`,
+      );
+      assert.include(rendered, `Install the update manually: sudo dpkg -i ${deb.installerPath}`);
+      assert.deepStrictEqual(ran, [
+        `pkexec --disable-internal-agent /bin/bash -c dpkg -i ${deb.installerPath}`,
+        `sudo -n /bin/bash -c dpkg -i ${deb.installerPath}`,
+      ]);
+      assert.strictEqual(relaunches, 0);
+    }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+  );
+
+  it.live("includes a runnable manual install command when sudo is missing", () =>
+    Effect.gen(function* () {
+      const deb = yield* makeDebTools({ display: "", waylandDisplay: "" });
+      yield* writeDebTools(deb, {
+        pkexec: `echo "pkexec $*" >> '${deb.ranPath}'\nexit 1`,
+        dpkg: `echo "dpkg $*" >> '${deb.ranPath}'`,
+        "apt-get": `echo "apt-get $*" >> '${deb.ranPath}'\nexit 1`,
+      });
+      // No system directories: sudo is absent while dpkg and the shell builtins remain.
+      yield* stubEnvironment({ ...deb.env, PATH: deb.bin });
+
+      const { exit, ran, relaunches } = yield* startDebInstall(deb);
+      assert.isTrue(Exit.isFailure(exit));
+      const rendered = String(Exit.isFailure(exit) && exit.cause);
+      assert.include(rendered, "sudo is not installed");
+      assert.include(
+        rendered,
+        `Install the downloaded .deb manually as root: dpkg -i ${deb.installerPath}`,
+      );
+      assert.deepStrictEqual(ran, []);
+      assert.strictEqual(relaunches, 0);
+    }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+  );
+
   it.live("still retries with apt-get when dpkg itself fails under sudo -n", () =>
     Effect.gen(function* () {
       const deb = yield* makeDebTools({ display: "", waylandDisplay: "" });
