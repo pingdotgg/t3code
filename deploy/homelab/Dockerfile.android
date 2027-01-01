@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ccache \
     curl \
     git \
+    libatomic1 \
     ninja-build \
     openjdk-17-jdk-headless \
     python3 \
@@ -25,8 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG NODE_VERSION=26.15.1
 RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
     | tar -xJ -C /usr/local --strip-components=1 \
-  && corepack enable \
-  && corepack prepare pnpm@12.26.0 --activate
+  && npm install -g pnpm@12.26.0
 
 # Install Android SDK command-line tools and accept licenses
 ARG CMDLINE_TOOLS_URL=https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip

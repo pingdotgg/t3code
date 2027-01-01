@@ -55,8 +55,8 @@ jobs:
         with:
           node-version: "26.15.1"
 
-      - name: Enable Corepack
-        run: corepack enable && corepack prepare pnpm@12.26.0 --activate
+      - name: Install pnpm
+        run: npm install -g pnpm@12.26.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --filter=@t3tools/mobile...
@@ -68,7 +68,15 @@ jobs:
       - name: Build Release APK
         working-directory: apps/mobile/android
         run: |
+          cat >/tmp/kotlin-compat.init.gradle <<'GRADLE'
+          allprojects {
+            tasks.matching { it.class.name.contains("KotlinCompile") }.configureEach {
+              compilerOptions.freeCompilerArgs.add("-Xskip-metadata-version-check")
+            }
+          }
+          GRADLE
           ./gradlew :app:assembleRelease \
+            --init-script /tmp/kotlin-compat.init.gradle \
             -PreactNativeArchitectures="${ANDROID_ABI}" \
             -x lintVitalAnalyzeRelease \
             -x lintVitalRelease \
