@@ -95,7 +95,7 @@ export function IssueEditScreen() {
           >
             <TextInput
               defaultValue={original}
-              editable={!busy && original !== null}
+              onBeforeTextChange={(edit) => (busy ? edit.text : edit.proposedText)}
               multiline={!isTitle}
               placeholder={
                 isTitle
