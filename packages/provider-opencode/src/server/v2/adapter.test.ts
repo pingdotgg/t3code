@@ -29,7 +29,7 @@ const goWindows = [
 
 describe("OpenCode2Adapter usage limits", () => {
   it.effect("classifies an exhausted OpenCode Go allowance as a usage limit", () =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       assert.isTrue(
         isUsageLimit({
           type: "provider.go-limit",
@@ -62,7 +62,7 @@ describe("OpenCode2Adapter usage limits", () => {
   );
 
   it.effect("resolves a Go limit's reset from the window its message names", () =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       assert.equal(
         usageWindowResetAt(
           "OpenCode Go monthly usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going.",
@@ -101,7 +101,7 @@ describe("OpenCode2Adapter usage limits", () => {
   );
 
   it.effect("leaves the reset unset when the snapshot cannot supply one", () =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       assert.equal(usageWindowResetAt("OpenCode Go usage limit reached.", []), null);
       // A window without a parseable reset is ignored.
       assert.equal(

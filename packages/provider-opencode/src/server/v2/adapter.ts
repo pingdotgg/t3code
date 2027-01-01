@@ -1146,7 +1146,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         code: error.type,
         class: usageLimit ? "usage_limit" : "provider_error",
         resetAt:
-          knownReset ?? (usageLimit ? yield* usageWindowReset(directory, error.message) : null),
+          knownReset ??
+          (error.type === "provider.go-limit"
+            ? yield* usageWindowReset(directory, error.message)
+            : null),
       });
     });
 
