@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
@@ -42,6 +43,15 @@ import {
   resolveLegacySessionCookieName,
   resolveSessionCookieName,
 } from "./utils.ts";
+
+/**
+ * For streams that watch `awaitInvalidation`: a failed read says nothing about the session, so
+ * read again. Bounded, so a stream cannot outlive a revocation that stays unreadable.
+ */
+export const INVALIDATION_READ_RETRY = {
+  schedule: Schedule.exponential("200 millis"),
+  times: 5,
+};
 
 export interface IssuedSession {
   readonly sessionId: AuthSessionId;

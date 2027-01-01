@@ -643,3 +643,38 @@ it.effect("keeps an event stream open through a failed read of its session", () 
     });
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
+
+it.effect("ends an event stream with a server error when its session stays unreadable", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { poll, stream } = yield* serve;
+    yield* sql`ALTER TABLE auth_sessions RENAME TO auth_sessions_away`;
+    const live = yield* stream({ cursor: null });
+    expect((yield* Queue.take(live)).method).toBe("notifications/events/active");
+    yield* poll({ cursor: null });
+    yield* TestClock.adjust("10 seconds");
+    expect(yield* Queue.take(live)).toMatchObject({
+      method: "notifications/events/terminated",
+      params: { error: { code: -32603 } },
+    });
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("keeps other streamed responses open through a failed read of their session", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { post, poll, revoke } = yield* serve;
+    yield* sql`ALTER TABLE auth_sessions RENAME TO auth_sessions_away`;
+    const response = yield* post("subscriptions/listen", {
+      notifications: { toolsListChanged: true },
+    });
+    const ended = yield* Effect.forkChild(Stream.runDrain(response.stream));
+    yield* poll({ cursor: null });
+    yield* sql`ALTER TABLE auth_sessions_away RENAME TO auth_sessions`;
+    yield* poll({ cursor: null });
+    expect(ended.pollUnsafe()).toBeUndefined();
+    yield* revoke;
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(ended);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);

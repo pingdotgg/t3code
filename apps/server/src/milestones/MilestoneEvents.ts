@@ -83,7 +83,11 @@ export const make = Effect.gen(function* () {
     const sessionId = Option.getOrUndefined(scope)?.client?.sessionId;
     if (sessionId === undefined || Option.isNone(sessions)) return items;
     const revoked = sessions.value.awaitInvalidation(AuthSessionId.make(sessionId)).pipe(
-      Effect.ignore,
+      Effect.retry(SessionStore.INVALIDATION_READ_RETRY),
+      Effect.tapError((cause) =>
+        Effect.logWarning("ending an MCP event stream: its session cannot be read", { cause }),
+      ),
+      Effect.mapError(() => new McpSchema.InternalError({ message: "Internal error" })),
       Effect.andThen(
         Effect.fail(
           new McpSchema.Forbidden({
@@ -132,7 +136,7 @@ const eventOf = <P extends typeof Parameters | typeof WorkflowParameters>(
     }>;
     readonly untilRevoked: <A>(
       items: Stream.Stream<A>,
-    ) => Effect.Effect<Stream.Stream<A, McpSchema.Forbidden>>;
+    ) => Effect.Effect<Stream.Stream<A, McpSchema.Forbidden | McpSchema.InternalError>>;
   },
   payload: (typeof MilestoneEvent.members)[number],
   parameters: P,
