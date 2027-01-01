@@ -40,8 +40,8 @@ function aggregateRowForState(state: RelayAgentActivityState) {
     threadTitle: state.threadTitle,
     modelTitle: state.modelTitle,
     phase: state.phase,
-    ...(state.waitingForPullRequest ? { waitingForPullRequest: true as const } : {}),
-    status: state.waitingForPullRequest ? "Waiting" : statusForPhase(state.phase),
+    ...(state.waitingForBackgroundWork ? { waitingForBackgroundWork: true as const } : {}),
+    status: state.waitingForBackgroundWork ? "Waiting" : statusForPhase(state.phase),
     updatedAt: state.updatedAt,
     deepLink: state.deepLink,
   };

@@ -43,7 +43,7 @@ export function AgentActivityWidget(
   const primaryForeground = { type: "hierarchical", style: "primary" } as const;
   const secondaryForeground = { type: "hierarchical", style: "secondary" } as const;
   const isWaiting = (row: AgentActivityRowProps) =>
-    row.phase === "running" && row.waitingForPullRequest;
+    row.phase === "running" && row.waitingForBackgroundWork;
   const rowTint = (row: AgentActivityRowProps): Foreground => {
     if (monochrome) return primaryForeground;
     if (isWaiting(row)) return isLightScheme ? "#6b7280" : secondaryForeground;

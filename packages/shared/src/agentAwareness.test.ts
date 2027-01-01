@@ -50,33 +50,25 @@ describe("projectThreadAwarenessV2", () => {
     ...overrides,
   });
 
-  it("marks a completed turn only while a PR watch alone holds it open", () => {
-    const watch = {
-      taskId: "pull-request-watch:github.com/org/repo#42",
-      kind: "monitor",
-      awaited: true,
-    } as const;
-    const projectActivity = (overrides: Parameters<typeof v2Thread>[0]) =>
+  it("marks a completed turn as waiting while background work holds it open", () => {
+    const waits = (overrides: Parameters<typeof v2Thread>[0]) =>
       projectThreadAwarenessV2({
         environmentId: "env-1" as EnvironmentId,
         project,
-        thread: v2Thread({ status: "completed", pendingBackgroundTasks: [watch], ...overrides }),
-      });
+        thread: v2Thread({
+          status: "completed",
+          pendingBackgroundTasks: [{ kind: "command", taskId: "test", awaited: true }],
+          ...overrides,
+        }),
+      })?.waitingForBackgroundWork;
 
-    expect(projectActivity({})).toMatchObject({ phase: "running", waitingForPullRequest: true });
+    expect(waits({})).toBe(true);
+    expect(waits({ activityRunStatus: "running" })).toBeUndefined();
     expect(
-      projectActivity({ activityRunStatus: "running" })?.waitingForPullRequest,
-    ).toBeUndefined();
-    expect(
-      projectActivity({
-        pendingBackgroundTasks: [watch, { kind: "command", taskId: "test", awaited: true }],
-      })?.waitingForPullRequest,
-    ).toBeUndefined();
-    expect(
-      projectActivity({
+      waits({
         latestRunBackgroundWake: true,
-        pendingBackgroundTasks: [watch, { kind: "monitor", taskId: "progress" }],
-      })?.waitingForPullRequest,
+        pendingBackgroundTasks: [{ kind: "monitor", taskId: "progress" }],
+      }),
     ).toBeUndefined();
   });
 

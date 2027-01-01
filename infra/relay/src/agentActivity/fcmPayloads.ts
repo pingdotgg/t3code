@@ -33,7 +33,8 @@ export function androidActivityData(aggregate: RelayAgentActivityAggregateState 
   const hero = rows[0];
   // Installed Android apps draw "stale" as a muted Waiting card.
   const onlyWaiting =
-    activeCount > 0 && activeCount === rows.filter((row) => row.waitingForPullRequest).length;
+    hero?.waitingForBackgroundWork === true &&
+    activeCount === rows.filter((row) => row.waitingForBackgroundWork).length;
   const title =
     activeCount > 0
       ? `${activeCount} active agent${activeCount === 1 ? "" : "s"}${attentionCount ? ` · ${attentionCount} need${attentionCount === 1 ? "s" : ""} attention` : ""}`

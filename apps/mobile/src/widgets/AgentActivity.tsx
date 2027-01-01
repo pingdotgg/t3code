@@ -39,7 +39,7 @@ export interface AgentActivityRowProps {
   readonly threadTitle: string;
   readonly modelTitle: string;
   readonly phase: AgentActivityPhase;
-  readonly waitingForPullRequest?: true | undefined;
+  readonly waitingForBackgroundWork?: true | undefined;
   readonly status: string;
   readonly updatedAt: string;
   readonly deepLink: string;
@@ -92,7 +92,7 @@ function AgentActivity(
   // iPhone uses dark Live Activity material, macOS light; choose the web palette variant by color scheme.
   const isLightScheme = environment.colorScheme === "light";
   const isWaiting = (row: AgentActivityRowProps) =>
-    row.phase === "running" && row.waitingForPullRequest;
+    row.phase === "running" && row.waitingForBackgroundWork;
   const rowTint = (row: AgentActivityRowProps | undefined): Foreground => {
     if (environment.isLuminanceReduced) {
       return secondaryForeground;

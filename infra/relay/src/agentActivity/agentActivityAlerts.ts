@@ -39,7 +39,8 @@ export function rowStatesChanged(
   return nextAggregate.activities.some((row) => {
     const previous = previousRows.get(rowKey(row));
     return (
-      previous?.phase !== row.phase || previous.waitingForPullRequest !== row.waitingForPullRequest
+      previous?.phase !== row.phase ||
+      previous.waitingForBackgroundWork !== row.waitingForBackgroundWork
     );
   });
 }

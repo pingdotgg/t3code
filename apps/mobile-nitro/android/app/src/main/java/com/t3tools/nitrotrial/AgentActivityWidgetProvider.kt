@@ -73,7 +73,7 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
       val isTerminal = rawPhase == "completed" || rawPhase == "failed"
       val phase = when {
         stale && !isTerminal -> "stale"
-        rawPhase == "running" && obj.optBoolean("waitingForPullRequest") -> "waiting"
+        rawPhase == "running" && obj.optBoolean("waitingForBackgroundWork") -> "waiting"
         else -> rawPhase
       }
       val status = if (stale && !isTerminal) outOfDateLabel else obj.optString("status", "")

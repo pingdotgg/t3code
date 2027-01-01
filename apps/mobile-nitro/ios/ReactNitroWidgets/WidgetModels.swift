@@ -63,7 +63,7 @@ struct AgentActivityRow: Codable, Hashable, Sendable, Identifiable {
   var modelTitle: String
   var phase: String
   var status: String
-  var waitingForPullRequest: Bool?
+  var waitingForBackgroundWork: Bool?
   var updatedAt: String
   var deepLink: String
 
@@ -96,7 +96,7 @@ struct AgentActivityPayload: Codable, Hashable, Sendable {
 
   var displayRows: [AgentActivityRow] {
     (activities ?? []).map { row in
-      guard row.phase == "running", row.waitingForPullRequest == true else { return row }
+      guard row.phase == "running", row.waitingForBackgroundWork == true else { return row }
       var copy = row
       copy.phase = "waiting"
       return copy

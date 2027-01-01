@@ -34,12 +34,12 @@ const aggregate = (states: RelayAgentActivityState[]) =>
   makeAggregateState({ activeStates: states, terminalState: null, nowMs: 0 })!;
 
 describe("shared agent activity policy", () => {
-  it("shows a PR wait on every card at once without alerting", () => {
+  it("shows a background wait on every card at once without alerting", () => {
     const previousAggregate = aggregate([state]);
-    const nextAggregate = aggregate([{ ...state, waitingForPullRequest: true }]);
+    const nextAggregate = aggregate([{ ...state, waitingForBackgroundWork: true }]);
     expect(nextAggregate.activities[0]).toMatchObject({
       phase: "running",
-      waitingForPullRequest: true,
+      waitingForBackgroundWork: true,
       status: "Waiting",
     });
     expect(nextAggregate.activeCount).toBe(1);
@@ -50,10 +50,15 @@ describe("shared agent activity policy", () => {
       activity_line_0: "Waiting\tThread\tProject",
     });
     const mixed = aggregate([
-      { ...state, waitingForPullRequest: true },
+      { ...state, waitingForBackgroundWork: true },
       { ...state, threadId: ThreadId.make("working") },
     ]);
     expect(androidActivityData(mixed).activity_phase).toBe("running");
+    const withFailure = aggregate([
+      { ...state, waitingForBackgroundWork: true },
+      { ...state, threadId: ThreadId.make("failed"), phase: "failed" },
+    ]);
+    expect(androidActivityData(withFailure).activity_phase).toBe("failed");
     const transition = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
     expect(attentionTransitionRows(transition)).toEqual([]);
     expect(terminalTransitionRows(transition)).toEqual([]);
