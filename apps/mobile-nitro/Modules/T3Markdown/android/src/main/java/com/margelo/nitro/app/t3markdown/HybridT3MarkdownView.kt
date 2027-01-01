@@ -751,7 +751,29 @@ private constructor(
     // A line that is one whole tag, of any name (kind 7).
     private val HTML_TAG_LINE_RE = Regex("^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\\s+[^<>]*)?/?>|</[A-Za-z][A-Za-z0-9-]*\\s*>)\\s*$")
 
-    private const val INLINE_PATTERN =
+    /**
+     * Text with no bare marker `m`: an escape or a code span is one token, so a marker in it closes nothing.
+     * Used in atomic groups, so an unclosed marker costs one pass over the text after it.
+     */
+    private fun unmarkedText(m: String, newline: String = "") =
+      "\\\\.|`[^`$newline]+`|[^$m$newline\\\\`]+|[\\\\`]"
+
+    /** Inside `**` or `__`: plain text, or text with emphasis or a lone marker in it. */
+    private fun strongBody(m: String): String {
+      val text = unmarkedText(m)
+      val emphasis = "$m(?!\\s)(?>${unmarkedText(m, "\\n")})+(?<!\\s)$m(?!$m(?!$m))"
+      val loneMarker = "(?<!(?<!\\\\)$m)$m(?!$m)"
+      return "(?>$text)+|(?<!$m$m$m)(?!\\s)(?>$text|$emphasis|$loneMarker)+(?<!\\s)(?=$m$m(?!$m))"
+    }
+
+    /** Inside `*` or `_`, on one line: plain text, or text with strong in it. */
+    private fun emphasisBody(m: String): String {
+      val text = unmarkedText(m, "\\n")
+      val strong = "$m$m(?!\\s)(?>$text)+(?<!\\s)$m$m"
+      return "(?>$text)+|(?!\\s)(?>$text|$strong)+(?<!\\s)"
+    }
+
+    private val INLINE_PATTERN =
       // 1: a backslash escape
       "\\\\([!-/:-@\\[-`{-~])" +
         // 2: inline code
@@ -760,14 +782,14 @@ private constructor(
         "|!\\[([^\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 6: link label, 7/8: its destination
         "|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
-        // 9/10: strong, around emphasis or a lone marker too; an escape or code span is one atomic token
-        "|\\*\\*((?>\\\\.|`[^`]+`|[^*\\\\`]+|[\\\\`])+|(?<!\\*\\*\\*)(?!\\s)(?>\\\\.|`[^`]+`|\\*(?!\\s)(?>\\\\.|`[^`\\n]+`|[^*\\n\\\\`]+|[\\\\`])+(?<!\\s)\\*(?!\\*(?!\\*))|[^*\\\\`]+|[\\\\`]|(?<!(?<!\\\\)\\*)\\*(?!\\*))+(?<!\\s)(?=\\*\\*(?!\\*)))\\*\\*" +
-        "|(?<![A-Za-z0-9_])__((?>\\\\.|`[^`]+`|[^_\\\\`]+|[\\\\`])+|(?<!___)(?!\\s)(?>\\\\.|`[^`]+`|_(?!\\s)(?>\\\\.|`[^`\\n]+`|[^_\\n\\\\`]+|[\\\\`])+(?<!\\s)_(?!_(?!_))|[^_\\\\`]+|[\\\\`]|(?<!(?<!\\\\)_)_(?!_))+(?<!\\s)(?=__(?!_)))__(?![A-Za-z0-9_])" +
+        // 9/10: strong
+        "|\\*\\*(${strongBody("\\*")})\\*\\*" +
+        "|(?<![A-Za-z0-9_])__(${strongBody("_")})__(?![A-Za-z0-9_])" +
         // 11: strikethrough
         "|~~([^~]+)~~" +
-        // 12/13: emphasis, around strong too; an underscore inside a word (snake_case) is text
-        "|(?<!\\*)\\*((?>\\\\.|`[^`\\n]+`|[^*\\n\\\\`]+|[\\\\`])+|(?!\\s)(?>\\\\.|`[^`\\n]+`|\\*\\*(?!\\s)(?>\\\\.|`[^`\\n]+`|[^*\\n\\\\`]+|[\\\\`])+(?<!\\s)\\*\\*|[^*\\n\\\\`]+|[\\\\`])+(?<!\\s))\\*(?!\\*)" +
-        "|(?<![A-Za-z0-9_])_((?>\\\\.|`[^`\\n]+`|[^_\\n\\\\`]+|[\\\\`])+|(?!\\s)(?>\\\\.|`[^`\\n]+`|__(?!\\s)(?>\\\\.|`[^`\\n]+`|[^_\\n\\\\`]+|[\\\\`])+(?<!\\s)__|[^_\\n\\\\`]+|[\\\\`])+(?<!\\s))_(?![A-Za-z0-9_])" +
+        // 12/13: emphasis; an underscore inside a word (snake_case) is text
+        "|(?<!\\*)\\*(${emphasisBody("\\*")})\\*(?!\\*)" +
+        "|(?<![A-Za-z0-9_])_(${emphasisBody("_")})_(?![A-Za-z0-9_])" +
         // 14: <scheme:autolink>, 15: <mail@autolink>
         "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
         "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
