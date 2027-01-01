@@ -917,6 +917,23 @@ describe("review thread decoding", () => {
       reviewThreadConversation(reviewThreads.threads.map((entry) => entry.thread))[0]?.editedAt,
     ).toBe("2026-07-02T00:00:00Z");
   });
+
+  it("lists people who only commented as reviewers, except the pull request's author", () => {
+    const page = expectSuccess(
+      decodeReviewThreadsJson(
+        threadsJson([], {
+          author: user("sam"),
+          latestReviews: {
+            nodes: [
+              { state: "COMMENTED", author: user("sam") },
+              { state: "COMMENTED", author: user("bilal") },
+            ],
+          },
+        }),
+      ),
+    );
+    expect(page.reviewers.map((reviewer) => reviewer.login)).toEqual(["bilal"]);
+  });
 });
 
 describe("ReviewThreads", () => {

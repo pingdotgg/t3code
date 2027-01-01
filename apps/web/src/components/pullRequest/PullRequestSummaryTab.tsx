@@ -688,6 +688,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       entry.actor ? [[reviewerKey(entry.actor.login), entry] as const] : [],
     ),
   );
+  const hostReviewers = new Set(detail.reviewers.map((actor) => reviewerKey(actor.login)));
   // Hosts remove reviewed actors from requests; include everyone who submitted a review.
   const reviewerEntries = [
     ...detail.reviewers.map((actor) => ({
@@ -697,13 +698,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       stale: outcomeByLogin.get(reviewerKey(actor.login))?.stale ?? false,
     })),
     ...reviewOutcomes
-      .filter(
-        (entry) =>
-          !detail.reviewers.some(
-            (actor) =>
-              entry.actor !== null && reviewerKey(actor.login) === reviewerKey(entry.actor.login),
-          ),
-      )
+      .filter((entry) => !entry.actor || !hostReviewers.has(reviewerKey(entry.actor.login)))
       .map((entry) => ({
         key: entry.key,
         actor: entry.actor,

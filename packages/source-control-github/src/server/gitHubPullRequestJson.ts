@@ -1886,8 +1886,13 @@ export function toReviewThreadPage(
     ...latestReviews.map((node) => node.author),
     ...page.authors,
   ]);
+  // Commenting on your own pull request does not make you its reviewer.
+  const authorLogin = trimmed(pullRequest.author?.login);
+  const reviewed = latestReviews.filter(
+    (node) => node.state !== "COMMENTED" || trimmed(node.author?.login) !== authorLogin,
+  );
   const reviewers = new Map<string, PullRequestActor>();
-  for (const raw of [...requestedReviewers, ...latestReviews.map((node) => node.author)]) {
+  for (const raw of [...requestedReviewers, ...reviewed.map((node) => node.author)]) {
     const actor = toActor(raw) ?? toRequestedTeam(raw);
     if (actor !== null && !reviewers.has(actor.login)) reviewers.set(actor.login, actor);
   }
