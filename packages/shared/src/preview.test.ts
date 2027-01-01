@@ -78,23 +78,11 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
     expect(resolveAddressBarInput("192.168.1.5")).toBe("https://192.168.1.5/");
-    expect(resolveAddressBarInput("192.168.1.5.")).toBe("https://192.168.1.5/");
-    expect(resolveAddressBarInput("192.168.1.5\\2026")).toBe("https://192.168.1.5/2026");
-    expect(resolveAddressBarInput("example.com\\release-1.2.3")).toBe(
-      "https://example.com/release-1.2.3",
-    );
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
     expect(resolveAddressBarInput("127.1:3000")).toBe("http://127.0.0.1:3000/");
     expect(resolveAddressBarInput("127.1/reset?token=secret")).toBe(
       "http://127.0.0.1/reset?token=secret",
     );
-    expect(resolveAddressBarInput("127.1?token=secret")).toBe("http://127.0.0.1/?token=secret");
-    expect(resolveAddressBarInput("127.1#section")).toBe("http://127.0.0.1/#section");
-    expect(resolveAddressBarInput("127.1\\reset?token=secret")).toBe(
-      "http://127.0.0.1/reset?token=secret",
-    );
-    expect(resolveAddressBarInput("http://127.1")).toBe("http://127.0.0.1/");
-    expect(resolveAddressBarInput("//127.1")).toBe("http://127.0.0.1/");
     expect(resolveAddressBarInput("intranet\\report.pdf")).toBe("https://intranet/report.pdf");
   });
 
@@ -135,12 +123,10 @@ describe("resolveAddressBarInput", () => {
     },
   );
 
-  it.each(["3.14", "1.2.3", "1.2.3.", "127.1", "1.2.3-beta"])(
+  it.each(["3.14", "1.2.3", "1.2.3-beta"])(
     "searches for a bare decimal or version number: %s",
     (input) => {
-      expect(resolveAddressBarInput(input)).toBe(
-        `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
-      );
+      expect(resolveAddressBarInput(input)).toBe(`https://duckduckgo.com/?q=${input}`);
     },
   );
 

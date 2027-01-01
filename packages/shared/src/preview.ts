@@ -86,19 +86,18 @@ function previewUrlProtocol(rawUrl: string): string | undefined {
 const LOCALHOST_NAME = String.raw`(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)*localhost\.?`;
 const LOCALHOST_NAME_PATTERN = new RegExp(`^${LOCALHOST_NAME}$`, "i");
 const ADDRESS_HOST_PATTERN = new RegExp(
-  String.raw`^(?:${LOCALHOST_NAME}|\d{1,3}(?:\.\d{1,3}){3}\.?|\[[\da-f:.]+\])$`,
+  String.raw`^(?:${LOCALHOST_NAME}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\])$`,
   "i",
 );
-const DOTTED_HOST_PATTERN = /^[^.]+(?:\.[^.]+)+\.?$/;
-// Valid DNS TLDs start with a letter; bare dotted numbers like 3.14 or 1.2.3 search instead of
-// triggering WHATWG URL's shorthand IPv4 parser.
-const DOMAIN_HOST_PATTERN = /^[^.]+(?:\.[^.]+)*\.\p{L}[^.]*\.?$/u;
 // user@domain and nothing else: no password, port, path or backslash, and a last label that starts
 // with a letter, so an IPv4 form such as alice@127.1 stays an address.
 const BARE_EMAIL_PATTERN = /^[^\s@:/?#\\]+@(?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\.]*\.?$/u;
 // name@1.2, name@1.2.3, or name@v1.2.3-beta: URL parsing would read the name as a username and the version as a host.
 const BARE_PACKAGE_VERSION_PATTERN =
   /^[a-z\d-][a-z\d._-]*@v?\d+\.\d+(?:\.\d+)?(?:[-+][a-z\d.+-]+)?$/i;
+// 3.14, 1.2.3 or 1.2.3-beta and nothing else: URL parsing would expand 1.2.3 to the IPv4 address 1.2.0.3.
+// A port, path, query or fragment makes it an address, whose contents must not reach a search engine.
+const BARE_VERSION_PATTERN = /^(?:\d+\.){1,2}\d[^\s@:/?#\\.]*\.?$/;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
 const PROTOCOL_RELATIVE_AUTHORITY_PATTERN = /^\/\/[^/?#\\\s]/;
@@ -206,6 +205,9 @@ export function resolveAddressBarInput(
       // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
+    if (!protocolRelative && BARE_VERSION_PATTERN.test(address)) {
+      return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+    }
     const packageVersion = BARE_PACKAGE_VERSION_PATTERN.test(address);
     if (!protocolRelative && (packageVersion || BARE_EMAIL_PATTERN.test(address))) {
       let opensDirectly = false;
@@ -219,26 +221,10 @@ export function resolveAddressBarInput(
       } catch {}
       if (!opensDirectly) return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
-    const rawAuthority = address.split(/[/?#]/, 1)[0] ?? "";
-    const authority = rawAuthority.split("\\", 1)[0] ?? "";
-    const hasPathQueryOrFragment = authority.length < address.length;
-    const hostPort = authority.replace(/^[^@]*@/, "");
-    const hasCredentials = /^[^@]+@/.test(authority);
-    const host = hostPort.replace(/:\d+$/, "");
-    const hasPort = host.length < hostPort.length;
-    const hasSingleLabelBackslashAddress =
-      host.length > 0 &&
-      authority.length < rawAuthority.length &&
-      DOTTED_HOST_PATTERN.test(rawAuthority.replace(/^[^@]*@/, ""));
-    if (
-      hasPort ||
-      ADDRESS_HOST_PATTERN.test(host) ||
-      hasSingleLabelBackslashAddress ||
-      (protocolRelative || hasCredentials || hasPathQueryOrFragment
-        ? DOTTED_HOST_PATTERN
-        : DOMAIN_HOST_PATTERN
-      ).test(host)
-    ) {
+    const authority = address.split(/[/?#]/, 1)[0] ?? "";
+    const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
+    const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
+    if (hasPort || ADDRESS_HOST_PATTERN.test(host) || /^[^.]+(?:\.[^.]+)+\.?$/.test(host)) {
       try {
         return normalizePreviewUrl(trimmed);
       } catch {}
