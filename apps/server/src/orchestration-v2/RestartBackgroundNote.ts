@@ -200,7 +200,7 @@ export function restartCancelledBackgroundWorkNote(
       work.filter((entry) => entry.unconfirmed !== true),
     ),
     ...section(
-      `Note: ${event}, which terminated this background work if it was still running. It was last reported running and may have finished before that, so check whether it finished before you start it again:`,
+      `Note: ${event}, and T3 lost track of this background work, which was last reported running. It may have finished, stopped or still be running, so check whether it is running and what it produced before you start it again:`,
       work.filter((entry) => entry.unconfirmed === true),
     ),
   ].join("\n\n");

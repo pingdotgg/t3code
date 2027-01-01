@@ -12,6 +12,7 @@ import {
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/shared/turnFoldReplies";
+import { liveBackgroundTasks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
@@ -1297,7 +1298,7 @@ function messagesForBoundedProjection(
 
   const latestAssistantRunIds = new Set<string>(retainedRunIds);
   for (const providerThread of projection.providerThreads) {
-    for (const task of providerThread.pendingBackgroundTasks ?? []) {
+    for (const task of liveBackgroundTasks(providerThread.pendingBackgroundTasks)) {
       if (task.runId !== undefined) latestAssistantRunIds.add(String(task.runId));
     }
   }

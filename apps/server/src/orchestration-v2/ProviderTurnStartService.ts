@@ -35,6 +35,7 @@ import {
 } from "../provider/CodexManagedErrors.ts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { liveBackgroundTasks } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -4441,7 +4442,7 @@ export const layer: Layer.Layer<
         ),
         recoverLostNativeSession,
         loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
-        ...(!pendingBackgroundTasks?.length
+        ...(liveBackgroundTasks(pendingBackgroundTasks).length === 0
           ? {}
           : {
               loadPendingBackgroundTasks: () =>

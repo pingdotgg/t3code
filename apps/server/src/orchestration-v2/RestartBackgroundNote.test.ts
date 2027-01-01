@@ -532,7 +532,7 @@ it("computes per-task bounded backoff for delegated completion wakes that fail b
   );
 });
 
-it("does not claim that work with an unknown end was cut short", () => {
+it("claims neither the end nor the loss of work it cannot follow", () => {
   const unconfirmed = cancelledRosterTaskWork({
     taskId: "process-1",
     kind: "command",
@@ -541,7 +541,7 @@ it("does not claim that work with an unknown end was cut short", () => {
   });
   assert.strictEqual(
     restartCancelledBackgroundWorkNote([unconfirmed]),
-    "Note: the T3 server restarted, which terminated this background work if it was still running. It was last reported running and may have finished before that, so check whether it finished before you start it again:\n- shell: npm run build (id process-1)",
+    "Note: the T3 server restarted, and T3 lost track of this background work, which was last reported running. It may have finished, stopped or still be running, so check whether it is running and what it produced before you start it again:\n- shell: npm run build (id process-1)",
   );
   assert.match(
     restartCancelledBackgroundWorkNote([unconfirmed, ...lost]),

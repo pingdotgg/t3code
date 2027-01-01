@@ -117,6 +117,7 @@ import {
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
   deriveWorkflowAgentCounts,
+  liveBackgroundTasks,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -7448,7 +7449,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (latestRun !== undefined) latestAssistantRunIds.add(latestRun.id);
           const extraRunIdsForUserMessage = new Set<string>();
           for (const providerThread of providerThreads) {
-            for (const task of providerThread.pendingBackgroundTasks ?? []) {
+            for (const task of liveBackgroundTasks(providerThread.pendingBackgroundTasks)) {
               if (task.runId === undefined) continue;
               latestAssistantRunIds.add(task.runId);
               if (!loadedRunIds.has(task.runId)) extraRunIdsForUserMessage.add(task.runId);
