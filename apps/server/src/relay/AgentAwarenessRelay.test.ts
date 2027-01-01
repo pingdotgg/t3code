@@ -1507,7 +1507,10 @@ describe("phone alert hold", () => {
       yield* show(shell({ latestRunId: RunId.make("run-2"), title: "Checking" }));
       yield* pass("10 seconds");
       const quietAt = yield* DateTime.now;
-      yield* show(finished("run-2", quietAt, { latestRunQuiet: true }));
+      const quiet = finished("run-2", quietAt, { latestRunQuiet: true });
+      yield* show(quiet);
+      // The server settles the thread as soon as a quiet check ends.
+      yield* show({ ...quiet, settledOverride: "settled" });
       yield* pass("79 seconds");
       assert.deepEqual(phases(), ["running", "running"]);
       yield* pass("1 second");

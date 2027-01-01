@@ -910,22 +910,23 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         held = holdCompletion(thread.value, snapshot.projectId, snapshot.state, held, nowMs);
         heldCompletions.set(threadId, held);
       }
-      // What to alert, which the thread can hide: it was settled, or its next run said nothing.
+      // What to alert, which the thread can hide: its next run said nothing, or it was settled. A
+      // quiet run usually settles the thread too, so it is checked first.
       // Other queued or silent runs also project to null, and those replace the result.
       const hidden =
         snapshot.state !== null || held === undefined || Option.isNone(thread)
           ? null
-          : thread.value.settledOverride === "settled"
-            ? resolveAgentAwarenessRelayPublishSnapshot({
-                environmentId,
-                thread: Option.some({ ...thread.value, settledOverride: null }),
-                project,
-                pendingSubagentRequest: null,
-              }).state
-            : held.holdUntilMs !== undefined &&
-                held.runId !== latestRunId &&
-                thread.value.latestRunQuiet === true
-              ? held.state
+          : held.holdUntilMs !== undefined &&
+              held.runId !== latestRunId &&
+              thread.value.latestRunQuiet === true
+            ? held.state
+            : thread.value.settledOverride === "settled"
+              ? resolveAgentAwarenessRelayPublishSnapshot({
+                  environmentId,
+                  thread: Option.some({ ...thread.value, settledOverride: null }),
+                  project,
+                  pendingSubagentRequest: null,
+                }).state
               : null;
       const completion =
         snapshot.state?.phase === "completed"
