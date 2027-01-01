@@ -564,6 +564,7 @@ export const PullRequestPreview = Schema.Struct({
   author: Schema.NullOr(PullRequestActor),
   state: PullRequestState,
   isDraft: Schema.Boolean,
+  /** Absent means the read did not report queue membership, not that it is out of the queue. */
   isInMergeQueue: Schema.optional(Schema.Boolean),
   createdAt: IsoDateTime,
   updatedAt: Schema.optional(IsoDateTime),

@@ -135,8 +135,7 @@ export function resolvePullRequestState(
 ): PullRequestStatePresentation {
   if (input.state === "open" && input.isInMergeQueue) {
     return {
-      Icon: PullRequestGlyph.pullRequest,
-      toneClassName: "text-amber-600 dark:text-amber-400",
+      ...PULL_REQUEST_STATE_PRESENTATION.open,
       label: resolve(msg({ context: "pull request state" })`Queued`),
     };
   }

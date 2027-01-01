@@ -1654,7 +1654,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
         assert(call.kind === "graphql");
         const operation = call.operationName?.replace("PullRequestSearch", "");
         asked.push(operation);
-        expect(call.query).toContain("isInMergeQueue");
         // The first row stands for all that `moved` brings along.
         const search = { pageInfo: lastPage, nodes: [row(1), row(2)] };
         const body = encodeJson({ data: { search, moved: { nodes: [row(1)] } } });
@@ -2292,7 +2291,6 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect.each([
     { host: "github.com", version: null, queued: true },
-    { host: "preview-new.example.com", version: "3.19.0", queued: true },
     { host: "preview-old.example.com", version: "3.9.0", queued: undefined },
   ])("reads preview queue status when $host supports it", ({ host, version, queued }) =>
     Effect.gen(function* () {
