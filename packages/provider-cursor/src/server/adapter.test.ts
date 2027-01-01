@@ -1105,6 +1105,12 @@ describe("CursorAdapter", () => {
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.include(durableInstructions, "Use `delegate_task` for subagents");
       assert.include(durableInstructions, "## T3 Code devices");
+      teamBlocksT3 = true;
+      yield* send();
+      assert.isUndefined(sentServers.at(-1));
+      assert.include(durableInstructions, "ask_user_question", "the question tool outlives MCP");
+      assert.notInclude(durableInstructions, "## T3 Code orchestration");
+      teamBlocksT3 = false;
       durable = false;
       yield* reopen();
       assert.deepEqual(
@@ -3219,7 +3225,7 @@ describe("CursorAdapter", () => {
             },
             {
               question: "Which features?",
-              options: [{ label: "Search" }, { label: "Tags" }],
+              options: [{ label: "Search" }, "Tags"],
               multiSelect: true,
             },
           ],

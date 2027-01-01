@@ -1095,6 +1095,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                         Effect.forkChild({ startImmediately: true }),
                       );
                       openRequests.set(item.approvalId, open);
+                      open.addObserver(() => openRequests.delete(item.approvalId));
                       continue;
                     }
                     if (item._tag === "goal") {

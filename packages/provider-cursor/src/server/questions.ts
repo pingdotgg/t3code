@@ -76,15 +76,22 @@ const INPUT_SCHEMA: Record<string, SDKJsonValue> = {
             description:
               'Distinct choices, the recommended one first. Do not add an "Other" choice; the user can always type a custom answer.',
             items: {
-              type: "object",
-              properties: {
-                label: { type: "string", description: "A few words naming the choice." },
-                description: {
-                  type: "string",
-                  description: "One sentence on what this choice means or costs.",
+              anyOf: [
+                {
+                  type: "object",
+                  properties: {
+                    label: { type: "string", description: "A few words naming the choice." },
+                    description: {
+                      type: "string",
+                      description: "One sentence on what this choice means or costs.",
+                    },
+                  },
+                  required: ["label", "description"],
                 },
-              },
-              required: ["label", "description"],
+                // Gemini 3.8 Flash cannot fill objects nested this deep and loops on the error
+                // unless a plain string is offered too. Other models keep to the object.
+                { type: "string" },
+              ],
             },
           },
           multiSelect: {
@@ -129,17 +136,22 @@ export function isCursorQuestionCall(toolCall: CursorToolCall) {
 }
 
 // The header and descriptions may be left out; the card fills them in.
+const OptionInput = Schema.Union([
+  Schema.Struct({
+    label: TrimmedNonEmptyString,
+    description: Schema.optional(Schema.String),
+  }),
+  TrimmedNonEmptyString,
+]);
 const QuestionInput = Schema.Struct({
   questions: Schema.Array(
     Schema.Struct({
       question: TrimmedNonEmptyString,
       header: Schema.optional(Schema.String),
-      options: Schema.Array(
-        Schema.Struct({
-          label: TrimmedNonEmptyString,
-          description: Schema.optional(Schema.String),
-        }),
-      ).check(Schema.isMinLength(MIN_OPTIONS), Schema.isMaxLength(MAX_OPTIONS)),
+      options: Schema.Array(OptionInput).check(
+        Schema.isMinLength(MIN_OPTIONS),
+        Schema.isMaxLength(MAX_OPTIONS),
+      ),
       multiSelect: Schema.optional(Schema.Boolean),
     }),
   ).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_QUESTIONS)),
@@ -153,10 +165,11 @@ function cursorQuestions({
     id: `q${index + 1}`,
     header: header?.trim() || `Question ${index + 1}`,
     question,
-    options: options.map(({ label, description }) => ({
-      label,
-      description: description?.trim() || label,
-    })),
+    options: options.map((option) =>
+      typeof option === "string"
+        ? { label: option, description: option }
+        : { label: option.label, description: option.description?.trim() || option.label },
+    ),
     multiSelect: multiSelect === true,
   }));
 }
@@ -166,18 +179,22 @@ function cursorQuestionReply(
   questions: ReadonlyArray<OrchestrationV2UserInputQuestion>,
   answers: ProviderUserInputAnswers,
 ): CursorQuestionReply {
-  const given = questions.flatMap(({ id, question, multiSelect }) => {
+  const given = questions.map(({ id, multiSelect }) => {
     const value = answers[id];
     const picked = (Array.isArray(value) ? value : [value])
       .filter((part): part is string => typeof part === "string" && part.trim() !== "")
       .join(", ");
-    if (picked !== "") return [`${question}\n${picked}`];
+    if (picked !== "") return picked;
     // Checking nothing in a multi-select question answers "none of these".
-    return multiSelect === true && Array.isArray(value) ? [`${question}\nNone selected`] : [];
+    return multiSelect === true && Array.isArray(value) ? "None selected" : undefined;
   });
-  return given.length === 0
-    ? CURSOR_QUESTION_UNANSWERED
-    : reply(`The user answered:\n\n${given.join("\n\n")}`);
+  if (given.every((answer) => answer === undefined)) return CURSOR_QUESTION_UNANSWERED;
+  // An agent answering for its child may skip a question.
+  const lines = questions.map(
+    ({ question }, index) =>
+      `${question}\n${given[index] ?? "No answer was given. Do not assume one."}`,
+  );
+  return reply(`The user answered:\n\n${lines.join("\n\n")}`);
 }
 
 /**
