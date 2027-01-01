@@ -4701,7 +4701,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ),
           ...interruptSeq(),
           ...openRequests(),
-          ...activeSeq({ [CHILD]: { type: "running" } }),
           ...reqData(
             "session.get",
             { sessionID: CHILD },
@@ -4766,7 +4765,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...activeSeq(),
           ...shellOut("", 0),
           ...req("shell.remove", { id: "sh_gap", "location[directory]": WORK }),
-          ...activeSeq(),
           execInt(),
           modelSel(SESSION, "after"),
         ],
@@ -4796,6 +4794,73 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           .flatMap((item) => (item.type === "command_execution" ? [item.status] : [])),
         ["interrupted"],
       );
+    }),
+  );
+
+  it.effect("[#70640] stopping missed subagents leaves the next turn's subagent running", () =>
+    Effect.gen(function* () {
+      let subscriptions = 0;
+      const [opening, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const [lookingUp, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const interrupted: Array<string> = [];
+      const childInterrupted = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...interruptSeq(),
+          ...activeSeq({ [CHILD]: { type: "running" } }),
+          ...reqData(
+            "session.get",
+            { sessionID: CHILD },
+            sessionInfo({ id: CHILD, parentID: SESSION }),
+          ),
+          ...dirModels(WORK),
+          ...activeSeq({ [CHILD]: { type: "running" } }),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...promptSeq(),
+          execStart(),
+          ...subagentStart(SESSION, "call-next", DEEP, "Next"),
+          returnedRunning("call-next", DEEP),
+          execStart(DEEP),
+          ...interruptSeq(CHILD),
+          execOk(),
+        ],
+        {
+          beforeResponse: (path) => {
+            if (path.endsWith("/interrupt")) interrupted.push(path.split("/").at(-2)!);
+            if (path.endsWith(`/${CHILD}/interrupt`)) {
+              return Deferred.succeed(childInterrupted, undefined).pipe(Effect.asVoid);
+            }
+            if (path.endsWith(`/${CHILD}`)) {
+              return Deferred.succeed(lookingUp, undefined).pipe(
+                Effect.andThen(Deferred.await(answer)),
+              );
+            }
+            if (!path.endsWith("/event")) return Effect.void;
+            subscriptions += 1;
+            return subscriptions === 2
+              ? Deferred.succeed(opening, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : Effect.void;
+          },
+        },
+      );
+      const stopped = yield* thread.startTurn("hi");
+      yield* Deferred.await(opening);
+      yield* stopped.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* stopped.awaitTerminal()).status, "interrupted");
+      yield* Deferred.succeed(resume, undefined);
+      yield* Deferred.await(lookingUp);
+      const next = yield* thread.startTurn("next");
+      // The first turn's lookup is answered only once the next turn's subagent runs.
+      yield* harness.awaitEventOf("app_thread.created");
+      yield* Deferred.succeed(answer, undefined);
+      assert.equal((yield* next.awaitTerminal()).status, "completed");
+      yield* Deferred.await(childInterrupted);
+      assert.deepEqual(interrupted, [SESSION, CHILD]);
+      assert.equal(harness.subagents()[0]?.status, "running");
     }),
   );
 

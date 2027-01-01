@@ -1239,6 +1239,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const strays = new Map<string, ThreadState>();
     /** Threads stopped while the stream was down, whose unseen background work is still to be stopped. */
     const stoppedUnseen = new Set<ThreadState>();
+    /** Sessions still running since the last reconnect whose start the stream missed. */
+    const unseenSessions = new Set<string>();
     const busy = new Set<string>();
     const commandStarts = new Map<string, Deferred.Deferred<void>>();
     const pending = new Map<RuntimeRequestId, PendingRequest>();
@@ -4847,6 +4849,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (commandStart !== undefined) yield* Deferred.succeed(commandStart, undefined);
         } else if (event.type === "unreadable.execution.ended" || executionEnd(event.type)) {
           busy.delete(sessionId);
+          unseenSessions.delete(sessionId);
         }
       }
       if (event.type === "session.created" && event.data.parentID !== undefined) {
@@ -5481,6 +5484,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* (serverExited: boolean) {
+      unseenSessions.clear();
       // Read deepest sessions first; subagent turns end before their waiting parents.
       const running = [...threads]
         .filter(([, state]) => state.active !== undefined)
@@ -5500,6 +5504,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       const active = { ...(yield* client.session.active()) };
+      for (const sessionId of Object.keys(active)) {
+        if (ownerOf(sessionId) === undefined) unseenSessions.add(sessionId);
+      }
       for (const sessionId of busy) if (!(sessionId in active)) busy.delete(sessionId);
       for (const state of threads.values()) {
         if (state.unsettled && !state.stoppedEndAhead && !(state.sessionId in active)) {
@@ -5797,7 +5804,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   const turn = state.active;
                   if (turn?.heldEnd?.marker !== undefined) yield* reconcileSteers(state, turn);
                 }
-                for (const state of stoppedUnseen) yield* stopMissedBackground(state);
+                for (const state of stoppedUnseen) {
+                  const missedShells = [...shells].flatMap(([id, shell]) =>
+                    shell.running && rootOf(shell.state) === state ? [id] : [],
+                  );
+                  yield* stopMissedBackground(state, missedShells);
+                }
                 stoppedUnseen.clear();
               }),
             );
@@ -6887,14 +6899,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     /**
      * Stops background work whose launch the event stream missed. Runs off the caller, so a new turn
-     * can start meanwhile: shells are picked before it can, and its subagents are announced.
+     * can start meanwhile: only sessions and shells found before it could are candidates.
      */
-    const stopMissedBackground = (state: ThreadState) =>
+    const stopMissedBackground = (state: ThreadState, missedShells: ReadonlyArray<string> = []) =>
       Effect.suspend(() => {
-        const callers = sessionsOf(state);
-        const missedShells = [...shells].flatMap(([id, shell]) =>
-          shell.running && callers.includes(shell.state) ? [id] : [],
-        );
+        const candidates = [...unseenSessions];
+        if (candidates.length === 0 && missedShells.length === 0) return Effect.void;
         const parentOf = (sessionId: string) =>
           client.session
             .get({ sessionID: Session.ID.make(sessionId) })
@@ -6903,9 +6913,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           for (const id of missedShells) {
             yield* lock.withPermit(stopShell(id)).pipe(Effect.ignore({ log: true }));
           }
-          const active = yield* client.session.active().pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
           yield* Effect.forEach(
-            Object.keys(active).filter((sessionId) => ownerOf(sessionId) === undefined),
+            candidates,
             (sessionId) =>
               Effect.gen(function* () {
                 const parent = yield* parentOf(sessionId);
@@ -6915,7 +6924,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 }
                 const owner = above === undefined ? undefined : ownerOf(above);
                 if (parent === undefined || owner === undefined || rootOf(owner) !== state) return;
-                if (ownerOf(sessionId) !== undefined) return;
+                // It may have ended, or a new turn may have taken it over, during the lookup.
+                if (!unseenSessions.has(sessionId) || ownerOf(sessionId) !== undefined) return;
                 strays.set(sessionId, state);
                 threads.get(parent)?.stoppedChildren.add(sessionId);
               }).pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.ignore({ log: true })),
@@ -6923,9 +6933,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
           yield* stopStrays(state);
         }).pipe(
-          Effect.ignore({ log: true }),
           Effect.withSpan("OpenCode2Adapter.stopMissedBackground"),
           Effect.forkIn(sessionScope),
+          Effect.asVoid,
         );
       });
 
