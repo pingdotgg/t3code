@@ -202,6 +202,7 @@ vi.mock("./use-composer-drafts", async () => {
   };
 });
 
+import * as Dialog from "../components/ui/Dialog";
 import { usePendingTaskListActions } from "../features/home/usePendingTaskListActions";
 import { appAtomRegistry } from "./atom-registry";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
@@ -503,6 +504,25 @@ describe("queued task launches", () => {
     expect(state.draftText).toContain("My dictated idea");
   });
 
+  it("shows one notice when old messages in different threads are handed back together", async () => {
+    vi.mocked(Dialog.alert).mockClear();
+    vi.setSystemTime("2026-09-06T00:00:00.000Z");
+    setOperateGrant("secondary", true);
+    appAtomRegistry.set(state.threadShells, [state.thread, { ...state.thread, id: "other" }]);
+    await state.manager.enqueue(message());
+    await state.manager.enqueue(
+      message({
+        threadId: ThreadId.make("other"),
+        messageId: MessageId.make("other-message"),
+        commandId: CommandId.make("other-command"),
+      }),
+    );
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+    expect(Dialog.alert).toHaveBeenCalledOnce();
+  });
+
   it("resends a day-old message the server already has instead of inviting a second run", async () => {
     vi.setSystemTime("2026-09-06T00:00:00.000Z");
     setOperateGrant("secondary", true);
@@ -679,6 +699,21 @@ describe("compaction before a queued send", () => {
       expect.objectContaining({ commandId: "command", dispatchMode: "queue" }),
     ]);
     expect(remaining()).toEqual([]);
+  });
+
+  it("hands the message back when it got too old during the compaction", async () => {
+    setOperateGrant("secondary", true);
+    await state.manager.enqueue(message({ compactBeforeSend: true, dispatchMode: "queue" }));
+    state.start.mockImplementationOnce(async () => {
+      vi.setSystemTime("2026-09-06T00:00:00.000Z");
+      return AsyncResult.success({});
+    });
+    await runDrain();
+    expect(state.start.mock.calls.map(([call]) => call.input)).toEqual([
+      expect.objectContaining(compactTurn),
+    ]);
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toContain("Keep this queued");
   });
 });
 

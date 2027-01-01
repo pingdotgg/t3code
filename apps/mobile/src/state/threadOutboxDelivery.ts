@@ -928,6 +928,8 @@ export function createThreadOutboxDelivery(): {
     if (expiredNoticeOpen || disposed || queuedMessage.restoreToDraft === false) return;
     // Still queued: a full draft or an open editor kept it from being handed back.
     if (yield* confirmQueued(queuedMessage)) return;
+    // Another thread's message may have opened the notice during that check.
+    if (expiredNoticeOpen || disposed) return;
     expiredNoticeOpen = true;
     const close = () => {
       expiredNoticeOpen = false;
@@ -1113,6 +1115,7 @@ export function createThreadOutboxDelivery(): {
         );
       }
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
+      if (yield* isExpired(persistedMessage)) return yield* restoreExpiredMessage(persistedMessage);
     }
     if (!hasAccess()) return;
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
