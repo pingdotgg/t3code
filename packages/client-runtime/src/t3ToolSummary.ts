@@ -1,6 +1,7 @@
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { T3McpToolSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
+import { nonEmptyStructuredContent } from "@t3tools/shared/toolOutput";
 
 export interface T3ToolSummaryCall {
   readonly input: unknown;
@@ -51,7 +52,7 @@ function readResult(value: unknown, depth = 0): ToolResult {
     record.is_error === true ||
     (typeof record._tag === "string" && /(?:Error|Failure)$/.test(record._tag)) ||
     record.error != null;
-  const content = record.structuredContent ?? record.content;
+  const content = nonEmptyStructuredContent(record.structuredContent) ?? record.content;
   if (content !== undefined) {
     const result = readResult(content, depth + 1);
     return { ...(result.data ? { data: result.data } : {}), failed: failed || result.failed };
