@@ -1,3 +1,4 @@
+import type { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Command,
   OrchestrationV2DomainEvent,
@@ -231,6 +232,19 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     }
   }
 
+  const detachSession = (providerSessionId: ProviderSessionId) =>
+    effects.push({
+      id: `effect:${command.commandId}:provider-session.detach:${providerSessionId}`,
+      commandId: command.commandId,
+      threadId: command.threadId,
+      request: {
+        type: "provider-session.detach",
+        providerSessionId,
+        detail: "Thread deleted.",
+        revokeMcpCredential: true,
+        threadDeleted: true,
+      },
+    });
   for (const session of projection.providerSessions) {
     // An errored session can still own a reusable live runtime.
     if (session.status === "stopped") continue;
@@ -246,18 +260,21 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
         reason: "Thread deleted.",
       },
     });
-    effects.push({
-      id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
-      commandId: command.commandId,
-      threadId: command.threadId,
-      request: {
-        type: "provider-session.detach",
-        providerSessionId: session.id,
-        detail: "Thread deleted.",
-        revokeMcpCredential: true,
-      },
-    });
+    detachSession(session.id);
   }
+  // A stop or settle before the delete already detached the thread, but its shared session can
+  // still have the native thread loaded.
+  const detachedSessionIds = new Set(
+    projection.providerThreads.flatMap((providerThread) =>
+      providerThread.appThreadId === command.threadId &&
+      providerThread.nativeThreadRef !== null &&
+      providerThread.providerSessionId !== null
+        ? [providerThread.providerSessionId]
+        : [],
+    ),
+  );
+  for (const session of projection.providerSessions) detachedSessionIds.delete(session.id);
+  for (const providerSessionId of detachedSessionIds) detachSession(providerSessionId);
   effects.push({
     id: `effect:${command.commandId}:scheduled-tasks.cleanup`,
     commandId: command.commandId,

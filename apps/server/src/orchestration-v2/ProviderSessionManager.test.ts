@@ -649,7 +649,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
               ...current,
               interruptCount: current.interruptCount + 1,
             })).pipe(Effect.andThen(options.interruptTurn ?? Effect.void)),
-          unloadThread: ({ providerThread, archive }) =>
+          unloadThread: ({ providerThread, archive, stopProcesses }) =>
             (options.beforeUnload ?? Effect.void).pipe(
               Effect.andThen(
                 Ref.update(state, (current) => ({
@@ -665,7 +665,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
                   ? Effect.void
                   : Queue.offer(
                       options.unloads,
-                      `${archive === true ? "archive" : "unload"}:${providerThread.nativeThreadRef?.nativeId}`,
+                      `${archive === true ? "archive" : stopProcesses === true ? "stop" : "unload"}:${providerThread.nativeThreadRef?.nativeId}`,
                     ),
               ),
               Effect.andThen(archive === true ? (options.archive ?? Effect.void) : Effect.void),
@@ -3831,6 +3831,50 @@ it.effect(
         });
         assert.equal(yield* archivesOfChild, 1);
         assert.equal(yield* archivesOfChild, 0);
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 stops a deleted thread's processes after an earlier detach",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-deleted");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: makeProviderThread({
+                idAllocator,
+                threadId,
+                providerSessionId,
+                now,
+                nativeThreadId: "native-deleted",
+              }),
+            },
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        yield* manager.detach({ providerSessionId, threadId });
+        yield* manager.detach({ providerSessionId, threadId, threadDeleted: true });
+        assert.deepEqual(yield* Queue.clear(unloads), [
+          "unload:native-deleted",
+          "stop:native-deleted",
+        ]);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
     }),
 );

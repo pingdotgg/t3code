@@ -10870,6 +10870,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }
                 loadedConfig.delete(nativeThreadId);
                 endMcpStartupLoad(nativeThreadId);
+              } else if (unloadInput.stopProcesses === true && loadedConfig.has(nativeThreadId)) {
+                // Codex keeps the MCP servers of an unsubscribed thread, with its cwd, for many
+                // minutes. An archive ends them before it answers; the session stays in the user's
+                // history because it is unarchived again.
+                yield* client.request("thread/archive", { threadId: nativeThreadId });
+                loadedConfig.delete(nativeThreadId);
+                endMcpStartupLoad(nativeThreadId);
+                // No thread/closed follows an archive, and an earlier unsubscribe may await one.
+                const closing = threadClosings.get(nativeThreadId);
+                threadClosings.delete(nativeThreadId);
+                if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
+                yield* client.request("thread/unarchive", { threadId: nativeThreadId });
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);

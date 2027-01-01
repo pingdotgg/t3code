@@ -4080,6 +4080,34 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #27018 Codex keeps an unsubscribed thread's MCP servers, and their cwd, alive
+  it.effect("ends an unsubscribed thread's processes once and keeps it in Codex's history", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "stop-unsubscribed-thread",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/unsubscribe") return Effect.succeed({ status: "unsubscribed" });
+            return method === "thread/archive" ? Effect.succeed({}) : fallback();
+          },
+        },
+      });
+      const providerThread = thread.currentProviderThread();
+      yield* harness.session.unloadThread!({ providerThread });
+      const before = controller.requests().length;
+      yield* harness.session.unloadThread!({ providerThread, stopProcesses: true });
+      assert.deepEqual(
+        controller
+          .requests()
+          .slice(before)
+          .map((request) => request.method),
+        ["thread/archive", "thread/unarchive"],
+      );
+      yield* harness.session.unloadThread!({ providerThread, stopProcesses: true });
+      assert.equal(controller.requests().filter((r) => r.method === "thread/archive").length, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
   it.effect("waits for thread/closed after a closing error on resume", () =>
     Effect.gen(function* () {

@@ -343,6 +343,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly threadId: ThreadId;
     readonly detail?: string;
     readonly revokeMcpCredential?: boolean;
+    /** Ends the thread's native processes, even when an earlier detach left them loaded. */
+    readonly threadDeleted?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
@@ -2902,6 +2904,7 @@ export const layerWithOptions = (
         readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
         /** Unloading kills background terminals, so a handoff keeps a busy child loaded. */
         readonly keepWithPendingWork: boolean;
+        readonly threadDeleted?: boolean;
       }) {
         const unloadThread = input.unloadThread;
         if (unloadThread === undefined) return;
@@ -2933,19 +2936,22 @@ export const layerWithOptions = (
               const archive = (yield* delegatedChildArchive(ownerThreadId)) === "ready";
               // Every parent detach walks every child it ever had; an archived one is done.
               if (archive && entry.runtime.isThreadArchived?.(providerThread) === true) return;
-              const unload = (archiveThread: boolean) =>
-                unloadThread({ providerThread, archive: archiveThread }).pipe(
+              // Delegated children in the list belong to threads that are not being deleted.
+              const stopProcesses =
+                input.threadDeleted === true && !archive && ownerThreadId === input.threadId;
+              const unload = (options: { archive: boolean; stopProcesses?: boolean }) =>
+                unloadThread({ providerThread, ...options }).pipe(
                   Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
                 );
-              yield* unload(archive).pipe(
+              yield* unload({ archive, stopProcesses }).pipe(
                 Effect.catch((cause) =>
-                  archive
+                  archive || stopProcesses
                     ? Effect.logWarning("orchestration-v2.driver-session.detach-archive-failed", {
                         providerSessionId: input.providerSessionId,
                         threadId: ownerThreadId,
                         providerThreadId: providerThread.id,
                         cause,
-                      }).pipe(Effect.andThen(unload(false)))
+                      }).pipe(Effect.andThen(unload({ archive: false })))
                     : Effect.fail(cause),
                 ),
                 Effect.catchCause((cause) =>
@@ -4790,6 +4796,19 @@ export const layerWithOptions = (
               yield* clearMcpSession(input.threadId);
             }
             if (Option.isNone(detachResult)) {
+              if (input.threadDeleted === true && currentEntry !== undefined) {
+                yield* unloadUnattachedProviderThreads({
+                  providerSessionId: input.providerSessionId,
+                  threadId: input.threadId,
+                  runtime: currentEntry.runtime,
+                  unloadThread: currentEntry.exposedRuntime.unloadThread,
+                  providerThreads: detachedProviderThreads.filter(
+                    (providerThread) => providerThread.appThreadId === input.threadId,
+                  ),
+                  keepWithPendingWork: false,
+                  threadDeleted: true,
+                });
+              }
               return;
             }
             const detached = detachResult.value.entry;
@@ -4815,6 +4834,7 @@ export const layerWithOptions = (
                   (providerThread) => providerThread.id !== handoff?.id,
                 ),
                 keepWithPendingWork: handoff !== undefined,
+                threadDeleted: input.threadDeleted === true,
               });
             }
             yield* scheduleIdleRelease(input.providerSessionId);

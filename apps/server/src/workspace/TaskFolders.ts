@@ -1055,12 +1055,14 @@ const make = Effect.gen(function* () {
     force: boolean,
     deleteBranch: string | undefined,
     allowUntracked = false,
+    waitWhileBusy = false,
   ) {
     yield* git.removeWorktree({
       cwd: checkout.repositoryPath,
       path: checkout.worktreePath,
       force,
       allowUntracked,
+      waitWhileBusy,
     });
     if (deleteBranch !== undefined) {
       yield* git
@@ -1179,6 +1181,8 @@ const make = Effect.gen(function* () {
           ? undefined
           : input.deleteBranch,
         allowUntracked,
+        // Storage cleanup inspects, and tries a busy folder again on its next sweep.
+        input.inspect === undefined,
       );
       return yield* (
         resumeBranch === undefined
@@ -2007,7 +2011,12 @@ const make = Effect.gen(function* () {
     });
     if (taskFolder === null) {
       yield* checkUnused;
-      return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
+      return yield* git.removeWorktree({
+        cwd: input.cwd,
+        path: input.path,
+        force: input.force,
+        waitWhileBusy: true,
+      });
     }
     const { kept } = yield* removeLocked(taskFolder, {
       checkUnused,

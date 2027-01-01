@@ -10322,7 +10322,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         });
         yield* Effect.addFinalizer(() => Effect.sync(() => rmdir.mockRestore()));
 
-        removeWorktreeContents(worktreePath, mark, process.pid);
+        removeWorktreeContents(worktreePath, mark, process.pid, 10_000);
 
         assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
       }),

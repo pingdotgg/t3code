@@ -24,6 +24,7 @@ const CREATION_LOCK_REASON =
 export const REMOVAL_MARK = "t3-removing";
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
+const BUSY_FOLDER_WAIT_MS = 10_000;
 
 // Git can report a clean worktree while a paused operation holds local edits in its autostash.
 export const PAUSED_OPERATION_STATES = [
@@ -234,6 +235,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly worktreePath: string;
   readonly force: boolean;
   readonly allowUntracked?: boolean;
+  readonly waitWhileBusy?: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -437,6 +439,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     worktreePath,
     path.join(adminDir, REMOVAL_MARK),
     String(process.pid),
+    String(input.waitWhileBusy ? BUSY_FOLDER_WAIT_MS : 0),
   ]).pipe(
     Effect.mapError(failedToDelete),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.

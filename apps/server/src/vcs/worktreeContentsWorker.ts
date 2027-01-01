@@ -74,14 +74,17 @@ function deleteTree(target: string) {
   if (fs.existsSync(target)) throw new Error(`'${target}' is still there after deleting it`);
 }
 
-const HELD_FOLDER_WAIT_MS = 10_000;
-
 /**
  * Removes a worktree's folder, or puts it back. Everything first moves into a folder beside it,
  * which `mark` names so `undoStoppedRemoval` can finish for a killed worker. If a move fails, it
  * all moves back, except over anything new: that stays, and the older copy is left aside.
  */
-export function removeWorktreeContents(worktreePath: string, mark: string, serverPid: number) {
+export function removeWorktreeContents(
+  worktreePath: string,
+  mark: string,
+  serverPid: number,
+  busyWaitMs = 0,
+) {
   const fs = unpatchedFs();
   // A crashed server does not take this process with it, and its successor may already be undoing
   // the move. Leave the rest to that.
@@ -101,7 +104,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
         return fs.rmdirSync(folder);
       } catch (cause) {
         if ((cause as NodeJS.ErrnoException).code !== "EBUSY") throw cause;
-        heldUntil ??= performance.now() + HELD_FOLDER_WAIT_MS;
+        heldUntil ??= performance.now() + busyWaitMs;
         if (performance.now() >= heldUntil) throw cause;
         stopWithServer();
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
