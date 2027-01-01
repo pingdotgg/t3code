@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as SqlClient from "effect/sql/SqlClient";
 import { vi } from "vite-plus/test";
 
@@ -551,6 +552,110 @@ describe("readOpenCodeUsage", () => {
       );
       assert.strictEqual((yield* readOpenCodeUsage(dir, 0)).files[0]?.records.length, 6);
       assert.strictEqual(bodiesRead, 1);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("forgets the cached rows of a database only once its root is seen without it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-evict-" });
+      const root = path.join(dir, "root");
+      const nested = path.join(root, "nested");
+      yield* fileSystem.makeDirectory(nested, { recursive: true });
+      const created = 1780000000000;
+      const createDb = (dbPath: string, id: string, extraSchema = "") => {
+        const db = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          db.exec(
+            `CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);${extraSchema}`,
+          );
+          db.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)").run(
+            id,
+            "session-1",
+            created,
+            created,
+            JSON.stringify({ modelID: "m", tokens: { input: 30, output: 10 } }),
+          );
+        } finally {
+          db.close();
+        }
+      };
+      let bodyFetches = 0;
+      const originalPrepare = NodeSqlite.DatabaseSync.prototype.prepare;
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(NodeSqlite.DatabaseSync.prototype, "prepare").mockImplementation(function (
+            this: NodeSqlite.DatabaseSync,
+            sql: string,
+          ) {
+            if (sql.includes("WHERE rowid IN (")) bodyFetches++;
+            return originalPrepare.call(this, sql);
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      // Every scan widens the window, so a kept snapshot cannot answer and only cached rows can
+      // avoid a body fetch.
+      let sinceMs = created;
+      const scan = Effect.fnUntraced(function* (target: string) {
+        bodyFetches = 0;
+        const result = yield* readOpenCodeUsage(target, --sinceMs, 0);
+        const ids = result.files.flatMap((file) => file.records).map((record) => record.dedupeKey);
+        return { error: result.error, ids, bodyFetches };
+      });
+
+      const extra = path.join(root, "opencode-extra.db");
+      const away = path.join(dir, "away.db");
+      createDb(extra, "msg-extra");
+      createDb(path.join(nested, "opencode.db"), "msg-nested");
+      const extraRead = { error: false, ids: ["opencode:msg-extra"], bodyFetches: 1 };
+      const nestedRead = { error: false, ids: ["opencode:msg-nested"], bodyFetches: 1 };
+      assert.deepStrictEqual(yield* scan(root), extraRead);
+      assert.deepStrictEqual(yield* scan(nested), nestedRead);
+
+      // An unreadable root says nothing about which databases are gone.
+      const unreadable = yield* scan(root).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          readDirectory: () =>
+            Effect.fail(
+              PlatformError.systemError({
+                _tag: "PermissionDenied",
+                module: "FileSystem",
+                method: "readDirectory",
+              }),
+            ),
+        }),
+      );
+      assert.deepStrictEqual(unreadable, { error: true, ids: [], bodyFetches: 0 });
+      assert.deepStrictEqual(yield* scan(root), { ...extraRead, bodyFetches: 0 });
+
+      // A rename keeps the file's identity, so rows left behind would still match on its return.
+      yield* fileSystem.rename(extra, away);
+      assert.deepStrictEqual(yield* scan(root), { error: false, ids: [], bodyFetches: 0 });
+      yield* fileSystem.rename(away, extra);
+      assert.deepStrictEqual(yield* scan(root), extraRead);
+      assert.deepStrictEqual(yield* scan(nested), { ...nestedRead, bodyFetches: 0 });
+
+      // A root spelled with a trailing separator evicts the same way.
+      const slashRoot = `${root}${path.sep}`;
+      assert.deepStrictEqual(yield* scan(slashRoot), { ...extraRead, bodyFetches: 0 });
+      yield* fileSystem.rename(extra, away);
+      assert.deepStrictEqual(yield* scan(slashRoot), { error: false, ids: [], bodyFetches: 0 });
+      yield* fileSystem.rename(away, extra);
+      assert.deepStrictEqual(yield* scan(slashRoot), extraRead);
+
+      // A scan that fails on its second table has cached the first without saving a snapshot.
+      const broken = path.join(root, "opencode-broken.db");
+      createDb(broken, "msg-broken", "CREATE TABLE session_message (id TEXT);");
+      const brokenRead = { error: true, ids: ["opencode:msg-broken", "opencode:msg-extra"] };
+      assert.deepStrictEqual(yield* scan(root), { ...brokenRead, bodyFetches: 1 });
+      assert.deepStrictEqual(yield* scan(root), { ...brokenRead, bodyFetches: 0 });
+      yield* fileSystem.rename(broken, away);
+      assert.deepStrictEqual(yield* scan(root), { ...extraRead, bodyFetches: 0 });
+      yield* fileSystem.rename(away, broken);
+      assert.deepStrictEqual(yield* scan(root), { ...brokenRead, bodyFetches: 1 });
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
