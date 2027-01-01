@@ -1752,7 +1752,7 @@ it.effect(
         yield* git(cwd, ["add", "."]);
         yield* git(cwd, ["commit", "-m", "topic"]);
         yield* git(cwd, ["branch", "--set-upstream-to=base", "topic"]);
-        yield* git(cwd, ["tag", "HEAD"]);
+        yield* git(cwd, ["update-ref", "refs/tags/HEAD", "refs/heads/topic"]);
 
         const pushExit = yield* driver
           .pushCurrentBranch(cwd, null, { remoteName: "origin", expectedBranch: "base" })
@@ -1767,7 +1767,7 @@ it.effect(
         assert.equal(status.branch, null);
 
         // Embedded newlines in a worktree path must not spoof revision lines in combined rev-parse.
-        yield* git(cwd, ["tag", "-d", "HEAD"]);
+        yield* git(cwd, ["update-ref", "-d", "refs/tags/HEAD"]);
         if ((yield* HostProcess.Platform) !== "win32") {
           const nlRoot = yield* makeTmpDir("git-vcs-driver-nl-");
           const nlWt = NodePath.join(nlRoot, "new\nabs\nrefs", "wt");
@@ -2118,6 +2118,49 @@ it.effect(
           }
         }
 
+        // Loose refs/replace created mid-flight must invalidate speculative merge-base:
+        const mainOid = (yield* git(cwd, ["rev-parse", "main"])).trim();
+        const topicOid = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+        const midTree = (yield* git(cwd, ["rev-parse", `${midOid}^{tree}`])).trim();
+        const topicTree = (yield* git(cwd, ["rev-parse", `${topicOid}^{tree}`])).trim();
+        const altBaseOid = (yield* git(cwd, [
+          "commit-tree",
+          midTree,
+          "-p",
+          mainOid,
+          "-m",
+          "alt-base",
+        ])).trim();
+        const replacedTopicOid = (yield* git(cwd, [
+          "commit-tree",
+          topicTree,
+          "-p",
+          altBaseOid,
+          "-m",
+          "replaced-topic",
+        ])).trim();
+        yield* git(cwd, ["branch", "replace-base", altBaseOid]);
+        yield* git(cwd, ["config", "branch.topic.t3-merge-base", "replace-base"]);
+        try {
+          // Before refs/replace, merge-base(replace-base, topic) is mainOid (insertions = 3).
+          // Creating refs/replace/<topicOid> -> replacedTopicOid moves merge-base to altBaseOid
+          // (insertions = 1). Speculative merge-base must be invalidated and recomputed.
+          reached = yield* Deferred.make<void>();
+          release = yield* Deferred.make<void>();
+          const fiberReplace = yield* driver
+            .statusDetailsLocal(cwd, { includeBranchChanges: true })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(reached);
+          yield* git(cwd, ["update-ref", `refs/replace/${topicOid}`, replacedTopicOid]);
+          yield* Deferred.succeed(release, undefined);
+          const resReplace = yield* Fiber.join(fiberReplace);
+          assert.equal(resReplace.branchChanges?.insertions, 1);
+        } finally {
+          yield* git(cwd, ["update-ref", "-d", `refs/replace/${topicOid}`]).pipe(Effect.ignore);
+          yield* git(cwd, ["config", "--unset", "branch.topic.t3-merge-base"]).pipe(Effect.ignore);
+          yield* git(cwd, ["branch", "-D", "replace-base"]).pipe(Effect.ignore);
+        }
+
         // Case M2: Base branch advances mid-flight after speculative merge-base started.
         reached = yield* Deferred.make<void>();
         release = yield* Deferred.make<void>();
@@ -2254,23 +2297,59 @@ it.effect("ignores global remote.origin.url when choosing the primary remote fro
       const globalConfig = NodePath.join(globalConfigDir, "gitconfig");
       NodeFS.writeFileSync(globalConfig, '[remote "origin"]\n\turl = xyz\n');
       const hostEnv = yield* HostProcess.Environment;
-      const driver = yield* makeGitVcsDriverCore().pipe(
+      yield* Effect.gen(function* () {
+        const driver = yield* makeGitVcsDriverCore();
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["remote", "add", "alpha", "https://example.com/alpha.git"]);
+        yield* git(cwd, ["checkout", "-b", "topic"]);
+        yield* writeTextFile(cwd, "topic.txt", "topic\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "topic"]);
+        yield* git(cwd, ["update-ref", "refs/remotes/alpha/main", "HEAD"]);
+
+        const details = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+        assert.equal(details.aheadCount, 0);
+      }).pipe(
         Effect.provideService(HostProcess.Environment, {
           ...hostEnv,
           GIT_CONFIG_GLOBAL: globalConfig,
         }),
       );
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("preserves tracked remote review base when GIT_CONFIG points to an empty file", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
       const cwd = yield* makeTmpDir();
       yield* initRepoWithCommit(cwd);
-      yield* git(cwd, ["remote", "add", "alpha", "https://example.com/alpha.git"]);
-      yield* git(cwd, ["checkout", "-b", "topic"]);
-      yield* writeTextFile(cwd, "topic.txt", "topic\n");
+      yield* git(cwd, ["remote", "add", "origin", "https://example.com/origin.git"]);
+      yield* git(cwd, ["update-ref", "refs/remotes/origin/release", "HEAD"]);
+      yield* git(cwd, ["branch", "--set-upstream-to=origin/release", "main"]);
+      yield* writeTextFile(cwd, "committed.txt", "from-main\n");
       yield* git(cwd, ["add", "."]);
-      yield* git(cwd, ["commit", "-m", "topic"]);
-      yield* git(cwd, ["update-ref", "refs/remotes/alpha/main", "HEAD"]);
+      yield* git(cwd, ["commit", "-m", "ahead of origin/release"]);
 
-      const details = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
-      assert.equal(details.aheadCount, 0);
+      const emptyCfgDir = yield* makeTmpDir("git-vcs-driver-empty-git-config-");
+      const emptyCfg = NodePath.join(emptyCfgDir, "empty.gitconfig");
+      NodeFS.writeFileSync(emptyCfg, "");
+      const hostEnv = yield* HostProcess.Environment;
+
+      yield* Effect.gen(function* () {
+        const driver = yield* makeGitVcsDriverCore();
+        const preview = yield* driver.getReviewDiffPreview({ cwd });
+        const branchSource = preview.sources.find((source) => source.kind === "branch-range");
+        assert.isDefined(branchSource);
+        assert.equal(branchSource.baseRef, "origin/release");
+        assert.isTrue(branchSource.files?.some((file) => file.path === "committed.txt") ?? false);
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          ...hostEnv,
+          GIT_CONFIG: emptyCfg,
+        }),
+      );
     }),
   ).pipe(Effect.provide(layerTest)),
 );

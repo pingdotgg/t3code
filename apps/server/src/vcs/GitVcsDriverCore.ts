@@ -4262,6 +4262,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     readonly configValues: ReadonlyMap<string, string | null>;
     readonly nonEmptyConfigKeys: ReadonlySet<string>;
     readonly hasLocalOriginUrl: boolean;
+    readonly hasRedirectedGitConfig: boolean;
     readonly expectedOidLength: 40 | 64 | null;
     readonly isReftable: boolean;
     readonly hasSymlinkEntries: boolean;
@@ -4564,6 +4565,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ) => {
     if (
       snapshot !== null &&
+      !snapshot.hasRedirectedGitConfig &&
       (!snapshot.nonEmptyConfigKeys.has(normalizeGitConfigKey(`branch.${refName}.remote`)) ||
         !snapshot.nonEmptyConfigKeys.has(normalizeGitConfigKey(`branch.${refName}.merge`)))
     ) {
@@ -4827,6 +4829,43 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  const readAncestryStateStamp = Effect.fnUntraced(function* (gitCommonDir: string) {
+    const graftsPath = path.join(gitCommonDir, "info", "grafts");
+    const replaceRoot = path.join(gitCommonDir, "refs", "replace");
+    const [graftsToken, replaceRootToken] = yield* Effect.all(
+      [preciseStatToken(graftsPath), preciseStatToken(replaceRoot)],
+      { concurrency: "unbounded" },
+    );
+    if (replaceRootToken === "-") {
+      return `${graftsToken}\0-`;
+    }
+    const replaceEntries: Array<string> = [replaceRootToken];
+    const pendingDirs: Array<string> = [replaceRoot];
+    while (pendingDirs.length > 0) {
+      const dir = pendingDirs.pop()!;
+      const names = yield* fileSystem.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
+      names.sort();
+      for (const name of names) {
+        const full = path.join(dir, name);
+        const stat = yield* Effect.tryPromise({
+          try: () => NodeFS.promises.lstat(full, { bigint: true }),
+          catch: () => null,
+        }).pipe(Effect.orElseSucceed(() => null));
+        if (stat === null) {
+          replaceEntries.push(`${full}:-`);
+          continue;
+        }
+        replaceEntries.push(
+          `${full}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
+        );
+        if (stat.isDirectory()) {
+          pendingDirs.push(full);
+        }
+      }
+    }
+    return `${graftsToken}\0${replaceEntries.join("\0")}`;
+  });
+
   const readRefStateStamp = Effect.fnUntraced(function* (
     gitCommonDir: string,
     refDirPaths: ReadonlyArray<string>,
@@ -4836,10 +4875,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       path.join(gitCommonDir, "reftable", "tables.list"),
       ...refDirPaths,
     ];
-    const tokens = yield* Effect.forEach(paths, preciseStatToken, {
-      concurrency: "unbounded",
-    });
-    return tokens.join("\0");
+    const [tokens, ancestryToken] = yield* Effect.all(
+      [
+        Effect.forEach(paths, preciseStatToken, { concurrency: "unbounded" }),
+        readAncestryStateStamp(gitCommonDir),
+      ],
+      { concurrency: "unbounded" },
+    );
+    return `${tokens.join("\0")}\0${ancestryToken}`;
   });
 
   const readComparisonRefState = Effect.fnUntraced(function* (
@@ -4863,6 +4906,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     gitCommonDir: string,
     effectiveConfigStdout: string,
     configFormat: GitConfigListFormat,
+    hasRedirectedGitConfig = false,
   ): Effect.fn.Return<BaseBranchInputsSnapshot, PlatformError.PlatformError> {
     const statToken = (target: string) =>
       fileSystem.stat(target).pipe(
@@ -4878,16 +4922,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const packedRefsPath = path.join(gitCommonDir, "packed-refs");
     const reftableListPath = path.join(gitCommonDir, "reftable", "tables.list");
     // Capture precise pre-read stat tokens BEFORE reading packed-refs or walking loose ref dirs.
-    const [packedToken, reftableToken, packedPreciseBefore, reftablePreciseBefore] =
-      yield* Effect.all(
-        [
-          statToken(packedRefsPath),
-          statToken(reftableListPath),
-          preciseStatToken(packedRefsPath),
-          preciseStatToken(reftableListPath),
-        ],
-        { concurrency: "unbounded" },
-      );
+    const [
+      packedToken,
+      reftableToken,
+      packedPreciseBefore,
+      reftablePreciseBefore,
+      ancestryPreciseBefore,
+    ] = yield* Effect.all(
+      [
+        statToken(packedRefsPath),
+        statToken(reftableListPath),
+        preciseStatToken(packedRefsPath),
+        preciseStatToken(reftableListPath),
+        readAncestryStateStamp(gitCommonDir),
+      ],
+      { concurrency: "unbounded" },
+    );
     let packed = packedRefNames.get(gitCommonDir);
     if (packed?.token !== packedToken) {
       const contents =
@@ -5012,15 +5062,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       for (const name of looseRefs) lower.add(name.toLowerCase());
       knownRefsLower = lower;
     }
-    const refStateStamp = [packedPreciseBefore, reftablePreciseBefore, ...refDirPreStatTokens].join(
-      "\0",
-    );
+    const refStateStamp = [
+      packedPreciseBefore,
+      reftablePreciseBefore,
+      ...refDirPreStatTokens,
+      ancestryPreciseBefore,
+    ].join("\0");
     return {
       stamp,
       gitCommonDir,
       configValues,
       nonEmptyConfigKeys: parsedConfig.nonEmptyKeys,
-      hasLocalOriginUrl: parsedConfig.hasLocalOriginUrl,
+      hasLocalOriginUrl: !hasRedirectedGitConfig && parsedConfig.hasLocalOriginUrl,
+      hasRedirectedGitConfig,
       expectedOidLength,
       isReftable,
       hasSymlinkEntries,
@@ -5059,10 +5113,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             { allowNonZeroExit: true },
           );
       if (effectiveConfig.exitCode !== 0 || effectiveConfig.stdoutTruncated) return null;
+      const hostEnv = yield* HostProcess.Environment;
+      const hasRedirectedGitConfig =
+        typeof hostEnv.GIT_CONFIG === "string" && hostEnv.GIT_CONFIG.length > 0;
       return yield* buildBaseBranchInputsSnapshotFromConfig(
         gitCommonDir,
         effectiveConfig.stdout,
         hasScopeOrigin ? "scope-origin" : "plain",
+        hasRedirectedGitConfig,
       );
     },
   );

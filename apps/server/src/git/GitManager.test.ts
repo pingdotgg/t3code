@@ -1127,7 +1127,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const remoteDir = yield* createBareRemote();
         const extraCfgDir = yield* makeTempDir("t3code-git-manager-onbranch-cfg-");
         const extraCfg = NodePath.join(extraCfgDir, "extra.gitconfig");
-        NodeFS.writeFileSync(extraCfg, `[remote "upstream"]\n\turl = ${remoteDir}\n`);
+        yield* runGit(repoDir, ["config", "--file", extraCfg, "remote.upstream.url", remoteDir]);
         yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
         yield* runGit(repoDir, ["branch", "other-branch", "HEAD"]);
         yield* runGit(repoDir, ["config", "includeIf.onbranch:other-branch.path", extraCfg]);
