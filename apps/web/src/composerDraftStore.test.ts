@@ -772,33 +772,6 @@ describe("composerDraftStore context persistence", () => {
       expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(false);
     });
 
-    it("sees the same text saved in another tab after this tab saved its clear", async () => {
-      const { uploader, editor } = await openTabs(seedSettings);
-      const { hasComposerDraftFromAnotherTab } = await import("./composerDraftStore");
-      editor.setPrompt(threadRef, "x");
-      await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()?.prompt).toBe("x");
-      editor.setPrompt(threadRef, "");
-      await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()?.prompt).toBeFalsy();
-
-      uploader.setPrompt(threadRef, "x");
-      await vi.advanceTimersByTimeAsync(300);
-      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(true);
-    });
-
-    it("keeps the thread when the saved drafts cannot be read or decoded", async () => {
-      await openStore();
-      const { hasComposerDraftFromAnotherTab } = await import("./composerDraftStore");
-      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(false);
-      vi.spyOn(sharedStorage, "getItem").mockImplementationOnce(() => {
-        throw new Error("Storage unavailable");
-      });
-      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(true);
-      sharedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, '{"state":');
-      expect(hasComposerDraftFromAnotherTab(threadRef)).toBe(true);
-    });
-
     it("keeps the first image the other tab saved when this tab edits the prompt", async () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");

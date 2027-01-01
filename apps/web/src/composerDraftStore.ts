@@ -180,9 +180,8 @@ let composerDraftPendingWrite: ComposerDraftWrite | null = null;
 // unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
 const composerDraftClearedKeys = new Set<string>();
 
-function readStoredComposerDraftState(
-  text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY),
-): PersistedComposerDraftStoreState | null {
+function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
+  const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
   if (typeof text === "string" && text === composerDraftLastWrite?.text) {
     return composerDraftLastWrite.merged;
   }
@@ -199,22 +198,18 @@ export function readStoredComposerDrafts() {
   return Object.values(readStoredComposerDraftState()?.draftsByThreadKey ?? {});
 }
 
-/** Before deleting an empty thread, check for work saved since this tab loaded it. */
+/** Whether another tab saved unsent work for a thread. Drafts that cannot be read count as work. */
 export function hasComposerDraftFromAnotherTab(threadRef: ScopedThreadRef): boolean {
   const key = composerTargetKey(threadRef);
   try {
-    const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
-    if (text === null) return false;
-    const stored = readStoredComposerDraftState(text);
-    // A present but unreadable record cannot confirm that the thread is empty.
-    if (!stored) return true;
+    const stored = readStoredComposerDraftState();
+    if (!stored) return composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) !== null;
     const saved = stored.draftsByThreadKey[key];
     if (!saved || !persistedComposerDraftHasUserContent(saved)) return false;
-    // This tab may have just cleared its own draft, before the debounced save.
+    // A draft cleared here stays in storage until the debounced save. It is not another tab's.
     const local = composerDraftLastWrite?.local ?? composerDraftLoadedState;
     return !Equal.equals(saved, local?.draftsByThreadKey[key]);
   } catch {
-    // A failed read cannot confirm the thread is empty.
     return true;
   }
 }
