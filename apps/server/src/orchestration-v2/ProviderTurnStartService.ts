@@ -2558,7 +2558,10 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
-      const limitedIds = limitedSubagentIds(run, projection.runs);
+      const limitedIds =
+        run.usageLimitContinuationOfRunId === undefined
+          ? []
+          : limitedSubagentIds(run, (yield* fullTurnRecords).runs);
       // One that Claude has resumed since no longer reads as failed.
       const limitedSubagents =
         limitedIds.length === 0

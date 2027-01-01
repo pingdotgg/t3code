@@ -29,6 +29,8 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const due = DueHint.make();
+  // Nothing indexes completed runs, so threads whose run lost a subagent to a limit wait here until armed.
+  const limitedByRun = new Set<ThreadId>();
   const recover = Effect.fn("UsageLimitRecoveryWorker.recover", { attributes: routineSpan })(
     function* (now: DateTime.Utc, threadId?: ThreadId) {
       const nowMs = DateTime.toEpochMillis(now);
@@ -74,12 +76,13 @@ const makeSweep = Effect.gen(function* () {
   yield* forkParked(
     Stream.runForEach(orchestrator.streamReactorEvents("withTurnItems"), (event) =>
       Effect.gen(function* () {
-        // Nothing indexes completed runs, so one that lost a subagent to a limit is armed here.
         if (
           event.type === "run.updated" &&
           event.payload.status === "completed" &&
           event.payload.limitedSubagents?.resetAt != null
         ) {
+          limitedByRun.add(event.threadId);
+          // Arm now: a restart before the next sweep would lose the thread.
           yield* recover(yield* DateTime.now, event.threadId).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.limit-recovery.arm-failed", {
@@ -100,7 +103,12 @@ const makeSweep = Effect.gen(function* () {
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     // A sweep that acted, or failed to, re-checks on the next tick.
-    if (yield* recover(now)) return;
+    let acted = yield* recover(now);
+    for (const threadId of limitedByRun) {
+      if (yield* recover(now, threadId)) acted = true;
+      else limitedByRun.delete(threadId);
+    }
+    if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
     yield* due.record(readVersion, wakeAt ?? Infinity, nowMs);
   });
