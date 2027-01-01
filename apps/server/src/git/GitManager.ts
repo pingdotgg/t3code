@@ -1849,9 +1849,13 @@ export const make = Effect.gen(function* () {
           if (isActivePrLookupGitReads(shared, cwd)) {
             shared.queriedProvider = true;
           }
-          const latest = yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
+          const { latest, bounded } = yield* findLatestPrForHeadContext(
+            cwd,
+            headContext,
+            details.defaultBranch,
+          );
           if (latest !== null) yield* noteLookupState(latest);
-          return { latest, headContext };
+          return { latest, headContext, bounded };
         }).pipe(Effect.provideService(SourceControlProvider.BranchLookup, {})),
       );
     },
@@ -2776,7 +2780,7 @@ export const make = Effect.gen(function* () {
 
     const latestOpenPr = parsed.find((pr) => pr.state === "open");
     if (latestOpenPr) {
-      return latestOpenPr;
+      return { latest: latestOpenPr, bounded: false };
     }
     // Forks reusing the head name can fill the page before the branch's own open PR.
     if (pageWasFull && probe.scanLimit === undefined) {
@@ -2788,9 +2792,9 @@ export const make = Effect.gen(function* () {
           : undefined,
       );
       const openPr = yield* withBackgroundPermit(read);
-      if (openPr) return openPr;
+      if (openPr) return { latest: openPr, bounded: false };
     }
-    return parsed[0] ?? null;
+    return { latest: parsed[0] ?? null, bounded: probe.scanLimit !== undefined };
   });
   const buildCompletionToast = Effect.fn("buildCompletionToast")(function* (
     cwd: string,
@@ -4212,7 +4216,13 @@ export const make = Effect.gen(function* () {
         });
       }
     }
+    // A recent merge can hide an open PR into another base outside the status window.
+    const open =
+      options.includeHeadRepository && cached.latest && cached.bounded
+        ? yield* withBackgroundPermit(findOpenPr(cacheCwd, cached.headContext))
+        : null;
     const latest =
+      open ??
       cached.latest ??
       (options.includeHeadRepository === true
         ? yield* withBackgroundPermit(findMergedPrInHeadRepository(cacheCwd, cached.headContext))

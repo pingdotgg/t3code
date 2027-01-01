@@ -1092,6 +1092,54 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("checks beyond bounded status results before cleaning up a merged branch", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      yield* runGit(cwd, ["remote", "add", "origin", yield* createBareRemote()]);
+      const branch = "feature";
+      yield* runGit(cwd, ["checkout", "-b", branch]);
+      yield* runGit(cwd, ["push", "-u", "origin", branch]);
+      const merged: FakeChangeRequest = {
+        number: 1,
+        title: "Merged",
+        url: "https://github.com/team/repo/pull/1",
+        baseRefName: "main",
+        headRefName: branch,
+        state: "merged",
+        updatedAt: "2026-04-01T15:00:00Z",
+      };
+      const { manager, providerCalls } = yield* makeManager({
+        providerScenario: {
+          headBranchProbe: () => ({ headSelectors: [branch], limit: 10, scanLimit: 10 }),
+          prListSequence: [
+            [merged],
+            [
+              {
+                ...merged,
+                number: 2,
+                url: "https://github.com/team/repo/pull/2",
+                baseRefName: "release",
+                state: "open",
+              },
+            ],
+          ],
+        },
+      });
+      expect(
+        (yield* manager.branchPullRequest({ cwd, branch }, { confirmTerminal: false }))?.state,
+      ).toBe("merged");
+      expect(
+        (yield* manager.branchPullRequest({ cwd, branch }, { includeHeadRepository: true }))?.state,
+      ).toBe("open");
+      expect(
+        providerCalls.flatMap((call) =>
+          call.operation === "listChangeRequests" ? [call.state] : [],
+        ),
+      ).toEqual(["all", "open"]);
+    }),
+  );
+
   it.effect("a settled branch PR is rechecked only when the branch moves or every 15 minutes", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

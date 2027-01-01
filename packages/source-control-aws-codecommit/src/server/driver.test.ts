@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, expect } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Test from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
@@ -49,8 +50,21 @@ function fixture(profile = "sandbox", stderr = "", region = "us-west-2") {
     process: {
       run: ({ args }) => {
         calls.push(args);
+        if (args.includes("credential_source"))
+          return Effect.succeed(Test.processOutput(profile === "role" ? "Environment\n" : ""));
         if (stderr)
           return Effect.succeed(Test.processOutput("", { stderr, exitCode: Child.ExitCode(1) }));
+        if (args.includes("export-credentials"))
+          return Effect.succeed(
+            Test.processOutput(
+              JSON.stringify({
+                AccessKeyId: "assumed",
+                SecretAccessKey: "temporary",
+                SessionToken: "token",
+                Expiration: "2030-01-01T00:00:00Z",
+              }),
+            ),
+          );
         const result = args.includes("--version")
           ? "aws-cli/2.20.0"
           : args.includes("--query")
@@ -137,6 +151,7 @@ it.effect(
       yield* api.sourceControl.checkoutChangeRequest({ cwd, context, reference: "#7" });
       expect(branches).toEqual(["upstream/feature", "feature"]);
       for (const args of calls) {
+        expect(args).not.toContain("export-credentials");
         expect(args.join(" ")).toContain("--profile sandbox --region eu-west-1");
         expect(args).toContain("--no-cli-auto-prompt");
       }
@@ -286,4 +301,26 @@ it.effect("distinguishes missing credentials from throttling and preserves safe 
       )).cause,
     ).toMatchObject({ userFacingDetail: "CodeCommit repositories are private." });
   }),
+);
+
+it.effect(
+  "uses only assumed credentials for an environment-backed role and clears keys on failure",
+  () =>
+    Effect.gen(function* () {
+      for (const stderr of ["", "AssumeRole failed"]) {
+        const { instance, calls } = fixture("role", stderr);
+        const api = yield* instance;
+        const env: Readonly<Record<string, Redacted.Redacted<string>>> =
+          yield* api.agentEnvironment(cwd);
+        expect(Redacted.value(env.AWS_ACCESS_KEY_ID!)).toBe(stderr ? "" : "assumed");
+        expect(Redacted.value(env.AWS_SECRET_ACCESS_KEY!)).toBe(stderr ? "" : "temporary");
+        expect(Redacted.value(env.AWS_SESSION_TOKEN!)).toBe(stderr ? "" : "token");
+        for (const args of calls) expect(args.join(" ")).toContain("--profile role");
+      }
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, {
+        AWS_ACCESS_KEY_ID: "parent",
+        AWS_SECRET_ACCESS_KEY: "parent-secret",
+      }),
+    ),
 );
