@@ -455,6 +455,7 @@ describe("absoluteFilePathMatches", () => {
     ["/tmp/O’Brien/a.ts，然后", "/tmp/O’Brien/a.ts"],
     ["/tmp/main.ts’s exports", "/tmp/main.ts"],
     ["'/tmp/a.ts'与/tmp/b.ts", "/tmp/a.ts"],
+    ["'/tmp/a.ts'and/tmp/b.ts", "/tmp/a.ts"],
   ])("tells an apostrophe in a name from a closing quote or possessive in %s", (text, path) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
   });
@@ -488,6 +489,7 @@ describe("absoluteFilePathMatches", () => {
     ["see /Users/me/What?.md now", []],
     ["see /tmp/*.log now", []],
     ["see /tmp/a.md—*.log now", []],
+    ["see /tmp/O'Brien/a.ts's*.log now", []],
     ["see /tmp/a.md—*b.md* now", ["/tmp/a.md"]],
     ["Did you read /home/u/a.ts?", ["/home/u/a.ts"]],
     ["see file:///srv/x/a.md, or /api/a.json", ["file:///srv/x/a.md"]],

@@ -1473,8 +1473,9 @@ const PATH_SEPARATOR = `[,;]|${SCRIPT_PUNCTUATION.source}`;
 const NAME_APOSTROPHE =
   /(?<=[\p{L}\p{M}])['’](?![\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Hang}])(?=\p{L})/u;
 // A separator right before a root starts the next path, so `/a.md,/b.md` is two paths.
-const pathFrom = (root: string, nextRoot: string) =>
-  `${root}(?:(?!(?:${PATH_SEPARATOR})(?:${nextRoot}))(?:${NAME_APOSTROPHE.source}|[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`]))+`;
+const pathCharacter = (nextRoot: string, apostrophe = "") =>
+  `(?!(?:${PATH_SEPARATOR})(?:${nextRoot}))(?:${apostrophe}[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])`;
+const pathFrom = (root: string, nextRoot: string) => `${root}(?:${pathCharacter(nextRoot)})+`;
 const bareAbsolutePath = (path: string) =>
   new RegExp(`(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})(${path})`, "gu");
 const DRIVE_ROOT = "[A-Za-z]:[\\\\/]";
@@ -1486,6 +1487,16 @@ const BARE_ABSOLUTE_PATH = bareAbsolutePath(POSIX_PATH);
 const BARE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath(
   `${POSIX_PATH}|${pathFrom(DRIVE_ROOT, `${POSIX_ROOT}|${DRIVE_ROOT}`)}`,
 );
+// The rest of a path that the patterns above ended at an apostrophe.
+const restFromApostrophe = (nextRoot: string) =>
+  new RegExp(`(?:${pathCharacter(nextRoot, `${NAME_APOSTROPHE.source}|`)})+`, "uy");
+const POSIX_REST = restFromApostrophe(POSIX_ROOT);
+const DRIVE_REST = restFromApostrophe(`${POSIX_ROOT}|${DRIVE_ROOT}`);
+function pathRest(text: string, from: number, drive: boolean): string {
+  const pattern = drive ? DRIVE_REST : POSIX_REST;
+  pattern.lastIndex = from;
+  return pattern.exec(text)?.[0] ?? "";
+}
 
 // Bare prose paths need a filesystem root, a position or `file://`, so `/api/users.json` stays a
 // route, and a file-shaped last segment.
@@ -1575,21 +1586,37 @@ function bareFilePathBeforeDash(source: string): string | null {
   return path;
 }
 
-// Text that is a file before an apostrophe in its name ends there (`a.ts’s`).
-function bareFilePathInProse(text: string): string | null {
-  const start = nameStart(text, isWindowsDrivePath(text));
-  const apostrophes = [...text.slice(start).matchAll(/['’]/gu)].slice(0, 8);
-  for (const end of [...apostrophes.map(({ index }) => start + index), text.length]) {
-    const candidate = text.slice(0, end);
-    // A curly apostrophe in a name is not ASCII, so it would hide the punctuation after it.
-    const cut = scriptPunctuationAfterAscii(candidate.replaceAll("’", "'"));
-    const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
-    const path =
-      bareFilePathBeforeDash(source) ??
-      (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
-    if (path !== null) return path;
+function bareFilePathInProse(candidate: string, ascii = candidate): string | null {
+  const cut = scriptPunctuationAfterAscii(ascii);
+  const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
+  return (
+    bareFilePathBeforeDash(source) ??
+    (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null)
+  );
+}
+
+// Text that is a file before an apostrophe in its last name ends there (`a.ts’s`). So does one
+// before an apostrophe in a folder when a quote opened the path and none follows it: that
+// apostrophe is the closing quote (`'/a.ts'and/b.ts`). Only a few are tried, to stay linear.
+function bareFilePathWithApostrophes(
+  candidate: string,
+  missesClosingQuote: boolean,
+  keepWildcards: boolean,
+): string | null {
+  // A curly apostrophe in a name is not ASCII, so it would hide the punctuation after it.
+  const ascii = candidate.replaceAll("’", "'");
+  const from = missesClosingQuote ? 0 : nameStart(candidate, isWindowsDrivePath(candidate));
+  const first = ascii.indexOf("'");
+  let end = ascii.indexOf("'", from);
+  for (let tries = 0; end !== -1 && tries < 8; tries += 1) {
+    const path = bareFilePathInProse(candidate.slice(0, end), ascii.slice(0, end));
+    if (path !== null) {
+      // Cutting a glob at a later apostrophe (`/O'Brien/a.ts's*.log`) would link another file.
+      return end > first && !keepWildcards && candidate.includes("*", end) ? null : path;
+    }
+    end = ascii.indexOf("'", end + 1);
   }
-  return null;
+  return bareFilePathInProse(candidate, ascii);
 }
 
 export interface AbsoluteFilePathMatch {
@@ -1615,8 +1642,26 @@ export function absoluteFilePathMatches(
   }
   const paths: AbsoluteFilePathMatch[] = [];
   const pattern = windowsDrivePaths === false ? BARE_ABSOLUTE_PATH : BARE_ABSOLUTE_OR_DRIVE_PATH;
+  let linkedEnd = 0;
+  let restEnd = 0;
   for (const match of text.matchAll(pattern)) {
-    const path = bareFilePathInProse(match[2]!);
+    const index = match.index + match[1]!.length;
+    if (index < linkedEnd) continue;
+    const candidate = match[2]!;
+    const end = index + candidate.length;
+    let path: string | null;
+    const next = text[end];
+    const rest =
+      index >= restEnd && (next === "'" || next === "’")
+        ? pathRest(text, end, isWindowsDrivePath(candidate))
+        : "";
+    if (rest) {
+      restEnd = end + rest.length;
+      const missesClosingQuote = /['‘’‚‛]/.test(match[1]!) && !/['‘’]/.test(text.charAt(restEnd));
+      path = bareFilePathWithApostrophes(candidate + rest, missesClosingQuote, keepWildcards);
+    } else {
+      path = bareFilePathInProse(candidate);
+    }
     // Drop a glob only here: cutting `/tmp/a.md—*.log` at its dash would link another file.
     if (!path || (!keepWildcards && path.includes("*"))) continue;
     const isUrl = path.startsWith(FILE_URL_PREFIX);
@@ -1625,8 +1670,9 @@ export function absoluteFilePathMatches(
       isUrl ? (parseMarkdownFileLink(path)?.path ?? path) : path,
     );
     if (isDrivePath && windowsDrivePaths === false) continue;
+    linkedEnd = index + path.length;
     paths.push({
-      index: match.index + match[1]!.length,
+      index,
       path,
       // Only a URL holds escapes: `%20` in a plain path is part of the file's name.
       href: isUrl ? path : path.replaceAll("%", "%25"),
