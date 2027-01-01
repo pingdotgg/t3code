@@ -16,6 +16,7 @@ import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
@@ -668,7 +669,10 @@ export class EnvironmentServers extends Context.Service<
   {
     /** The options the config subscription was opened with, matching the session's. */
     readonly subscription: ServerConfigSubscriptionOptions;
-    /** The config projection, from the cache and then live; none until either loads. */
+    /**
+     * The config projection, from the cache and then live. The first value comes once the cache is
+     * read: none if nothing was saved.
+     */
     readonly projection: (
       environmentId: EnvironmentId,
     ) => Stream.Stream<Option.Option<ServerConfigProjection>>;
@@ -782,6 +786,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     lookup: Effect.fn("EnvironmentServers.syncConfig")(function* (environmentId: EnvironmentId) {
       const lists = yield* acquireFetched(environmentId);
       const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
+      const cacheRead = yield* Deferred.make<void>();
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
@@ -792,7 +797,11 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         ),
         { onRemoved: Stream.make(Option.none<ServerConfigProjection>()) },
       ).pipe(
-        Stream.runForEach((next) => SubscriptionRef.set(projection, next)),
+        Stream.runForEach((next) =>
+          SubscriptionRef.set(projection, next).pipe(
+            Effect.andThen(Deferred.succeed(cacheRead, undefined)),
+          ),
+        ),
         Effect.forkScoped,
       );
       const config = yield* SubscriptionRef.make<ServerConfig | null>(null);
@@ -811,7 +820,7 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
         Stream.runForEach((next) => SubscriptionRef.set(config, next)),
         Effect.forkScoped,
       );
-      return { projection, config };
+      return { projection, cacheRead, config };
     }),
     idleTimeToLive: IDLE_TIME_TO_LIVE,
   });
@@ -887,8 +896,8 @@ const make = Effect.fn("EnvironmentServers.make")(function* (
     subscription,
     projection: (environmentId) =>
       Stream.unwrap(
-        Effect.map(RcMap.get(configs, environmentId), (entry) =>
-          SubscriptionRef.changes(entry.projection),
+        Effect.flatMap(RcMap.get(configs, environmentId), (entry) =>
+          Effect.as(Deferred.await(entry.cacheRead), SubscriptionRef.changes(entry.projection)),
         ),
       ),
     config: (environmentId) =>

@@ -50,7 +50,11 @@ import { AppText as Text } from "../../components/ui/AppText";
 import type { MessageResolver } from "../../i18n/messages";
 import { setListScrolling } from "../../lib/list-scroll-activity";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
-import { SwipeRowActivationContext, type SwipeRowActivation } from "./swipe-row-activation";
+import {
+  SwipeRowActivationContext,
+  type SwipeRowActivation,
+  useSwipeRowDormant,
+} from "./swipe-row-activation";
 import { registerThreadDismissal } from "./thread-dismissal";
 
 const ACTION_ITEM_WIDTH = 58;
@@ -290,7 +294,8 @@ interface ThreadSwipeableProps {
   /** A third action, at the screen's edge, for what is asked about first. */
   readonly lastAction?: ThreadSwipeAction;
   readonly resetKey?: string;
-  readonly dormant?: boolean;
+  /** The row's key in its list's `SwipeRowActivation`; without one the row is always active. */
+  readonly activationKey?: string | undefined;
   readonly simultaneousWith?: ComponentProps<typeof ReanimatedSwipeable>["simultaneousWith"];
   readonly threadTitle: string;
 }
@@ -306,7 +311,9 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const fullSwipeAction =
     props.fullSwipeAction ?? (props.secondaryAction === undefined ? "delete" : "primary");
   const close = useCallback(() => swipeableRef.current?.close(), []);
-  const gateEnabled = !props.dormant && use(SwipeableScrollGateContext);
+  // Read here and not in the row: waking a row must not render its content again.
+  const dormant = useSwipeRowDormant(props.activationKey);
+  const gateEnabled = !dormant && use(SwipeableScrollGateContext);
   const mountedRef = useRef(true);
   const dismissalRef = useRef<{ finished: Promise<void>; restore: () => void } | null>(null);
   const pendingDismissRef = useRef<{ id: number; resolve: () => void } | null>(null);
@@ -389,10 +396,10 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the open swipeable and resets its shared values when the row goes dormant
   useLayoutEffect(() => {
-    if (props.dormant && actionsFor !== null && dismissalRef.current === null) {
+    if (dormant && actionsFor !== null && dismissalRef.current === null) {
       restoreRow();
     }
-  }, [actionsFor, props.dormant, restoreRow]);
+  }, [actionsFor, dormant, restoreRow]);
 
   const dismiss = useCallback(
     (translation: SharedValue<number>, id: number) => {
@@ -435,7 +442,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this row's animated dismissal in the module-level thread dismissal registry
   useLayoutEffect(
     () =>
-      props.dormant
+      dormant
         ? undefined
         : registerThreadDismissal(props.threadKey, () => {
             if (dismissalRef.current) return dismissalRef.current;
@@ -455,7 +462,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             dismissalRef.current = dismissal;
             return dismissal;
           }),
-    [dismiss, fallbackTranslation, onSwipeableClose, props.dormant, props.threadKey, restoreRow],
+    [dismiss, dormant, fallbackTranslation, onSwipeableClose, props.threadKey, restoreRow],
   );
   const dismissStyle = useAnimatedStyle(() => ({
     // Native prop updates omit undefined, leaving a collapsed height in place.
@@ -498,7 +505,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     },
     [content],
   );
-  const { dormant, onSwipeableWillOpen, backgroundColor, containerStyle } = props;
+  const { onSwipeableWillOpen, backgroundColor, containerStyle } = props;
   const handleWillOpen = useCallback(() => {
     if (!dormant && !dismissalRef.current && swipeableRef.current) {
       setActionsFor(content);
@@ -618,6 +625,12 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       </View>
     );
   };
+  const { children } = props;
+  const rowContent = useMemo(
+    // oxlint-disable-next-line react/refs -- The render callback receives a close/open handler; only invoking that handler accesses the ref.
+    () => children(close, swipeAccessibility),
+    [children, close, swipeAccessibility],
+  );
   const childrenContainerStyle = useMemo(() => ({ backgroundColor }), [backgroundColor]);
   const swipeableContainerStyle = useMemo(
     () => [{ backgroundColor }, containerStyle],
@@ -651,11 +664,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             // lets a diagonal swipe scroll the list, which the scroll gate turns into a closed row.
             simultaneousWith={Platform.OS === "ios" ? props.simultaneousWith : undefined}
           >
-            {
-              /* oxlint-disable react/refs -- The render callback receives a close/open handler; only invoking that handler accesses the ref. */
-              props.children(close, swipeAccessibility)
-              /* oxlint-enable react/refs */
-            }
+            {rowContent}
           </ReanimatedSwipeable>
         </View>
       </Animated.View>

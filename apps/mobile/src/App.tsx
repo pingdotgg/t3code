@@ -115,6 +115,7 @@ import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage"
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
   launchSplashHomeRowsPending,
+  coverLaunchSplashHome,
   settleLaunchSplashHomeRows,
   splashCanHide,
   useLaunchSplashHomeRowsPending,
@@ -143,9 +144,12 @@ import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
-import { markLaunchSettled } from "./lib/launchSettled";
+import { markLaunchSettled, whenLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
+// Bare, so that it loads now: it returns unsent answers to the draft when a request resolves, which
+// can happen before a thread opens.
+import "./state/use-selected-thread-requests";
 import "../global.css";
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
@@ -238,7 +242,7 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
   resolvePendingThreadPromptLink(state);
   if (!state) return;
   // A launch that opens another route has no Home rows for the splash to wait for.
-  if (state.routes[state.index]?.name !== "Home") settleLaunchSplashHomeRows();
+  if (state.routes[state.index]?.name !== "Home") coverLaunchSplashHome();
   setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
   recordAppShortcutNavigationState(state);
   pruneNewTaskFlowStates(state);
@@ -308,6 +312,12 @@ const appServiceDisposers = [
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();
+});
+
+// The Markdown parser behind thread links is the one slow module that only an open thread uses. Load
+// it once Home is at rest, or the first thread to open waits for it.
+void whenLaunchSettled().then(() => {
+  setTimeout(() => void require("@t3tools/shared/threadLinks"), 1_000);
 });
 
 // Cached shells are local reads that end in a fraction of this time; the limit keeps a failed

@@ -10,6 +10,7 @@ import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connecti
 import {
   groupUpdates,
   groupUpdatesIn,
+  holdUpdateGroupsForLaunch,
   MAX_GROUP_MS,
   pauseUpdateGroups,
   publishWaitingUpdates,
@@ -19,6 +20,7 @@ import {
   createEnvironmentSummaryAtoms,
 } from "./presentation.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
+import { type CachedRows, createFirstListReadAtom } from "./shell.ts";
 
 const FIRST = EnvironmentId.make("first");
 const SECOND = EnvironmentId.make("second");
@@ -158,6 +160,111 @@ describe("grouped environment updates", () => {
     registry.set(sources[0]!, 5);
     expect(seen).toEqual([73, 74]);
     pauseUpdateGroups(false);
+    registry.dispose();
+  });
+
+  it("gives a launch's first frame every machine's rows, with what can hide them, in one update", async () => {
+    vi.useFakeTimers();
+    const registry = AtomRegistry.make();
+    groupUpdatesIn(registry);
+    const rows = Atom.family((_id: EnvironmentId) => Atom.make<CachedRows>("unread"));
+    const configs = Atom.family((_id: EnvironmentId) => Atom.make("unread"));
+    const catalogValueAtom = Atom.make<EnvironmentCatalogState>({
+      isReady: true,
+      entries: new Map([
+        [FIRST, entry(FIRST)],
+        [SECOND, entry(SECOND)],
+      ]),
+    });
+    const grouped = [FIRST, SECOND].map((id) => [
+      groupUpdates(rows(id)),
+      groupUpdates(configs(id)),
+    ]);
+    const list = Atom.make((get) =>
+      grouped
+        .flat()
+        .map((atom) => get(atom))
+        .join(),
+    );
+    const seen: Array<string> = [];
+    registry.subscribe(list, (value) => seen.push(value));
+    registry.get(list);
+    // A link can open a thread of a machine this client does not have: its rows are never read.
+    registry.subscribe(groupUpdates(rows(EnvironmentId.make("unknown"))), () => {});
+    const firstFrameShown = holdUpdateGroupsForLaunch(
+      registry,
+      createFirstListReadAtom({
+        catalogValueAtom,
+        cachedRowsAtom: rows,
+        configCacheReadAtom: Atom.family((id: EnvironmentId) =>
+          Atom.make((get) => get(configs(id)) !== "unread"),
+        ),
+      }),
+    );
+
+    registry.set(rows(FIRST), "tagged");
+    registry.set(rows(SECOND), "read");
+    await vi.advanceTimersByTimeAsync(MAX_GROUP_MS);
+    expect(seen).toEqual([]);
+    // No timer runs between the last read and the first render, so none may be needed.
+    registry.set(configs(FIRST), "hides private");
+    await Promise.resolve();
+    expect(seen).toEqual(["tagged,hides private,read,unread"]);
+
+    // What comes before the first frame is shown does not redraw it.
+    registry.set(configs(SECOND), "hides nothing");
+    await vi.advanceTimersByTimeAsync(MAX_GROUP_MS);
+    expect(seen).toHaveLength(1);
+    firstFrameShown();
+    expect(seen.slice(1)).toEqual(["tagged,hides private,read,hides nothing"]);
+
+    // From then on a change waits no longer than any other group, whatever is still unread.
+    await vi.advanceTimersByTimeAsync(MAX_GROUP_MS);
+    registry.set(rows(SECOND), "tagged");
+    await vi.advanceTimersByTimeAsync(MAX_GROUP_MS);
+    expect(seen).toHaveLength(3);
+    registry.dispose();
+  });
+
+  it("does not hold fresh environments back for the values that change with them", () => {
+    vi.useFakeTimers();
+    const registry = AtomRegistry.make();
+    groupUpdatesIn(registry);
+    const shells = Array.from({ length: 3 }, () => Atom.make("cached"));
+    const noise = Atom.make(0);
+    const grouped = shells.map((shell) =>
+      groupUpdates(shell, {
+        awaited: (previous, next) => next === "live" && previous !== "live",
+      }),
+    );
+    const list = Atom.make((get) => grouped.map((shell) => get(shell)).join());
+    const seen: Array<string> = [];
+    registry.subscribe(list, (value) => seen.push(value));
+    registry.subscribe(groupUpdates(noise), () => {});
+    registry.get(list);
+    registry.set(noise, -1);
+    publishWaitingUpdates();
+    vi.advanceTimersByTime(1);
+
+    // Connections report something all the time while the first environments come up to date.
+    const report = (ms: number) => {
+      for (let passed = 0; passed < ms; passed += 10) {
+        registry.update(noise, (count) => count + 1);
+        vi.advanceTimersByTime(10);
+      }
+    };
+    registry.set(shells[0]!, "live");
+    report(20);
+    registry.set(shells[1]!, "live");
+    report(40);
+    expect(seen).toEqual(["live,live,cached"]);
+
+    // Once they are, their changes share the longer groups again.
+    registry.set(shells[0]!, "live again");
+    report(100);
+    expect(seen).toHaveLength(1);
+    vi.advanceTimersByTime(MAX_GROUP_MS);
+    expect(seen.at(-1)).toBe("live again,live,cached");
     registry.dispose();
   });
 });
