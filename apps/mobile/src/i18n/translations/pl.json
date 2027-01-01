@@ -101,6 +101,8 @@
   "ccebb91c05069165": "Nie udało się zaimportować udostępnionej treści.",
   "d4e09351930b6f94": ["'", ["name"], "' jest pusty lub nie udało się go odczytać."],
   "6a83bbe00d8ace94": ["Pominięto '", ["name"], "', ponieważ ten serwer nie obsługuje plików."],
+  "eab743bce3abce63": "Nie zapisano szkicu",
+  "51fb5f1190876502": "Pamięć może być pełna. Skopiuj tekst, zanim zamkniesz T3 Code.",
   "24d9cbd49d4a3685": "Połączenie zerwało się, zanim to się zakończyło.",
   "78d84dfb70888176": "Żądanie środowiska nie powiodło się.",
   "f5367df81d216e89": "Żądanie nie powiodło się. Spróbuj ponownie.",
@@ -1433,6 +1435,7 @@
   "8ccd49089de176a5": "Nie udało się wczytać listy",
   "2dfb700529bc5ad4": "Dodaj",
   "df0efc81cb7bcfa1": ["Wersja ", ["version"]],
+  "08ee131f304c3cfa": "Commit",
   "004b2b37fbbf025e": ["Zarządzane przez ", ["organization"], "."],
   "8970e5abf453eb43": "Aplikacja desktopowa na tym komputerze zamknie się i uruchomi ponownie, aby się zaktualizować.",
   "8333c0f3842c63a9": "Uruchamia T3 Code ponownie. Działające wątki mogą zostać przerwane.",
@@ -3165,6 +3168,7 @@
     ]
   ],
   "fdd298e5952bda51": "Odpowiedz na pytanie, aby edytować wiadomości w kolejce",
+  "b13c63b71d95f74c": "Zapisz lub anuluj bieżącą edycję, aby edytować inną wiadomość",
   "84207cfdd492fd97": "Kontekst, bez kodu",
   "ea21c65daf87e2cb": "Podaj nazwę tego widoku.",
   "e904762129dd1de6": ["Użyj co najwyżej ", ["max"], " znaków."],
@@ -4470,8 +4474,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "few": [["live"], " z ", ["total"], " agentów pracuje"], "many": [["live"], " z ", ["total"], " agentów pracuje"], "one": [["live"], " z ", ["total"], " agenta pracuje"], "other": [["live"], " z ", ["total"], " agentów pracuje"] }]],
-  "fdef871fce25764a": [["count", "plural", { "few": [["count"], " agenty gotowe"], "many": [["count"], " agentów gotowych"], "one": [["count"], " agent gotowy"], "other": [["count"], " agentów gotowych"] }]],
   "45fefda8ed839d5d": "Nie udało się zsynchronizować wątku.",
   "da591440b6b0d949": "Nie udało się wczytać wcześniejszej aktywności.",
   "716d2957c562c136": "Historia pracy uległa zmianie. Spróbuj wczytać ją ponownie.",

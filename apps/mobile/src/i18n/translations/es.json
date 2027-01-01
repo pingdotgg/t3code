@@ -101,6 +101,8 @@
   "ccebb91c05069165": "No se pudo importar el contenido compartido.",
   "d4e09351930b6f94": ["'", ["name"], "' está vacío o no se pudo leer."],
   "6a83bbe00d8ace94": ["Se omitió «", ["name"], "» porque este servidor no admite archivos."],
+  "eab743bce3abce63": "Borrador no guardado",
+  "51fb5f1190876502": "Es posible que el almacenamiento esté lleno. Copia tu texto antes de cerrar T3 Code.",
   "24d9cbd49d4a3685": "La conexión se cortó antes de que esto terminara.",
   "78d84dfb70888176": "Falló la solicitud al entorno.",
   "f5367df81d216e89": "La solicitud falló. Inténtalo de nuevo.",
@@ -1433,6 +1435,7 @@
   "8ccd49089de176a5": "No se pudo cargar la lista",
   "2dfb700529bc5ad4": "Añadir",
   "df0efc81cb7bcfa1": ["Versión ", ["version"]],
+  "08ee131f304c3cfa": "Commit",
   "004b2b37fbbf025e": ["Gestionado por ", ["organization"], "."],
   "8970e5abf453eb43": "La app de escritorio de esta máquina se cierra y se vuelve a abrir para actualizarse.",
   "8333c0f3842c63a9": "Reinicia T3 Code. Los hilos en curso pueden interrumpirse.",
@@ -3156,6 +3159,7 @@
   "282ea8ade30077e7": "Tú",
   "f9365a94ba556723": [["count", "plural", { "one": [["label"], ", ", ["count"], " capa de la pila hasta #", ["number"]], "other": [["label"], ", ", ["count"], " capas de la pila hasta #", ["number"]] }]],
   "fdd298e5952bda51": "Responde a la pregunta para editar los mensajes en cola",
+  "b13c63b71d95f74c": "Guarda o cancela la edición actual para editar otro mensaje",
   "84207cfdd492fd97": "Contexto, sin código",
   "ea21c65daf87e2cb": "Escribe un nombre para esta vista.",
   "e904762129dd1de6": ["Usa ", ["max"], " caracteres como máximo."],
@@ -4155,8 +4159,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " de ", ["total"], " agente trabajando"], "other": [["live"], " de ", ["total"], " agentes trabajando"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agente terminado"], "other": [["count"], " agentes terminados"] }]],
   "45fefda8ed839d5d": "No se pudo sincronizar el hilo.",
   "da591440b6b0d949": "No se pudo cargar la actividad anterior.",
   "716d2957c562c136": "El historial de trabajo cambió. Vuelve a cargarlo.",

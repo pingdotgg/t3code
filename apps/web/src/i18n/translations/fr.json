@@ -225,6 +225,7 @@
   "282ea8ade30077e7": "Vous",
   "f9365a94ba556723": [["count", "plural", { "one": [["label"], ", ", ["count"], " couche de pile jusqu’à #", ["number"]], "other": [["label"], ", ", ["count"], " couches de pile jusqu’à #", ["number"]] }]],
   "fdd298e5952bda51": "Répondez à la question pour modifier les messages en file d’attente",
+  "b13c63b71d95f74c": "Enregistrez ou annulez la modification en cours pour modifier un autre message",
   "84207cfdd492fd97": "Contexte, sans code",
   "79ffc779b271fe0b": [["count", "plural", { "one": [["count"], " fichier"], "other": [["count"], " fichiers"] }]],
   "ea21c65daf87e2cb": "Saisissez un nom pour cette vue.",
@@ -1208,8 +1209,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " agent sur ", ["total"], " en cours"], "other": [["live"], " agents sur ", ["total"], " en cours"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agent terminé"], "other": [["count"], " agents terminés"] }]],
   "7ac271fd763812bc": "Message en file d’attente",
   "45fefda8ed839d5d": "Impossible de synchroniser le fil.",
   "da591440b6b0d949": "Impossible de charger l’activité antérieure.",
@@ -2557,6 +2556,8 @@
   "cae675e4fe1f0bae": ["réinitialisation dans ", ["duration"]],
   "57b9b005b24f55c5": "Texte brut",
   "d09775b3946ffc98": "Assembleur",
+  "eab743bce3abce63": "Brouillon non enregistré",
+  "c0397fa1652367e5": "Le stockage est peut-être plein. Copiez votre texte avant de recharger ou de fermer T3 Code.",
   "2e90146a23faa738": "Demandez ce que vous voulez. @ fichiers, $ skills, / commandes",
   "33d049d4935616a6": "Menu contextuel",
   "e692e031f82cd6d3": "Éditeur",
