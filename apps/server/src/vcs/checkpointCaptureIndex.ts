@@ -234,16 +234,20 @@ export const make = (
     paths: ReadonlyArray<string>,
   ) {
     // ./ avoids leading : pathspec magic; check-ignore rejects --literal-pathspecs.
-    const stdin = paths.map((entryPath) => `./${entryPath}\0`).join("");
-    const ignored = yield* execute({
-      operation,
-      cwd: topLevel,
-      args: ["check-ignore", "-z", "--stdin"],
-      stdin,
-      allowNonZeroExit: true,
-      maxOutputBytes: Buffer.byteLength(stdin),
-      outputMode: "error",
-    });
+    const candidates = paths.map((entryPath) => `./${entryPath}\0`).join("");
+    const checkIgnore = (stdin: string, options: ReadonlyArray<string>) =>
+      execute({
+        operation,
+        cwd: topLevel,
+        args: ["check-ignore", ...options, "-z", "--stdin"],
+        stdin,
+        allowNonZeroExit: true,
+        maxOutputBytes: Buffer.byteLength(candidates),
+        outputMode: "error",
+      });
+    // Git scans the whole index for each path without --no-index, so only matches are asked again.
+    let ignored = yield* checkIgnore(candidates, ["--no-index"]);
+    if (ignored.exitCode === 0) ignored = yield* checkIgnore(ignored.stdout, []);
     if (ignored.exitCode > 1) return undefined;
     const ignoredPaths = new Set(
       ignored.stdout.split("\0").map((entryPath) => entryPath.replace(/^\.\//, "")),
