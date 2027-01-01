@@ -336,7 +336,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     Locale.forLanguageTag(tag).takeIf { it.language.isNotEmpty() }?.toLanguageTag()
   }
 
-  override fun prepareAppleSpeech(locale: String): Promise<String?> = Promise.async {
+  override fun prepareAppleSpeech(locale: String, installedOnly: Boolean): Promise<String?> = Promise.async {
     if (!isAppleSpeechAvailable() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
       return@async null
     }
@@ -397,7 +397,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
                 )
               } else {
                 recognizer.triggerModelDownload(downloadIntent)
-                finish(matchedSupported)
+                finish(if (installedOnly) null else matchedSupported)
               }
             }
 

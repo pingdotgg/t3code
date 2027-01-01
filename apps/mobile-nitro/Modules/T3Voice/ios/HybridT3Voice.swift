@@ -183,7 +183,7 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     return .async { await KeyboardLanguage.current() }
   }
 
-  func prepareAppleSpeech(locale: String) throws -> any Promise<String?> {
+  func prepareAppleSpeech(locale: String, installedOnly _: Bool) throws -> any Promise<String?> {
     return .async {
       guard #available(iOS 26, *) else { throw RuntimeError("On-device transcription needs iOS 26") }
       do {

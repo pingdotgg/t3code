@@ -68,7 +68,7 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
     const fromKeyboard = keyboard !== undefined && index === 0;
     let supported: string | undefined;
     try {
-      supported = await voice.prepareAppleSpeech(locale);
+      supported = await voice.prepareAppleSpeech(locale, fromKeyboard);
     } catch (cause) {
       throwIfVoiceTranscriptionAborted(signal);
       const failure = new VoiceTranscriptionError({
