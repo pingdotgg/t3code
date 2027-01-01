@@ -119,7 +119,7 @@ const installDebInBackground = async (
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
       );
-      return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
+      return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y", "--no-remove"]);
     });
   } finally {
     updater.quitAndInstallCalled = false;
