@@ -966,7 +966,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       // Turn end: local status, then the PR lookup for a branch that has no PR yet.
       yield* manager.invalidateLocalStatus(repoDir);
-      yield* manager.localStatus({ cwd: repoDir });
+      const local = yield* manager.localStatus({ cwd: repoDir });
+      expect(local.hasOnlyOriginRemote).toBe(true);
       yield* manager.invalidateRemoteStatus(repoDir);
       const remote = yield* manager.remoteStatus(
         { cwd: repoDir },
@@ -998,9 +999,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           .length,
       ).toBe(0);
 
-      // A fresh identity check reads git itself, not what local status just read.
+      yield* runGit(repoDir, ["remote", "add", "upstream", remoteDir]);
       yield* manager.invalidateLocalStatus(repoDir);
-      yield* manager.localStatus({ cwd: repoDir });
+      expect((yield* manager.localStatus({ cwd: repoDir })).hasOnlyOriginRemote).not.toBe(true);
+
+      // A fresh identity check reads git itself, not what local status just read.
       gitCommands.length = 0;
       yield* manager.branchPullRequest(
         { cwd: repoDir, branch: "feature/turn-end" },
@@ -3543,6 +3546,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   const seedPrThread = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly worktreePath: string;
+    readonly forkedFrom?: { readonly threadId: ThreadId; readonly runId: RunId };
     readonly runs: ReadonlyArray<{
       readonly modelSelection: ModelSelection;
       readonly text: string;
@@ -3572,8 +3576,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         branch: null,
         worktreePath: input.worktreePath,
         activeProviderThreadId: null,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
+        lineage:
+          input.forkedFrom === undefined
+            ? { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId }
+            : {
+                parentThreadId: input.forkedFrom.threadId,
+                relationshipToParent: "fork",
+                rootThreadId: input.forkedFrom.threadId,
+              },
+        forkedFrom: input.forkedFrom === undefined ? null : { type: "run", ...input.forkedFrom },
         createdAt,
         updatedAt: createdAt,
         archivedAt: null,
@@ -3650,7 +3661,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     ) => Effect.Effect<
       void,
       ProjectionStore.ProjectionStoreV2Error,
-      ProjectionStore.ProjectionStoreV2
+      ProjectionStore.ProjectionStoreV2 | SqlClient.SqlClient
     >,
     threadId: ThreadId,
   ) {
@@ -3690,37 +3701,66 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   it.effect("create_pr tells the writer which model and harness made the change", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread:pr-thread-model");
+      const parentId = ThreadId.make("thread:pr-thread-model-parent");
       const instanceId = claudeWorkProvider.instanceId;
       const prompt = yield* createPrPrompt(
         (worktreePath) =>
-          seedPrThread({
-            threadId,
-            worktreePath,
-            runs: [
-              {
-                modelSelection: { instanceId, model: "claude-opus-5-5" },
-                text: "Add the thread model file",
-              },
-              {
-                modelSelection: { instanceId, model: "claude-haiku-5-5" },
-                text: "Undo that",
-                status: "rolled_back",
-              },
-              {
-                modelSelection: {
-                  instanceId: ProviderInstanceId.make("claude_removed"),
-                  model: "claude-sonnet-5-5",
+          Effect.gen(function* () {
+            const codex = ProviderInstanceId.make("codex");
+            yield* seedPrThread({
+              threadId: parentId,
+              worktreePath,
+              runs: [
+                {
+                  modelSelection: { instanceId: codex, model: "gpt-6.1-terra" },
+                  text: "Plan the thread model file",
                 },
-                text: "Polish the file",
-              },
-            ],
+                {
+                  modelSelection: { instanceId: codex, model: "gpt-6.1-sol" },
+                  text: "Work continued after the fork",
+                },
+              ],
+            });
+            yield* seedPrThread({
+              threadId,
+              worktreePath,
+              forkedFrom: { threadId: parentId, runId: RunId.make(`run:${parentId}:1`) },
+              runs: [
+                {
+                  modelSelection: { instanceId, model: "claude-opus-5-5" },
+                  text: "Add the thread model file",
+                },
+                {
+                  modelSelection: { instanceId, model: "claude-haiku-5-5" },
+                  text: "Undo that",
+                  status: "rolled_back",
+                },
+                {
+                  modelSelection: {
+                    instanceId: ProviderInstanceId.make("claude_removed"),
+                    model: "claude-sonnet-5-5",
+                  },
+                  text: "Polish the file",
+                },
+              ],
+            });
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+              UPDATE orchestration_v2_projection_runs SET payload_json = '{}'
+              WHERE run_id = ${RunId.make(`run:${parentId}:2`)}
+            `.pipe(Effect.orDie);
           }),
         threadId,
       );
 
       expect(prompt).toContain("Add the thread model file");
-      expect(prompt).toContain('- model "claude-opus-5-5", harness Claude\n');
-      expect(prompt).toContain('- model "claude-sonnet-5-5", harness unknown\n');
+      expect(prompt).toContain("Plan the thread model file");
+      expect(prompt).not.toContain("Work continued after the fork");
+      expect(prompt.split("\n").filter((line) => line.startsWith("- model "))).toEqual([
+        '- model "claude-opus-5-5", harness Claude',
+        '- model "claude-sonnet-5-5", harness unknown',
+        '- model "gpt-6.1-terra", harness Codex',
+      ]);
       expect(prompt).not.toContain("Work account");
       expect(prompt).not.toContain("claude_removed");
       expect(prompt).not.toContain("claude-haiku-5-5");
