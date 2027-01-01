@@ -945,7 +945,7 @@ function ModelPickerContent() {
         });
       },
       setOption: (id, value) => {
-        if (selection) applySelection(withOption(selection, id, value));
+        if (selection) applySelection(withOption(current, selection, id, value));
       },
       setRuntimeMode: (mode) => {
         if (target === null) return;
