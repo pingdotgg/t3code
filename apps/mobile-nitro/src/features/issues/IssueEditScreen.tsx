@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
@@ -14,13 +14,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { dismissKeyboard } from "../../ui/uikit.ts";
 import { issueTarget, refreshIssueLists, useIssueAccess } from "./issueAccess.ts";
-
-// Module-level, so the field is focused when it mounts and not again on each render.
-function focusOnMount(input: TextInputRef | null) {
-  input?.focus();
-}
 
 /** apps/mobile's IssueEditScreen: the issue's title or description, saved with Save. */
 export function IssueEditScreen() {
@@ -40,6 +34,11 @@ export function IssueEditScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+  const inputRef = useRef<TextInputRef | null>(null);
+  const focusOnMount = useCallback((input: TextInputRef | null) => {
+    inputRef.current = input;
+    input?.focus();
+  }, []);
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
   const invalid = isTitle && value.trim().length === 0;
@@ -47,22 +46,30 @@ export function IssueEditScreen() {
 
   const save = async () => {
     if (!canSave || inFlight.current) return;
+    const input = inputRef.current;
+    // Blur before locking so the native input can commit any active IME composition.
+    input?.blur();
     inFlight.current = true;
-    dismissKeyboard();
+    if (input !== null) input.isUserInteractionEnabled = false;
     setBusy(true);
     setError(null);
+    const savedValue = input?.text ?? value;
     const failure = commandError(
       await runAtomCommand(
         appAtomRegistry,
         issues.update,
         {
           ...target,
-          input: { ...target.input, ...(isTitle ? { title: value.trim() } : { body: value }) },
+          input: {
+            ...target.input,
+            ...(isTitle ? { title: savedValue.trim() } : { body: savedValue }),
+          },
         },
         { reportFailure: false },
       ),
     );
     inFlight.current = false;
+    if (input !== null && inputRef.current === input) input.isUserInteractionEnabled = true;
     setBusy(false);
     if (failure !== null) {
       setError(failure);
@@ -95,7 +102,8 @@ export function IssueEditScreen() {
           >
             <TextInput
               defaultValue={original}
-              onBeforeTextChange={(edit) => (busy ? edit.text : edit.proposedText)}
+              isUserInteractionEnabled={!busy}
+              onBeforeTextChange={(edit) => (inFlight.current ? edit.text : edit.proposedText)}
               multiline={!isTitle}
               placeholder={
                 isTitle
