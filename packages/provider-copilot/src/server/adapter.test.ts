@@ -1,11 +1,13 @@
 import { CopilotClient } from "@microsoft/copilot-sdk";
 import { assert, describe, it, vi } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { TOOL_STOPPED_AWAITING_APPROVAL } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -23,6 +25,7 @@ import {
   type FakeCopilotSession,
 } from "./fakeCopilotSdk.ts";
 import { copilotProviderModels } from "./models.ts";
+import { T3_MCP_SERVER } from "./requests.ts";
 import {
   CopilotSdk,
   copilotEnvironmentProvider,
@@ -181,6 +184,42 @@ describe("CopilotAdapter", () => {
           assert.isNotNull(adopted.currentProviderThread().nativeThreadRef);
         }),
       ),
+    );
+
+    it.effect.each([
+      ["claude-test", "gemini-test", undefined, undefined, false],
+      ["gemini-test", "claude-test", "deferred", "never", true],
+    ] as const)(
+      "a session opened on %s keeps its T3 tool listing when switched to %s",
+      ([model, next, exposure, deferTools, explained]) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { copilot, thread } = yield* open({});
+            const instanceId = ProviderInstanceId.make("copilot-test");
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            yield* sessions.set({
+              environmentId: EnvironmentId.make("environment"),
+              threadId: thread.threadId,
+              providerSessionId: "session",
+              providerInstanceId: instanceId,
+              endpoint: "http://127.0.0.1:3773/mcp",
+              authorizationHeader: "Bearer session",
+              browserToolsAvailable: false,
+            });
+            yield* thread.turn("Hello", { modelSelection: { instanceId, model } });
+            const opened = copilot.session;
+            const { mcp, systemMessage } = opened.options;
+            const server = mcp?.servers?.[T3_MCP_SERVER];
+            const { headers } = server as { headers?: Record<string, string> };
+            assert.equal(headers?.[MCP_TOOL_EXPOSURE_HEADER], exposure);
+            assert.equal(server?.deferTools, deferTools);
+            assert.equal(systemMessage?.content?.includes("call `tool_search`"), explained);
+
+            yield* thread.turn("Again", { modelSelection: { instanceId, model: next } });
+            assert.include(opened.calls, `switchModel:${next}`);
+            assert.notInclude(opened.calls, "disconnect");
+          }),
+        ),
     );
 
     it.effect("keeps sign-in guidance when a resumed Auto session rejects the model switch", () =>
