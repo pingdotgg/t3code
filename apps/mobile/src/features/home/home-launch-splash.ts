@@ -1,14 +1,17 @@
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
+
+type LaunchList = "home" | "sidebar";
 
 /**
- * Whether the launch splash still waits for Home's list. A list holds the splash while it
+ * Whether the launch splash still waits for a thread list. A list holds the splash while it
  * has cached rows to lay out, so the first frame after the splash shows them.
  */
 export function createLaunchSplashHomeRows() {
-  let holds = 0;
+  const holds = { home: 0, sidebar: 0 };
+  let homeCovered = false;
   let settled = false;
   const listeners = new Set<() => void>();
-  const pending = () => !settled && holds > 0;
+  const pending = () => !settled && (holds.sidebar > 0 || (!homeCovered && holds.home > 0));
   const change = (apply: () => void) => {
     const before = pending();
     apply();
@@ -17,25 +20,30 @@ export function createLaunchSplashHomeRows() {
   return {
     pending,
     /**
-     * A Home list has rows that are not laid out yet. Call the returned release when it no
+     * A list has rows that are not laid out yet. Call the returned release when it no
      * longer has them or unmounts; rows that come later can hold again.
      */
-    hold: () => {
+    hold: (list: LaunchList = "home") => {
       let held = true;
       change(() => {
-        holds += 1;
+        holds[list] += 1;
       });
       return () => {
         if (!held) return;
         held = false;
         change(() => {
-          holds -= 1;
+          holds[list] -= 1;
         });
       };
     },
+    /** The launch opened another route. It covers Home, but not a split layout's sidebar. */
+    coverHome: () =>
+      change(() => {
+        homeCovered = true;
+      }),
     /**
-     * The rows are laid out, the launch opened another route, or the splash is gone. It is
-     * final: lists that mount after the launch must not hold anything.
+     * The rows are laid out, or the splash is gone. It is final: lists that mount after the
+     * launch must not hold anything.
      */
     settle: () =>
       change(() => {
@@ -54,7 +62,19 @@ const homeRows = createLaunchSplashHomeRows();
 
 export const holdLaunchSplashForHomeRows = homeRows.hold;
 export const settleLaunchSplashHomeRows = homeRows.settle;
+export const coverLaunchSplashHome = homeRows.coverHome;
 export const launchSplashHomeRowsPending = homeRows.pending;
+
+/**
+ * Holds the splash while a list has rows to lay out. Its `onLoad` calls `settleLaunchSplashHomeRows`.
+ */
+export function useLaunchSplashHold(hasRowsToLayOut: boolean, list: LaunchList = "home"): void {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit
+  useLayoutEffect(
+    () => (hasRowsToLayOut ? holdLaunchSplashForHomeRows(list) : undefined),
+    [hasRowsToLayOut, list],
+  );
+}
 
 export function useLaunchSplashHomeRowsPending(): boolean {
   return useSyncExternalStore(homeRows.subscribe, homeRows.pending);
