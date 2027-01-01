@@ -128,14 +128,6 @@ const isPreviewDependencyPath = (filePath: string, path: Path.Path) =>
   !filePath.split(/[\\/]/).some((segment) => segment.startsWith(".")) &&
   PREVIEW_ASSET_EXTENSIONS.has(path.extname(filePath).toLowerCase());
 
-const mediaFileFields = {
-  version: Schema.Literal(1),
-  filePath: Schema.String,
-  device: Schema.String,
-  inode: Schema.String,
-  expiresAt: Schema.Number,
-};
-
 const AssetClaimsSchema = Schema.Union([
   Schema.Struct({
     version: Schema.Literal(1),
@@ -154,14 +146,15 @@ const AssetClaimsSchema = Schema.Union([
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
-    ...mediaFileFields,
+    version: Schema.Literal(1),
     kind: Schema.Literal("media-file-exact"),
+    filePath: Schema.String,
     download: Schema.optionalKey(Schema.Boolean),
-  }),
-  Schema.Struct({
-    ...mediaFileFields,
-    kind: Schema.Literal("media-file-html"),
-    directoryId: Schema.String,
+    /** An HTML page that may also load supported files from its own folder. */
+    loadsFolder: Schema.optionalKey(Schema.Boolean),
+    device: Schema.String,
+    inode: Schema.String,
+    expiresAt: Schema.Number,
   }),
   Schema.Struct({
     version: Schema.Literal(1),
@@ -418,47 +411,51 @@ const resolveCanonicalWorkspaceFileForRequest = (input: {
     Effect.orElseSucceed(() => null),
   );
 
+// Every refresh of an open preview mints a URL, so this reads the disk only for a path with links.
+const mayLoadPreviewFolder = Effect.fn("AssetAccess.mayLoadPreviewFolder")(function* (
+  requestedPath: string,
+  canonicalFile: string,
+) {
+  const path = yield* Path.Path;
+  if (
+    !/\.html?$/i.test(canonicalFile) ||
+    isNetworkPath(requestedPath) ||
+    isNetworkPath(canonicalFile) ||
+    path.basename(canonicalFile).startsWith(".")
+  ) {
+    return false;
+  }
+  if (requestedPath === canonicalFile) return true;
+  // A page that is itself a link must not open up its target's folder.
+  return (
+    path.basename(requestedPath) === path.basename(canonicalFile) &&
+    (yield* canonicalPath(path.dirname(requestedPath))) === path.dirname(canonicalFile)
+  );
+});
+
 const directoryId = (info: FileSystem.File.Info) =>
   info.type === "Directory" && Option.isSome(info.ino) && info.ino.value !== 0n
     ? `${info.dev}:${info.ino.value}`
     : undefined;
 
 // An absolute link can point anywhere. Don't turn a single page into a grant for
-// a whole drive, a home directory, or the target folder of a linked page.
-const htmlPreviewDirectoryId = Effect.fn("AssetAccess.htmlPreviewDirectoryId")(function* (
-  requestedPath: string,
-  canonicalFile: string,
-) {
+// a whole drive or a home directory.
+const isBroadDirectory = Effect.fn("AssetAccess.isBroadDirectory")(function* (directory: string) {
   const path = yield* Path.Path;
-  const directory = path.dirname(canonicalFile);
-  const parent = path.dirname(directory);
-  if (
-    directory === parent ||
-    isNetworkPath(requestedPath) ||
-    isNetworkPath(canonicalFile) ||
-    path.basename(canonicalFile).startsWith(".") ||
-    path.basename(requestedPath) !== path.basename(canonicalFile) ||
-    (yield* canonicalPath(path.dirname(requestedPath))) !== directory
-  ) {
-    return undefined;
-  }
   const fs = yield* FileSystem.FileSystem;
+  const parent = path.dirname(directory);
+  if (directory === parent) return true;
   const info = yield* fs.stat(directory);
   const id = directoryId(info);
-  if (!id || info.dev !== (yield* fs.stat(parent)).dev) return undefined;
+  if (!id || info.dev !== (yield* fs.stat(parent)).dev) return true;
   // Compare identities so an alias for the home directory can't bypass the check.
   let ancestor = yield* canonicalPath(yield* HostProcess.HomeDirectory);
   while (true) {
-    if (directoryId(yield* fs.stat(ancestor)) === id) return undefined;
+    if (directoryId(yield* fs.stat(ancestor)) === id) return true;
     const next = path.dirname(ancestor);
-    if (next === ancestor) return id;
+    if (next === ancestor) return false;
     ancestor = next;
   }
-});
-
-const externalPreviewDocument = (filePath: string, path: Path.Path) => ({
-  workspaceRoot: path.dirname(filePath),
-  entryRelativePath: path.basename(filePath),
 });
 
 const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
@@ -535,29 +532,24 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
         checkedPath: input.requestedPath,
       });
     }
-    const previewDirectoryId =
-      !download && input.allowHtmlDependencies && /\.html?$/i.test(canonicalFile)
-        ? yield* htmlPreviewDirectoryId(requestedPath, canonicalFile).pipe(
-            Effect.orElseSucceed(() => undefined),
-          )
-        : undefined;
-    let fileRevision: string | undefined = opened.fileRevision;
-    if (previewDirectoryId !== undefined) {
-      const revisions = yield* WorkspacePreviewRevisions.WorkspacePreviewRevisions;
-      fileRevision = yield* revisions.revision(externalPreviewDocument(canonicalFile, path));
-    }
+    const loadsFolder =
+      !download &&
+      input.allowHtmlDependencies === true &&
+      (yield* mayLoadPreviewFolder(requestedPath, canonicalFile).pipe(
+        Effect.orElseSucceed(() => false),
+      ));
     return {
       claims: {
         version: 1 as const,
+        kind: "media-file-exact" as const,
         filePath: canonicalFile,
-        ...(previewDirectoryId === undefined
-          ? { kind: "media-file-exact" as const, ...(download ? { download: true } : {}) }
-          : { kind: "media-file-html" as const, directoryId: previewDirectoryId }),
+        ...(download ? { download: true } : {}),
+        ...(loadsFolder ? { loadsFolder: true } : {}),
         ...opened.identity,
         expiresAt: input.expiresAt,
       },
       fileName: path.basename(canonicalFile),
-      fileRevision,
+      fileRevision: opened.fileRevision,
       imageDimensions: opened.dimensions,
     };
   },
@@ -1223,40 +1215,28 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   const decodedPath = decodeRelativePath(relativePath);
   if (decodedPath === null) return null;
   const path = yield* Path.Path;
-  if (claims.kind === "media-file-html" && decodedPath !== path.basename(claims.filePath)) {
-    if (!isPreviewDependencyPath(decodedPath, path) || path.isAbsolute(decodedPath)) return null;
-    const document = externalPreviewDocument(claims.filePath, path);
-    const directory = document.workspaceRoot;
-    const fs = yield* FileSystem.FileSystem;
-    const matchesDirectory = fs.stat(directory).pipe(
-      Effect.map((info) => directoryId(info) === claims.directoryId),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!(yield* matchesDirectory)) return null;
-    // Only serve dependencies while the signed page still names the same file.
-    const valid = yield* openMediaFile(claims.filePath, claims).pipe(
-      Effect.map((file) => file !== null),
-      Effect.scoped,
-      Effect.orElseSucceed(() => false),
-    );
-    if (!valid) return null;
-    // Observe before reading, including assets that may appear after the first request.
-    const revisions = yield* WorkspacePreviewRevisions.WorkspacePreviewRevisions;
-    yield* revisions.observe(document, decodedPath);
-    const dependency = yield* resolveCanonicalWorkspaceFileForRequest({
-      workspaceRoot: directory,
-      relativePath: decodedPath,
-      previewBaseRelativePath: ".",
-    });
-    if (!dependency || !isWithinRoot(path, dependency, directory)) return null;
-    const file = yield* openMediaFile(dependency).pipe(Effect.orElseSucceed(() => null));
-    // A replacement folder can contain the original page. Recheck after opening the
-    // dependency. The request scope releases the descriptor even when we reject it.
-    if (!file || !(yield* matchesDirectory)) return null;
-    return { kind: "file", path: dependency, file } satisfies ResolvedAsset;
-  }
-  if (claims.kind === "media-file-exact" || claims.kind === "media-file-html") {
-    if (decodedPath !== path.basename(claims.filePath)) return null;
+  if (claims.kind === "media-file-exact") {
+    if (decodedPath !== path.basename(claims.filePath)) {
+      if (!claims.loadsFolder || !isPreviewDependencyPath(decodedPath, path)) return null;
+      const directory = path.dirname(claims.filePath);
+      if (yield* isBroadDirectory(directory).pipe(Effect.orElseSucceed(() => true))) return null;
+      // Only serve the folder while the signed page is still in it.
+      const pageExists = yield* openMediaFile(claims.filePath, claims).pipe(
+        Effect.map((file) => file !== null),
+        Effect.scoped,
+        Effect.orElseSucceed(() => false),
+      );
+      if (!pageExists) return null;
+      const dependency = yield* resolveCanonicalWorkspaceFileForRequest({
+        workspaceRoot: directory,
+        relativePath: decodedPath,
+        previewBaseRelativePath: ".",
+      });
+      // The folder itself may have become a link since the URL was signed.
+      if (!dependency || !isWithinRoot(path, dependency, directory)) return null;
+      const file = yield* openMediaFile(dependency).pipe(Effect.orElseSucceed(() => null));
+      return file ? ({ kind: "file", path: dependency, file } satisfies ResolvedAsset) : null;
+    }
     const canonicalFile = yield* resolveCanonicalFile(claims.filePath).pipe(
       Effect.tapError((cause) =>
         Effect.logError("Failed to resolve canonical media path.", {
@@ -1267,8 +1247,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => null),
     );
     if (canonicalFile !== claims.filePath) return null;
-    const download = claims.kind === "media-file-exact" && claims.download;
-    const mimeType = download
+    const mimeType = claims.download
       ? "application/octet-stream"
       : hostPreviewMimeTypeFromExtension(path.extname(canonicalFile));
     if (!mimeType) return null;
@@ -1284,7 +1263,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
           path: canonicalFile,
           mimeType,
           file,
-          ...(download ? { download: true, fileName: path.basename(canonicalFile) } : {}),
+          ...(claims.download ? { download: true, fileName: path.basename(canonicalFile) } : {}),
         } satisfies ResolvedAsset)
       : null;
   }

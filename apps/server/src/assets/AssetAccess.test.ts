@@ -397,11 +397,14 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const download = yield* tokenFor({ ...page, disposition: "attachment" });
       const hidden = yield* tokenFor({ ...page, path: path.join(site, ".index.html") });
       const relative = yield* tokenFor({ ...page, path: path.relative(workspaceRoot, entry) });
-      const home = yield* tokenFor(page).pipe(
-        Effect.provideService(HostProcess.HomeDirectory, site),
-      );
-      for (const exact of [download, hidden, home, relative]) {
+      for (const exact of [download, hidden, relative]) {
         expect(yield* resolveAsset(exact, "style.css")).toBeNull();
+      }
+      for (const home of [site, path.join(site, "images")]) {
+        const fromHome = yield* resolveAsset(token, "style.css").pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+        );
+        expect(fromHome).toBeNull();
       }
 
       // A replacement page must not inherit the old URL.
@@ -409,14 +412,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       yield* fs.rename(entry, original);
       yield* fs.writeFileString(entry, "new page");
       expect(yield* resolveAsset(token, "index.html")).toBeNull();
-      expect(yield* resolveAsset(token, "style.css")).toBeNull();
-
-      // Nor may a replacement folder, even with the signed page moved into it.
-      const oldSite = path.join(root, "old");
-      yield* fs.rename(site, oldSite);
-      yield* fs.makeDirectory(site);
-      yield* fs.rename(path.join(oldSite, "old.html"), entry);
-      yield* fs.writeFileString(path.join(site, "style.css"), "unrelated");
       expect(yield* resolveAsset(token, "style.css")).toBeNull();
     }).pipe(Effect.provide(layerTest)),
   );
@@ -1218,8 +1213,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
-  const htmlKinds = ["workspace-file", "media-file"] as const;
-  it.effect.each(htmlKinds)("tracks only requested files for %s HTML previews", (tag) =>
+  it.effect("moves an HTML preview's revision only for the page and the files it requested", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1241,17 +1235,17 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const mint = (name: string) =>
         issueAssetUrl({
           resource: {
-            _tag: tag,
+            _tag: "workspace-file",
             threadId: ThreadId.make("thread-1"),
             path: path.join(pages, name),
           },
-          ...(tag === "workspace-file" ? { workspaceRoot: root } : {}),
+          workspaceRoot: root,
         });
       const load = Effect.fn(function* (name: string, requests: ReadonlyArray<string>) {
         const { relativeUrl } = yield* mint(name);
         const suffix = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         for (const request of requests) {
-          yield* Effect.scoped(resolveAsset(suffix.slice(0, suffix.indexOf("/")), request));
+          yield* resolveAsset(suffix.slice(0, suffix.indexOf("/")), request);
         }
       });
       const revisions = Effect.fn(function* () {

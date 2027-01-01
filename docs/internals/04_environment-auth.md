@@ -72,6 +72,7 @@ must stay under the workspace root after resolving symlinks.
 [Signed assets](../../apps/server/src/assets/AssetAccess.ts) remain valid until expiry after revocation.
 Workspace HTML previews and eligible absolute HTML links can serve any allowed asset in the page's
 folder or its subfolders, even if the page never references it. Reject dot-prefixed path segments
-and links that resolve outside the folder. For absolute HTML previews, verify the signed page and
-check the folder's device and inode before and after opening each asset. Serve from the checked
-file handle. Downloads and workspace links that resolve outside the workspace grant only one file.
+and links that resolve outside the folder. For absolute HTML previews, serve assets only while the
+signed page is still in the folder, never from a drive root or a folder containing the home
+directory. Check that when an asset is requested, because open previews mint URLs repeatedly.
+Downloads and workspace links that resolve outside the workspace grant only one file.
