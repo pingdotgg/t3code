@@ -24,6 +24,9 @@ import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -475,6 +478,18 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
     },
   );
 
+  it.effect("counts a machine's config cache as read also when it holds none", () => {
+    const host = Server.host("env-config-none-saved");
+    const unregistered = Server.host("env-config-unregistered");
+
+    return Story.make({ name: "config-cache-read", hosts: [host, unregistered] })(
+      Server.connect(host, { holdConfig: true }),
+      Server.expectConfigCacheRead(host, true),
+      Server.expectConfigCacheRead(unregistered, false),
+      Server.releaseConfig(host),
+    );
+  });
+
   it.effect("hydrates from cached config and persists once when live config differs", () => {
     const host = Server.host("env-config-dirty", {
       label: "Dirty Cache Host",
@@ -702,6 +717,59 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
       Server.expectSkillMentions(host, [...retained, { instanceId: "codex", skills: ["review"] }]),
     );
   });
+
+  it.effect(
+    "does not save skill names for an environment removed while the saved ones load",
+    () => {
+      const host = Server.host("env-skill-mentions-removed", {
+        serverConfig: { providers: [Server.provider("claudeAgent", "claudeAgent")] },
+      });
+      const loading = Deferred.makeUnsafe<void>();
+      const release = Deferred.makeUnsafe<void>();
+      const [reply, refresh] = refreshProviderSteps(
+        host,
+        { instanceId: "claudeAgent", cwd: "/repo" },
+        Server.provider("claudeAgent", "claudeAgent", {
+          workspaceSnapshots: [
+            {
+              cwd: "/repo",
+              checkedAt: "2026-04-10T00:02:00.000Z",
+              slashCommands: [],
+              skills: [{ name: "land", path: "/user/land/SKILL.md", scope: "user", enabled: true }],
+            },
+          ],
+        }),
+      );
+      return Story.make({
+        name: "provider-skill-mentions-removed",
+        hosts: [host],
+        seedStorage: (storage) => {
+          storage.beforeLoadQuery = () =>
+            Deferred.succeed(loading, undefined).pipe(Effect.andThen(Deferred.await(release)));
+        },
+      })(
+        Server.connect(host),
+        reply,
+        Story.do("remove the environment during the load", (state) =>
+          Effect.gen(function* () {
+            const refreshed = yield* refresh
+              .run(state)
+              .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+            yield* Deferred.await(loading);
+            const removed = yield* Story.Client.remove(host)
+              .run(state)
+              .pipe(Effect.forkChild({ startImmediately: true }));
+            yield* Story.advance("1 millis").run(state);
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(removed);
+            yield* Fiber.join(refreshed);
+            yield* Story.advance("1 second").run(state);
+            expect([...state.storage.queryCache.keys()]).toEqual([]);
+          }),
+        ),
+      );
+    },
+  );
 });
 
 describe("Spec: Server Lifecycle Stream and Host Resources", () => {

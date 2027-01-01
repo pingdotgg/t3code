@@ -23,7 +23,9 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
 
 export const mcpFailuresByEnvironmentAtom = createMcpFailuresAtom(environmentPresentations);
 
-export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
+export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime, {
+  hostAnsweredAtom: environmentCatalog.hostAnsweredAtom,
+});
 export const environmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);
 
 /** Changes the address of a paired environment; its server sets its name. */
