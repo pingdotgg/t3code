@@ -127,6 +127,11 @@ describe("rows with separately loaded line counts", () => {
     expect(withDiffStat(row, first)).toEqual({ ...row, additions: 5, deletions: 2 });
     const changed = withDiffStat(row, counts(count(1, 5, 3, "github.com")));
     expect(changed).toEqual({ ...row, additions: 5, deletions: 3 });
+    const grown = withDiffStat(row, counts(count(1, 6, 3, "github.com")));
+    expect(grown).toEqual({ ...row, additions: 6, deletions: 3 });
+    // Memoized rows compare by reference, so new counts need a new row.
+    expect(grown).not.toBe(changed);
+    expect(changed).toEqual({ ...row, additions: 5, deletions: 3 });
     // Older servers send counts without a host; a count for the row's own host wins.
     const legacy = count(1, 8, 1);
     expect(withDiffStat(row, counts(legacy))).toEqual({ ...row, additions: 8, deletions: 1 });
