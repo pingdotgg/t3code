@@ -82,7 +82,7 @@ export interface ChangeRequestUrlInput {
 
 export type ChangeRequestProjectIdentity = Pick<
   RepositoryIdentity,
-  "canonicalKey" | "locator" | "webUrl" | "displayName" | "owner" | "name"
+  "canonicalKey" | "locator" | "webUrl" | "displayName" | "owner" | "name" | "serverPath"
 >;
 
 export type ChangeRequestHostIdentity =
@@ -100,7 +100,7 @@ export type RepositorySelectorIdentity = Pick<
 >;
 
 export type IssueScopeIdentity = RepositorySelectorIdentity &
-  Partial<Pick<RepositoryIdentity, "canonicalKey">>;
+  Partial<Pick<RepositoryIdentity, "canonicalKey" | "serverPath">>;
 
 /** A git-host tracker a project's issues are read from and filed in. */
 export interface IssueBinding {
@@ -419,6 +419,14 @@ export interface SourceControlDefinition {
   readonly isChangeRequestInRepository: (
     identity: ChangeRequestProjectIdentity,
     link: ChangeRequestLink | CommitLink,
+  ) => boolean;
+  /**
+   * Whether `repository` can name either the project's own repository, as links saved it before, or
+   * another one on its host. Nothing may be read or changed by such a name.
+   */
+  readonly isAmbiguousRepository?: (
+    identity: ChangeRequestProjectIdentity,
+    repository: string,
   ) => boolean;
   readonly canReadChangeRequestOnHost: (
     identity: ChangeRequestProjectIdentity,
@@ -924,10 +932,16 @@ export function makeSourceControlDefinitionRegistry(
         (primaryUrl === null ? originUrl.host !== host : originUrl.origin !== primaryUrl.origin))
     )
       return [primary];
+    const originName = origin.displayName ?? origin.canonicalKey.split("/").slice(1).join("/");
     const originScope = issueScope({
       provider: tracker,
       canonicalKey: origin.canonicalKey,
-      displayName: origin.displayName ?? origin.canonicalKey.split("/").slice(1).join("/"),
+      // An SSH remote does not contain the path its server is mounted below.
+      displayName:
+        originUrl === null && identity.serverPath
+          ? `${identity.serverPath}/${originName}`
+          : originName,
+      ...(identity.serverPath && { serverPath: identity.serverPath }),
     });
     if (originScope === null || originScope.toLowerCase() === scope.toLowerCase()) return [primary];
     return [primary, { tracker, host, scope: originScope }];

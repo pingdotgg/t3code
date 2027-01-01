@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -293,15 +294,17 @@ layer("GitLabCli.layer", (it) => {
     },
   ])("looks up $repository by its project path", ({ repository, args, env }) =>
     Effect.gen(function* () {
-      mockedRun.mockReturnValueOnce(
+      mockedRun.mockImplementation((input) =>
         Effect.succeed(
           processOutput(
-            JSON.stringify({
-              path_with_namespace: "group/project",
-              web_url: "https://sourcecontrol.example.com/group/project",
-              http_url_to_repo: "https://sourcecontrol.example.com/group/project.git",
-              ssh_url_to_repo: "git@sourcecontrol.example.com:group/project.git",
-            }),
+            input.args[0] === "config"
+              ? ""
+              : JSON.stringify({
+                  path_with_namespace: "group/project",
+                  web_url: "https://sourcecontrol.example.com/group/project",
+                  http_url_to_repo: "https://sourcecontrol.example.com/group/project.git",
+                  ssh_url_to_repo: "git@sourcecontrol.example.com:group/project.git",
+                }),
           ),
         ),
       );
@@ -416,3 +419,108 @@ layer("GitLabCli.layer", (it) => {
     }),
   );
 });
+
+it.effect.each([
+  // As glab writes it on its first run.
+  { settings: "api_host: gitlab.com\n    # Such as 'gitlab'\n    subfolder:\n", asks: false },
+  { settings: "subfolder: gitlab\n", asks: true },
+  { settings: "api_host: https://code.example.com:8443/gitlab\n", asks: true },
+])("starts glab for a server's path only where its settings can have one: $asks", (row) =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const glab = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: () => {
+                calls++;
+                return Effect.succeed(processOutput(""));
+              },
+            },
+          }),
+          FileSystem.layerNoop({ readFileString: () => Effect.succeed(row.settings) }),
+          Layer.succeed(HostProcess.Environment, {}),
+        ),
+      ),
+    );
+    assert.strictEqual(yield* glab.serverPath("code.example.com"), "");
+    assert.strictEqual(calls > 0, row.asks);
+  }),
+);
+
+// regression: #20226
+it.effect.each([
+  { setting: "subfolder", value: "/gitlab/", name: "gitlab/team/app", project: "team/app" },
+  {
+    setting: "api_host",
+    value: "https://code.example.com:8443/gitlab",
+    name: "gitlab/team/app",
+    project: "team/app",
+  },
+  // A group can be called like the path.
+  {
+    setting: "subfolder",
+    value: "gitlab",
+    name: "gitlab/gitlab/team/app",
+    project: "gitlab/team/app",
+  },
+  // Another server's path says nothing about this one, where this is a nested group.
+  {
+    setting: "api_host",
+    value: "api.example.com/gitlab",
+    name: "gitlab/team/app",
+    project: "gitlab/team/app",
+  },
+])("reads $name with $setting $value as $project, also right after an outage", (row) =>
+  Effect.gen(function* () {
+    const calls: Array<string> = [];
+    let isReachable = false;
+    const glab = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        Layer.merge(
+          TestSourceControlHost.layer({
+            process: {
+              run: (input) => {
+                if (input.args[0] === "config") {
+                  calls.push("config");
+                  return Effect.succeed(
+                    processOutput(input.args[2] === row.setting ? `${row.value}\n` : ""),
+                  );
+                }
+                calls.push(input.args.join(" "));
+                return isReachable
+                  ? Effect.succeed(processOutput("{}"))
+                  : Effect.fail(
+                      new VcsProcessExitError({
+                        operation: input.operation,
+                        command: input.command,
+                        cwd: input.cwd,
+                        exitCode: 1,
+                        detail: "GitLab is unreachable.",
+                      }),
+                    );
+              },
+            },
+          }),
+          FileSystem.layerNoop({}),
+        ),
+      ),
+    );
+    const request = glab.execute({
+      cwd: "/repo",
+      host: "code.example.com",
+      args: ["api", `projects/${encodeURIComponent(row.name)}/issues?page=1`],
+    });
+    yield* Effect.flip(request);
+    isReachable = true;
+    yield* request;
+    const sent = `api projects/${encodeURIComponent(row.project)}/issues?page=1`;
+    assert.deepStrictEqual(
+      calls.filter((call) => call !== "config"),
+      [sent, sent],
+    );
+    // glab's settings are read once, not for every request.
+    assert.lengthOf(calls, 4);
+  }),
+);

@@ -15,6 +15,8 @@ const layer = it.layer(
     Layer.provide(
       Layer.mock(GitLabCli.GitLabCli)({
         execute: mockedExecute,
+        apiProjectPath: ({ host, repository }) =>
+          Effect.succeed(host ? repository.replace(/^mount\//u, "") : repository),
       }),
     ),
     Layer.provide(NodeCrypto.layerDigest),
@@ -97,7 +99,7 @@ function sourceBranchJson(overrides: Record<string, unknown>): string {
           state: "merged",
           sourceBranch: "feat/page",
           diffHeadSha: "head",
-          sourceProject: { fullPath: "acme/web" },
+          sourceProject: { id: "gid://gitlab/Project/42" },
           userPermissions: { removeSourceBranch: true },
           ...overrides,
         },
@@ -673,7 +675,8 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
         yield* cli.runMergeRequestAction({
           cwd: "/w",
-          repository: "acme/web",
+          host: "code.example.com",
+          repository: "mount/acme/web",
           number: 7,
           action: "merge",
           mergeMethod,
@@ -685,7 +688,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
           "merge",
           "7",
           "--repo",
-          "acme/web",
+          "code.example.com/acme/web",
           "--auto-merge=false",
           "--yes",
           ...flags,
@@ -1421,7 +1424,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
       );
 
       expect(mockedExecute).toHaveBeenCalledTimes(3);
-      const target = { projectPath: "acme/web", iid: "7" };
+      const target = { fullPath: "acme/web", iid: "7" };
       const setReviewers = JSON.parse(callAt(1).stdin ?? "");
       expect(setReviewers.query).toContain("operationMode: APPEND");
       expect(setReviewers.variables).toEqual({ ...target, reviewers: ["bilal"] });
@@ -1728,7 +1731,9 @@ layer("GitLabPullRequestCli.layer", (it) => {
     Effect.gen(function* () {
       mockedExecute
         .mockReturnValueOnce(
-          Effect.succeed(output(sourceBranchJson({ sourceProject: { fullPath: "fork/web" } }))),
+          Effect.succeed(
+            output(sourceBranchJson({ sourceProject: { id: "gid://gitlab/Project/77" } })),
+          ),
         )
         .mockReturnValueOnce(
           Effect.succeed(
@@ -1750,10 +1755,10 @@ layer("GitLabPullRequestCli.layer", (it) => {
         action: "delete-branch",
       });
 
-      expect(argsOfCall(1)).toEqual(["api", "projects/fork%2Fweb/repository/branches/feat%2Fpage"]);
+      expect(argsOfCall(1)).toEqual(["api", "projects/77/repository/branches/feat%2Fpage"]);
       expect(argsOfCall(2)).toEqual([
         "api",
-        "projects/fork%2Fweb/repository/branches/feat%2Fpage",
+        "projects/77/repository/branches/feat%2Fpage",
         "--method",
         "DELETE",
         "--header",
@@ -2050,9 +2055,10 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
         const stats = yield* cli.listMergeRequestStats({
           cwd: "/w",
+          host: "code.example.com",
           changeRequests: [
             ...Array.from({ length: 150 }, (_, index) => ({
-              repository: "acme/web",
+              repository: "mount/acme/web",
               number: index + 1,
             })),
             { repository: "acme/api", number: 9 },
@@ -2060,8 +2066,9 @@ layer("GitLabPullRequestCli.layer", (it) => {
         });
 
         expect(stats).toHaveLength(149);
+        // GitLab is asked by its own path, and the answer keeps the name the caller used.
         expect(stats).toContainEqual({
-          repository: "acme/web",
+          repository: "mount/acme/web",
           number: 150,
           additions: 150,
           deletions: 1,

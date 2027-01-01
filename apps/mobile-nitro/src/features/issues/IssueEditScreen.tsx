@@ -9,6 +9,7 @@ import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, issues } from "../../state/forge.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -28,6 +29,7 @@ export function IssueEditScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["IssueEdit"];
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const target = issueTarget(params);
   const detailResult = useAtomValue(issues.detail(target));
   const detail = AsyncResult.getOrElse(detailResult, () => null);
@@ -77,7 +79,7 @@ export function IssueEditScreen() {
       <NavigationBar
         title={{
           text: isTitle ? m(msg("Edit title")) : m(msg("Edit description")),
-          subtitle: `${detail?.displayKey ?? params.issueKey} · ${params.scope}`,
+          subtitle: `${detail?.displayKey ?? params.issueKey} · ${repositoryLabel(params.host, params.scope)}`,
         }}
       />
       <ScrollPage lazy gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>

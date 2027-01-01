@@ -190,6 +190,12 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                 ),
               )
           : cli.execute(input),
+      apiProjectPath: (input: { readonly host: string; readonly repository: string }) =>
+        input.host.includes(":")
+          ? cli
+              .loginHost(input.host)
+              .pipe(Effect.flatMap((host) => cli.apiProjectPath({ ...input, host })))
+          : cli.apiProjectPath(input),
     };
 
     const fail = (operation: string) => (error: GitLabCli.GitLabCliError) =>
@@ -440,6 +446,15 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       return events;
     });
 
+    const apiPath = (input: {
+      readonly host: string;
+      readonly scope: string;
+      readonly operation: string;
+    }) =>
+      gitlab
+        .apiProjectPath({ host: input.host, repository: input.scope })
+        .pipe(Effect.mapError(fail(input.operation)));
+
     const awards = (input: {
       readonly cwd: string;
       readonly host: string;
@@ -448,22 +463,21 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       readonly operation: string;
       readonly cursor?: string | undefined;
     }) =>
-      read({
-        cwd: input.cwd,
-        host: input.host,
-        operation: input.operation,
-        path: "graphql",
-        method: "POST",
-        body: {
-          query: ISSUE_AWARD_EMOJI_GRAPHQL_QUERY,
-          variables: {
-            fullPath: input.scope.trim(),
-            iid: String(input.number),
-            cursor: input.cursor ?? null,
-          },
-        },
-        decode: decodeAwardEmojiJson,
-      }).pipe(
+      apiPath(input).pipe(
+        Effect.flatMap((fullPath) =>
+          read({
+            cwd: input.cwd,
+            host: input.host,
+            operation: input.operation,
+            path: "graphql",
+            method: "POST",
+            body: {
+              query: ISSUE_AWARD_EMOJI_GRAPHQL_QUERY,
+              variables: { fullPath, iid: String(input.number), cursor: input.cursor ?? null },
+            },
+            decode: decodeAwardEmojiJson,
+          }),
+        ),
         // GitLab before 16.1 has no `Note.awardEmoji`; comments then load without reactions.
         Effect.catchIf(
           (error) => error.reason === "failed",
@@ -648,6 +662,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   path: paged(`${path}/award_emoji`, 1),
                   decode: decodeAwardListJson,
                 }),
+                apiPath({ ...input, operation: "getIssue" }),
               ],
               { concurrency: 4 },
             ),
@@ -664,6 +679,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               related,
               awardPage,
               issueAwards,
+              projectApiPath,
             ]) => {
               const closingKeys = new Set(
                 closing.map((link) => `${link.repository}!${link.number}`),
@@ -681,7 +697,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                 commentsCursor: commentsCursor(notes.nextCursor, awardPage?.nextCursor ?? null),
                 events: [
                   ...systemEvents.map((event) =>
-                    withMentionReference(event, issue.url, input.scope),
+                    withMentionReference(event, issue.url, projectApiPath, input.scope),
                   ),
                   ...labelEvents,
                   ...stateEvents,

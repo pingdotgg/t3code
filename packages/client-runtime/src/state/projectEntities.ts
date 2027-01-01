@@ -1,5 +1,5 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { repositoryLabel, type ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
@@ -10,9 +10,16 @@ import { scopeProject } from "./models.ts";
 import { isScratchProject } from "./projects.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } from "./entities.ts";
+import { repliedServerPathsAtom } from "./repositoryServerPaths.ts";
 
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
+
+/** A repository's name for people, given the host it is on. */
+export type RepositoryLabel = (host: string | undefined, repository: string) => string;
+
+const rawRepositoryLabel: RepositoryLabel = (_host, repository) => repository;
+const rawRepositoryLabelAtom = Atom.make(() => rawRepositoryLabel);
 
 export function createEnvironmentProjectAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
@@ -112,6 +119,27 @@ export function createEnvironmentProjectAtoms(input: {
     return previousProjects;
   }).pipe(Atom.withLabel("environment-project-list"));
 
+  // Private networks reuse hostnames, so a path known in one environment says nothing in another.
+  const environmentRepositoryLabelAtom = Atom.family((environmentId: EnvironmentId) => {
+    let previousServerPaths: ReadonlyArray<string> = [];
+    let previousLabel = rawRepositoryLabel;
+    return Atom.make((get) => {
+      const serverPaths = new Map(get(repliedServerPathsAtom(environmentId)));
+      for (const { repositoryIdentity: identity } of get(environmentProjectsAtom(environmentId))) {
+        if (identity?.serverPath) {
+          serverPaths.set(identity.canonicalKey.split("/")[0]!, identity.serverPath);
+        }
+      }
+      const next = [...serverPaths].flat();
+      if (!arrayElementsEqual(previousServerPaths, next)) {
+        previousServerPaths = next;
+        previousLabel = (host, repository) =>
+          repositoryLabel(repository, serverPaths.get(host?.toLowerCase() ?? ""));
+      }
+      return previousLabel;
+    }).pipe(Atom.withLabel(`environment-repository-label:${environmentId}`));
+  });
+
   const projectConfigsReadyAtom = Atom.make((get) => {
     const catalog = get(input.catalogValueAtom);
     if (!catalog.isReady) return false;
@@ -129,6 +157,10 @@ export function createEnvironmentProjectAtoms(input: {
     environmentProjectRefsAtom,
     projectRefsAtom,
     projectsAtom,
+    repositoryLabelAtom: (environmentId: EnvironmentId | null) =>
+      environmentId === null
+        ? rawRepositoryLabelAtom
+        : environmentRepositoryLabelAtom(environmentId),
     projectConfigsReadyAtom,
     projectAtom: (ref: ScopedProjectRef) => projectAtomFamily(projectKey(ref)),
   };

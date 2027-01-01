@@ -252,7 +252,8 @@ it.effect(
         project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
       const identities: Record<string, ReturnType<typeof identityOf>> = {
         "/ws/web": identityOf("acme/web"),
-        "/ws/api": identityOf("acme/api"),
+        // Clients learn a folder's mount path only from these replies.
+        "/ws/api": { ...identityOf("acme/api"), serverPath: "mount" },
       };
       const detailCwds: Array<string> = [];
       let projectReads = 0;
@@ -304,6 +305,7 @@ it.effect(
           .toSorted(),
         ["p1 acme/api#2", "p1 acme/web#1"],
       );
+      assert.strictEqual(result.providers[0]?.serverPath, "mount");
       projectReads = 0;
       const { stats } = yield* service.listStats({
         refs: [
@@ -326,7 +328,9 @@ it.effect(
           .toSorted(),
         ["p1 acme/api#7 +20", "p1 acme/web#7 +10", "p2 acme/api#7 +20", "p2 acme/api#8 +20"],
       );
-      yield* service.detail({ projectId: "p1" as ProjectId, repository: "acme/api", number: 2 });
+      const apiRef = { projectId: "p1" as ProjectId, repository: "acme/api", number: 2 };
+      assert.strictEqual((yield* service.detail(apiRef)).serverPath, "mount");
+      assert.strictEqual((yield* service.preview(apiRef)).serverPath, "mount");
       assert.deepStrictEqual(detailCwds, ["/ws/api"]);
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
@@ -1527,6 +1531,52 @@ it.effect("refuses a repository that does not belong to the requested project", 
       .pipe(Effect.flip);
 
     assert.strictEqual(error._tag, "PullRequestOperationError");
+  }),
+);
+
+// regression: #20226. A link saved by number before its first sync kept only the remote's name, which
+// below /gitlab is also the web name of `team/app`.
+it.effect("refuses a saved name that can mean two projects", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const host = "code.example.com";
+    const checkout = project({
+      id: "p1",
+      title: "app",
+      workspaceRoot: "/a",
+      repository: "gitlab/team/app",
+      provider: "gitlab",
+      host,
+      remoteUrl: `git@${host}:gitlab/team/app.git`,
+    });
+    const service = yield* makeService({
+      projects: [
+        {
+          ...checkout,
+          repositoryIdentity: {
+            ...checkout.repositoryIdentity!,
+            displayName: "gitlab/gitlab/team/app",
+            serverPath: "gitlab",
+          },
+        },
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+          getDiff: () => {
+            reads++;
+            return Effect.succeed({ patch: "", truncated: false, nextCursor: null });
+          },
+        }),
+      ],
+    });
+    const read = (repository: string) =>
+      service.diff({ projectId: "p1" as ProjectId, host, repository, number: 7 });
+
+    const error = yield* read("gitlab/team/app").pipe(Effect.flip);
+    assert.include(error.message, "can mean two projects");
+    assert.strictEqual(reads, 0);
+    yield* read("gitlab/gitlab/team/app");
+    assert.strictEqual(reads, 1);
   }),
 );
 

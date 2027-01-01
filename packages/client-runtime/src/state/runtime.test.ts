@@ -103,10 +103,12 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     rpcSession,
     isFinal,
     onAnswer,
+    onRestore,
   }: {
     readonly refreshTrigger?: Atom.Atom<unknown>;
     readonly refreshIntervalMs?: number;
     readonly onAnswer?: QueryAnswerHandler<undefined, A>;
+    readonly onRestore?: QueryAnswerHandler<undefined, A>;
     readonly isFinal?: (value: A) => boolean;
     readonly idleTtlMs?: number;
     readonly persistence?: QueryPersistence<A>;
@@ -176,6 +178,7 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     ...(idleTtlMs === undefined ? {} : { idleTtlMs }),
     ...(isFinal === undefined ? {} : { isFinal }),
     ...(onAnswer === undefined ? {} : { onAnswer }),
+    ...(onRestore === undefined ? {} : { onRestore }),
   });
 
   return {
@@ -2652,8 +2655,10 @@ describe("persisted environment queries", () => {
         expect(yield* readEnvironmentQuery(firstRegistry, first.atom)).toBe("first");
         expect(yield* Queue.take(saves)).toBe("first");
 
+        const restored: Array<string> = [];
         const restarted = yield* makeEnvironmentQueryHarness(Effect.succeed("updated"), {
           persistence,
+          onRestore: (_target, value) => Effect.sync(() => void restored.push(value)),
           initialState: queryConnectionState({ phase: "offline", network: "offline" }),
         });
         const registry = yield* mountEnvironmentQuery(restarted.atom);
@@ -2662,6 +2667,7 @@ describe("persisted environment queries", () => {
         yield* Effect.yieldNow;
         expect(yield* readEnvironmentQuery(registry, restarted.atom)).toBe("updated");
         expect(yield* Queue.take(saves)).toBe("updated");
+        expect(restored).toEqual(["first"]);
       }),
   );
 });

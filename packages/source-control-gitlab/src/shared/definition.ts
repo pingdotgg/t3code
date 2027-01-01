@@ -1,6 +1,8 @@
+import { repositoryLabel } from "@t3tools/contracts/environment";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   buildCommitUrl,
+  type ChangeRequestProjectIdentity,
   changeRequestUrlBelow,
   defineSourceControl,
   isChangeRequestInProjectRepository,
@@ -56,6 +58,26 @@ function withCanonicalKey<Identity extends { readonly canonicalKey: string }>(
 ): Identity {
   const canonicalKey = canonicalRepositoryKey(identity.canonicalKey);
   return canonicalKey === null ? identity : { ...identity, canonicalKey };
+}
+
+/** Whether `repository` is the project's path in its remote, which SSH writes without the server's. */
+function isRemotePath(identity: ChangeRequestProjectIdentity, repository: string): boolean {
+  const { canonicalKey } = identity;
+  return (
+    canonicalKey.slice(canonicalKey.indexOf("/") + 1).toLowerCase() === repository.toLowerCase()
+  );
+}
+
+/** `gitlab/team/app` below `/gitlab`: an SSH remote's path that is also the web name of `team/app`. */
+function isAmbiguousRepository(
+  identity: ChangeRequestProjectIdentity,
+  repository: string,
+): boolean {
+  return (
+    isRemotePath(identity, repository) &&
+    identity.displayName?.toLowerCase() !== repository.toLowerCase() &&
+    repositoryLabel(repository, identity.serverPath) !== repository
+  );
 }
 
 function webHost(host: string): string {
@@ -136,14 +158,29 @@ export const definition = defineSourceControl({
         : null,
   repositoryKeyFromRemote,
   canonicalRepositoryKey,
+  // An SSH checkout's issues stay filed under its remote's name: `team/app` for `gitlab/team/app`
+  // below `/gitlab`. A remote named `gitlab/team/app` there keeps its whole web name, because
+  // without the path it reads as the web name of `team/app`.
+  issueScope: ({ canonicalKey, displayName, serverPath }) => {
+    if (!canonicalKey || !displayName || !serverPath) return displayName ?? null;
+    // The key of an HTTPS remote is its host and the whole web name.
+    if (canonicalKey.split("/").length > displayName.split("/").length) return displayName;
+    const remote = displayName.slice(serverPath.length + 1);
+    return repositoryLabel(remote, serverPath) === remote ? remote : displayName;
+  },
   isChangeRequestInRepository: (saved, link) => {
     const identity = withCanonicalKey(saved);
-    return isChangeRequestInProjectRepository(
-      projectChangeRequestHost(identity, KIND),
-      identity,
-      link,
+    const host = projectChangeRequestHost(identity, KIND);
+    return (
+      isChangeRequestInProjectRepository(host, identity, link) ||
+      // Links and lists saved before an SSH checkout had its web name use the remote's.
+      (identity.serverPath !== undefined &&
+        isRemotePath(identity, link.repository) &&
+        !isAmbiguousRepository(identity, link.repository) &&
+        isChangeRequestOnProjectHost(host, identity, link))
     );
   },
+  isAmbiguousRepository,
   canReadChangeRequestOnHost: (saved, link) => {
     const identity = withCanonicalKey(saved);
     return isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link);

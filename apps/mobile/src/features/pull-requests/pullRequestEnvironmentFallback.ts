@@ -1,3 +1,4 @@
+import { findProjectForChangeRequest } from "@t3tools/client-runtime/change-request-links";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentConnectionSummary } from "@t3tools/client-runtime/state/presentation";
 
@@ -38,12 +39,19 @@ export function pullRequestFallbackEnvironment(
   );
   const host = target.host ?? own?.repositoryIdentity?.canonicalKey.split("/")[0];
   if (!host) return null;
-  const key = `${host}/${target.repository}`.toLowerCase();
+  const repository = target.repository.toLowerCase();
+  const key = `${host}/${repository}`.toLowerCase();
+  // Any number: only the repository is matched.
+  const link = { host, repository, number: 0 };
   const copy = projects.find(
     (project) =>
       project.environmentId !== target.environmentId &&
       connectedEnvironmentIds.has(project.environmentId) &&
-      project.repositoryIdentity?.canonicalKey.toLowerCase() === key,
+      // The key also finds a copy without provider metadata, but below a server's path it can read
+      // like another project's name.
+      ((project.repositoryIdentity?.serverPath === undefined &&
+        project.repositoryIdentity?.canonicalKey.toLowerCase() === key) ||
+        findProjectForChangeRequest([project], link) !== undefined),
   );
   return copy ? { environmentId: String(copy.environmentId), projectId: String(copy.id) } : null;
 }

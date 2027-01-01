@@ -13,6 +13,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -42,6 +43,7 @@ export function PullRequestReviewScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestReview"];
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
@@ -166,7 +168,7 @@ export function PullRequestReviewScreen() {
           subtitle: `#${params.number} · ${
             reviewing && reviewedHeadSha
               ? m(msg`reviewing ${{ sha: reviewedHeadSha.slice(0, 7) }}`)
-              : params.repository
+              : repositoryLabel(params.host, params.repository)
           }`,
         }}
       />

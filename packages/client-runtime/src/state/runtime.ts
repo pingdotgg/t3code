@@ -131,6 +131,8 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
    * Cached and emitted provisional values are not answers.
    */
   readonly onAnswer?: QueryAnswerHandler<Input, A>;
+  /** Runs before readers see a persisted value, which is not an answer. */
+  readonly onRestore?: QueryAnswerHandler<Input, A>;
 }
 
 export type QueryAnswerHandler<Input, A> = (
@@ -942,7 +944,15 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         return Effect.gen(function* () {
           const cached = Option.isSome(previous)
             ? previous
-            : yield* persistence.load(target.environmentId, cacheKey);
+            : yield* persistence
+                .load(target.environmentId, cacheKey)
+                .pipe(
+                  Effect.tap((loaded) =>
+                    Option.isSome(loaded) && options.onRestore !== undefined
+                      ? options.onRestore(target, loaded.value, get.registry)
+                      : Effect.void,
+                  ),
+                );
           if (
             Option.isSome(cached) &&
             (connection === null || connection[0].phase !== "connected")
@@ -1143,6 +1153,7 @@ export function createEnvironmentRpcQueryAtomFamily<
     }) => Atom.Atom<unknown> | undefined;
     readonly isFinal?: (value: EnvironmentRpcSuccess<TTag>) => boolean;
     readonly onAnswer?: QueryAnswerHandler<EnvironmentRpcInput<TTag>, EnvironmentRpcSuccess<TTag>>;
+    readonly onRestore?: QueryAnswerHandler<EnvironmentRpcInput<TTag>, EnvironmentRpcSuccess<TTag>>;
   },
 ) {
   return createEnvironmentQueryAtomFamily(runtime, {
@@ -1156,6 +1167,7 @@ export function createEnvironmentRpcQueryAtomFamily<
     ...(options.refreshTrigger === undefined ? {} : { refreshTrigger: options.refreshTrigger }),
     ...(options.isFinal === undefined ? {} : { isFinal: options.isFinal }),
     ...(options.onAnswer === undefined ? {} : { onAnswer: options.onAnswer }),
+    ...(options.onRestore === undefined ? {} : { onRestore: options.onRestore }),
     execute: (
       input: EnvironmentRpcInput<TTag>,
       emit: (value: EnvironmentRpcSuccess<TTag>) => Effect.Effect<void>,

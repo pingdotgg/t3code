@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PullRequestListEntry, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import { textDirection } from "~/textDirection";
@@ -22,6 +23,7 @@ import { useOpenLink } from "~/browser/useOpenLink";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { RelativeTime } from "~/components/RelativeTime";
+import { useRepositoryLabel } from "~/state/entities";
 
 import { Button, InlineButton } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -98,7 +100,9 @@ export function PullRequestListGhost({
 }
 
 export function PullRequestDetailGhost({
+  environmentId = null,
   seed: entry,
+  host,
   summary,
   actions,
   checkoutCommand,
@@ -110,7 +114,9 @@ export function PullRequestDetailGhost({
   onCheckoutError,
   threadRef = null,
 }: {
+  environmentId?: EnvironmentId | null;
   seed?: PullRequestListEntry | null;
+  host?: string | undefined;
   summary?: PullRequestSummary | null;
   actions?: ReactNode;
   checkoutCommand?: string | null;
@@ -126,6 +132,7 @@ export function PullRequestDetailGhost({
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const resolve = useMessages();
   const openLink = useOpenLink(threadRef);
+  const repositoryLabel = useRepositoryLabel(environmentId);
   const tabs = requestedTabs ?? resolveFilterOptions(DEFAULT_DETAIL_TABS, resolve);
   const seed = summary
     ? {
@@ -186,7 +193,9 @@ export function PullRequestDetailGhost({
             ) : null}
             {seed ? (
               <>
-                <span className="min-w-0 truncate font-medium">{seed.repository}</span>
+                <span className="min-w-0 truncate font-medium">
+                  {repositoryLabel(host, seed.repository)}
+                </span>
                 <InlineButton
                   onClick={(event) => void openLink(seed.url, { event }).catch(console.error)}
                   onAuxClick={(event) => {

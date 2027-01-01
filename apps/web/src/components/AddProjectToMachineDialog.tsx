@@ -12,7 +12,7 @@ import {
 import { hasUnrepresentableProjectPathWhitespace } from "@t3tools/client-runtime/state/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { repositoryLabel, type ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ProjectIgnoredFile } from "@t3tools/contracts/project";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
@@ -107,6 +107,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const gt = useGT();
   const id = useId();
   const project = useProject(request.projectRef);
+  const identity = project?.repositoryIdentity;
+  const repositoryName =
+    identity?.displayName && repositoryLabel(identity.displayName, identity.serverPath);
   const handleNewThread = useNewThreadHandler();
   const { draftId: routeDraftId } = useParams({ strict: false });
   const { environments } = useEnvironments();
@@ -316,8 +319,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             </DialogTitle>
             <DialogDescription>
               <T>
-                Clone <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var> and
-                bring the local files git does not track.
+                Clone <Var>{repositoryName ?? project?.title}</Var> and bring the local files git
+                does not track.
               </T>
             </DialogDescription>
           </DialogHeader>
