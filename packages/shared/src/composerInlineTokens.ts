@@ -91,12 +91,15 @@ function mayStartInCode(source: string, tokens: ReadonlyArray<{ readonly start: 
   return false;
 }
 
-// A backtick in a file mention is part of the file name, so it opens or closes no code with one
-// outside it. A mention over several lines keeps its own: it may have swallowed a closing fence.
+// A backtick in a quoted mention or a file link is part of the file name, so it opens or closes
+// no code with one outside it. A bare `@path` runs to the next space and takes the backtick that
+// closes its code, so it keeps its own. So does a mention over several lines: it may have
+// swallowed a closing fence.
 function maskMentionBackticks(source: string, mentions: ReadonlyArray<ComposerInlineToken>) {
   const holders = mentions.filter(
     (mention) =>
       mention.start < source.length &&
+      (mention.source.startsWith('@"') || mention.source.startsWith("[")) &&
       mention.source.includes("`") &&
       !mention.source.includes("\n"),
   );

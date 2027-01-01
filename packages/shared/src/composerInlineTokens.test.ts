@@ -106,6 +106,29 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens(`Run \`cat @"notes \`old.md" now\` here `)).toEqual([]);
   });
 
+  it("closes code on the backtick right after a bare mention", () => {
+    const values = (text: string) => collectComposerInlineTokens(text).map((token) => token.value);
+    const names = (text: string) => matchSkillMentions(text).map(({ name }) => name);
+    expect(values("Run `cat @src/foo.ts` please ")).toEqual([]);
+
+    const code = "Try `echo $deploy [a.md](docs/a.md) @README.md` then $review please";
+    expect(values(code)).toEqual(["review"]);
+    expect(composerFileLinksToPlainText(code)).toBe(code);
+    expect(names(code)).toEqual(["review"]);
+
+    // The prose between two spans stays prose.
+    const between = "Run `npm i @types/node` then $deploy and `ls` now ";
+    expect(values(between)).toEqual(["deploy"]);
+    expect(names(between)).toEqual(["deploy"]);
+    expect(skillLiteralRanges(between).map(({ start, end }) => between.slice(start, end))).toEqual([
+      "`npm i @types/node`",
+      "`ls`",
+    ]);
+    const link = "Use `cat @src/foo.ts` and [b.md](docs/b.md) with `x` ";
+    expect(values(link)).toEqual(["docs/b.md"]);
+    expect(composerFileLinksToPlainText(link)).toBe("Use `cat @src/foo.ts` and b.md with `x` ");
+  });
+
   it("takes no skill from a file name, in either spelling of the mention", () => {
     const link = serializeComposerFileLink("docs/my $deploy file.md");
     for (const mention of [link, '@"docs/my $deploy file.md"']) {
