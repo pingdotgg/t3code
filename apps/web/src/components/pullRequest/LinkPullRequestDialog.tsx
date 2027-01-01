@@ -112,9 +112,10 @@ function LinkPullRequestPreview({
   const preview = useEnvironmentQuery(
     target !== null && settledUrl === link.url ? linkedPullRequestDetailAtom(target) : null,
   ).data;
+  const repository = (settledUrl === link.url ? target?.input.repository : null) ?? link.repository;
   const identity = (
     <p className="flex min-w-0 items-baseline gap-1 text-muted-foreground text-xs">
-      <MiddleTruncate value={`${link.host}/${link.repository}`} />
+      <MiddleTruncate value={`${link.host}/${repository}`} />
       <span className="shrink-0 tabular-nums">#{link.number}</span>
     </p>
   );

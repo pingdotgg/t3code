@@ -8,6 +8,7 @@ import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePull
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { readRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
 
+import { changeRequestRepositoryLabel } from "@t3tools/client-runtime/change-request-links";
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import {
   findNamedThreadPullRequest,
@@ -37,7 +38,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { useProject } from "../state/entities";
+import { useProject, useProjects } from "../state/entities";
 import {
   isThreadPullRequestDismissed,
   openFirstPullRequestListLines,
@@ -849,6 +850,7 @@ export function ThreadPullRequestsMiniList({
   onShowAll?: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const projects = useProjects();
   const { shown, hiddenCount } = previewChains(openFirstPullRequestListLines(pullRequests));
   if (shown.length === 0) return null;
   // A thread can link stacks from more than one host, so each stack names its own.
@@ -864,7 +866,8 @@ export function ThreadPullRequestsMiniList({
       key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
       environmentId={environmentId}
       projectId={projectId}
-      line={line}
+      link={line.link}
+      repository={changeRequestRepositoryLabel(projects, environmentId, line.link)}
       onOpenPullRequest={onOpenPullRequest}
     />
   );
@@ -930,21 +933,23 @@ function previewChains(lines: ReadonlyArray<PullRequestListLine>) {
 function LinkedPullRequestMiniListItem({
   environmentId,
   projectId,
-  line,
+  link,
+  repository,
   onOpenPullRequest,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
-  line: PullRequestListLine;
+  link: ThreadPullRequestLink;
+  repository: string;
   onOpenPullRequest: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
 }) {
   const m = useMessages();
-  const pr = useLinkedPullRequestStatus(environmentId, projectId, line.link)?.pr ?? null;
+  const pr = useLinkedPullRequestStatus(environmentId, projectId, link)?.pr ?? null;
   return (
     <ThreadPullRequestMiniListItem
-      number={line.link.number}
-      url={line.link.url}
-      title={pr?.title ?? line.link.repository}
+      number={link.number}
+      url={link.url}
+      title={pr?.title ?? repository}
       presentation={
         pr === null
           ? null

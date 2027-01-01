@@ -1,5 +1,6 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { LegendList } from "@legendapp/list/react-native";
+import { changeRequestRepositoryLabel } from "@t3tools/client-runtime/change-request-links";
 import { useGT, select } from "gt-react-native";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useMemo } from "react";
@@ -10,6 +11,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
+import { useProjects } from "../../state/entities";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import {
   LinkedPullRequestRow,
@@ -26,7 +28,24 @@ export function ThreadPullRequestsSheet(
   const insets = useSafeAreaInsets();
   const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
     useThreadSelection();
+  const projects = useProjects();
   const lines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime);
+  const environmentId = selectedThread?.environmentId ?? null;
+  const repositoryLabels = useMemo(
+    () =>
+      new Map(
+        lines.map(
+          (line) =>
+            [
+              line.link,
+              environmentId === null
+                ? line.link.repository
+                : changeRequestRepositoryLabel(projects, environmentId, line.link),
+            ] as const,
+        ),
+      ),
+    [environmentId, lines, projects],
+  );
   const openCount = useMemo(
     () =>
       lines.filter((line) => line.link.snapshot === null || line.link.snapshot.state === "open")
@@ -41,7 +60,7 @@ export function ThreadPullRequestsSheet(
     project: selectedThreadProject,
     runtime: selectedEnvironmentRuntime,
   });
-  const rowInputs = { lines, actions };
+  const rowInputs = { lines, actions, repositoryLabels };
   const term = changeRequestTermKind(actions.terminology);
   const title = gt`${select(
     { term },
@@ -62,6 +81,7 @@ export function ThreadPullRequestsSheet(
         renderItem={({ item, index }) => (
           <LinkedPullRequestRow
             line={item}
+            repository={repositoryLabels.get(item.link) ?? item.link.repository}
             separator={index < lines.length - 1}
             surfaceClassName="text-screen"
             openPullRequest={openPullRequest}

@@ -4,6 +4,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import { changeRequestRepositoryLabel } from "@t3tools/client-runtime/change-request-links";
 import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -137,6 +138,7 @@ function LinkRowImpl({
   line,
   threadRef,
   reference,
+  repository,
   speedMode,
   onUnlink,
   onSetWatching,
@@ -148,6 +150,7 @@ function LinkRowImpl({
   line: PullRequestListLine;
   threadRef: ScopedThreadRef;
   reference: PullRequestRef | null;
+  repository: string;
   speedMode: boolean;
   onUnlink: (link: ThreadPullRequestLink) => void;
   onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
@@ -269,7 +272,7 @@ function LinkRowImpl({
               }
               label={
                 <span className="flex flex-col gap-0.5">
-                  <span>{link.repository}</span>
+                  <span>{repository}</span>
                   <span>{resolve(SOURCE_LABELS[link.source])}</span>
                   <span>
                     <T context="followed by a relative time such as 5m ago or just now">
@@ -282,11 +285,11 @@ function LinkRowImpl({
                 </span>
               }
             >
-              {showRepository ? null : <span className="sr-only">{`${link.repository} `}</span>}
+              {showRepository ? null : <span className="sr-only">{`${repository} `}</span>}
               {`#${link.number}`}
             </SharedTooltipTrigger>
           }
-          title={status?.title ?? link.repository}
+          title={status?.title ?? repository}
           signals={
             open ? (
               <>
@@ -378,20 +381,16 @@ function LinkRowImpl({
                   {showRepository ? (
                     <SharedTooltipTrigger
                       render={<span className="flex min-w-0 max-w-32 font-mono" />}
-                      label={link.repository}
+                      label={repository}
                     >
-                      <MiddleTruncate
-                        value={link.repository}
-                        showTitle={false}
-                        variant="cap-aligned"
-                      />
+                      <MiddleTruncate value={repository} showTitle={false} variant="cap-aligned" />
                     </SharedTooltipTrigger>
                   ) : null}
                   <PullRequestRowBranches head={status.headBranch} base={status.baseBranch} />
                 </>
               ) : (
                 <span className="truncate font-mono">
-                  {link.host}/{link.repository}
+                  {link.host}/{repository}
                 </span>
               )}
             </>
@@ -562,9 +561,19 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const links = visibleThreadPullRequests(rawLinks);
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
-  const showRepository = new Set(links.map((link) => `${link.host}/${link.repository}`)).size > 1;
+  const repositoryLabels = new Map(
+    links.map(
+      (link) =>
+        [link, changeRequestRepositoryLabel(projects, threadRef.environmentId, link)] as const,
+    ),
+  );
+  const showRepository =
+    new Set(links.map((link) => `${link.host}/${link.repository}`.toLowerCase())).size > 1;
   // Rows drop a lone repository, so name it once where keyboard and touch users can read it.
-  const sharedRepository = showRepository ? null : (links[0]?.repository ?? null);
+  const sharedRepository =
+    showRepository || links[0] === undefined
+      ? null
+      : (repositoryLabels.get(links[0]) ?? links[0].repository);
   const sharedRepositoryLabel =
     sharedRepository === null ? null : (
       <span className="flex min-w-0 font-mono font-normal">
@@ -679,6 +688,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const rowInputs = {
     speedMode,
     references,
+    repositoryLabels,
     supportsWatch,
     thread,
     opensInApp,
@@ -782,6 +792,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               line={line}
               threadRef={threadRef}
               reference={references.get(line.link) ?? null}
+              repository={repositoryLabels.get(line.link) ?? line.link.repository}
               speedMode={speedMode}
               onUnlink={handleUnlink}
               onSetWatching={supportsWatch ? handleSetWatching : null}

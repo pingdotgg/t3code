@@ -1,3 +1,4 @@
+import { changeRequestRepositoryLabel } from "@t3tools/client-runtime/change-request-links";
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -71,6 +72,7 @@ function WatchedPullRequest({
   threadRef,
   link,
   reference,
+  repository,
   pr,
   showRepository,
   onOpen,
@@ -78,13 +80,14 @@ function WatchedPullRequest({
   threadRef: ScopedThreadRef;
   link: ThreadPullRequestLink;
   reference: PullRequestRef | null;
+  repository: string;
   pr: ReturnType<typeof watchDetails>;
   showRepository: boolean;
   onOpen: (event: MouseEvent<HTMLElement>) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const title = pr.title ?? `${link.repository} #${link.number}`;
+  const title = pr.title ?? `${repository} #${link.number}`;
   const state = resolvePullRequestState(pr, m);
   const checksState = pr.state === "open" ? pr.checksState : null;
   const review = pr.reviewDecision ? reviewDecisionPresentation(pr.reviewDecision) : null;
@@ -103,7 +106,7 @@ function WatchedPullRequest({
           <div className="grid max-w-80 gap-1 text-left text-xs wrap-anywhere whitespace-normal">
             <span className="font-medium">{title}</span>
             <span className="text-muted-foreground">
-              {link.repository} #{link.number}
+              {repository} #{link.number}
               {pr.title ? ` · ${state.label}` : null}
             </span>
             {pr.baseBranch && pr.headBranch ? (
@@ -136,7 +139,7 @@ function WatchedPullRequest({
             </span>
             {showRepository && pr.title ? (
               <span className="max-w-1/3 shrink-0 truncate text-xs font-normal text-muted-foreground">
-                {link.repository}
+                {repository}
               </span>
             ) : null}
           </span>
@@ -195,7 +198,15 @@ export function WatchedPullRequests({
             link,
           )
         : null;
-    return { task, link, reference };
+    return {
+      task,
+      link,
+      reference,
+      repository:
+        link === undefined
+          ? null
+          : changeRequestRepositoryLabel(projects, threadRef.environmentId, link),
+    };
   });
   const summaries = useAtomValue(
     watchSummaries(JSON.stringify([threadRef.environmentId, rows.map((row) => row.reference)])),
@@ -232,8 +243,8 @@ export function WatchedPullRequests({
           </span>
         ) : null}
       </div>
-      {visible.map(({ task, link, reference, pr }) => {
-        if (!link || !pr)
+      {visible.map(({ task, link, reference, repository, pr }) => {
+        if (!link || !pr || repository === null)
           return (
             <div className="px-2 py-1.5 text-sm" key={task.taskId}>
               {task.description}
@@ -245,6 +256,7 @@ export function WatchedPullRequests({
             threadRef={threadRef}
             link={link}
             reference={reference}
+            repository={repository}
             pr={pr}
             showRepository={showRepository}
             onOpen={(event) => {

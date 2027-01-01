@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { changeRequestRepositoryLabel } from "@t3tools/client-runtime/change-request-links";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -30,7 +31,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { cn } from "../../lib/cn";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { useChildThreadInputs } from "../../state/entities";
+import { useChildThreadInputs, useProjects } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { environmentThreadShells } from "../../state/threads";
@@ -87,6 +88,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const [expanded, setExpanded] = useState(true);
   const byTask = new Map(pendingTasks.map((task) => [task.taskId, task]));
   const byWatch = new Map(links.map((link) => [pullRequestWatchTaskId(link), link]));
+  const projects = useProjects();
   const items = presentation?.items ?? [];
   const watches = items
     .filter(isPullRequestWatchTask)
@@ -95,6 +97,10 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
       return {
         item,
         link,
+        repository:
+          link === undefined
+            ? null
+            : changeRequestRepositoryLabel(projects, target.environmentId, link),
         priority: link?.snapshot ? pullRequestAuthorPriority(link.snapshot) : Infinity,
       };
     })
@@ -298,11 +304,12 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                   </Pressable>
                 ) : null}
               </View>
-              {(expanded ? watches : watches.slice(0, 3)).map(({ link, item }) =>
+              {(expanded ? watches : watches.slice(0, 3)).map(({ link, item, repository }) =>
                 link ? (
                   <WatchRow
                     key={item.taskId}
                     link={link}
+                    repository={repository ?? link.repository}
                     showRepository={showRepository}
                     onOpen={openPr}
                   />
@@ -367,10 +374,12 @@ function BackgroundCommand({
 
 function WatchRow({
   link,
+  repository,
   showRepository,
   onOpen,
 }: {
   link: ThreadPullRequestLink;
+  repository: string;
   showRepository: boolean;
   onOpen: (url: string) => Promise<boolean>;
 }) {
@@ -390,14 +399,14 @@ function WatchRow({
       : null;
   const reviewLabel =
     pr?.reviewDecision === "changes-requested" ? review?.accessibleLabel : review?.label;
-  const title = pr?.title ?? `${link.repository} #${link.number}`;
+  const title = pr?.title ?? `${repository} #${link.number}`;
   return (
     <Pressable
       accessibilityRole="button"
       onPress={() => void onOpen(link.url)}
       accessibilityLabel={[
         title,
-        link.repository,
+        repository,
         state?.label,
         conflict?.label,
         review?.accessibleLabel,
@@ -426,7 +435,7 @@ function WatchRow({
           />
           {showRepository && pr?.title ? (
             <Text className="shrink text-2xs text-foreground-muted" numberOfLines={1}>
-              {link.repository}
+              {repository}
             </Text>
           ) : null}
           {conflict || review ? (

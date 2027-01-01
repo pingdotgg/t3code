@@ -27,6 +27,19 @@ export function findProjectForChangeRequest<Project extends ChangeRequestProject
   });
 }
 
+/** The project's own spelling of a change request repository, whose link key is lower case. */
+export function changeRequestRepositoryLabel(
+  projects: ReadonlyArray<ChangeRequestProject>,
+  environmentId: EnvironmentId,
+  link: Pick<ChangeRequestLink, "host" | "repository">,
+): string {
+  const project = findProjectForChangeRequest(
+    projects.filter((candidate) => candidate.environmentId === environmentId),
+    { host: link.host, repository: link.repository, number: 0 },
+  );
+  return sourceControlClients.repositorySelector(project?.repositoryIdentity) ?? link.repository;
+}
+
 /** Prefers the project checked out from the link's repository, else lends any project on its host. */
 export function findProjectOnChangeRequestHost<Project extends ChangeRequestProject>(
   projects: ReadonlyArray<Project>,

@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/vcs";
 import type { ThreadRepositorySection } from "@t3tools/client-runtime/state/thread-repositories";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { changeRequestRepositoryLabel } from "@t3tools/client-runtime/change-request-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { changeRequestTermKind } from "../../../lib/changeRequestTerm";
@@ -31,6 +32,7 @@ import { ScreenContent } from "../../../components/ui/ScreenContent";
 import { SheetPane } from "../../../components/ui/SheetPane";
 import { InspectorSheetContext } from "../../layout/workspace-inspector-sheet";
 import { AppText as Text } from "../../../components/ui/AppText";
+import { useProjects } from "../../../state/entities";
 import { filesystemEnvironment } from "../../../state/filesystem";
 import { useEnvironmentQuery } from "../../../state/query";
 import {
@@ -107,6 +109,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const isPinnedRepository =
     repository !== undefined &&
     pinnedRepositories.some((pin) => pin.repositoryPath === repository.key);
+  const projects = useProjects();
   const linkedPrLines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime);
   const linkedPrActions = useLinkedPullRequestActions({
     thread: selectedThread,
@@ -444,6 +447,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
             <LinkedPullRequestRow
               key={linkedPullRequestKey(line)}
               line={line}
+              repository={changeRequestRepositoryLabel(projects, environmentId, line.link)}
               separator={index < linkedPrLines.length - 1}
               surfaceClassName="text-grouped-card"
               openPullRequest={openPullRequest}

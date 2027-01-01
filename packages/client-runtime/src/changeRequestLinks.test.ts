@@ -4,12 +4,69 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  changeRequestRepositoryLabel,
   findProjectOnChangeRequestHost,
   projectChangeRequestUrl,
   pullRequestReferenceHostTarget,
   resolveChangeRequestLinkTarget,
   resolvePullRequestPreviewTarget,
 } from "./changeRequestLinks.ts";
+
+describe("changeRequestRepositoryLabel", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const project = (environmentId: EnvironmentId, identity: Partial<RepositoryIdentity>) =>
+    ({
+      id: ProjectId.make("project"),
+      environmentId,
+      repositoryIdentity: {
+        canonicalKey: "github.com/tayvarn/monorepo",
+        provider: SourceControlProviderKind.make("github"),
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "git@github.com:Tayvarn/monorepo.git",
+        },
+        ...identity,
+      } satisfies RepositoryIdentity,
+    }) as never;
+
+  it("shows the project's capitalization for a lower-case thread link key", () => {
+    const identity = { displayName: "Tayvarn/monorepo", owner: "Tayvarn", name: "monorepo" };
+    expect(
+      changeRequestRepositoryLabel([project(local, identity)], local, {
+        host: "github.com",
+        repository: "tayvarn/monorepo",
+      }),
+    ).toBe("Tayvarn/monorepo");
+  });
+
+  it("falls back to owner and name when the identity has no display name", () => {
+    expect(
+      changeRequestRepositoryLabel(
+        [project(local, { owner: "Tayvarn", name: "Monorepo" })],
+        local,
+        { host: "github.com", repository: "tayvarn/monorepo" },
+      ),
+    ).toBe("Tayvarn/Monorepo");
+  });
+
+  it("uses only projects in the link's environment and keeps the key when none matches", () => {
+    const identity = { displayName: "Tayvarn/monorepo", owner: "Tayvarn", name: "monorepo" };
+    expect(
+      changeRequestRepositoryLabel([project(remote, identity)], local, {
+        host: "github.com",
+        repository: "tayvarn/monorepo",
+      }),
+    ).toBe("tayvarn/monorepo");
+    expect(
+      changeRequestRepositoryLabel([project(local, identity)], local, {
+        host: "github.com",
+        repository: "tayvarn/other",
+      }),
+    ).toBe("tayvarn/other");
+  });
+});
 
 describe("findProjectOnChangeRequestHost", () => {
   const project = (id: string, identity: Record<string, unknown>) =>
