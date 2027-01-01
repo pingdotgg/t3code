@@ -263,6 +263,20 @@ it.effect("lists a shared thread, used or not, until its link expires or is clos
       shareId: reopened,
     });
     assert.deepEqual(yield* listGuestShares(), []);
+
+    const permanent = GuestShareId.make("share:permanent");
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.open",
+      commandId: CommandId.make("open-permanent"),
+      threadId,
+      shareId: permanent,
+      host: "env.t3.test",
+      expiresAt: null,
+    });
+    yield* TestClock.adjust("365 days");
+    assert.deepEqual(yield* listGuestShares(), [
+      { ...listed, shareId: permanent, guestName: null, expiresAt: null },
+    ]);
   }).pipe(Effect.provide(layerTest)),
 );
 

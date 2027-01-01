@@ -51,7 +51,7 @@ export function SharedThreadsSettings({
             }
             description={[
               guestLinkStatus(guestName, m),
-              guestLinkEnd(environmentId, expiresAt ?? undefined, nowMs, m),
+              guestLinkEnd(environmentId, expiresAt, nowMs, m),
             ]
               .filter((part) => part !== null)
               .join(" · ")}

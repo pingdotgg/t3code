@@ -39,6 +39,7 @@ import {
   PlatformConnectionSource,
   forgetRemovedConnectionsInCatalog,
   lastConnectedRoutesFromCatalog,
+  markDpopTunnelFailedInCatalog,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   removeCatalogValue,
@@ -270,6 +271,7 @@ const memoryStorageLayer = Layer.effectContext(
       list: Effect.map(read, (document) => document.targets),
       listDisabled: Effect.map(read, (document) => document.disabledEnvironmentIds),
       listRemoved: Effect.map(read, (document) => document.removedEnvironmentIds ?? []),
+      listUnlisted: Effect.map(read, (document) => document.unlistedEnvironmentIds ?? []),
       listPinned: Effect.map(read, (document) => document.pinnedEnvironmentIds),
       listLastConnectedRoutes: Effect.map(read, lastConnectedRoutesFromCatalog),
     });
@@ -343,6 +345,8 @@ const memoryStorageLayer = Layer.effectContext(
           ),
         ),
       put: (token) => update((document) => putRemoteDpopTokenInCatalog(document, token)),
+      markTunnelFailed: (environmentId, tunnelUrl) =>
+        update((document) => markDpopTunnelFailedInCatalog(document, environmentId, tunnelUrl)),
       remove: (environmentId) =>
         update((document) => ({
           ...document,

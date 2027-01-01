@@ -36,6 +36,7 @@ import {
   type EnvironmentShellState,
   makeEnvironmentShellState,
 } from "./environmentShells.ts";
+import { EnvironmentThreads } from "./environmentThreads.ts";
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { followHostChat } from "./shellHostChat.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
@@ -108,6 +109,7 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
       environment: { serverVersion: "1.0.0" },
     } as never),
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
+    socketOpened: Effect.void,
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
@@ -115,6 +117,14 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
     closed: Effect.never,
   };
 }
+
+const NOOP_THREADS = EnvironmentThreads.of({
+  changes: () => Stream.never,
+  loadEarlier: () => Effect.die("unused"),
+  saveLatestPage: () => Effect.void,
+  forget: () => Effect.void,
+  reconcilePendingWork: () => Effect.void,
+});
 
 const registryWith = Effect.fnUntraced(function* (
   hostChats: SubscriptionRef.SubscriptionRef<ReadonlyMap<EnvironmentId, HostChat>>,
@@ -225,6 +235,7 @@ describe("cloud box shell synchronization", () => {
         } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
         const shellState = yield* makeEnvironmentShellState().pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(EnvironmentThreads, NOOP_THREADS),
           Effect.provideService(
             EnvironmentRegistry.EnvironmentRegistry,
             yield* registryWith(hostChats),
@@ -329,6 +340,7 @@ describe("cloud box shell synchronization", () => {
         const loads = yield* Ref.make(0);
         const shellState = yield* makeEnvironmentShellState().pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(EnvironmentThreads, NOOP_THREADS),
           Effect.provideService(
             EnvironmentRegistry.EnvironmentRegistry,
             yield* registryWith(hostChats),
@@ -426,6 +438,7 @@ describe("deferred shell pull request links", () => {
       });
       const shellState = yield* makeEnvironmentShellState().pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(EnvironmentThreads, NOOP_THREADS),
         Effect.provideService(Persistence.EnvironmentCacheStore, cache),
         Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
       );
@@ -519,6 +532,7 @@ describe("deferred shell pull request links", () => {
       });
       const shellState = yield* makeEnvironmentShellState().pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(EnvironmentThreads, NOOP_THREADS),
         Effect.provideService(Persistence.EnvironmentCacheStore, cache),
         Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
       );
