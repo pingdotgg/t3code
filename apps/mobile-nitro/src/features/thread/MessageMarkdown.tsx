@@ -1,3 +1,5 @@
+import { readBoundedResponseBytes } from "../../lib/readBoundedResponseBytes.ts";
+import { sourceControlDownload } from "@t3tools/client-runtime/source-control-clients";
 import { mayContainNativeAppLink } from "@t3tools/client-runtime/app-links";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -58,6 +60,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { platformFetch } from "../../platform/globals.ts";
 import {
   copyText,
   notifyClipboardWriteStart,
@@ -463,6 +466,11 @@ function openMessageLink(
       }
       return;
     case "web": {
+      const download = sourceControlDownload(target.url, threadWorkspaceRoot(threadRef));
+      if (download) {
+        shareMessageFile(threadRef.environmentId, download.resource, download.name);
+        return;
+      }
       const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))
         ?.projection.thread.projectId;
       if (projectId == null) openUrl(target.url);
@@ -735,34 +743,48 @@ function runLinkMenuAction(
         environmentHomeDirectory(threadRef.environmentId),
       )?.fullPath;
       if (fullPath == null) return;
-      void refreshAssetUrl(threadRef.environmentId, {
-        _tag: "media-file",
-        threadId: threadRef.threadId,
-        path: fullPath,
-      })
-        .then(async (url) => {
-          if (url === null) return;
-          // The file itself, not its link: a share target wants the document.
-          const download = new AbortController();
-          const response = await fetch(url, { signal: download.signal });
-          if (!response.ok) {
-            download.abort();
-            return;
-          }
-          // The share sheet takes the file through memory, so a large one, or one whose size the
-          // server does not say, goes as its link, and its download stops here.
-          const size = Number(response.headers.get("content-length") ?? Number.NaN);
-          if (!(size <= MAX_SHARED_FILE_BYTES)) {
-            download.abort();
-            shareUrl(url);
-            return;
-          }
-          await shareFile(new Uint8Array(await response.arrayBuffer()), fileBasename(fullPath));
-        })
-        .catch(() => undefined);
+      shareMessageFile(
+        threadRef.environmentId,
+        {
+          _tag: "media-file",
+          threadId: threadRef.threadId,
+          path: fullPath,
+        },
+        fileBasename(fullPath),
+      );
       return;
     }
   }
+}
+
+function shareMessageFile(environmentId: EnvironmentId, resource: AssetResource, name: string) {
+  void refreshAssetUrl(environmentId, resource)
+    .then(async (url) => {
+      if (url === null) throw new Error(m(msg("Try again.")));
+      // The file itself, not its link: a share target wants the document.
+      const download = new AbortController();
+      const response = await platformFetch(url, { signal: download.signal });
+      if (!response.ok) {
+        download.abort();
+        throw new Error(m(msg("Try again.")));
+      }
+      const size = Number(response.headers.get("content-length") ?? Number.NaN);
+      const workspaceFile = resource._tag === "media-file";
+      if (size > MAX_SHARED_FILE_BYTES || (workspaceFile && !Number.isFinite(size))) {
+        download.abort();
+        if (!workspaceFile) throw new Error(m(msg("Could not share file")));
+        shareUrl(url);
+        return;
+      }
+      const bytes = await readBoundedResponseBytes(response, MAX_SHARED_FILE_BYTES, () =>
+        download.abort(),
+      );
+      if (bytes === null) throw new Error(m(msg("Could not share file")));
+      const shared = await shareFile(bytes, name);
+      // On iOS false can also mean the user dismissed the share sheet.
+      if (!shared && Platform.OS === "android") throw new Error(m(msg("Could not share file")));
+    })
+    .catch(() => showAlert(m(msg("Could not share file")), m(msg("Try again."))));
 }
 
 function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {

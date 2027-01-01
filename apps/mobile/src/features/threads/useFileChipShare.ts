@@ -1,3 +1,4 @@
+import type { SourceControlDownload } from "@t3tools/client-runtime/source-control-clients";
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -39,8 +40,11 @@ export function useFileChipShare(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight file share download when the component unmounts
   useEffect(() => () => requestRef.current?.abort(), []);
 
-  return (target: FileChipTarget, mode: "share" | "save-to-library" = "share") => {
-    const source = fileChipShareSource(target, threadId);
+  return (
+    target: FileChipTarget | SourceControlDownload,
+    mode: "share" | "save-to-library" = "share",
+  ) => {
+    const source = "resource" in target ? target : fileChipShareSource(target, threadId);
     if (!source || requestRef.current) return;
     const libraryKind = mode === "save-to-library" ? mediaLibraryKind(source.mimeType) : null;
     if (mode === "save-to-library" && libraryKind === null) return;

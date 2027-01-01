@@ -201,7 +201,10 @@ import {
   mayContainStandaloneIssueLink,
   resolveIssueLinkTarget,
 } from "@t3tools/client-runtime/issue-links";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  sourceControlClients,
+  sourceControlDownload,
+} from "@t3tools/client-runtime/source-control-clients";
 import {
   pullRequestLinkPanelTarget,
   startDeferredChangeRequestLinkOpen,
@@ -847,6 +850,7 @@ function useChatMarkdownState(
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const downloadFile = useFileDownload(environmentId);
+  const downloadSourceControlFile = useFileDownload(environmentId, "source-control");
   const copyFile = useFileCopy(environmentId);
   const canUseShellActions =
     canOperateHost &&
@@ -1384,6 +1388,7 @@ function useChatMarkdownState(
     canOperatePreview,
     cwd,
     diffThemeName,
+    downloadSourceControlFile,
     environmentId,
     expandMedia,
     fileLinkChip,
@@ -1636,6 +1641,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       canOperateHost,
       canOperatePreview,
       cwd,
+      downloadSourceControlFile,
       environmentId,
       homeDirectory,
       imageBaseDir,
@@ -1834,24 +1840,32 @@ const CHAT_MARKDOWN_COMPONENTS = {
             if (
               href &&
               faviconHost !== null &&
-              mediaKindFromPath(href) !== null &&
-              mediaKindFromPath(href) !== "audio" &&
               !event.defaultPrevented &&
               !event.metaKey &&
               !event.ctrlKey &&
               !event.shiftKey &&
               !event.altKey
             ) {
-              event.preventDefault();
-              event.stopPropagation();
-              openMarkdownMedia(
-                href,
-                undefined,
-                event.target instanceof HTMLImageElement
-                  ? event.target
-                  : event.currentTarget.querySelector("img"),
-              );
-              return;
+              const download = sourceControlDownload(href, cwd);
+              if (download && downloadSourceControlFile) {
+                event.preventDefault();
+                event.stopPropagation();
+                void downloadSourceControlFile(download.resource.cwd, download);
+                return;
+              }
+              const kind = mediaKindFromPath(href);
+              if (kind !== null && kind !== "audio") {
+                event.preventDefault();
+                event.stopPropagation();
+                openMarkdownMedia(
+                  href,
+                  undefined,
+                  event.target instanceof HTMLImageElement
+                    ? event.target
+                    : event.currentTarget.querySelector("img"),
+                );
+                return;
+              }
             }
             if (
               !href ||

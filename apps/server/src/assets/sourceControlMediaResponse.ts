@@ -132,10 +132,15 @@ export const sourceControlMediaResponse = Effect.fn(
   }
   const upstreamType =
     response.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  const contentType = MEDIA_CONTENT_TYPE_PATTERN.test(upstreamType)
-    ? upstreamType
-    : Option.getOrElse(Mime.getType(media.fileName), () => "").toLowerCase();
-  if (!MEDIA_CONTENT_TYPE_PATTERN.test(contentType)) {
+  const download = media.download && upstreamType === "text/plain";
+  const contentType = download
+    ? "application/octet-stream"
+    : MEDIA_CONTENT_TYPE_PATTERN.test(upstreamType)
+      ? upstreamType
+      : Option.getOrElse(Mime.getType(media.fileName), () => "").toLowerCase();
+  if (download) {
+    headers["content-disposition"] = "attachment";
+  } else if (!MEDIA_CONTENT_TYPE_PATTERN.test(contentType)) {
     return HttpServerResponse.empty({ status: 415, headers });
   }
   for (const name of FORWARDED_RESPONSE_HEADERS) {
