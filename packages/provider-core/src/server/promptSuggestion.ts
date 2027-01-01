@@ -67,6 +67,12 @@ export function repeatsAttachmentPrompt(
   );
 }
 
+// Models sometimes explain that they have no prediction: "Next step isn't obvious, so no
+// suggestion." Real prompts use the same words ("List errors only; no suggestions."), so match
+// only the bare phrase and the two reported endings, with no quote or colon before them.
+const NO_SUGGESTION_EXPLANATION =
+  /^(?:(?:[^:"“‘`]*, so )?no suggestions?|(?:[^:"“‘`]*; )?nothing to suggest)[.!…]*$/i;
+
 /** The trimmed suggestion to offer after `turn`, or null when it is not worth offering. */
 export function offerablePromptSuggestion(
   turn: Pick<ProviderAdapterTurnInput, "message" | "inlineContextLength"> & {
@@ -80,6 +86,7 @@ export function offerablePromptSuggestion(
   // Models asked to "reply with nothing" sometimes send a lone dash or ellipsis instead.
   if (
     !/[\p{L}\p{N}]/u.test(text) ||
+    NO_SUGGESTION_EXPLANATION.test(text) ||
     isDelegatedAppThread(turn.appThread) ||
     text.startsWith("Delegated task") ||
     /^Update on pull request #\d+(?: \(|[,:])/i.test(text) ||

@@ -183,6 +183,9 @@ overrides:
   # The dbus-next patch drops usocket from the package, but pnpm resolves from the
   # registry manifest, so the edge has to be cut here as well.
   "dbus-next>usocket": "-"
+  # gt-react-native pulls this in, and pnpm names its folder after every peer. Expo hashes that
+  # path, so with Vite in it each Vite upgrade changes the mobile fingerprint and stops OTAs.
+  "@generaltranslation/web>vite": "-"
   # The SDK always receives the user's Claude executable, so its bundled binaries are unused.
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-x64": "-"
@@ -340,6 +343,8 @@ patchedDependencies:
   electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
   # Preserve resume for runs saved before 1.5.4. Report startup phases and background
   # shells to the host. Refresh model lists on a miss and clone marketplace caches sparsely.
+  # Raise the HTTP/2 receive window from 64 KiB to 4 MiB: the backend sends each attached
+  # image back hex-encoded, and the default window limits that to 64 KiB per round trip.
   "@cursor/sdk@1.7.0": patches/@cursor__sdk@1.7.0.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
@@ -376,6 +381,9 @@ patchedDependencies:
   # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
   nitro-ui-dev@0.6.1: patches/nitro-ui-dev@0.6.1.patch
   nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
+  # Children of a sideways ScrollView were capped at its width, so overflowing rows could not scroll to
+  # their end. The layout engine already lifted the same cap for heights.
+  nitro-ui-layout-starlight@0.6.1: patches/nitro-ui-layout-starlight@0.6.1.patch
   # The SDK spawns the CLI itself. The hook reports that process, so an agent scope can hold and reap it.
   "@microsoft/copilot-sdk@2.0.16": patches/@microsoft__copilot-sdk@2.0.16.patch
   # Clamps the caret to the live DOM: dictation can shorten the text before ProseMirror reads the edit,
