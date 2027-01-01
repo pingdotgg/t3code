@@ -161,6 +161,29 @@ describe("ssh config", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("uses a standalone Match all port while keeping conditional matches uncertain", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* makeTempHomeDir();
+      const dir = path.join(homeDir, ".ssh");
+      yield* fs.makeDirectory(dir);
+      const config = path.join(dir, "config");
+      yield* fs.writeFileString(config, "Host box\n HostName box.example\nMatch all\n Port 2222\n");
+      yield* fs.writeFileString(path.join(dir, "known_hosts"), "[box]:2223 ssh-ed25519 AAAA\n");
+      const hosts = yield* discoverSshHosts({ homeDir });
+      assert.deepEqual(
+        hosts.map((h) => [h.alias, h.port, h.configuredPort]),
+        [
+          ["box", null, 2222],
+          ["box", 2223, 2222],
+        ],
+      );
+      yield* fs.writeFileString(config, "Host box\nMatch final all\n Port 2222\n");
+      assert.strictEqual((yield* discoverSshHosts({ homeDir }))[0]?.configuredPort, null);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("skips unreadable directories when expanding Include globs", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

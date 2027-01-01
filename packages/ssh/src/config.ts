@@ -264,7 +264,8 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
         if (alias.length > 0 && !hasSshPattern(alias)) aliases.add(alias);
       }
     } else if (directive === "match") {
-      condition = null;
+      // Only standalone Match all is unconditional. Never evaluate other criteria.
+      condition = args?.length === 1 && args[0]!.toLowerCase() === "all" ? ["*"] : null;
     } else if (directive === "hostname") {
       hostNameRules.push({
         conditions,

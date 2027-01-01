@@ -236,3 +236,26 @@ it("uses the implicit default only when config does not specify a port", () => {
   const unknown = { ...host, configuredPort: null };
   expect(unsavedSshHosts([unknown, standard], [standard])).toEqual([unknown]);
 });
+
+it("distinguishes SSH aliases and port hints by case but folds hostnames", () => {
+  const upper = {
+    alias: "Box",
+    hostname: "ONE.example",
+    username: null,
+    port: null,
+    configuredPort: 2222,
+    source: "ssh-config",
+  } as const;
+  const lower = { ...upper, alias: "box", hostname: "two.example" };
+  const address = {
+    ...upper,
+    alias: "one.example",
+    hostname: "one.example",
+    port: 2222,
+    source: "known-hosts",
+  } as const;
+  const saved = { ...upper, port: 2222 };
+  expect(unsavedSshHosts([upper, lower, address], [saved])).toEqual([lower]);
+  const sibling = { ...lower, configuredPort: 2223 };
+  expect(unsavedSshHosts([upper, sibling], [saved])).toEqual([sibling]);
+});

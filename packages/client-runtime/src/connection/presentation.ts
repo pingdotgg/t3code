@@ -258,23 +258,22 @@ export function unsavedSshHosts(
   if (saved.length === 0 || hosts.length === 0) return hosts;
   const configuredPorts = new Map<string, number | null>();
   for (const host of hosts) {
-    if (host.configuredPort !== undefined)
-      configuredPorts.set(host.alias.toLowerCase(), host.configuredPort);
+    if (host.configuredPort !== undefined) configuredPorts.set(host.alias, host.configuredPort);
   }
   const effectivePort = ({ alias, port }: DesktopSshEnvironmentTarget) => {
-    const configured = configuredPorts.get(alias.toLowerCase());
+    const configured = configuredPorts.get(alias);
     return port ?? (configured === undefined ? 22 : configured);
   };
   const aliases = new Set<string>();
   const addresses = new Set<string>();
   const key = (name: string, port: number | null, username: string | null) =>
-    JSON.stringify([name.toLowerCase(), port, username]);
+    JSON.stringify([name, port, username]);
   for (const target of saved) {
     const port = effectivePort(target);
     // Discovery usually omits the user. Keep explicit users distinct when present.
     for (const user of [target.username, null]) {
       aliases.add(key(target.alias, port, user));
-      addresses.add(key(target.hostname, port, user));
+      addresses.add(key(target.hostname.toLowerCase(), port, user));
     }
   }
   return hosts.filter((host) => {
@@ -282,7 +281,8 @@ export function unsavedSshHosts(
     // Different config aliases may share an address but have different SSH options.
     return (
       !aliases.has(key(host.alias, port, host.username)) &&
-      (host.source === "ssh-config" || !addresses.has(key(host.hostname, port, host.username)))
+      (host.source === "ssh-config" ||
+        !addresses.has(key(host.hostname.toLowerCase(), port, host.username)))
     );
   });
 }
