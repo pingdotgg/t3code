@@ -1,3 +1,4 @@
+import { selectedUsageEnvironmentIds } from "@t3tools/client-runtime/state/usage-selection";
 import { useAtomValue } from "@effect/atom-react";
 import {
   refreshUsage,
@@ -107,6 +108,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
 );
 
 export interface UsageView {
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly merged: MergedUsage;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
@@ -152,7 +154,7 @@ const EMPTY_MERGED_USAGE = mergeUsage([], USAGE_CONTRACT_VERSION);
 /** Usage for `input` from every selected environment, merged like the other clients. */
 export function useUsage(
   input: UsageSummaryInput | null,
-  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
+  hiddenEnvironmentIds: readonly EnvironmentId[] | undefined,
   hiddenProviders: ReadonlySet<UsageProviderKind>,
   enabled = true,
 ): UsageView {
@@ -179,6 +181,10 @@ export function useUsage(
           : { ...environment, error: messages(environment.error) },
       ),
     [markedEnvironments, messages],
+  );
+  const selectedEnvironmentIds = useMemo(
+    () => selectedUsageEnvironmentIds(environments, hiddenEnvironmentIds),
+    [environments, hiddenEnvironmentIds],
   );
   const selectedEnvironments = useMemo(
     () =>
@@ -232,6 +238,7 @@ export function useUsage(
     merged,
     environments,
     selectedEnvironments,
+    selectedEnvironmentIds,
     isPending: !answered && stillReporting,
     refresh,
   };

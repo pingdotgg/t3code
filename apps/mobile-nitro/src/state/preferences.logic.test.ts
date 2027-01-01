@@ -167,6 +167,7 @@ describe("decodePreferences", () => {
       resizeImageAttachments: false,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
+      usageHiddenEnvironmentIds: [EnvironmentId.make("hidden")],
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

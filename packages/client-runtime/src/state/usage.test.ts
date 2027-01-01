@@ -15,6 +15,33 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { refreshUsage, refreshUsageLimits } from "./usage.ts";
 
+import {
+  changeUsageEnvironmentSelection,
+  selectedUsageEnvironmentIds,
+  toggleHiddenUsageEnvironment,
+} from "./usageSelection.ts";
+
+it("keeps hidden machines across changes while showing new machines by default", () => {
+  const [a, b, c] = [
+    EnvironmentId.make("a"),
+    EnvironmentId.make("b"),
+    EnvironmentId.make("c"),
+  ] as const;
+  const environments = [a, b, c].map((environmentId) => ({ environmentId }));
+  const first = changeUsageEnvironmentSelection(undefined, [a], false);
+  const both = toggleHiddenUsageEnvironment(first, b);
+  expect(toggleHiddenUsageEnvironment(both, b)).toEqual(first);
+  expect(toggleHiddenUsageEnvironment(both, null)).toEqual([]);
+  expect(selectedUsageEnvironmentIds(environments.slice(0, 2), both)).toEqual(new Set());
+  expect(selectedUsageEnvironmentIds(environments, both)).toEqual(new Set([c]));
+  const restored = changeUsageEnvironmentSelection(both, [b, c], true);
+  expect(selectedUsageEnvironmentIds(environments.slice(1), restored)).toBeNull();
+  expect(selectedUsageEnvironmentIds(environments, restored)).toEqual(new Set([b, c]));
+  expect(
+    selectedUsageEnvironmentIds(environments, changeUsageEnvironmentSelection(restored, [a], true)),
+  ).toBeNull();
+});
+
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
   untilDay: UsageDay.make("2026-09-05"),

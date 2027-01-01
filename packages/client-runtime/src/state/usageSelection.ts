@@ -65,3 +65,37 @@ export function selectEnvironmentUsage(
     merged: mergeAnsweredUsage(withoutUsageProviders(selectedEnvironments, hiddenProviders)),
   };
 }
+
+export function selectedUsageEnvironmentIds(
+  environments: readonly Pick<EnvironmentUsageStatus, "environmentId">[],
+  hiddenIds: readonly EnvironmentId[] = [],
+): ReadonlySet<EnvironmentId> | null {
+  if (!hiddenIds.length) return null;
+  const hidden = new Set(hiddenIds);
+  const selected = new Set(
+    environments.map(({ environmentId }) => environmentId).filter((id) => !hidden.has(id)),
+  );
+  return selected.size === environments.length ? null : selected;
+}
+
+export function changeUsageEnvironmentSelection(
+  hiddenIds: readonly EnvironmentId[] | undefined,
+  ids: readonly EnvironmentId[],
+  checked: boolean,
+): EnvironmentId[] {
+  const hidden = new Set(hiddenIds);
+  for (const id of ids) {
+    if (checked) hidden.delete(id);
+    else hidden.add(id);
+  }
+  return [...hidden];
+}
+
+export function toggleHiddenUsageEnvironment(
+  hiddenIds: readonly EnvironmentId[] | undefined,
+  id: EnvironmentId | null,
+) {
+  return id === null
+    ? []
+    : changeUsageEnvironmentSelection(hiddenIds, [id], hiddenIds?.includes(id) ?? false);
+}

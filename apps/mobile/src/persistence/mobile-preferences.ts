@@ -172,6 +172,7 @@ export interface Preferences {
   readonly diffIgnoreWhitespace?: boolean;
   readonly diffFilesCollapsed?: boolean;
   readonly diffColorScheme?: DiffColorScheme;
+  readonly usageHiddenEnvironmentIds?: readonly EnvironmentId[];
   readonly usageLimitsShowUsed?: boolean;
   readonly mathRenderingEnabled?: boolean;
   /** Unset means on: crash reports are sent unless the user turns them off. */
@@ -317,6 +318,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     diffIgnoreWhitespace?: boolean;
     diffFilesCollapsed?: boolean;
     diffColorScheme?: DiffColorScheme;
+    usageHiddenEnvironmentIds?: readonly EnvironmentId[];
     usageLimitsShowUsed?: boolean;
     mathRenderingEnabled?: boolean;
     crashReportsEnabled?: boolean;
@@ -448,6 +450,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.diffFilesCollapsed = parsed.diffFilesCollapsed;
   if (parsed.diffColorScheme === "red-green" || parsed.diffColorScheme === "blue-orange")
     preferences.diffColorScheme = parsed.diffColorScheme;
+  if (Array.isArray(parsed.usageHiddenEnvironmentIds)) {
+    preferences.usageHiddenEnvironmentIds = parsed.usageHiddenEnvironmentIds.filter(
+      Schema.is(EnvironmentId),
+    );
+  }
   if (typeof parsed.usageLimitsShowUsed === "boolean")
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
   if (typeof parsed.mathRenderingEnabled === "boolean")

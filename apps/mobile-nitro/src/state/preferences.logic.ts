@@ -335,6 +335,7 @@ const Preferences = Schema.Struct({
   resizeImageAttachments: Schema.Boolean,
   /** Open a thread at its last user message instead of its end. */
   openThreadsAtLastUserMessage: Schema.Boolean,
+  usageHiddenEnvironmentIds: Schema.Array(EnvironmentId),
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
 });
@@ -402,6 +403,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   streamingHapticsEnabled: false,
   resizeImageAttachments: true,
   openThreadsAtLastUserMessage: false,
+  usageHiddenEnvironmentIds: [],
   usageLimitsShowUsed: false,
 };
 
@@ -685,6 +687,9 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.openThreadsAtLastUserMessage,
       DEFAULT_PREFERENCES.openThreadsAtLastUserMessage,
     ),
+    usageHiddenEnvironmentIds: Array.isArray(record.usageHiddenEnvironmentIds)
+      ? record.usageHiddenEnvironmentIds.filter(cachedSchemaIs(EnvironmentId))
+      : [],
     usageLimitsShowUsed: boolOr(
       record.usageLimitsShowUsed,
       DEFAULT_PREFERENCES.usageLimitsShowUsed,
