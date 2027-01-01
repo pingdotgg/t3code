@@ -16,9 +16,11 @@ const mocks = vi.hoisted(() => ({
   write: vi.fn(),
   markerRead: vi.fn<() => string>(),
   markerWrite: vi.fn<(id: string) => void>(),
+  markerDelete: vi.fn<() => void>(),
   probe: vi.fn(),
   fetch: vi.fn<typeof fetch>(),
 }));
+vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
 }));
@@ -28,6 +30,8 @@ vi.mock("expo-file-system", () => ({
   File: class {
     textSync = mocks.markerRead;
     writeSync = mocks.markerWrite;
+    exists = true;
+    delete = mocks.markerDelete;
     write(id: string) {
       return Promise.resolve().then(() => mocks.markerWrite(id));
     }
@@ -236,6 +240,10 @@ it("keeps local as the default and never reuses consent for an offline or resele
     };
     mocks.markerWrite.mockImplementationOnce(failWrite);
     mocks.write.mockImplementationOnce(failWrite);
+    expect(() => chooseVoiceDestination(null)).toThrow("Device storage is unavailable");
+    // Android reports a secure write that never reached disk as saved.
+    mocks.markerWrite.mockImplementationOnce(failWrite);
+    mocks.markerDelete.mockImplementationOnce(failWrite);
     expect(() => chooseVoiceDestination(null)).toThrow("Device storage is unavailable");
     expect(appAtomRegistry.get(voiceGrantAtom)).toBeNull();
     await expect(current!.prepare(options)).rejects.toThrow("Your transcription choice changed.");
