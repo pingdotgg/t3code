@@ -3113,6 +3113,127 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([
+    { status: "running", server: "still has" },
+    { status: "failed", server: "still has" },
+    { status: "failed", server: "forgot" },
+    { status: "failed", server: "first fails to look up" },
+  ] as const)(
+    "[#70341] shows one $status row for a background command that started while the connection was lost and OpenCode $server",
+    ({ status, server }) =>
+      Effect.gen(function* () {
+        const command = "sleep 1; echo broken; exit 3";
+        const assistant = (id: string, content: ReadonlyArray<unknown>) => ({
+          id,
+          time: { created: 2 },
+          type: "assistant",
+          agent: "build",
+          model: defaultModel,
+          content,
+          finish: "stop",
+        });
+        const launch = assistant("msg_assistant", [
+          {
+            type: "tool",
+            id: "call-shell",
+            name: "shell",
+            executed: false,
+            state: {
+              status: "completed",
+              input: { command, background: true },
+              content: [{ type: "text", text: "Command moved to the background" }],
+              metadata: { shellID: "sh_1", status: "running" },
+            },
+            time: { created: 2, ran: 2, completed: 2 },
+          },
+        ]);
+        const report = {
+          id: "msg_report",
+          time: { created: 3 },
+          type: "synthetic",
+          text: '<background-result kind="shell" id="sh_1" state="completed">\nbroken\n\nExit code: 3\n</background-result>',
+          metadata: { source: "shell", shellID: "sh_1", state: "completed", exit: 3 },
+        };
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ev("session.tool.input.started", { ...toolOf(SESSION, "call-shell"), name: "shell" }),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...(status === "running"
+              ? [
+                  ...req("shell.list", "<any>", dirResp([shellInfo("sh_1", { command })])),
+                  ...req("shell.get", { id: "sh_1" }, dirResp(shellInfo("sh_1", { command }))),
+                  ...shellOut("", 0),
+                ]
+              : emptyShells),
+            ...activeSeq(),
+            ...msgList(
+              [
+                idleMsg("msg_idle_gap", "succeeded", 4),
+                ...(status === "failed" && server !== "first fails to look up"
+                  ? [assistant("msg_answer", [{ type: "text", text: "It failed." }]), report]
+                  : []),
+                launch,
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              { limit: "50" },
+            ),
+            ...(server === "forgot"
+              ? [
+                  ...req(
+                    "shell.get",
+                    { id: "sh_1" },
+                    {
+                      status: 404,
+                      body: { _tag: "ShellNotFoundError", id: "sh_1", message: "Not found" },
+                    },
+                  ),
+                  ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+                ]
+              : status === "failed"
+                ? [
+                    ...(server === "first fails to look up"
+                      ? req("shell.get", { id: "sh_1" }, { status: 503, body: { message: "Busy" } })
+                      : []),
+                    ...req(
+                      "shell.get",
+                      { id: "sh_1" },
+                      dirResp(shellInfo("sh_1", { command, status: "exited", exit: 3 })),
+                    ),
+                    ...shellOut("broken\n", 7),
+                  ]
+                : []),
+          ],
+          { version: "2.2.1" },
+        );
+        yield* thread.turn("hi");
+        if (server === "first fails to look up") {
+          yield* TestClock.adjust("2 seconds");
+          const late = yield* harness.awaitEventOf(
+            "turn_item.updated",
+            ({ turnItem }) => turnItem.type === "command_execution" && turnItem.status === "failed",
+          );
+          // The run has ended, so only a session-scoped row is still stored.
+          assert.isTrue(late.sessionScoped);
+        }
+        const rows = new Map(
+          harness
+            .eventsOf("turn_item.updated")
+            .flatMap(({ turnItem }) =>
+              turnItem.type === "command_execution"
+                ? [[turnItem.id, { status: turnItem.status, exitCode: turnItem.exitCode }]]
+                : [],
+            ),
+        );
+        assert.deepEqual(
+          [...rows.values()],
+          [{ status, exitCode: status === "failed" ? 3 : undefined }],
+        );
+      }),
+  );
+
   it.effect.each(["report", "stop"] as const)(
     "keeps a background script without a shell alive after its turn until %s",
     (end) =>
@@ -4856,6 +4977,86 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("keeps blocks completed by history closed when the new stream catches up", () =>
+    Effect.gen(function* () {
+      const id = "msg_assistant_gap";
+      const call = toolOf(SESSION, "call_read", id);
+      const input = { path: "note.txt" };
+      const output = { content: [{ type: "text", text: "Read." }], metadata: {} };
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          time: { created: 2, streamed: 3 },
+          content: [
+            { type: "reasoning", text: "First thought." },
+            {
+              type: "tool",
+              id: call.id,
+              name: "read",
+              executed: false,
+              state: { status: "completed", input, ...output },
+              time: { created: 2, ran: 2, completed: 3 },
+            },
+            { type: "text", text: "All done." },
+          ],
+        }),
+        ...openRequests(),
+        reasoningEv("delta", 0, { delta: "thought." }),
+        reasoningEv("ended", 0, { text: "First thought." }),
+        ev("session.tool.input.started", { ...call, name: "read" }),
+        ev("session.tool.called", { ...call, input, executed: false }),
+        ev("session.tool.success", { ...call, ...output, executed: false }, undefined, 2),
+        ev("session.text.delta", {
+          sessionID: SESSION,
+          assistantMessageID: id,
+          ordinal: 0,
+          delta: "done.",
+        }),
+        textEnded(id, "All done."),
+        subagentReport("msg_report", "Task completed."),
+        delivered("msg_report"),
+        textEnded("msg_next", "Next reply."),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "assistant_message"
+              ? [[turnItem.text, turnItem.phase ?? turnItem.status]]
+              : turnItem.type === "reasoning"
+                ? [[turnItem.text, turnItem.status]]
+                : [],
+          ),
+        [
+          ["First thought.", "completed"],
+          ["All done.", "completed"],
+          ["All done.", "final_answer"],
+          ["Next reply.", "completed"],
+        ],
+      );
+    }),
+  );
+
+  it.effect("shows a reply retried under the message ID of an attempt without output", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
+          time: { created: 2, streamed: 3 },
+          content: [],
+          finish: undefined,
+        }),
+        ...openRequests(),
+        textEnded("msg_assistant_gap", "Retried reply."),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(asstTexts(harness), ["Retried reply."]);
+    }),
+  );
+
   it.effect("does not emit items again that settled before a reconnect", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
@@ -6264,6 +6465,42 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         outputTokens: 40,
       });
       assert.equal(ended?.tokenUsage?.usedTokens, 4040);
+    }),
+  );
+
+  it.effect("records the last executed model, also when its step started during a reconnect", () =>
+    Effect.gen(function* () {
+      const routed = { providerID: "openrouter", id: "meta/muse-ember-1.1", variant: "max" };
+      const step = (assistantMessageID: string, model: typeof defaultModel) =>
+        ev("session.step.started", {
+          sessionID: SESSION,
+          assistantMessageID,
+          agent: "build",
+          model,
+          started: 1,
+        });
+      const executedModel = Effect.fn(function* (entries: ReadonlyArray<ProviderReplayEntry>) {
+        const { harness, thread } = yield* openResumed(entries);
+        yield* thread.turn("hi");
+        return harness.providerTurns().findLast((turn) => turn.completedAt !== null)?.model;
+      });
+      assert.equal(
+        yield* executedModel([
+          ...promptSeq(),
+          step("msg_a1", defaultModel),
+          step("msg_a2", routed),
+          execOk(),
+        ]),
+        "openrouter/meta/muse-ember-1.1",
+      );
+      assert.equal(
+        yield* executedModel([
+          ...promptSeq("<any>", PROMPT_ID),
+          step("msg_a1", defaultModel),
+          ...reconnected({}, "succeeded", { model: routed }),
+        ]),
+        "openrouter/meta/muse-ember-1.1",
+      );
     }),
   );
 
