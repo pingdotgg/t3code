@@ -792,6 +792,55 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
+  it.effect("opens the Tailscale check link that holds up the tunnel", () =>
+    Effect.gen(function* () {
+      const url = "https://login.tailscale.com/a/abc123example";
+      const opened = yield* Deferred.make<string>();
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.succeed(
+          commandArgs(command).includes("-N")
+            ? {
+                ...makeRunningProcess(() => undefined),
+                stderr: Stream.make(
+                  new TextEncoder().encode(`# To authenticate, visit: ${url}\n`),
+                ).pipe(Stream.concat(Stream.never)),
+              }
+            : makeSuccessfulProcess('{"remotePort":3773}\n'),
+        ),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(
+          NetService.NetService,
+          NetService.NetService.of({
+            ...testNetService,
+            // ssh binds the forward only after the check is approved.
+            hasListenerOnHost: () => Deferred.isDone(opened),
+          }),
+        ),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const ensure = yield* manager
+          .ensureEnvironment({ alias: "devbox", hostname: "devbox", username: null, port: null })
+          .pipe(
+            Effect.provideService(SshAuth.SshAuthUrlOpener, (link) =>
+              Deferred.succeed(opened, link),
+            ),
+            Effect.forkChild,
+          );
+        assert.equal(yield* Deferred.await(opened), url);
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* Fiber.join(ensure)).remotePort, 3773);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
   it.effect.each([
     {
       name: "does not ask for a password when the host key cannot be verified",

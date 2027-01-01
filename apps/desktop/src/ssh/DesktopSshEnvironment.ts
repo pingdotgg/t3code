@@ -187,12 +187,6 @@ export const make = Effect.gen(function* () {
   const runtimeContext = yield* Effect.context<DesktopSshEnvironmentRuntimeServices>();
   const passwordPrompt = SshAuth.SshPasswordPrompt.of(makePasswordPrompt(prompts));
   const shell = yield* ElectronShell.ElectronShell;
-  const authUrlOpener: SshAuth.SshAuthUrlOpenerShape = {
-    open: Effect.fn("desktop.ssh.openAuthUrl")(function* (url: string) {
-      yield* Effect.logInfo("ssh.authUrl.open", { host: "login.tailscale.com" });
-      return yield* shell.openExternal(url);
-    }),
-  };
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const runSync = Effect.runSyncWith(yield* Effect.context<never>());
   yield* powerMonitor.onSimpleEvent("resume", () => {
@@ -211,7 +205,7 @@ export const make = Effect.gen(function* () {
         return yield* manager.ensureEnvironment(target, ensureOptions);
       },
       Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
-      Effect.provideService(SshAuth.SshAuthUrlOpener, authUrlOpener),
+      Effect.provideService(SshAuth.SshAuthUrlOpener, shell.openExternal),
       Effect.provide(runtimeContext),
     ),
     finishTunnelClaim: manager.finishTunnelClaim,
@@ -220,7 +214,7 @@ export const make = Effect.gen(function* () {
         return yield* manager.disconnectEnvironment(target);
       },
       Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
-      Effect.provideService(SshAuth.SshAuthUrlOpener, authUrlOpener),
+      Effect.provideService(SshAuth.SshAuthUrlOpener, shell.openExternal),
       Effect.provide(runtimeContext),
     ),
     closeAllTunnels: manager.closeAllTunnels,

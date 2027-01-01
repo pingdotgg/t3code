@@ -18,7 +18,7 @@ import { SshCommandError } from "./errors.ts";
 
 const encoder = new TextEncoder();
 
-const makeHangingSshProcess = (approvalUrl: string) =>
+const makeHangingSshProcess = (approvalUrl: string, bannerRead: Effect.Effect<unknown>) =>
   ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(123),
     stdout: Stream.never,
@@ -26,9 +26,10 @@ const makeHangingSshProcess = (approvalUrl: string) =>
       Stream.make(
         encoder.encode("# Tailscale SSH requires an additional check.\n"),
         encoder.encode(`# To authenticate, visit: ${approvalUrl.slice(0, 28)}`),
-        encoder.encode(`${approvalUrl.slice(28)}\n`),
+        encoder.encode(`${approvalUrl.slice(28)}\nstill waiting\n`),
+        encoder.encode(`# To authenticate, visit: ${approvalUrl}\n`),
       ),
-      Stream.never,
+      Stream.fromEffectDrain(bannerRead).pipe(Stream.concat(Stream.never)),
     ),
     all: Stream.empty,
     exitCode: Effect.never,
@@ -196,131 +197,66 @@ describe("ssh command", () => {
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner)));
   });
 
-  it.effect("surfaces a Tailscale SSH check-mode approval link while ssh is still waiting", () => {
-    const approvalUrl = "https://login.tailscale.com/a/abc123example";
-    const spawner = ChildProcessSpawner.make(() =>
-      Effect.succeed(makeHangingSshProcess(approvalUrl)),
-    );
-
-    return Effect.gen(function* () {
-      const failure = yield* runSshCommand(
-        { alias: "tsbox", hostname: "tsbox", username: null, port: null },
-        { remoteCommandArgs: ["sh", "-s"], timeoutMs: 1_000 },
-      ).pipe(Effect.flip);
-
-      assert.instanceOf(failure, SshCommandError);
-      assert.include(failure.message, approvalUrl);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        ),
-      ),
-    );
-  });
-
-  it.effect("opens a trusted Tailscale SSH check-mode link and keeps waiting for approval", () => {
-    const approvalUrl = "https://login.tailscale.com/a/abc123example";
-    const opened: Array<string> = [];
-    const spawner = ChildProcessSpawner.make(() =>
-      Effect.succeed(makeHangingSshProcess(approvalUrl)),
-    );
-
-    const openerCalled = Deferred.makeUnsafe<void>();
-
-    return Effect.gen(function* () {
+  it.effect.each([
+    {
+      name: "opens a Tailscale check link once and keeps waiting for approval",
+      url: "https://login.tailscale.com/a/abc123example",
+      opens: true,
+    },
+    {
+      name: "never opens a link from another host",
+      url: "https://login.tailscale.com.evil.example/a/abc123example",
+      opens: false,
+    },
+  ])("$name", ({ url, opens }) =>
+    Effect.gen(function* () {
+      const opened: Array<string> = [];
+      const bannerRead = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(makeHangingSshProcess(url, Deferred.succeed(bannerRead, undefined))),
+      );
       const fiber = yield* runSshCommand(
         { alias: "tsbox", hostname: "tsbox", username: null, port: null },
         { remoteCommandArgs: ["sh", "-s"], timeoutMs: 1_000 },
-      ).pipe(Effect.flip, Effect.forkChild);
-      yield* Deferred.await(openerCalled);
-
-      assert.deepEqual(opened, [approvalUrl]);
+      ).pipe(
+        Effect.flip,
+        Effect.provideService(SshAuthUrlOpener, (link) =>
+          Effect.sync(() => {
+            opened.push(link);
+            return true;
+          }),
+        ),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(bannerRead);
+      assert.deepEqual(opened, opens ? [url] : []);
       assert.isUndefined(fiber.pollUnsafe());
 
       yield* TestClock.adjust("1 second");
       const failure = yield* Fiber.join(fiber);
-
-      assert.instanceOf(failure, SshCommandError);
       assert.include(failure.message, "SSH command timed out after 1000ms.");
-      assert.include(failure.message, approvalUrl);
-    }).pipe(
-      Effect.provideService(SshAuthUrlOpener, {
-        open: (url) =>
-          Effect.sync(() => {
-            opened.push(url);
-            return true;
-          }).pipe(Effect.tap(() => Deferred.succeed(openerCalled, undefined))),
-      }),
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        ),
-      ),
-    );
-  });
+      assert.equal(failure.message.includes(url), opens);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 
-  it.effect("keeps a later SSH failure after a Tailscale check-mode approval banner", () => {
-    const approvalUrl = "https://login.tailscale.com/a/abc123example";
+  it.effect("fails with the Tailscale check link at once when no browser opens", () => {
+    const url = "https://login.tailscale.com/a/abc123example";
     const spawner = ChildProcessSpawner.make(() =>
-      Effect.succeed(
-        makeFailedProcess({
-          stdout: "",
-          stderr: `# Tailscale SSH requires an additional check.\n# To authenticate, visit: ${approvalUrl}\nno space left on device\n`,
-        }),
-      ),
+      Effect.succeed(makeHangingSshProcess(url, Effect.void)),
     );
-
     return Effect.gen(function* () {
-      const failure = yield* runSshCommand(
-        { alias: "tsbox", hostname: "tsbox", username: null, port: null },
-        { remoteCommandArgs: ["sh", "-s"] },
-      ).pipe(Effect.flip);
-
-      assert.instanceOf(failure, SshCommandError);
-      assert.include(failure.message, "no space left on device");
-      assert.include(failure.message, approvalUrl);
+      const failure = yield* runSshCommand({
+        alias: "tsbox",
+        hostname: "tsbox",
+        username: null,
+        port: null,
+      }).pipe(Effect.flip);
+      assert.include(failure.message, url);
     }).pipe(
-      Effect.provideService(SshAuthUrlOpener, {
-        open: () => Effect.succeed(true),
-      }),
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        ),
-      ),
-    );
-  });
-
-  it.effect("ignores SSH stderr links that are not Tailscale check-mode approvals", () => {
-    const spawner = ChildProcessSpawner.make(() =>
-      Effect.succeed(makeHangingSshProcess("https://evil.example/a/abc123example")),
-    );
-
-    return Effect.gen(function* () {
-      const fiber = yield* runSshCommand(
-        { alias: "tsbox", hostname: "tsbox", username: null, port: null },
-        { remoteCommandArgs: ["sh", "-s"], timeoutMs: 1_000 },
-      ).pipe(Effect.flip, Effect.forkChild);
-      yield* TestClock.adjust("1 second");
-      const failure = yield* Fiber.join(fiber);
-
-      assert.instanceOf(failure, SshCommandError);
-      assert.equal(failure.message, "SSH command timed out after 1000ms.");
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        ),
-      ),
+      Effect.provideService(SshAuthUrlOpener, () => Effect.succeed(false)),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
   });
 });

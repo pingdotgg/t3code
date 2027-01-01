@@ -44,6 +44,9 @@ import {
   controlMasterArgs,
   findLiveControlPath,
   getLastNonEmptyOutputLine,
+  isSshCommandError,
+  makeTailscaleCheck,
+  redactTailscaleCheckUrls,
   remoteStateKey,
   resolveSshCommand,
   resolveSshTarget,
@@ -51,6 +54,9 @@ import {
   shellSingleQuote,
   sshTargetLogFields,
   targetConnectionKey,
+  type TailscaleCheck,
+  watchTailscaleCheck,
+  withTailscaleCheckMessage,
 } from "./command.ts";
 import {
   SshCommandError,
@@ -1767,6 +1773,7 @@ const reserveLocalTunnelPort = Effect.fn("ssh/tunnel.reserveLocalTunnelPort")(fu
 const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(function* (input: {
   readonly target: DesktopSshEnvironmentTarget;
   readonly localPort: number;
+  readonly tailscaleCheck: TailscaleCheck;
 }) {
   const net = yield* NetService.NetService;
   yield* net.hasListenerOnHost(input.localPort, "127.0.0.1").pipe(
@@ -1779,7 +1786,10 @@ const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(functi
       orElse: () =>
         Effect.fail(
           new SshReadinessError({
-            message: `SSH connection to ${input.target.alias} did not come up within ${SSH_TUNNEL_CONNECT_TIMEOUT_MS}ms.`,
+            message: withTailscaleCheckMessage(
+              `SSH connection to ${input.target.alias} did not come up within ${SSH_TUNNEL_CONNECT_TIMEOUT_MS}ms.`,
+              input.tailscaleCheck,
+            ),
           }),
         ),
     }),
@@ -1956,15 +1966,18 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   };
   // Readiness cancels the exit waiter, but diagnostics must drain until the tunnel closes.
   let stderrTail = "";
+  const tailscaleCheck = makeTailscaleCheck();
   const stderrDrain = yield* child.stderr.pipe(
     Stream.decodeText(),
-    Stream.runForEach((chunk) =>
-      Effect.sync(() => {
-        stderrTail = (stderrTail + chunk).slice(-TUNNEL_STDERR_TAIL_CHARS);
-      }),
-    ),
+    Stream.runForEach((chunk) => {
+      stderrTail = (stderrTail + chunk).slice(-TUNNEL_STDERR_TAIL_CHARS);
+      return watchTailscaleCheck(tailscaleCheck, chunk);
+    }),
     // Diagnostics are best-effort: a failed read must not hide the real exit.
-    Effect.ignore,
+    Effect.catchIf(
+      (cause) => !isSshCommandError(cause),
+      () => Effect.void,
+    ),
     Effect.forkIn(scope),
   );
   const exitFailure = Effect.all(
@@ -2003,12 +2016,16 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         remotePort: input.remotePort,
         httpBaseUrl: input.httpBaseUrl,
         exitCode,
-        stderr,
+        stderr: redactTailscaleCheckUrls(stderr),
       }).pipe(Effect.andThen(Effect.fail(error)));
     }),
   );
   yield* Effect.raceFirst(
-    waitForTunnelForward({ target: input.resolvedTarget, localPort: input.localPort }).pipe(
+    waitForTunnelForward({
+      target: input.resolvedTarget,
+      localPort: input.localPort,
+      tailscaleCheck,
+    }).pipe(
       Effect.andThen(
         waitForHttpReady({
           baseUrl: input.httpBaseUrl,
