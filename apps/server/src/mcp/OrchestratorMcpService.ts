@@ -107,7 +107,7 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
-import { replaceHiddenModel } from "@t3tools/shared/listedModels";
+import { firstListedModel, replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { bareThreadLinkHref, formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -1957,11 +1957,13 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const selection = replaceHiddenModel(
-      { settings, providers: yield* providerRegistry.getProviders },
-      project.id,
-      resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
-    );
+    const models = { settings, providers: yield* providerRegistry.getProviders };
+    const selection =
+      replaceHiddenModel(
+        models,
+        project.id,
+        resolveProjectSettings(settings, project.id, project).settings.defaultModelSelection,
+      ) ?? firstListedModel(models, project.id, null);
     if (selection === null)
       return yield* failure(
         "invalid_request",
