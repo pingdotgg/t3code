@@ -67,6 +67,7 @@ export function LabsScreen() {
   const m = useMessages();
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const noticeDismissed = useAtomValue(preferencesAtom, (prefs) => prefs.labsWarningAccepted);
+  const pickerUsage = useAtomValue(preferencesAtom, (prefs) => prefs.modelPickerUsageEnabled);
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
     (entry) => entry.config.environment.capabilities.threadGroups,
@@ -79,6 +80,17 @@ export function LabsScreen() {
       {preferencesLoaded && !noticeDismissed ? <LabsNotice key="labs-notice" /> : null}
       {/* First, so opening Labs with the search phrase shows it without scrolling. */}
       <HiddenSettingsSection key="hidden" />
+      <GroupedSection
+        key="composer"
+        title={m(msg("Composer"))}
+        footer={m(msg("Show each account’s limits and reset times when choosing a model."))}
+      >
+        <ToggleRow
+          title={m(msg("Usage limits in the model picker"))}
+          value={pickerUsage}
+          onChange={(value) => void savePreferences({ modelPickerUsageEnabled: value })}
+        />
+      </GroupedSection>
       {threadGroups.length === 0 ? null : (
         <GroupedSection
           key="groups"

@@ -38,6 +38,8 @@ Dates are inclusive UTC. Check `unpricedRecords` for missing prices and `accessR
 
 Use `/usage-limits` for the current model. Pure API keys rarely report quotas. Antigravity can count the same Google account once per environment. **Use reset** spends banked Codex or Claude reset credits where supported.
 
+- **In the model picker**, turn on **Settings → Labs → Usage limits in the model picker** on each device where you want to see them. Bars under each account icon show up to two limits, with session and weekly limits first. Select an account to see percentages and reset times. The Antigravity picker shows the plan's Gemini session and weekly limits when available. The Usage page also shows Claude/GPT quotas. The small marks show even usage over time. On web and desktop, hover or focus an account to see details, or select the bars above the models to open **Usage → Limits**.
+
 ## Connect a CLIProxyAPI hub
 
 Open **Settings → Providers → Usage sources → Add source → CLIProxyAPI hub** (**Add usage source** on mobile), choose the environment, and enter the hub URL and management key. Pools Codex, Claude, and Grok accounts under **Usage → Limits** (including Codex **Use reset**). Configure the provider's endpoint to the same URL if you want threads to display that hub's limits.

@@ -95,6 +95,15 @@ export function SettingsLabsRouteScreen() {
             )}
           </View>
         ) : null}
+        <SettingsSection title={gt`Composer`}>
+          <SettingsSwitchRow
+            icon="chart.bar.xaxis"
+            label={gt`Usage limits in the model picker`}
+            subtitle={gt`Show each account’s limits and reset times when choosing a model.`}
+            value={preferences.value.modelPickerUsageEnabled === true}
+            onValueChange={(value) => void savePreferences({ modelPickerUsageEnabled: value })}
+          />
+        </SettingsSection>
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"

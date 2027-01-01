@@ -83,7 +83,7 @@ function AccountChip({ email }: { readonly email: string }) {
 }
 
 // Same gap-and-tick as the Limits rows; labeled pooled bars use edge notches to stay off text.
-function PaceGap({
+export function PaceGap({
   timeLeft,
   children,
   notched = false,
@@ -145,7 +145,7 @@ function PaceGap({
   );
 }
 
-function AccountSegment({
+export function AccountSegment({
   remaining,
   color,
   refillPercent,

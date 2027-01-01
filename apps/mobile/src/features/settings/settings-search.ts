@@ -306,6 +306,8 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsLabs: [
     msg({ context: "settings search keyword" })`beta`,
+    msg("Usage limits in the model picker"),
+    msg("Show each account’s limits and reset times when choosing a model."),
     msg({ context: "settings search keyword" })`background compaction`,
     msg("Delete old tool calls"),
   ],

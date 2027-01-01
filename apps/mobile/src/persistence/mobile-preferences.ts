@@ -167,6 +167,7 @@ export interface Preferences {
   readonly markdownFontSize?: number;
   readonly codeFontSize?: number | null;
   readonly codeWordBreak?: boolean;
+  readonly modelPickerUsageEnabled?: boolean;
   readonly diffIgnoreWhitespace?: boolean;
   readonly diffFilesCollapsed?: boolean;
   readonly diffColorScheme?: DiffColorScheme;
@@ -306,6 +307,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     markdownFontSize?: number;
     codeFontSize?: number | null;
     codeWordBreak?: boolean;
+    modelPickerUsageEnabled?: boolean;
     diffIgnoreWhitespace?: boolean;
     diffFilesCollapsed?: boolean;
     diffColorScheme?: DiffColorScheme;
@@ -432,6 +434,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.codeFontSize = parsed.codeFontSize;
   }
   if (typeof parsed.codeWordBreak === "boolean") preferences.codeWordBreak = parsed.codeWordBreak;
+  if (typeof parsed.modelPickerUsageEnabled === "boolean")
+    preferences.modelPickerUsageEnabled = parsed.modelPickerUsageEnabled;
   if (typeof parsed.diffIgnoreWhitespace === "boolean")
     preferences.diffIgnoreWhitespace = parsed.diffIgnoreWhitespace;
   if (typeof parsed.diffFilesCollapsed === "boolean")

@@ -189,6 +189,55 @@ function CreditCount(props: { readonly account: LimitAccount }) {
   );
 }
 
+export function UsageSegmentFill({
+  displayed,
+  color,
+  single = false,
+  refillPercent,
+  showUsed,
+  pace,
+}: {
+  readonly displayed: number;
+  readonly color: string;
+  readonly single?: boolean;
+  readonly refillPercent: number;
+  readonly showUsed: boolean;
+  readonly pace: number | null;
+}) {
+  return (
+    <>
+      {displayed > 0 ? (
+        <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
+          <View
+            layout={{ flex: displayed }}
+            style={{ background: color, opacity: single ? 0.85 : 0.35 }}
+          />
+          {displayed < 100 ? <View layout={{ flex: 100 - displayed }} /> : null}
+        </View>
+      ) : null}
+      {refillPercent > 0 ? (
+        <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
+          {showUsed ? (
+            <>
+              {displayed > refillPercent ? (
+                <View layout={{ flex: displayed - refillPercent }} />
+              ) : null}
+              <View layout={{ flex: refillPercent }} style={{ background: color, opacity: 0.12 }} />
+              {displayed < 100 ? <View layout={{ flex: 100 - displayed }} /> : null}
+            </>
+          ) : (
+            <>
+              {refillPercent < 100 ? <View layout={{ flex: 100 - refillPercent }} /> : null}
+              <View layout={{ flex: refillPercent }} style={{ background: color, opacity: 0.12 }} />
+            </>
+          )}
+        </View>
+      ) : null}
+      <PaceTick timeLeft={pace} notched={!single} />
+    </>
+  );
+}
+
 function PoolWindowRow(props: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
@@ -252,45 +301,14 @@ function PoolWindowRow(props: {
             : 0;
           const timeLeft = paceRemainingPercent(window, now);
           const fill = (
-            <>
-              {displayed > 0 ? (
-                <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
-                  <View
-                    layout={{ flex: displayed }}
-                    style={{ background: color, opacity: single ? 0.85 : 0.35 }}
-                  />
-                  {displayed < 100 ? <View layout={{ flex: 100 - displayed }} /> : null}
-                </View>
-              ) : null}
-              {refillPercent > 0 ? (
-                <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
-                  {showUsed ? (
-                    <>
-                      {displayed > refillPercent ? (
-                        <View layout={{ flex: displayed - refillPercent }} />
-                      ) : null}
-                      <View
-                        layout={{ flex: refillPercent }}
-                        style={{ background: color, opacity: 0.12 }}
-                      />
-                      {displayed < 100 ? <View layout={{ flex: 100 - displayed }} /> : null}
-                    </>
-                  ) : (
-                    <>
-                      {refillPercent < 100 ? <View layout={{ flex: 100 - refillPercent }} /> : null}
-                      <View
-                        layout={{ flex: refillPercent }}
-                        style={{ background: color, opacity: 0.12 }}
-                      />
-                    </>
-                  )}
-                </View>
-              ) : null}
-              <PaceTick
-                timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
-                notched={!single}
-              />
-            </>
+            <UsageSegmentFill
+              displayed={displayed}
+              color={color}
+              single={Boolean(single)}
+              refillPercent={refillPercent}
+              showUsed={showUsed}
+              pace={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
+            />
           );
           if (single) {
             return (
