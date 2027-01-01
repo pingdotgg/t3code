@@ -14,6 +14,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useInputSaveLock } from "../../ui/useInputSaveLock.ts";
 import { issueTarget, refreshIssueLists, useIssueAccess } from "./issueAccess.ts";
 
 /** apps/mobile's IssueEditScreen: the issue's title or description, saved with Save. */
@@ -31,10 +32,11 @@ export function IssueEditScreen() {
   const original = detail ? (isTitle ? detail.title : detail.body) : null;
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
-  const [busy, setBusy] = useState(false);
+  const lock = useInputSaveLock();
+  const busy = lock.saving;
   const [error, setError] = useState<string | null>(null);
-  const inFlight = useRef(false);
   const inputRef = useRef<TextInputRef | null>(null);
+  // Stable, so the field is focused when it mounts and not again on each render.
   const focusOnMount = useCallback((input: TextInputRef | null) => {
     inputRef.current = input;
     input?.focus();
@@ -45,32 +47,22 @@ export function IssueEditScreen() {
   const canSave = allowed && !unchanged && !invalid && original !== null && !busy;
 
   const save = async () => {
-    if (!canSave || inFlight.current) return;
-    const input = inputRef.current;
-    // Blur before locking so the native input can commit any active IME composition.
-    input?.blur();
-    inFlight.current = true;
-    if (input !== null) input.isUserInteractionEnabled = false;
-    setBusy(true);
+    if (!canSave) return;
+    const text = lock.begin(inputRef.current, value);
+    if (text === null) return;
     setError(null);
-    const savedValue = input?.text ?? value;
     const failure = commandError(
       await runAtomCommand(
         appAtomRegistry,
         issues.update,
         {
           ...target,
-          input: {
-            ...target.input,
-            ...(isTitle ? { title: savedValue.trim() } : { body: savedValue }),
-          },
+          input: { ...target.input, ...(isTitle ? { title: text.trim() } : { body: text }) },
         },
         { reportFailure: false },
       ),
     );
-    inFlight.current = false;
-    if (input !== null && inputRef.current === input) input.isUserInteractionEnabled = true;
-    setBusy(false);
+    lock.end();
     if (failure !== null) {
       setError(failure);
       return;
@@ -102,8 +94,7 @@ export function IssueEditScreen() {
           >
             <TextInput
               defaultValue={original}
-              isUserInteractionEnabled={!busy}
-              onBeforeTextChange={(edit) => (inFlight.current ? edit.text : edit.proposedText)}
+              {...lock.inputProps}
               multiline={!isTitle}
               placeholder={
                 isTitle
