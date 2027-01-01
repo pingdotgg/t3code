@@ -260,12 +260,14 @@ export interface EventSinkV2Shape {
     readonly cancelUnsettledEffects?: EffectCancellation;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
+    /** Reject the command if a thread other than threadId is in this group at commit time. */
+    readonly unlessGroupShared?: string;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
       readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
       readonly committed: boolean;
-      readonly cancelledEffectCount: number;
+      readonly cancelledEffectIds: ReadonlyArray<string>;
     },
     EventSinkV2Error
   >;
@@ -642,7 +644,7 @@ const layerBase: Layer.Layer<
       });
 
     // Live adapters report a resolved question from their own pending copy, which
-    // never carries the user's answer. Keep the answer the orchestrator recorded.
+    // carries neither the answer nor the thread that supplied it.
     const decodeStoredAnswers = Schema.decodeUnknownEffect(
       Schema.fromJsonString(ProviderUserInputAnswers),
     );
@@ -681,7 +683,11 @@ const layerBase: Layer.Layer<
         ) {
           return {
             ...event,
-            payload: { ...event.payload, questionAnswer: current.questionAnswer },
+            payload: {
+              ...event.payload,
+              questionAnswer: current.questionAnswer,
+              ...(current.answeredBy === undefined ? {} : { answeredBy: current.answeredBy }),
+            },
           };
         }
       }
@@ -1674,6 +1680,7 @@ const layerBase: Layer.Layer<
         input.commandType !== "thread.merge_back" &&
         !keepsStoredGoal &&
         input.updateDelegatedCompletionOnlyRunId === undefined &&
+        input.unlessGroupShared === undefined &&
         input.cancelUnsettledEffects === undefined &&
         (yield* CurrentProviderBatch) === undefined &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
@@ -1715,7 +1722,7 @@ const layerBase: Layer.Layer<
               receipt: { ...reserved, resultSequence: storedEvents.at(-1)!.sequence },
               storedEvents,
               committed: true,
-              cancelledEffectCount: 0,
+              cancelledEffectIds: [],
             };
           }
           const existing = yield* sql
@@ -1725,7 +1732,7 @@ const layerBase: Layer.Layer<
             receipt: existing.receipt,
             storedEvents: existing.storedEvents,
             committed: false,
-            cancelledEffectCount: 0,
+            cancelledEffectIds: [],
           };
         }
       }
@@ -1744,6 +1751,36 @@ const layerBase: Layer.Layer<
           if (!reserved) {
             const existing = yield* existingCommandResult(input.commandId);
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
+          }
+          const reject = Effect.fnUntraced(function* (error: string) {
+            const receipt: CommandReceiptStore.CommandReceiptV2 = {
+              commandId: input.commandId,
+              threadId: input.threadId,
+              commandType: input.commandType,
+              acceptedAt: input.acceptedAt,
+              resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
+              status: "rejected",
+              error,
+            };
+            yield* commandReceipts.upsert(receipt);
+            return {
+              receipt,
+              storedEvents: [],
+              committed: false as const,
+              cancelledEffectIds: [],
+            };
+          });
+
+          // Joins commit under the joining thread's lock, so only this transaction excludes them.
+          if (input.unlessGroupShared !== undefined) {
+            const others = yield* sql`
+              SELECT 1 FROM orchestration_v2_projection_threads
+              WHERE deleted_at IS NULL AND thread_id <> ${input.threadId}
+                AND CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.group.id') END = ${input.unlessGroupShared}
+              LIMIT 1
+            `;
+            if (others.length > 0) return yield* reject("Another thread is in this group.");
           }
 
           // Maintenance can purge a deleted source. Only a fork can reuse a run
@@ -1774,25 +1811,11 @@ const layerBase: Layer.Layer<
                 (forkRunId === undefined ||
                   !(yield* projectionStore.isRunShownByLiveFork(sourceId, forkRunId)))
               ) {
-                const receipt: CommandReceiptStore.CommandReceiptV2 = {
-                  commandId: input.commandId,
-                  threadId: input.threadId,
-                  commandType: input.commandType,
-                  acceptedAt: input.acceptedAt,
-                  resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
-                  status: "rejected",
-                  error:
-                    input.commandType === "thread.fork"
-                      ? "Cannot fork a missing or deleted thread."
-                      : "Cannot merge back from a missing or deleted thread.",
-                };
-                yield* commandReceipts.upsert(receipt);
-                return {
-                  receipt,
-                  storedEvents: [],
-                  committed: false as const,
-                  cancelledEffectIds: [],
-                };
+                return yield* reject(
+                  input.commandType === "thread.fork"
+                    ? "Cannot fork a missing or deleted thread."
+                    : "Cannot merge back from a missing or deleted thread.",
+                );
               }
             }
           }
@@ -1861,7 +1884,7 @@ const layerBase: Layer.Layer<
         receipt: result.receipt,
         storedEvents: result.storedEvents,
         committed: result.committed,
-        cancelledEffectCount: result.cancelledEffectIds.length,
+        cancelledEffectIds: result.cancelledEffectIds,
       };
     });
 
