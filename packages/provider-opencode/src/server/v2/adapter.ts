@@ -349,6 +349,8 @@ interface ThreadState {
   unsettledStarted: boolean;
   /** Stopped after the stream was resubscribed: its end, and maybe its start, are still to be read. */
   stoppedEndAhead: boolean;
+  /** Stopped while the stream was down, so background work it launched unseen is still to be stopped. */
+  stoppedUnseen: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
   /** Sends cut off before OpenCode queued them, by ID. True once it queued one after its turn ended. */
@@ -1298,6 +1300,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       unsettled: false,
       unsettledStarted: false,
       stoppedEndAhead: false,
+      stoppedUnseen: false,
       starts: 0,
       abortedSends: new Map(),
       directory,
@@ -5788,15 +5791,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 failAll("The OpenCode event stream was lost and could not reconnect."),
               );
             }
-            yield* lock.withPermit(
-              Effect.gen(function* () {
-                streamFailure = undefined;
-                for (const state of threads.values()) {
-                  const turn = state.active;
-                  if (turn?.heldEnd?.marker !== undefined) yield* reconcileSteers(state, turn);
-                }
-              }),
-            );
+            // No turn can start until the failure is cleared, so this stops only older work.
+            yield* Effect.gen(function* () {
+              for (const state of threads.values()) {
+                if (!state.stoppedUnseen) continue;
+                state.stoppedUnseen = false;
+                yield* stopMissedBackground(state, state.active?.stoppedJobs);
+              }
+              return yield* lock.withPermit(
+                Effect.gen(function* () {
+                  if ([...threads.values()].some((state) => state.stoppedUnseen)) return false;
+                  streamFailure = undefined;
+                  for (const state of threads.values()) {
+                    const turn = state.active;
+                    if (turn?.heldEnd?.marker !== undefined) yield* reconcileSteers(state, turn);
+                  }
+                  return true;
+                }),
+              );
+            }).pipe(Effect.repeat({ until: (resumed) => resumed }));
             const done = reconnected;
             reconnected = yield* Deferred.make<void>();
             yield* Deferred.succeed(done, undefined);
@@ -6881,6 +6894,47 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* stopStrays(state);
     });
 
+    /** Stops background work whose launch the event stream missed, which only OpenCode can list. */
+    const stopMissedBackground = Effect.fn("OpenCode2Adapter.stopMissedBackground")(function* (
+      state: ThreadState,
+      stoppedJobs: Set<string> | undefined,
+    ) {
+      yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
+      if (compareSemverVersions(connection.version, "2.3.1") >= 0) {
+        for (const caller of sessionsOf(state)) caller.pendingScriptDiscovery ??= new Set();
+      }
+      const parentOf = (sessionId: string) =>
+        client.session
+          .get({ sessionID: Session.ID.make(sessionId) })
+          .pipe(Effect.map((info) => info.parentID));
+      const active = yield* client.session.active().pipe(
+        Effect.timeout(ACTIVE_CHECK_TIMEOUT),
+        Effect.tapCause((cause) =>
+          Effect.logWarning("Could not list running OpenCode sessions.", cause),
+        ),
+        Effect.orElseSucceed(() => ({})),
+      );
+      yield* Effect.forEach(
+        Object.keys(active).filter((sessionId) => sessionId !== state.sessionId),
+        (sessionId) =>
+          Effect.gen(function* () {
+            const parent =
+              threads.get(sessionId)?.subagent?.call.state.sessionId ??
+              (yield* parentOf(sessionId));
+            let above: string | undefined = parent;
+            while (above !== undefined && ownerOf(above) === undefined) {
+              above = yield* parentOf(above);
+            }
+            const owner = above === undefined ? undefined : ownerOf(above);
+            if (parent === undefined || owner === undefined || rootOf(owner) !== state) return;
+            strays.set(sessionId, state);
+            threads.get(parent)?.stoppedChildren.add(sessionId);
+          }).pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT), Effect.ignore({ log: true })),
+        { concurrency: 4, discard: true },
+      );
+      yield* stopBackground(state, stoppedJobs);
+    });
+
     const listSkills = (location: { readonly directory: string }) =>
       client.skill.list({ location }).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
@@ -7662,8 +7716,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
             yield* stopBackground(state, turn?.stoppedJobs);
           }
+          const stopMissed = Effect.suspend(() => {
+            if (interruptInput.requestRuntimeRestart !== true) return Effect.void;
+            if (streamFailure !== undefined) {
+              // Stopped work reports to its parent, which starts a run only the stream can show.
+              state.stoppedUnseen = true;
+              return Effect.void;
+            }
+            return turn?.missedEvents === true
+              ? stopMissedBackground(state, turn.stoppedJobs)
+              : Effect.void;
+          });
           if (turn === undefined || turn.providerTurn.id !== interruptInput.providerTurnId) {
-            return;
+            return yield* stopMissed;
           }
           turn.interruptAttempts += 1;
           turn.stopRequests += 1;
@@ -7701,6 +7766,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (reply.value.interrupted) {
             turn.interruptConfirmed = true;
           }
+          // Only after the interrupt, since the turn can launch more until it lands.
+          yield* stopMissed;
           // Recovery may hold the terminal event behind a blocked history read.
           if (reply.value.interrupted && streamFailure !== undefined) {
             return yield* lock.withPermit(

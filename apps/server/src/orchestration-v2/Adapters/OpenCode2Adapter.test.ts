@@ -4671,9 +4671,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("[#70640] Stop during recovery stops a subagent launched while disconnected", () =>
     Effect.gen(function* () {
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
       const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
       const childInterrupted = yield* Deferred.make<void>();
-      const { thread } = yield* openResumed(
+      const { harness, thread } = yield* openResumed(
         [
           ...promptSeq("<any>", PROMPT_ID),
           execStart(),
@@ -4699,9 +4700,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             },
           ),
           ...interruptSeq(),
-          ...interruptSeq(CHILD),
           ...openRequests(),
+          ...activeSeq({ [CHILD]: { type: "running" } }),
+          ...reqData(
+            "session.get",
+            { sessionID: CHILD },
+            sessionInfo({ id: CHILD, parentID: SESSION }),
+          ),
+          ...interruptSeq(CHILD),
           execInt(),
+          ...stoppedWake,
+          modelSel(SESSION, "after"),
         ],
         {
           beforeResponse: (path) => {
@@ -4713,7 +4722,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               : Effect.void;
           },
         },
-      );
+      ).pipe(offerLayer((offer) => Effect.sync(() => void offers.push(offer))));
       const turn = yield* thread.startTurn("hi");
       yield* Deferred.await(reading);
       yield* turn.interrupt({ requestRuntimeRestart: true });
@@ -4724,6 +4733,74 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         TestClock.withLive,
       );
       assert.isTrue(Option.isSome(stopped), "the subagent was never interrupted");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+      );
+      assert.lengthOf(offers, 0);
+    }),
+  );
+
+  it.effect("[#70640] Stop while disconnected stops a command launched in the gap", () =>
+    Effect.gen(function* () {
+      let subscriptions = 0;
+      const recovered = [
+        ...reqData("job.list", { kind: "shell" }, [
+          {
+            kind: "shell",
+            shellID: "sh_gap",
+            sessionID: SESSION,
+            command: "sleep 600",
+            status: "running",
+          },
+        ]),
+        ...req("shell.get", { id: "sh_gap" }, dirResp(shellInfo("sh_gap"))),
+        ...shellOut("", 0),
+      ];
+      const [opening, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...interruptSeq(),
+          ...req("rpc.call", "<any>", { output: null }),
+          ...recovered,
+          ...activeSeq(),
+          ...recovered,
+          ...activeSeq(),
+          ...shellOut("", 0),
+          ...req("shell.remove", { id: "sh_gap", "location[directory]": WORK }),
+          execInt(),
+          modelSel(SESSION, "after"),
+        ],
+        {
+          version: "2.2.6",
+          beforeResponse: (path) => {
+            if (!path.endsWith("/event")) return Effect.void;
+            subscriptions += 1;
+            return subscriptions === 2
+              ? Deferred.succeed(opening, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : Effect.void;
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(opening);
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      yield* Deferred.succeed(resume, undefined);
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+      );
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .flatMap((item) => (item.type === "command_execution" ? [item.status] : [])),
+        ["interrupted"],
+      );
     }),
   );
 
