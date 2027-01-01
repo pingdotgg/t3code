@@ -1,4 +1,6 @@
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+import { isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useAtomMount } from "@effect/atom-react";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -18,11 +20,9 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
-import { useEffect } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { isListScrolling } from "../lib/list-scroll-activity";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -212,19 +212,20 @@ const shownThreadPages = createShownThreadPages(({ environmentId, threadId }) =>
   ),
 );
 
+let releaseShownThreads: ReadonlyArray<() => void> = [];
+
 /**
- * For a thread list row. Only a row that mounts during a scroll counts, so a launch or an update
- * to the list loads nothing. `wanted` is false for a working thread, whose page would be out of date.
+ * Call when the user's scroll ends, with the threads in the viewport from top to bottom. The
+ * middle one goes first. A working thread is left out: its page would be out of date.
  */
-export function useShownThreadPage(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  wanted: boolean,
-) {
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports which rows are mounted to the page saver
-  useEffect(
-    () =>
-      wanted && isListScrolling() ? shownThreadPages.show({ environmentId, threadId }) : undefined,
-    [environmentId, threadId, wanted],
-  );
+export function showThreadPages(threads: ReadonlyArray<EnvironmentThreadShell>) {
+  for (const release of releaseShownThreads) release();
+  const middle = (threads.length - 1) / 2;
+  releaseShownThreads = threads
+    .map((thread, index) => ({ thread, distance: Math.abs(index - middle) }))
+    .filter(({ thread }) => !isThreadRunWorking(thread))
+    .sort((left, right) => right.distance - left.distance)
+    .map(({ thread }) =>
+      shownThreadPages.show({ environmentId: thread.environmentId, threadId: thread.id }),
+    );
 }

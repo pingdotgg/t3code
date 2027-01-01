@@ -103,7 +103,8 @@ import {
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
-import { isThreadListRowItem, type ThreadListRowItem } from "../threads/threadList";
+import { isThreadListRowItem, threadsInView, type ThreadListRowItem } from "../threads/threadList";
+import { showThreadPages } from "../../state/threads";
 import {
   insertThreadListShelfSpacer,
   ThreadListShelfSpacer,
@@ -425,6 +426,10 @@ export function HomeScreen(props: HomeScreenProps) {
   const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
     onScroll: handleListScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
+    onScrollSettled: () => {
+      const list = listRef.current?.getState();
+      if (list) showThreadPages(threadsInView(list));
+    },
   });
 
   const { projects, projectScopes } = props;

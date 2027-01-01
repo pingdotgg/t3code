@@ -137,6 +137,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   };
   readonly httpSnapshot?: ThreadSnapshotLoadResult;
   /** Answers per load call; the last one repeats. Overrides `httpSnapshot`. */
+  readonly beforeHttpSnapshot?: (count: number) => Effect.Effect<unknown>;
   readonly httpSnapshots?: readonly ThreadSnapshotLoadResult[];
   /** The test sends the completion marker itself instead of the fake server sending it first. */
   readonly completionMarker?: boolean;
@@ -223,6 +224,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
     load: (_prepared, threadId) =>
       Ref.updateAndGet(loaderCalls, (count) => count + 1).pipe(
+        Effect.tap((count) => options?.beforeHttpSnapshot?.(count) ?? Effect.void),
         Effect.map((count) =>
           threadId === THREAD_ID
             ? (options?.httpSnapshots?.[Math.min(count, options.httpSnapshots.length) - 1] ??
@@ -2372,6 +2374,40 @@ describe("EnvironmentThreads", () => {
         yield* Fiber.join(save);
         expect(yield* Ref.get(harness.backgroundSaves)).toHaveLength(2);
       }),
+  );
+
+  it.effect("keeps a finished turn when a page asked for before it arrives first", () =>
+    Effect.gen(function* () {
+      const page = (snapshotSequence: number): ThreadSnapshotLoadResult => ({
+        _tag: "present",
+        snapshot: { snapshotSequence, projection: BASE_PROJECTION },
+        history: { historyCursor: null, hasMoreHistory: false },
+      });
+      const request = Effect.all({ sent: Deferred.make<void>(), answer: Deferred.make<void>() });
+      const older = yield* request;
+      const newer = yield* request;
+      const harness = yield* makeHarness({
+        socketSnapshots: true,
+        httpSnapshots: [page(11), page(12)],
+        beforeHttpSnapshot: (count) => {
+          const { sent, answer } = count === 1 ? older : newer;
+          return Deferred.succeed(sent, undefined).pipe(Effect.andThen(Deferred.await(answer)));
+        },
+      });
+      yield* awaitSubscriptionCount(harness, 1);
+      const threads = yield* harness.threads;
+      const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
+
+      const ahead = yield* threads.saveMissingPage(ref).pipe(Effect.forkScoped);
+      yield* Deferred.await(older.sent);
+      const finished = yield* threads.saveLatestPage(ref).pipe(Effect.forkScoped);
+      yield* Deferred.await(newer.sent);
+      yield* Deferred.succeed(older.answer, undefined);
+      yield* Fiber.join(ahead);
+      yield* Deferred.succeed(newer.answer, undefined);
+      yield* Fiber.join(finished);
+      expect(yield* Ref.get(harness.backgroundSaves)).toMatchObject([{ snapshotSequence: 12 }]);
+    }),
   );
 
   it.effect("loads earlier history as soon as a thread reopened from memory shows (#69563)", () =>

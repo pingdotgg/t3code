@@ -2071,8 +2071,9 @@ const make = Effect.gen(function* () {
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   // Each sync's end, saving on the way out included. A thread can reopen before the last one ends.
   const activeSyncs = new Map<string, Set<Deferred.Deferred<void>>>();
-  // Threads whose latest page is loading. A deletion takes its thread out, which drops the page.
-  const loadingPages = new Set<string>();
+  // The save that loads each thread's latest page. A later save takes its thread over, and a
+  // deletion takes the thread out; either drops the earlier page.
+  const loadingPages = new Map<string, object>();
   // The environment of each open thread that has nothing to show yet.
   const opening = yield* SubscriptionRef.make<ReadonlyMap<object, EnvironmentIdType>>(new Map());
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
@@ -2146,12 +2147,16 @@ const make = Effect.gen(function* () {
       );
       const started = yield* Deferred.make<void>();
       yield* Effect.addFinalizer(() => Deferred.succeed(started, undefined));
-      const opened = SubscriptionRef.update(opening, (current) =>
-        current.has(started)
-          ? new Map([...current].filter(([entry]) => entry !== started))
-          : current,
-      );
-      if (resume.snapshot === undefined) {
+      let loading = resume.snapshot === undefined;
+      const opened = Effect.suspend(() => {
+        if (!loading) return Effect.void;
+        loading = false;
+        return SubscriptionRef.update(
+          opening,
+          (current) => new Map([...current].filter(([entry]) => entry !== started)),
+        );
+      });
+      if (loading) {
         yield* Effect.acquireRelease(
           SubscriptionRef.update(
             opening,
@@ -2241,17 +2246,21 @@ const make = Effect.gen(function* () {
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
       const key = threadKey(ref);
+      const owner = {};
       const resume = () => activeResumes.get(ref.environmentId)?.get(key);
       const unread = () =>
         !activeSyncs.has(key) &&
-        loadingPages.has(key) &&
+        loadingPages.get(key) === owner &&
         resume()?.snapshot?.state.status !== "deleted" &&
         SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
       // Without the history controller a client cannot page past a saved bounded window.
       if (Option.isNone(historyController) || (yield* RcMap.has(states, key))) return;
       yield* Effect.acquireRelease(
-        Effect.sync(() => loadingPages.add(key)),
-        () => Effect.sync(() => loadingPages.delete(key)),
+        Effect.sync(() => loadingPages.set(key, owner)),
+        () =>
+          Effect.sync(() => {
+            if (loadingPages.get(key) === owner) loadingPages.delete(key);
+          }),
       );
       // A reader that just left may still be saving the unfinished turn.
       yield* Effect.forEach([...(activeSyncs.get(key) ?? [])], Deferred.await);
@@ -2293,6 +2302,8 @@ const make = Effect.gen(function* () {
         while (!done) {
           yield* until(false);
           if (yield* cache.hasThread(ref.environmentId, ref.threadId)) return;
+          // The thread just finished, and the save for that loads a newer page.
+          if (loadingPages.has(threadKey(ref))) return;
           done = yield* service
             .saveLatestPage(ref)
             .pipe(Effect.as(true), Effect.raceFirst(until(true).pipe(Effect.as(false))));

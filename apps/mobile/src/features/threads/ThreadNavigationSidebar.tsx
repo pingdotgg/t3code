@@ -51,6 +51,7 @@ import {
   searchThreadShellsAtom,
   steadyNavigationThreadShellsAtom,
   useThreadListOnScreen,
+  showThreadPages,
 } from "../../state/threads";
 import { useThreadListShelfPreferences } from "./use-thread-list-shelf-preferences";
 import { useThreadListNow } from "./use-thread-list-now";
@@ -111,7 +112,7 @@ import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
-import { isThreadListRowItem, type ThreadListRowItem } from "./threadList";
+import { threadsInView, isThreadListRowItem, type ThreadListRowItem } from "./threadList";
 import {
   insertThreadListShelfSpacer,
   ThreadListShelfSpacer,
@@ -529,6 +530,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { swipeEnabled, scrollGateHandlers } = useSwipeableScrollGate({
     onScroll: onFabScroll,
     onScrollBeginDrag: handleScrollBeginDrag,
+    onScrollSettled: () => {
+      const list = listRef.current?.getState();
+      if (list) showThreadPages(threadsInView(list));
+    },
   });
   const jumpHintByKey = useThreadJumpShortcuts(
     threadListItems,

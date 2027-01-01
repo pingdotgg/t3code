@@ -99,3 +99,16 @@ export function threadListRowAccessibilityLabel(
     .filter(Boolean)
     .join(", ");
 }
+
+/** The threads of the rows in a list's viewport, without the rows it renders ahead. */
+export function threadsInView(list: {
+  readonly data: ReadonlyArray<{ readonly type: string }>;
+  readonly start: number;
+  readonly end: number;
+}) {
+  return list.data
+    .slice(Math.max(0, list.start), list.end + 1)
+    .flatMap((row) =>
+      isThreadListRowItem(row) && row.type === "list-thread" ? [row.item.thread] : [],
+    );
+}

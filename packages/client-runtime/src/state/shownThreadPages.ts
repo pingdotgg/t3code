@@ -3,12 +3,13 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { threadKey } from "./entities.ts";
 
-// Rows mount throughout a scroll, so this starts once the list is at rest.
-const ROWS_AT_REST_MS = 400;
+// Rows come in throughout a scroll, so this starts once the list is at rest.
+const ROWS_AT_REST_MS = 150;
 
 /**
  * Asks `save` for each thread the user scrolled to, one at a time per environment, once its row
- * stays on screen, so that an older thread opens from a saved copy. Each thread is asked for once.
+ * stays on screen, so that an older thread opens from a saved copy. The row shown last goes first:
+ * at the end of a scroll, earlier ones may have left the screen. Each thread is asked for once.
  */
 export function createShownThreadPages(save: (ref: ScopedThreadRef) => Promise<unknown>) {
   const shown = new Map<string, ScopedThreadRef>();
@@ -16,7 +17,7 @@ export function createShownThreadPages(save: (ref: ScopedThreadRef) => Promise<u
   const saving = new Set<EnvironmentId>();
   let rest: ReturnType<typeof setTimeout> | undefined;
   const saveNext = () => {
-    for (const [key, ref] of shown) {
+    for (const [key, ref] of [...shown].reverse()) {
       if (asked.has(key) || saving.has(ref.environmentId)) continue;
       asked.add(key);
       saving.add(ref.environmentId);
@@ -30,6 +31,7 @@ export function createShownThreadPages(save: (ref: ScopedThreadRef) => Promise<u
     /** Call when a scroll brings in a thread's row. Returns the release for when the row leaves. */
     show: (ref: ScopedThreadRef): (() => void) => {
       const key = threadKey(ref);
+      shown.delete(key);
       shown.set(key, ref);
       if (!asked.has(key)) {
         clearTimeout(rest);

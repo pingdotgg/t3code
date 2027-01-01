@@ -9,7 +9,7 @@ const ref = (threadId: string) => ({
 });
 
 describe("createShownThreadPages", () => {
-  it("saves only the rows left on screen, one at a time and once each", async () => {
+  it("saves only the rows left on screen, the last shown first and once each", async () => {
     vi.useFakeTimers();
     try {
       const asked: string[] = [];
@@ -25,16 +25,16 @@ describe("createShownThreadPages", () => {
       expect(asked).toEqual([]);
 
       await vi.runAllTimersAsync();
-      expect(asked).toEqual(["a"]);
+      expect(asked).toEqual(["b"]);
 
       finish[0]?.();
       await vi.runAllTimersAsync();
-      expect(asked).toEqual(["a", "b"]);
+      expect(asked).toEqual(["b", "a"]);
 
       finish[1]?.();
       pages.show(ref("a"));
       await vi.runAllTimersAsync();
-      expect(asked).toEqual(["a", "b"]);
+      expect(asked).toEqual(["b", "a"]);
     } finally {
       vi.useRealTimers();
     }

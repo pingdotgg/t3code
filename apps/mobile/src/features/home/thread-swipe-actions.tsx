@@ -174,6 +174,8 @@ export function SwipeableScrollGateProvider(props: {
 export function useSwipeableScrollGate(options?: {
   readonly onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   readonly onScrollBeginDrag?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  /** The user's drag and its momentum are over. */
+  readonly onScrollSettled?: () => void;
 }) {
   const [gateActive, setGateActive] = useState(false);
   const gateActiveRef = useRef(false);
@@ -184,6 +186,7 @@ export function useSwipeableScrollGate(options?: {
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const externalOnScroll = options?.onScroll;
   const externalOnScrollBeginDrag = options?.onScrollBeginDrag;
+  const onScrollSettled = options?.onScrollSettled;
 
   const update = useCallback((next: boolean) => {
     if (gateActiveRef.current !== next) {
@@ -202,7 +205,8 @@ export function useSwipeableScrollGate(options?: {
     momentumRef.current = false;
     update(false);
     setListScrolling(false, scrollOwnerRef.current);
-  }, [clearSettle, update]);
+    onScrollSettled?.();
+  }, [clearSettle, onScrollSettled, update]);
   const scheduleSettle = useCallback(
     (delayMs: number) => {
       clearSettle();
