@@ -144,6 +144,23 @@ function revealThreadFindMatch(
     else if (rect.right > viewport.right)
       horizontalViewport.scrollLeft += rect.right - viewport.right + 16;
   }
+  // A scroll area inside the row, such as an expanded prompt, clips the match where the list
+  // cannot reach it. The nearest one scrolls first, since each moves the match for the next.
+  for (
+    let area = range.startContainer.parentElement;
+    area && area !== container && container?.contains(area) === true;
+    area = area.parentElement
+  ) {
+    const { overflowY } = getComputedStyle(area);
+    if ((overflowY !== "auto" && overflowY !== "scroll") || area.scrollHeight <= area.clientHeight)
+      continue;
+    const rect = range.getBoundingClientRect();
+    const top = area.getBoundingClientRect().top + area.clientTop;
+    const bottom = top + area.clientHeight;
+    const margin = Math.min(FIND_MATCH_VIEW_MARGIN, Math.max(0, (bottom - top - rect.height) / 2));
+    if (rect.top < top + margin) area.scrollTop += rect.top - top - margin;
+    else if (rect.bottom > bottom - margin) area.scrollTop += rect.bottom - bottom + margin;
+  }
   const rect = range.getBoundingClientRect();
   const viewport = container?.getBoundingClientRect();
   if (!viewport || rect.height === 0) return;

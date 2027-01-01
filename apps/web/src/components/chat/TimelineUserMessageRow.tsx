@@ -571,7 +571,7 @@ function AutomationMessageRow({
               ref={revealRef}
               hidden={!expanded}
               aria-keyshortcuts={ctx.findActive ? undefined : "Space Shift+Space"}
-              className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
+              className="px-3 pb-3 max-h-96 overflow-auto"
               data-thread-find-text="true"
             >
               <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
@@ -1280,10 +1280,7 @@ function UserTimelineRow({
               hidden={folded && !expanded}
               dir={markdownProseDirection(resolvedContext.text)}
               aria-keyshortcuts={folded && !ctx.findActive ? "Space Shift+Space" : undefined}
-              className={cn(
-                folded && "px-3 pb-3",
-                folded && !ctx.findActive && "max-h-96 overflow-auto",
-              )}
+              className={cn(folded && "px-3 pb-3 max-h-96 overflow-auto")}
             >
               {!mediaAboveText && mediaBlock}
               {userAudio.length > 0 ? (

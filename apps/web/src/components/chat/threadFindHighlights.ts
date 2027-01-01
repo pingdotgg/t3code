@@ -326,8 +326,11 @@ export function useThreadFindHighlights(input: {
     let scrollTimer: number | null = null;
     const onScroll = (event: Event) => {
       if (scrollTimer !== null) return;
-      // Code blocks and command output scroll inside their row, which stays where it is.
-      if ((event.target as Element).closest("[data-timeline-row-id]")) return;
+      const target = event.target as Element;
+      // Code blocks and command output scroll sideways inside their row, which stays where it is.
+      // An area that scrolls down, such as an expanded prompt, brings other matches into the zone.
+      if (target.closest("[data-timeline-row-id]") && target.scrollHeight <= target.clientHeight)
+        return;
       scrollTimer = view.setTimeout(() => {
         scrollTimer = null;
         schedule();
