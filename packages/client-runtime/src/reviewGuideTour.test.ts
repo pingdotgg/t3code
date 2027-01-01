@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   excerptExpansionOldContents,
   excerptRows,
+  fileDiffExcerpt,
   fileDiffRows,
   guideDiffFiles,
   rowsToPatch,
@@ -105,6 +106,50 @@ describe("excerptRows", () => {
   it("brings the replaced lines along with an excerpt that starts on an addition", () => {
     const shown = excerptRows(rows, { side: "new", start: 11, end: 12 });
     expect(shown.map((row) => row.kind)).toEqual(["deletion", "addition", "addition"]);
+  });
+});
+
+describe("fileDiffExcerpt", () => {
+  const mixed = `diff --git a/routes.ts b/routes.ts
+--- a/routes.ts
++++ b/routes.ts
+@@ -2 +2 @@
+-old
++new
+@@ -5,0 +6,2 @@
++inserted
++also inserted
+@@ -9,2 +10,0 @@
+-removed
+-also removed
+@@ -15,2 +15,2 @@
+-before
+-before again
++after
++after again
+`;
+
+  it.each([
+    { name: "context and gaps", patch: PATCH },
+    { name: "one-sided hunks between replacements", patch: mixed },
+  ])("matches a slice of the full diff for $name", ({ patch }) => {
+    const file = parse(patch);
+    const all = fileDiffRows(file);
+    for (const side of ["old", "new"] as const) {
+      for (const [start, end] of [
+        [2, 15],
+        [6, 9],
+        [11, 12],
+        [15, 41],
+        [20, 30],
+      ] as const) {
+        const range = { side, start, end };
+        expect(fileDiffExcerpt(file, range)).toEqual({
+          rows: excerptRows(all, range),
+          total: all.length,
+        });
+      }
+    }
   });
 });
 
