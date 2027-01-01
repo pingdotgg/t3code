@@ -2479,4 +2479,106 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         }),
       ),
   );
+
+  it.effect("refuses option-like branch names instead of passing them as git worktree flags", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptop, box, outDir } = yield* repos;
+
+        // `--lock` with a tip ahead of box HEAD: without a guard, `git worktree add` parses
+        // `--lock` as a CLI flag, creates a locked worktree on a stray branch, and rollback's
+        // single `--force` remove cannot delete the locked worktree.
+        yield* workOnLaptop(laptop);
+        const ahead = yield* handoff.pack({ cwd: laptop, handoffId: "opt-lock", outDir });
+        const lockWorktree = path.join(root, "wt-opt-lock");
+        const lockRefused = yield* Effect.flip(
+          handoff.apply({
+            repoRoot: box,
+            worktreePath: lockWorktree,
+            handoffId: "opt-lock",
+            bundlePath: ahead.bundlePath,
+            branch: "--lock",
+            tip: ahead.tip,
+            snapshot: ahead.snapshot,
+          }),
+        );
+        assert.match(lockRefused.message, /Branch names cannot start with '-'/);
+        assert.isFalse(yield* fileSystem.exists(lockWorktree));
+        assert.equal(yield* sh(box, ["branch", "--list", "wt-opt-lock"]), "");
+
+        // `--checkout` with a tip matching box HEAD: without a guard, `--checkout` overrides
+        // `--no-checkout` and runs worktree-scoped includeIf hooks before hook suppression.
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-opt-" });
+        const checkoutWorktree = path.join(root, "wt-opt-checkout");
+        const ran = path.join(root, "opt-hook-ran");
+        const wtHooks = path.join(home, "wt-hooks");
+        yield* fileSystem.makeDirectory(wtHooks, { recursive: true });
+        const hookFile = path.join(wtHooks, "post-checkout");
+        yield* fileSystem.writeFileString(
+          hookFile,
+          `#!/bin/sh\ntouch "${ran.replaceAll("\\", "/")}"\n`,
+        );
+        yield* fileSystem.chmod(hookFile, 0o755);
+        const wtConfig = path.join(home, "wt-include.gitconfig");
+        yield* fileSystem.writeFileString(
+          wtConfig,
+          `[core]\n\thooksPath = ${wtHooks.replaceAll("\\", "/")}\n`,
+        );
+        const globalConfig = path.join(home, "gitconfig");
+        yield* fileSystem.writeFileString(
+          globalConfig,
+          `[includeIf "gitdir/i:${checkoutWorktree.replaceAll("\\", "/")}/"]\n\tpath = ${wtConfig.replaceAll("\\", "/")}\n`,
+        );
+        const env = process.env;
+        const previousGlobal = env.GIT_CONFIG_GLOBAL;
+        env.GIT_CONFIG_GLOBAL = globalConfig;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (previousGlobal === undefined) delete env.GIT_CONFIG_GLOBAL;
+            else env.GIT_CONFIG_GLOBAL = previousGlobal;
+          }),
+        );
+
+        yield* sh(laptop, ["checkout", "--quiet", "--force", "main"]);
+        yield* sh(laptop, ["clean", "-fdq"]);
+        yield* fileSystem.writeFileString(
+          path.join(laptop, "app.ts"),
+          "export const version = 9;\n",
+        );
+        const sameTip = yield* handoff.pack({ cwd: laptop, handoffId: "opt-checkout", outDir });
+        for (const branch of ["--checkout", "--detach", "-"]) {
+          const refused = yield* Effect.flip(
+            handoff.apply({
+              repoRoot: box,
+              worktreePath: checkoutWorktree,
+              handoffId: "opt-checkout",
+              bundlePath: sameTip.bundlePath,
+              branch,
+              tip: sameTip.tip,
+              snapshot: sameTip.snapshot,
+            }),
+          );
+          assert.match(refused.message, /Branch names cannot start with '-'/);
+        }
+        const malformed = yield* Effect.flip(
+          handoff.apply({
+            repoRoot: box,
+            worktreePath: checkoutWorktree,
+            handoffId: "opt-checkout",
+            bundlePath: sameTip.bundlePath,
+            branch: "bad..branch",
+            tip: sameTip.tip,
+            snapshot: sameTip.snapshot,
+          }),
+        );
+        assert.match(malformed.message, /Invalid branch name/);
+        assert.isFalse(yield* fileSystem.exists(ran));
+        assert.isFalse(yield* fileSystem.exists(checkoutWorktree));
+        assert.equal(yield* sh(box, ["branch", "--list", "wt-opt-checkout"]), "");
+      }),
+    ),
+  );
 });
