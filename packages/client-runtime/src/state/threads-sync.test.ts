@@ -850,17 +850,15 @@ describe("EnvironmentThreads", () => {
         return first;
       });
 
-      const harness = yield* Effect.gen(function* () {
-        if (kind === "disk")
-          return yield* makeHarness({ cached: projection, completionMarker: true });
-        if (kind === "reopen") {
-          yield* Effect.scoped(open);
-          return yield* makeHarness({ resumeCache, completionMarker: true });
-        }
-        const first = yield* open;
-        yield* first.replaceSession;
-        return first;
-      });
+      if (kind === "reopen") yield* Effect.scoped(open);
+      const harness =
+        kind === "reconnect"
+          ? yield* open
+          : yield* makeHarness({
+              ...(kind === "disk" ? { cached: projection } : { resumeCache }),
+              completionMarker: true,
+            });
+      if (kind === "reconnect") yield* harness.replaceSession;
       yield* awaitSubscriptionCount(harness, kind === "reconnect" ? 2 : 1);
       const cursor = yield* Ref.get(harness.lastSubscribeAfterSequence);
       if (cursor === undefined) {
