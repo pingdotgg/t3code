@@ -7631,8 +7631,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       true,
     ).pipe(Effect.map((stdout) => stdout.trim()));
     // Git overwrites an ignored file the new commits track, and no copy is left. Pull has no flag
-    // against that, but its merge reads these options. Only `-c` reaches Git before 2.31, and it
-    // splits at the first `=`, so a branch name with one needs the environment.
+    // against that, but its merge reads these options, for this branch only. Only `-c` reaches Git
+    // before 2.31, and it splits at the first `=`, so a branch name with one needs the environment.
     const mergeOptionsKey = `branch.${refName}.mergeOptions`;
     const keepIgnored = `${mergeOptions} --no-overwrite-ignore`.trim();
     const configInEnv = refName.includes("=");
@@ -7645,17 +7645,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       timeoutMs: null,
       appendTruncationMarker: true,
       allowNonZeroExit: true,
-      env: configInEnv
-        ? gitConfigEnv(yield* HostProcess.Environment, mergeOptionsKey, keepIgnored, hostPlatform)
-        : {},
+      env: {
+        ...(configInEnv
+          ? gitConfigEnv(yield* HostProcess.Environment, mergeOptionsKey, keepIgnored, hostPlatform)
+          : {}),
+        GIT_REFLOG_ACTION: "pull --ff-only",
+      },
     };
-    let args = ["pull", "--ff-only"];
-    let result = yield* executeGitWithStableDiagnostics(
-      "GitVcsDriver.pullCurrentBranch.pull",
-      cwd,
-      [...configArgs, ...args],
-      options,
-    );
+    const run = (command: ReadonlyArray<string>) =>
+      executeGitWithStableDiagnostics(
+        "GitVcsDriver.pullCurrentBranch.pull",
+        cwd,
+        [...configArgs, ...command],
+        options,
+      );
+    // The fetch runs on its own, so a branch switched during it is seen before files change.
+    let args = ["fetch"];
+    let result = yield* run(args);
     if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
       const [remote, mergeRefs, currentBranch, currentSha] = yield* Effect.all([
         readConfigValue(cwd, `branch.${refName}.remote`),
@@ -7685,15 +7691,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         currentBranch === refName &&
         currentSha === beforeSha
       ) {
-        args = ["pull", "--ff-only", "--", remote, mergeRef];
+        args = ["fetch", "--", remote, mergeRef];
         fetchedUpstreamOnly = true;
-        result = yield* executeGitWithStableDiagnostics(
-          "GitVcsDriver.pullCurrentBranch.pull",
-          cwd,
-          [...configArgs, ...args],
-          options,
-        );
+        result = yield* run(args);
       }
+    }
+    // Only pull may fetch into the checked out branch.
+    const refused = /^fatal: refusing to fetch into /im.test(result.stderr);
+    if (result.exitCode === 0 || refused) {
+      const fetchHeadPath = yield* runGitStdout("GitVcsDriver.pullCurrentBranch.fetchHead", cwd, [
+        "rev-parse",
+        "--git-path",
+        "FETCH_HEAD",
+      ]);
+      const fetchHead = yield* fileSystem
+        .readFileString(path.resolve(cwd, fetchHeadPath.replace(/\r?\n$/, "")))
+        .pipe(Effect.orElseSucceed(() => ""));
+      // The other lines say "not-for-merge" between the tabs.
+      const targets = [...fetchHead.matchAll(/^([\da-f]+)\t\t/gm)].map((match) => match[1]!);
+      if ((yield* readCurrentBranch("GitVcsDriver.pullCurrentBranch.branch", cwd)) !== refName) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({ operation: "GitVcsDriver.pullCurrentBranch", cwd, args }),
+          detail: "The branch was switched during the pull, so nothing was pulled.",
+        });
+      }
+      args = ["pull", "--ff-only"];
+      // Otherwise a whole pull handles or reports it. --no-tags skips a needless upload-pack.
+      if (!refused && targets.length === 1) args.push("--no-tags", ".", targets[0]!);
+      result = yield* run(args);
     }
     if (result.exitCode !== 0) {
       const reason = classifyGitFailure(result.stderr);
