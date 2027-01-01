@@ -10,12 +10,14 @@ import {
 } from "@t3tools/contracts/readAloud";
 import type * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
+import { setBackgroundUse } from "./connection/backgroundUse.ts";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
   getSpeechSynthesisModels,
   getSpeechSynthesisTimings,
   prepareSpeechSynthesis,
   startSpeechSynthesis,
+  stopSpeechSynthesis,
 } from "./voice-input/index.ts";
 import {
   READ_ALOUD_LEVEL_INTERVAL_MS,
@@ -420,7 +422,12 @@ export function createEnvironmentReadAloud(options: {
         }),
         signal,
       );
+      // Ends a stopped reading at once: tunnels report its closed requests late. Environments
+      // without this answer 404 and end it once its requests close.
+      const cancel = () => void options.run(stopSpeechSynthesis(prepared, token)).catch(() => {});
+      if (signal.aborted) cancel();
       signal.throwIfAborted();
+      signal.addEventListener("abort", cancel, { once: true });
       // Audio a provider already sped up plays at 1×; later speed changes are relative to it.
       const synthesizedSpeed = speechSpeedAppliedByProvider(catalog, model) ? settings.speed : 1;
       return {
@@ -535,6 +542,14 @@ export function createReadAloudController(
   const listeners = new Set<() => void>();
   const publish = (next: ReadAloudState) => {
     state = next;
+    // An environment makes the next part of a long reply only while it is connected.
+    const speaker =
+      (next.status === "loading" || next.status === "playing") &&
+      reading !== null &&
+      reading.settings.provider !== "system"
+        ? reading.settings.environmentId
+        : null;
+    setBackgroundUse("read-aloud", speaker === null ? [] : [speaker]);
     for (const listener of listeners) listener();
   };
   // Separate from `state` so a new word re-renders only the message being read.
@@ -573,8 +588,8 @@ export function createReadAloudController(
     readonly words: ReadAloudWords;
     readonly speech: ReadAloudSpeech;
   } | null = null;
-  // Counts starts and user stops, so a start still waiting for its words knows it was superseded.
-  let requests = 0;
+  // A reply can still be waiting for its words while another one plays.
+  let preparing: { id: string } | null = null;
   const release = () => {
     reading = null;
     stopFollowing();
@@ -588,10 +603,11 @@ export function createReadAloudController(
     playback = null;
     publish({ id: null, status: "idle" });
   };
-  const stop = () => {
-    requests++;
-    release();
+  const stopMatching = (matches: (id: string) => boolean) => {
+    if (preparing && matches(preparing.id)) preparing = null;
+    if (state.id !== null && matches(state.id)) release();
   };
+  const stop = () => stopMatching(() => true);
   /**
    * Reads `markdown` aloud from the top, or from the first block that ends after markdown offset
    * `from`, such as the paragraph a user picks.
@@ -607,7 +623,8 @@ export function createReadAloudController(
     resumeAt?: number,
     host: ReadAloudHost = {},
   ) => {
-    const request = ++requests;
+    const request = { id };
+    preparing = request;
     if (settings.provider !== "off" && settings.provider !== "system") platform.primeAudio?.();
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
     const pendingMath = prepareMath(markdown);
@@ -618,7 +635,8 @@ export function createReadAloudController(
       windowsDrivePaths: host.windowsDrivePaths,
       appOrigins: host.appOrigins,
     };
-    if (request !== requests) return;
+    if (preparing !== request) return;
+    preparing = null;
     const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
     const offset =
       from === undefined
@@ -753,6 +771,7 @@ export function createReadAloudController(
       };
     },
     stop,
+    stopMatching,
     pause() {
       if (disposing || !active || (state.status !== "playing" && state.status !== "loading"))
         return;

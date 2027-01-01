@@ -69,11 +69,12 @@ import {
   useProjects,
   useQuietThreadProjection,
   useQuietThreadShellSelector,
+  useThreadOutline,
   useThreadRelationshipShells,
   useReopenedRemoteTasks,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
-  useSubagentChildShellsComplete,
+  useExcludedSubagentIds,
   useThreadHasSubagents,
 } from "../../state/entities";
 import {
@@ -154,6 +155,7 @@ function ThreadLineageRowList(props: {
         ref={listRef}
         tabIndex={-1}
         aria-label={gt`Related threads`}
+        aria-keyshortcuts="Space Shift+Space"
         className="m-0 max-h-[13.5rem] list-none overflow-y-auto p-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 has-data-workflow-expanded:max-h-[min(28rem,55dvh)]"
       >
         {props.children}
@@ -555,12 +557,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const gt = useGT();
   const m = useMessages();
   const ref = scopeThreadRef(props.environmentId, props.threadId);
-  const projection = useQuietThreadProjection(ref)?.projection ?? null;
+  const projection = useThreadOutline(ref)?.projection ?? null;
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
   const threadHasSubagents = useThreadHasSubagents(ref);
-  const childShellsComplete = useSubagentChildShellsComplete(ref);
+  const excludedChildIds = useExcludedSubagentIds(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
@@ -703,15 +705,16 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   // The parent keeps a record of an agent whose thread is gone; the title lookup below tells a
   // deleted thread from one archived since the archived snapshot was read.
   const isAgentWithoutThread = ({ threadId, edge }: ThreadRelationshipWalkRow) =>
-    childShellsComplete &&
+    excludedChildIds?.has(threadId) === true &&
     edge.kind === "subagent" &&
     !isParentThreadRelationship(edge, props.threadId) &&
     isFinishedAgentStatus(edge.status) &&
     graph.nodes.get(threadId)?.missing === true;
+  const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
   const unlistedThreadIds = relationshipRows
     .filter(
       (row) =>
-        !relationshipShells.some((thread) => thread.id === row.threadId) &&
+        !liveShellIds.has(row.threadId) &&
         (row.edge.kind !== "subagent" ||
           isAgentWithoutThread(row) ||
           !subagentsByThreadId.get(row.threadId)?.title),
@@ -753,7 +756,6 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     if (edge.kind !== "subagent" || isParent) return "related";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
-  const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
   const hasOmittedAppOwnedChild = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
     rows.some(({ threadId, edge }) => {
       if (edge.kind !== "subagent" || isParentThreadRelationship(edge, props.threadId)) {

@@ -1,6 +1,6 @@
 import {
-  collectComposerModelMentions,
   formatComposerModelMention,
+  modelMentionLinkPattern,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 
@@ -48,11 +48,6 @@ export function mentionCandidates(text: string): {
   readonly models: boolean;
 } {
   return { skills: SKILL_SIGN.test(text), models: text.includes("model:") };
-}
-
-/** The sorted sources of the model mentions in `text`. */
-export function mentionedModelSources(text: string): ReadonlyArray<string> {
-  return [...new Set(collectComposerModelMentions(text).map((mention) => mention.source))].sort();
 }
 
 /** The skills `text` may name, so one message's pattern does not carry the provider's whole list. */
@@ -124,10 +119,7 @@ export function mentionLinkPattern(
     );
   }
   if (models.length > 0) {
-    // LRM and RLM can open a paragraph whose first word runs against the text direction.
-    patterns.push(
-      `(?<![^\\s,(\\["'\\u200E\\u200F])(?:${alternatives(models.map((model) => model.source))})(?=$|[\\s,"']|[.;:!?\\)\\]]+(?=$|[\\s,"']))`,
-    );
+    patterns.push(modelMentionLinkPattern(models.map((model) => model.source)));
   }
   return patterns.length === 0 ? null : patterns.map((pattern) => `(?:${pattern})`).join("|");
 }
