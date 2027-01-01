@@ -150,8 +150,8 @@ const AssetClaimsSchema = Schema.Union([
     kind: Schema.Literal("media-file-exact"),
     filePath: Schema.String,
     download: Schema.optionalKey(Schema.Boolean),
-    /** An HTML page that may also load supported files from its own folder. */
-    loadsFolder: Schema.optionalKey(Schema.Boolean),
+    /** The path an HTML page was opened by. Set when it may load files from its own folder. */
+    openedPath: Schema.optionalKey(Schema.String),
     device: Schema.String,
     inode: Schema.String,
     expiresAt: Schema.Number,
@@ -411,27 +411,13 @@ const resolveCanonicalWorkspaceFileForRequest = (input: {
     Effect.orElseSucceed(() => null),
   );
 
-// Every refresh of an open preview mints a URL, so this reads the disk only for a path with links.
-const mayLoadPreviewFolder = Effect.fn("AssetAccess.mayLoadPreviewFolder")(function* (
-  requestedPath: string,
-  canonicalFile: string,
-) {
-  const path = yield* Path.Path;
-  if (
-    !/\.html?$/i.test(canonicalFile) ||
-    isNetworkPath(requestedPath) ||
-    isNetworkPath(canonicalFile) ||
-    path.basename(canonicalFile).startsWith(".")
-  ) {
-    return false;
-  }
-  if (requestedPath === canonicalFile) return true;
-  // A page that is itself a link must not open up its target's folder.
-  return (
-    path.basename(requestedPath) === path.basename(canonicalFile) &&
-    (yield* canonicalPath(path.dirname(requestedPath))) === path.dirname(canonicalFile)
-  );
-});
+// Every refresh of an open preview mints a URL, so what needs the disk waits for an asset request.
+const mayLoadPreviewFolder = (requestedPath: string, canonicalFile: string, path: Path.Path) =>
+  /\.html?$/i.test(canonicalFile) &&
+  !isNetworkPath(requestedPath) &&
+  !isNetworkPath(canonicalFile) &&
+  !path.basename(canonicalFile).startsWith(".") &&
+  path.basename(requestedPath) === path.basename(canonicalFile);
 
 const directoryId = (info: FileSystem.File.Info) =>
   info.type === "Directory" && Option.isSome(info.ino) && info.ino.value !== 0n
@@ -535,16 +521,14 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
     const loadsFolder =
       !download &&
       input.allowHtmlDependencies === true &&
-      (yield* mayLoadPreviewFolder(requestedPath, canonicalFile).pipe(
-        Effect.orElseSucceed(() => false),
-      ));
+      mayLoadPreviewFolder(requestedPath, canonicalFile, path);
     return {
       claims: {
         version: 1 as const,
         kind: "media-file-exact" as const,
         filePath: canonicalFile,
         ...(download ? { download: true } : {}),
-        ...(loadsFolder ? { loadsFolder: true } : {}),
+        ...(loadsFolder ? { openedPath: requestedPath } : {}),
         ...opened.identity,
         expiresAt: input.expiresAt,
       },
@@ -1217,8 +1201,13 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   const path = yield* Path.Path;
   if (claims.kind === "media-file-exact") {
     if (decodedPath !== path.basename(claims.filePath)) {
-      if (!claims.loadsFolder || !isPreviewDependencyPath(decodedPath, path)) return null;
+      if (!claims.openedPath || !isPreviewDependencyPath(decodedPath, path)) return null;
       const directory = path.dirname(claims.filePath);
+      // A page that is itself a link must not open up its target's folder.
+      const openedDirectory = yield* canonicalPath(path.dirname(claims.openedPath)).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (openedDirectory !== directory) return null;
       if (yield* isBroadDirectory(directory).pipe(Effect.orElseSucceed(() => true))) return null;
       // Only serve the folder while the signed page is still in it.
       const pageExists = yield* openMediaFile(claims.filePath, claims).pipe(

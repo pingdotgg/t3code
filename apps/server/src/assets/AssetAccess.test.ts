@@ -1073,6 +1073,20 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           path: yield* fs.realPath(path.join(root, "templates", "page.html")),
         });
         expect(yield* resolveAsset(linkedToken, "app.js")).toMatchObject({ kind: "file" });
+
+        // An absolute page reached through a link keeps to itself, even under the same name.
+        yield* fs.writeFileString(path.join(root, "templates", "app.js"), "fixture");
+        yield* fs.remove(path.join(site, "page.html"));
+        yield* fs.symlink(path.join(root, "templates", "page.html"), path.join(site, "page.html"));
+        const absoluteLink = yield* tokenFor("page.html", "media-file");
+        expect(yield* resolveAsset(absoluteLink, "page.html")).toMatchObject({ kind: "file" });
+        expect(yield* resolveAsset(absoluteLink, "app.js")).toBeNull();
+
+        // A link further up the path does not stop the page from loading its files.
+        yield* fs.symlink(root, path.join(root, "alias"));
+        yield* fs.writeFileString(path.join(site, "other.html"), "fixture");
+        const throughAlias = yield* tokenFor("../alias/site/other.html", "media-file");
+        expect(yield* resolveAsset(throughAlias, "app.js")).toMatchObject({ kind: "file" });
         expect(yield* resolveAsset(linkedToken, "main.js")).toBeNull();
       }).pipe(Effect.provide(layerTest)),
   );
