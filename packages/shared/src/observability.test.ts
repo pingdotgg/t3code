@@ -313,7 +313,9 @@ describe("observability", () => {
           Effect.withSpan("GET", { kind: "server" }),
           Effect.provideService(Tracer.Tracer, tracer),
         );
-        yield* Effect.die(new Error(`RequestParseError (GET ${url})`)).pipe(
+        yield* Effect.die(
+          new Error(`RequestParseError (GET ${url}) https://login.tailscale.com/a/approval-secret`),
+        ).pipe(
           Effect.tapCause((cause) => Effect.logError(cause)),
           Effect.withSpan("DeviceHubProxy.proxyWebSocket"),
           Effect.provideService(Tracer.Tracer, tracer),
@@ -336,6 +338,7 @@ describe("observability", () => {
         for (const text of [written, ...exported]) {
           assert.notInclude(text, "ticket-secret");
           assert.notInclude(text, "proof-secret");
+          assert.notInclude(text, "approval-secret");
         }
         assert.include(written, "wsTicket=<redacted>&dpop=<redacted>&clientSurface=web");
         assert.include(exported.join("\n"), "effect.cause");

@@ -2047,6 +2047,15 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     ),
     Effect.tapError((cause) =>
       Effect.gen(function* () {
+        // Reading the remote log signs in again, which would wait on another check.
+        if (tailscaleCheck.url !== null) {
+          yield* Effect.logWarning("ssh.tunnel.ready.failed", {
+            ...sshTargetLogFields(input.resolvedTarget),
+            pid: child.pid,
+            message: redactTailscaleCheckUrls(cause.message),
+          });
+          return;
+        }
         const net = yield* NetService.NetService;
         const processRunningExit = yield* Effect.exit(child.isRunning);
         const localPortAvailableExit = yield* Effect.exit(

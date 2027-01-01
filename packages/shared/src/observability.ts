@@ -420,9 +420,13 @@ function spanToTraceRecord(span: SerializableSpan): EffectTraceRecord {
 
 // WebSocket tickets and their DPoP proofs ride in URL queries and stay valid after the request.
 const URL_CREDENTIAL_PARAMS = /(^|[?&"\s])(wsTicket|dpop)=[^&#"\\\s]*/g;
+// ssh errors carry Tailscale's approval link so the user can open it.
+const TAILSCALE_APPROVAL_TOKEN = /(https:\/\/login\.tailscale\.com\/a\/)[\w-]+/g;
 
 const redactUrlCredentials = (text: string) =>
-  text.replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>");
+  text
+    .replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>")
+    .replace(TAILSCALE_APPROVAL_TOKEN, "$1<redacted>");
 
 export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: TraceSinkOptions) {
   const sink = yield* makeAsyncRotatingFileSink({
