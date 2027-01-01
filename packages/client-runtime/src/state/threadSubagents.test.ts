@@ -7,7 +7,11 @@ import type {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
-import { deriveThreadSubagentsOverview, resolveSubagentStopTarget } from "./threadSubagents.ts";
+import {
+  deriveThreadSubagentsOverview,
+  omittedSubagents,
+  resolveSubagentStopTarget,
+} from "./threadSubagents.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
@@ -60,6 +64,35 @@ const stopAgent = {
   runId: RunId.make("run"),
   nativeTaskRef: null,
 };
+
+it("a left-out subagent that another read loads is no longer counted as left out", () => {
+  const parent = ThreadId.make("parent");
+  const child = (id: string, date: string) => {
+    const time = at(`${date}T00:00:00.000Z`);
+    return {
+      id: ThreadId.make(id),
+      createdAt: time,
+      updatedAt: time,
+      lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
+    } as never;
+  };
+  // The turns name an older one than those the read left out.
+  const shown = [child("named", "2026-06-01"), child("latest", "2026-06-10")];
+  const read = {
+    snapshotSequence: 1,
+    threads: shown,
+    omittedSubagentCount: 2,
+    omittedFailedSubagentIds: [ThreadId.make("failed")],
+  };
+  const both = { count: 2, failedCount: 1 };
+  expect(omittedSubagents(parent, read, shown)).toEqual(both);
+  // One that starts later was never left out.
+  expect(omittedSubagents(parent, read, [...shown, child("new", "2026-06-20")])).toEqual(both);
+  expect(omittedSubagents(parent, read, [...shown, child("failed", "2026-06-02")])).toEqual({
+    count: 1,
+    failedCount: 0,
+  });
+});
 
 describe("resolveSubagentStopTarget", () => {
   it.each(["pending", "running", "waiting"] as const)(

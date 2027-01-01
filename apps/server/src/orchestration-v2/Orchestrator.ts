@@ -285,6 +285,7 @@ import {
   type ActiveThreadPage,
   type ActiveThreadPageQuery,
   type OlderSettledThreadsQuery,
+  type OtherSubagentsSummary,
   type ShellSnapshotOptions,
   isQuietRunForShell,
   isSilentRunForShell,
@@ -853,10 +854,11 @@ export interface OrchestratorV2Shape {
     OrchestratorV2Error
   >;
   readonly countThreads: () => Effect.Effect<number, OrchestratorV2Error>;
-  readonly countOtherSubagents: (
+  readonly summarizeOtherSubagents: (
     threadId: ThreadId,
-    relatedThreadIds: ReadonlyArray<ThreadId>,
-  ) => Effect.Effect<number, OrchestratorV2Error>;
+    exceptThreadIds: ReadonlyArray<ThreadId>,
+    listFailures: boolean,
+  ) => Effect.Effect<OtherSubagentsSummary, OrchestratorV2Error>;
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
     OrchestratorV2Error
@@ -23188,10 +23190,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     countThreads: Effect.fn("OrchestratorV2.countThreads")(function () {
       return projectionStore.countThreads().pipe(Effect.mapError(shellProjectionError));
     }),
-    countOtherSubagents: Effect.fn("OrchestratorV2.countOtherSubagents")(
-      function (threadId, relatedThreadIds) {
+    summarizeOtherSubagents: Effect.fn("OrchestratorV2.summarizeOtherSubagents")(
+      function (threadId, exceptThreadIds, listFailures) {
         return projectionStore
-          .countOtherSubagents(threadId, relatedThreadIds)
+          .summarizeOtherSubagents(threadId, exceptThreadIds, listFailures)
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),

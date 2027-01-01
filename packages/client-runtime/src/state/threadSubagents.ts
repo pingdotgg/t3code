@@ -4,6 +4,7 @@ import {
   canStopNativeSubagent,
   isOrchestrationV2WorkActive,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
@@ -404,6 +405,49 @@ export function hasSettledDelegatedChild(
   );
 }
 
+const isDirectSubagent = ({ lineage }: OrchestrationV2ThreadShell, parentId: ThreadId) =>
+  lineage.parentThreadId === parentId &&
+  lineage.relationshipToParent === "subagent" &&
+  lineage.sideChat !== true;
+
+const NO_OMITTED_SUBAGENTS = { count: 0, failedCount: 0 };
+
+/**
+ * The direct subagents an open thread's read left out and no merged row shows. Another read, such
+ * as an open subagent's own, can have brought some of them in since.
+ */
+export function omittedSubagents(
+  threadId: ThreadId,
+  read: OrchestrationV2ThreadFamily | null | undefined,
+  shells: ReadonlyArray<OrchestrationV2ThreadShell>,
+): { readonly count: number; readonly failedCount: number } {
+  const omitted = read?.omittedSubagentCount ?? 0;
+  if (!read || omitted === 0) return NO_OMITTED_SUBAGENTS;
+  const answered = new Set(read.threads.map((thread) => thread.id));
+  // The read takes the latest ones, so those it left out were created before its newest. A
+  // subagent that started since is newer.
+  let newest = Number.NEGATIVE_INFINITY;
+  for (const thread of read.threads) {
+    if (isDirectSubagent(thread, threadId)) {
+      newest = Math.max(newest, DateTime.toEpochMillis(thread.updatedAt));
+    }
+  }
+  const shown = new Set<ThreadId>();
+  for (const shell of shells) {
+    if (
+      isDirectSubagent(shell, threadId) &&
+      !answered.has(shell.id) &&
+      DateTime.toEpochMillis(shell.createdAt) <= newest
+    ) {
+      shown.add(shell.id);
+    }
+  }
+  return {
+    count: Math.max(0, omitted - shown.size),
+    failedCount: (read.omittedFailedSubagentIds ?? []).filter((id) => !shown.has(id)).length,
+  };
+}
+
 /** Lightweight check for whether a thread has any non-rolled-back subagents across all turns. */
 export function hasAnyThreadSubagents(input: {
   readonly currentThreadId: ThreadId;
@@ -440,9 +484,7 @@ export function hasAnyThreadSubagents(input: {
     (shell) =>
       shell.id !== input.currentThreadId &&
       !rolledBackOnlyChildThreadIds.has(shell.id) &&
-      shell.lineage.parentThreadId === input.currentThreadId &&
-      shell.lineage.relationshipToParent === "subagent" &&
-      shell.lineage.sideChat !== true,
+      isDirectSubagent(shell, input.currentThreadId),
   );
 }
 

@@ -45,6 +45,7 @@ export const threadFamilies = createThreadFamilyAtoms(
     relatedThreadIdsAtom: (ref) => environmentThreadDetails.relatedThreadIdsAtom(ref),
     // Lineage counts and lists them.
     otherSubagentLimit: 100,
+    listOmittedFailures: true,
   },
 );
 export const olderSettledThreads = createOlderSettledThreadAtoms(

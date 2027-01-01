@@ -390,7 +390,6 @@ describe("createThreadFamilyAtoms", () => {
           Effect.andThen(Effect.yieldNow),
         ),
       status: () => threadFamilyRead(registry.get(open)),
-      omitted: () => registry.get(families.omittedSubagentCountAtom(TARGET.environmentId, parent)),
       mergedIds: () =>
         registry.get(families.snapshotAtom(TARGET.environmentId))?.threads.map(({ id }) => id),
     };
@@ -401,20 +400,22 @@ describe("createThreadFamilyAtoms", () => {
     () =>
       Effect.gen(function* () {
         const h = yield* openThreadHarness({ relatedThreadFamilies: true });
-        // The first read does not wait for the thread's own turns.
+        // The first read does not wait for the thread's own turns, and what they name waits for it.
         expect(yield* Queue.take(h.requests)).toEqual([]);
+        h.name("running");
+        expect(yield* Queue.size(h.requests)).toBe(0);
         yield* h.reply({
           snapshotSequence: 3,
           threads: [row("parent"), row("a")],
           omittedSubagentCount: 1,
         });
         expect(h.mergedIds()).toEqual(["parent", "running", "a"]);
-        expect(h.omitted()).toBe(1);
 
-        h.name("running");
+        // The answer already has a thread the turns name, or the shell lists it.
+        h.name("running", "a");
         expect(h.status()).toBe("settled");
-        h.name("running", "old");
-        expect(yield* Queue.take(h.requests)).toEqual(["old", "running"]);
+        h.name("running", "a", "old");
+        expect(yield* Queue.take(h.requests)).toEqual(["a", "old", "running"]);
         expect(h.status()).toBe("pending");
         expect(h.mergedIds()).toEqual(["parent", "running", "a"]);
         yield* h.reply({
@@ -427,7 +428,7 @@ describe("createThreadFamilyAtoms", () => {
         // Removing the one other subagent it read brings in the one it left out.
         h.remove("a", 6);
         expect(h.mergedIds()).toEqual(["parent", "running", "old"]);
-        expect(yield* Queue.take(h.requests)).toEqual(["old", "running"]);
+        expect(yield* Queue.take(h.requests)).toEqual(["a", "old", "running"]);
         yield* h.reply({ snapshotSequence: 6, threads: [row("parent"), row("old"), row("b")] });
         expect(h.mergedIds()).toEqual(["parent", "running", "old", "b"]);
         h.remove("b", 8);

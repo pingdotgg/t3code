@@ -3843,9 +3843,41 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
       [...(yield* related(id("wide"), [id("wide-1"), id("wide-2"), id("other-child")]))],
       [id("wide"), id("wide-1"), id("wide-2"), id("wide-3")],
     );
-    assert.equal(yield* store.countOtherSubagents(id("wide"), [id("wide-1")]), 2);
-    assert.equal(yield* store.countOtherSubagents(id("wide-1"), []), 0);
-    assert.equal(yield* store.countOtherSubagents(id("cased"), []), 0);
+    // Its forks come along, however old: the shell leaves out older settled ones.
+    const fork = payloadOf({ name: "wide-fork", parent: "wide", root: "wide" });
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:family:wide-fork",
+        { ...fork, lineage: { ...fork.lineage, relationshipToParent: "fork" } },
+        now,
+      ),
+    );
+    assert.include(yield* related(id("wide"), []), id("wide-fork"));
+    const addRun = (name: string, ordinal: number, status: "failed" | "completed") =>
+      store.apply(
+        runEvent(
+          `event:family:${name}:run:${ordinal}`,
+          "run.created",
+          makeRun(id(name), RunId.make(`run:family:${name}:${ordinal}`), now, {
+            userMessageId: MessageId.make(`message:family:${name}:${ordinal}`),
+            rootNodeId: NodeId.make(`node:family:${name}:${ordinal}`),
+            ordinal,
+            status,
+            completedAt: now,
+          }),
+        ),
+      );
+    yield* addRun("wide-2", 1, "failed");
+    // A row shows its latest run.
+    yield* addRun("wide-3", 1, "failed");
+    yield* addRun("wide-3", 2, "completed");
+    assert.deepEqual(yield* store.summarizeOtherSubagents(id("wide"), [id("wide-1")], true), {
+      count: 2,
+      failedThreadIds: [id("wide-2")],
+    });
+    for (const name of ["wide-1", "cased"]) {
+      assert.equal((yield* store.summarizeOtherSubagents(id(name), [], true)).count, 0);
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 

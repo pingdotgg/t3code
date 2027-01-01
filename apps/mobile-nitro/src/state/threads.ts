@@ -112,7 +112,8 @@ export const threadFamilies = createThreadFamilyAtoms(
   environmentShell.stateAtom,
   {
     relatedThreadIdsAtom: (ref) => environmentThreadDetails.relatedThreadIdsAtom(ref),
-    otherSubagentLimit: 1,
+    // Enough that the turns on screen seldom name one it lacks, which takes another read.
+    otherSubagentLimit: 20,
   },
 );
 export const threadEnvironment = createThreadEnvironmentAtoms(

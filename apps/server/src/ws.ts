@@ -3105,32 +3105,45 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
         return { snapshotSequence, threads: [...threads.threads, ...threads.archivedThreads] };
       },
     );
-    const withOmittedSubagentCount = Effect.fn("ws.orchestrationV2.withOmittedSubagentCount")(
-      function* (
-        family: Pick<OrchestrationV2ThreadFamily, "snapshotSequence" | "threads">,
-        input: OrchestrationV2GetThreadFamilyInput,
-      ) {
-        if (input.relatedThreadIds === undefined) return family;
-        const related = new Set(input.relatedThreadIds);
-        const others = family.threads.filter(
-          ({ id, lineage }) => lineage.parentThreadId === input.threadId && !related.has(id),
-        ).length;
-        // Below the limit there are no more, so only a thread with many subagents counts them.
-        if (others < (input.otherSubagentLimit ?? 1)) return family;
-        const count = yield* threadManagement
-          .countOtherSubagents(input.threadId, input.relatedThreadIds)
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new OrchestrationV2GetShellSnapshotError({
-                  message: "Failed to load the thread family",
-                  cause,
-                }),
-            ),
-          );
-        return count > others ? { ...family, omittedSubagentCount: count - others } : family;
-      },
-    );
+    const withOmittedSubagents = Effect.fn("ws.orchestrationV2.withOmittedSubagents")(function* (
+      family: Pick<OrchestrationV2ThreadFamily, "snapshotSequence" | "threads">,
+      input: OrchestrationV2GetThreadFamilyInput,
+    ) {
+      if (input.relatedThreadIds === undefined) return family;
+      const related = new Set(input.relatedThreadIds);
+      const others = family.threads.filter(
+        ({ id, lineage }) =>
+          lineage.parentThreadId === input.threadId &&
+          lineage.relationshipToParent === "subagent" &&
+          lineage.sideChat !== true &&
+          !related.has(id),
+      ).length;
+      // Below the limit there are no more, so only a thread with many subagents looks for them.
+      if (others < (input.otherSubagentLimit ?? 1)) return family;
+      const omitted = yield* threadManagement
+        .summarizeOtherSubagents(
+          input.threadId,
+          [...related, ...family.threads.map(({ id }) => id)],
+          input.listOmittedFailures === true,
+        )
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestrationV2GetShellSnapshotError({
+                message: "Failed to load the thread family",
+                cause,
+              }),
+          ),
+        );
+      if (omitted.count === 0) return family;
+      return {
+        ...family,
+        omittedSubagentCount: omitted.count,
+        ...(omitted.failedThreadIds.length === 0
+          ? {}
+          : { omittedFailedSubagentIds: omitted.failedThreadIds }),
+      };
+    });
     return OrchestrationReadWsRpcGroup.of({
       [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>
         readOmittableShellRows(
@@ -3147,7 +3160,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
           },
           "Failed to load the thread family",
         ).pipe(
-          Effect.flatMap((family) => withOmittedSubagentCount(family, input)),
+          Effect.flatMap((family) => withOmittedSubagents(family, input)),
           Effect.map((family) => ({
             ...family,
             ...(input.compactShell === true ? { compactShell: true as const } : {}),

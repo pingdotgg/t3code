@@ -50,6 +50,7 @@ import { translatableError } from "@t3tools/client-runtime/errors";
 import {
   hasAnyThreadSubagents,
   hasSettledDelegatedChild,
+  omittedSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 
@@ -783,21 +784,31 @@ export function useExcludedSubagentIds(ref: ScopedThreadRef | null) {
   );
 }
 
-const NO_OMITTED_SUBAGENTS_ATOM = Atom.make(0);
+const NO_OMITTED_SUBAGENTS = { count: 0, failedCount: 0 };
+
+const omittedSubagentsAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) =>
+    get(threadNeedsFamilyAtomFamily(key))
+      ? omittedSubagents(
+          ref.threadId,
+          get(threadFamilies.openThreadRowsAtom(ref.environmentId, ref.threadId))?.[0],
+          get(environmentThreadShells.descendantSubagentsAtom(ref)),
+        )
+      : NO_OMITTED_SUBAGENTS,
+  ).pipe(Atom.withEquality(Equal.equals), Atom.withLabel(`web-thread-omitted-subagents:${key}`));
+});
 
 /** Direct subagents no loaded row shows yet. `listAll` loads them. */
-export function useOmittedSubagentCount(ref: ScopedThreadRef, listAll: boolean): number {
-  const needsFamily = useAtomValue(threadNeedsFamilyAtomFamily(threadKey(ref)));
+export function useOmittedSubagents(ref: ScopedThreadRef, listAll: boolean) {
+  const key = threadKey(ref);
+  const needsFamily = useAtomValue(threadNeedsFamilyAtomFamily(key));
   useAtomMount(
     needsFamily && listAll
       ? threadFamilies.mountAtom(ref.environmentId, ref.threadId, "lineage")
       : NO_FAMILY_MOUNT_ATOM,
   );
-  return useAtomValue(
-    needsFamily
-      ? threadFamilies.omittedSubagentCountAtom(ref.environmentId, ref.threadId)
-      : NO_OMITTED_SUBAGENTS_ATOM,
-  );
+  return useAtomValue(omittedSubagentsAtomFamily(key));
 }
 
 const threadHasSubagentsAtomFamily = Atom.family((key: string) => {

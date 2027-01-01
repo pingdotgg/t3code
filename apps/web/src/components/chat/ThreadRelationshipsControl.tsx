@@ -75,7 +75,7 @@ import {
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
   useExcludedSubagentIds,
-  useOmittedSubagentCount,
+  useOmittedSubagents,
   useThreadHasSubagents,
 } from "../../state/entities";
 import {
@@ -194,7 +194,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
   readonly label: string | null;
   readonly rows: ReadonlyArray<Row>;
   /** Rows that load once the group expands. */
-  readonly omittedCount?: number;
+  readonly omitted?: ReturnType<typeof useOmittedSubagents>;
   readonly expanded: boolean;
   readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
   readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
@@ -203,10 +203,11 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
   const expanded = props.onExpandedChange ? props.expanded : uncontrolledExpanded;
   const [visibleCount, setVisibleCount] = useState(THREAD_LINEAGE_INITIAL_COUNT);
   const { visibleRows, hiddenCount } = resolveThreadLineageWindow(props.rows, visibleCount);
-  const failedCount = props.rows.filter((row) => {
-    const status = lineageRowStatus(row);
-    return status === "failed" || status === "error";
-  }).length;
+  const failedCount =
+    props.rows.filter((row) => {
+      const status = lineageRowStatus(row);
+      return status === "failed" || status === "error";
+    }).length + (props.omitted?.failedCount ?? 0);
   if (props.rows.length === 0) return null;
   return (
     <div>
@@ -232,7 +233,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
           ) : null}
           {expanded ? null : (
             <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
-              {props.rows.length + (props.omittedCount ?? 0)}
+              {props.rows.length + (props.omitted?.count ?? 0)}
             </span>
           )}
           <ChevronDownIcon
@@ -630,7 +631,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const [expandedPreviousKey, setExpandedPreviousKey] = useState<string | null>(null);
   const threadScopeKey = scopedThreadKey(ref);
   const previousExpanded = expandedPreviousKey === threadScopeKey;
-  const omittedSubagentCount = useOmittedSubagentCount(ref, props.showLineage && previousExpanded);
+  const omitted = useOmittedSubagents(ref, props.showLineage && previousExpanded);
   // Derive graphs after hooks to preserve their compiler cache.
   const providers = providersByEnvironment.get(props.environmentId);
   const derivedProviderEntries = deriveProviderInstanceEntries(providers ?? []);
@@ -808,7 +809,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     id: string;
     label: string | null;
     rows: ReadonlyArray<LineageRow>;
-    omittedCount?: number;
+    omitted?: ReturnType<typeof useOmittedSubagents>;
     expanded: boolean;
   }> = [
     { id: "related", label: null, rows: related, expanded: true },
@@ -817,7 +818,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       id: "previous",
       label: gt`Previous agents`,
       rows: [...previous, ...remotePrevious],
-      omittedCount: omittedSubagentCount,
+      omitted,
       expanded: previousExpanded,
     },
   ];

@@ -121,6 +121,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
     ) => Atom.Atom<ReadonlyArray<ThreadId> | null>;
     /** How many of its other direct subagents to read with it. */
     readonly otherSubagentLimit: number;
+    /** For a client that shows how many of the rest failed. */
+    readonly listOmittedFailures?: boolean;
   },
 ) {
   const shellStateValue = (state: AsyncResult.AsyncResult<EnvironmentShellState, E>) =>
@@ -196,6 +198,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
         threadId: input.threadId,
         relatedThreadIds: input.relatedThreadIds,
         otherSubagentLimit: openThread?.otherSubagentLimit ?? 1,
+        ...(openThread?.listOmittedFailures ? { listOmittedFailures: true } : {}),
         omitSubagentIssues: true,
         compactShell: true,
         compactIds: true,
@@ -240,20 +243,22 @@ export function createThreadFamilyAtoms<R, ER, E>(
       let query = previous?.query;
       const answer = query === undefined ? null : get(query);
       const read = answer !== null && AsyncResult.isSuccess(answer) ? answer.value : undefined;
-      // A server that cannot narrow the family has sent all of it, so nothing is left to read.
-      if (read !== null) {
+      let again = query === undefined;
+      // A read in flight usually brings the threads named meanwhile, so they wait for its answer.
+      // A server that cannot narrow the family answers null and has sent all of it.
+      if (read && answer?.waiting === false) {
         const added = related.filter((id) => !known.has(id));
-        // A subagent that starts while the thread is open is in the shell already.
-        let again =
-          added.length > 0 &&
-          !shellLists(shellStateValue(get.once(shellStateAtom(environmentId))), added);
-        if (added.length > 0) known = new Set([...known, ...added]);
+        if (added.length > 0) {
+          const answered = new Set(read.threads.map((thread) => thread.id));
+          const lacking = added.filter((id) => !answered.has(id));
+          // A subagent that starts while the thread is open is in the shell already.
+          again =
+            lacking.length > 0 &&
+            !shellLists(shellStateValue(get.once(shellStateAtom(environmentId))), lacking);
+          known = new Set([...known, ...added]);
+        }
         // A removal can make room for a subagent this read left out.
-        if (
-          read !== undefined &&
-          answer?.waiting === false &&
-          (read.omittedSubagentCount ?? 0) > 0
-        ) {
+        if ((read.omittedSubagentCount ?? 0) > 0) {
           const latest = Math.max(read.snapshotSequence, afterRemoval);
           for (const sequence of removedAt?.values() ?? []) {
             if (sequence > latest && sequence > afterRemoval) {
@@ -262,14 +267,14 @@ export function createThreadFamilyAtoms<R, ER, E>(
             }
           }
         }
-        if (query === undefined || again) {
-          query = openThreadQueryAtom({
-            environmentId,
-            input: { threadId, generation, relatedThreadIds: [...known].sort(), afterRemoval },
-          });
-        }
       }
-      const current = get(query!);
+      if (query === undefined || again) {
+        query = openThreadQueryAtom({
+          environmentId,
+          input: { threadId, generation, relatedThreadIds: [...known].sort(), afterRemoval },
+        });
+      }
+      const current = get(query);
       const result =
         AsyncResult.isSuccess(current) && current.value === null
           ? get(familyAtom(key))
@@ -278,7 +283,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
       // The rows of the last read stay until the next one answers.
       const rows =
         family === null || previous?.rows?.[0] === family ? (previous?.rows ?? null) : [family];
-      return { generation, known, afterRemoval, query: query!, result, rows };
+      return { generation, known, afterRemoval, query, result, rows };
     }).pipe(Atom.withLabel(`environment-open-thread-state:${key}`));
   });
   const openThreadAtom = Atom.family((key: string) =>
@@ -314,18 +319,6 @@ export function createThreadFamilyAtoms<R, ER, E>(
       return family === null ? null : [family];
     }).pipe(Atom.withLabel(`environment-thread-family-rows:${key}`)),
   );
-
-  const omittedSubagentCountAtom = Atom.family((key: string) => {
-    const [environmentId] = JSON.parse(key) as [EnvironmentId, ThreadId];
-    return Atom.make((get) => {
-      const omitted = get(openThreadStateAtom(key))?.rows?.[0]?.omittedSubagentCount ?? 0;
-      const wholeFamilyShown =
-        omitted > 0 &&
-        get(mountsAtom(environmentId)).has(`family:${key}`) &&
-        get(familyRowsAtom(key)) !== null;
-      return wholeFamilyShown ? 0 : omitted;
-    }).pipe(Atom.withLabel(`environment-open-thread-omitted-subagents:${key}`));
-  });
 
   /**
    * Merges `rows` behind the shell rows until the returned release runs. Reads read under `key`
@@ -543,9 +536,9 @@ export function createThreadFamilyAtoms<R, ER, E>(
      */
     openThreadAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
       openThreadAtom(familyKey(environmentId, threadId)),
-    /** Direct subagents `openThreadAtom` left out, 0 while the whole family is merged. */
-    omittedSubagentCountAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
-      omittedSubagentCountAtom(familyKey(environmentId, threadId)),
+    /** `openThreadAtom`'s last answer, held while it reads again. */
+    openThreadRowsAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
+      openThreadRowsAtom(familyKey(environmentId, threadId)),
     /** Atom that keeps `openThreadAtom`'s rows merged while it has a subscriber. */
     openThreadMountAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
       openThreadMountAtom(familyKey(environmentId, threadId)),

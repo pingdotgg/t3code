@@ -4861,12 +4861,14 @@ export type OrchestrationV2SubscribeShellInput = typeof OrchestrationV2Subscribe
 export const OrchestrationV2GetThreadFamilyInput = Schema.Struct({
   threadId: ThreadId,
   /**
-   * Returns only what an open thread shows of its family: itself, its ancestors, these members, and
-   * up to `otherSubagentLimit` more of its direct subagents. Send only to servers that advertise
+   * Returns only what an open thread shows of its family: itself, its ancestors, its forks, these
+   * members, and its latest `otherSubagentLimit` other direct subagents. Send only to servers that advertise
    * `relatedThreadFamilies`; older ones return the whole family.
    */
   relatedThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
   otherSubagentLimit: Schema.optionalKey(NonNegativeInt),
+  /** Names the failed ones among the direct subagents a `relatedThreadIds` read leaves out. */
+  listOmittedFailures: Schema.optionalKey(Schema.Boolean),
   /**
    * Leaves `issues` off every subagent but the requested thread. Subagents from older servers each
    * hold a copy of their parent's links.
@@ -4888,6 +4890,7 @@ export const OrchestrationV2ThreadFamily = withCompactShellWire(
     threads: Schema.Array(OrchestrationV2ThreadShell),
     /** Direct subagents a `relatedThreadIds` read left out. Absent when it has them all. */
     omittedSubagentCount: Schema.optionalKey(NonNegativeInt),
+    omittedFailedSubagentIds: Schema.optionalKey(Schema.Array(ThreadId)),
     compactShell: CompactShellMarker,
     idTable: IdTableMarker,
   }),

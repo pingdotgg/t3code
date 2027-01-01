@@ -852,6 +852,11 @@ export interface ProjectionTimelinePage {
   readonly hasEarlier: boolean;
 }
 
+export interface OtherSubagentsSummary {
+  readonly count: number;
+  readonly failedThreadIds: ReadonlyArray<ThreadId>;
+}
+
 export interface ShellSnapshotOptions {
   readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
@@ -864,8 +869,8 @@ export interface ShellSnapshotOptions {
    */
   readonly familyOf?: ThreadId;
   /**
-   * Narrows `familyOf` to that thread, its ancestors, these members, and its latest
-   * `otherSubagentLimit` direct subagents besides these.
+   * Narrows `familyOf` to that thread, its ancestors, its direct forks, these members, and its
+   * latest `otherSubagentLimit` direct subagents besides these.
    */
   readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
   readonly otherSubagentLimit?: number;
@@ -1093,11 +1098,12 @@ export interface ProjectionStoreV2Shape {
   >;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
-  /** A thread's active direct subagents besides these. */
-  readonly countOtherSubagents: (
+  /** A thread's active direct subagents besides these, and which of them failed if asked. */
+  readonly summarizeOtherSubagents: (
     threadId: ThreadId,
-    relatedThreadIds: ReadonlyArray<ThreadId>,
-  ) => Effect.Effect<number, ProjectionStoreV2Error>;
+    exceptThreadIds: ReadonlyArray<ThreadId>,
+    listFailures: boolean,
+  ) => Effect.Effect<OtherSubagentsSummary, ProjectionStoreV2Error>;
   readonly findWelcomeThreadId: (
     projectId: ProjectId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
@@ -13938,7 +13944,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // Most threads are alone in their family, and the first read says so. The second scans active
     // threads in an index that holds every field read, so thousands of siblings parse no payloads.
-    const otherSubagents = (threadId: ThreadId, related: string) => sql`
+    const otherChildren = (threadId: ThreadId, related: string) => sql`
       FROM (
         SELECT COUNT(*) AS members FROM (
           SELECT 1 FROM orchestration_v2_projection_threads t
@@ -13957,10 +13963,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND t.deleted_at IS NULL
         AND t.archived_at IS NULL
         AND ${indexedField("$.lineage.parentThreadId")} = ${threadId}
-        AND ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
-        AND ${indexedField("$.lineage.sideChat")} IS NOT 1
         AND t.thread_id NOT IN (SELECT value FROM json_each(${related}))
     `;
+    const isSubagentChild = sql`(${indexedField("$.lineage.relationshipToParent")} IS 'subagent'
+      AND ${indexedField("$.lineage.sideChat")} IS NOT 1)`;
 
     const relatedFamilyThreadIds = (
       familyOf: ThreadId,
@@ -13976,14 +13982,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM ancestry
           CROSS JOIN orchestration_v2_projection_threads member
             ON member.thread_id = ancestry.thread_id
+        ), children AS MATERIALIZED (
+          SELECT t.thread_id, t.updated_at, ${isSubagentChild} AS is_subagent
+          ${otherChildren(familyOf, related)}
         )
         SELECT thread_id FROM ancestry WHERE thread_id IS NOT NULL
         UNION ALL
         SELECT value FROM json_each(${related})
         UNION ALL
+        SELECT thread_id FROM children WHERE NOT is_subagent
+        UNION ALL
         SELECT thread_id FROM (
-          SELECT t.thread_id ${otherSubagents(familyOf, related)}
-          ORDER BY t.updated_at DESC, t.thread_id DESC
+          SELECT thread_id FROM children WHERE is_subagent
+          ORDER BY updated_at DESC, thread_id DESC
           LIMIT ${otherSubagentLimit}
         )
       `;
@@ -15704,14 +15715,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0]?.count ?? 0;
     }, Effect.mapError(shellSnapshotReadError));
 
-    const countOtherSubagents = Effect.fn("ProjectionStore.countOtherSubagents")(function* (
+    const summarizeOtherSubagents = Effect.fn("ProjectionStore.summarizeOtherSubagents")(function* (
       threadId: ThreadId,
-      relatedThreadIds: ReadonlyArray<ThreadId>,
+      exceptThreadIds: ReadonlyArray<ThreadId>,
+      listFailures: boolean,
     ) {
-      const rows = yield* sql<{ readonly count: number }>`
-        SELECT COUNT(*) AS count ${otherSubagents(threadId, encodeIdList(relatedThreadIds))}
+      const others = sql`
+        ${otherChildren(threadId, encodeIdList(exceptThreadIds))} AND ${isSubagentChild}
       `;
-      return rows[0]?.count ?? 0;
+      const counts = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count ${others}`;
+      const count = counts[0]?.count ?? 0;
+      if (count === 0 || !listFailures) return { count, failedThreadIds: [] };
+      // Few threads have a failed run, and only those look up the run their shell presents.
+      const failed = yield* sql<{ readonly thread_id: string }>`
+        SELECT t.thread_id ${others}
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs r
+              INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+            WHERE r.thread_id = t.thread_id AND r.status = 'failed'
+          )
+          AND (
+            SELECT presented.status FROM orchestration_v2_projection_runs presented
+            WHERE presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
+          ) = 'failed'
+      `;
+      return { count, failedThreadIds: failed.map((row) => ThreadId.make(row.thread_id)) };
     }, Effect.mapError(shellSnapshotReadError));
 
     const findWelcomeThreadId = Effect.fn("ProjectionStore.findWelcomeThreadId")(function* (
@@ -16249,7 +16277,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPendingGuestSnapshot: readOnReader(getPendingGuestSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
-      countOtherSubagents: readOnReader(countOtherSubagents),
+      summarizeOtherSubagents: readOnReader(summarizeOtherSubagents),
       findWelcomeThreadId: readOnReader(findWelcomeThreadId),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
