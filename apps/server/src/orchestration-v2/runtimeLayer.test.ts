@@ -6198,6 +6198,38 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal(side?.lineage.parentThreadId, parentId);
       assert.isTrue(side?.lineage.sideChat);
       assert.equal((yield* shellOf(parentId))?.projectId, projectId);
+
+      // Repairing the parent's folder stays in its project, so the recovered chat is left alone,
+      // busy or not.
+      const { task } = yield* tasks.upsert({
+        id: ScheduledTaskId.make("side-recovery-bound"),
+        title: "Bound",
+        prompt: "Check in",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: SCRATCH_PROJECT_ID,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const release = yield* tracker.holdWorkspace(threadId);
+      const replacement = yield* fs.makeTempDirectoryScoped({ prefix: "t3-side-replacement-" });
+      const repaired = yield* workspace.moveWorkspace({
+        threadId: parentId,
+        target: { type: "directory", path: replacement },
+      });
+      yield* release;
+      assert.equal(repaired.projectId, projectId);
+      const kept = yield* shellOf(threadId);
+      assert.equal(kept?.projectId, SCRATCH_PROJECT_ID);
+      assert.equal(kept?.worktreePath, moved.cwd);
+      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.equal(saved?.projectId, SCRATCH_PROJECT_ID);
     }).pipe(Effect.scoped),
   );
 

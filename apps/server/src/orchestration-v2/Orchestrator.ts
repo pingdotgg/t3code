@@ -20645,8 +20645,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.workspace.move":
         yield* dispatchThreadMutation(command, events, effects);
-        // Side chats and subagents live in their parent's project. Any of them that refuses
-        // fails the whole command, so the conversation is never split.
+        // Side chats and subagents follow their parent to another project. Any of them that
+        // refuses fails the whole command, so the conversation is never split.
         for (const threadId of cascadeIds) {
           const follower = yield* findThread(threadId);
           if (follower === null || follower.projectId === command.projectId) continue;
@@ -21085,7 +21085,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
-   * subagents for a delete or a workspace move, side chats for an archive or unarchive. `launcher` is the thread whose
+   * subagents for a delete or a move to another project, side chats for an archive or unarchive. `launcher` is the thread whose
    * group a new thread shares; an ungrouped one is read under its lock.
    */
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
@@ -21602,9 +21602,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     >,
   ) =>
-    (command.type === "thread.delete" || command.type === "thread.workspace.move"
-      ? liveNestedThreadIds(command.threadId)
-      : liveSideChatIds(command.threadId)
+    // A folder change inside the project cannot split the conversation, so it moves the thread alone.
+    (command.type === "thread.workspace.move" && command.projectId === command.expectedProjectId
+      ? Effect.succeed<Array<ThreadId>>([])
+      : command.type === "thread.delete" || command.type === "thread.workspace.move"
+        ? liveNestedThreadIds(command.threadId)
+        : liveSideChatIds(command.threadId)
     ).pipe(
       Effect.flatMap((cascadeIds) =>
         // reduceRight takes the first id's lock first, so ancestors lock before descendants.

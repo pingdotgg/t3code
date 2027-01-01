@@ -402,7 +402,17 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
           // Read after the commit, which a retry no longer repeats for the threads that followed.
-          yield* threads.getNestedThreadIds(threadId).pipe(
+          // A folder change moved the thread alone, and a child can be in another project.
+          const followed =
+            directoryTarget === null
+              ? threads.getNestedThreadIds(threadId).pipe(
+                  Effect.flatMap(Effect.forEach((id) => threads.getThreadShell(id))),
+                  Effect.map((shells) =>
+                    shells.flatMap((shell) => (shell?.projectId === projectId ? [shell.id] : [])),
+                  ),
+                )
+              : Effect.succeed([]);
+          yield* followed.pipe(
             Effect.flatMap((nested) =>
               scheduledTasks.moveThreadTasks({ threadIds: [threadId, ...nested], projectId }),
             ),
