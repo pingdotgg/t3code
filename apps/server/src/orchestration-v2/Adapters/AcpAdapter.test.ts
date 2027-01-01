@@ -1424,10 +1424,11 @@ describe("AcpAdapter", () => {
     // regression: #39880 omp advertises a loaded session's commands shortly after session/load.
     { active: "plan", target: "compact", allowed: true, delayedLoad: true },
     { active: "compact", target: "plan", allowed: false },
-    { active: "compact", target: undefined, allowed: false },
+    { active: "plan", target: "compact", allowed: true, listedDuringPrompt: true },
+    { active: "plan", target: undefined, allowed: true },
   ])(
     "validates the target session's compact command ($active -> $target)",
-    ({ active, target, allowed, delayedLoad }) =>
+    ({ active, target, allowed, delayedLoad, listedDuringPrompt }) =>
       Effect.gen(function* () {
         const commandsReady = yield* Deferred.make<void>();
         const emitTarget = Effect.fn("targetCompact.emit")(function* (
@@ -1435,7 +1436,7 @@ describe("AcpAdapter", () => {
           _a: AcpSessionRuntime.AcpSessionActivationOptions | undefined,
           ctrl: FakeAcpRuntimeController,
         ) {
-          if (target !== undefined) {
+          if (target !== undefined && !listedDuringPrompt) {
             const eff = ctrl.emitAvailableCommands([{ name: target, description: target }], id);
             if (delayedLoad)
               yield* Effect.sleep("50 millis").pipe(Effect.andThen(eff), Effect.forkDetach);
@@ -1455,6 +1456,14 @@ describe("AcpAdapter", () => {
             }),
             onLoadSession: emitTarget,
             onResumeSession: emitTarget,
+            onPrompt: Effect.fn("targetCompact.onPrompt")(function* (_p, _o, ctrl) {
+              if (listedDuringPrompt)
+                yield* ctrl.emitAvailableCommands(
+                  [{ name: "compact", description: "compact" }],
+                  "other-session",
+                );
+              return END_TURN;
+            }),
           },
         });
         yield* Deferred.await(commandsReady);
@@ -1469,7 +1478,7 @@ describe("AcpAdapter", () => {
         const compactFiber = yield* acp.harness.session.compactThread!(
           yield* acp.turnInputFor(otherThread, "Compact"),
         ).pipe(Effect.exit, Effect.forkScoped);
-        if (delayedLoad || target === undefined) {
+        if (delayedLoad || listedDuringPrompt || target === undefined) {
           yield* Effect.yieldNow;
           yield* TestClock.adjust("5 seconds");
         }
@@ -1480,6 +1489,10 @@ describe("AcpAdapter", () => {
           assert.deepEqual(promptTextBlocks(acp.controller().prompts().at(-1)), [
             { type: "text", text: "/compact" },
           ]);
+          assert.lengthOf(
+            acp.harness.turnItems().filter((item) => item.type === "compaction"),
+            target === "compact" ? 1 : 0,
+          );
         } else {
           const error = Exit.isFailure(result) ? Cause.squash(result.cause) : undefined;
           assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
@@ -1860,6 +1873,27 @@ describe("AcpAdapter", () => {
         assert.equal(snaps.at(-1)?.text, "First part. Second part.");
         assert.equal(snaps.at(-1)?.status, "completed");
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps an earlier turn's tool when a later turn reuses its tool call id", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            ctrl
+              .emitSessionUpdate(u.tc("call_1", "Read file", "read", "completed"))
+              .pipe(Effect.as(END_TURN)),
+        },
+      });
+      const first = yield* acp.thread.turn("turn 1");
+      const second = yield* acp.thread.turn("turn 2");
+      const [firstTool] = acp.harness.turnItems(first.turn);
+      const [secondTool] = acp.harness.turnItems(second.turn);
+      assert.equal(firstTool?.nativeItemRef?.nativeId, "call_1");
+      assert.equal(secondTool?.nativeItemRef?.nativeId, "call_1");
+      assert.notEqual(firstTool?.id, secondTool?.id);
+      assert.notEqual(firstTool?.nodeId, secondTool?.nodeId);
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("replaces and removes identified ACP plans across turns", () =>
@@ -3875,6 +3909,8 @@ describe("AcpAdapter", () => {
     { label: "keeps a parked worker's running render alive", work: "render" },
     { label: "keeps a working worker with no open tool alive", work: "worker" },
     { label: "recycles a finished prompt with no native swarm work", work: "none" },
+    { label: "fails a blank reply", work: "blank" },
+    { label: "completes a blank reply after a T3 tool", work: "blank after a T3 tool" },
   ] as const)("verifying a finished silent reply $label", ({ work }) =>
     Effect.gen(function* () {
       let activity: AcpPromptBackgroundActivity | undefined =
@@ -3885,10 +3921,36 @@ describe("AcpAdapter", () => {
             : undefined;
       const acp = yield* openInactivityHarness({
         unsettledReplyVerifyGrace: "10 seconds",
-        watchPromptOutcome: () => Effect.succeed(() => Effect.succeed("completed" as const)),
+        watchPromptOutcome: () =>
+          Effect.succeed(() =>
+            Effect.succeed(
+              work === "blank" || work === "blank after a T3 tool"
+                ? {
+                    blankReply: true as const,
+                    failure: {
+                      class: "provider_error",
+                      message: "No answer.",
+                      code: null,
+                      retryable: true,
+                    } as const,
+                    threadDisposition: "reusable" as const,
+                  }
+                : ("completed" as const),
+            ),
+          ),
         readPromptBackgroundActivity: () => Effect.sync(() => activity),
       });
       const t1 = yield* acp.thread.startTurn("turn 1");
+      if (work === "blank after a T3 tool") {
+        yield* emit(
+          acp.controller(),
+          u.tcu("t3-tool", {
+            title: "Run mcp_t3-code_watch_pull_request",
+            status: "completed",
+            rawInput: { ServerName: "t3-code", ToolName: "watch_pull_request" },
+          }),
+        );
+      }
       yield* emit(acp.controller(), u.msg("Done."), {
         sessionUpdate: "usage_update",
         used: 9000,
@@ -3896,8 +3958,8 @@ describe("AcpAdapter", () => {
       });
       if (work === "worker") activity = { holdsDeadline: false, progressTokens: ["worker:40:1"] };
       yield* TestClock.adjust("10 seconds");
-      if (work === "none") {
-        assert.equal((yield* t1.awaitTerminal()).status, "completed");
+      if (work !== "render" && work !== "worker") {
+        assert.equal((yield* t1.awaitTerminal()).status, work === "blank" ? "failed" : "completed");
         return;
       }
       assert.isTrue(yield* acp.nextTurnRejected());

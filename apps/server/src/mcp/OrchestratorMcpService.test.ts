@@ -2006,6 +2006,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   it.effect.each([
     { name: "default", timeoutMs: undefined, budgetMs: 30_000 },
     { name: "capped", timeoutMs: 3_600_000, budgetMs: 45_000 },
+    { name: "user-steered", timeoutMs: undefined, budgetMs: 5_000, steerMs: 5_000 },
   ])("returns task and thread handles at the $name wait budget", (scenario) =>
     Effect.gen(function* () {
       const subscribed = yield* Deferred.make<void>();
@@ -2044,7 +2045,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
 
         if (scenario.timeoutMs === undefined) {
           yield* service.waitForThread(scope, { threadId: parentThreadId });
-          assert.deepEqual(yield* Ref.get(threadWaitBudgets), [scenario.budgetMs]);
+          assert.deepEqual(yield* Ref.get(threadWaitBudgets), [30_000]);
         } else {
           const overCap = yield* service
             .waitForThread(scope, { threadId: parentThreadId, timeoutMs: scenario.timeoutMs })
@@ -2111,6 +2112,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     Stream.drain,
                     Stream.concat(Stream.never),
                   ),
+                awaitUserSteer: () =>
+                  scenario.steerMs === undefined ? Effect.never : Effect.sleep(scenario.steerMs),
                 waitForThread: (input) =>
                   Ref.update(threadWaitBudgets, (budgets) => [...budgets, input.timeoutMs]).pipe(
                     Effect.as({ threadId: parentThreadId, run: null, timedOut: true }),
@@ -4224,6 +4227,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       defaults: {
         readonly project: ScheduledTask["modelSelection"] | null;
         readonly environment?: ScheduledTask["modelSelection"];
+        readonly startFromOrigin?: boolean | undefined;
         readonly hiddenModels?: ReadonlyArray<string>;
         readonly providers?: McpServiceOverrides["providers"];
       } = { project: existing.modelSelection },
@@ -4231,7 +4235,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       layerOrchestratorMcp({
         settings:
           defaults.environment === undefined
-            ? {}
+            ? { newWorktreesStartFromOrigin: defaults.startFromOrigin ?? true }
             : {
                 defaultModelSelection: defaults.environment,
                 providerModelPreferences: {
@@ -4463,7 +4467,23 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         refs: ["refs/remotes/upstream/develop"],
         baseRef: "upstream/develop",
       },
-    ])("$name starts from $baseRef", ({ remote, remoteDefault, refs, baseRef }) =>
+      {
+        name: "start from remote off, local and remote main",
+        remote: "origin",
+        remoteDefault: "main",
+        refs: ["refs/heads/main", "refs/remotes/origin/main"],
+        startFromOrigin: false,
+        baseRef: "main",
+      },
+      {
+        name: "start from remote off, no local main",
+        remote: "origin",
+        remoteDefault: "main",
+        refs: ["refs/remotes/origin/main"],
+        startFromOrigin: false,
+        baseRef: "origin/main",
+      },
+    ])("$name starts from $baseRef", ({ remote, remoteDefault, refs, startFromOrigin, baseRef }) =>
       Effect.gen(function* () {
         const saved = yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]);
         const gitFailure = (cwd: string, detail: string) =>
@@ -4483,12 +4503,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     : Effect.fail(gitFailure(cwd, "Needed a single revision")),
               },
               saved,
+              undefined,
+              { project: existing.modelSelection, startFromOrigin },
             ),
           ),
         );
         yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
         assert.deepEqual(yield* Ref.get(saved), [
-          { type: "worktree", baseRef, startFromOrigin: true },
+          { type: "worktree", baseRef, startFromOrigin: startFromOrigin ?? true },
         ]);
       }),
     );
@@ -4764,6 +4786,23 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             expected: { instanceId: codexInstanceId, model: "config-fast" },
           },
           {
+            name: "an inherited option gives way to a picked one it cannot run with",
+            parent: {
+              instanceId: codexInstanceId,
+              model: "partial-model",
+              options: [{ id: "contextWindow", value: "1m" }],
+            },
+            target: { options: { fastMode: true } },
+            expected: {
+              instanceId: codexInstanceId,
+              model: "partial-model",
+              options: [
+                { id: "contextWindow", value: "300k" },
+                { id: "fastMode", value: true },
+              ],
+            },
+          },
+          {
             name: "a configured Flex tier still applies",
             target: { model: "config-flex" },
             expected: { instanceId: codexInstanceId, model: "config-flex" },
@@ -4806,6 +4845,29 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   ],
                 },
               })),
+              {
+                slug: "partial-model",
+                name: "partial-model",
+                isCustom: false,
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "contextWindow",
+                      label: "Context",
+                      type: "select",
+                      options: [
+                        { id: "300k", label: "300K" },
+                        {
+                          id: "1m",
+                          label: "1M",
+                          conflictsWith: [{ id: "fastMode", value: true }],
+                        },
+                      ],
+                    },
+                    { id: "fastMode", label: "Fast", type: "boolean" },
+                  ],
+                },
+              },
               {
                 slug: "ultracode-model",
                 name: "ultracode-model",
@@ -4872,6 +4934,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ],
           },
         ];
+        const refused = yield* Effect.flip(
+          OrchestratorMcpService.validateModelOptions(providers[0]!, "partial-model", [
+            { id: "contextWindow", value: "1m" },
+            { id: "fastMode", value: true },
+          ]),
+        );
+        assert.include(refused.message, "contextWindow=1m cannot run with fastMode=true.");
         for (const testCase of cases) {
           const commands: Array<OrchestrationV2ServerCommand> = [];
           const parent: ModelSelection = "parent" in testCase ? testCase.parent : inherited;

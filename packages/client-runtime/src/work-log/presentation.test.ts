@@ -162,6 +162,7 @@ describe("workEntryIndicatesToolFailure", () => {
   it.each([
     [{ exitCode: 2 }, true],
     [{ output: "sh: missing-command: command not found" }, true],
+    [{ output: "sh: missing-command: command not found", outputIndicatesFailure: false }, false],
   ] as const)(
     "preserves command failure state after removing displayed output: %j",
     (fields, failed) => {
@@ -193,6 +194,23 @@ describe("workEntryIndicatesToolFailure", () => {
       expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(false);
     },
   );
+
+  it.each([
+    ["file_search", "ENOENT"],
+    ["subagent", "Fixed the bug where process exited with exit code 1"],
+  ] as const)("reads %s failure from its status, not from its detail", (itemType, detail) => {
+    const completed: WorkLogPresentationEntry = {
+      ...base,
+      tone: "tool",
+      itemType,
+      detail,
+      toolLifecycleStatus: "completed",
+    };
+    expect(workEntryDisplayIndicatesToolFailure(completed)).toBe(false);
+    expect(
+      workEntryDisplayIndicatesToolFailure({ ...completed, toolLifecycleStatus: "failed" }),
+    ).toBe(true);
+  });
 });
 
 describe("resolveWorkEntryToolPresentation", () => {

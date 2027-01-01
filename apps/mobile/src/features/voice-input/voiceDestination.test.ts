@@ -42,6 +42,7 @@ vi.mock("../../lib/uuid", () => {
   let nextGrant = 0;
   return { uuidv4: () => `test-grant-${++nextGrant}` };
 });
+vi.mock("../../state/launch-fresh", () => ({ launchFreshAtom: Atom.make(true) }));
 vi.mock("../../lib/protectedData", () => ({ whenProtectedDataAvailable: async () => {} }));
 vi.mock("../../connection/runtime", async () => ({
   connectionAtomRuntime: Atom.runtime((await import("effect/http")).FetchHttpClient.layer),

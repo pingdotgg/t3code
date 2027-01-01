@@ -64,6 +64,7 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -91,6 +92,7 @@ import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import type { DraftAttachment } from "../../state/composerAttachments.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -316,6 +318,8 @@ const FLEX_ONE_MIN_ZERO = { flex: 1, minWidth: 0 } as const;
 const FLEX_SHRINK = { flexShrink: 1 } as const;
 const FLEX_SHRINK_MIN_ZERO = { flexShrink: 1, minWidth: 0 } as const;
 const NO_SHRINK = { flexShrink: 0 } as const;
+// A sender's thread title leaves at least half the header to the message's first line.
+const AGENT_SENDER_LAYOUT = { flexShrink: 0, maxWidth: "50%" } as const;
 const FLEX_GROW = { flexGrow: 1 } as const;
 const ICON_SLOT = { width: 20 } as const;
 const ICON_SLOT_TOP = { width: 20, paddingTop: 3 } as const;
@@ -505,14 +509,13 @@ export function automationRowId(messageId: string): string {
   return `automation:${messageId}`;
 }
 
+/** Whether the message draws as a folded bubble: an automation's prompt or another agent's message. */
 export function isAutomationMessage(
   message: Extract<ThreadFeedEntry, { type: "message" }>["message"],
 ): boolean {
-  return (
-    message.role === "user" &&
-    !isThreadMoveMessage(message) &&
-    resolveUserMessagePresentation(message).attribution === "automation"
-  );
+  if (message.role !== "user" || isThreadMoveMessage(message)) return false;
+  const { attribution } = resolveUserMessagePresentation(message);
+  return attribution === "automation" || attribution === "agent";
 }
 
 function UserMessageBubbleContent(props: {
@@ -670,7 +673,10 @@ function DeliveryBadge(props: {
   );
 }
 
-/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
+/**
+ * Automation prompts are long, repeated runbooks, and another agent's messages are not the user's
+ * own; a folded bubble keeps both out of the way, as apps/mobile's does.
+ */
 const AutomationMessage = memo(function AutomationMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly expanded: boolean;
@@ -705,7 +711,29 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
   const attachments = message.attachments ?? [];
   const inlineAttachmentIds = inlineReferencedAttachmentIds(message);
-  const summary = (taskTitle ?? text.split(/\r?\n/, 1)[0] ?? "").normalize("NFC");
+  const fromAgent = presentation.attribution === "agent";
+  // A linked environment's agent sent it from a thread there.
+  const sender =
+    message.linkedSender ??
+    (message.senderThreadId
+      ? { environmentId: threadRef.environmentId, threadId: message.senderThreadId }
+      : null);
+  const senderShellTitle = useAtomValue(
+    fromAgent && sender ? environmentThreadShells.quietThreadShellAtom(sender) : noThread,
+    selectThreadTitle,
+  );
+  // A linked sender opens only from a client connected to its environment.
+  const senderReachable = useAtomValue(
+    environmentPresentations.presentationAtom(
+      message.linkedSender?.environmentId ?? threadRef.environmentId,
+    ),
+    (presentation) => presentation !== null,
+  );
+  const openLink = useThreadLinkPress(threadRef);
+  const firstLine = fromAgent
+    ? composerFileLinksToPlainText(text.split(/\r?\n/).find((line) => line.trim() !== "") ?? "")
+    : text.split(/\r?\n/, 1)[0];
+  const summary = (taskTitle ?? firstLine ?? "").trim().normalize("NFC");
   const hasBody =
     text.length > 0 || attachments.length > 0 || citations.length > 0 || body.quotes.length > 0;
   const rowId = automationRowId(message.id);
@@ -721,16 +749,22 @@ const AutomationMessage = memo(function AutomationMessage(props: {
           style={styles.userBubble}
         >
           <Pressable onPress={() => toggleRow(rowId)} layout={AUTOMATION_HEADER_LAYOUT}>
-            <Icon name="calendar.badge.clock" size={14} color={theme.userBubbleForegroundMuted} />
+            <Icon
+              name={fromAgent ? "bubble.left.and.bubble.right" : "calendar.badge.clock"}
+              size={14}
+              color={theme.userBubbleForegroundMuted}
+            />
             <Text
               fontSize={14}
               fontWeight="medium"
               color={theme.userBubbleForegroundMuted}
               numberOfLines={1}
               iosRenderer="label"
-              layout={NO_SHRINK}
+              layout={fromAgent ? AGENT_SENDER_LAYOUT : NO_SHRINK}
             >
-              {m(msg("Automation"))}
+              {fromAgent
+                ? senderShellTitle || message.linkedSender?.title.trim() || m(msg("Agent"))
+                : m(msg("Automation"))}
             </Text>
             {summary.length > 0 ? (
               <Text
@@ -781,6 +815,16 @@ const AutomationMessage = memo(function AutomationMessage(props: {
               >
                 <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
                   {m(msg("Open automation"))}
+                </Text>
+              </Pressable>
+            ) : null}
+            {fromAgent && sender && senderReachable ? (
+              <Pressable
+                onPress={() => openLink(hostedThreadLink(sender))}
+                layout={AUTOMATION_LINK_LAYOUT}
+              >
+                <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+                  {m(msg("Open thread"))}
                 </Text>
               </Pressable>
             ) : null}
