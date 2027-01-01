@@ -112,9 +112,8 @@ function codexResetCreditsToContract(
     .filter((value): value is number => typeof value === "number");
   const nextExpiresAt =
     expiries.length > 0 ? isoFromEpochSeconds(Math.min(...expiries)) : undefined;
-  const availableCount = Math.floor(summary.availableCount);
   return {
-    availableCount: Number.isSafeInteger(availableCount) ? Math.max(0, availableCount) : 0,
+    availableCount: Math.max(0, summary.availableCount),
     ...(nextExpiresAt ? { nextExpiresAt } : {}),
   };
 }

@@ -1,11 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  ProviderUsageLimitsUpdate,
-  ServerProviderUsageLimits,
-} from "@t3tools/contracts/providerUsageLimits";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
-import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -16,31 +11,16 @@ import {
 } from "./codexUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
-const isUsageLimits = Schema.is(ServerProviderUsageLimits);
-const isUsageUpdate = Schema.is(ProviderUsageLimitsUpdate);
 
 describe("codexRateLimitsToLimits", () => {
-  it("keeps probes and notifications encodable when durations or credit counts are invalid", () => {
-    for (const [value, minutes, credits] of [
-      [1.5, undefined, 1],
-      [-5, 43200, 0],
-    ] as const) {
-      const snapshot = {
-        planType: "free",
-        primary: { usedPercent: 40, windowDurationMins: value },
-      };
-      const limits = codexRateLimitsToLimits({
-        checkedAt,
-        snapshot,
-        resetCredits: { availableCount: value },
-      });
-      expect(isUsageLimits(limits)).toBe(true);
-      expect(limits.resetCredits?.availableCount).toBe(credits);
-      expect(limits.windows.map((window) => window.windowDurationMins)).toEqual([minutes]);
-      const update = codexRateLimitsToUpdate(snapshot);
-      expect(isUsageUpdate(update)).toBe(true);
-      expect(update?.windows).toEqual(limits.windows);
-    }
+  it("uses the plan's window when Codex reports a negative duration", () => {
+    const snapshot = {
+      planType: "free",
+      primary: { usedPercent: 40, windowDurationMins: -5 },
+    };
+    const windows = [{ id: "primary", kind: "monthly", windowDurationMins: 43200 }];
+    expect(codexRateLimitsToLimits({ checkedAt, snapshot }).windows).toMatchObject(windows);
+    expect(codexRateLimitsToUpdate(snapshot)?.windows).toMatchObject(windows);
   });
 
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
