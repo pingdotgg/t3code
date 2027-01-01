@@ -324,13 +324,15 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     [props.resetKey, props.threadKey],
   );
   const contentRef = useRef(content);
+  const lastLayout = useRef({ height: 0, width: props.fullSwipeWidth });
+  // Only the actions read it: a layout while they are closed must not render the row again.
+  const [measuredRowHeight, setMeasuredRowHeight] = useState(0);
   const [actionsFor, setActionsFor] = useState<typeof content | null>(null);
   const [isDismissing, setIsDismissing] = useState(false);
   const [collapsedInList, setCollapsedInList] = useState(false);
-  const dismissing = useSharedValue(false);
-  const rowHeight = useSharedValue(0);
-  const rowWidth = useSharedValue(props.fullSwipeWidth);
-  const collapse = useSharedValue(0);
+  // Each shared value costs every row of a launch, so this one also says whether the row is on its
+  // way out: null while it is not.
+  const dismissHeight = useSharedValue<number | null>(null);
   const fallbackTranslation = useSharedValue(0);
   const actionOpacity = useSharedValue(1);
   const primaryAction = props.primaryAction;
@@ -349,13 +351,12 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       // RNGH reset() leaves tap-to-close enabled; close() clears it.
       methods?.close();
       fallbackTranslation.set(0);
-      collapse.set(0);
+      dismissHeight.set(null);
       actionOpacity.set(1);
-      dismissing.set(false);
     })(swipeableRef.current);
     setIsDismissing(false);
     setCollapsedInList(false);
-  }, [actionOpacity, collapse, dismissing, fallbackTranslation]);
+  }, [actionOpacity, dismissHeight, fallbackTranslation]);
 
   const finishDismiss = useCallback((id?: number) => {
     const pending = pendingDismissRef.current;
@@ -377,13 +378,13 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      cancelAnimation(collapse);
+      cancelAnimation(dismissHeight);
       cancelAnimation(actionOpacity);
       cancelAnimation(fallbackTranslation);
       if (activeTranslationRef.current) cancelAnimation(activeTranslationRef.current);
       finishDismiss();
     };
-  }, [actionOpacity, collapse, fallbackTranslation, finishDismiss]);
+  }, [actionOpacity, dismissHeight, fallbackTranslation, finishDismiss]);
 
   // Reset recycled rows in place so their child views stay mounted.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets the swipeable and its shared values when the list recycles this row for new content
@@ -402,10 +403,14 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   }, [actionsFor, dormant, restoreRow]);
 
   const dismiss = useCallback(
-    (translation: SharedValue<number>, id: number) => {
+    (
+      translation: SharedValue<number>,
+      id: number,
+      row: { readonly height: number; readonly width: number },
+    ) => {
       "worklet";
-      if (dismissing.value) return;
-      dismissing.set(true);
+      if (dismissHeight.value !== null) return;
+      dismissHeight.set(row.height);
       const timing = {
         duration: 220,
         easing: Easing.out(Easing.cubic),
@@ -413,7 +418,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       };
       actionOpacity.set(withTiming(0, timing));
       translation.set(
-        withTiming(Math.min(translation.value, -rowWidth.value), timing, (finished) => {
+        withTiming(Math.min(translation.value, -row.width), timing, (finished) => {
           if (!finished) return;
           // LegendList re-measures rows only on React commits, so a UI-thread height animation
           // reaches it in late jumps. Collapse through React and let its transition move rows.
@@ -421,23 +426,15 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             runOnJS(collapseInList)(id);
             return;
           }
-          collapse.set(
-            withTiming(1, { ...timing, duration: 180 }, (collapsed) => {
+          dismissHeight.set(
+            withTiming(0, { ...timing, duration: 180 }, (collapsed) => {
               if (collapsed) runOnJS(finishDismiss)(id);
             }),
           );
         }),
       );
     },
-    [
-      actionOpacity,
-      collapse,
-      collapseInList,
-      dismissing,
-      finishDismiss,
-      listAnimatesLayout,
-      rowWidth,
-    ],
+    [actionOpacity, collapseInList, dismissHeight, finishDismiss, listAnimatesLayout],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this row's animated dismissal in the module-level thread dismissal registry
   useLayoutEffect(
@@ -452,7 +449,11 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             });
             setIsDismissing(true);
             if (swipeableRef.current) onSwipeableClose?.(swipeableRef.current);
-            runOnUI(dismiss)(activeTranslationRef.current ?? fallbackTranslation, id);
+            const { height, width } = lastLayout.current;
+            runOnUI(dismiss)(activeTranslationRef.current ?? fallbackTranslation, id, {
+              height,
+              width,
+            });
             const dismissal = {
               finished,
               restore: () => {
@@ -466,8 +467,8 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   );
   const dismissStyle = useAnimatedStyle(() => ({
     // Native prop updates omit undefined, leaving a collapsed height in place.
-    height: dismissing.value ? rowHeight.value * (1 - collapse.value) : "auto",
-    pointerEvents: dismissing.value ? "none" : "auto",
+    height: dismissHeight.value ?? "auto",
+    pointerEvents: dismissHeight.value === null ? "auto" : "none",
     overflow: "hidden",
     transform: [{ translateX: fallbackTranslation.value }],
   }));
@@ -488,14 +489,14 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const handleRelease = useCallback(
     (translation: SharedValue<number>, canceled: boolean) => {
       "worklet";
-      if (dismissing.value) return true;
+      if (dismissHeight.value !== null) return true;
       if (fullSwipeAction !== "none" && !canceled && -translation.value >= fullSwipeThreshold) {
         runOnJS(commitFullSwipe)();
         return true;
       }
       return false;
     },
-    [commitFullSwipe, dismissing, fullSwipeAction, fullSwipeThreshold],
+    [commitFullSwipe, dismissHeight, fullSwipeAction, fullSwipeThreshold],
   );
   const handleFullSwipeArmedChange = useCallback(
     (armed: boolean) => {
@@ -509,6 +510,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const handleWillOpen = useCallback(() => {
     if (!dormant && !dismissalRef.current && swipeableRef.current) {
       setActionsFor(content);
+      setMeasuredRowHeight(lastLayout.current.height);
       onSwipeableWillOpen?.(swipeableRef.current);
     }
   }, [content, dormant, onSwipeableWillOpen]);
@@ -518,19 +520,12 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   }, [onSwipeableClose]);
   const { fontScale } = useWindowDimensions();
   const fullActionsHeight = fullActionStackHeight(useScaledTextRole("micro").lineHeight, fontScale);
-  const [measuredRowHeight, setMeasuredRowHeight] = useState(0);
-  // A shared value write from JS schedules UI work even when the dimension is unchanged.
-  const lastLayout = useRef({ height: 0, width: props.fullSwipeWidth });
   const onRowLayout = useCallback(
     ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
-      if (layout.height !== lastLayout.current.height) {
-        rowHeight.set(layout.height);
-        setMeasuredRowHeight(layout.height);
-      }
-      if (layout.width !== lastLayout.current.width) rowWidth.set(layout.width);
       lastLayout.current = layout;
+      if (actionsFor !== null) setMeasuredRowHeight(layout.height);
     },
-    [rowHeight, rowWidth],
+    [actionsFor],
   );
   // The row measures outside the container's margin, but clips its actions inside it.
   const containerMargin = StyleSheet.flatten(containerStyle)?.marginVertical;

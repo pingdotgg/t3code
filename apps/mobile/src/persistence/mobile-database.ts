@@ -7,9 +7,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SQLiteDatabase } from "expo-sqlite";
 
+import { openClientDatabase, openClientDatabaseSync } from "../lib/launchDatabase";
 import { decompressText } from "../native/textCompression";
 
-const DATABASE_NAME = "t3code-client.db";
 const DATABASE_SCHEMA_VERSION = 2;
 
 export const ClientCacheKind = Schema.Literals([
@@ -186,21 +186,6 @@ export class MobileDatabase extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-database/MobileDatabase") {}
 
-// Synchronous in Metro/Hermes so native SQLite open starts before App's UI module graph evaluates;
-// kept lazy inside a function so Node tests importing this module never load expo-sqlite.
-function openSqliteDatabase(): Promise<SQLiteDatabase> {
-  try {
-    const SQLite = require("expo-sqlite") as typeof import("expo-sqlite");
-    return SQLite.openDatabaseAsync(DATABASE_NAME);
-  } catch {
-    return import("expo-sqlite").then((SQLite) => SQLite.openDatabaseAsync(DATABASE_NAME));
-  }
-}
-
-// Metro only: Node has no `require` here, and the caller then goes without the rows.
-const openSqliteDatabaseSync = () =>
-  (require("expo-sqlite") as typeof import("expo-sqlite")).openDatabaseSync(DATABASE_NAME);
-
 let databaseReady: Promise<unknown> | undefined;
 
 // The kind is `shell`, since an older app version cannot list a kind it does not know.
@@ -216,7 +201,7 @@ export function readHomeRowsSync(
   environmentIds: ReadonlyArray<EnvironmentId>,
   schemaVersion: number,
   configSchemaVersion: number,
-  open: () => Pick<SQLiteDatabase, "getAllSync" | "closeAsync"> = openSqliteDatabaseSync,
+  open: () => Pick<SQLiteDatabase, "getAllSync" | "closeAsync"> = openClientDatabaseSync,
 ): HomeRows {
   if (environmentIds.length === 0) return { rows: [], withoutShell: [] };
   try {
@@ -717,5 +702,5 @@ export const make = (open: () => Promise<SQLiteDatabase>) =>
 
 export const layer = Layer.effect(
   MobileDatabase,
-  makeLazy(openSqliteDatabase).pipe(Effect.map(({ service }) => service)),
+  makeLazy(openClientDatabase).pipe(Effect.map(({ service }) => service)),
 );

@@ -14,10 +14,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { translatableDetail } from "@t3tools/client-runtime/errors";
+import { CONNECTION_CATALOG_KEY } from "../lib/launchReads";
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
 import { migrateLegacyConnectionCatalog } from "./migration";
 
-export const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
 export const LEGACY_CONNECTIONS_KEY = "t3code.connections";
 // Each save writes the whole catalog, and a launch can renew every machine's credential at once.
 const SAVE_DELAY = "1 second";
