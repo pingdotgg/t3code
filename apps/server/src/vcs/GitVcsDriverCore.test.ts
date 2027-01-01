@@ -10241,6 +10241,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           NodeFS.chmodSync(blocked, 0o755);
 
           assert.isTrue(Result.isFailure(result));
+          if (Result.isFailure(result))
+            assert.match(
+              result.failure.message,
+              /failed to delete '.+': EACCES: permission denied, rename '.+\/build\/out\.txt'$/,
+            );
           assert.deepEqual(NodeFS.readdirSync(worktreePath).toSorted(), before);
           assert.deepEqual(
             NodeFS.readdirSync(pathService.join(worktreePath, "node_modules")).toSorted(),
