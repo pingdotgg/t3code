@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  excerptRows,
-  fileDiffRows,
+  fileDiffExcerpt,
   guideDiffFiles,
   letterStopNotes,
   reviewGuideState,
@@ -148,7 +147,7 @@ export function PullRequestGuideStopScreen() {
               <CodeExcerpt
                 path={excerpt.path}
                 range={`${excerpt.start}–${excerpt.end}`}
-                rows={file ? excerptRows(fileDiffRows(file), excerpt) : []}
+                rows={file ? fileDiffExcerpt(file, excerpt).rows : []}
                 placeholder={
                   diff.pending || (missing && diff.nextCursor !== null)
                     ? m(msg`Loading ${{ path: excerpt.path }}…`)
