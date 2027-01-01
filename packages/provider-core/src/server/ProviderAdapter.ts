@@ -824,6 +824,8 @@ export interface ProviderAdapterForkThreadInput {
     readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
     readonly previous: OrchestrationV2ProviderTurn | undefined;
   }>;
+  /** Whether one of the agent's own subagents completed or failed after this source turn ended. */
+  readonly subagentFinishedAfter?: (turn: OrchestrationV2ProviderTurn) => Effect.Effect<boolean>;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;

@@ -3198,6 +3198,23 @@ export const layer: Layer.Layer<
                   },
                   Effect.orElseSucceed(() => ({ messages: [], previous: undefined })),
                 ),
+                subagentFinishedAfter: ({ completedAt }) =>
+                  projectionStore
+                    .getThreadRecords(nativeForkTransfer.sourceThreadId, ["subagents"], {
+                      subagentStatuses: ["completed", "failed"],
+                    })
+                    .pipe(
+                      Effect.map(({ subagents }) =>
+                        subagents.some(
+                          (subagent) =>
+                            subagent.origin === "provider_native" &&
+                            (completedAt === null ||
+                              subagent.completedAt === null ||
+                              DateTime.isGreaterThan(subagent.completedAt, completedAt)),
+                        ),
+                      ),
+                      Effect.orElseSucceed(() => true),
+                    ),
                 sourceProviderTurns: sourceProjection.providerTurns,
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,

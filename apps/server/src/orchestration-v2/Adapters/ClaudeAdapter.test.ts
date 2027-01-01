@@ -9876,9 +9876,10 @@ describe("ClaudeAdapter rollback", () => {
         });
         const turnTokenUsage = { ...boundary.turnTokenUsage!, hasSubagents: true };
         const earlier = { ...boundary, id: ProviderTurnId.make("earlier-wake"), turnTokenUsage };
-        const forkAfterTwoWakes = (outcome: "cancelled" | "completed") =>
+        const forkAfterTwoWakes = (outcome: "cancelled" | "completed", finishedLater = false) =>
           side.runtime.forkThread({
             ...fork,
+            subagentFinishedAfter: () => Effect.succeed(finishedLater),
             message: notice("cancelled"),
             sourceProviderTurns: [
               earlier,
@@ -9905,8 +9906,14 @@ describe("ClaudeAdapter rollback", () => {
         yield* forkAfterTwoWakes("cancelled");
         assert.equal(side.claude.forkCalls()[1]?.options.upToMessageId, cursor);
         // A finished subagent's report must not go missing from the fork.
-        const finished = yield* forkAfterTwoWakes("completed").pipe(Effect.flip);
-        assert.instanceOf(finished, ProviderAdapter.ProviderAdapterForkThreadError);
+        for (const lostReport of [
+          forkAfterTwoWakes("completed"),
+          forkAfterTwoWakes("cancelled", true),
+          side.runtime.forkThread({ ...fork, message: notice("completed") }),
+        ]) {
+          const error = yield* lostReport.pipe(Effect.flip);
+          assert.instanceOf(error, ProviderAdapter.ProviderAdapterForkThreadError);
+        }
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

@@ -3890,7 +3890,7 @@ const isEmptyClaudeWake = (
     usage !== undefined &&
     // A subagent that finished has a report the fork would lose. Only a notice about one subagent
     // or workflow names its thread; a combined one can hide a finished subagent.
-    (!usage.hasSubagents ||
+    ((!usage.hasSubagents && notice?.source.kind !== "subagent" && notice?.threads === undefined) ||
       (notice?.outcome === "cancelled" &&
         notice.source.kind === "subagent" &&
         notice.source.childThreadId !== undefined)) &&
@@ -3940,12 +3940,16 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapter.resolveForkUpToM
     let previous = sourceTurns[boundaryIndex - 1];
     let hasReply = input.sourceRunHasAssistantMessage ?? Effect.succeed(true);
     // Work stopped one by one can leave several empty wakes in a row.
-    for (let skipped = 0; skipped < 5 && previous !== undefined; skipped += 1) {
+    for (let reads = 0; previous !== undefined; reads += 1) {
       // A result-only reply can have zero usage and no assistant snapshot.
       if (!isEmptyClaudeWake(turn, message) || (yield* hasReply)) break;
       const cursor = claudeTurnCursor(previous);
-      if (cursor !== null) return cursor;
-      if (input.readEarlierTurn === undefined) break;
+      if (cursor !== null) {
+        // A subagent can also finish after the wake's notice was saved.
+        if (yield* input.subagentFinishedAfter?.(previous) ?? Effect.succeed(false)) break;
+        return cursor;
+      }
+      if (reads === 4 || input.readEarlierTurn === undefined) break;
       const earlier = yield* input.readEarlierTurn(previous);
       turn = previous;
       message = earlier.messages.find(({ role }) => role === "user");
