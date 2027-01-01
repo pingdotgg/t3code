@@ -28,6 +28,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import {
   type EnvironmentProject,
   SYNCING_SHOW_DELAY_MS,
@@ -119,6 +120,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
+  environmentSession,
   readEnvironmentScope,
   serverEnvironment,
   useEnvironmentScope,
@@ -552,7 +554,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       return;
     }
     // The composer already says that this connection cannot control the task.
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+    const session = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
+    if (sessionDeniesScope(session, AuthOrchestrationOperateScope)) return;
     void showAlert(
       m(msg("Could not resume thread")),
       errorDisplayMessage(error, m) ?? m(msg("Try again.")),
