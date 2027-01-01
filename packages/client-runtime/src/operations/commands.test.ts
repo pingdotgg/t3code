@@ -67,6 +67,7 @@ import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
 import {
   confirmSideChatTurn,
   forkSideChat,
+  holdQueuedSteer,
   interruptThreadTurn,
   promoteQueuedRun,
   revertThreadCheckpoint,
@@ -354,6 +355,7 @@ describe("V2 environment commands", () => {
           titleSeed: mode,
           dispatchMode: { type: expectedType },
           ...(mode === "queue" || mode === "start" ? {} : { deliveryIntent: mode }),
+          ...(mode === "auto" || mode === "steer" ? { stageSteer: true } : {}),
         });
       }
       expect(projectionRequests).toEqual([]);
@@ -904,6 +906,17 @@ describe("V2 environment commands", () => {
           commandId,
           sourceThreadId: v2ThreadId,
           targetThreadId: ThreadId.make("side-chat"),
+        }),
+    },
+    {
+      name: "pending steer held for editing",
+      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      send: (commandId: CommandId) =>
+        holdQueuedSteer({
+          commandId,
+          threadId: v2ThreadId,
+          runId: RunId.make("queued"),
+          revision: CommandId.make("steer"),
         }),
     },
     {

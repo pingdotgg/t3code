@@ -314,6 +314,11 @@ export interface PromoteQueuedRunInput extends ThreadCommandInput {
   readonly targetRunId: RunId;
 }
 
+export interface HoldQueuedSteerInput extends ThreadCommandInput {
+  readonly runId: RunId;
+  readonly revision: CommandId;
+}
+
 export interface CancelQueuedRunInput extends ThreadCommandInput {
   readonly runId: RunId;
 }
@@ -1125,6 +1130,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
+      ...(requestedMode === "steer" || requestedMode === "auto" ? { stageSteer: true } : {}),
       dispatchMode,
     },
     resend,
@@ -1413,6 +1419,20 @@ export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun"
       ...(input.restartForSkillAttemptId === undefined
         ? {}
         : { restartForSkillAttemptId: input.restartForSkillAttemptId }),
+    }),
+  );
+});
+
+export const holdQueuedSteer = Effect.fn("EnvironmentCommands.holdQueuedSteer")(function* (
+  input: HoldQueuedSteerInput,
+) {
+  return yield* resendAfterSocketLoss(
+    dispatch({
+      type: "queued-run.hold-steer",
+      revision: input.revision,
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      runId: input.runId,
     }),
   );
 });

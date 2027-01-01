@@ -12,11 +12,13 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  CommandId,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
   ProviderThreadId,
+  RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -728,6 +730,59 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
   await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
   expect(editor.element().textContent).toContain("Next draft");
+});
+
+it("keeps the composer draft when a steer leaves the queue before editing can start", async () => {
+  const history = threadWithHistory("late-steer-edit", 1);
+  const running = {
+    ...history.runs[0]!,
+    activeAttemptId: RunAttemptId.make("attempt"),
+    status: "running" as const,
+    completedAt: null,
+  };
+  const queued = Array.from({ length: 4 }, (_, index) => ({
+    ...history.runs[0]!,
+    id: RunId.make(`queued-${index}`),
+    userMessageId: MessageId.make(`queued-user-${index}`),
+    ordinal: index + 2,
+    status: "queued" as const,
+    startedAt: null,
+    completedAt: null,
+  }));
+  const steer = {
+    ...queued[3]!,
+    pendingSteer: {
+      targetRunId: running.id,
+      targetAttemptId: running.activeAttemptId,
+      revision: CommandId.make("steer"),
+    },
+  };
+  const thread = { ...history, runs: [running, ...queued.slice(0, 3), steer] };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "queued-run.hold-steer",
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("Separate draft");
+  // The fourth row is normally collapsed. Its actions must stay visible until handoff.
+  const row = page.getByRole("listitem", { name: "Queued message 4 of 4, not sent" });
+  await expect.element(row).toHaveTextContent("Pending");
+  await row.getByRole("button", { name: "Edit queued message" }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "queued-run.hold-steer",
+        runId: steer.id,
+        revision: steer.pendingSteer.revision,
+      }),
+    ),
+  );
+  await expect.element(editor).toHaveTextContent("Separate draft");
+  await rejectPendingCommand("This steer was already sent.");
+  await expect.element(page.getByText("This steer was already sent.")).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Separate draft");
 });
 
 it("a send leaves a queued message alone that was opened for an edit before it ended", async () => {

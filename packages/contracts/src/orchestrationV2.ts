@@ -1009,6 +1009,15 @@ export const OrchestrationV2Run = Schema.Struct({
   /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
+  /** A composer steer still owned by the queue. A provider read receipt is never editable. */
+  pendingSteer: Schema.optional(
+    Schema.Struct({
+      targetRunId: RunId,
+      targetAttemptId: RunAttemptId,
+      revision: CommandId,
+      editing: Schema.optional(Schema.Literal(true)),
+    }),
+  ),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -1045,6 +1054,11 @@ export const OrchestrationV2Run = Schema.Struct({
   permissionDenied: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
+
+// Holding one steer for editing should not pause or release any other queued messages.
+export function holdsFollowingMessages(run: OrchestrationV2Run) {
+  return run.status === "queued" && run.queueHeld === true && !run.pendingSteer?.editing;
+}
 
 export const OrchestrationV2RunOutputSubmitted = Schema.Struct({
   runId: RunId,
@@ -4053,6 +4067,8 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    /** This composer can display and hold a steer before the server hands it off. */
+    stageSteer: Schema.optional(Schema.Literal(true)),
     notification: Schema.optional(OrchestrationV2Notification),
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
     guestMessageId: Schema.optional(GuestMessageId),
@@ -4176,6 +4192,13 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     beforeRunId: Schema.NullOr(RunId),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("queued-run.hold-steer"),
+    revision: CommandId,
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.cancel"),

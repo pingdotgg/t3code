@@ -43,6 +43,7 @@ import {
   confirmSideChatTurn,
   deleteThread,
   editQueuedRun,
+  holdQueuedSteer,
   interruptThreadTurn,
   forkSideChat,
   forkThreadFromRun,
@@ -377,6 +378,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     resumeThreadQueue: threadCommand("resume-queue", resumeThreadQueue),
     promoteQueuedRun: threadCommand("promote-queued-run", promoteQueuedRun),
+    holdQueuedSteer: threadCommand("hold-queued-steer", holdQueuedSteer),
     cancelQueuedRun: threadCommand("cancel-queued-run", cancelQueuedRun),
     reorderQueuedRun: threadCommand("reorder-queued-run", reorderQueuedRun),
     retryWorkspacePreparation: threadCommand(

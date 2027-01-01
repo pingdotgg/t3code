@@ -12,7 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { queuedSkillRestart } from "@t3tools/client-runtime/state/thread-execution";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import { isPendingSteer, queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -171,7 +171,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     label: "promote queued message",
     reportFailure: false,
   });
-  const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
+  const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, {
+    label: "remove queued message",
+    reportFailure: false,
+  });
+  const hold = useAtomCommand(threadEnvironment.holdQueuedSteer, {
+    label: "hold steer for editing",
+    reportFailure: false,
+  });
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
   const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
@@ -200,12 +207,42 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   }, [navigation, queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
-    if (busyRef.current) return;
+    if (!canOperate || busyRef.current) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
-    if (index < 0) return;
+    let entry = queuedRuns[index];
+    if (entry === undefined) return;
     if (action === "edit") {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
-      const entry = queuedRuns[index]!;
+      if (isPendingSteer(entry.run, workflow?.activeRun ?? null)) {
+        const { revision } = entry.run.pendingSteer;
+        busyRef.current = true;
+        setBusyRunId(runId);
+        const result = await hold({
+          environmentId: target.environmentId,
+          input: { threadId: target.threadId, runId, revision },
+        });
+        busyRef.current = false;
+        setBusyRunId(null);
+        if (result._tag === "Failure") {
+          if (!isAtomCommandInterrupted(result)) {
+            Dialog.alert(
+              gt`Could not edit message`,
+              errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+            );
+          }
+          return;
+        }
+        if (!navigation.isFocused()) return;
+        entry = appAtomRegistry
+          .get(environmentThreadDetails.queueWorkflowAtom(target))
+          ?.queuedRuns.find(({ run }) => run.id === runId);
+        const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
+        if (
+          entry?.run.pendingSteer?.revision !== revision ||
+          (requests?.userInputs.length ?? 0) > 0
+        )
+          return;
+      }
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
         threadKey,
@@ -261,8 +298,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               : null;
     busyRef.current = false;
     setBusyRunId(null);
-    if (action !== "remove" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+      if (action === "remove") {
+        Dialog.alert(gt`Could not update thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+        return;
+      }
       const restart = queuedSkillRestart(error, workflow?.activeRun, m);
       if (restart) {
         Dialog.confirm({
@@ -356,14 +397,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message, stopBlocksPromotion, startsOwnTurn } =
+          entry;
         const controls = resolveThreadQueueRowControls({
-          busy: busyRunId !== null,
+          busy: !canOperate || busyRunId !== null,
           canPromoteToSteer:
             !workspaceMissing &&
             (workflow?.canPromoteToSteer ?? false) &&
-            !queuedRuns[index]!.stopBlocksPromotion &&
-            (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
+            !stopBlocksPromotion &&
+            (!startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
@@ -371,6 +414,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           isGuestMessage: context?.guest !== undefined,
           text: withoutVoiceReferences(text, context, attachments),
         });
+        const pendingSteer =
+          !stopBlocksPromotion && isPendingSteer(run, workflow?.activeRun ?? null);
         const title =
           composerModelMentionsToPlainText(
             controls.displayText,
@@ -452,7 +497,17 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       onPressPreview={setPreviewFile}
                     />
                     <View className="min-w-0 flex-1 gap-0.5">
-                      {message ? (
+                      {pendingSteer ||
+                      (run.pendingSteer?.editing && run.queueHeld && !controls.isEditing) ? (
+                        <Text numberOfLines={1} className="text-2xs text-primary-text">
+                          {gt({ context: "badge, message sent into the running turn" })`Steer`}
+                          {!pendingSteer
+                            ? ` · ${gt`Paused`}`
+                            : controls.canEdit
+                              ? ` · ${gt`Tap to edit`}`
+                              : null}
+                        </Text>
+                      ) : message ? (
                         <QueuedRunSender environmentId={target.environmentId} message={message} />
                       ) : null}
                       <Text
@@ -480,6 +535,21 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
+                {pendingSteer && canOperate ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={m(REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL)}
+                    disabled={!controls.canDismiss}
+                    onPress={() => void act(run.id, "remove")}
+                    className="w-11 items-center justify-center self-stretch active:opacity-70 disabled:opacity-40"
+                  >
+                    <SymbolView
+                      name="trash"
+                      size={16}
+                      tintColorClassName="accent-foreground-muted"
+                    />
+                  </Pressable>
+                ) : null}
                 {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable

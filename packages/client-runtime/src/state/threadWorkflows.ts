@@ -1,6 +1,7 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
+  holdsFollowingMessages,
   isCompactionCommandMessage,
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
@@ -228,6 +229,21 @@ export function threadSupportsProviderHandoff(
   );
 }
 
+export function isPendingSteer(
+  run: Run,
+  activeRun: Run | null,
+): run is Run & { readonly pendingSteer: NonNullable<Run["pendingSteer"]> } {
+  return (
+    run.status === "queued" &&
+    run.queueHeld !== true &&
+    run.pendingSteer !== undefined &&
+    run.pendingSteer.editing !== true &&
+    activeRun?.status === "running" &&
+    run.pendingSteer.targetRunId === activeRun.id &&
+    run.pendingSteer.targetAttemptId === activeRun.activeAttemptId
+  );
+}
+
 export function getUserQueuedThreadRuns(
   projection: Pick<Projection, "runs" | "messages">,
 ): ReadonlyArray<Run> {
@@ -290,7 +306,7 @@ export function deriveThreadQueueWorkflowState(
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld: projection.runs.some(holdsFollowingMessages),
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&

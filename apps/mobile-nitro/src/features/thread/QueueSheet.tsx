@@ -7,10 +7,11 @@ import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-e
 import { queuedSkillRestart } from "@t3tools/client-runtime/state/thread-execution";
 import {
   atomCommandFailureMessage,
+  isAtomCommandInterrupted,
   squashAtomCommandFailure,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import { isPendingSteer, queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -154,14 +155,42 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   }, [queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
-    if (resuming || busyRunId !== null) return;
+    if (!canOperate || resuming || busyRunId !== null) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
-    const entry = queuedRuns[index];
+    let entry = queuedRuns[index];
     if (entry === undefined) return;
     if (action === "edit") {
       // The row already being edited still leads back to the composer.
       const blocked = editing?.runId === runId ? openQuestionCount > 0 : editBlockedReason !== null;
       if (blocked || savingEdit || isQueuedRunEditSaving(target)) return;
+      if (isPendingSteer(entry.run, workflow?.activeRun ?? null)) {
+        const { revision } = entry.run.pendingSteer;
+        setBusyRunId(runId);
+        const result = await runAtomCommand(appAtomRegistry, threadEnvironment.holdQueuedSteer, {
+          environmentId: target.environmentId,
+          input: { threadId: target.threadId, runId, revision },
+        });
+        setBusyRunId(null);
+        if (result._tag === "Failure") {
+          if (!isAtomCommandInterrupted(result)) {
+            void showAlert(
+              mNow(msg("Could not edit message")),
+              atomCommandFailureMessage(result, mNow),
+            );
+          }
+          return;
+        }
+        if (appAtomRegistry.get(targetAtom) !== target) return;
+        entry = appAtomRegistry
+          .get(environmentThreadDetails.queueWorkflowAtom(target))
+          ?.queuedRuns.find(({ run }) => run.id === runId);
+        const requests = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(target));
+        if (
+          entry?.run.pendingSteer?.revision !== revision ||
+          (requests?.userInputs.length ?? 0) > 0
+        )
+          return;
+      }
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
       const followsThreadSelection = entry.message?.followsThreadSelection === true;
       const originalText = restoreTrailingTokenSpace(
@@ -203,7 +232,14 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           ? await removeQueuedRun(target, runId)
           : await sendQueuedRunNow(target, runId);
     setBusyRunId(null);
-    if (action !== "remove" && result?._tag === "Failure") {
+    if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      if (action === "remove") {
+        void showAlert(
+          mNow(msg("Could not update thread")),
+          atomCommandFailureMessage(result, mNow),
+        );
+        return;
+      }
       const restart = queuedSkillRestart(
         squashAtomCommandFailure(result),
         workflow?.activeRun,
@@ -282,11 +318,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message, stopBlocksPromotion, startsOwnTurn } =
+          entry;
         const isEditing = editing?.runId === run.id;
-        const busy = resuming || busyRunId !== null;
+        const busy = !canOperate || resuming || busyRunId !== null;
+        const pendingSteer =
+          !stopBlocksPromotion && isPendingSteer(run, workflow?.activeRun ?? null);
         const canSteer =
           !workspaceMissing &&
+          !stopBlocksPromotion &&
           (workflow?.canPromoteToSteer ?? false) &&
           (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
         const canSend =
@@ -324,7 +365,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "automation" ? (
+                  {pendingSteer || (run.pendingSteer?.editing && run.queueHeld && !isEditing) ? (
+                    <Text fontSize={11} color={theme.primaryText} numberOfLines={1}>
+                      {m(msg({ context: "badge, message sent into the running turn" })`Steer`)}
+                      {!pendingSteer
+                        ? ` · ${m(msg("Paused"))}`
+                        : canEdit
+                          ? ` · ${m(msg("Tap to edit"))}`
+                          : null}
+                    </Text>
+                  ) : attribution === "automation" ? (
                     <QueuedAutomationSender
                       environmentId={target.environmentId}
                       scheduledTaskId={presentation?.scheduledTaskId}
@@ -394,6 +444,21 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   onPress={() => void act(run.id, "edit")}
                 />
               </Pressable>
+              {pendingSteer && canOperate ? (
+                <Pressable
+                  accessibilityTitle={m(msg("Remove queued message"))}
+                  disabled={busy}
+                  onPress={() => void act(run.id, "remove")}
+                  layout={{
+                    width: 44,
+                    alignSelf: "stretch",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Icon name="trash" size={16} color={theme.muted} />
+                </Pressable>
+              ) : null}
               {offersSend ? (
                 <Pressable
                   onPress={() => {

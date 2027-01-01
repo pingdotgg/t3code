@@ -1,6 +1,6 @@
 import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -10,8 +10,22 @@ import {
 } from "@t3tools/client-runtime/queued-run-edit";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
-import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  deriveThreadQueueWorkflowState,
+  isPendingSteer,
+  resolveActiveThreadRun,
+} from "@t3tools/client-runtime/state/thread-workflows";
+import type {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type ChatAttachment,
@@ -67,7 +81,7 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useSendQueuedRun } from "./useSendQueuedRun";
+import { queueBusyRunAtom, useSendQueuedRun } from "./useSendQueuedRun";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
@@ -262,6 +276,9 @@ export function useQueuedRunEdit(input: {
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const sendQueuedRun = useSendQueuedRun();
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const holdQueuedSteer = useAtomCommand(threadEnvironment.holdQueuedSteer, {
+    reportFailure: false,
+  });
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
@@ -471,7 +488,51 @@ export function useQueuedRunEdit(input: {
     );
     if (!resume) focusComposerSoon();
   };
-  const beginEdit = useStableCallback((request: EditQueuedRunRequest) => openEdit(request, false));
+  const openHeldEdit = useStableCallback((request: EditQueuedRunRequest, revision: CommandId) => {
+    // Another client may have removed or saved the message while the hold was in flight.
+    const run = serverProjection?.runs.find((candidate) => candidate.id === request.runId);
+    if (
+      run?.status === "queued" &&
+      run.pendingSteer?.revision === revision &&
+      openQuestionCount === 0 &&
+      editing === null
+    )
+      openEdit(request, false);
+  });
+  const beginEdit = useStableCallback(async (request: EditQueuedRunRequest) => {
+    const run = serverProjection?.runs.find((candidate) => candidate.id === request.runId);
+    if (!serverProjection || run?.status !== "queued") return;
+    if (!isPendingSteer(run, resolveActiveThreadRun(serverProjection))) {
+      openEdit(request, false);
+      return;
+    }
+    // An unread provider receipt alone never grants an edit. The server has to stop delivery first.
+    const busy = queueBusyRunAtom(editKey);
+    if (appAtomRegistry.get(busy) !== null) return;
+    appAtomRegistry.set(busy, run.id);
+    const result = await holdQueuedSteer({
+      environmentId,
+      input: {
+        threadId: routeThreadRef.threadId,
+        runId: run.id,
+        revision: run.pendingSteer.revision,
+      },
+    });
+    appAtomRegistry.set(busy, null);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add({
+          type: "error",
+          title:
+            errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+            m(msg("An error occurred.")),
+        });
+      }
+      return;
+    }
+    if (currentRouteThreadKeyRef.current === editKey)
+      openHeldEdit(request, run.pendingSteer.revision);
+  });
   const resumeEdit = useStableCallback((request: EditQueuedRunRequest) => openEdit(request, true));
 
   // The open edit lives in memory but its draft is saved, so after a reload or crash only the

@@ -118,6 +118,7 @@ interface SendOptions {
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly deliveryIntent?: "auto" | "steer" | "restart";
+  readonly stageSteer?: true;
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
@@ -146,6 +147,7 @@ const dispatchMessage = (
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
   ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
   ...(options.linkedSender === undefined ? {} : { linkedSender: options.linkedSender }),
+  ...(options.stageSteer ? { stageSteer: true as const } : {}),
   ...(options.deliveryIntent === undefined ? {} : { deliveryIntent: options.deliveryIntent }),
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
@@ -403,6 +405,22 @@ export const Thread = {
         commandId: ctx.nextCommandId("resume-queue"),
         threadId: tid,
       }),
+  }),
+
+  holdLatestSteer: (threadId: ThreadId, revision?: CommandId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "queued-run.hold-steer",
+    threadId,
+    build: Effect.fn("Story.Thread.holdLatestSteer")(function* (ctx, tid) {
+      const { runs } = yield* projectionOf(ctx.orchestrator, tid);
+      return {
+        type: "queued-run.hold-steer" as const,
+        revision: revision ?? runs.at(-1)?.pendingSteer?.revision ?? ctx.nextCommandId("stale"),
+        commandId: ctx.nextCommandId("hold-steer"),
+        threadId: tid,
+        runId: yield* orFail(runs.at(-1)?.id, `Thread.holdLatestSteer: no run on ${tid}`),
+      };
+    }),
   }),
 
   editQueued: (
