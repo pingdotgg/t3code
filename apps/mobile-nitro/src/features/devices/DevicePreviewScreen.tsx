@@ -271,7 +271,8 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
     }
   };
 
-  const { ink, scheme } = browserInk(theme.sheet);
+  // The controls sit on GlassSurface, whose fallback is the card color, not the sheet.
+  const { ink, scheme } = browserInk(theme.groupedCard);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.sheet }}>
