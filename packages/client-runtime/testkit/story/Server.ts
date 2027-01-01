@@ -1011,9 +1011,11 @@ export const Server = {
         const { registry, atoms } = booted(state);
         const atom = atoms.configCacheReadAtom(host.environmentId);
         yield* AtomRegistry.mount(registry, atom);
+        yield* AtomRegistry.mount(registry, atoms.hiddenThreadTagsUnreadAtom(host.environmentId));
         // Long enough for a value that should not come.
         yield* TestClock.adjust("1 second");
         expect(registry.get(atom)).toBe(read);
+        expect(registry.get(atoms.hiddenThreadTagsUnreadAtom(host.environmentId))).toBe(!read);
       }),
     );
   },

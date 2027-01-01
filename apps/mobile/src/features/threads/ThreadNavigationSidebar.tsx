@@ -839,7 +839,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }}
     />
   );
-  useLaunchSplashHold(props.visible && listItems.length > 0);
+  useLaunchSplashHold(props.visible && listItems.length > 0, "sidebar");
   const showAddEnvironment =
     !catalogState.isLoadingConnections &&
     !catalogState.hasReadyEnvironment &&

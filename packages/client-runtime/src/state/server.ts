@@ -1268,6 +1268,17 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:hidden-thread-tags:${environmentId}`),
     ),
   );
+  /**
+   * True until `hiddenThreadTagsAtom` knows the filter, or that no config is saved. Follows the
+   * shown config, which can come later than `configCacheReadAtom` (see `groupUpdates`).
+   */
+  const hiddenThreadTagsUnreadAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        get(settingsValueAtom(environmentId)) === null &&
+        AsyncResult.isInitial(get(configProjectionStreamFamily(environmentId))),
+    ).pipe(Atom.withLabel(`environment-data:server:hidden-thread-tags-unread:${environmentId}`)),
+  );
   /** Whether the environment's Labs → Thread groups setting is on. Off until its config loads. */
   const threadGroupsEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(settingsValueAtom(environmentId))?.threadGroupsEnabled === true).pipe(
@@ -1622,6 +1633,7 @@ export function createServerEnvironmentAtoms<R, E>(
     updateStateAtom,
     settingsValueAtom,
     hiddenThreadTagsAtom,
+    hiddenThreadTagsUnreadAtom,
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
