@@ -939,6 +939,15 @@ export interface ProviderAdapterSessionRuntime {
   /** A running session may outlive the login whose allowance it reports. */
   readonly isUsageLoginCurrent?: (retryLogin?: ServerProviderAuth) => boolean;
   readonly events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>;
+  /**
+   * Subscriber updates buffered behind a coalescing timer. With `waitForDelivery`, the
+   * adapter queues them behind already published events and resolves once the event stream
+   * has delivered them, so release can detach subscribers in order. Without it, returns
+   * drained events for a caller that publishes them itself because the pump has stopped.
+   */
+  readonly flushPendingEvents?: (options?: {
+    readonly waitForDelivery?: boolean;
+  }) => Effect.Effect<ReadonlyArray<ProviderAdapterEvent>>;
   /** Called with the original item after the event pump has persisted or forwarded its update. */
   readonly onTurnItemDelivered?: (item: OrchestrationV2TurnItem) => void;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */

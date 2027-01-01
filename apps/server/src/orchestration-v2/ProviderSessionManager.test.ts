@@ -2506,6 +2506,200 @@ it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops",
 );
 
 it.effect(
+  "ProviderSessionManagerV2 waits for buffered updates to pass through the pump in order",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const delivered = yield* Deferred.make<void>();
+      let buffered: ProviderAdapter.ProviderAdapterEvent | undefined;
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-buffered-order");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterQueue);
+        const updated = (label: string): ProviderAdapter.ProviderAdapterEvent => ({
+          type: "provider_session.updated",
+          driver: CODEX_DRIVER,
+          providerSession: {
+            ...runtime.providerSession,
+            updatedAt: now,
+            extensionStatuses: [{ key: label, text: label }],
+          },
+        });
+        buffered = updated("buffered");
+        const received = yield* Queue.unbounded<string | undefined>();
+        const subscription = yield* runtime.subscribeEvents!();
+        yield* subscription.events.pipe(
+          Stream.tap((event) =>
+            Queue.offer(
+              received,
+              event.type === "provider_session.updated"
+                ? event.providerSession.extensionStatuses?.[0]?.key
+                : undefined,
+            ),
+          ),
+          Stream.take(2),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* Queue.offer(adapterQueue!, updated("old"));
+        assert.equal(yield* Queue.take(received), "old");
+
+        const releasing = yield* manager
+          .release({ providerSessionId, reason: "manual_shutdown" })
+          .pipe(Effect.forkScoped);
+        // The adapter queues the buffered update and holds release until the pump delivers it.
+        assert.equal(yield* Queue.take(received), "buffered");
+        yield* Deferred.succeed(delivered, undefined);
+        yield* Fiber.join(releasing);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            runtime: {
+              flushPendingEvents: (options) =>
+                Effect.gen(function* () {
+                  if (options?.waitForDelivery !== true || buffered === undefined) return [];
+                  const queue = [...(yield* Ref.get(state)).eventQueues.values()][0];
+                  if (queue === undefined) return [];
+                  yield* Queue.offer(queue, buffered);
+                  yield* Deferred.await(delivered);
+                  return [];
+                }),
+            },
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 delivers a stopped provider's buffered update before ending subscribers",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      let buffered: ProviderAdapter.ProviderAdapterEvent | undefined;
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-buffered-release");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThreadId = idAllocator.derive.providerThread({
+          driver: CODEX_DRIVER,
+          nativeThreadId: "provider-stop-thread",
+        });
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: CODEX_DRIVER,
+          nativeTurnId: "provider-stop-turn",
+        });
+        buffered = {
+          type: "provider_session.updated",
+          driver: CODEX_DRIVER,
+          providerSession: {
+            ...runtime.providerSession,
+            status: "ready",
+            updatedAt: now,
+            extensionStatuses: [
+              {
+                key: "buffered",
+                text: "Buffered",
+              },
+            ],
+          },
+        };
+        const subscription = yield* runtime.subscribeEvents!();
+        const collected = yield* subscription.events.pipe(Stream.runCollect, Effect.forkScoped);
+        const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterQueue);
+        yield* Queue.offer(adapterQueue!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId,
+          providerTurnId,
+          runOrdinal: 1,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* Queue.offer(adapterQueue!, {
+          type: "provider_session.updated",
+          driver: CODEX_DRIVER,
+          providerSession: {
+            ...runtime.providerSession,
+            status: "stopped",
+            updatedAt: now,
+          },
+        });
+        yield* Queue.end(adapterQueue!);
+
+        const events = Array.from(yield* Fiber.join(collected));
+        assert.deepEqual(
+          events.map((event) => event.type),
+          ["turn.terminal", "provider_session.updated", "provider_session.updated"],
+        );
+        assert.equal(
+          events[2]?.type === "provider_session.updated"
+            ? events[2].providerSession.extensionStatuses?.[0]?.key
+            : undefined,
+          "buffered",
+        );
+        assert.equal(yield* Queue.take(unloads), "close");
+        assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            unloads,
+            runtime: {
+              flushPendingEvents: (options) =>
+                Effect.sync(() =>
+                  options?.waitForDelivery === true || buffered === undefined ? [] : [buffered],
+                ),
+            },
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 sweeps a released thread's cut-off tool calls once, not once per subscriber",
   () =>
     Effect.gen(function* () {

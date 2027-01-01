@@ -795,6 +795,8 @@ export const layerWithOptions = (
           }),
       );
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
+      // Entry copies share the runtime; track its pump across those copies.
+      const activeEventPumps = new WeakSet<ProviderAdapter.ProviderAdapterSessionRuntime>();
       // Retry per released entry; reusing ids must not lose cleanup for earlier threads.
       const releaseRecordRetries = yield* FiberSet.make();
       const releaseCleanups = yield* FiberSet.make();
@@ -2194,6 +2196,25 @@ export const layerWithOptions = (
                     { discard: true },
                   ).pipe(logReleaseFailure(input.providerSessionId));
                   let interrupted: ReadonlyArray<SessionSubscriber> = [];
+                  // Buffered updates must reach run subscribers before release ends them.
+                  const flushPending = entry.runtime.flushPendingEvents;
+                  if (flushPending !== undefined) {
+                    if (activeEventPumps.has(entry.runtime)) {
+                      // Queue behind the adapter's existing events and wait for the pump to
+                      // deliver them, so subscribers never see an older snapshot afterward.
+                      yield* flushPending({ waitForDelivery: true }).pipe(
+                        Effect.timeoutOption(SHUTDOWN_DRAIN_TIMEOUT_MS),
+                      );
+                    } else {
+                      // The pump already stopped (for example the provider ended its stream).
+                      for (const event of yield* flushPending()) {
+                        yield* publishToSubscribers(entry.eventSubscribers, event);
+                        if (event.type === "turn_item.updated") {
+                          entry.runtime.onTurnItemDelivered?.(event.turnItem);
+                        }
+                      }
+                    }
+                  }
                   if (input.gracefulSubscribers === true) {
                     yield* endSubscribers(entry, afterDrain);
                   } else if (input.reason === "server_shutdown") {
@@ -3911,16 +3932,17 @@ export const layerWithOptions = (
         return { persist, cancel };
       };
 
-      const startEventPump = (
+      const startEventPump = Effect.fn("startEventPump")(function* (
         entry: LiveSessionEntry,
         sessionClosed: Deferred.Deferred<void>,
         initialPersisted: OrchestrationV2ProviderSession,
-      ) => {
+      ) {
         let stoppedByProvider = false;
+        activeEventPumps.add(entry.runtime);
         let lastSessionStatus = entry.runtime.providerSession.status;
         const retryStalls = makeRetryStallWatch(entry);
         const sessionUpdates = makeSessionUpdatePersister(entry, initialPersisted);
-        return entry.runtime.events.pipe(
+        return yield* entry.runtime.events.pipe(
           // Several adapters never end their event stream, and a parked pump retains the whole session.
           Stream.interruptWhen(Deferred.await(sessionClosed)),
           Stream.runForEach((nativeEvent) => {
@@ -4082,7 +4104,11 @@ export const layerWithOptions = (
               ),
             );
           }),
-          Effect.ensuring(sessionUpdates.cancel),
+          Effect.ensuring(
+            sessionUpdates.cancel.pipe(
+              Effect.andThen(Effect.sync(() => activeEventPumps.delete(entry.runtime))),
+            ),
+          ),
           Effect.exit,
           Effect.flatMap((exit) =>
             Effect.gen(function* () {
@@ -4129,7 +4155,7 @@ export const layerWithOptions = (
           ),
           Effect.forkIn(layerScope),
         );
-      };
+      });
 
       // A reconfigured instance stops its processes; a cached session on it would fail every turn.
       const releaseWhenRetired = Effect.fn("ProviderSessionManager.releaseWhenRetired")(function* (
