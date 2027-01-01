@@ -5,6 +5,7 @@ import { render } from "../../../test/render";
 import "../../index.css";
 
 import { ensureClientSettingsHydrated } from "../../hooks/useSettings";
+import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./MarkdownCodeBlock";
 
 it("copies a fenced command without the fence's closing newline", async () => {
@@ -48,4 +49,25 @@ it("keeps line breaks and completed lines' DOM while streaming", async () => {
   await screen.rerender(block("const a = 1;\nconst b = 2;\nconst c = 3;"));
   expect(code()?.textContent).toBe("const a = 1;\nconst b = 2;\nconst c = 3;");
   expect(code()?.querySelector(".line")).toBe(firstLine);
+});
+
+it("shows the first block in a language without a fallback once the highlighter has loaded", async () => {
+  await getSyntaxHighlighterPromise("text");
+  const Fallback = vi.fn(() => null);
+  await using screen = await render(
+    <Suspense fallback={<Fallback />}>
+      <SuspenseShikiCodeBlock
+        // oxlint-disable-next-line shadcn/no-unknown-classes -- the Markdown fence class that names the language
+        className="language-ruby"
+        code="puts 1"
+        themeName="pierre-light"
+        isStreaming={false}
+      />
+    </Suspense>,
+    { router: false },
+  );
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector(".chat-markdown-shiki")?.textContent).toBe("puts 1"),
+  );
+  expect(Fallback).not.toHaveBeenCalled();
 });
