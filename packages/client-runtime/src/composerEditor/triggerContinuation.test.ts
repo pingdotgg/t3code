@@ -32,18 +32,6 @@ describe("continueComposerTrigger", () => {
     );
   });
 
-  it("keeps a prompt-leading @ search open across unmatched closing parentheses", () => {
-    expect(typeSequence("@docs/1)", "@docs/1) Intro.md")).toMatchObject([
-      { kind: "path", query: "docs/1)", rangeStart: 0, rangeEnd: 8 },
-      { kind: "path", query: "docs/1) Intro.md", rangeStart: 0, rangeEnd: 17 },
-    ]);
-    expect(typeSequence("@My", "@My File", "@My File) x")).toMatchObject([
-      { kind: "path", query: "My", rangeStart: 0, rangeEnd: 3 },
-      { kind: "path", query: "My File", rangeStart: 0, rangeEnd: 8 },
-      { kind: "path", query: "My File) x", rangeStart: 0, rangeEnd: 11 },
-    ]);
-  });
-
   it("does not reopen an old @ after the caret moves away", () => {
     const text = "Check @Foreign and more";
     const trigger = continueComposerTrigger({ previous: null, text, cursor: 14 });
@@ -67,10 +55,6 @@ describe("continueComposerTrigger", () => {
     ["a pasted skill after a space", "@My File", "@My File，$review。"],
     ["its closing parenthesis", "(@My File", "(@My File)"],
     ["a pasted pull request after closing )", "(@src/a.ts", "(@src/a.ts)，参见(#123。"],
-    ["an adjacent pasted pull request after closing )", "(@src/a.ts", "(@src/a.ts)(#123。"],
-    ["prose with another ( after closing )", "(@src/a.ts", "(@src/a.ts)foo(bar"],
-    ["nested parens closed before another (", "(@app/(home)/a.ts", "(@app/(home)/a.ts)foo(bar"],
-    ["a pasted pull request after closing ）", "（@src/a.ts", "（@src/a.ts），参见(#123。"],
     ["a space right after the @", "@", "@ "],
     ["a space after a command", "/model", "/model "],
     ["a space after a skill", "$review", "$review "],

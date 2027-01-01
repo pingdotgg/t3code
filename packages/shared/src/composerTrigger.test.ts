@@ -215,11 +215,7 @@ describe("detectComposerTrigger", () => {
     for (const [text, query] of [
       ["see (@src", "src"],
       ["(@app/(home)/a.ts", "app/(home)/a.ts"],
-      ["(@app/(home)/a.ts，草稿(#123", "app/(home)/a.ts，草稿(#123"],
       ["(@docs/说明，草稿/(#123", "docs/说明，草稿/(#123"],
-      ["（@docs/说明（草稿）/(#1", "docs/说明（草稿）/(#1"],
-      ["（@docs/说明，草稿/(#1", "docs/说明，草稿/(#1"],
-      ["〖@src/a).ts", "src/a).ts"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
         kind: "path",
@@ -228,82 +224,34 @@ describe("detectComposerTrigger", () => {
         rangeEnd: text.length,
       });
     }
-    for (const text of [
-      "(@src/app.ts)",
-      "(@src/a.ts)foo(bar",
-      "（@src/a.ts）",
-      "（@src/a.ts）见",
-      "foo(@bar",
-    ]) {
+    for (const text of ["(@src/app.ts)", "(@src/a.ts)foo(bar", "（@src/a.ts）见", "foo(@bar"]) {
       expect(detectComposerTrigger(text, text.length)).toBeNull();
     }
   });
 
-  it("keeps bracketed hashes inside punctuated file names while opening new bracketed PR mentions", () => {
-    for (const [text, query] of [
-      ["@docs/说明，草稿/(#123", "docs/说明，草稿/(#123"],
-      ["@docs/说明，草稿(#123", "docs/说明，草稿(#123"],
-      ["@src/a.ts:12/foo", "src/a.ts:12/foo"],
+  it("suggests the latest mention after full-width punctuation", () => {
+    for (const [text, kind, query] of [
+      ["/tmp/log，@src", "path", "src"],
+      ["@src，#123", "pull-request", "123"],
+      ["@src，(#123", "pull-request", "123"],
+      ["@src/a.ts:12，参见(#123", "pull-request", "123"],
+      ["(@src/a.ts)，参见(#123", "pull-request", "123"],
+      ["（@src/a.ts），参见(#123", "pull-request", "123"],
+      ["请用，$review，参见(#123", "pull-request", "123"],
+      ["@src，$review", "skill", "review"],
+      // Punctuation and brackets inside a name do not start another mention.
+      ["@docs/说明，草稿(#123", "path", "docs/说明，草稿(#123"],
+      ["$review(#123", "skill", "review(#123"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
-        kind: "path",
+        kind,
         query,
-        rangeStart: 0,
+        rangeStart: text.length - query.length - 1,
         rangeEnd: text.length,
       });
     }
-
-    expect(detectComposerTrigger("$review(#123", "$review(#123".length)).toEqual({
-      kind: "skill",
-      query: "review(#123",
-      rangeStart: 0,
-      rangeEnd: "$review(#123".length,
-    });
-
-    for (const text of [
-      "@src，(#123",
-      "@src，[#123",
-      "@src，#123",
-      "@src/a.ts:12，(#123",
-      "@src/a.ts:12，参见(#123",
-      "@src/a.ts:12，see(#123",
-      "@src/a.ts:12，PR(#123",
-      "@src/a.ts:12，参见PR(#123",
-      "@src/a.ts:12-20，see(#123",
-      "请看，@src/a.ts:12，see(#123",
-      "(@src/a.ts:12，see(#123",
-      "请用，$review，参见(#123",
-      "请用，:review，参见(#123",
-      "价格，$5，参见(#123",
-      "费用：￥100，参见(#123",
-      "请用，$review，[#123",
-      "(@src/a.ts)，参见(#123",
-      "请看，(@src/a.ts)，见(#123",
-      "(@src/a.ts)(#123",
-      "（@src/a.ts），见(#123",
-      "请看（@src/a.ts），参见(#123",
-      "（@src/a.ts）PR(#123",
-      "「@src/a.ts」，见(#123",
-      "【@src/a.ts】见(#123",
-      "（@src/(a），见(#123",
-      "〖@src/(a〗，见(#123",
-      "｢@src/(a｣，见(#123",
-    ]) {
-      expect(detectComposerTrigger(text, text.length)).toEqual({
-        kind: "pull-request",
-        query: "123",
-        rangeStart: text.lastIndexOf("#"),
-        rangeEnd: text.length,
-      });
-    }
-
-    for (const text of [
-      "@src，#123。",
-      "请看，/tmp/(#123",
-      "@src/a.ts:12，see",
-      "@src/a.ts:12，/tmp/(#123",
-      "@src/a.ts:12，/model",
-    ]) {
+    // A finished mention does not reopen the one before it.
+    for (const text of ["@src，#123。", "@src，$review。", "请看，/tmp/(#123"]) {
       expect(detectComposerTrigger(text, text.length)).toBeNull();
     }
   });

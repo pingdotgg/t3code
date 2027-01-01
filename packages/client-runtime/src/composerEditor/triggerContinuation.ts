@@ -1,8 +1,7 @@
 import {
   composerTokenStart,
   detectComposerTrigger,
-  hasClosedOuterBracket,
-  isLineReferenceQuery,
+  isFinishedPathQuery,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -104,8 +103,7 @@ export function continueComposerTrigger(input: {
   if (
     PATH_CONTINUATION_BOUNDARY.test(query) ||
     composerTokenStart(token) !== 0 ||
-    isLineReferenceQuery(query) ||
-    hasClosedOuterBracket(query, input.text[active.rangeStart - 1])
+    isFinishedPathQuery(query, input.text[active.rangeStart - 1])
   ) {
     return null;
   }
