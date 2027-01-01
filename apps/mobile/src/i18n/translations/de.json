@@ -2557,7 +2557,7 @@
   "0019e97b2f3494a0": "Aktivieren",
   "d9490cd0395a943f": "Deaktivieren",
   "b270daa51cf1d73d": ["Von ", ["environment"], " entfernen"],
-  "c372405c9b02c6d2": ["Er wird aus folgenden Umgebungen entfernt: ", ["environments"]],
+  "c372405c9b02c6d2": ["Hier wird der Server entfernt: ", ["environments"]],
   "8deba54eb5e045d1": "Konfigurationen deiner Agenten konnten nicht gelesen werden",
   "e70e15600bd79a77": "Hinzufügen",
   "d75da1327d7c4b27": "Eigene Kopie der Agenten hinzufügen",

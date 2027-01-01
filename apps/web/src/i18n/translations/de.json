@@ -5472,7 +5472,7 @@
   "b270daa51cf1d73d": ["Von ", ["environment"], " entfernen"],
   "795f6b613f378165": "Entfernen",
   "e5898d81e5421df5": "Dieser MCP-Server existiert nicht mehr.",
-  "c372405c9b02c6d2": ["Er wird aus folgenden Umgebungen entfernt: ", ["environments"]],
+  "c372405c9b02c6d2": ["Hier wird der Server entfernt: ", ["environments"]],
   "0ee67c40e79362f8": "Arbeitsordner fehlt",
   "32cfc1bf9dd250a7": "Projektordner ändern",
   "23e7449cfd05fb45": "Ordner auswählen",
