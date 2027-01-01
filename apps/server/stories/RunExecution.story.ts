@@ -412,6 +412,32 @@ describe("Spec: Run Execution", () => {
       );
     });
 
+    it.effect("stores held text ahead of the tool call that follows it", () => {
+      const t1 = Thread.ref("words-before-tool-call");
+      return paragraphs(
+        Story.runningTurn(t1, "fix it"),
+        Story.emit(
+          Provider.assistantSnapshot(t1, {
+            id: "words",
+            text: "I'll run the tests.",
+            streaming: true,
+          }),
+        ),
+        Story.emit(Provider.commandItem(t1, { id: "tests", command: "npm test" })),
+        Story.events(t1, (events) =>
+          assert.deepEqual(
+            events.flatMap((event) => {
+              if (event.type !== "turn-item.updated") return [];
+              if (event.payload.type === "assistant_message") return [event.payload.text];
+              return event.payload.type === "command_execution" ? [event.payload.input] : [];
+            }),
+            ["I'll run the tests.", "npm test"],
+          ),
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    });
+
     it.effect("stores only the final reply of a turn that streams many tiny deltas", () => {
       const t1 = Thread.ref("tiny-deltas");
       const deltas = Array.from({ length: 400 }, (_, index) =>
