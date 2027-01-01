@@ -1614,7 +1614,7 @@ async function hasDescendantAtWork(
     const working =
       instructedSinceReport(parent.reported, childId, childInbox, ancestorIds) ||
       (await hasDescendantAtWork(profileRoot, [...ancestorIds, childId], depth + 1));
-    if (working && !(await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt))) {
+    if (working && !(await stoppedByNotice(profileRoot, childId, parent.stoppedAt, childInbox))) {
       return true;
     }
   }
@@ -2009,22 +2009,24 @@ async function readLastTranscriptLine(
 async function stoppedByNotice(
   profileRoot: string,
   childId: string,
-  childInbox: ReadonlyArray<ChildMessage>,
   stoppedAt: number | undefined,
+  childInbox?: ReadonlyArray<ChildMessage>,
 ): Promise<boolean> {
   if (stoppedAt === undefined) return false;
   const stoppedSecond = Math.floor(stoppedAt / 1000) * 1000;
+  const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
+  if (lastStep === undefined || stepAt === undefined) return false;
+  if (DateTime.toEpochMillis(stepAt) >= stoppedSecond) return false;
+  const messages = childInbox ?? (await readInbox(profileRoot, childId).catch(() => undefined));
+  if (messages === undefined) return false;
   // A low-priority notice (e.g. its killed task's report) arrives after the stop without waking it.
-  const wokenSince = childInbox.some(
+  const wokenSince = messages.some(
     (message) =>
       message.priority !== LOW_PRIORITY_MESSAGE &&
       messageTime(message, Number.POSITIVE_INFINITY) >= stoppedSecond,
   );
   if (wokenSince) return false;
-  const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
-  const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
-  if (lastStep === undefined || stepAt === undefined) return false;
-  if (DateTime.toEpochMillis(stepAt) >= stoppedSecond) return false;
   const unreadWake = await readUnreadWakingInboxMessage(profileRoot, childId).catch(
     () => undefined,
   );
@@ -2048,9 +2050,7 @@ async function stoppedSwarmWorker(
   childInbox?: ReadonlyArray<ChildMessage>,
 ) {
   const stoppedAt = (await getParent())?.stoppedAt;
-  if (stoppedAt === undefined) return false;
-  const messages = childInbox ?? (await readInbox(profileRoot, childId).catch(() => undefined));
-  return messages !== undefined && stoppedByNotice(profileRoot, childId, messages, stoppedAt);
+  return stoppedAt !== undefined && stoppedByNotice(profileRoot, childId, stoppedAt, childInbox);
 }
 
 /**
@@ -2303,11 +2303,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             }
           }
           if (stoppedAt !== undefined) {
-            childMessages ??= await readInbox(profileRoot, childId).catch(() => undefined);
-            if (
-              childMessages !== undefined &&
-              (await stoppedByNotice(profileRoot, childId, childMessages, stoppedAt))
-            ) {
+            if (await stoppedByNotice(profileRoot, childId, stoppedAt, childMessages)) {
               continue;
             }
           }
@@ -2410,7 +2406,7 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
           ))
         )
           continue;
-        if (await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt)) continue;
+        if (await stoppedByNotice(profileRoot, childId, parent.stoppedAt, childInbox)) continue;
       } else if (
         swarmMember.working &&
         (await stoppedSwarmWorker(profileRoot, childId, getParent, childInbox))

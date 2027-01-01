@@ -1572,6 +1572,13 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
               String(target).includes(ROOT) &&
               String(target).includes(path.basename(dir)),
           );
+        const childOpens = (dir: string) =>
+          openSpy.mock.calls.filter(
+            ([target]) =>
+              path.basename(path.dirname(String(target))) === "messages" &&
+              String(target).includes(CHILD) &&
+              String(target).includes(path.basename(dir)),
+          );
         for (const stoppedCase of STOPPED_CASES) {
           const active = {
             swarm: true,
@@ -1619,6 +1626,23 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             ],
           });
           expect(yield* childAtWork(woken), stoppedCase.name).toEqual(AT_WORK);
+
+          const resumed = yield* detachedChildProfile({
+            ...active,
+            lastStep: { ...stoppedCase.lastStep, created_at: "2026-12-06T23:15:02Z" },
+            parentMessages: [...active.parentMessages, stopNotice(stoppedCase.reason)],
+          });
+          openSpy.mockClear();
+          expect(
+            (yield* readAntigravityChildrenAtWork({
+              profileDirectory: resumed,
+              rootSessionId: ROOT,
+              toolCallIds: ["call_child"],
+              childSessionIds: new Map([["call_child", [CHILD]]]),
+            })).atWork,
+            stoppedCase.name,
+          ).toEqual(["call_child"]);
+          expect(childOpens(resumed), stoppedCase.name).toHaveLength(0);
         }
       }),
   );
