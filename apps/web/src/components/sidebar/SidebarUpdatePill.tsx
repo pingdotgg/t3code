@@ -532,7 +532,11 @@ function SidebarUpdateControl() {
       }
       restarts={everything.restarts}
       checking={runningDialogChecks > 0}
-      checkFailed={state?.status === "error" || providerCheckFailed === "versions"}
+      checkFailed={
+        state?.status === "error" ||
+        providerCheckFailed === "versions" ||
+        everything.uncheckedProvidersNote !== null
+      }
       onConfirm={() => void runEverything()}
     />
   );
