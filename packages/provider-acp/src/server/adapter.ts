@@ -4468,10 +4468,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let runtimeMcpBridge: AcpMcpOverAcpBridge | undefined;
         // The process environment carries this thread's identity and MCP access.
         let runtimeThreadId: ThreadId | null = null;
+        const runtimeClosed = yield* Deferred.make<void>();
         yield* Effect.addFinalizer(() =>
-          runtimeScope === undefined
+          (runtimeScope === undefined
             ? Effect.void
-            : Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore),
+            : Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore)
+          ).pipe(Effect.andThen(Deferred.succeed(runtimeClosed, undefined))),
         );
 
         const resolveItemOrdinal = (context: ActiveAcpTurn, nativeItemId: string) =>
@@ -13395,7 +13397,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
             const goal =
               goalCommand?.type === "set"
-                ? { objective: goalCommand.objective, status: "active" as const }
+                ? {
+                    objective: goalCommand.objective,
+                    status: "active" as const,
+                    startedAt: DateTime.formatIso(startedAt),
+                  }
                 : previousProviderThread !== undefined
                   ? previousProviderThread.goal
                   : isContinuationTurn || turnInput.restartContinuationOfRunId !== undefined
@@ -14109,9 +14115,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }),
               }),
           ...(flavor.closeSessionOnStop ? { closeSessionOnStop: true as const } : {}),
+          // A process-bound flavor's release settles its work, and its process can be shared.
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
-            : {}),
+            : { processExit: Deferred.await(runtimeClosed) }),
           // Root-subscription probe: only T3's own trailing transcript reads. Replacement checks
           // (includeSubagents) keep the session-wide answer they used before this probe existed.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
