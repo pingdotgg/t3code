@@ -428,12 +428,31 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
-function collectLimitAccountMap(presentations: LimitPresentations) {
+export function collectLimitAccounts(
+  presentations: LimitPresentations,
+  route?: {
+    readonly environmentId: EnvironmentId;
+    readonly sources: UsageLimitSourceSnapshots;
+    readonly matches: (account: UsageLimitSourceAccount) => boolean;
+  },
+): readonly LimitAccount[] {
+  // Resolve ambiguous emails across all environments before limiting membership to the local route.
+  const resolveKey = limitAccountKeyResolver(presentations);
+  const routedKeys =
+    route &&
+    new Set(
+      route.sources.flatMap((source) =>
+        source.accounts
+          .filter((account) => route.matches(account) && limitsNotice(account.usageLimits) === null)
+          .map((account) => hubRowKey(resolveKey, route.environmentId, source, account)),
+      ),
+    );
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
   const merge = (key: string, next: LimitAccount) => {
+    if (routedKeys && !routedKeys.has(key)) return;
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
     if (
@@ -503,7 +522,6 @@ function collectLimitAccountMap(presentations: LimitPresentations) {
       },
     });
   };
-  const resolveKey = limitAccountKeyResolver(presentations);
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
@@ -559,37 +577,61 @@ function collectLimitAccountMap(presentations: LimitPresentations) {
       }
     }
   }
-  return { resolveKey, accounts };
+  return [...accounts.values()];
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
-  return [...collectLimitAccountMap(presentations).accounts.values()];
+function isDirectLogin({ auth }: ServerProvider) {
+  return (
+    auth.status !== "unauthenticated" &&
+    auth.type !== "customEndpoint" &&
+    auth.endpoint === undefined
+  );
 }
 
 export function resolveLatestAccountUsageLimits(
-  environmentId: EnvironmentId,
   provider: ServerProvider,
   presentations: LimitPresentations,
 ): ServerProviderUsageLimits | undefined {
-  const own = provider.usageLimits;
+  const { driver, auth, usageLimits: own } = provider;
   if (!own) return undefined;
+  const key = accountKey(driver, auth.email, own);
+  // A direct login can be personal or work even when only one workspace is currently visible.
   if (
-    provider.enabled &&
-    provider.installed &&
-    isProviderAvailable(provider) &&
-    provider.auth.status !== "unauthenticated" &&
-    provider.auth.type !== "customEndpoint" &&
-    provider.auth.endpoint === undefined &&
-    !own.needsUsageAccess &&
-    own.unavailable?.reason !== "unsupported"
+    !key ||
+    ((driver === "codex" || driver === "claudeAgent") && !auth.workspaceId) ||
+    !provider.enabled ||
+    !provider.installed ||
+    !isProviderAvailable(provider) ||
+    !isDirectLogin(provider) ||
+    own.needsUsageAccess ||
+    own.unavailable?.reason === "unsupported"
   ) {
-    const { resolveKey, accounts } = collectLimitAccountMap(presentations);
-    const merged = accounts.get(nativeRowKey(resolveKey, environmentId, provider))?.limits;
-    const fresh = merged && Date.parse(merged.checkedAt) >= Date.parse(own.checkedAt);
-    if (merged && (limitsNotice(own) !== null || fresh))
-      return withOrderedWindows(provider.driver, merged);
+    return withOrderedWindows(driver, own);
   }
-  return withOrderedWindows(provider.driver, own);
+
+  let latest = own;
+  const consider = (report: AccountReport) => {
+    const limits = report.usageLimits;
+    if (
+      limits &&
+      report.workspaceId === auth.workspaceId &&
+      accountKey(report.driver, report.email, limits) === key &&
+      Date.parse(limits.checkedAt) > Date.parse(latest.checkedAt) &&
+      limitsNotice(limits) === null
+    ) {
+      latest = limits;
+    }
+  };
+  for (const { serverConfig } of presentations.values()) {
+    if (!serverConfig) continue;
+    for (const sibling of providersWithLimits(serverConfig.providers)) {
+      if (isDirectLogin(sibling)) consider(nativeReport(sibling));
+    }
+    for (const source of serverConfig.usageLimitSources ?? []) {
+      for (const account of source.accounts) consider(account);
+    }
+  }
+  return withOrderedWindows(driver, latest);
 }
 
 /** Hub accounts whose read failed and that no other report shows as a row, with their names. */

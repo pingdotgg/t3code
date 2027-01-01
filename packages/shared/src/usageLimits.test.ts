@@ -1411,92 +1411,85 @@ describe("resolveLatestAccountUsageLimits", () => {
     windows: [{ ...window, usedPercent }],
   });
 
-  it("picks the freshest reading across sibling instances, hubs, and connected environments while keeping workspaces and unsupported logins isolated", () => {
-    const stale = provider({
-      instanceId: ProviderInstanceId.make("codex-a"),
-      auth: { status: "authenticated", email: "Same@example.com", workspaceId: "ws-personal" },
-      usageLimits: limits(staleAt, 1),
-    });
-    const otherWorkspace = provider({
-      instanceId: ProviderInstanceId.make("codex-business"),
-      auth: { status: "authenticated", email: "same@example.com", workspaceId: "ws-business" },
-      usageLimits: limits("2026-09-03T11:45:00.000Z", 90),
-    });
-    const freshRemote = provider({
-      instanceId: ProviderInstanceId.make("codex-laptop"),
-      auth: { status: "authenticated", email: "same@example.com", workspaceId: "ws-personal" },
-      usageLimits: limits(freshAt, 80),
-    });
-    const presentations: LimitPresentations = new Map([
-      [
-        envA,
-        {
-          entry: { target: { label: "Desktop" } },
-          serverConfig: { providers: [stale, otherWorkspace], usageLimitSources: [] },
-        },
-      ],
-      [
-        envB,
-        {
-          entry: { target: { label: "Laptop" } },
-          serverConfig: { providers: [freshRemote], usageLimitSources: [] },
-        },
-      ],
-    ]);
-    expect(resolveLatestAccountUsageLimits(envA, stale, presentations)).toMatchObject({
-      checkedAt: freshAt,
-      windows: [{ usedPercent: 80 }],
-    });
-    expect(resolveLatestAccountUsageLimits(envA, otherWorkspace, presentations)).toMatchObject({
-      checkedAt: "2026-09-03T11:45:00.000Z",
-      windows: [{ usedPercent: 90 }],
-    });
+  const email = "same@example.com";
+  const failed = {
+    checkedAt: freshAt,
+    windows: [],
+    unavailable: { reason: "probeFailed" },
+  } as const;
 
-    const fresherHubAt = "2026-09-03T11:40:00.000Z";
-    const withHub = new Map(presentations);
-    withHub.set(envA, {
+  const login = (
+    driver: string,
+    workspaceId: string | undefined,
+    usageLimits: ServerProvider["usageLimits"],
+  ) =>
+    provider({
+      driver: ProviderDriverKind.make(driver),
+      auth: { status: "authenticated", email, workspaceId },
+      usageLimits,
+    });
+  const reports = (providers: readonly ServerProvider[]): LimitPresentations =>
+    new Map([[envB, { entry: { target: { label: "Laptop" } }, serverConfig: { providers } }]]);
+
+  it.each([
+    ["claudeAgent", undefined, undefined, limits(staleAt, 10), limits(freshAt, 95)],
+    ["codex", undefined, "work", failed, limits("2026-09-03T11:45:00.000Z", 95)],
+    ["claudeAgent", "personal", undefined, limits(staleAt, 10), limits(freshAt, 95)],
+    ["codex", "work", "work", failed, limits(staleAt, 95)],
+    ["codex", "personal", "work", limits(staleAt, 10), limits(freshAt, 95)],
+  ] as const)(
+    "keeps %s limits for workspace %s when the other report (%s) is uncertain or older",
+    (driver, workspaceId, otherWorkspaceId, own, other) => {
+      const selected = login(driver, workspaceId, own);
+      const sibling = login(driver, otherWorkspaceId, other);
+      const presentations = new Map(reports([sibling]));
+      presentations.set(envA, {
+        entry: { target: { label: "Desktop" } },
+        serverConfig: { providers: [selected] },
+      });
+      expect(resolveLatestAccountUsageLimits(selected, presentations)).toEqual(own);
+    },
+  );
+
+  it("uses the latest matching workspace across logins and hubs, preserving unsupported and routed notices", () => {
+    const stale = login("codex", "personal", limits(staleAt, 1));
+    const remote = login("codex", "personal", limits(freshAt, 80));
+    const presentations = new Map(reports([remote]));
+    expect(resolveLatestAccountUsageLimits(stale, presentations)).toEqual(remote.usageLimits);
+
+    const usageLimits = limits("2026-09-03T11:40:00.000Z", 55);
+    const account = {
+      id: "codex.json",
+      driver: stale.driver,
+      email: "Same@example.com",
+      workspaceId: "personal",
+      usageLimits,
+    };
+    const hub = {
+      id: UsageLimitSourceId.make("hub"),
+      kind: "cliproxy" as const,
+      label: "Hub",
+      checkedAt: usageLimits.checkedAt,
+      accounts: [account],
+    };
+    presentations.set(envA, {
       entry: { target: { label: "Desktop" } },
-      serverConfig: {
-        providers: [stale, otherWorkspace],
-        usageLimitSources: [
-          {
-            id: UsageLimitSourceId.make("hub"),
-            kind: "cliproxy" as const,
-            label: "Hub",
-            checkedAt: fresherHubAt,
-            accounts: [
-              {
-                id: "codex.json",
-                driver: stale.driver,
-                email: "same@example.com",
-                workspaceId: "ws-personal",
-                usageLimits: limits(fresherHubAt, 55),
-              },
-            ],
-          },
-        ],
-      },
+      serverConfig: { providers: [stale], usageLimitSources: [hub] },
     });
-    expect(resolveLatestAccountUsageLimits(envA, stale, withHub)).toMatchObject({
-      checkedAt: fresherHubAt,
-      windows: [{ usedPercent: 55 }],
-    });
+    expect(resolveLatestAccountUsageLimits(stale, presentations)).toEqual(usageLimits);
 
     const unsupported = provider({
       ...stale,
       usageLimits: { checkedAt: staleAt, windows: [], unavailable: { reason: "unsupported" } },
     });
-    expect(resolveLatestAccountUsageLimits(envA, unsupported, withHub)).toEqual(
+    expect(resolveLatestAccountUsageLimits(unsupported, presentations)).toEqual(
       unsupported.usageLimits,
     );
-
-    const hubRouted = provider({
+    const routed = {
       ...stale,
       auth: { ...stale.auth, endpoint: "http://127.0.0.1:8317" },
-      usageLimits: { checkedAt: staleAt, windows: [], unavailable: { reason: "probeFailed" } },
-    });
-    expect(resolveLatestAccountUsageLimits(envA, hubRouted, withHub)).toEqual(
-      hubRouted.usageLimits,
-    );
+      usageLimits: failed,
+    };
+    expect(resolveLatestAccountUsageLimits(routed, presentations)).toEqual(failed);
   });
 });

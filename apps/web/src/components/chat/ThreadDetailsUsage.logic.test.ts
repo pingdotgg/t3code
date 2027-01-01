@@ -127,142 +127,113 @@ describe("resolveThreadDetailsLimits", () => {
     });
   });
 
-  it("uses the freshest reading for the same account across instances, hubs, and connected environments", () => {
-    const envA = EnvironmentId.make("env-a");
-    const envB = EnvironmentId.make("env-b");
-    const staleAt = "2026-10-30T11:50:00.000Z";
-    const freshAt = "2026-10-30T11:59:00.000Z";
-    const codexA = ProviderInstanceId.make("codex-a");
-    const codexB = ProviderInstanceId.make("codex-b");
-    const makeCodex = (
-      id: ProviderInstanceId,
-      at: string,
-      usedPercent: number,
-      workspaceId = "ws-1",
-    ): ServerProvider => ({
-      ...claudeInstance({ ...limitsAt(usedPercent), checkedAt: at }),
-      instanceId: id,
-      driver: codex,
-      auth: { status: "authenticated", email: "user@example.com", workspaceId },
-      checkedAt: at,
-    });
-    const stale = makeCodex(codexA, staleAt, 1);
-    const freshSibling = makeCodex(codexB, freshAt, 80);
-
-    // Same environment, fresher sibling instance
-    const siblingResolved = resolveThreadDetailsLimits(
-      codexA,
-      null,
-      [stale, freshSibling],
-      [],
-      now,
-    );
-    expect(siblingResolved).toMatchObject({
-      kind: "instance",
-      limits: { checkedAt: freshAt, windows: [{ usedPercent: 80 }] },
-    });
-
-    // Connected environment with fresher reading
-    const presentations = new Map([
-      [
-        envA,
-        {
-          entry: { target: { label: "Desktop" } },
-          serverConfig: { providers: [stale], usageLimitSources: [] },
-        },
-      ],
+  const envA = EnvironmentId.make("env-a");
+  const envB = EnvironmentId.make("env-b");
+  const email = "user@example.com";
+  const stale = { ...limitsAt(10), checkedAt: "2026-10-30T11:50:00.000Z" };
+  const login = (used: number, workspaceId?: string): ServerProvider => ({
+    ...claudeInstance(limitsAt(used)),
+    instanceId: ProviderInstanceId.make(workspaceId ?? "other"),
+    auth: { status: "authenticated", email, ...(workspaceId && { workspaceId }) },
+  });
+  const connected = (
+    providers: readonly ServerProvider[],
+    usageLimitSources: readonly UsageLimitSourceSnapshot[] = [],
+  ) => ({
+    environmentId: envA,
+    presentations: new Map([
       [
         envB,
-        {
-          entry: { target: { label: "Laptop" } },
-          serverConfig: { providers: [freshSibling], usageLimitSources: [] },
-        },
+        { entry: { target: { label: "Laptop" } }, serverConfig: { providers, usageLimitSources } },
       ],
-    ]);
-    const crossEnvResolved = resolveThreadDetailsLimits(codexA, null, [stale], [], now, {
-      environmentId: envA,
-      presentations,
-    });
-    expect(crossEnvResolved).toMatchObject({
-      kind: "instance",
-      limits: { checkedAt: freshAt, windows: [{ usedPercent: 80 }] },
-    });
+    ]),
   });
 
+  it("uses a fresher reading of the same workspace locally or on a connected environment", () => {
+    const fresh = login(80, "personal");
+    const selected = { ...fresh, instanceId, usageLimits: stale };
+    const expected = { kind: "instance", limits: fresh.usageLimits };
+    expect(resolveThreadDetailsLimits(instanceId, null, [selected, fresh], [], now)).toEqual(
+      expected,
+    );
+    expect(
+      resolveThreadDetailsLimits(instanceId, null, [selected], [], now, connected([fresh])),
+    ).toEqual(expected);
+  });
+
+  const endpoint = "https://hub.example.com";
+  const routed = {
+    ...claudeInstance(unsupported),
+    auth: { status: "authenticated", type: "customEndpoint", endpoint },
+  } as const;
+  const remoteHub = (label: string, accounts: readonly HubAccountInput[]) => ({
+    ...hub(label, accounts, endpoint),
+    endpoint,
+  });
+  const localHub = remoteHub("Hub", [
+    { id: "a.json", email, models: ["opus"], limits: stale },
+    { id: "b.json", email: "other@example.com", models: ["sonnet"], limits: limitsAt(50) },
+  ]);
+  const refreshed = remoteHub("Remote", [
+    { id: "a.json", email, limits: limitsAt(100) },
+    { id: "c.json", email: "extra@example.com", limits: limitsAt(30) },
+  ]);
+
+  it.each([
+    ["the same remote hub", connected([], [refreshed]), 0],
+    ["the only known organization", connected([login(80, "org-a")]), 20],
+    [
+      "ambiguous organizations",
+      connected([login(100), login(50, "org-a"), login(80, "org-b")]),
+      90,
+    ],
+  ] as const)(
+    "restricts the model route using all reports for %s",
+    (_, options, remainingPercent) => {
+      const result = resolveThreadDetailsLimits(
+        instanceId,
+        "opus",
+        [routed],
+        [localHub],
+        now,
+        options,
+      );
+      expect(result).toMatchObject({
+        kind: "pool",
+        windows: [{ remainingPercent, members: [expect.anything()] }],
+      });
+    },
+  );
+
   it("keeps hub-pool members distinct when two environments share an instance id", () => {
-    const envA = EnvironmentId.make("env-a");
-    const envB = EnvironmentId.make("env-b");
-    const sharedCodexId = ProviderInstanceId.make("codex");
-    const hubCodexId = ProviderInstanceId.make("codex_hub");
-    const weeklyAt = (usedPercent: number): ServerProviderUsageLimits => ({
-      checkedAt,
-      windows: [
-        {
-          id: "secondary",
-          kind: "weekly",
-          label: "Weekly",
-          usedPercent,
-          windowDurationMins: 7 * 24 * 60,
-          resetsAt: "2026-11-06T12:00:00.000Z",
-        },
-      ],
+    const native = (email: string, used: number): ServerProvider => ({
+      ...login(used),
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: codex,
+      auth: { status: "authenticated", email },
     });
-    const codexHub: ServerProvider = {
-      ...claudeInstance(unsupported),
-      instanceId: hubCodexId,
-      driver: codex,
-      auth: { status: "authenticated", endpoint: "http://127.0.0.1:8317" },
-    };
-    const nativeA: ServerProvider = {
-      ...claudeInstance(weeklyAt(10)),
-      instanceId: sharedCodexId,
-      driver: codex,
-      auth: { status: "authenticated", email: "a@x.com" },
-    };
-    const nativeB: ServerProvider = {
-      ...claudeInstance(weeklyAt(90)),
-      instanceId: sharedCodexId,
-      driver: codex,
-      auth: { status: "authenticated", email: "b@x.com" },
-    };
+    const codexHub = { ...routed, driver: codex };
     const sources = [
-      hub("Hub", [
-        { id: "a.json", driver: codex, email: "a@x.com", limits: weeklyAt(10) },
-        { id: "b.json", driver: codex, email: "b@x.com", limits: weeklyAt(90) },
+      remoteHub("Hub", [
+        { id: "a.json", driver: codex, email: "a@x.com", limits: stale },
+        { id: "b.json", driver: codex, email: "b@x.com", limits: stale },
       ]),
     ];
-    const presentations = new Map([
-      [
-        envA,
-        {
-          entry: { target: { label: "Desktop" } },
-          serverConfig: { providers: [codexHub, nativeA], usageLimitSources: sources },
-        },
-      ],
-      [
-        envB,
-        {
-          entry: { target: { label: "Laptop" } },
-          serverConfig: { providers: [nativeB], usageLimitSources: [] },
-        },
-      ],
-    ]);
-
     const resolved = resolveThreadDetailsLimits(
-      hubCodexId,
+      instanceId,
       null,
-      [codexHub, nativeA],
+      [codexHub, native("a@x.com", 10)],
       sources,
       now,
-      { environmentId: envA, presentations },
+      connected([native("b@x.com", 90)]),
     );
     expect(resolved?.kind).toBe("pool");
     if (resolved?.kind !== "pool") return;
     expect(resolved.windows).toHaveLength(1);
-    const weekly = resolved.windows[0]!;
-    expect(weekly.remainingPercent).toBe(50);
+    const pool = resolved.windows[0]!;
+    expect(pool.remainingPercent).toBe(50);
     expect(
-      weekly.columns.map((column) => ({
+      pool.columns.map((column) => ({
         key: column.account.key,
         email: column.account.email,
         usedPercent: column.window?.usedPercent,
@@ -279,18 +250,13 @@ describe("resolveThreadDetailsLimits", () => {
       windows: [],
       unavailable: { reason: "probeFailed" },
     };
-    const hubClaude: ServerProvider = {
-      ...claudeInstance(probeFailed),
-      auth: {
-        status: "authenticated",
-        type: "customEndpoint",
-        label: "Custom API endpoint",
-        endpoint: "http://127.0.0.1:8317",
-        email: "a@x.com",
-      },
+    const hubClaude = {
+      ...routed,
+      auth: { ...routed.auth, email: "a@x.com" },
+      usageLimits: probeFailed,
     };
     const sources = [
-      hub("Hub", [
+      remoteHub("Hub", [
         { id: "a.json", email: "a@x.com", limits: limitsAt(10) },
         { id: "b.json", email: "b@x.com", limits: limitsAt(90) },
       ]),
