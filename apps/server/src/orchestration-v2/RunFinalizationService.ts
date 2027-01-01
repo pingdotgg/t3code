@@ -17,6 +17,8 @@ import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const REPOSITORY_REFRESH_CONCURRENCY = 4;
+// Time for a message sent right after a turn to start the next one, whose end looks instead.
+const PULL_REQUEST_LOOKUP_DELAY = "2 seconds";
 
 export class RunFinalizationError extends Schema.TaggedError<RunFinalizationError>()(
   "RunFinalizationError",
@@ -208,20 +210,22 @@ export const layerObserver = Layer.effect(
           yield* refreshMissingRepositoryIdentity(thread.projectId).pipe(
             FiberMap.run(identityRefreshes, thread.projectId),
           );
-          if (
-            !shouldRefreshPullRequestStatus({
+          const shouldLookUp = ({ branch, activeRunId }: typeof thread) =>
+            shouldRefreshPullRequestStatus({
               refName: local.refName,
               isDefaultRef: local.isDefaultRef,
-              threadBranch: thread.branch,
-              activeRunId: thread.activeRunId,
+              threadBranch: branch,
+              activeRunId,
               completedRunId: runId,
-            })
-          ) {
-            return;
-          }
+            });
+          if (!shouldLookUp(thread)) return;
           // The forge CLI can take minutes, so the next turn must not wait for it. A newer
           // turn's lookup replaces a running one instead of queueing behind the cwd's lock.
-          yield* vcsStatus.refreshPullRequestStatus(cwd).pipe(
+          yield* Effect.gen(function* () {
+            yield* Effect.sleep(PULL_REQUEST_LOOKUP_DELAY);
+            const current = yield* projections.getThreadShell(threadId);
+            if (current && shouldLookUp(current)) yield* vcsStatus.refreshPullRequestStatus(cwd);
+          }).pipe(
             Effect.catch((error) =>
               Effect.logWarning("failed to refresh pull request status after run completion", {
                 threadId,
