@@ -2316,6 +2316,10 @@ const make = Effect.gen(function* () {
         ? ("agent" as const)
         : ("unclaimed" as const);
 
+  // A thread's agent owns every tab an agent opened in it, whichever provider session that was.
+  const ownedByCaller = (tab: ServerTab, agentSessionId: string | undefined) =>
+    agentSessionId !== undefined && tab.control.agentId !== null;
+
   const resolveReportedProfiles = (input: PreviewReportProfilesInput) => {
     const profiles = resolveBrowserProfiles(input.profiles);
     return {
@@ -2561,7 +2565,7 @@ const make = Effect.gen(function* () {
       ...(loadError ? { loadError } : {}),
       control: {
         owner: tabOwner(tab),
-        ownedByCaller: tab.control.agentId === agentSessionId,
+        ownedByCaller: ownedByCaller(tab, agentSessionId),
         generation: tab.control.generation,
       },
       dialog: dialogStatus(tab),
@@ -2577,7 +2581,7 @@ const make = Effect.gen(function* () {
           url: statusUrlOf(candidate),
           ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
           owner: tabOwner(candidate),
-          ownedByCaller: candidate.control.agentId === agentSessionId,
+          ownedByCaller: ownedByCaller(candidate, agentSessionId),
           visible: candidate === tab ? visible : isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
@@ -3096,12 +3100,6 @@ const make = Effect.gen(function* () {
         message: "No server preview tab is open for this thread. Call preview_open first.",
       });
     }
-    if (!READ_OPERATIONS.has(request.operation) && !tab.control.agentMayAct(request.agentSessionId))
-      throw new BrowserControlInterrupted({
-        message:
-          "This tab belongs to another agent session. You can read it, but open your own tab to act.",
-        reason: "agentMismatch",
-      });
     return tab;
   };
 
@@ -3229,7 +3227,6 @@ const make = Effect.gen(function* () {
             reason: "dialogPending",
           });
         return tab.control.agent(
-          request.agentSessionId,
           async () => {
             // A new tab's first page may already show a dialog; report it.
             if (tab.dialog && existing)
@@ -3329,7 +3326,6 @@ const make = Effect.gen(function* () {
         const recordings = [...tabs.values()].filter(
           (candidate) =>
             candidate.threadId === request.threadId &&
-            candidate.control.agentMayAct(request.agentSessionId ?? "") &&
             (candidate.recording || candidate.pendingRecordingStarts > 0),
         );
         const targetTabId =
@@ -3345,7 +3341,7 @@ const make = Effect.gen(function* () {
         }
         // A stop cannot act twice (a retry finds no recording);
         // dropping a late one would leave capture running.
-        return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
+        return tab.control.agent(() => stopRecording(tab));
       }
     }
     const found = requireTab(request);
@@ -3391,9 +3387,7 @@ const make = Effect.gen(function* () {
       await resolveDialog(tab, { dialogId, accept, promptText, authChallengeId });
       return statusWithTitle(tab, request.agentSessionId);
     }
-    const agentSessionId = request.agentSessionId!;
-
-    if (READ_OPERATIONS.has(request.operation) && !tab.control.agentCanActNow(agentSessionId)) {
+    if (READ_OPERATIONS.has(request.operation) && !tab.control.agentCanActNow) {
       return tab.control.observe(async () => {
         if (tab.dialog)
           throw new BrowserControlInterrupted({
@@ -3404,7 +3398,6 @@ const make = Effect.gen(function* () {
       });
     }
     const acting = tab.control.agent(
-      agentSessionId,
       async () => {
         if (tab.dialog)
           throw new BrowserControlInterrupted({

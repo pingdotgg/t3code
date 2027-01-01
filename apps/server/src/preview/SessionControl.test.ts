@@ -36,11 +36,11 @@ describe("SessionControl", () => {
     const control = new SessionControl("agent");
     const committed = Promise.withResolvers<void>();
     const events: string[] = [];
-    const navigation = control.agent("agent", async () => {
+    const navigation = control.agent(async () => {
       control.track(committed.promise.then(() => events.push("navigation committed")));
       return "started";
     });
-    const next = control.agent("agent", async () => events.push("next action"));
+    const next = control.agent(async () => events.push("next action"));
     await expect(navigation).resolves.toBe("started");
     expect(events).toEqual([]);
     committed.resolve();
@@ -51,27 +51,19 @@ describe("SessionControl", () => {
   it("handles tracked navigation failures without poisoning the next action", async () => {
     const control = new SessionControl("agent");
     const committed = Promise.withResolvers<void>();
-    await control.agent("agent", async () => control.track(committed.promise));
+    await control.agent(async () => control.track(committed.promise));
     committed.reject(new Error("navigation failed"));
-    await expect(control.agent("agent", async () => "resumed")).resolves.toBe("resumed");
+    await expect(control.agent(async () => "resumed")).resolves.toBe("resumed");
   });
 
-  it("only lets the assigned agent act and restores that agent after human control", async () => {
+  it("refuses the agent while a human controls the tab and lets it act again afterwards", async () => {
     const control = new SessionControl("agent-a");
-    await expect(control.agent("agent-b", async () => "wrong agent")).rejects.toThrow(
-      BrowserControlInterrupted,
-    );
-    await expect(control.agent("agent-a", async () => "first")).resolves.toBe("first");
+    await expect(control.agent(async () => "first")).resolves.toBe("first");
     await control.take("viewer-a");
-    await expect(control.agent("agent-a", async () => "racing")).rejects.toThrow(
-      BrowserControlInterrupted,
-    );
+    await expect(control.agent(async () => "racing")).rejects.toThrow(BrowserControlInterrupted);
     await expect(control.human("viewer-a", async () => "typed")).resolves.toBe("typed");
     await control.release("viewer-a");
-    await expect(control.agent("agent-a", async () => "resumed")).resolves.toBe("resumed");
-    await expect(control.agent("agent-b", async () => "wrong agent")).rejects.toThrow(
-      BrowserControlInterrupted,
-    );
+    await expect(control.agent(async () => "resumed")).resolves.toBe("resumed");
   });
 
   it("drains running work before takeover and cancels previously queued agent actions", async () => {
@@ -79,7 +71,7 @@ describe("SessionControl", () => {
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     const events: string[] = [];
-    const running = control.agent("agent", async () => {
+    const running = control.agent(async () => {
       events.push("agent started");
       started.resolve();
       await finish.promise;
@@ -87,11 +79,11 @@ describe("SessionControl", () => {
     });
     await started.promise;
     const queued = expect(
-      control.agent("agent", async () => events.push("stale agent action")),
+      control.agent(async () => events.push("stale agent action")),
     ).rejects.toThrow(BrowserControlInterrupted);
     const takeover = control.take("viewer");
     const typing = control.human("viewer", async () => events.push("human typed"));
-    await expect(control.agent("agent", async () => "late action")).rejects.toThrow(
+    await expect(control.agent(async () => "late action")).rejects.toThrow(
       BrowserControlInterrupted,
     );
     expect(events).toEqual(["agent started"]);
@@ -133,7 +125,7 @@ describe("SessionControl", () => {
       control.human("viewer", async () => events.push("stale human action")),
     ).rejects.toThrow(BrowserControlInterrupted);
     const disconnected = control.disconnect("viewer");
-    const resumed = control.agent("agent", async () => events.push("agent resumed"));
+    const resumed = control.agent(async () => events.push("agent resumed"));
     expect(control.generation).toBe(2);
     expect(invalidations).toBe(2);
     finish.resolve();

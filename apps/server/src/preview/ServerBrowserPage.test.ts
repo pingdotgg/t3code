@@ -97,11 +97,11 @@ describe("server browser capture deadlines", () => {
       const control = new SessionControl("agent");
       let outcome: unknown;
       const capture = control
-        .agent("agent", () => ServerBrowserPage.captureViewport(cdp, { format: "png" }))
+        .agent(() => ServerBrowserPage.captureViewport(cdp, { format: "png" }))
         .catch((cause: unknown) => {
           outcome = cause;
         });
-      const evaluation = control.agent("agent", () =>
+      const evaluation = control.agent(() =>
         ServerBrowserPage.evaluate(
           new NodeEvents.EventEmitter() as unknown as Page,
           cdp,

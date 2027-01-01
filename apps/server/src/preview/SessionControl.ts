@@ -24,6 +24,7 @@ const settle = (work: Promise<unknown>) =>
 
 /** Reserves control immediately, but drains running work before the new owner can act. */
 export class SessionControl {
+  /** The agent session that opened the tab, or null when a person did. */
   readonly agentId: string | null;
   private readonly onGenerationChange: () => void;
   private readonly around: <A>(
@@ -133,19 +134,12 @@ export class SessionControl {
     );
   }
 
-  agentMayAct(agentId: string) {
-    return this.agentId === null || this.agentId === agentId;
-  }
-
-  /** `leavesPage` says the work navigates away, so it needs nothing from the page shown now. */
-  agent<A>(agentId: string, run: () => Promise<A>, deadlineMs?: number, leavesPage = false) {
-    if (!this.agentMayAct(agentId))
-      return Promise.reject(
-        new BrowserControlInterrupted({
-          message: "This tab belongs to another agent.",
-          reason: "agentMismatch",
-        }),
-      );
+  /**
+   * Whoever reaches the tab as an agent is its thread's agent: tabs are looked up by thread, and a
+   * thread's provider sessions come and go while its tabs stay.
+   * `leavesPage` says the work navigates away, so it needs nothing from the page shown now.
+   */
+  agent<A>(run: () => Promise<A>, deadlineMs?: number, leavesPage = false) {
     if (this.owner !== null)
       return Promise.reject(
         new BrowserControlInterrupted({
@@ -153,16 +147,11 @@ export class SessionControl {
           reason: "humanControl",
         }),
       );
-    return this.action(
-      () => this.agentMayAct(agentId) && this.owner === null,
-      run,
-      deadlineMs,
-      leavesPage,
-    );
+    return this.action(() => this.owner === null, run, deadlineMs, leavesPage);
   }
 
-  agentCanActNow(agentId: string) {
-    return this.agentMayAct(agentId) && this.owner === null;
+  get agentCanActNow() {
+    return this.owner === null;
   }
 
   /** Read without control or queueing so agents can observe without delaying human input. */
