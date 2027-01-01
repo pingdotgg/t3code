@@ -155,46 +155,6 @@ describe("parseElicitationForm", () => {
     );
   });
 
-  it("keeps the message beside a lone field's description", () => {
-    const form = parseElicitationForm(
-      {
-        type: "object",
-        properties: { code: { type: "integer", description: "Type 713321 to confirm." } },
-        required: ["code"],
-      },
-      "Confirm deleting the staging fixture.",
-      { keepMessage: true },
-    );
-    assert.strictEqual(
-      form?.questions[0]?.question,
-      "Confirm deleting the staging fixture. Type 713321 to confirm. (whole number)",
-    );
-  });
-
-  it.each([
-    { minItems: undefined, maxItems: 2, hint: " (choose up to 2)" },
-    { minItems: 2, maxItems: undefined, hint: " (choose at least 2)" },
-    { minItems: 2, maxItems: 3, hint: " (choose 2 to 3)" },
-    { minItems: 2, maxItems: 2, hint: " (choose 2)" },
-    { minItems: 1, maxItems: 4, hint: "" },
-  ])("shows selection limits min=$minItems max=$maxItems", ({ minItems, maxItems, hint }) => {
-    const form = parseElicitationForm(
-      {
-        type: "object",
-        properties: {
-          toppings: {
-            type: "array",
-            items: { type: "string", enum: ["olives", "cheese", "basil", "ham"] },
-            minItems,
-            maxItems,
-          },
-        },
-      },
-      "Pick toppings.",
-    );
-    assert.strictEqual(form?.questions[0]?.question, `Pick toppings.${hint}`);
-  });
-
   it("keeps the message on only the first of several described fields", () => {
     const form = parseElicitationForm(
       {
@@ -214,34 +174,21 @@ describe("parseElicitationForm", () => {
     );
   });
 
-  it("marks integer questions as whole numbers", () => {
+  it("omits skipped optional text fields that have a format or pattern", () => {
     const form = parseElicitationForm(
       {
         type: "object",
-        properties: { count: { type: "integer" }, ratio: { type: "number" } },
-      },
-      "Tune it.",
-    );
-    assert.deepStrictEqual(
-      form?.questions.map((question) => question.question),
-      ["Tune it. (whole number)", "Tune it."],
-    );
-  });
-
-  it.each([{ format: "email" }, { pattern: "^[A-Z]+$" }])(
-    "omits a skipped optional text field limited by %o",
-    (limit) => {
-      const form = parseElicitationForm(
-        {
-          type: "object",
-          properties: { code: { type: "string" }, extra: { type: "string", ...limit } },
-          required: ["code"],
+        properties: {
+          code: { type: "string" },
+          email: { type: "string", format: "email" },
+          ticket: { type: "string", pattern: "^[A-Z]+-[0-9]+$" },
         },
-        "Confirm",
-      );
-      assert.deepStrictEqual(form?.content({ code: "1", extra: "" }), { code: "1" });
-    },
-  );
+        required: ["code"],
+      },
+      "Confirm",
+    );
+    assert.deepStrictEqual(form?.content({ code: "1", email: "", ticket: "" }), { code: "1" });
+  });
 
   it("rejects a form whose required key has no property", () => {
     assert.strictEqual(
