@@ -133,7 +133,7 @@ export function GeneralScreen() {
         title={m(msg("Sidebar"))}
         footer={m(
           msg(
-            "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
+            "Fold working and monitoring threads into a Working section. They return to the top of the list, or to their project folder in the boring sidebar, when they need you. While this is on, active threads are ordered by time and cannot be moved.",
           ),
         )}
       >
@@ -153,6 +153,20 @@ export function GeneralScreen() {
           value={preferences.boringSidebarEnabled}
           onChange={(boringSidebarEnabled) => void savePreferences({ boringSidebarEnabled })}
         />
+        {preferences.boringSidebarEnabled ? (
+          <ToggleRow
+            title={m(msg("Working count after threads"))}
+            description={m(
+              msg(
+                "Show how many of an open folder's threads are working after its threads instead of under its name.",
+              ),
+            )}
+            value={preferences.boringSidebarWorkingAtEnd}
+            onChange={(boringSidebarWorkingAtEnd) =>
+              void savePreferences({ boringSidebarWorkingAtEnd })
+            }
+          />
+        ) : null}
       </GroupedSection>
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow

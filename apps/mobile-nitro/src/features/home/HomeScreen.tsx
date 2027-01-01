@@ -191,10 +191,12 @@ import {
   ListEmptyCard,
   ProjectFolderHeader,
   ProjectFolderMoreRow,
+  ProjectFolderWorkingRow,
   SHELF_MIN_HEIGHT,
   ShelfHeader,
   ShowMoreRow,
   ThreadGroupHeader,
+  WorkingProjectLabel,
 } from "./ThreadListParts.tsx";
 import {
   rememberActiveThreadSearch,
@@ -242,14 +244,26 @@ type Rows = {
     readonly collapsed: boolean;
     readonly hiddenCount: number;
     readonly dot: ProjectFolderDot | null;
+    readonly workingCount: number;
     readonly newThreadProjectKey?: string;
     readonly sidebarPane: boolean;
     readonly onToggle: () => void;
+    readonly onShowWorking: () => void;
     readonly onNewThread?: () => void;
   };
   projectFolderMore: {
     readonly hiddenCount: number;
     readonly onPress: () => void;
+    readonly sidebarPane: boolean;
+  };
+  projectFolderWorking: {
+    readonly projectTitle: string;
+    readonly count: number;
+    readonly onPress: () => void;
+    readonly sidebarPane: boolean;
+  };
+  workingProject: {
+    readonly scope: HomeProjectScope;
     readonly sidebarPane: boolean;
   };
   shelf: {
@@ -299,6 +313,8 @@ const chatRenderers: ListRenderers<Rows> = {
     return <ProjectFolderHeader {...headerProps} />;
   },
   projectFolderMore: ({ item }) => <ProjectFolderMoreRow {...item.data} />,
+  projectFolderWorking: ({ item }) => <ProjectFolderWorkingRow {...item.data} />,
+  workingProject: ({ item }) => <WorkingProjectLabel {...item.data} />,
   shelf: ({ item }) => (
     <ShelfHeader
       kind={item.data.kind}
@@ -376,6 +392,8 @@ function measureChatRows(
     pending: measured("pending"),
     projectFolder: measured("projectFolder"),
     projectFolderMore: measured("projectFolderMore"),
+    projectFolderWorking: measured("projectFolderWorking"),
+    workingProject: measured("workingProject"),
     shelf: measured("shelf"),
     showMore: measured("showMore"),
   };
@@ -433,10 +451,20 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.collapsed === right.data.collapsed &&
     left.data.hiddenCount === right.data.hiddenCount &&
     left.data.dot === right.data.dot &&
+    left.data.workingCount === right.data.workingCount &&
     left.data.newThreadProjectKey === right.data.newThreadProjectKey &&
     left.data.sidebarPane === right.data.sidebarPane,
   projectFolderMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.sidebarPane === right.data.sidebarPane,
+  projectFolderWorking: (left, right) =>
+    left.data.projectTitle === right.data.projectTitle &&
+    left.data.count === right.data.count &&
+    left.data.sidebarPane === right.data.sidebarPane,
+  workingProject: (left, right) =>
+    left.data.scope.title === right.data.scope.title &&
+    left.data.scope.representative === right.data.scope.representative &&
+    sameProjects(left.data.scope.projects, right.data.scope.projects) &&
     left.data.sidebarPane === right.data.sidebarPane,
   shelf: (left, right) =>
     left.data.count === right.data.count &&
@@ -558,8 +586,7 @@ function observeInbox(
   return threadListInboxReturns.observe(threads);
 }
 
-const tracksInboxReturns = (preferences: Preferences) =>
-  preferences.workingShelfEnabled && !preferences.boringSidebarEnabled;
+const tracksInboxReturns = (preferences: Preferences) => preferences.workingShelfEnabled;
 
 /**
  * Covered Chats holds its rows, but a thread's place in the inbox is set when it is seen to stop
@@ -902,6 +929,7 @@ function ChatsContent() {
   const layoutTime = threadListLayoutTime({ threads, now, searchQuery: query });
   const workingShelfEnabled = preferences.workingShelfEnabled;
   const boringSidebarEnabled = preferences.boringSidebarEnabled;
+  const workingAtFolderEnd = preferences.boringSidebarWorkingAtEnd;
   const activeReorderDisabled = workingShelfEnabled || boringSidebarEnabled;
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
   const { projectFolders, folderScopeByKey } = useMemo(() => {
@@ -1092,6 +1120,7 @@ function ChatsContent() {
         items: layout.items,
         pendingTasks,
         projectFolders: layout.projectFolders,
+        workingAtFolderEnd,
         workingCount: layout.workingCount,
         workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
@@ -1104,11 +1133,13 @@ function ChatsContent() {
         snoozeLabelNow,
         moveAvailability,
         groupHeadings: layout.groupHeadings,
+        workingProjectLabels: layout.workingProjectLabels,
         resolve: m,
       }),
     [
       layout,
       pendingTasks,
+      workingAtFolderEnd,
       workingShelfExpanded,
       snoozedShelfExpanded,
       settledShelfExpanded,
@@ -1383,6 +1414,29 @@ function ChatsContent() {
       ),
     });
   }, []);
+  const [workingAnchor, setWorkingAnchor] = useState<{ key: string; submitted: boolean } | null>(
+    null,
+  );
+  const workingAnchorKey = workingAnchor?.key ?? null;
+  const pendingAnchorKey = workingAnchor?.submitted === false ? workingAnchor.key : null;
+  const showWorkingProject = useCallback(
+    (folderKey: string) => {
+      if (!readPreferences().threadListWorkingShelfExpanded) toggleShelf("working");
+      // The list anchors again only when the key changes, so a repeat tap clears it for a frame.
+      setWorkingAnchor(null);
+      requestAnimationFrame(() =>
+        setWorkingAnchor({ key: `list-working-project:${folderKey}`, submitted: false }),
+      );
+    },
+    [toggleShelf],
+  );
+  // The list holds an anchored row in place until a drag, so let go once it has jumped there. Its
+  // row waits for every list to stop scrolling, and never comes if the project's work just ended.
+  useEffect(() => {
+    if (workingAnchor === null) return;
+    const timer = setTimeout(() => setWorkingAnchor(null), workingAnchor.submitted ? 400 : 5_000);
+    return () => clearTimeout(timer);
+  }, [workingAnchor]);
   const toggleProjectFolderShowAll = useCallback((folderKey: string) => {
     setShowAllFolderKeys((current) => {
       const next = new Set(current);
@@ -1487,9 +1541,19 @@ function ChatsContent() {
           bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
+        {...(workingAnchorKey === null
+          ? {}
+          : { anchorItem: { type: "workingProject", key: workingAnchorKey } })}
       />
     ),
-    [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
+    [
+      rows,
+      renderers,
+      horizontalInsets.left,
+      horizontalInsets.right,
+      listBottomPadding,
+      workingAnchorKey,
+    ],
   );
 
   const hasAnyThreads =
@@ -1599,8 +1663,10 @@ function ChatsContent() {
             collapsed: entry.collapsed,
             hiddenCount: entry.hiddenCount,
             dot: entry.dot,
+            workingCount: entry.workingCount,
             sidebarPane: inSidebar,
             onToggle: () => toggleProjectFolder(entry.folderKey),
+            onShowWorking: () => showWorkingProject(entry.folderKey),
             ...(targetProject
               ? {
                   newThreadProjectKey: `${targetProject.environmentId}:${targetProject.id}`,
@@ -1608,6 +1674,27 @@ function ChatsContent() {
                 }
               : {}),
           },
+        });
+      } else if (entry.type === "list-project-folder-working") {
+        const scope = folderScopeByKey.get(entry.folderKey);
+        if (scope === undefined) continue;
+        listRows.push({
+          type: "projectFolderWorking",
+          key: entry.key,
+          data: {
+            projectTitle: scope.title,
+            count: entry.count,
+            sidebarPane: inSidebar,
+            onPress: () => showWorkingProject(entry.folderKey),
+          },
+        });
+      } else if (entry.type === "list-working-project") {
+        const scope = folderScopeByKey.get(entry.folderKey);
+        if (scope === undefined) continue;
+        listRows.push({
+          type: "workingProject",
+          key: entry.key,
+          data: { scope, sidebarPane: inSidebar },
         });
       } else if (entry.type === "list-project-folder-more") {
         listRows.push({
@@ -1673,6 +1760,9 @@ function ChatsContent() {
       next.some((item, index) => !sameListItem(rows.getItem(index), item));
     const submit = () => {
       if (changed) rows.replaceData(next);
+      if (pendingAnchorKey !== null && next.some((row) => row.key === pendingAnchorKey)) {
+        setWorkingAnchor({ key: pendingAnchorKey, submitted: true });
+      }
       submittedJumpOrder.current = jumpHintByKey ? [...jumpHintByKey.keys()] : null;
       if (includesThread) markFirstThreadRowsSubmitted();
     };
@@ -1709,6 +1799,7 @@ function ChatsContent() {
     toggleThreadGroup,
     groupDestinationsOf,
     toggleProjectFolderShowAll,
+    showWorkingProject,
     startNewThreadInProject,
     toggleShelf,
     emptyTitle,
@@ -1719,6 +1810,7 @@ function ChatsContent() {
     showMoreSettled,
     rows,
     inSidebar,
+    pendingAnchorKey,
   ]);
 
   // Cancel and the clear button empty the field in one step; apps/mobile remembers the search then.

@@ -3644,6 +3644,7 @@
   "985e9f1dac7c604e": "Pesquisar projetos",
   "c5411f9b4e5753a8": "Pesquisar projetos...",
   "a39800db88f2d5c6": ["Configurações do projeto ", ["project"]],
+  "1cb5b74c2aec5fb6": [["project"], ", ", ["count"], " trabalhando"],
   "67869bdb794465ef": "Resultados da pesquisa de threads",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
   "783b07af89f80cc1": "Nenhuma thread encontrada",
@@ -10124,7 +10125,6 @@
   "cbf6a6bbc17e75e1": "Mostra um aviso quando outra thread termina, falha ou precisa de uma resposta ou aprovação enquanto o app está em foco.",
   "83ca942c7163904f": "Combina repositórios correspondentes entre ambientes.",
   "609da998ca13521e": "Ordem dos projetos no seletor da barra lateral e na paleta de comandos.",
-  "6bf140af465efa9f": "Agrupa as threads em andamento e em monitoramento em uma seção Trabalhando. Elas voltam ao topo da caixa de entrada quando precisam de você. A barra lateral sem graça não tem seção Trabalhando.",
   "e815f49e5abedcfd": "Pergunta antes de desafixar uma thread da seção de fixadas.",
   "41210f99adeeba78": "Exige um segundo clique para confirmar antes de arquivar uma thread.",
   "84f3d2cefc8d2a74": "Pergunta antes de excluir uma thread e o histórico dela.",
@@ -13240,5 +13240,9 @@
   "b6a3887f9f88accc": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "48f84d1e9a268072": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "e093287cf174e3bb": "Sem permissão para alterar",
-  "2b2a670d42a82cb0": "Desativado"
+  "2b2a670d42a82cb0": "Desativado",
+  "c3c9f072968408b3": "Mostra, depois das threads de uma pasta aberta e não abaixo do nome dela, quantas estão trabalhando.",
+  "a0d9305f48cb10ab": "Contagem em andamento após as threads",
+  "bbf0a0eb43f7a064": "Agrupa as threads em andamento e em monitoramento em uma seção Trabalhando. Quando precisam de você, elas voltam ao topo da caixa de entrada, ou à pasta do projeto na barra lateral sem graça.",
+  "6b074ac45e15d507": "boring sidebar barra lateral sem graça pasta trabalhando contagem baixo final abaixo threads"
 }

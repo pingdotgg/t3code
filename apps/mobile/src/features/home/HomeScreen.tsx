@@ -110,6 +110,7 @@ import {
   useThreadListShelfAnchor,
   type ThreadListShelfSpacerItem,
 } from "../threads/thread-list-shelf-anchor";
+import { useWorkingProjectJump } from "../threads/use-working-project-jump";
 import { useThreadListScrollAnchor } from "../threads/thread-list-scroll-anchor";
 import { useThreadListShelfPreferences } from "../threads/use-thread-list-shelf-preferences";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
@@ -494,6 +495,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     boringSidebarEnabled,
+    workingAtFolderEnd,
     collapsedProjectFolderKeys,
     toggledGroupKeys,
     toggleThreadGroup,
@@ -583,6 +585,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     workingShelfExpanded,
     projectFolders,
+    workingAtFolderEnd,
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
@@ -636,6 +639,12 @@ export function HomeScreen(props: HomeScreenProps) {
     () => insertThreadListShelfSpacer(threadListItems),
     [threadListItems],
   );
+  const showWorkingProject = useWorkingProjectJump({
+    listRef,
+    items: homeListItems,
+    workingShelfExpanded,
+    toggleWorkingShelf,
+  });
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
@@ -785,7 +794,12 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
-    if (item.type === "list-project-folder" || item.type === "list-project-folder-more") {
+    if (
+      item.type === "list-project-folder" ||
+      item.type === "list-project-folder-more" ||
+      item.type === "list-project-folder-working" ||
+      item.type === "list-working-project"
+    ) {
       return renderThreadListProjectFolderRow({
         item,
         scopeByKey: folderScopeByKey,
@@ -797,6 +811,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onNewThreadInProject,
         onToggle: toggleProjectFolder,
         onToggleShowAll: toggleProjectFolderShowAll,
+        onShowWorking: showWorkingProject,
         pane: sidebarSurface ? "sidebar" : "screen",
       });
     }

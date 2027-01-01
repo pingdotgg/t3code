@@ -592,6 +592,14 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("boring sidebar folder rows multiline branch pull request details")],
   },
   {
+    id: "boring-sidebar-working-at-end",
+    title: msg("Working count after threads"),
+    to: "/settings/general",
+    // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
+    targetId: "boring-sidebar",
+    searchTerms: [msg("boring sidebar folder working count bottom end below threads")],
+  },
+  {
     id: "broadcast-mode",
     title: msg("Broadcast mode"),
     to: "/settings/labs",
@@ -1862,6 +1870,7 @@ const SETTINGS_SUBSECTIONS = {
       "working-shelf",
       "boring-sidebar",
       "boring-sidebar-multiline",
+      "boring-sidebar-working-at-end",
     ],
   },
   confirmations: {

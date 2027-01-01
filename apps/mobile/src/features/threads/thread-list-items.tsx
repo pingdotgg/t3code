@@ -95,8 +95,7 @@ import { groupIconFallbacks, sameProjects } from "@t3tools/client-runtime/state/
 import type {
   ProjectFolderDot,
   ThreadListGroupHeading,
-  ThreadListProjectFolderListItem,
-  ThreadListProjectFolderMoreListItem,
+  ThreadListProjectFolderRowItem,
   ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -604,9 +603,11 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
   readonly collapsed: boolean;
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
+  readonly workingCount: number;
   readonly disabled?: boolean;
   readonly pane?: "screen" | "sidebar";
   readonly onToggle: (folderKey: string) => void;
+  readonly onShowWorking: (folderKey: string) => void;
   readonly targetProject?: EnvironmentProject | undefined;
   readonly onNewThreadInProject?: ((project: EnvironmentProject) => void) | undefined;
 }) {
@@ -664,6 +665,26 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
           </Text>
         ) : null}
       </Pressable>
+      {props.collapsed && props.workingCount > 0 ? (
+        <Pressable
+          accessibilityLabel={gt`${{ project: scope.title }}, ${{ count: props.workingCount }} working`}
+          accessibilityHint={gt`Shows them in the Working section.`}
+          accessibilityRole="button"
+          className="h-10 flex-row items-center gap-1 px-1"
+          onPress={() => props.onShowWorking(scope.key)}
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+        >
+          <SymbolView
+            name="circle.dashed"
+            size={STATUS_ICON_SIZE}
+            tintColorClassName="accent-adaptive-sky-600-400"
+            type="monochrome"
+          />
+          <Text className="text-xs font-t3-medium tabular-nums text-adaptive-sky-600-400">
+            {props.workingCount}
+          </Text>
+        </Pressable>
+      ) : null}
       {targetProject && onNewThreadInProject ? (
         <Pressable
           accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}
@@ -1101,15 +1122,106 @@ const ThreadListProjectFolderMoreRow = memo(function ThreadListProjectFolderMore
   );
 });
 
+const ThreadListProjectFolderWorkingRow = memo(function ThreadListProjectFolderWorkingRow(props: {
+  readonly folderKey: string;
+  readonly projectTitle: string;
+  readonly count: number;
+  readonly pane?: "screen" | "sidebar";
+  readonly onPress: (folderKey: string) => void;
+}) {
+  const gt = useGT();
+  const sidebarPane = props.pane === "sidebar";
+  return (
+    <Pressable
+      accessibilityLabel={gt`${{ project: props.projectTitle }}, ${{ count: props.count }} working`}
+      accessibilityHint={gt`Shows them in the Working section.`}
+      accessibilityRole="button"
+      onPress={() => props.onPress(props.folderKey)}
+      className={cn(
+        "min-h-8 flex-row items-center justify-end gap-1",
+        sidebarPane ? "pl-[38px] pr-3" : "pl-[45px] pr-5",
+      )}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      <SymbolView
+        name="circle.dashed"
+        size={STATUS_ICON_SIZE}
+        tintColorClassName="accent-adaptive-sky-600-400"
+        type="monochrome"
+      />
+      <Text
+        className="min-w-0 shrink text-xs font-t3-medium tabular-nums text-adaptive-sky-600-400"
+        numberOfLines={1}
+      >
+        {gt`${{ count: props.count }} working`}
+      </Text>
+    </Pressable>
+  );
+});
+
+const ThreadListWorkingProjectLabel = memo(function ThreadListWorkingProjectLabel(props: {
+  readonly scope: HomeProjectScope;
+  readonly pane?: "screen" | "sidebar";
+}) {
+  const { scope } = props;
+  const project = scope.representative;
+  const sidebarPane = props.pane === "sidebar";
+  return (
+    <View
+      accessible
+      accessibilityRole="header"
+      className={cn("mt-1 min-h-7 flex-row items-center gap-1.5", sidebarPane ? "px-3" : "px-5")}
+    >
+      <ProjectFavicon
+        environmentId={project.environmentId}
+        faviconPath={project.faviconPath}
+        projectIcon={project.projectIcon}
+        size={14}
+        projectTitle={project.title}
+        workspaceRoot={project.workspaceRoot}
+        fallbackProjects={groupIconFallbacks(scope.projects, project)}
+      />
+      <Text
+        className={cn(
+          "min-w-0 flex-1 text-xs font-t3-medium",
+          sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
+        )}
+        numberOfLines={1}
+      >
+        {scope.title}
+      </Text>
+    </View>
+  );
+});
+
 export function renderThreadListProjectFolderRow(input: {
-  readonly item: ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem;
+  readonly item: ThreadListProjectFolderRowItem;
   readonly scopeByKey: ReadonlyMap<string, HomeProjectScope>;
   readonly resolveNewThreadProject: (scope: HomeProjectScope) => EnvironmentProject | undefined;
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
   readonly onToggle: (folderKey: string) => void;
   readonly onToggleShowAll: (folderKey: string) => void;
+  readonly onShowWorking: (folderKey: string) => void;
   readonly pane: "screen" | "sidebar";
 }) {
+  if (input.item.type === "list-project-folder-working") {
+    const scope = input.scopeByKey.get(input.item.folderKey);
+    return scope === undefined ? null : (
+      <ThreadListProjectFolderWorkingRow
+        folderKey={input.item.folderKey}
+        projectTitle={scope.title}
+        count={input.item.count}
+        onPress={input.onShowWorking}
+        pane={input.pane}
+      />
+    );
+  }
+  if (input.item.type === "list-working-project") {
+    const scope = input.scopeByKey.get(input.item.folderKey);
+    return scope === undefined ? null : (
+      <ThreadListWorkingProjectLabel scope={scope} pane={input.pane} />
+    );
+  }
   if (input.item.type === "list-project-folder-more") {
     return (
       <ThreadListProjectFolderMoreRow
@@ -1129,8 +1241,10 @@ export function renderThreadListProjectFolderRow(input: {
       collapsed={input.item.collapsed}
       hiddenCount={input.item.hiddenCount}
       dot={input.item.dot}
+      workingCount={input.item.workingCount}
       disabled={input.item.disabled}
       onToggle={input.onToggle}
+      onShowWorking={input.onShowWorking}
       targetProject={targetProject}
       onNewThreadInProject={input.onNewThreadInProject}
       pane={input.pane}

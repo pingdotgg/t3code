@@ -3204,6 +3204,7 @@
   "985e9f1dac7c604e": "Search projects",
   "c5411f9b4e5753a8": "Search projects...",
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
+  "1cb5b74c2aec5fb6": [["project"], ", ", ["count"], " working"],
   "67869bdb794465ef": "Thread search results",
   "234faf7d865dd9e7": "Couldn't search thread messages",
   "783b07af89f80cc1": "No threads found",
@@ -9638,7 +9639,6 @@
   "cbf6a6bbc17e75e1": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
   "83ca942c7163904f": "Combine matching repositories across environments.",
   "609da998ca13521e": "Order of projects in the sidebar project picker and command palette.",
-  "6bf140af465efa9f": "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar has no Working section.",
   "e815f49e5abedcfd": "Ask before unpinning a thread from the pinned section.",
   "41210f99adeeba78": "Require a second click on the inline archive action before a thread is archived.",
   "84f3d2cefc8d2a74": "Ask before deleting a thread and its chat history.",
@@ -12752,5 +12752,9 @@
   "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]],
   "48f84d1e9a268072": ["Mixed · signed in on ", ["count"], " of ", ["total"]],
   "e093287cf174e3bb": "No permission to change it",
-  "2b2a670d42a82cb0": "Turned off"
+  "2b2a670d42a82cb0": "Turned off",
+  "c3c9f072968408b3": "Show how many of an open folder's threads are working after its threads instead of under its name.",
+  "a0d9305f48cb10ab": "Working count after threads",
+  "bbf0a0eb43f7a064": "Fold working and monitoring threads into a Working section. They return to the top of the inbox, or to their project folder in the boring sidebar, when they need you.",
+  "6b074ac45e15d507": "boring sidebar folder working count bottom end below threads"
 }

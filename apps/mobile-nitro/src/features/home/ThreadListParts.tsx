@@ -420,7 +420,9 @@ export function ProjectFolderHeader(props: {
   readonly collapsed: boolean;
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
+  readonly workingCount: number;
   readonly onToggle: () => void;
+  readonly onShowWorking: () => void;
   readonly onNewThread?: (() => void) | undefined;
   readonly sidebarPane?: boolean;
 }) {
@@ -482,6 +484,27 @@ export function ProjectFolderHeader(props: {
           </Text>
         ) : null}
       </Pressable>
+      {props.collapsed && props.workingCount > 0 ? (
+        <Pressable
+          onPress={props.onShowWorking}
+          accessibilityTitle={m(
+            msg`${{ project: props.scope.title }}, ${{ count: props.workingCount }} working`,
+          )}
+          layout={{
+            height: 40,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            paddingLeft: 4,
+            paddingRight: 4,
+          }}
+        >
+          <Icon name="circle.dashed" size={13} color={theme.working} />
+          <Text fontSize={12} fontWeight="medium" color={theme.working}>
+            {String(props.workingCount)}
+          </Text>
+        </Pressable>
+      ) : null}
       {props.onNewThread === undefined ? null : (
         <Pressable
           onPress={props.onNewThread}
@@ -541,6 +564,81 @@ export function ProjectFolderMoreRow(props: {
           : m(msg("Show less"))}
       </Text>
     </Pressable>
+  );
+}
+
+/** An open folder's note that some of its threads wait in the Working section. */
+export function ProjectFolderWorkingRow(props: {
+  readonly projectTitle: string;
+  readonly count: number;
+  readonly onPress: () => void;
+  readonly sidebarPane?: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const sidebarPane = props.sidebarPane === true;
+  const count = props.count;
+  return (
+    <Pressable
+      onPress={props.onPress}
+      accessibilityTitle={m(msg`${{ project: props.projectTitle }}, ${{ count }} working`)}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "flex-end",
+        gap: 4,
+        minHeight: SHELF_MIN_HEIGHT,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET + 28 : 48,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
+      }}
+    >
+      <Icon name="circle.dashed" size={13} color={theme.working} />
+      <Text fontSize={12} fontWeight="medium" color={theme.working} numberOfLines={1}>
+        {m(msg`${{ count }} working`)}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** A project's label over its threads in boring mode's Working section. */
+export function WorkingProjectLabel(props: {
+  readonly scope: HomeProjectScope;
+  readonly sidebarPane?: boolean;
+}) {
+  const theme = useTheme();
+  const project = props.scope.representative;
+  const sidebarPane = props.sidebarPane === true;
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        minHeight: 28,
+        marginTop: 4,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
+      }}
+    >
+      <ProjectFavicon
+        environmentId={project.environmentId}
+        projectTitle={project.title}
+        workspaceRoot={project.workspaceRoot}
+        faviconPath={project.faviconPath}
+        projectIcon={project.projectIcon}
+        size={14}
+        fallbackProjects={groupIconFallbacks(props.scope.projects, project)}
+      />
+      <Text
+        fontSize={12}
+        fontWeight="medium"
+        color={sidebarPane ? theme.drawerForegroundMuted : theme.muted}
+        numberOfLines={1}
+        layout={{ flex: 1 }}
+      >
+        {props.scope.title}
+      </Text>
+    </View>
   );
 }
 

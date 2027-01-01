@@ -3706,6 +3706,7 @@
   "985e9f1dac7c604e": "Rechercher des projets",
   "c5411f9b4e5753a8": "Rechercher des projets...",
   "a39800db88f2d5c6": ["Paramètres du projet ", ["project"]],
+  "1cb5b74c2aec5fb6": [["project"], ", ", ["count"], " en cours"],
   "67869bdb794465ef": "Résultats de la recherche de fils",
   "234faf7d865dd9e7": "Impossible de rechercher dans les messages des fils",
   "783b07af89f80cc1": "Aucun fil trouvé",
@@ -10219,7 +10220,6 @@
   "cbf6a6bbc17e75e1": "Affiche une notification quand un autre fil se termine, échoue ou attend une réponse ou une approbation pendant que l’app est active.",
   "83ca942c7163904f": "Regroupe les dépôts identiques de tous les environnements.",
   "609da998ca13521e": "Ordre des projets dans le sélecteur de la barre latérale et dans la palette de commandes.",
-  "6bf140af465efa9f": "Regroupe les fils en cours et en surveillance dans une section En cours. Ils reviennent en haut de la boîte de réception quand ils ont besoin de vous. La barre latérale classique n’a pas de section En cours.",
   "e815f49e5abedcfd": "Demande confirmation avant de désépingler un fil.",
   "41210f99adeeba78": "Exige un second clic sur le bouton d’archivage du fil avant de l’archiver.",
   "84f3d2cefc8d2a74": "Demande confirmation avant de supprimer un fil et son historique de discussion.",
@@ -13339,5 +13339,9 @@
   "b6a3887f9f88accc": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "48f84d1e9a268072": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "e093287cf174e3bb": "Pas d'autorisation de le modifier",
-  "2b2a670d42a82cb0": "Désactivé"
+  "2b2a670d42a82cb0": "Désactivé",
+  "c3c9f072968408b3": "Affiche le nombre de fils en cours d’un dossier ouvert après ses fils plutôt que sous son nom.",
+  "a0d9305f48cb10ab": "Compteur en cours après les fils",
+  "bbf0a0eb43f7a064": "Regroupe les fils en cours et en surveillance dans une section En cours. Quand ils ont besoin de vous, ils reviennent en haut de la boîte de réception, ou dans leur dossier de projet avec la barre latérale classique.",
+  "6b074ac45e15d507": "boring sidebar barre latérale classique dossier en cours nombre bas fin sous fils"
 }

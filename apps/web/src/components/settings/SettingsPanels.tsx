@@ -553,6 +553,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.boringSidebarMultilineRows !== DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows
       ? [gt`Two-line folder rows`]
       : []),
+    ...(settings.boringSidebarWorkingAtEnd !== DEFAULT_UNIFIED_SETTINGS.boringSidebarWorkingAtEnd
+      ? [gt`Working count after threads`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -771,6 +774,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
       boringSidebarEnabled: DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled,
       boringSidebarMultilineRows: DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows,
+      boringSidebarWorkingAtEnd: DEFAULT_UNIFIED_SETTINGS.boringSidebarWorkingAtEnd,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -1042,7 +1046,7 @@ export function GeneralSettingsPanel() {
           description={
             <T>
               Fold working and monitoring threads into a Working section. They return to the top of
-              the inbox when they need you. The boring sidebar has no Working section.
+              the inbox, or to their project folder in the boring sidebar, when they need you.
             </T>
           }
           resetAction={

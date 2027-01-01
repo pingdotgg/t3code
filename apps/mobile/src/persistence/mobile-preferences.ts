@@ -212,6 +212,7 @@ export interface Preferences {
   readonly threadRowLayoutSetAt?: string;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
+  readonly boringSidebarWorkingAtEnd?: boolean;
   readonly foldBackgroundUpdates?: boolean;
   /** Set once the Labs page's experimental-features notice is dismissed. */
   readonly labsWarningAccepted?: boolean;
@@ -346,6 +347,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadRowLayoutSetAt?: string;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
+    boringSidebarWorkingAtEnd?: boolean;
     foldBackgroundUpdates?: boolean;
     labsWarningAccepted?: boolean;
     workflowQuestionKind?: string;
@@ -560,6 +562,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.boringSidebarEnabled === "boolean") {
     preferences.boringSidebarEnabled = parsed.boringSidebarEnabled;
+  }
+  if (typeof parsed.boringSidebarWorkingAtEnd === "boolean") {
+    preferences.boringSidebarWorkingAtEnd = parsed.boringSidebarWorkingAtEnd;
   }
   if (typeof parsed.foldBackgroundUpdates === "boolean") {
     preferences.foldBackgroundUpdates = parsed.foldBackgroundUpdates;

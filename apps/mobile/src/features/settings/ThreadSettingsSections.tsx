@@ -318,8 +318,8 @@ export function SidebarSettings() {
       <Text className="px-2 text-sm text-foreground-muted">
         <T>
           Fold working and monitoring threads into a Working section. They return to the top of the
-          list when they need you. While this is on, active threads are ordered by time and cannot
-          be moved.
+          list, or to their project folder in the boring sidebar, when they need you. While this is
+          on, active threads are ordered by time and cannot be moved.
         </T>
       </Text>
       <SettingsSection>
@@ -331,6 +331,15 @@ export function SidebarSettings() {
             void savePreferences({ boringSidebarEnabled: value });
           }}
         />
+        {boringSidebarEnabled ? (
+          <SettingsSwitchRow
+            icon="circle.dashed"
+            label={gt`Working count after threads`}
+            subtitle={gt`Show how many of an open folder's threads are working after its threads instead of under its name.`}
+            value={preferences.value.boringSidebarWorkingAtEnd === true}
+            onValueChange={(value) => void savePreferences({ boringSidebarWorkingAtEnd: value })}
+          />
+        ) : null}
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">
         {gt`Organize threads into project folders, similar to ${{ claudeCode: "Claude Code" }} and ${{ codex: "Codex" }}.`}

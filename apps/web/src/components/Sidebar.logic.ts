@@ -4,7 +4,10 @@ import {
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
-import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
+import {
+  bucketThreadsByGroup,
+  type ThreadListSection,
+} from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -22,7 +25,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit/sortable";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
@@ -1189,7 +1192,7 @@ export function groupSidebarThreadsByProject<
   TGroup extends {
     readonly memberProjectRefs: ReadonlyArray<{
       readonly environmentId: EnvironmentId;
-      readonly projectId: string;
+      readonly projectId: ProjectId;
     }>;
   },
   TThread extends Pick<SidebarThreadSummary, "environmentId" | "projectId">,
@@ -1198,17 +1201,10 @@ export function groupSidebarThreadsByProject<
   threads: readonly TThread[],
   keepEmpty: (group: TGroup) => boolean,
 ): Array<{ group: TGroup; threads: TThread[] }> {
-  const folders = groups.map((group) => ({ group, threads: [] as TThread[] }));
-  const folderByProject = new Map<string, (typeof folders)[number]>();
-  for (const folder of folders) {
-    for (const ref of folder.group.memberProjectRefs) {
-      folderByProject.set(`${ref.environmentId}:${ref.projectId}`, folder);
-    }
-  }
-  for (const thread of threads) {
-    folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
-  }
-  return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
+  const { buckets } = bucketThreadsByGroup(groups, threads);
+  return groups
+    .map((group, index) => ({ group, threads: buckets[index]! }))
+    .filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
 export type SidebarTopStatusKind =

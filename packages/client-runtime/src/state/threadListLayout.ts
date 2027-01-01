@@ -511,6 +511,14 @@ export interface ThreadListProjectFolder {
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
   readonly canShowLess: boolean;
+  /** Its threads listed in the Working section instead. */
+  readonly workingCount: number;
+}
+
+/** In boring mode's Working section, a project's label before the row at `index`. */
+export interface ThreadListWorkingProjectLabel {
+  readonly index: number;
+  readonly folderKey: string;
 }
 
 export function resolveProjectFolderDot(
@@ -537,34 +545,62 @@ export function resolveProjectFolderDot(
   return hasFailed ? "failed" : hasWorking ? "working" : hasUnread ? "unread" : null;
 }
 
+/** Sorts threads into the groups holding their projects, keeping their order. */
+export function bucketThreadsByGroup<
+  Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId">,
+>(
+  groups: ReadonlyArray<{
+    readonly memberProjectRefs: ReadonlyArray<
+      Pick<EnvironmentThreadShell, "environmentId" | "projectId">
+    >;
+  }>,
+  threads: ReadonlyArray<Thread>,
+) {
+  const buckets = groups.map((): Thread[] => []);
+  const bucketByProject = new Map<string, Thread[]>();
+  groups.forEach((group, index) => {
+    for (const ref of group.memberProjectRefs) {
+      bucketByProject.set(`${ref.environmentId}:${ref.projectId}`, buckets[index]!);
+    }
+  });
+  const outside: Thread[] = [];
+  for (const thread of threads) {
+    (bucketByProject.get(`${thread.environmentId}:${thread.projectId}`) ?? outside).push(thread);
+  }
+  return {
+    buckets,
+    /** The Working section's order: threads outside every group, then each group's. */
+    ordered: [...outside, ...buckets.flat()],
+  };
+}
+
 /** Group active threads into boring-mode project folders and slice each folder's preview. */
 function buildProjectFolderSections(input: {
   readonly projectFolders: ThreadListProjectFolders;
   readonly activeThreads: ReadonlyArray<EnvironmentThreadShell>;
+  /** Threads waiting in the Working section; their folders stay listed and count them. */
+  readonly workingThreads?: ReadonlyArray<EnvironmentThreadShell>;
   readonly startIndex: number;
   readonly selectedThreadKey: string | null;
 }): {
   readonly folders: ThreadListProjectFolder[];
   readonly visibleThreads: EnvironmentThreadShell[];
+  /** `workingThreads` in folder order, unlabelled threads outside every folder first. */
+  readonly workingThreads: EnvironmentThreadShell[];
+  readonly workingFolderKeys: ReadonlyMap<EnvironmentThreadShell, string>;
 } {
   const { groups, collapsedKeys, showAllKeys } = input.projectFolders;
-  const groupIndexByProject = new Map<string, number>();
-  groups.forEach((group, index) => {
-    for (const ref of group.memberProjectRefs) {
-      groupIndexByProject.set(`${ref.environmentId}:${ref.projectId}`, index);
-    }
-  });
-  const buckets = groups.map((): EnvironmentThreadShell[] => []);
-  for (const thread of input.activeThreads) {
-    const idx = groupIndexByProject.get(`${thread.environmentId}:${thread.projectId}`);
-    if (idx !== undefined) buckets[idx]!.push(thread);
-  }
+  const { buckets } = bucketThreadsByGroup(groups, input.activeThreads);
+  const working = bucketThreadsByGroup(groups, input.workingThreads ?? []);
+  const workingFolderKeys = new Map<EnvironmentThreadShell, string>();
   const folders: ThreadListProjectFolder[] = [];
   const visibleThreads: EnvironmentThreadShell[] = [];
   for (let index = 0; index < groups.length; index += 1) {
     const group = groups[index]!;
     const threads = buckets[index]!;
-    if (threads.length === 0 && !group.keepEmpty) continue;
+    const workingThreads = working.buckets[index]!;
+    for (const thread of workingThreads) workingFolderKeys.set(thread, group.key);
+    if (threads.length === 0 && workingThreads.length === 0 && !group.keepEmpty) continue;
     const collapsed = collapsedKeys.has(group.key);
     const showAll = !collapsed && showAllKeys.has(group.key);
     const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
@@ -585,10 +621,34 @@ function buildProjectFolderSections(input: {
       hiddenCount: hiddenThreads.length,
       dot: resolveProjectFolderDot(hiddenThreads),
       canShowLess: showAll && hidden.length > 0,
+      workingCount: workingThreads.length,
     });
     visibleThreads.push(...shown);
   }
-  return { folders, visibleThreads };
+  return {
+    folders,
+    visibleThreads,
+    workingThreads: working.ordered,
+    workingFolderKeys,
+  };
+}
+
+/** Labels each project's run of Working rows, as `buildProjectFolderSections` orders them. */
+function labelWorkingProjects(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  folderKeys: ReadonlyMap<EnvironmentThreadShell, string>,
+  startIndex: number,
+): ThreadListWorkingProjectLabel[] {
+  const labels: ThreadListWorkingProjectLabel[] = [];
+  let previous: string | undefined;
+  threads.forEach((thread, offset) => {
+    const folderKey = folderKeys.get(thread);
+    if (folderKey !== undefined && folderKey !== previous) {
+      labels.push({ index: startIndex + offset, folderKey });
+    }
+    previous = folderKey;
+  });
+  return labels;
 }
 
 export interface ThreadListGroupHeading {
@@ -834,6 +894,8 @@ export interface ThreadListLayout {
   readonly contentOnlyThreadKeys: ReadonlySet<string>;
   /** In list order. */
   readonly groupHeadings?: ReadonlyArray<ThreadListGroupHeadingPlacement>;
+  /** Boring mode's Working rows by project, in list order. */
+  readonly workingProjectLabels?: ReadonlyArray<ThreadListWorkingProjectLabel>;
 }
 
 export interface ThreadListGroupListItem {
@@ -899,6 +961,8 @@ export interface ThreadListProjectFolderListItem {
   readonly collapsed: boolean;
   readonly hiddenCount: number;
   readonly dot: ProjectFolderDot | null;
+  /** Its threads listed in the Working section; a collapsed header counts them. */
+  readonly workingCount: number;
   readonly disabled: boolean;
 }
 
@@ -909,12 +973,31 @@ export interface ThreadListProjectFolderMoreListItem {
   readonly hiddenCount: number;
 }
 
+/** An open folder's note that `count` of its threads wait in the Working section. */
+export interface ThreadListProjectFolderWorkingListItem {
+  readonly type: "list-project-folder-working";
+  readonly key: string;
+  readonly folderKey: string;
+  readonly count: number;
+}
+
+export interface ThreadListWorkingProjectListItem {
+  readonly type: "list-working-project";
+  readonly key: string;
+  readonly folderKey: string;
+}
+
+export type ThreadListProjectFolderRowItem =
+  | ThreadListProjectFolderListItem
+  | ThreadListProjectFolderMoreListItem
+  | ThreadListProjectFolderWorkingListItem
+  | ThreadListWorkingProjectListItem;
+
 export type ThreadListRowItem<P extends ThreadListPendingTask = ThreadListPendingTask> =
   | ThreadListThreadRow
   | ThreadListGroupListItem
   | ThreadListPendingListItem<P>
-  | ThreadListProjectFolderListItem
-  | ThreadListProjectFolderMoreListItem
+  | ThreadListProjectFolderRowItem
   | ThreadListWorkingShelfListItem
   | ThreadListSnoozedShelfListItem
   | ThreadListSettledShelfListItem;
@@ -924,9 +1007,12 @@ function spliceProjectFolderListItems<Item>(
   activeEnd: number,
   folders: ReadonlyArray<ThreadListProjectFolder>,
   shelfDisabled: boolean,
-): Array<Item | ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem> {
-  const out: Array<Item | ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem> =
-    threadItems.slice(0, folders[0]?.startIndex ?? activeEnd);
+  workingAtFolderEnd: boolean,
+): Array<Item | ThreadListProjectFolderRowItem> {
+  const out: Array<Item | ThreadListProjectFolderRowItem> = threadItems.slice(
+    0,
+    folders[0]?.startIndex ?? activeEnd,
+  );
   for (const folder of folders) {
     out.push({
       type: "list-project-folder",
@@ -935,9 +1021,23 @@ function spliceProjectFolderListItems<Item>(
       collapsed: folder.collapsed,
       hiddenCount: folder.hiddenCount,
       dot: folder.dot,
+      workingCount: folder.workingCount,
       disabled: shelfDisabled,
     });
+    const workingRows: ReadonlyArray<ThreadListProjectFolderWorkingListItem> =
+      !folder.collapsed && folder.workingCount > 0
+        ? [
+            {
+              type: "list-project-folder-working",
+              key: `list-project-folder-working:${folder.key}`,
+              folderKey: folder.key,
+              count: folder.workingCount,
+            },
+          ]
+        : [];
+    if (!workingAtFolderEnd) out.push(...workingRows);
     out.push(...threadItems.slice(folder.startIndex, folder.startIndex + folder.rowCount));
+    if (workingAtFolderEnd) out.push(...workingRows);
     if ((!folder.collapsed && folder.hiddenCount > 0) || folder.canShowLess) {
       out.push({
         type: "list-project-folder-more",
@@ -950,10 +1050,44 @@ function spliceProjectFolderListItems<Item>(
   return out;
 }
 
+/** Interleaves `labels` with the Working rows at `start` up to `end` of `rows`. */
+function withWorkingProjectLabels<Row>(
+  rows: ReadonlyArray<Row>,
+  start: number,
+  end: number,
+  labels: ReadonlyArray<ThreadListWorkingProjectLabel>,
+): Array<Row | ThreadListWorkingProjectListItem> {
+  const out: Array<Row | ThreadListWorkingProjectListItem> = [];
+  let next = 0;
+  for (let index = start; index < end; index += 1) {
+    while (next < labels.length && labels[next]!.index <= index) {
+      const { folderKey } = labels[next]!;
+      out.push({
+        type: "list-working-project",
+        key: `list-working-project:${folderKey}`,
+        folderKey,
+      });
+      next += 1;
+    }
+    out.push(rows[index]!);
+  }
+  return out;
+}
+
 function projectFolderListItemsAreEqual(
   previous: { readonly type: string },
-  item: ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem,
+  item: ThreadListProjectFolderRowItem,
 ): boolean {
+  if (item.type === "list-project-folder-working") {
+    const prev = previous as ThreadListProjectFolderWorkingListItem;
+    return (
+      prev.type === item.type && prev.folderKey === item.folderKey && prev.count === item.count
+    );
+  }
+  if (item.type === "list-working-project") {
+    const prev = previous as ThreadListWorkingProjectListItem;
+    return prev.type === item.type && prev.folderKey === item.folderKey;
+  }
   if (item.type === "list-project-folder") {
     const prev = previous as ThreadListProjectFolderListItem;
     return (
@@ -962,6 +1096,7 @@ function projectFolderListItemsAreEqual(
       prev.collapsed === item.collapsed &&
       prev.hiddenCount === item.hiddenCount &&
       prev.dot === item.dot &&
+      prev.workingCount === item.workingCount &&
       prev.disabled === item.disabled
     );
   }
@@ -1041,6 +1176,8 @@ export function threadListRowsAreEqual<P extends ThreadListPendingTask>(
       );
     case "list-project-folder":
     case "list-project-folder-more":
+    case "list-project-folder-working":
+    case "list-working-project":
       return projectFolderListItemsAreEqual(previous, item);
     case "list-working-shelf":
       return (
@@ -1122,6 +1259,8 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   readonly items: ReadonlyArray<ThreadListItem>;
   readonly pendingTasks: ReadonlyArray<P>;
   readonly projectFolders?: ThreadListLayout["projectFolders"];
+  /** Puts an open folder's Working count after its threads instead of under its name. */
+  readonly workingAtFolderEnd?: boolean;
   readonly workingCount?: number;
   readonly workingShelfExpanded?: boolean;
   readonly workingShelfHeaderIndex?: number | null;
@@ -1140,6 +1279,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
   readonly groupHeadings?: ThreadListLayout["groupHeadings"];
+  readonly workingProjectLabels?: ThreadListLayout["workingProjectLabels"];
   readonly resolve?: M;
 }): ThreadListRowItem<P>[] {
   const resolve = input.resolve ?? mSource;
@@ -1218,9 +1358,13 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
     ...(folders != null
       ? [
           ...section(0, pinnedEnd, ["pinned"]),
-          ...spliceProjectFolderListItems(threadItems, activeEnd, folders, shelfDisabled).slice(
-            pinnedEnd,
-          ),
+          ...spliceProjectFolderListItems(
+            threadItems,
+            activeEnd,
+            folders,
+            shelfDisabled,
+            input.workingAtFolderEnd === true,
+          ).slice(pinnedEnd),
         ]
       : section(0, activeEnd, ["pinned", "active"])),
   ];
@@ -1232,7 +1376,12 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
       expanded: input.workingShelfExpanded === true,
       disabled: shelfDisabled,
     });
-    result.push(...section(workingShelfHeaderIndex, workingEnd, ["working"]));
+    const labels = input.workingProjectLabels ?? [];
+    result.push(
+      ...(labels.length > 0
+        ? withWorkingProjectLabels(threadItems, workingShelfHeaderIndex, workingEnd, labels)
+        : section(workingShelfHeaderIndex, workingEnd, ["working"])),
+    );
   }
   if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
     result.push({
@@ -1321,7 +1470,7 @@ export function buildThreadListItems(input: {
     ? new Set(input.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
     : null;
   const projectFolders = input.projectFolders ?? null;
-  const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
+  const workingShelfEnabled = input.workingShelfEnabled === true;
   sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
   const partition = partitionThreadList({
@@ -1406,20 +1555,6 @@ export function buildThreadListItems(input: {
           true,
         );
   const selectedThreadKey = input.selectedThreadKey ?? null;
-  const shelves = deriveThreadListShelves({
-    workingThreads: partition.workingThreads,
-    snoozedThreads: partition.snoozedThreads,
-    settledThreads: partition.settledThreads,
-    workingShelfExpanded: input.workingShelfExpanded === true,
-    snoozedShelfExpanded: input.snoozedShelfExpanded === true,
-    settledShelfExpanded: input.settledShelfExpanded !== false,
-    workingRouteThreadKey: selectedThreadKey,
-    parkedRouteThreadKey: selectedThreadKey,
-    settledLimit: input.settledLimit ?? Number.POSITIVE_INFINITY,
-    isListedSettled: input.isListedSettled,
-    unloadedSettledCount: input.unloadedSettledCount,
-  });
-
   const items: ThreadListItem[] = [];
   const groupHeadings: ThreadListGroupHeadingPlacement[] = [];
   const groupIcons = threadGroupIcons(input.threads);
@@ -1458,26 +1593,67 @@ export function buildThreadListItems(input: {
     }
   };
   push("pinned", orderedPinned, { variant: "card", snoozed: false, pinned: true });
-  let folders: ThreadListProjectFolder[] | null = null;
-  if (projectFolders !== null) {
-    const built = buildProjectFolderSections({
-      projectFolders,
-      activeThreads: orderedActive,
-      startIndex: items.length,
-      selectedThreadKey,
+  const builtFolders =
+    projectFolders === null
+      ? null
+      : buildProjectFolderSections({
+          projectFolders,
+          activeThreads: orderedActive,
+          workingThreads: partition.workingThreads,
+          startIndex: items.length,
+          selectedThreadKey,
+        });
+  if (builtFolders) {
+    push("active", builtFolders.visibleThreads, {
+      variant: "folder",
+      snoozed: false,
+      pinned: false,
     });
-    folders = built.folders;
-    push("active", built.visibleThreads, { variant: "folder", snoozed: false, pinned: false });
   } else {
     push("active", orderedActive, { variant: "card", snoozed: false, pinned: false });
   }
+  const shelves = deriveThreadListShelves({
+    workingThreads: builtFolders?.workingThreads ?? partition.workingThreads,
+    snoozedThreads: partition.snoozedThreads,
+    settledThreads: partition.settledThreads,
+    workingShelfExpanded: input.workingShelfExpanded === true,
+    snoozedShelfExpanded: input.snoozedShelfExpanded === true,
+    settledShelfExpanded: input.settledShelfExpanded !== false,
+    workingRouteThreadKey: selectedThreadKey,
+    parkedRouteThreadKey: selectedThreadKey,
+    settledLimit: input.settledLimit ?? Number.POSITIVE_INFINITY,
+    isListedSettled: input.isListedSettled,
+    unloadedSettledCount: input.unloadedSettledCount,
+  });
   const workingShelfHeaderIndex = shelves.workingCount > 0 ? items.length : null;
-  push(
-    "working",
-    shelves.visibleWorkingThreads,
-    { variant: "card", snoozed: false, pinned: false },
-    input.workingShelfExpanded ? partition.workingThreads : null,
-  );
+  const workingProjectLabels = builtFolders
+    ? labelWorkingProjects(
+        shelves.visibleWorkingThreads,
+        builtFolders.workingFolderKeys,
+        items.length,
+      )
+    : [];
+  if (builtFolders) {
+    // Rows under a project label drop the project like folder rows; threads outside every folder
+    // lead, ungrouped, and keep theirs.
+    const labelled = (thread: EnvironmentThreadShell) => builtFolders.workingFolderKeys.has(thread);
+    const working = shelves.visibleWorkingThreads;
+    const cardShape = { variant: "card", snoozed: false, pinned: false } as const;
+    push(
+      "working",
+      working.filter((thread) => !labelled(thread)),
+      cardShape,
+      null,
+    );
+    push("working", working.filter(labelled), { ...cardShape, variant: "folder" });
+  } else {
+    push(
+      "working",
+      shelves.visibleWorkingThreads,
+      { variant: "card", snoozed: false, pinned: false },
+      input.workingShelfExpanded ? partition.workingThreads : null,
+    );
+  }
   const snoozedShelfHeaderIndex = shelves.snoozedCount > 0 ? items.length : null;
   push(
     "snoozed",
@@ -1498,7 +1674,7 @@ export function buildThreadListItems(input: {
   }
   return {
     items,
-    projectFolders: folders,
+    projectFolders: builtFolders?.folders ?? null,
     hiddenSettledCount: shelves.hiddenSettledCount,
     listedSettledThreads: shelves.listedSettledThreads,
     workingCount: shelves.workingCount,
@@ -1510,5 +1686,6 @@ export function buildThreadListItems(input: {
     nextSnoozeWakeAt: partition.nextSnoozeWakeAt,
     contentOnlyThreadKeys: NO_CONTENT_ONLY_KEYS,
     groupHeadings,
+    workingProjectLabels,
   };
 }

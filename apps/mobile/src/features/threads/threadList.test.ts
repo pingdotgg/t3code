@@ -1380,6 +1380,78 @@ describe("Working section beta", () => {
     expect(ids(off)).toContain("working");
     expect(off.workingCount).toBe(0);
   });
+
+  it("moves working threads out of project folders into Working, labeled by project", () => {
+    const inProject = (id: string, project: string, input: Partial<EnvironmentThreadShell> = {}) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: id,
+        projectId: ProjectId.make(project),
+        ...input,
+      });
+    const folderThreads = [
+      inProject("a-idle", "a"),
+      inProject("a-working", "a", { runtime: running, createdAt: "2026-06-01T01:00:00.000Z" }),
+      inProject("b-working", "b", { runtime: running, createdAt: "2026-06-01T02:00:00.000Z" }),
+      inProject("b-pinned", "b", { runtime: running, pinnedAt: "2026-06-01T00:00:00.000Z" }),
+    ];
+    const projectFolders = (collapsed: ReadonlyArray<string> = []) => ({
+      groups: ["a", "b"].map((key) => ({
+        key,
+        memberProjectRefs: [{ environmentId, projectId: ProjectId.make(key) }],
+      })),
+      collapsedKeys: new Set(collapsed),
+      showAllKeys: new Set<string>(),
+    });
+    const layout = build({
+      threads: folderThreads,
+      projectFolders: projectFolders(),
+      workingShelfExpanded: true,
+    });
+    expect(ids(layout)).toEqual(["b-pinned", "a-idle", "a-working", "b-working"]);
+    // A folder whose only active thread works still lists, to point at Working.
+    expect(layout.projectFolders?.map((folder) => [folder.key, folder.workingCount])).toEqual([
+      ["a", 1],
+      ["b", 1],
+    ]);
+    const rows = buildThreadListRowItems({
+      items: layout.items,
+      pendingTasks: [],
+      projectFolders: layout.projectFolders,
+      workingCount: layout.workingCount,
+      workingShelfExpanded: true,
+      workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      workingProjectLabels: layout.workingProjectLabels,
+    });
+    expect(rows.map((row) => row.key.replace(`${environmentId}:`, ""))).toEqual([
+      "list-thread:b-pinned",
+      "list-project-folder:a",
+      "list-project-folder-working:a",
+      "list-thread:a-idle",
+      "list-project-folder:b",
+      "list-project-folder-working:b",
+      "list-working-shelf",
+      "list-working-project:a",
+      "list-thread:a-working",
+      "list-working-project:b",
+      "list-thread:b-working",
+    ]);
+
+    const collapsed = build({ threads: folderThreads, projectFolders: projectFolders(["b"]) });
+    // Its header counts the working thread itself, so the dot leaves it out.
+    expect(collapsed.projectFolders?.find((folder) => folder.key === "b")).toMatchObject({
+      dot: null,
+      workingCount: 1,
+    });
+
+    const off = build({
+      threads: folderThreads,
+      projectFolders: projectFolders(),
+      workingShelfEnabled: false,
+    });
+    expect(off.workingCount).toBe(0);
+    expect(off.projectFolders?.every((folder) => folder.workingCount === 0)).toBe(true);
+  });
 });
 
 describe("thread list search filtering and multi-environment metadata", () => {

@@ -220,7 +220,10 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   /** Settled threads with queued offline outbox messages stay out of Settled. */
   readonly queuedThreadKeys?: ReadonlySet<string> | undefined;
   readonly workingShelfEnabled?: boolean | undefined;
-  /** Boring mode: sort active threads by user's latest message instead of order key. */
+  /**
+   * Boring mode: sort active threads by user's latest message instead of order key. Folders list
+   * flat rows, so thread groups neither gather nor stay out of Working.
+   */
   readonly sortActiveBySend?: boolean | undefined;
   readonly isWorking?: ((thread: T) => boolean) | undefined;
   readonly inboxReturnAt?: ((thread: T) => number | undefined) | undefined;
@@ -291,18 +294,20 @@ export function partitionThreadList<T extends PartitionableThread>(
       settled: isSettled,
       pinned: isPinned,
       // A group stays in place while its members work, so its threads never wait in Working.
+      // Project folders list grouped threads as plain rows, so there they wait like any other.
       working:
         !isSnoozed &&
         !isSettled &&
         !isPinned &&
         workingShelfEnabled &&
-        !thread.group &&
+        (input.sortActiveBySend === true || !thread.group) &&
         checkWorking(thread),
     });
     pushToSection(ownSection, thread, pinned, active, working, snoozed, settled);
   }
 
   placePinnedGroups(pinned, active);
+  placePinnedGroups(pinned, working);
   const pinnedThreads = adjacentGroupMembers(
     input.sortSections?.pinned(pinned) ?? sortPinnedThreadsByOrderKey(pinned),
   );
@@ -316,7 +321,9 @@ export function partitionThreadList<T extends PartitionableThread>(
               sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
         true,
       );
-  const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
+  const workingThreads = input.sortActiveBySend
+    ? sortWorkingThreadsBySend(working)
+    : adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);
   const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);
   // Settled stays in settled order: the shelf pages by thread, then gathers each page's groups.
