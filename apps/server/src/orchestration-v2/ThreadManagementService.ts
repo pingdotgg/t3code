@@ -68,6 +68,7 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -87,7 +88,7 @@ import * as Stream from "effect/Stream";
 
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
-import { providerTurnCapabilities } from "./CommandPolicy.ts";
+import { isDirectUserMessage, providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -267,6 +268,8 @@ export interface ThreadManagementWaitInput {
   readonly untilOutput?: boolean;
   /** Return as soon as the run leaves the queue: it started, or Send now moved its message. */
   readonly untilStarted?: boolean;
+  /** Gives up the wait early, as its timeout does. */
+  readonly giveUp?: Effect.Effect<void>;
 }
 
 export interface ThreadManagementWaitResult {
@@ -538,8 +541,14 @@ export interface ThreadManagementServiceShape {
   readonly getThreadRecords: Orchestrator.OrchestratorV2["Service"]["getThreadRecords"];
   readonly getWorkspaceMoveBlocker: Orchestrator.OrchestratorV2["Service"]["getWorkspaceMoveBlocker"];
   readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
+  readonly getNestedThreadIds: Orchestrator.OrchestratorV2["Service"]["getNestedThreadIds"];
   readonly hasUnreadSteer: Orchestrator.OrchestratorV2["Service"]["hasUnreadSteer"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
+  /**
+   * Ends once a person steers the thread's turn, or at once while their last steer is unread. A
+   * tool that only waits races this, as the agent reads the message after the tool returns.
+   */
+  readonly awaitUserSteer: (threadId: ThreadId) => Effect.Effect<void>;
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
@@ -780,6 +789,8 @@ const waitWindowDecides = (
   );
 };
 const AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
+const UNREAD_STEER_ENDS_WAITS_MS = 60_000;
+const STEER_DELIVERY_WAIT_MS = 500;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
@@ -2047,6 +2058,7 @@ const make = Effect.gen(function* () {
       Stream.filter((current) => current.settled),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
+      Effect.raceFirst(Effect.as(input.giveUp ?? Effect.never, Option.none())),
     );
     const waited = Option.flatten(yield* wait);
     if (Option.isSome(waited)) return settledResult(waited.value);
@@ -2055,6 +2067,71 @@ const make = Effect.gen(function* () {
     // happened, so only a still-active run counts as timed out.
     return settledResult(yield* readRuns(targetRunId).pipe(Effect.flatMap(evaluate)));
   });
+
+  const awaitUserSteer: ThreadManagementServiceShape["awaitUserSteer"] = Effect.fn(
+    "ThreadManagementService.awaitUserSteer",
+  )(
+    function* (threadId) {
+      // Taken before the read, so a steer sent in between still arrives below.
+      const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ACTIVE_RUN_STATUSES,
+      });
+      const isUserSteer = (
+        item: OrchestrationV2TurnItem,
+      ): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+        item.type === "user_message" &&
+        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+        isDirectUserMessage(item) &&
+        // A live question got its answer directly, and the record of it sits under the question. An
+        // answer sent as a message steers the turn like any other.
+        (!item.messageId.startsWith("async-answer:") ||
+          runs.some((run) => run.rootNodeId === item.nodeId));
+      const { turnItems } = yield* orchestrator.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["user_message"],
+        turnItemRunIds: runs.map((run) => run.id),
+      });
+      const known = turnItems.filter(isUserSteer);
+      const now = yield* Clock.currentTimeMillis;
+      let unread = false;
+      for (const { messageId, startedAt } of known) {
+        // A CLI that never reports reading a steer would otherwise end every wait at once.
+        if (
+          startedAt !== null &&
+          now - DateTime.toEpochMillis(startedAt) < UNREAD_STEER_ENDS_WAITS_MS
+        ) {
+          unread ||= yield* orchestrator.hasUnreadSteer(threadId, messageId);
+        }
+      }
+      if (!unread) {
+        const knownIds = new Set(known.map((item) => item.id));
+        yield* orchestrator
+          .streamStoredEventsFrom({ threadId, afterSequence, eventType: "turn-item.updated" })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "turn-item.updated" &&
+                isUserSteer(event.payload) &&
+                !knownIds.has(event.payload.id),
+            ),
+            Stream.runHead,
+          );
+      }
+      // The provider must have the message before the tool returns, or its agent goes on without
+      // it. Bounded, as some providers take a steer only once the tool has returned.
+      yield* orchestrator
+        .awaitActiveSteerDelivery(threadId)
+        .pipe(Effect.timeoutOption(STEER_DELIVERY_WAIT_MS));
+    },
+    // Without the watch, a wait still ends on its own.
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("orchestration-v2.user-steer-watch-failed", { cause }).pipe(
+            Effect.andThen(Effect.never),
+          ),
+    ),
+  );
 
   const closeAfterRun: ThreadManagementServiceShape["closeAfterRun"] = Effect.fn(
     "orchestrationV2.threadManagement.closeAfterRun",
@@ -3009,8 +3086,10 @@ const make = Effect.gen(function* () {
     ),
     getWorkspaceMoveBlocker: orchestrator.getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
+    getNestedThreadIds: orchestrator.getNestedThreadIds,
     hasUnreadSteer: orchestrator.hasUnreadSteer,
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
+    awaitUserSteer,
     getThreadProjection,
     getCheckpointContext,
     getThreadSnapshot,
