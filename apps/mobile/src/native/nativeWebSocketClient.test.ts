@@ -3,10 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
 import { vi } from "vite-plus/test";
 
-vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
-
 import { openLaunchPaintGate, shutLaunchPaintGate } from "../lib/launchPaintGate";
-import * as NativeWebSocket from "./nativeWebSocket.ios";
+import * as NativeWebSocket from "./nativeWebSocketClient";
 
 function setup() {
   const listeners = new Map<string, (event: never) => void>();
