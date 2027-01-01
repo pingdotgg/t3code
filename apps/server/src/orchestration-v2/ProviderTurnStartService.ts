@@ -4012,7 +4012,7 @@ export const layer: Layer.Layer<
         });
         const saved =
           prior?.type === "handoff" && prior.contextHandoffId === handoff.id ? prior : undefined;
-        if (saved !== undefined || (!isSwitch && (yield* hadConversation))) {
+        if (isSwitch ? saved !== undefined : yield* hadConversation) {
           const prompt = projection.turnItems.find(
             (item) => item.type === "user_message" && item.messageId === message.id,
           );
