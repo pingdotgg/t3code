@@ -74,12 +74,20 @@ function deleteTree(target: string) {
   if (fs.existsSync(target)) throw new Error(`'${target}' is still there after deleting it`);
 }
 
+const BUSY_RETRY_MS = 100;
+
 /**
  * Removes a worktree's folder, or puts it back. Everything first moves into a folder beside it,
  * which `mark` names so `undoStoppedRemoval` can finish for a killed worker. If a move fails, it
  * all moves back, except over anything new: that stays, and the older copy is left aside.
+ * `busyWaitMs` is how long the whole removal may wait for folders that are in use.
  */
-export function removeWorktreeContents(worktreePath: string, mark: string, serverPid: number) {
+export function removeWorktreeContents(
+  worktreePath: string,
+  mark: string,
+  serverPid: number,
+  busyWaitMs = 0,
+) {
   const fs = unpatchedFs();
   // A crashed server does not take this process with it, and its successor may already be undoing
   // the move. Leave the rest to that.
@@ -88,6 +96,22 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       process.kill(serverPid, 0);
     } catch {
       process.exit(1);
+    }
+  };
+  // Windows refuses to remove a folder that is a process's working directory, such as an agent's
+  // that is still exiting. One budget covers every such folder, so a holder that stays costs it once.
+  let busyUntil: number | undefined;
+  const removeEmptied = (folder: string) => {
+    for (;;) {
+      try {
+        return fs.rmdirSync(folder);
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== "EBUSY" || movingBack) throw cause;
+        busyUntil ??= performance.now() + busyWaitMs;
+        if (performance.now() >= busyUntil) throw cause;
+        stopWithServer();
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, BUSY_RETRY_MS);
+      }
     }
   };
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
@@ -121,7 +145,7 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       }
     }
     if (created) fs.chmodSync(to, mode);
-    if (leftAside === leftAsideBefore) fs.rmdirSync(from);
+    if (leftAside === leftAsideBefore) removeEmptied(from);
   };
   // Deleting what moved as one piece must not stop partway, so whatever would have refused to
   // move refuses here.

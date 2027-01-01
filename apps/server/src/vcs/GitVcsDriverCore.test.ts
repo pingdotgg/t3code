@@ -10272,6 +10272,44 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect(
+      "waits for a worktree folder that an exiting process still holds, only when asked to",
+      () =>
+        Effect.gen(function* () {
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "held");
+          const mark = pathService.join(yield* makeTmpDir("git-worktree-admin-"), "t3-removing");
+          yield* writeTextFile(worktreePath, ".git", "gitdir: elsewhere\n");
+          yield* writeTextFile(worktreePath, "src/index.ts", "content\n");
+          const fs = process.getBuiltinModule("node:fs");
+          const rmdirSync = fs.rmdirSync;
+          let refusals = 0;
+          // Windows refuses a folder that is a process's working directory until that process exits.
+          const rmdir = vi.spyOn(fs, "rmdirSync").mockImplementation((path, options) => {
+            if (path === worktreePath && refusals++ % 2 === 0)
+              throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+            rmdirSync(path, options);
+          });
+          const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              rmdir.mockRestore();
+              wait.mockRestore();
+            }),
+          );
+
+          assert.throws(() => removeWorktreeContents(worktreePath, mark, process.pid), /EBUSY/);
+          assert.equal(wait.mock.calls.length, 0);
+          assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), ["held"]);
+          assert.isTrue(fs.existsSync(pathService.join(worktreePath, "src", "index.ts")));
+
+          refusals = 0;
+          removeWorktreeContents(worktreePath, mark, process.pid, 10_000);
+          assert.equal(wait.mock.calls.length, 1);
+          assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
+        }),
+    );
+
     // Electron's rmSync on Windows refuses a file whose other hard link is loaded; unlinkSync does not.
     it.effect(
       "removes a worktree holding a hard link to a library another program has loaded",

@@ -51,6 +51,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
@@ -257,7 +258,8 @@ export class TaskFolders extends Context.Service<
     /**
      * Removes the worktree at `path` for good, or the whole task folder when `path` is its root
      * or project folder. Protects registered projects and any task folder or standalone
-     * worktree still in use by a thread.
+     * worktree still in use by a thread. For a removal someone asked for: on Windows it waits a
+     * while for a folder that an exiting process still holds.
      */
     readonly removeWorktree: (input: {
       readonly cwd: string;
@@ -1055,12 +1057,14 @@ const make = Effect.gen(function* () {
     force: boolean,
     deleteBranch: string | undefined,
     allowUntracked = false,
+    waitForRelease = false,
   ) {
     yield* git.removeWorktree({
       cwd: checkout.repositoryPath,
       path: checkout.worktreePath,
       force,
       allowUntracked,
+      waitForRelease,
     });
     if (deleteBranch !== undefined) {
       yield* git
@@ -1080,6 +1084,7 @@ const make = Effect.gen(function* () {
     taskFolder: TaskFolder,
     input: Omit<Parameters<TaskFolders["Service"]["remove"]>[0], "root"> & {
       readonly checkUnused?: Effect.Effect<void, TaskFolderError>;
+      readonly waitForRelease?: boolean;
     },
   ) {
     const failed = failedCreations.get(taskFolder.root);
@@ -1179,6 +1184,7 @@ const make = Effect.gen(function* () {
           ? undefined
           : input.deleteBranch,
         allowUntracked,
+        input.waitForRelease,
       );
       return yield* (
         resumeBranch === undefined
@@ -1195,6 +1201,24 @@ const make = Effect.gen(function* () {
         ),
       );
     });
+    // Worktrees go through the removal worker, which waits for a busy one. The folders around them
+    // are removed here, and Windows refuses one that an exiting agent has as its working directory.
+    // One budget of ten seconds for all of them.
+    let busyRetries = input.waitForRelease && (yield* HostProcess.isWindows) ? 100 : 0;
+    const removedOnceReleased = (
+      removal: Effect.Effect<boolean, PlatformError.PlatformError | RemoveEmptyDirectoryError>,
+    ) =>
+      removal.pipe(
+        Effect.retry({
+          schedule: Schedule.spaced("100 millis"),
+          times: 100,
+          while: (error) =>
+            (error._tag === "RemoveEmptyDirectoryError"
+              ? (error.cause as NodeJS.ErrnoException | undefined)?.code === "EBUSY"
+              : error.reason._tag === "Busy") && busyRetries-- > 0,
+        }),
+        Effect.orElseSucceed(() => false),
+      );
     const holders = [
       ...taskFolder.repositories.map((repository) => repository.worktreePath),
       ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
@@ -1241,28 +1265,29 @@ const make = Effect.gen(function* () {
       }
     } else if (!projectHoldsKept) {
       // A folder that stays keeps its links: restoring relinks only a folder that is gone.
-      projectGone = yield* holdsOnlyLinks(projectPath).pipe(
-        Effect.flatMap((onlyLinks) =>
-          onlyLinks ? removeLinks(projectPath) : Effect.succeed(false),
+      projectGone = yield* removedOnceReleased(
+        holdsOnlyLinks(projectPath).pipe(
+          Effect.flatMap((onlyLinks) =>
+            onlyLinks ? removeLinks(projectPath) : Effect.succeed(false),
+          ),
         ),
-        Effect.orElseSucceed(() => false),
       );
       if (!projectGone && input.force && input.inspect === undefined) {
         // Forced: what is left are files the thread wrote beside the links.
-        projectGone = yield* fileSystem.remove(projectPath, { recursive: true, force: true }).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
+        projectGone = yield* removedOnceReleased(
+          fileSystem.remove(projectPath, { recursive: true, force: true }).pipe(Effect.as(true)),
         );
       }
       if (projectGone) removed.push(projectPath);
       else kept.push({ path: projectPath, reason: "has files that exist only in this folder" });
     }
     if (kept.length === 0) {
-      let rootGone = yield* removeLinks(taskFolder.root).pipe(Effect.orElseSucceed(() => false));
+      let rootGone = yield* removedOnceReleased(removeLinks(taskFolder.root));
       if (!rootGone && input.force && input.inspect === undefined) {
-        rootGone = yield* fileSystem.remove(taskFolder.root, { recursive: true, force: true }).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
+        rootGone = yield* removedOnceReleased(
+          fileSystem
+            .remove(taskFolder.root, { recursive: true, force: true })
+            .pipe(Effect.as(true)),
         );
       }
       if (!rootGone) {
@@ -2007,10 +2032,16 @@ const make = Effect.gen(function* () {
     });
     if (taskFolder === null) {
       yield* checkUnused;
-      return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
+      return yield* git.removeWorktree({
+        cwd: input.cwd,
+        path: input.path,
+        force: input.force,
+        waitForRelease: true,
+      });
     }
     const { kept } = yield* removeLocked(taskFolder, {
       checkUnused,
+      waitForRelease: true,
       force: input.force,
       forget: true,
       projectCommands: input.projectCommands,
