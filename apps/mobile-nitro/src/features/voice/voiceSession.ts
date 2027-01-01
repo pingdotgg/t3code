@@ -222,9 +222,7 @@ class GlobalVoiceSession {
   start(requested: VoiceInputTarget): Promise<void> {
     // Recording raw audio instead would discard the dictation kept for this draft.
     const retriesDictation =
-      this.snapshot.state.hasRetainedRetry === true &&
-      this.target?.ownerKey === requested.ownerKey &&
-      canStartVoice(false);
+      this.snapshot.state.hasRetainedRetry === true && this.target?.ownerKey === requested.ownerKey;
     const target = retriesDictation ? { ...requested, recordingHandler: null } : requested;
     const rawAudio = target.recordingHandler !== null;
     if (!canStartVoice(rawAudio)) return Promise.resolve();

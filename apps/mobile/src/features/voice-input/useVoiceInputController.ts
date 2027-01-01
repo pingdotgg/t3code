@@ -160,10 +160,11 @@ export function useVoiceInputController(input: {
   const isBusy = voiceInputBlocksSubmission(state);
   const sendPending =
     global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;
+  // The mic retries a kept dictation, which raw audio cannot do.
+  const recordsRawAudio = !!input.recordingHandler && !state.hasRetainedRetry;
   const isAvailable =
     isBusy ||
-    ((global.isAvailable || disconnectedDestination !== null || !!input.recordingHandler) &&
-      !global.isBusy);
+    ((global.isAvailable || disconnectedDestination !== null || recordsRawAudio) && !global.isBusy);
   const micVisible =
     isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);

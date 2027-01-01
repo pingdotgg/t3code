@@ -61,9 +61,11 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
 
   const isOwner = global.ownerKey === draft.ownerKey;
   const state = isOwner ? global.state : IDLE_STATE;
+  // The mic retries a kept dictation, which raw audio cannot do.
+  const recordsRawAudio = !!draft.recordingHandler && !state.hasRetainedRetry;
   const isAvailable = global.isBusy
     ? isOwner
-    : global.isAvailable || disconnectedDestination !== null || !!draft.recordingHandler;
+    : global.isAvailable || disconnectedDestination !== null || recordsRawAudio;
   const micVisible = global.isAvailable && isFocused && !draft.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useEffect(() => {

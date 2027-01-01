@@ -478,7 +478,11 @@ describe("global voice input", () => {
 
   it("keeps a dictation whose transcription failed and retries the same audio", async () => {
     const deleteRecording = vi.fn();
-    const { session, recorder, prepare } = createSession({ deleteRecording });
+    let dictationAvailable = true;
+    const { session, recorder, prepare } = createSession({
+      deleteRecording,
+      canStart: (rawAudio) => rawAudio || dictationAvailable,
+    });
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()
       .mockRejectedValueOnce(new Error("Voice transcription failed."))
@@ -498,6 +502,10 @@ describe("global voice input", () => {
 
     // The model chosen since then takes raw audio, which must not replace the kept dictation.
     const recordingHandler = vi.fn(async () => {});
+    dictationAvailable = false;
+    await session.start({ ...target, recordingHandler });
+    expect(deleteRecording).not.toHaveBeenCalled();
+    dictationAvailable = true;
     await session.start({ ...target, recordingHandler });
     expect(recordingHandler).not.toHaveBeenCalled();
     expect(recorder.record).toHaveBeenCalledOnce();
