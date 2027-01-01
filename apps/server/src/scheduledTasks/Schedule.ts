@@ -218,12 +218,11 @@ function slotSavedAhead(
     return null;
   }
   let next = nextScheduledRunAt(schedule, now);
-  // A clock time that already ran stays used, whichever clock it ran on.
-  if (next !== null && runsAtClockTimes(schedule) && lastRunAt !== undefined) {
+  // Clock times that already ran stay used, whichever clock they ran on.
+  while (next !== null && runsAtClockTimes(schedule) && lastRunAt !== undefined) {
     const sinceSlotMs = DateTime.toEpochMillis(lastRunAt) - DateTime.toEpochMillis(next);
-    if (sinceSlotMs >= 0 && sinceSlotMs <= MISSED_FIXED_TIME_GRACE_MS) {
-      next = nextScheduledRunAt(schedule, next);
-    }
+    if (sinceSlotMs < 0 || sinceSlotMs > MISSED_FIXED_TIME_GRACE_MS) break;
+    next = nextScheduledRunAt(schedule, next);
   }
   return next !== null && DateTime.toEpochMillis(next) < DateTime.toEpochMillis(slot) ? next : null;
 }
