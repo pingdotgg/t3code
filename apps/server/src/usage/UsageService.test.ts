@@ -1276,10 +1276,12 @@ describe("UsageService", () => {
             id,
             timestamp: "2026-08-01T10:16:00Z",
             data: {
+              model: "summary-model",
               tokensRemoved: 50000,
               compactionTokensUsed: {
-                model: "summary-model",
-                inputTokens: 50,
+                ...(id === "summary" ? { model: "summary-model" } : {}),
+                requestCount: 2,
+                inputTokens: 300000,
                 cacheReadTokens: 30,
                 cacheWriteTokens: 5,
                 outputTokens: 7,
@@ -1332,8 +1334,10 @@ describe("UsageService", () => {
           assert.lengthOf(first.buckets, 3);
           const summary = first.buckets.find((b) => b.model === "summary-model");
           assert.strictEqual(summary?.records, 1);
+          // Two 150k prompts stay below the 200k premium threshold.
+          assert.closeTo(summary?.costUsd ?? NaN, 0.3, 1e-12);
           assert.deepStrictEqual(summary?.totals, {
-            uncachedInputTokens: 15,
+            uncachedInputTokens: 299965,
             cachedInputTokens: 30,
             cacheCreationTokens: 5,
             outputTokens: 7,
@@ -1373,6 +1377,13 @@ describe("UsageService", () => {
               home,
               settings,
               ratesDocument: {
+                "summary-model": {
+                  input_cost_per_token: 1e-6,
+                  cache_read_input_token_cost: 1e-6,
+                  cache_creation_input_token_cost: 1e-6,
+                  output_cost_per_token: 0,
+                  input_cost_per_token_above_200k_tokens: 2e-6,
+                },
                 "claude-example-7-3": {
                   input_cost_per_token: 0.000002,
                   output_cost_per_token: 0.000004,

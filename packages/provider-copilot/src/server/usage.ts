@@ -44,7 +44,14 @@ const Entry = Schema.Union([
   Schema.Struct({
     ...Identity,
     type: Schema.Literal("session.compaction_complete"),
-    data: Schema.Struct({ compactionTokensUsed: Schema.Struct(Tokens) }),
+    data: Schema.Struct({
+      model: Schema.optional(TrimmedNonEmptyString),
+      compactionTokensUsed: Schema.Struct({
+        ...Tokens,
+        model: Schema.optional(TrimmedNonEmptyString),
+        requestCount: Schema.optional(Schema.Unknown),
+      }),
+    }),
   }),
 ]);
 const decodeEntry = Schema.decodeUnknownOption(Entry);
@@ -88,7 +95,13 @@ function parseRecord(value: unknown, state: typeof ScanState.Type): readonly Usa
     reasoningTokens: Math.min(outputTokens, tokenCount(usage.reasoningTokens)),
   };
   if (totalTokens(totals) === 0) return [];
-  const model = usage.model;
+  const model =
+    usage.model ?? (entry.type === "session.compaction_complete" ? entry.data.model : undefined);
+  if (!model) return [];
+  const calls =
+    entry.type === "session.compaction_complete"
+      ? entry.data.compactionTokensUsed.requestCount
+      : undefined;
   const rate = rateModel(model);
   return [
     {
@@ -96,6 +109,9 @@ function parseRecord(value: unknown, state: typeof ScanState.Type): readonly Usa
       timestampMs,
       model,
       ...(rate === model ? {} : { rateModel: rate }),
+      ...(typeof calls === "number" && Number.isSafeInteger(calls) && calls > 1
+        ? { modelCalls: calls }
+        : {}),
       sessionId,
       totals,
       // Copilot's cost is in premium requests. Usage prices the tokens at API rates.
@@ -125,7 +141,8 @@ const format: TranscriptUsageFormat<typeof ScanState.Type> = {
     data: {
       sessionId: true,
       usage: { ...tokenFields, accounting: { sourceSessionId: true } },
-      compactionTokensUsed: tokenFields,
+      model: true,
+      compactionTokensUsed: { ...tokenFields, requestCount: true },
     },
   },
   usageMarkers: ['"session.start"', '"session.usage_record"', '"session.compaction_complete"'],
