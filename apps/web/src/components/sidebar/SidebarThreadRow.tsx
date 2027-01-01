@@ -1258,7 +1258,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) {
       return;
     }
-    if ((event.target as HTMLElement).closest("button, a, input")) return;
+    if ((event.target as HTMLElement).closest("button:not([data-sidebar-row-trigger]), a, input"))
+      return;
     event.preventDefault();
     onStartRename(threadRef, thread.title);
   };
@@ -1360,7 +1361,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
 
   const rowSurfaceClassName = cn(
-    "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring has-[[data-sidebar-row-trigger]:focus-visible]:ring-2 has-[[data-sidebar-row-trigger]:focus-visible]:ring-inset has-[[data-sidebar-row-trigger]:focus-visible]:ring-ring",
     variantAction === "unsettle" &&
       !props.isActive &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
@@ -2007,11 +2008,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           render={
             <div
               ref={rowRef}
-              role="button"
-              tabIndex={0}
+              tabIndex={-1}
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
-              aria-label={accessibility.label}
               aria-current={accessibility.current}
               data-testid={
                 outline
@@ -2042,6 +2041,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             />
           }
         >
+          <button
+            type="button"
+            role="button"
+            data-sidebar-row={threadKey}
+            data-sidebar-row-trigger=""
+            aria-label={accessibility.label}
+            aria-current={accessibility.current}
+            className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] border-0 bg-transparent p-0 focus-visible:outline-none"
+            onKeyDown={handleKeyDown}
+          />
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
             {inFolder || !shows("projectIcon") ? null : (
@@ -2251,11 +2260,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         render={
           <div
             ref={rowRef}
-            role="button"
-            tabIndex={0}
+            tabIndex={-1}
             data-sidebar-row={threadKey}
             data-sidebar-parent={props.navigationParent}
-            aria-label={accessibility.label}
             aria-current={accessibility.current}
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
@@ -2276,7 +2283,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             unstyled contents would overflow a fixed height onto the next card. */}
         <div
           className={cn(
-            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+            "relative z-10 px-(--sidebar-row-content-inset) py-(--sidebar-content-inset) [&>*]:pointer-events-none [&_a]:relative [&_a]:z-10 [&_a]:pointer-events-auto [&_button]:pointer-events-auto [&_button:not([data-sidebar-row-trigger])]:relative [&_button:not([data-sidebar-row-trigger])]:z-10 [&_input]:relative [&_input]:z-10 [&_input]:pointer-events-auto",
             titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
           )}
           style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
@@ -2287,6 +2294,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               titleWraps && titleLine === "top" ? "h-10 items-start" : "h-5 items-center",
             )}
           >
+            <button
+              type="button"
+              role="button"
+              data-sidebar-row={threadKey}
+              data-sidebar-row-trigger=""
+              aria-label={accessibility.label}
+              aria-current={accessibility.current}
+              className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] border-0 bg-transparent p-0 focus-visible:outline-none"
+              onKeyDown={handleKeyDown}
+            />
             {/* Clipped, so a crowded line cannot push the status slot and its hover controls out of
                 the card. */}
             <div

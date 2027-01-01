@@ -1,4 +1,4 @@
-const ROW = "[data-sidebar-row]";
+const ROW = "[data-sidebar-row]:not([data-sidebar-row-trigger])";
 
 /** Ref callback for a sidebar list; installs its keyboard navigation and returns its cleanup. */
 export function attachSidebarTree(element: HTMLElement | null) {

@@ -345,13 +345,7 @@ export const ChatHeader = memo(function ChatHeader({
               ) : (
                 <SharedTooltipTrigger
                   render={
-                    <button
-                      type="button"
-                      aria-label={gt`New thread in ${{ project: activeProjectName }}`}
-                      onClick={onNewThreadInProject}
-                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      data-abandons-rename
-                    />
+                    <span className="relative inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground has-[button:focus-visible]:ring-2 has-[button:focus-visible]:ring-inset has-[button:focus-visible]:ring-ring" />
                   }
                   label={
                     <>
@@ -361,7 +355,25 @@ export const ChatHeader = memo(function ChatHeader({
                     </>
                   }
                 >
-                  {projectLabel}
+                  <ProjectFavicon
+                    project={activeProject}
+                    fallbackProjects={iconFallbacks}
+                    className="size-3.5"
+                  />
+                  <button
+                    type="button"
+                    aria-label={gt`New thread in ${{ project: activeProjectName }}`}
+                    onClick={onNewThreadInProject}
+                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center text-inherit focus-visible:outline-hidden before:absolute before:inset-0"
+                    data-abandons-rename
+                  >
+                    <MiddleTruncate
+                      data-slot="workspace-breadcrumb-text"
+                      value={activeProjectName ?? ""}
+                      showTitle={false}
+                      variant="cap-aligned"
+                    />
+                  </button>
                 </SharedTooltipTrigger>
               )}
             </WorkspaceBreadcrumbItem>
