@@ -839,10 +839,10 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const issueTypes: JiraApi["Service"]["issueTypes"] = (project) =>
-    Effect.map(issueTypesFrom(project, 0), (types) =>
-      types.map(({ id, name, subtask = false }) => ({ id, name, subtask })),
-    );
+  const issueTypes = Effect.fn("JiraApi.issueTypes")(function* (project: string) {
+    const types = yield* issueTypesFrom(project, 0);
+    return types.map(({ id, name, subtask = false }) => ({ id, name, subtask }));
+  });
 
   const createIssue: JiraApi["Service"]["createIssue"] = (fields) =>
     send("createIssue", Schema.Struct({ key: Schema.String }), {
