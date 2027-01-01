@@ -197,8 +197,10 @@ export const layer = Layer.effectDiscard(
       const isInThread =
         Buffer.byteLength(agent.result) > UNREAD_REPORT_INLINE_BYTES &&
         agent.childThreadId !== null &&
-        (yield* threads.getThreadRecords(agent.childThreadId, ["messages"])).messages.some(
-          (message) => message.role === "assistant" && collapseWhitespace(message.text) === result,
+        (yield* threads.getThreadRecords(agent.childThreadId, ["turnItems"], {
+          turnItemTypes: ["assistant_message"],
+        })).turnItems.some(
+          (item) => item.type === "assistant_message" && collapseWhitespace(item.text) === result,
         );
       const job = collapseWhitespace(agent.prompt || (agent.title ?? ""));
       const report = isInThread
