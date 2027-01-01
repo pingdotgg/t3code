@@ -1752,8 +1752,9 @@ describe("source file highlight quoting", () => {
 it("saves every file selected in the explorer and carries on past one that fails", async () => {
   using _settings = setup();
   localStorage.setItem("t3code.fileExplorerOpen", "true");
-  state.file = { relativePath: "a.txt", contents: "a\n", byteLength: 2, truncated: false };
-  await using screen = await render(filePreview("a.txt", null, null));
+  const relativePath = "report:12-15";
+  state.file = { relativePath, contents: "a\n", byteLength: 2, truncated: false };
+  await using screen = await render(filePreview(relativePath));
   const realFetch = globalThis.fetch;
   using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
@@ -1767,12 +1768,16 @@ it("saves every file selected in the explorer and carries on past one that fails
     saved.push(this.download);
   });
 
-  await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
+  // A single file uses the preview path, even when its name looks like a line range.
+  await userEvent.click(screen.getByRole("button", { name: "Save file" }));
+  await vi.waitFor(() => expect(saved).toHaveLength(1));
+  expect(_fetch).toHaveBeenCalledWith(expect.stringMatching(/\/workspace\/report:12-15$/));
+  expect(saved).toEqual([relativePath]);
   await userEvent.click(screen.getByRole("button", { name: "Select three files" }));
   const save = screen.getByRole("button", { name: "Save 3 files" });
   await userEvent.dblClick(save);
   await vi.waitFor(() => expect(saved).toContain("c.txt"));
   await expect.element(save).not.toHaveAttribute("aria-disabled");
   // The second click lands while the first batch is still saving.
-  expect(saved).toEqual(["b.txt", "c.txt"]);
+  expect(saved).toEqual([relativePath, "b.txt", "c.txt"]);
 });
