@@ -12,6 +12,7 @@ import {
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
+  makeBackgroundWorkTurnItemsSelector,
   type PendingBackgroundWorkItem,
   presentPendingBackgroundWork,
   splitPendingBackgroundWork,
@@ -57,7 +58,7 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads.ts";
-import { useAppearanceTypography } from "../../ui/fonts.ts";
+import { TABULAR_FONT, useAppearanceTypography } from "../../ui/fonts.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -81,7 +82,6 @@ const REVIEW_LABELS = {
 } as const;
 
 const NO_TASKS: ReadonlyArray<PendingBackgroundWorkTask> = [];
-const NO_TURN_ITEMS: ReadonlyArray<ThreadStructureTurnItem> = [];
 const COLLAPSED_WATCHES = 3;
 const COMMAND_LINES = 4;
 const COMMAND_CHARS = 160;
@@ -177,7 +177,7 @@ function LiveElapsed(props: {
   const locale = useFormattingLocale();
   const nowMs = useElapsedClock(props.environmentId, props.startedAtMs);
   return (
-    <Text fontSize={12} color={theme.muted}>
+    <Text font={TABULAR_FONT} fontSize={12} color={theme.muted}>
       {formatLiveDuration(Math.max(0, nowMs - props.startedAtMs), m, locale)}
     </Text>
   );
@@ -563,12 +563,10 @@ export function ThreadBackgroundWorkScreen() {
     environmentId,
     useAtomValue(shellAtom, (shell) => shell?.pullRequests),
   );
-  // The quiet thread holds through streamed text, so a reply in progress re-renders nothing here.
-  const turnItems =
-    useAtomValue(
-      environmentThreadDetails.quietThreadAtom(threadRef),
-      (thread) => thread?.projection.turnItems,
-    ) ?? NO_TURN_ITEMS;
+  const selectTurnItems = useMemo(() => makeBackgroundWorkTurnItemsSelector(tasks), [tasks]);
+  const turnItems = useAtomValue(
+    environmentThreadDetails.structureValueAtom(threadRef, selectTurnItems),
+  );
   const requests = useAtomValue(environmentThreadShells.childThreadInputsAtom(threadRef));
   const streams = useAtomValue(
     environmentServerConfigsAtom,
