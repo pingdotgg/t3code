@@ -395,7 +395,7 @@ interface ThreadState {
         readonly name: string;
         readonly directory: string;
         readonly credential: string;
-        /** Undefined until OpenCode first lists it connected, false once its status changed since. */
+        /** Undefined until OpenCode lists it connected on this event stream, false once its status changed since. */
         connected?: boolean;
         statusChanged?: Deferred.Deferred<void>;
         start?: { readonly fiber: Fiber.Fiber<boolean> };
@@ -1234,10 +1234,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (users?.size === 0) mcpUsers.delete(mcpKey(mcp));
       return !mcpUsers.has(mcpKey(mcp));
     };
-    const recheckMcp = Effect.fnUntraced(function* (mcp: NonNullable<ThreadState["mcp"]>) {
-      if (mcp.connected) mcp.connected = false;
-      if (mcp.statusChanged !== undefined) yield* Deferred.succeed(mcp.statusChanged, undefined);
-    });
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
@@ -4733,7 +4729,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
       if (event.type === "mcp.status.changed") {
         for (const { mcp } of threads.values()) {
-          if (mcp?.name === event.data.server) yield* recheckMcp(mcp);
+          if (mcp?.name !== event.data.server) continue;
+          if (mcp.connected) mcp.connected = false;
+          if (mcp.statusChanged !== undefined)
+            yield* Deferred.succeed(mcp.statusChanged, undefined);
         }
         return;
       }
@@ -5688,7 +5687,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const state of threads.values()) state.stoppedEndAhead = false;
       yield* Scope.close(previous, Exit.void);
       // A restarted server forgot T3's MCP servers; the next turn adds them again.
-      // One that only dropped its stream still holds them, but their status may have changed unseen.
+      // One that only dropped its stream still holds them, but may have evicted or changed them unseen.
       // The user's stay tracked for removal either way.
       // The gap may have started a pending prompt unseen, so none may set a later wake's boundary.
       for (const state of threads.values()) {
@@ -5696,7 +5695,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (serverExited) {
             releaseMcp(state, state.mcp);
             state.mcp = undefined;
-          } else yield* recheckMcp(state.mcp);
+          } else {
+            delete state.mcp.connected;
+            if (state.mcp.statusChanged !== undefined)
+              yield* Deferred.succeed(state.mcp.statusChanged, undefined);
+          }
         }
         state.directoryInvalidation = Symbol();
         // The gap may have hidden a compaction.
@@ -6595,7 +6598,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.mcp.credential !== wanted.credential)
       ) {
         releaseMcp(state, state.mcp);
-        yield* removeMcp(state.mcp);
+        const removal = removeMcp(state.mcp);
+        // The session no longer sees the directory it left, so the turn need not wait for it.
+        yield* wanted !== undefined && state.mcp.directory !== wanted.directory
+          ? removal.pipe(Effect.forkIn(sessionScope, { startImmediately: true }))
+          : removal;
         state.mcp = undefined;
       }
       let mcpAvailable = false;

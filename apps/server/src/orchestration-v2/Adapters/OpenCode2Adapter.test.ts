@@ -5850,6 +5850,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...req("mcp.add", { server, "location[directory]": directory, config: "<any>" }),
         ...listMcp(server, "connected", directory),
       ];
+      const prompted = yield* Deferred.make<void>();
+      let mcpChanges = 0;
+      let prompts = 0;
       const { thread } = yield* openResumed(
         [
           ...addT3(WORK),
@@ -5866,7 +5869,17 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           execOk(),
           ...req("mcp.remove", { server, "location[directory]": moved }),
         ],
-        { version: "2.2.6" },
+        {
+          version: "2.2.6",
+          beforeResponse: (path) => {
+            if (path.endsWith("/prompt") && ++prompts === 2)
+              return Deferred.succeed(prompted, undefined).pipe(Effect.asVoid);
+            // The second change removes the old directory's server, which must not hold up the prompt.
+            return path === `/api/experimental/mcp/${server}` && ++mcpChanges === 2
+              ? Deferred.await(prompted)
+              : Effect.void;
+          },
+        },
       );
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
@@ -5999,6 +6012,58 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
+  );
+
+  it.effect("waits for T3 MCP tools again after the event stream dropped on OpenCode 2.2.5", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp);
+      const t3 = { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK };
+      const addT3 = [
+        ...req("mcp.add", { ...t3, config: "<any>" }),
+        ...listMcp(t3.server, "connected"),
+      ];
+      const listed = yield* Queue.unbounded<void>();
+      let prompts = 0;
+      const { thread } = yield* openResumed(
+        [
+          ...addT3,
+          ...promptSeq("<any>", PROMPT_ID),
+          ...reconnected(
+            {},
+            "succeeded",
+            {},
+            [],
+            [...req("rpc.call", "<any>", { output: null }), ...emptyShells],
+          ),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          // OpenCode may have evicted the idle directory, so this add can be a new connection.
+          ...addT3,
+          ...promptSeq(),
+          execOk(),
+          ...req("mcp.remove", t3),
+        ],
+        {
+          version: "2.2.5",
+          processExit: Effect.never,
+          beforeResponse: (path) => {
+            if (path.endsWith("/prompt")) prompts += 1;
+            return path === "/api/mcp"
+              ? Queue.offer(listed, undefined).pipe(Effect.asVoid)
+              : Effect.void;
+          },
+        },
+      );
+      for (const turn of [1, 2]) {
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        yield* Queue.take(listed);
+        yield* TestClock.adjust("249 millis");
+        assert.equal(prompts, turn - 1);
+        yield* TestClock.adjust("1 millis");
+        assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+      }
     }),
   );
 
