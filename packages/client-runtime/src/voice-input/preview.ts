@@ -16,6 +16,7 @@ type VoicePreviewBoundary = {
   readonly before: string;
   readonly after: string;
   readonly typedAfterPreview: boolean;
+  readonly appended?: boolean | undefined;
   readonly appendBoundary?: VoiceDraftSnapshot["appendBoundary"];
   readonly locale?: string | undefined;
 };
@@ -53,12 +54,13 @@ function tokenizeVoicePreview(preview: SpeechStreamText): {
 
 function previewBoundarySpaces(
   trimmed: string,
-  { before, after, locale, typedAfterPreview, appendBoundary }: VoicePreviewBoundary,
+  { before, after, locale, typedAfterPreview, appended, appendBoundary }: VoicePreviewBoundary,
 ): { readonly leading: string; readonly trailing: string } {
   if (before.length === 0 && after.length === 0) return { leading: "", trailing: "" };
   const snapshot = {
     ownerKey: "voice-live-preview",
     typedAfterPreview,
+    appended: !!appended,
     appendBoundary,
     text: `${before}${after}`,
     selection: { start: before.length, end: before.length },
