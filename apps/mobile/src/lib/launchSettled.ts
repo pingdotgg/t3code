@@ -1,6 +1,6 @@
 import { AppState } from "react-native";
 
-import { quietOrLeft } from "./launchQuiet";
+import { quietOrLeft, stayedUntilQuiet } from "./launchQuiet";
 
 // Machines connect and their live rows arrive in the second after the first frame.
 const LAUNCH_QUIET_MS = 2_000;
@@ -83,4 +83,9 @@ export function whenLaunchFresh(): Promise<void> {
 /** The same for work that only matters on screen, which goes on waiting in the background. */
 export function whenLaunchQuietOnScreen(): Promise<void> {
   return state.quiet;
+}
+
+/** Resolves to whether the app was on screen from now until the launch went quiet. */
+export function launchStaysOnScreen(): Promise<boolean> {
+  return stayedUntilQuiet(state.quiet, appState);
 }

@@ -22,7 +22,7 @@ function installation(initial: string | null = null) {
     load: (value: string | null | undefined) => void (saved = value),
     launch(modelId: string | null, width = 393) {
       const settled = Promise.withResolvers<void>();
-      const decided = Promise.withResolvers<void>();
+      const decided = Promise.withResolvers<boolean>();
       let isSettled = false;
       let draws = 0;
       // As in the app, a launch goes on seeing what it read.
@@ -37,7 +37,7 @@ function installation(initial: string | null = null) {
         isNarrow: () => width < 600,
         launchIsSettled: () => isSettled,
         whenLaunchSettled: () => settled.promise,
-        whenHingeDecided: () => decided.promise,
+        hingeHadTime: () => decided.promise,
       });
       return {
         /** What the navigator asks on its first render; false makes it wait for the metrics. */
@@ -52,7 +52,11 @@ function installation(initial: string | null = null) {
         },
         /** The launch went quiet with the app on screen. */
         decide: async () => {
-          decided.resolve();
+          decided.resolve(true);
+          await decided.promise;
+        },
+        leave: async () => {
+          decided.resolve(false);
           await decided.promise;
         },
       };
@@ -112,7 +116,10 @@ it("saves nothing while a slow hinge can still show up, also when the app is lef
   expect(fold.saves).toEqual([]);
 
   // Left after the first report: the next launch still waits.
-  fold.launch("iPhone19,4").report(metrics(false));
+  const left = fold.launch("iPhone19,4");
+  left.report(metrics(false));
+  await left.leave();
+  expect(fold.saves).toEqual([]);
   expect(fold.launch("iPhone19,4").readyAtOnce()).toBe(false);
 });
 

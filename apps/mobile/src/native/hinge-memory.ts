@@ -11,8 +11,8 @@ export function createHingeMemory(phone: {
   readonly isNarrow: () => boolean;
   readonly launchIsSettled: () => boolean;
   readonly whenLaunchSettled: () => Promise<void>;
-  /** Resolves once a hinge that is there has had time to show up. */
-  readonly whenHingeDecided: () => Promise<void>;
+  /** Resolves to whether a hinge that is there had time to show up, false if the app was left. */
+  readonly hingeHadTime: () => Promise<boolean>;
 }) {
   const { modelId } = phone;
   let saved: string | null | undefined;
@@ -57,8 +57,8 @@ export function createHingeMemory(phone: {
     } else if (modelId !== null && hasHinge === false && !sawHinge && !deciding) {
       deciding = true;
       // The native view also says no when a hinge is only slow to report.
-      void phone.whenHingeDecided().then(() => {
-        if (!sawHinge) save(modelId);
+      void phone.hingeHadTime().then((hadTime) => {
+        if (hadTime && !sawHinge) save(modelId);
       });
     }
     if (hasHinge !== true && knownWithoutHinge() && !phone.launchIsSettled()) {
