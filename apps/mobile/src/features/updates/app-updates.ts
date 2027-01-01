@@ -36,7 +36,7 @@ export interface AppUpdateClient {
 export interface AppUpdateEnvironment {
   readonly confirmInstallNow: () => Promise<boolean>;
   readonly flushPendingWrites: () => Promise<void>;
-  /** Re-check background state after flushing; exclude app-initiated handoffs such as image pickers. */
+  /** Check for foreground handoffs and app state changes before and after flushing. */
   readonly isSafeToRestartInBackground: () => Promise<boolean>;
   /** includeCurrent covers module-load backgrounding; omit after failure to prevent tight same-session retries. */
   readonly onNextBackground: (apply: () => void, includeCurrent: boolean) => void;
@@ -364,17 +364,22 @@ async function applyDeferredAppUpdateInstall(
   const m = await getMessages();
   if (!deferral.pendingInstall || deferral.installInProgress) return;
   deferral.installInProgress = true;
-  const flushed = await settlePromise(() => environment.flushPendingWrites());
-  const safe = await settlePromise(() => environment.isSafeToRestartInBackground());
-  if (flushed._tag === "Failure" || safe._tag !== "Success" || !safe.value) {
-    if (flushed._tag === "Failure") {
-      reportUpdateFailure(flushed, m(msg("Could not save pending state.")), undefined, m);
-    }
+  const defer = () => {
     deferral.installInProgress = false;
-    // Wait for a fresh background transition after failure to avoid same-session retry loops.
     scheduleDeferredAppUpdateInstall(client, environment, deferral, false);
-    return;
+  };
+  const safeToRestart = async () => {
+    const safe = await settlePromise(() => environment.isSafeToRestartInBackground());
+    return safe._tag === "Success" && safe.value;
+  };
+  // A transcript can land after the flush has read the draft but before it finishes.
+  if (!(await safeToRestart())) return defer();
+  const flushed = await settlePromise(() => environment.flushPendingWrites());
+  if (flushed._tag === "Failure") {
+    reportUpdateFailure(flushed, m(msg("Could not save pending state.")), undefined, m);
+    return defer();
   }
+  if (!(await safeToRestart())) return defer();
   const reloaded = await settlePromise(() => client.reloadAsync());
   if (reloaded._tag === "Failure") {
     reportUpdateFailure(

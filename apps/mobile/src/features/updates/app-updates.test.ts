@@ -76,6 +76,38 @@ function makeAvailableUpdateClient(overrides: Partial<AppUpdateClient> = {}): Ap
 }
 
 describe("runAppUpdateCheck", () => {
+  it.each(["before", "during"] as const)(
+    "defers a restart if unsafe %s the draft flush",
+    async (when) => {
+      const safe = vi.fn(async () => true);
+      if (when === "during") safe.mockResolvedValueOnce(true);
+      safe.mockResolvedValueOnce(false);
+      const deferred = Promise.withResolvers<void>();
+      const installed = Promise.withResolvers<void>();
+      const client = makeAvailableUpdateClient({
+        reloadAsync: vi.fn(async () => installed.resolve()),
+      });
+      const { environment, backgroundCallbacks } = makeUpdateEnvironment({
+        isSafeToRestartInBackground: safe,
+      });
+      await runAppUpdateCheck({ client, environment, deferral: createAppUpdateDeferral() });
+      vi.mocked(environment.onNextBackground).mockImplementationOnce((apply) => {
+        backgroundCallbacks.push(apply);
+        deferred.resolve();
+      });
+      backgroundCallbacks[0]!();
+      await Promise.race([deferred.promise, installed.promise]);
+      expect(client.reloadAsync).not.toHaveBeenCalled();
+      expect(environment.onNextBackground).toHaveBeenLastCalledWith(expect.any(Function), false);
+      const flushes = when === "during" ? 1 : 0;
+      expect(environment.flushPendingWrites).toHaveBeenCalledTimes(flushes);
+      backgroundCallbacks[1]!();
+      await installed.promise;
+      expect(environment.flushPendingWrites).toHaveBeenCalledTimes(flushes + 1);
+      expect(client.reloadAsync).toHaveBeenCalledOnce();
+    },
+  );
+
   it("flushes pending writes before restarting", async () => {
     const client = makeAvailableUpdateClient();
     const { environment } = makeUpdateEnvironment();
