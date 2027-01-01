@@ -2427,6 +2427,203 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  // regression: answering a delegated task's question withdrew its queued wake with completedAt=now,
+  // hiding the parent's failed turn behind the cancelled wake
+  it.effect(
+    "keeps a failed parent thread failed when a delegated task's question is answered",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const projectId = ProjectId.make("runtime-question-answer-failed-parent-project");
+        const parentThreadId = ThreadId.make("runtime-question-answer-failed-parent");
+
+        yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor.pipe(
+          Effect.flatMap((reactor) => reactor.start()),
+          Effect.provide(DelegatedTaskQuestionReactor.layer),
+        );
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${parentThreadId}:create`),
+          threadId: parentThreadId,
+          projectId,
+          title: "Parent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${parentThreadId}:first`),
+          threadId: parentThreadId,
+          messageId: MessageId.make(`${parentThreadId}:first`),
+          text: "Delegate the research.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make(`${parentThreadId}:delegate`),
+          parentThreadId,
+          parentRunId: parentRun.id,
+          parentNodeId: parentRun.rootNodeId!,
+          task: "Research the sources.",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "settled_only",
+        });
+        const childThreadId = (yield* orchestrator.getThreadProjection(parentThreadId))
+          .subagents[0]!.childThreadId!;
+        const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+
+        const { requestId } = yield* seedPendingQuestion(childThreadId, childRun.id, {
+          type: "message",
+        });
+        const [wakeCreated] = yield* eventSink
+          .stream({ threadId: parentThreadId, afterSequence: 0, eventType: "run.created" })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.created" && stored.event.payload.status === "queued",
+            ),
+            Stream.take(1),
+            Stream.runCollect,
+          );
+        const wakeRunId =
+          wakeCreated?.event.type === "run.created" ? wakeCreated.event.payload.id : undefined;
+        assert.isDefined(wakeRunId);
+
+        const failedAt = yield* DateTime.now;
+        const parentRootNodeId = parentRun.rootNodeId!;
+        yield* eventSink.write({
+          commandId: CommandId.make(`${parentThreadId}:fail`),
+          events: [
+            {
+              id: EventId.make(`${parentThreadId}:error`),
+              type: "turn-item.updated",
+              threadId: parentThreadId,
+              runId: parentRun.id,
+              nodeId: parentRootNodeId,
+              providerInstanceId: parentRun.providerInstanceId,
+              occurredAt: failedAt,
+              payload: {
+                id: TurnItemId.make(`${parentThreadId}:error`),
+                type: "error",
+                threadId: parentThreadId,
+                runId: parentRun.id,
+                nodeId: parentRootNodeId,
+                providerThreadId: parentRun.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Provider failure",
+                startedAt: failedAt,
+                completedAt: failedAt,
+                updatedAt: failedAt,
+                failure: {
+                  class: "provider_error",
+                  message: "Provider failed.",
+                  code: "provider_failed",
+                  retryable: null,
+                },
+              },
+            },
+            {
+              id: EventId.make(`${parentThreadId}:failed`),
+              type: "run.updated",
+              threadId: parentThreadId,
+              runId: parentRun.id,
+              nodeId: parentRootNodeId,
+              providerInstanceId: parentRun.providerInstanceId,
+              occurredAt: failedAt,
+              payload: {
+                ...parentRun,
+                status: "failed",
+                startedAt: failedAt,
+                completedAt: failedAt,
+              },
+            },
+          ],
+        });
+        yield* eventSink
+          .stream({ threadId: parentThreadId, afterSequence: 0, eventType: "run.updated" })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.updated" &&
+                stored.event.payload.id === wakeRunId &&
+                stored.event.payload.queueHeld === true,
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+
+        const beforeShell = yield* orchestrator.getThreadShell(parentThreadId);
+        assert.equal(beforeShell?.status, "failed");
+        assert.equal(beforeShell?.lastError, "Provider failed.");
+
+        // Answering happens later than the failed turn, so a cancellation stamped with now would win.
+        yield* TestClock.adjust("5 seconds");
+        yield* orchestrator.dispatch({
+          type: "runtime-request.respond",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${childThreadId}:answer`),
+          threadId: childThreadId,
+          requestId,
+          answers: { color: "blue", sizes: ["M"] },
+        });
+        yield* eventSink
+          .stream({ threadId: parentThreadId, afterSequence: 0, eventType: "run.updated" })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.updated" &&
+                stored.event.payload.id === wakeRunId &&
+                stored.event.payload.status === "cancelled",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+
+        const afterProjection = yield* orchestrator.getThreadProjection(parentThreadId);
+        const cancelledWake = afterProjection.runs.find((run) => run.id === wakeRunId);
+        assert.equal(cancelledWake?.status, "cancelled");
+
+        const afterSqlShell = yield* orchestrator.getThreadShell(parentThreadId);
+        const afterMemoryShell = ProjectionStore.threadShellFromProjection(afterProjection);
+        assert.equal(afterSqlShell?.status, "failed");
+        assert.equal(afterSqlShell?.latestRunId, parentRun.id);
+        assert.equal(afterSqlShell?.lastError, "Provider failed.");
+        assert.equal(afterMemoryShell.status, "failed");
+        assert.equal(afterMemoryShell.latestRunId, parentRun.id);
+        assert.equal(afterMemoryShell.lastError, "Provider failed.");
+
+        const waited = yield* threadManagement.waitForThread({
+          projectId,
+          threadId: parentThreadId,
+          timeoutMs: 1_000,
+        });
+        assert.equal(waited.run?.status, "failed");
+        assert.equal(waited.run?.id, parentRun.id);
+        assert.deepEqual(cancelledWake?.completedAt, failedAt);
+      }),
+  );
+
   const seedPendingQuestion = Effect.fnUntraced(function* (
     threadId: ThreadId,
     runId: RunId | null,

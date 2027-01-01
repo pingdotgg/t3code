@@ -13735,7 +13735,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (queuedQuestionRuns.length > 0) {
       const questionRecords = yield* projectionStore
-        .getThreadRecords(command.parentThreadId, ["nodes", "attempts"], {
+        .getThreadRecords(command.parentThreadId, ["runs", "nodes", "attempts"], {
+          runStatuses: [],
+          includeLatestExecutedRun: true,
           nodeIds: queuedQuestionRuns.flatMap((run) =>
             run.rootNodeId === null ? [] : [run.rootNodeId],
           ),
@@ -13748,6 +13750,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
           ),
         );
+      const endedAt = latestExecutedRun(questionRecords.runs)?.completedAt;
       for (const run of queuedQuestionRuns) {
         yield* emitQueuedRunCancellation({
           command,
@@ -13755,6 +13758,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projection: questionRecords,
           run,
           now,
+          endedAt,
         });
       }
     }
@@ -15787,16 +15791,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queuedMessage?.delegatedCompletion === undefined
         ? []
         : [queuedMessage.delegatedCompletion.parentRunId];
+    // Server notification wakes never ran, so withdrawing them keeps the last executed turn latest.
+    const preserveLatestRun =
+      queuedMessage?.notification !== undefined &&
+      queuedMessage.creationSource === "server" &&
+      queuedRun.restartContinuationOfRunId === undefined;
     const projection = yield* loadProjectionForCommand(
       command,
       ["runs", "nodes", "attempts", "subagents"],
       {
         nodeIds: queuedRun.rootNodeId === null ? [] : [queuedRun.rootNodeId],
         attemptIds: queuedRun.activeAttemptId === null ? [] : [queuedRun.activeAttemptId],
-        runIds: parentRunIds,
+        ...(parentRunIds.length > 0
+          ? { runIds: parentRunIds }
+          : preserveLatestRun
+            ? { runStatuses: [], includeLatestExecutedRun: true as const }
+            : { runIds: [] }),
         subagentRunIds: parentRunIds,
       },
     );
+    const latestExecuted = preserveLatestRun
+      ? latestExecutedRun(
+          parentRunIds.length > 0
+            ? (yield* loadProjectionForCommand(command, ["runs"], {
+                runStatuses: [],
+                includeLatestExecutedRun: true,
+              })).runs
+            : projection.runs,
+        )
+      : null;
     const now = yield* DateTime.now;
     if (queuedMessage?.delegatedCompletion !== undefined) {
       yield* disposeDelegatedCompletionCohort({
@@ -15812,7 +15835,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : {}),
       });
     }
-    yield* emitQueuedRunCancellation({ command, events, projection, run: queuedRun, now });
+    yield* emitQueuedRunCancellation({
+      command,
+      events,
+      projection,
+      run: queuedRun,
+      now,
+      endedAt: latestExecuted?.completedAt,
+    });
     const emitEvent = emit(events, command);
     const guest = queuedMessage?.context?.guest;
     if (guest !== undefined) {
