@@ -3,11 +3,13 @@ import * as Context from "effect/Context";
 import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Jwks from "effect/jose/Jwks";
 import * as Jwt from "effect/jose/Jwt";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as RelayConfiguration from "../Config.ts";
@@ -16,7 +18,12 @@ import * as ClerkHttpClient from "./ClerkHttpClient.ts";
 export class IdentityProviderError extends Schema.TaggedError<IdentityProviderError>()(
   "IdentityProviderError",
   {
-    operation: Schema.Literals(["verify_session_token", "verify_oauth_token", "get_user"]),
+    operation: Schema.Literals([
+      "verify_session_token",
+      "verify_oauth_token",
+      "get_user",
+      "get_session",
+    ]),
     cause: Schema.Defect(),
   },
 ) {
@@ -30,12 +37,25 @@ export interface IdentityUserEmails {
   readonly verifiedEmails: ReadonlyArray<string>;
 }
 
+export interface IdentitySignIn {
+  readonly userId: string;
+  readonly signInId: string;
+}
+
 export class IdentityProvider extends Context.Service<
   IdentityProvider,
   {
     readonly verifySessionToken: (
       token: string,
     ) => Effect.Effect<{ readonly sub?: string; readonly aud?: unknown }, IdentityProviderError>;
+    /** The sign-in a plain session token names. Relay tokens have none, so they fail. */
+    readonly verifySignInToken: (
+      token: string,
+    ) => Effect.Effect<IdentitySignIn, IdentityProviderError>;
+    /** Asks Clerk, so a sign-out, ban or account deletion counts at once. Never cached. */
+    readonly isSignInLive: (
+      signIn: IdentitySignIn,
+    ) => Effect.Effect<boolean, IdentityProviderError>;
     readonly verifyOAuthToken: (
       token: string,
     ) => Effect.Effect<{ readonly sub: string }, IdentityProviderError>;
@@ -50,8 +70,9 @@ const UNKNOWN_KEY_REFETCH_MS = 30_000;
 const CLOCK_TOLERANCE_MS = 5_000;
 
 // Clerk signs every token kind with the same keys; this header says what a token is for.
+const PLAIN_SESSION_TOKEN_CATEGORY = "cl_B7d4PD111AAA";
 const SESSION_TOKEN_CATEGORIES: ReadonlyArray<unknown> = [
-  "cl_B7d4PD111AAA", // session token
+  PLAIN_SESSION_TOKEN_CATEGORY,
   "cl_B7d4PD222AAA", // JWT template
 ];
 const SESSION_TOKEN_TYPES: ReadonlyArray<string | undefined> = ["JWT", undefined];
@@ -61,6 +82,7 @@ const MACHINE_SUBJECT_PREFIX = "mch_";
 
 const TokenClaims = Schema.Struct({
   sub: Schema.NonEmptyString,
+  sid: Schema.optionalKey(Schema.NonEmptyString),
   iat: Schema.optionalKey(Schema.Finite),
   aud: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
 });
@@ -69,6 +91,14 @@ const ClerkOAuthToken = Schema.Struct({
   subject: Schema.String,
   revoked: Schema.Boolean,
   expired: Schema.Boolean,
+});
+
+const ClerkSession = Schema.Struct({
+  id: Schema.String,
+  user_id: Schema.String,
+  status: Schema.String,
+  expire_at: Schema.Finite,
+  abandon_at: Schema.Finite,
 });
 
 const ClerkUser = Schema.Struct({
@@ -186,6 +216,42 @@ const makeClerk = Effect.gen(function* () {
       Effect.mapError(
         (cause) => new IdentityProviderError({ operation: "verify_session_token", cause }),
       ),
+    ),
+    verifySignInToken: Effect.fn("IdentityProvider.verifySignInToken")(
+      function* (token) {
+        const { claims, protectedHeader } = yield* verifyJwt(token, SESSION_TOKEN_TYPES);
+        if (protectedHeader.cat !== PLAIN_SESSION_TOKEN_CATEGORY || claims.sid === undefined) {
+          return yield* new ClerkTokenRejected({ reason: "wrong_type" });
+        }
+        return { userId: claims.sub, signInId: claims.sid };
+      },
+      Effect.mapError(
+        (cause) => new IdentityProviderError({ operation: "verify_session_token", cause }),
+      ),
+    ),
+    isSignInLive: Effect.fn("IdentityProvider.isSignInLive")(
+      function* ({ userId, signInId }) {
+        const session = yield* clerk.get(`/v1/sessions/${encodeURIComponent(signInId)}`).pipe(
+          Effect.flatMap(HttpClientResponse.schemaBodyJson(ClerkSession)),
+          Effect.asSome,
+          Effect.catchIf(
+            (error) => HttpClientError.isHttpClientError(error) && error.response?.status === 404,
+            () => Effect.succeedNone,
+          ),
+          Effect.timeout("3 seconds"),
+        );
+        const now = yield* Clock.currentTimeMillis;
+        return Option.exists(
+          session,
+          (found) =>
+            found.id === signInId &&
+            found.user_id === userId &&
+            found.status === "active" &&
+            found.expire_at > now &&
+            found.abandon_at > now,
+        );
+      },
+      Effect.mapError((cause) => new IdentityProviderError({ operation: "get_session", cause })),
     ),
     verifyOAuthToken: Effect.fn("IdentityProvider.verifyOAuthToken")(
       function* (token) {

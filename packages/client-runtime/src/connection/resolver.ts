@@ -70,8 +70,11 @@ export class ConnectionResolver extends Context.Service<
   }
 >()("@t3tools/client-runtime/connection/resolver/ConnectionResolver") {}
 
-type HeadersOrTicketOr<A> = A | RemoteEnvironmentAuthorization.HeadersOrTicket<A>;
-export type PreparedSocket = HeadersOrTicketOr<PreparedConnection>;
+type AnySocketOf<A> =
+  | A
+  | RemoteEnvironmentAuthorization.HeadersOrTicket<A>
+  | RemoteEnvironmentAuthorization.CredentialOrTicket<A>;
+export type PreparedSocket = AnySocketOf<PreparedConnection>;
 
 /** Prepares a socket the host is known to accept: its ticket request asks about the credential. */
 export const withTicket = (socket: PreparedSocket) =>
@@ -265,10 +268,7 @@ export const make = Effect.gen(function* () {
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
     entry: ConnectionCatalogEntry,
-  ): Effect.fn.Return<
-    HeadersOrTicketOr<Omit<PreparedConnection, "target">>,
-    ConnectionAttemptError
-  > {
+  ): Effect.fn.Return<AnySocketOf<Omit<PreparedConnection, "target">>, ConnectionAttemptError> {
     const target: ConnectionTarget = entry.target;
     yield* Effect.annotateCurrentSpan({
       "connection.environment.id": target.environmentId,
@@ -334,6 +334,13 @@ export const make = Effect.gen(function* () {
     const authorized = yield* authorize(entry);
     const finish = (socket: Omit<PreparedConnection, "target">) =>
       completeForOrchestration(entry.target, socket);
+    if ("withCredential" in authorized) {
+      return {
+        ...authorized,
+        withCredential: Effect.flatMap(authorized.withCredential, finish),
+        withTicket: Effect.flatMap(authorized.withTicket, finish),
+      };
+    }
     return "withTicket" in authorized
       ? {
           withHeaders: Effect.flatMap(authorized.withHeaders, finish),

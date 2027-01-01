@@ -1,9 +1,15 @@
 import {
   ConnectionTransientError,
   PrimaryConnectionTarget,
+  RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ConnectionCatalogDocument, Persistence } from "@t3tools/client-runtime/platform";
+import { TokenStore } from "@t3tools/client-runtime/authorization";
+import {
+  ConnectionCatalogDocument,
+  Persistence,
+  putRemoteDpopTokenIfUnchanged,
+} from "@t3tools/client-runtime/platform";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -86,6 +92,85 @@ describe("ConnectionStorage.makeCatalogStore", () => {
       expect((yield* first.read).disabledEnvironmentIds).toEqual([]);
       expect((yield* first.readStored).disabledEnvironmentIds).toEqual([removed]);
     }),
+  );
+
+  it.effect("starts over when another tab writes between its read and its write", () =>
+    Effect.gen(function* () {
+      let stored = encodeCatalog(emptyCatalog);
+      const [mine, theirs] = [EnvironmentId.make("mine"), EnvironmentId.make("theirs")];
+      let interfered = false;
+      const store = yield* ConnectionStorage.makeCatalogStore({
+        read: Effect.sync(() => stored),
+        write: () => Effect.die("A write that compares nothing"),
+        replace: (expected, raw) =>
+          Effect.sync(() => {
+            if (!interfered) {
+              interfered = true;
+              stored = encodeCatalog({ ...emptyCatalog, disabledEnvironmentIds: [theirs] });
+            }
+            if (stored !== expected) return false;
+            stored = raw;
+            return true;
+          }),
+      });
+      yield* store.update((document) => ({
+        ...document,
+        disabledEnvironmentIds: [...(document.disabledEnvironmentIds ?? []), mine],
+      }));
+      expect(decodeCatalog(stored).disabledEnvironmentIds).toEqual([theirs, mine]);
+      expect((yield* store.read).disabledEnvironmentIds).toEqual([theirs, mine]);
+    }),
+  );
+
+  it.effect(
+    "a late token save compares with what another tab stored, and then writes nothing",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("env-tabs");
+        const token = (accessToken: string) =>
+          new TokenStore.RemoteDpopAccessToken({
+            environmentId,
+            label: "Box",
+            endpoint: {
+              httpBaseUrl: "https://box.example.test",
+              wsBaseUrl: "wss://box.example.test",
+              providerKind: "cloudflare_tunnel",
+            },
+            accessToken,
+            expiresAtEpochMs: 1,
+            dpopThumbprint: "thumbprint",
+          });
+        let stored = encodeCatalog({
+          ...emptyCatalog,
+          targets: [new RelayConnectionTarget({ environmentId, label: "Box" })],
+          remoteDpopTokens: [token("old")],
+        });
+        let writes = 0;
+        const backend = {
+          read: Effect.sync(() => stored),
+          write: (raw: string) =>
+            Effect.sync(() => {
+              writes += 1;
+              stored = raw;
+            }),
+        };
+        const thisTab = yield* ConnectionStorage.makeCatalogStore(backend);
+        const otherTab = yield* ConnectionStorage.makeCatalogStore(backend);
+        yield* thisTab.read;
+        const saveLate = putRemoteDpopTokenIfUnchanged(thisTab.update);
+        const savedToken = () => decodeCatalog(stored).remoteDpopTokens[0]?.accessToken;
+
+        expect(yield* putRemoteDpopTokenIfUnchanged(otherTab.update)(token("newer"), "old")).toBe(
+          true,
+        );
+        expect((yield* thisTab.read).remoteDpopTokens[0]?.accessToken).toBe("old");
+        expect(yield* saveLate(token("late"), "old")).toBe(false);
+        expect(savedToken()).toBe("newer");
+        expect(writes).toBe(1);
+        expect((yield* thisTab.read).remoteDpopTokens[0]?.accessToken).toBe("newer");
+        expect(yield* saveLate(token("late"), "newer")).toBe(true);
+        expect(savedToken()).toBe("late");
+      }),
   );
 });
 

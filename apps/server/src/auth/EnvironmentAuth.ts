@@ -1,5 +1,7 @@
 import {
   AuthAccessTokenType,
+  AuthClientMetadataDeviceType,
+  CONNECT_CREDENTIAL_QUERY_PARAM,
   AuthAccessWriteScope,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
@@ -26,6 +28,7 @@ import {
   type AuthSessionId,
   type DpopFailureReason as DpopFailureReasonType,
   DpopFailureReason,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
 import {
   EnvironmentAuthCredentialFailureReason,
@@ -54,7 +57,8 @@ import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
-import { verifyRequestDpopProof } from "./dpop.ts";
+import { checkRequestDpopProof, verifyRequestDpopProof } from "./dpop.ts";
+import { deriveAuthClientMetadata } from "./utils.ts";
 import { DESKTOP_RENDERER_ORIGINS } from "../httpCors.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -551,6 +555,7 @@ export class EnvironmentAuth extends Context.Service<
         >;
         /** Kept in a T3 Connect session, so it can renew during an outage. Others ignore it. */
         readonly connectApproval?: SessionStore.ConnectApproval;
+        readonly requiredSubject?: string;
       },
     ) => Effect.Effect<
       AuthAccessTokenResult,
@@ -678,6 +683,16 @@ export class EnvironmentAuth extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
       use: AuthWebSocketTicketUse,
     ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
+    /**
+     * Opens `/ws` with the one-use credential T3 Connect handed the client, which saves it the token
+     * and ticket requests. Every check of `/oauth/token` applies. The socket hands over the token.
+     */
+    readonly redeemConnectCredentialSocket: (
+      request: HttpServerRequest.HttpServerRequest,
+    ) => Effect.Effect<
+      { readonly session: AuthenticatedSession; readonly accessToken: AuthAccessTokenResult },
+      ServerAuthCredentialError | ServerAuthInternalError
+    >;
     readonly issueWebSocketTicket: (
       session: Pick<AuthenticatedSession, "sessionId" | "proofKeyThumbprint">,
       input?: { readonly use?: AuthWebSocketTicketUse },
@@ -743,6 +758,17 @@ const WebSocketUpgradeQuery = Schema.Struct({
   dpop: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)),
 });
 const decodeWebSocketUpgradeQuery = Schema.decodeEffect(WebSocketUpgradeQuery);
+
+/** Mirrors the `/oauth/token` fields of the same names. */
+const ConnectCredentialSocketQuery = Schema.Struct({
+  [CONNECT_CREDENTIAL_QUERY_PARAM]: Schema.RedactedFromValue(TrimmedNonEmptyString),
+  dpop: Schema.RedactedFromValue(TrimmedNonEmptyString),
+  account_session: Schema.optionalKey(TrimmedNonEmptyString),
+  client_label: Schema.optionalKey(TrimmedNonEmptyString),
+  client_device_type: Schema.optionalKey(AuthClientMetadataDeviceType),
+  client_os: Schema.optionalKey(TrimmedNonEmptyString),
+});
+const decodeConnectCredentialSocketQuery = Schema.decodeUnknownEffect(ConnectCredentialSocketQuery);
 
 const bySessionPriority = (left: AuthClientSession, right: AuthClientSession) => {
   const leftCanManage = left.scopes.includes(AuthAccessWriteScope);
@@ -1123,6 +1149,7 @@ export const make = Effect.gen(function* () {
       readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly allowedSubject?: string;
+      readonly requiredSubject?: string;
       /** Shown to approvers when the credential waits on T3 Connect device approval. */
       readonly requestMetadata?: AuthClientMetadata;
     },
@@ -1133,7 +1160,7 @@ export const make = Effect.gen(function* () {
     | ServerAuthScopeNotGrantedError
     | ServerAuthConnectApprovalPendingError
   > => {
-    if (!devAuth?.matches(credential)) {
+    if (input?.requiredSubject !== undefined || !devAuth?.matches(credential)) {
       return bootstrapCredentials.consume(credential, input).pipe(
         Effect.catchTags({
           BootstrapCredentialConnectApprovalPendingError: (pending) =>
@@ -1240,7 +1267,8 @@ export const make = Effect.gen(function* () {
                 input?.proofKeyThumbprint !== undefined &&
                 grant.method === "one-time-token" &&
                 grant.subject === PAIRING_LINK_SUBJECT;
-              if (renewable && input?.consumeProof !== undefined) {
+              const recordsProof = renewable || input?.requiredSubject !== undefined;
+              if (recordsProof && input?.consumeProof !== undefined) {
                 yield* input.consumeProof;
               }
               const issue = sessions
@@ -1738,6 +1766,70 @@ export const make = Effect.gen(function* () {
       return yield* authenticateRequest(request);
     });
 
+  const redeemConnectCredentialSocket: EnvironmentAuth["Service"]["redeemConnectCredentialSocket"] =
+    Effect.fn("EnvironmentAuth.redeemConnectCredentialSocket")(function* (request) {
+      const url = requestUrl(request);
+      const query = yield* decodeConnectCredentialSocketQuery(
+        Option.isSome(url) ? Object.fromEntries(url.value.searchParams) : {},
+      ).pipe(
+        Effect.mapError(
+          // oxlint-disable-next-line t3code/require-error-cause -- the decode error can quote the credential
+          () => new ServerAuthInvalidCredentialError({ diagnostic: "Invalid socket credential." }),
+        ),
+      );
+      const credential = Redacted.value(query[CONNECT_CREDENTIAL_QUERY_PARAM]);
+      const proof = yield* checkRequestDpopProof({
+        request,
+        proof: Redacted.value(query.dpop),
+        expectedAccessToken: credential,
+      }).pipe(
+        Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+        Effect.provideService(Digest.Digest, digest),
+      );
+      const accessToken = yield* exchangeBootstrapCredentialForAccessToken(
+        credential,
+        undefined,
+        deriveAuthClientMetadata({
+          request,
+          presented: {
+            ...(query.client_label === undefined ? {} : { label: query.client_label }),
+            ...(query.client_device_type === undefined
+              ? {}
+              : { deviceType: query.client_device_type }),
+            ...(query.client_os === undefined ? {} : { os: query.client_os }),
+          },
+        }),
+        {
+          proofKeyThumbprint: proof.thumbprint,
+          consumeProof: proof.consume,
+          requiredSubject: CLOUD_CONNECT_SUBJECT,
+          ...(query.account_session === undefined
+            ? {}
+            : {
+                connectApproval: {
+                  approvedAt: (yield* DateTime.now).epochMilliseconds,
+                  signInId: query.account_session,
+                },
+              }),
+        },
+      ).pipe(
+        Effect.catchTags({
+          // The credential stays unspent until someone approves the device. This proof must not open
+          // a socket then, so it is recorded here too.
+          ServerAuthConnectApprovalPendingError: () =>
+            proof.consume.pipe(
+              Effect.andThen(
+                new ServerAuthInvalidCredentialError({ diagnostic: "Device approval is pending." }),
+              ),
+            ),
+        }),
+        Effect.catchIf(isServerAuthInvalidRequestError, (cause) =>
+          Effect.fail(new ServerAuthInvalidCredentialError({ cause })),
+        ),
+      );
+      return { session: yield* authenticateToken(accessToken.access_token), accessToken };
+    });
+
   /** The expiry of a verified peer link session, moved out when this use finds it a step short. */
   const renewPeerLinkSession = Effect.fnUntraced(function* (
     sessionId: AuthSessionId,
@@ -1901,6 +1993,7 @@ export const make = Effect.gen(function* () {
     revokeOtherClientSessions,
     authenticateHttpRequest,
     authenticateWebSocketUpgrade,
+    redeemConnectCredentialSocket,
     issueWebSocketTicket,
     issueStartupPairingUrl,
     authenticateMcpClient,

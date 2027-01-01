@@ -146,7 +146,11 @@ const COUNT_KEYS = [
 ] as const;
 
 const firstSocket = (socket: RemoteEnvironmentAuthorization.AuthorizedSocket) =>
-  "withHeaders" in socket ? socket.withHeaders : Effect.succeed(socket);
+  "withHeaders" in socket
+    ? socket.withHeaders
+    : "withTicket" in socket
+      ? socket.withTicket
+      : Effect.succeed(socket);
 
 export const Auth = {
   setIdentity(

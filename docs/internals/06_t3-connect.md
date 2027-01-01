@@ -18,6 +18,14 @@ Offline holding is opt-in and ordered per link.
   relay approval. The host must independently confirm relay failure, a connected tunnel,
   the last unrevoked device session with its proof key and a live Clerk token from the same
   sign-in. Send the plain Clerk token only through the HTTPS tunnel, never via LAN.
+- A phone keeps a [device credential](../../infra/relay/src/auth/RelayTokens.ts) so a launch needs no
+  Clerk token. It can only connect, needs the device key, and the relay asks Clerk on every use whether
+  its sign-in is live, before it contacts a host. Never cache that answer. Issue one only for a relay
+  token together with a plain session token of the same user: hosts see plain tokens during outages,
+  so one alone must authorize nothing. Browsers get none.
+- [Batched connects](../../infra/relay/src/environments/EnvironmentConnector.ts) share one proof, spent
+  once before any credential is returned. A Worker waits on six hosts at a time, which caps a batch.
+  A host far slower than the rest is left out and asked again alone.
 - Direct pairing from Connect binds the code to the session key. Remove these routes on
   sign-out or account change. Keep the primary listener loopback. The [private listener](../../apps/server/src/environment/PrivateNetworkListener.ts)
   restricts Linux VMs to tailnet because private networks can include other tenants.

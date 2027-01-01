@@ -1154,6 +1154,88 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
+    it.effect(
+      "opens a socket with a T3 Connect credential once, for its key and no other kind",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sessions = yield* SessionStore.SessionStore;
+          const key = makeDpopKey();
+          const other = makeDpopKey();
+          const host = "box.example.test";
+          const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+          const sign = (token: string, signer = key, path = "/ws") =>
+            signer.sign({ method: "GET", url: `http://${host}${path}`, token, iat });
+          const open = (credential: string, proof = sign(credential)) =>
+            serverAuth.redeemConnectCredentialSocket({
+              method: "GET",
+              url: `/ws?${new URLSearchParams({
+                connectCredential: credential,
+                dpop: proof,
+                account_session: "sess_1",
+                client_label: "Phone",
+              })}`,
+              cookies: {},
+              headers: { host },
+            } as never);
+          const refused = (attempt: ReturnType<typeof open>) =>
+            Effect.flip(attempt).pipe(
+              Effect.map((error) => expect(error._tag).toBe("ServerAuthInvalidCredentialError")),
+            );
+          const mint = (requireApproval = false, signer = key) =>
+            serverAuth
+              .issueConnectCredential({ proofKeyThumbprint: signer.thumbprint, requireApproval })
+              .pipe(Effect.map(({ credential }) => credential));
+
+          const credential = yield* mint();
+          yield* refused(open(credential, sign(credential, other)));
+          yield* refused(open(credential, sign("another-credential")));
+          yield* refused(open(credential, sign(credential, key, "/oauth/token")));
+          const proof = sign(credential);
+          const opened = yield* open(credential, proof);
+          expect(opened.session.proofKeyThumbprint).toBe(key.thumbprint);
+          expect(opened.accessToken.token_type).toBe("DPoP");
+          expect((yield* sessions.verify(opened.accessToken.access_token)).sessionId).toBe(
+            opened.session.sessionId,
+          );
+          expect(
+            yield* sessions.readConnectApproval(opened.accessToken.access_token, key.thumbprint),
+          ).toMatchObject({ signInId: "sess_1" });
+          yield* refused(open(credential, proof));
+          yield* refused(open(credential));
+
+          // Revoking the device also ends a credential it has not used yet.
+          const unused = yield* mint();
+          yield* serverAuth.revokeConnectDevice(key.thumbprint);
+          yield* refused(open(unused));
+
+          // Another kind of credential is refused here and stays usable where it belongs.
+          const pairing = yield* serverAuth.issuePairingCredential();
+          yield* refused(open(pairing.credential));
+          yield* refused(open("desktop-bootstrap-token"));
+          expect(
+            (yield* serverAuth.createBrowserSession(pairing.credential, requestMetadata)).response
+              .authenticated,
+          ).toBe(true);
+
+          // A device that waits for approval does not get in, nor does its old proof afterwards.
+          const waiting = yield* mint(true, other);
+          const early = sign(waiting, other);
+          yield* refused(open(waiting, early));
+          const [request] = yield* serverAuth.listPairingLinks();
+          expect(yield* serverAuth.approveConnectDevice(request!.id)).toBe(true);
+          expect(
+            yield* Effect.flip(open(waiting, early).pipe(Effect.andThen(Effect.void))).pipe(
+              Effect.map((error) => error._tag),
+            ),
+          ).toBe("ServerAuthInvalidCredentialError");
+        }).pipe(
+          Effect.provide(
+            layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" }),
+          ),
+        ),
+    );
+
     it.effect("rejects a replayed proof on a bound RPC socket ticket", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

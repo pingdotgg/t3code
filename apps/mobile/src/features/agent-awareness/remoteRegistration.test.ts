@@ -888,6 +888,8 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           unlinkEnvironment: unexpected,
           getEnvironmentStatus: unexpected,
           connectEnvironment: unexpected,
+          connectWithSavedAccess: unexpected,
+          enrollDevice: unexpected,
           registerDevice: () => Effect.succeed({ ok: true as const }),
           unregisterDevice: unexpected,
           registerLiveActivity: unexpected,

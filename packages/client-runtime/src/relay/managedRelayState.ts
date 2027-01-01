@@ -87,6 +87,27 @@ export const managedRelaySessionAtom = Atom.make<ManagedRelaySession | null>(nul
 
 const managedRelaySessionControls = new WeakMap<ManagedRelaySession, ManagedRelaySessionControl>();
 
+/**
+ * A `readSignIn` for a Clerk SDK that gives tokens but no session id. Clerk puts the id only in its
+ * plain session token, so a token without one is some other kind and is never handed on.
+ */
+export function createSignInReader(readPlainToken: () => Promise<string | null>) {
+  let id: string | undefined;
+  const readToken = async () => {
+    const token = await readPlainToken();
+    const claims = token === null ? null : Effect.runSync(Effect.option(decodeRelayJwt(token)));
+    const sid = claims === null ? undefined : Option.getOrUndefined(claims)?.sid;
+    if (typeof sid !== "string" || sid.length === 0) return null;
+    id = sid;
+    return token;
+  };
+  return {
+    /** Learns the id. Until then `readSignIn` has no sign-in. */
+    prepare: readToken,
+    readSignIn: () => (id === undefined ? null : { id, readToken }),
+  };
+}
+
 export function createManagedRelaySession(input: ManagedRelaySessionInput): ManagedRelaySession {
   let cachedToken: { readonly token: string; readonly expiresAtMillis: number } | null = null;
   let pendingToken: {

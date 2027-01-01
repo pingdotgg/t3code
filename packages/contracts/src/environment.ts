@@ -98,6 +98,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   accessTokenRenewal: Schema.optionalKey(Schema.Boolean),
   /** During a T3 Connect outage, a T3 Connect session renews at /oauth/token with a live account sign-in. */
   connectSessionRenewal: Schema.optionalKey(Schema.Boolean),
+  /** `/ws` accepts a T3 Connect credential with its proof, and answers `auth.takeConnectAccessToken`. */
+  connectCredentialSocket: Schema.optionalKey(Schema.Boolean),
   /** A pairing code can be bound to the requesting session's DPoP key (`bindToSessionKey`). */
   sessionKeyPairing: Schema.optionalKey(Schema.Boolean),
   attachmentUploads: Schema.optionalKey(Schema.Boolean),

@@ -7,6 +7,7 @@ import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as DpopProofs from "../src/auth/DpopProofs.ts";
@@ -20,6 +21,7 @@ import type * as Boundaries from "../testkit/story/Boundaries.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
 import * as Story from "../testkit/story/Story.ts";
 
+const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const TUNNEL_START = "2026-08-25T12:00:00.000Z";
 
 describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
@@ -174,6 +176,159 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       );
     },
   );
+
+  it.effect("connects a batch with a device credential only while its sign-in is live", () => {
+    const alice = Story.User.ref("user_batch");
+    const fast = Story.Host.ref("env-batch-fast");
+    const off = Story.Host.ref("env-batch-off");
+    const unlinked = "env-batch-unlinked";
+    const dpop = Story.Dpop.ref("batch-phone");
+    const thief = Story.Dpop.ref("batch-thief");
+    const signIn = `${alice.userId}:sess_1`;
+    const descriptor = { environmentId: fast.id, label: "Fast", fromTheFuture: [1, { a: 2 }] };
+    type State = Story.StoryState;
+
+    /** Trades Clerk's tokens for a relay token, and a device credential where the relay gives one. */
+    const enroll = Effect.fnUntraced(function* (
+      state: State,
+      signInToken: string,
+      clientId = "t3-mobile",
+    ) {
+      const response = yield* state.http("POST", "/v1/client/dpop-token", {
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          dpop: state.ensureDpop(dpop).key.signProof({
+            method: "POST",
+            url: `${Crypto.TEST_RELAY_ISSUER}/v1/client/dpop-token`,
+            iat: yield* state.nowSeconds,
+          }),
+        },
+        body: new URLSearchParams({
+          grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+          subject_token: state.ensureUser(alice).sessionToken,
+          subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
+          requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          resource: Crypto.TEST_RELAY_ISSUER,
+          scope: "environment:connect",
+          client_id: clientId,
+          sign_in_token: signInToken,
+        }).toString(),
+      });
+      expect(response.status).toBe(200);
+      return (response.body as { readonly device_credential?: { readonly credential: string } })
+        .device_credential?.credential;
+    });
+    let lastProof = "";
+    const post = Effect.fnUntraced(function* (
+      state: State,
+      token: string,
+      path: string,
+      body: object,
+      options: { readonly key?: typeof dpop; readonly replay?: true } = {},
+    ) {
+      const { key } = state.ensureDpop(options.key ?? dpop);
+      if (!options.replay) {
+        lastProof = key.signProof({
+          method: "POST",
+          url: `${Crypto.TEST_RELAY_ISSUER}${path}`,
+          iat: yield* state.nowSeconds,
+          accessToken: token,
+        });
+      }
+      return yield* state.http("POST", path, {
+        headers: {
+          authorization: `DPoP ${token}`,
+          dpop: lastProof,
+          "content-type": "application/json",
+        },
+        body: encodeJson({ clientProofKeyThumbprint: key.thumbprint, ...body }),
+      });
+    });
+    const connect = (
+      state: State,
+      token: string,
+      environmentIds: ReadonlyArray<string>,
+      options?: Parameters<typeof post>[4],
+    ) => post(state, token, "/v1/environments/connect", { environmentIds }, options);
+    const statuses = (body: unknown) =>
+      (
+        body as {
+          readonly results: ReadonlyArray<{
+            readonly status: string;
+            readonly error?: { readonly _tag: string };
+          }>;
+        }
+      ).results.map((result) => result.error?._tag ?? result.status);
+
+    return story(
+      Story.User.link(alice, fast),
+      Story.User.link(alice, off),
+      Story.Host.respondWith(fast, { mintDescriptor: { value: descriptor } }),
+      Story.Host.respondWith(off, { offline: true }),
+      Story.do("walk through enrollment, connects and revocation", (state) =>
+        Effect.gen(function* () {
+          const { identity } = state.ctx;
+          identity.signInTokens.set("plain", { userId: alice.userId, signInId: "sess_1" });
+          identity.signInTokens.set("someone-else", { userId: "user_x", signInId: "sess_1" });
+          identity.signIns.set(signIn, true);
+
+          // Another user's sign-in, a relay token and a browser get no device credential.
+          expect(yield* enroll(state, "someone-else")).toBeUndefined();
+          expect(yield* enroll(state, state.ensureUser(alice).sessionToken)).toBeUndefined();
+          expect(yield* enroll(state, "plain", "t3-web")).toBeUndefined();
+          const credential = (yield* enroll(state, "plain"))!;
+          expect(credential).toBeTruthy();
+
+          // Each failure is its machine's own.
+          const batch = yield* connect(state, credential, [fast.id, off.id, unlinked]);
+          expect(batch.status).toBe(200);
+          expect(statuses(batch.body)).toEqual([
+            "connected",
+            "RelayEnvironmentEndpointUnavailableError",
+            "RelayEnvironmentConnectNotAuthorizedError",
+          ]);
+          expect(batch.body).toMatchObject({
+            results: [{ connection: { environmentId: fast.id, descriptor } }, {}, {}],
+          });
+          expect((yield* connect(state, credential, [fast.id], { replay: true })).status).toBe(401);
+
+          // The credential opens nothing else, and nothing for another key.
+          const single = `/v1/environments/${fast.id}/connect`;
+          expect((yield* post(state, credential, single, {})).status).toBe(401);
+          const checks = identity.signInChecks.length;
+          expect((yield* connect(state, credential, [fast.id], { key: thief })).status).toBe(401);
+          expect(identity.signInChecks).toHaveLength(checks);
+          const tooMany = Array.from({ length: 7 }, (_, index) => `env-${index}`);
+          expect((yield* connect(state, credential, tooMany)).status).toBe(400);
+
+          // A descriptor the machine did not sign fails that machine.
+          const { hostname } = state.getLinkedHost(fast);
+          state.ctx.http.registerHost(hostname, state.ensureHost(fast), {
+            mintDescriptor: { value: descriptor, tampered: true },
+          });
+          expect(statuses((yield* connect(state, credential, [fast.id])).body)).toEqual([
+            "RelayEnvironmentEndpointUnavailableError",
+          ]);
+
+          // Clerk decides each time, and no machine is asked before it does.
+          let asked = 0;
+          state.ctx.http.hostResponders.set(hostname, () =>
+            Effect.sync(() => {
+              asked += 1;
+              return new Response(null, { status: 500 });
+            }),
+          );
+          identity.signIns.set(signIn, null);
+          expect((yield* connect(state, credential, [fast.id])).status).toBe(500);
+          identity.signIns.set(signIn, false);
+          const signedOut = yield* connect(state, credential, [fast.id]);
+          expect(signedOut.status).toBe(401);
+          expect(signedOut.body).toMatchObject({ reason: "invalid_bearer" });
+          expect(asked).toBe(0);
+        }),
+      ),
+    );
+  });
 
   it.effect("gives one proof one credential while two versions of the relay are running", () => {
     const alice = Story.User.ref("user_two_versions");

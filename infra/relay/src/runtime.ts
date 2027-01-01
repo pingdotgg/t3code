@@ -81,6 +81,7 @@ const layerRelayApi = Layer.mergeAll(
   RelayHttpApi.layerClientApi,
   RelayHttpApi.layerTokenApi,
   RelayHttpApi.layerDpopClientApi,
+  RelayHttpApi.layerDeviceClientApi,
   RelayHttpApi.layerServerApi,
   RelayHttpApi.layerHostEnrollmentApi,
 );
@@ -152,6 +153,7 @@ export const layerRelayHttpApp = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(RelayHttpApi.layerClientAuth),
   Layer.provideMerge(RelayHttpApi.layerDpopClientAuth),
+  Layer.provideMerge(RelayHttpApi.layerDeviceClientAuth),
   Layer.provideMerge(RelayHttpApi.layerEnvironmentAuth),
 );
 

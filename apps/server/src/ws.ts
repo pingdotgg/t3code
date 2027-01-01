@@ -18,8 +18,10 @@ import {
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  CONNECT_CREDENTIAL_QUERY_PARAM,
   EnvironmentAuthorizationError,
   type AuthAccessStreamEvent,
+  type AuthAccessTokenResult,
   type AuthEnvironmentScope,
 } from "@t3tools/contracts/auth";
 import {
@@ -1314,7 +1316,10 @@ export const ServerLifecycleAndTelemetryWsRpcGroup = pickServerWsRpcGroup(
   SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
 );
 
-const AUTH_ACCESS_WS_RPC_TAGS = [WS_METHODS.subscribeAuthAccess] as const;
+const AUTH_ACCESS_WS_RPC_TAGS = [
+  WS_METHODS.subscribeAuthAccess,
+  WS_METHODS.authTakeConnectAccessToken,
+] as const;
 export const AuthAccessWsRpcGroup = pickServerWsRpcGroup(AUTH_ACCESS_WS_RPC_TAGS);
 
 const ORCHESTRATION_READ_WS_RPC_TAGS = [
@@ -2989,7 +2994,10 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
     }),
   );
 
-export const layerAuthAccessWsRpc = (currentSessionId: AuthSessionId) =>
+export const layerAuthAccessWsRpc = (
+  currentSessionId: AuthSessionId,
+  takeConnectAccessToken: Effect.Effect<AuthAccessTokenResult | null> = Effect.succeed(null),
+) =>
   AuthAccessWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -3009,6 +3017,7 @@ export const layerAuthAccessWsRpc = (currentSessionId: AuthSessionId) =>
           ),
         );
       return AuthAccessWsRpcGroup.of({
+        [WS_METHODS.authTakeConnectAccessToken]: () => takeConnectAccessToken,
         [WS_METHODS.subscribeAuthAccess]: (_input) =>
           Stream.unwrap(
             Effect.gen(function* () {
@@ -3425,6 +3434,7 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
+  takeConnectAccessToken?: Effect.Effect<AuthAccessTokenResult | null>,
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
@@ -3433,7 +3443,7 @@ const layerWsRpc = (
       directFileAttachments,
     }),
     layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId),
-    layerAuthAccessWsRpc(currentSession.sessionId),
+    layerAuthAccessWsRpc(currentSession.sessionId, takeConnectAccessToken),
     layerOrchestrationReadWsRpc,
     layerOrchestrationDispatchWsRpc({
       currentSession,
@@ -5163,6 +5173,8 @@ export interface WsConnectionContext {
   readonly settingsClient: ServerSettings.SettingsClient;
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
   readonly middleware: Layer.Layer<RpcScopeAuthorization | RpcInstrumentation.RpcInstrumentation>;
+  /** Hands over the token once, on the socket whose T3 Connect credential it was issued for. */
+  readonly takeConnectAccessToken: Effect.Effect<AuthAccessTokenResult | null>;
 }
 
 export const makeWsRoute = <E, R>(
@@ -5193,7 +5205,18 @@ export const makeWsRoute = <E, R>(
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const sessions = yield* SessionStore.SessionStore;
       const analytics = yield* AnalyticsService.AnalyticsService;
-      const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
+      const authenticate: Effect.Effect<
+        {
+          readonly session: EnvironmentAuth.AuthenticatedSession;
+          readonly accessToken: AuthAccessTokenResult | null;
+        },
+        EnvironmentAuth.ServerAuthCredentialError | EnvironmentAuth.ServerAuthInternalError
+      > = url.value.searchParams.has(CONNECT_CREDENTIAL_QUERY_PARAM)
+        ? serverAuth.redeemConnectCredentialSocket(request)
+        : serverAuth
+            .authenticateWebSocketUpgrade(request, "rpc")
+            .pipe(Effect.map((session) => ({ session, accessToken: null })));
+      const { session, accessToken } = yield* authenticate.pipe(
         Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
           failEnvironmentAuthInvalid(
             EnvironmentAuth.serverAuthCredentialReason(error),
@@ -5235,6 +5258,7 @@ export const makeWsRoute = <E, R>(
           surface: clientAnalyticsProps.surface,
         }),
       );
+      const untakenAccessToken = yield* Ref.make<AuthAccessTokenResult | null>(accessToken);
       const connection: WsConnectionContext = {
         session,
         clientAnalyticsProps,
@@ -5246,6 +5270,7 @@ export const makeWsRoute = <E, R>(
             }
           : undefined,
         middleware,
+        takeConnectAccessToken: Ref.getAndSet(untakenAccessToken, null),
       };
       const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
         const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
@@ -5327,6 +5352,7 @@ export const layer = Layer.unwrap(
                   reportProfiles,
                   connection.settingsClient,
                   connection.directFileAttachments,
+                  connection.takeConnectAccessToken,
                 ),
               ),
             ).pipe(

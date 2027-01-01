@@ -1,6 +1,7 @@
 import {
   lastConnectedRoutesFromCatalog,
   markDpopTunnelFailedInCatalog,
+  putRemoteDpopTokenIfUnchanged,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
   forgetRemovedConnectionsInCatalog,
@@ -200,6 +201,7 @@ export const layer = Layer.effectContext(
       // Removals are saved before they end. T3 Connect replaces any other lost change.
       put: (token) =>
         catalog.updateSoon((document) => putRemoteDpopTokenInCatalog(document, token)),
+      putIfUnchanged: putRemoteDpopTokenIfUnchanged(catalog.updateSoon),
       markTunnelFailed: (environmentId, tunnelUrl) =>
         catalog.updateSoon((document) =>
           markDpopTunnelFailedInCatalog(document, environmentId, tunnelUrl),

@@ -4,6 +4,7 @@ import {
   type RelayClientEnvironmentRecord,
   type RelayClientDeviceRecord,
   RelayConnectEnvironmentEndpoint,
+  RelayConnectEnvironmentsEndpoint,
   type RelayDeviceRegistrationRequest,
   type RelayDpopAccessTokenResponse,
   RelayDpopAccessTokenScope,
@@ -15,6 +16,7 @@ import {
   type RelayEnvironmentLinkRequest,
   type RelayEnvironmentLinkResponse,
   type RelayEnvironmentStatusResponse,
+  RelayEnvironmentConnectScope,
   RelayExchangeDpopAccessTokenEndpoint,
   RelayGetEnvironmentStatusEndpoint,
   RelayJwtSubjectTokenType,
@@ -40,6 +42,7 @@ import { encodeOAuthScope, oauthScopeSetEquals } from "@t3tools/shared/oauthScop
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -47,6 +50,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -55,6 +59,8 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { msg } from "gt-i18n";
 import { NETWORK_BLOCKING_HINT, RELAY_TIMEOUT_HINT } from "../errors/network.ts";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
+import { safeErrorLogAttributes } from "../errors/safeLog.ts";
+import { makeConnectBatcher } from "./connectBatch.ts";
 import { relayRequestFailureText } from "./errorPresentation.ts";
 
 export interface ManagedRelayDpopProofInput {
@@ -374,6 +380,10 @@ export class ManagedRelayDpopSigner extends Context.Service<
 >()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayDpopSigner") {}
 
 const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
+/** Connects that start together are a few milliseconds apart, as each reads its own saved state. */
+const CONNECT_BATCH_WINDOW = "10 millis";
+const DEVICE_CREDENTIAL_RENEW_MS = 24 * 60 * 60_000;
+const DEVICE_ENROLLMENT_RETRY_MS = 60 * 60_000;
 
 export interface ManagedRelayAccessTokenCacheEntry {
   readonly accountId: string;
@@ -383,7 +393,17 @@ export interface ManagedRelayAccessTokenCacheEntry {
   readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
   readonly accessToken: string;
   readonly expiresAtMillis: number;
+  /**
+   * Set on a device credential. It has no scopes, so nothing uses it as an access token, also not
+   * an older client that reads it back. It only connects, and only while this sign-in is live.
+   */
+  readonly device?: { readonly signInId: string; readonly issuedAtMillis: number };
 }
+
+/** With the sign-in of the device credential that made the connection, if one did. */
+export type ManagedRelayConnection = RelayEnvironmentConnectResponse & {
+  readonly signInId?: string;
+};
 
 export interface ManagedRelayAccessTokenStore {
   readonly load: Effect.Effect<ReadonlyArray<ManagedRelayAccessTokenCacheEntry>>;
@@ -400,7 +420,10 @@ export interface ManagedRelayAuthorization {
 export interface ManagedRelayClientLayerOptions {
   readonly relayUrl: string;
   readonly clientId: RelayPublicClientId;
+  /** Without one, the device has no credential to keep, and each launch waits for Clerk. */
   readonly accessTokenStore?: ManagedRelayAccessTokenStore;
+  /** How long a connect waits for others to share its request. */
+  readonly connectBatchWindow?: Duration.Input;
 }
 
 export class ManagedRelayClient extends Context.Service<
@@ -460,7 +483,25 @@ export class ManagedRelayClient extends Context.Service<
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
       readonly deviceId?: string;
-    }) => Effect.Effect<RelayEnvironmentConnectResponse, ManagedRelayClientError>;
+    }) => Effect.Effect<ManagedRelayConnection, ManagedRelayClientError>;
+    /**
+     * Connects with what an earlier run left, without waiting for Clerk. None when there is nothing
+     * the relay still accepts, and then `connectEnvironment` decides.
+     */
+    readonly connectWithSavedAccess: (input: {
+      readonly accountId: string;
+      readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+      readonly deviceId?: string;
+    }) => Effect.Effect<Option.Option<ManagedRelayConnection>, ManagedRelayClientError>;
+    /**
+     * Gets or renews the credential `connectWithSavedAccess` uses at the next launch. Does nothing
+     * where it is recent or cannot be kept. `signInToken` is Clerk's plain session token.
+     */
+    readonly enrollDevice: (input: {
+      readonly accountId: string;
+      readonly clerkToken: Effect.Effect<Option.Option<string>>;
+      readonly signInToken: Effect.Effect<Option.Option<string>>;
+    }) => Effect.Effect<void>;
     readonly registerDevice: (input: {
       readonly clerkToken: string;
       readonly payload: RelayDeviceRegistrationRequest;
@@ -557,6 +598,20 @@ function isRejectedDpopAccessToken(error: ManagedRelayClientError): boolean {
   );
 }
 
+/** The relay predates this endpoint. It types every error of its own. */
+function isMissingEndpoint(error: ManagedRelayClientError): boolean {
+  return (
+    error._tag === "ManagedRelayRequestFailedError" &&
+    error.relayError === undefined &&
+    (error.status === 404 || error.status === 405)
+  );
+}
+
+function isRequestTurnedDown(error: ManagedRelayClientError): boolean {
+  const tag = error._tag === "ManagedRelayRequestFailedError" ? error.relayError?._tag : undefined;
+  return tag === "RelayAuthInvalidError" || tag === "RelayInternalError";
+}
+
 function timeoutRelayRequest(activity: ManagedRelayRequestActivity) {
   return <A, E, R>(
     effect: Effect.Effect<A, E, R>,
@@ -647,6 +702,8 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     unlinkT3Chat: unavailable("clientRuntime.managedRelay.unlinkT3Chat"),
     getEnvironmentStatus: unavailable("clientRuntime.managedRelay.getEnvironmentStatus"),
     connectEnvironment: unavailable("clientRuntime.managedRelay.connectEnvironment"),
+    connectWithSavedAccess: unavailable("clientRuntime.managedRelay.connectWithSavedAccess"),
+    enrollDevice: Effect.fnUntraced(function* () {}),
     registerDevice: unavailable("clientRuntime.managedRelay.registerDevice"),
     unregisterDevice: unavailable("clientRuntime.managedRelay.unregisterDevice"),
     registerLiveActivity: unavailable("clientRuntime.managedRelay.registerLiveActivity"),
@@ -695,6 +752,19 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       return options.accessTokenStore.save(tokens);
     }),
   );
+  const readCache = Effect.sync(() => cache);
+  /** Adds tokens unless a reset came since `generation`, and drops the ones `replaces` picks. */
+  const addTokens = (
+    generation: number,
+    added: ReadonlyArray<ManagedRelayAccessTokenCacheEntry>,
+    replaces: (token: ManagedRelayAccessTokenCacheEntry) => boolean,
+  ) =>
+    Effect.suspend(() => {
+      if (cache.generation !== generation) return Effect.void;
+      const tokens = [...cache.tokens.filter((token) => !replaces(token)), ...added];
+      cache = { generation, tokens };
+      return saveTokens;
+    });
   const urlBuilder = HttpApiClient.urlBuilder(RelayApi, { baseUrl: relayUrl });
 
   type DpopProofTarget = Pick<ManagedRelayDpopProofInput, "method" | "url">;
@@ -714,6 +784,10 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     ): DpopProofTarget => ({
       method: RelayConnectEnvironmentEndpoint.method,
       url: urlBuilder.dpopClient.connectEnvironment({ params: { environmentId } }),
+    }),
+    connectEnvironments: (): DpopProofTarget => ({
+      method: RelayConnectEnvironmentsEndpoint.method,
+      url: urlBuilder.deviceClient.connectEnvironments(),
     }),
     registerDevice: (): DpopProofTarget => ({
       method: RelayRegisterDeviceEndpoint.method,
@@ -737,6 +811,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     function* (input: {
       readonly clerkToken: string;
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
+      readonly signInToken?: string;
     }) {
       yield* Effect.annotateCurrentSpan({
         "relay.client_id": options.clientId,
@@ -760,6 +835,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
             resource: relayUrl,
             scope: encodeOAuthScope(input.scopes),
             client_id: options.clientId,
+            ...(input.signInToken === undefined ? {} : { sign_in_token: input.signInToken }),
           },
         })
         .pipe(
@@ -940,6 +1016,8 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       readonly clerkToken: string;
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
       readonly target: DpopProofTarget;
+      /** The cache when a request that waited was made, so a sign-out meanwhile keeps its token out. */
+      readonly startGeneration?: number;
     },
     request: (
       authorization: ManagedRelayAuthorization,
@@ -976,8 +1054,127 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           ),
         ),
       );
-    return Effect.suspend(() => attempt(cache.generation, true));
+    return Effect.suspend(() => attempt(input.startGeneration ?? cache.generation, true));
   };
+
+  type ConnectEnvironmentId = RelayClientEnvironmentRecord["environmentId"];
+  /** One credential, and how to send a request with it. */
+  interface ConnectAccess {
+    readonly key: string;
+    readonly send: <A>(
+      target: DpopProofTarget,
+      request: (
+        authorization: ManagedRelayAuthorization,
+      ) => Effect.Effect<A, ManagedRelayClientError>,
+    ) => Effect.Effect<A, ManagedRelayClientError>;
+  }
+  const connectBatcher = makeConnectBatcher<
+    Result.Result<RelayEnvironmentConnectResponse, ManagedRelayClientError>,
+    ManagedRelayClientError
+  >({
+    window: options.connectBatchWindow ?? CONNECT_BATCH_WINDOW,
+    scope: serviceScope,
+  });
+  // An older relay has no batches. A client that runs for long asks it again at its next launch.
+  let batchUnsupported = false;
+  const connectFailed = relayRequestError("connect relay environment");
+
+  const connectBatch = (
+    { send }: ConnectAccess,
+    environmentIds: ReadonlyArray<ConnectEnvironmentId>,
+    deviceId: string | undefined,
+  ) =>
+    send(dpopProofTargets.connectEnvironments(), (authorization) =>
+      client.deviceClient
+        .connectEnvironments({
+          headers: dpopHeaders(authorization),
+          payload: {
+            environmentIds,
+            clientProofKeyThumbprint: authorization.thumbprint,
+            ...(deviceId === undefined ? {} : { deviceId }),
+          },
+        })
+        .pipe(Effect.mapError(connectFailed), timeoutRelayRequest("Relay environment connection")),
+    ).pipe(
+      Effect.map(({ results }) => {
+        const answers = new Map<
+          ConnectEnvironmentId,
+          Result.Result<RelayEnvironmentConnectResponse, ManagedRelayClientError>
+        >();
+        for (const result of results) {
+          if (result.status === "connected") {
+            answers.set(result.environmentId, Result.succeed(result.connection));
+          } else if (result.status === "failed") {
+            answers.set(result.environmentId, Result.fail(connectFailed(result.error)));
+          }
+        }
+        return answers;
+      }),
+      Effect.tapError((error) =>
+        Effect.sync(() => {
+          if (isMissingEndpoint(error)) batchUnsupported = true;
+        }),
+      ),
+      Effect.withSpan("clientRuntime.managedRelay.connectBatch", {
+        attributes: { "relay.connect.batch_size": environmentIds.length },
+      }),
+    );
+
+  /** Fails when the request did. The result is the environment's own. */
+  // Untraced: the caller's span and the batch's own cover it.
+  const connectInBatch = Effect.fnUntraced(function* (
+    access: ConnectAccess,
+    environmentId: ConnectEnvironmentId,
+    deviceId: string | undefined,
+  ) {
+    const shared = yield* connectBatcher(
+      `${access.key}\n${deviceId ?? ""}`,
+      environmentId,
+      (environmentIds) => connectBatch(access, environmentIds, deviceId),
+    );
+    if (shared !== undefined) return shared;
+    // Far slower than the rest of its batch. Alone, the relay gives it all the time there is.
+    const alone = yield* connectBatch(access, [environmentId], deviceId);
+    return (
+      alone.get(environmentId) ??
+      Result.fail(
+        new ManagedRelayRequestTimeoutError({
+          activity: "Relay environment connection",
+          timeoutMs: MANAGED_RELAY_REQUEST_TIMEOUT_MS,
+          traceId: null,
+        }),
+      )
+    );
+  });
+
+  const connectAlone = (
+    { send }: ConnectAccess,
+    environmentId: ConnectEnvironmentId,
+    deviceId: string | undefined,
+  ) =>
+    send(dpopProofTargets.connectEnvironment(environmentId), (authorization) => {
+      const payload: RelayEnvironmentConnectRequest = {
+        ...(deviceId ? { deviceId } : {}),
+        clientKeyThumbprint: authorization.thumbprint,
+      };
+      return client.dpopClient
+        .connectEnvironment({
+          headers: dpopHeaders(authorization),
+          params: { environmentId },
+          payload,
+        })
+        .pipe(Effect.mapError(connectFailed), timeoutRelayRequest("Relay environment connection"));
+    });
+
+  const isDeviceCredentialOf =
+    (accountId: string, thumbprint: string) => (token: ManagedRelayAccessTokenCacheEntry) =>
+      token.device !== undefined &&
+      token.accountId === accountId &&
+      token.relayUrl === relayUrl &&
+      token.thumbprint === thumbprint;
+  // By account. A reset forgets them, so an account that signs in again enrolls again.
+  const lastEnrollments = new Map<string, number>();
+  const enrolling = new Set<string>();
 
   const mobileRegistrationRequest = <A>(
     input: {
@@ -1183,31 +1380,154 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         yield* Effect.annotateCurrentSpan({
           "environment.id": input.environmentId,
         });
-        return yield* runDpopRequest(
-          {
-            clerkToken: input.clerkToken,
-            scopes: input.scopes,
-            target: dpopProofTargets.connectEnvironment(input.environmentId),
-          },
-          (authorization) => {
-            const payload: RelayEnvironmentConnectRequest = {
-              ...(input.deviceId ? { deviceId: input.deviceId } : {}),
-              clientKeyThumbprint: authorization.thumbprint,
-            };
-            return client.dpopClient
-              .connectEnvironment({
-                headers: dpopHeaders(authorization),
-                params: { environmentId: input.environmentId },
-                payload,
-              })
-              .pipe(
-                Effect.mapError(relayRequestError("connect relay environment")),
-                timeoutRelayRequest("Relay environment connection"),
-              );
-          },
-        );
+        const { generation: startGeneration } = yield* readCache;
+        const { clerkToken, scopes } = input;
+        const access: ConnectAccess = {
+          key: `${startGeneration}\n${scopes.join(" ")}\n${clerkToken}`,
+          send: (target, request) =>
+            runDpopRequest({ clerkToken, scopes, target, startGeneration }, request),
+        };
+        if (!batchUnsupported) {
+          const result = yield* connectInBatch(access, input.environmentId, input.deviceId).pipe(
+            Effect.asSome,
+            Effect.catchIf(isMissingEndpoint, () => Effect.succeedNone),
+          );
+          if (Option.isSome(result)) return yield* Effect.fromResult(result.value);
+        }
+        return yield* connectAlone(access, input.environmentId, input.deviceId);
       },
       Effect.withSpan("clientRuntime.managedRelay.connectEnvironment"),
+      withRelayClientTracing,
+    ),
+    connectWithSavedAccess: Effect.fnUntraced(
+      function* (input) {
+        yield* Effect.annotateCurrentSpan({ "environment.id": input.environmentId });
+        const { generation, tokens } = yield* readCache;
+        if (tokens.length === 0) return Option.none();
+        const thumbprint = yield* signer.thumbprint;
+        const nowMillis = yield* Clock.currentTimeMillis;
+        const match = {
+          accountId: input.accountId,
+          clientId: options.clientId,
+          relayUrl,
+          thumbprint,
+          scopes: [RelayEnvironmentConnectScope],
+          nowMillis,
+        };
+        const isDeviceCredential = isDeviceCredentialOf(input.accountId, thumbprint);
+        const saved =
+          tokens.find((token) => tokenMatches(token, match)) ??
+          tokens.find((token) => isDeviceCredential(token) && token.expiresAtMillis > nowMillis);
+        if (saved === undefined || (saved.device !== undefined && batchUnsupported)) {
+          return Option.none();
+        }
+        yield* Effect.annotateCurrentSpan({
+          "relay.saved_access": saved.device === undefined ? "access-token" : "device-credential",
+        });
+        const { accessToken } = saved;
+        const access: ConnectAccess = {
+          key: accessToken,
+          send: (target, request) =>
+            signer.createProof({ ...target, accessToken }).pipe(
+              Effect.mapError(
+                (error) =>
+                  new ManagedRelayRequestProofCreationError(proofCreationErrorFields(error)),
+              ),
+              Effect.flatMap((proof) => request({ accessToken, proof, thumbprint })),
+              Effect.tapError((error) =>
+                isRejectedDpopAccessToken(error)
+                  ? invalidateAccessToken(accessToken, generation)
+                  : Effect.void,
+              ),
+            ),
+        };
+        const connected = batchUnsupported
+          ? connectAlone(access, input.environmentId, input.deviceId).pipe(
+              Effect.map(Result.succeed),
+            )
+          : connectInBatch(access, input.environmentId, input.deviceId);
+        const result = yield* connected.pipe(
+          Effect.asSome,
+          // The relay turned down the request, not the environment. Clerk can still vouch for it.
+          Effect.catchIf(
+            (error) => isMissingEndpoint(error) || isRequestTurnedDown(error),
+            () => Effect.succeedNone,
+          ),
+        );
+        if (Option.isNone(result)) return Option.none();
+        const connection = yield* Effect.fromResult(result.value);
+        return Option.some({
+          ...connection,
+          ...(saved.device === undefined ? {} : { signInId: saved.device.signInId }),
+        });
+      },
+      Effect.withSpan("clientRuntime.managedRelay.connectWithSavedAccess"),
+      withRelayClientTracing,
+    ),
+    enrollDevice: Effect.fnUntraced(
+      function* (input) {
+        if (options.accessTokenStore === undefined) return;
+        const { generation, tokens } = yield* readCache;
+        const thumbprint = yield* signer.thumbprint;
+        const nowMillis = yield* Clock.currentTimeMillis;
+        const isDeviceCredential = isDeviceCredentialOf(input.accountId, thumbprint);
+        const issuedAt = tokens.find(isDeviceCredential)?.device?.issuedAtMillis;
+        if (issuedAt !== undefined && nowMillis - issuedAt < DEVICE_CREDENTIAL_RENEW_MS) return;
+        // Every connect asks. A relay that gives none is not asked again for a while.
+        const lastMillis = lastEnrollments.get(input.accountId);
+        if (lastMillis !== undefined && nowMillis - lastMillis < DEVICE_ENROLLMENT_RETRY_MS) return;
+        const running = `${generation}\n${input.accountId}`;
+        if (enrolling.has(running)) return;
+        enrolling.add(running);
+        yield* Effect.addFinalizer(() => Effect.sync(() => enrolling.delete(running)));
+        const clerkToken = yield* input.clerkToken;
+        if (Option.isNone(clerkToken)) return;
+        const subject = yield* relayAccountId(clerkToken.value);
+        const signInToken = yield* input.signInToken;
+        if (Option.isNone(signInToken) || Option.getOrNull(subject) !== input.accountId) return;
+        const scopes = [RelayEnvironmentConnectScope];
+        const response = yield* exchangeAccessToken({
+          clerkToken: clerkToken.value,
+          scopes,
+          signInToken: signInToken.value,
+        }).pipe(
+          Effect.onExit(() =>
+            readCache.pipe(
+              Effect.map((state) => {
+                if (state.generation === generation)
+                  lastEnrollments.set(input.accountId, nowMillis);
+              }),
+            ),
+          ),
+        );
+        const device = response.device_credential;
+        if (device === undefined) return;
+        const issuedAtMillis = yield* Clock.currentTimeMillis;
+        yield* addTokens(
+          generation,
+          [
+            {
+              accountId: input.accountId,
+              clientId: options.clientId,
+              relayUrl,
+              thumbprint,
+              scopes: [],
+              accessToken: device.credential,
+              expiresAtMillis: issuedAtMillis + device.expires_in * 1_000,
+              device: { signInId: device.sign_in_id, issuedAtMillis },
+            },
+          ],
+          (token) => token.device !== undefined,
+        );
+      },
+      Effect.scoped,
+      Effect.catchCause((cause) =>
+        Effect.logDebug(
+          "Could not get a T3 Connect device credential.",
+          safeErrorLogAttributes(Cause.squash(cause)),
+        ),
+      ),
+      Effect.withSpan("clientRuntime.managedRelay.enrollDevice"),
       withRelayClientTracing,
     ),
     registerDevice: Effect.fnUntraced(
@@ -1303,6 +1623,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     resetTokenCache: Effect.suspend(() => {
       const tokens: typeof cache.tokens = [];
       cache = { generation: cache.generation + 1, tokens };
+      lastEnrollments.clear();
       const clear = Effect.suspend(() => {
         storedTokens = tokens;
         return options.accessTokenStore?.clear ?? Effect.void;

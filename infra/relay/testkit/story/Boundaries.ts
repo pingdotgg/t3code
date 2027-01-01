@@ -470,6 +470,10 @@ const makeFakeIdentityProvider = () => {
   const emailLookups: string[] = [];
   const users = new Map<string, IdentityProvider.IdentityUserEmails>();
   const sessionTokens = new Map<string, { readonly sub?: string; readonly aud?: unknown }>();
+  const signInTokens = new Map<string, IdentityProvider.IdentitySignIn>();
+  const signInChecks: Array<IdentityProvider.IdentitySignIn> = [];
+  /** `null` while Clerk does not answer. */
+  const signIns = new Map<string, boolean | null>();
   const oauthTokens = new Map<string, { readonly sub: string }>();
 
   const addUser = (
@@ -507,6 +511,29 @@ const makeFakeIdentityProvider = () => {
             }),
           );
     },
+    verifySignInToken: (token) => {
+      const match = signInTokens.get(token);
+      return match
+        ? Effect.succeed(match)
+        : Effect.fail(
+            new IdentityProvider.IdentityProviderError({
+              operation: "verify_session_token",
+              cause: new Error("Not a plain session token"),
+            }),
+          );
+    },
+    isSignInLive: (signIn) => {
+      signInChecks.push(signIn);
+      const live = signIns.get(`${signIn.userId}:${signIn.signInId}`);
+      return live === null
+        ? Effect.fail(
+            new IdentityProvider.IdentityProviderError({
+              operation: "get_session",
+              cause: new Error("Clerk is down"),
+            }),
+          )
+        : Effect.succeed(live === true);
+    },
     verifyOAuthToken: (token) => {
       const match = oauthTokens.get(token);
       return match
@@ -535,6 +562,9 @@ const makeFakeIdentityProvider = () => {
   return {
     users,
     emailLookups,
+    signInTokens,
+    signInChecks,
+    signIns,
     sessionTokens,
     oauthTokens,
     addUser,
@@ -555,6 +585,8 @@ export interface HostResponderOptions {
   readonly onHook?: (request: RecordedExternalRequest) => Response | Effect.Effect<Response>;
   readonly signWithHost?: Crypto.TestHostIdentity;
   readonly overrideMintResponse?: Record<string, unknown>;
+  /** Sent, and signed unless `tampered`, with each minted credential. */
+  readonly mintDescriptor?: { readonly value: Record<string, unknown>; readonly tampered?: true };
   readonly overrideHealthResponse?: Record<string, unknown>;
 }
 
@@ -675,12 +707,14 @@ const makeFakeExternalHttp = (
           if (Result.isFailure(verified)) {
             return jsonResponse({ error: "invalid_relay_jwt" }, 401);
           }
+          const minted = options?.mintDescriptor;
           const credential = `boot-${NodeCrypto.randomUUID()}`;
           const expSeconds = now + 300;
           const expiresAt = DateTime.formatIso(DateTime.makeUnsafe(expSeconds * 1_000));
           const body = options?.overrideMintResponse ?? {
             credential,
             expiresAt,
+            ...(minted === undefined ? {} : { descriptor: minted.value }),
             proof: yield* signer.signJwt(
               {
                 iss: `t3-env:${host.environmentId}`,
@@ -693,6 +727,7 @@ const makeFakeExternalHttp = (
                 clientProofKeyThumbprint: verified.success.clientProofKeyThumbprint,
                 requestNonce: verified.success.nonce,
                 credential,
+                ...(minted === undefined || minted.tampered ? {} : { descriptor: minted.value }),
               },
               { typ: RELAY_MINT_RESPONSE_TYP },
             ),

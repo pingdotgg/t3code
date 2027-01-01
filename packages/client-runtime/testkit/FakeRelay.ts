@@ -122,6 +122,20 @@ export interface FakeRelay {
   unlinkHost: (environmentId: EnvironmentId) => void;
   /** Answers list requests with a server error while true. */
   listFails: boolean;
+  /** Answers `/v1/environments/connect` and gives device credentials. Older relays do neither. */
+  batches: boolean;
+  readonly batchCalls: Array<{
+    readonly environmentIds: ReadonlyArray<EnvironmentId>;
+    readonly accessToken: string;
+  }>;
+  /** Read when a client starts. Zero sends at once, as most stories hold the clock still. */
+  connectBatchWindow: Duration.Input;
+  /** Clerk still knows the sign-in of the device credentials given out. */
+  signInLive: boolean;
+  /** Forgets access tokens saved by the client, as their age would. Device credentials stay. */
+  expireAccessTokens: () => void;
+  /** Hosts answer each connect with their descriptor, as current ones do. */
+  sendsDescriptors: boolean;
   handleFetch: (url: URL, init: RequestInit) => Promise<Response>;
   readonly layerClient: Layer.Layer<
     ManagedRelay.ManagedRelayClient,
@@ -179,7 +193,10 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
   const listCalls: Array<{ readonly atMillis: number }> = [];
   const statusCalls: Array<{ readonly environmentId: EnvironmentId }> = [];
   let tokenSeq = 0;
+  let deviceSeq = 0;
   const bootstrapCredentials: Array<string> = [];
+  // Outlives a restarted client, as the Keychain does.
+  let savedTokens: ReadonlyArray<ManagedRelay.ManagedRelayAccessTokenCacheEntry> = [];
 
   const linkHost: FakeRelay["linkHost"] = (host, options) => {
     const httpBaseUrl = options?.httpBaseUrl ?? host.httpBaseUrl;
@@ -225,7 +242,17 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
             }
           }
         }
+        const signInToken = new URLSearchParams(bodyText ?? "").get("sign_in_token");
         return Response.json({
+          ...(relay.batches && signInToken !== null
+            ? {
+                device_credential: {
+                  credential: `relay-device-${++deviceSeq}`,
+                  sign_in_id: signInToken.replace(/^live-/u, ""),
+                  expires_in: 30 * 86_400,
+                },
+              }
+            : {}),
           access_token: `relay-dpop-access-${++tokenSeq}`,
           issued_token_type: RelayAccessTokenType,
           token_type: "DPoP",
@@ -272,6 +299,49 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
           ...(env.descriptor === undefined ? {} : { descriptor: env.descriptor }),
         };
         return Response.json(payload);
+      }
+
+      if (relay.batches && url.pathname === "/v1/environments/connect") {
+        const accessToken = (new Headers(init.headers).get("authorization") ?? "").slice(5);
+        const { environmentIds } = decodeUnknownJson(readFetchBody(init.body) ?? "{}") as {
+          readonly environmentIds: ReadonlyArray<EnvironmentId>;
+        };
+        relay.batchCalls.push({ environmentIds, accessToken });
+        if (accessToken.startsWith("relay-device-") && !relay.signInLive) {
+          return Response.json(
+            {
+              _tag: "RelayAuthInvalidError",
+              code: "auth_invalid",
+              reason: "invalid_bearer",
+              traceId: "trace-signed-out",
+            },
+            { status: 401 },
+          );
+        }
+        const results = yield* Effect.forEach(
+          environmentIds,
+          (environmentId) =>
+            handleEffect(
+              new URL(`/v1/environments/${encodeURIComponent(environmentId)}/connect`, relayUrl),
+              {},
+            ).pipe(
+              Effect.flatMap((response) =>
+                Effect.promise(async () => ({ ok: response.ok, body: await response.json() })),
+              ),
+              Effect.map(({ ok, body }) =>
+                ok
+                  ? { environmentId, status: "connected", connection: body }
+                  : { environmentId, status: "failed", error: body },
+              ),
+              // A hung host has no result of its own while others answer.
+              environments.get(environmentId)?.connectFault?.kind === "silent" &&
+                environmentIds.length > 1
+                ? () => Effect.succeed({ environmentId, status: "unanswered" })
+                : (answer) => answer,
+            ),
+          { concurrency: "unbounded" },
+        );
+        return Response.json({ results });
       }
 
       const connectMatch = /^\/v1\/environments\/([^/]+)\/connect$/u.exec(url.pathname);
@@ -329,6 +399,9 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
           endpoint: env.endpoint,
           credential: `relay-bootstrap-${bootstrapCredentials.length + 1}`,
           expiresAt: DateTime.formatIso(DateTime.makeUnsafe(now + 300_000)),
+          ...(relay.sendsDescriptors && env.descriptor !== undefined
+            ? { descriptor: { ...env.descriptor } }
+            : {}),
         };
         bootstrapCredentials.push(response.credential);
         return Response.json(response);
@@ -354,11 +427,32 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
       environments.delete(environmentId);
     },
     listFails: false,
+    batches: false,
+    batchCalls: [],
+    signInLive: true,
+    sendsDescriptors: false,
+    expireAccessTokens: () => {
+      savedTokens = savedTokens.filter((token) => token.device !== undefined);
+    },
     handleFetch,
-    layerClient: ManagedRelay.layer({
-      relayUrl,
-      clientId: RelayMobileClientId,
-    }),
+    connectBatchWindow: 0,
+    layerClient: Layer.suspend(() =>
+      ManagedRelay.layer({
+        relayUrl,
+        clientId: RelayMobileClientId,
+        connectBatchWindow: relay.connectBatchWindow,
+        accessTokenStore: {
+          load: Effect.sync(() => savedTokens),
+          save: (entries) =>
+            Effect.sync(() => {
+              savedTokens = entries;
+            }),
+          clear: Effect.sync(() => {
+            savedTokens = [];
+          }),
+        },
+      }),
+    ),
   };
 
   return relay;

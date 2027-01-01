@@ -261,6 +261,12 @@ export const AuthWebSocketTicketResult = Schema.Struct({
 export type AuthWebSocketTicketResult = typeof AuthWebSocketTicketResult.Type;
 
 /**
+ * The `/ws` query parameter for a T3 Connect credential, on hosts with `connectCredentialSocket`.
+ * It works once, within minutes, and only with a `dpop` proof from the key it was minted for.
+ */
+export const CONNECT_CREDENTIAL_QUERY_PARAM = "connectCredential";
+
+/**
  * Media routes share a ticket across requests; RPC uses a separate ticket.
  * Use a path segment so the DPoP mint proof covers it; `htu` excludes query parameters,
  * which could be stripped to change the ticket's use.

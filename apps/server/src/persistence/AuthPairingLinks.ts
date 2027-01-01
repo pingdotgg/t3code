@@ -65,6 +65,8 @@ export const ConsumeAuthPairingLinkInput = Schema.Struct({
   requiredScopes: Schema.optionalKey(AuthEnvironmentScopes),
   /** Allow a purpose-bound code only when its subject matches the request. */
   allowedSubject: Schema.optionalKey(Schema.String),
+  /** Spend only a credential of this subject. Any other stays usable. */
+  requiredSubject: Schema.optionalKey(Schema.String),
   consumedAt: Schema.DateTimeUtcFromString,
   now: Schema.DateTimeUtcFromString,
 });
@@ -233,6 +235,7 @@ export const make = Effect.gen(function* () {
       requestedScopes,
       requiredScopes,
       allowedSubject,
+      requiredSubject,
       consumedAt,
       now,
     }) =>
@@ -247,6 +250,7 @@ export const make = Effect.gen(function* () {
             subject NOT LIKE ${`${MCP_APPROVAL_SUBJECT_PREFIX}%`}
             OR subject = ${allowedSubject ?? null}
           )
+          AND (${requiredSubject === undefined ? 1 : 0} OR subject = ${requiredSubject ?? null})
           AND (
             proof_key_thumbprint IS NULL
             OR proof_key_thumbprint = ${proofKeyThumbprint}

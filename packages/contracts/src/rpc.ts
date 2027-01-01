@@ -105,6 +105,7 @@ import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
+  AuthAccessTokenResult,
   EnvironmentAuthorizationError,
 } from "./auth.ts";
 import { ClientActivityReportInput } from "./background.ts";
@@ -826,6 +827,7 @@ export const WS_METHODS = {
   subscribeServerConfig: "subscribeServerConfig",
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
+  authTakeConnectAccessToken: "auth.takeConnectAccessToken",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
 } as const;
 
@@ -2800,6 +2802,13 @@ const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   stream: true,
 });
 
+/** The access token of a socket a T3 Connect credential opened. Answers once, then null. */
+const WsAuthTakeConnectAccessTokenRpc = Rpc.make(WS_METHODS.authTakeConnectAccessToken, {
+  payload: Schema.Struct({}),
+  success: Schema.NullOr(AuthAccessTokenResult),
+  error: EnvironmentAuthorizationError,
+});
+
 const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTelemetry, {
   payload: Schema.Struct({}),
   success: ResourceTelemetrySnapshot,
@@ -2813,6 +2822,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  WsAuthTakeConnectAccessTokenRpc,
   WsIssuesListRpc,
   WsIssuesSummariesRpc,
   WsIssuesDetailRpc,

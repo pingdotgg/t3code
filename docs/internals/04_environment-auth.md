@@ -20,6 +20,10 @@ login nor a socket handshake authorizes an RPC. Check each method in
   A later ticket request must check a plain HTTP address again first. Only the connect that made
   a check may rely on it, [before the check expires](../../packages/client-runtime/src/connection/driver.ts)
   (`ATTEMPT_CHECK_TTL_MS`) and on the same network.
+  [`/ws` takes a T3 Connect credential](../../apps/server/src/auth/EnvironmentAuth.ts) in the URL
+  because it works once, within minutes, and only with its key's proof. Accept no other kind there
+  and spend none. Record the proof also while approval is pending. Hand the access token over on that
+  socket, once, never in a URL. A refused upgrade gives no reason, so redeem over HTTP to learn it.
   Plain pairings renew in place. CLI and Connect sessions cannot self-renew.
 - Saving or using a secret reference requires `providers:manage` in addition to the method grant.
   Hide the picker without it. Plain typed answers need only the method grant.

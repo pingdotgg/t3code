@@ -21,10 +21,12 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
+  AuthAccessTokenType,
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   type AuthAccessStreamEvent,
+  type AuthAccessTokenResult,
 } from "@t3tools/contracts/auth";
 import {
   AuthSessionId,
@@ -1662,26 +1664,48 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-const serveWebSocketRoute = (subject: string) =>
+const serveWebSocketRoute = (
+  subject: string,
+  options?: {
+    readonly redeemed: AuthAccessTokenResult;
+    readonly rpcs: Parameters<
+      typeof Ws.makeWsRoute<
+        never,
+        | SessionStore.SessionStore
+        | EnvironmentAuth.EnvironmentAuth
+        | PairingGrantStore.PairingGrantStore
+      >
+    >[0];
+  },
+) =>
   Effect.gen(function* () {
+    const session = {
+      sessionId: AuthSessionId.make("compression-test"),
+      subject,
+      method: "bearer-access-token" as const,
+      scopes: options === undefined ? [] : [AuthOrchestrationReadScope],
+    };
     const services = Layer.mergeAll(
       overrideService(EnvironmentAuth.EnvironmentAuth, {
-        authenticateWebSocketUpgrade: () =>
-          Effect.succeed({
-            sessionId: AuthSessionId.make("compression-test"),
-            subject,
-            method: "bearer-access-token",
-            scopes: [],
-          }),
+        authenticateWebSocketUpgrade: () => Effect.succeed(session),
+        ...(options === undefined
+          ? {}
+          : {
+              redeemConnectCredentialSocket: () =>
+                Effect.succeed({ session, accessToken: options.redeemed }),
+            }),
       }),
       overrideService(SessionStore.SessionStore, {
         markConnected: () => Effect.void,
         markDisconnected: () => Effect.void,
         awaitInvalidation: () => Effect.never,
       }),
+      overrideService(PairingGrantStore.PairingGrantStore, {}),
       layerTestAnalytics,
     ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
-    const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
+    const route = Ws.makeWsRoute(
+      options?.rpcs ?? (() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS)),
+    );
     const context = yield* Layer.build(
       HttpRouter.serve(route, { disableListenLog: true }).pipe(
         Layer.provideMerge(
@@ -1730,6 +1754,72 @@ it.live.each([
     });
     if (extensions === "") assert.equal(frames, 40);
     else assert.isBelow(frames, 10);
+  }).pipe(Effect.scoped),
+);
+
+it.live("a socket opened with a T3 Connect credential hands over its access token once", () =>
+  Effect.gen(function* () {
+    const accessToken = {
+      access_token: "issued-at-upgrade",
+      issued_token_type: AuthAccessTokenType,
+      token_type: "DPoP" as const,
+      expires_in: 3_600,
+      scope: "orchestration:read",
+    };
+    const url = yield* serveWebSocketRoute("cloud-connect", {
+      redeemed: accessToken,
+      rpcs: (connection) =>
+        RpcServer.make(Ws.AuthAccessWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
+          Effect.provide(
+            Layer.merge(
+              connection.middleware,
+              Ws.layerAuthAccessWsRpc(
+                connection.session.sessionId,
+                connection.takeConnectAccessToken,
+              ),
+            ),
+          ),
+        ),
+    });
+    const take = Effect.fnUntraced(function* (socketUrl: string, times: number) {
+      const socket = yield* Effect.acquireRelease(
+        Effect.sync(() => new WebSocket(socketUrl, { origin: "t3code://app" })),
+        (socket) => Effect.sync(() => socket.terminate()),
+      );
+      return yield* Effect.callback<ReadonlyArray<unknown>, Error>((resume) => {
+        const answers: Array<unknown> = [];
+        const ask = () =>
+          socket.send(
+            JSON.stringify({
+              _tag: "Request",
+              id: String(answers.length + 1),
+              tag: WS_METHODS.authTakeConnectAccessToken,
+              payload: {},
+              headers: [],
+            }),
+          );
+        socket.once("open", ask);
+        socket.once("error", (error) => resume(Effect.fail(error)));
+        socket.on("message", (data) => {
+          for (const message of RpcSerialization.json.makeUnsafe().decode(String(data))) {
+            const { _tag, exit } = message as {
+              readonly _tag: string;
+              readonly exit?: { readonly value?: unknown };
+            };
+            if (_tag !== "Exit") continue;
+            answers.push(exit?.value);
+            if (answers.length === times) resume(Effect.succeed(answers));
+            else ask();
+          }
+        });
+      });
+    });
+    assert.deepEqual(yield* take(`${url}&connectCredential=one-use&dpop=proof`, 2), [
+      accessToken,
+      null,
+    ]);
+    // A socket that authenticated in any other way has nothing to hand over.
+    assert.deepEqual(yield* take(url, 1), [null]);
   }).pipe(Effect.scoped),
 );
 

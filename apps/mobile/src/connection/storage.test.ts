@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import { RelayConnectionTarget } from "@t3tools/client-runtime/connection";
 import {
+  putRemoteDpopTokenIfUnchanged,
   putRemoteDpopTokenInCatalog,
   removeConnectionFromCatalog,
 } from "@t3tools/client-runtime/platform";
@@ -36,6 +37,7 @@ function makeStorage(initial: Readonly<Record<string, string>>) {
     getItem: (key) => Effect.sync(() => values.get(key) ?? null),
     setItem: (key, value) =>
       Effect.sync(() => {
+        memory.writes += 1;
         values.set(key, value);
       }),
     removeItem: (key) =>
@@ -44,7 +46,8 @@ function makeStorage(initial: Readonly<Record<string, string>>) {
         values.delete(key);
       }),
   });
-  return { deleted, storage, values };
+  const memory = { deleted, storage, values, writes: 0 };
+  return memory;
 }
 
 describe("launch reads", () => {
@@ -298,6 +301,47 @@ describe("mobile connection catalog storage", () => {
       yield* TestClock.adjust("10 minutes");
       yield* store.close;
       expect(store.saves).toHaveLength(2);
+    }),
+  );
+
+  it.effect("writes nothing for a token that is no longer expected or has no machine", () =>
+    Effect.gen(function* () {
+      const memory = makeStorage({});
+      const catalog = yield* make().pipe(
+        Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
+      );
+      const environmentId = EnvironmentId.make("env-1");
+      const token = (accessToken: string) =>
+        new TokenStore.RemoteDpopAccessToken({
+          environmentId,
+          label: "Box",
+          endpoint: {
+            httpBaseUrl: "https://box.example.test",
+            wsBaseUrl: "wss://box.example.test",
+            providerKind: "cloudflare_tunnel",
+          },
+          accessToken,
+          expiresAtEpochMs: 1,
+          dpopThumbprint: "thumbprint",
+        });
+      const put = putRemoteDpopTokenIfUnchanged(catalog.update);
+      const savedToken = Effect.map(
+        catalog.read,
+        (document) => document.remoteDpopTokens[0]?.accessToken,
+      );
+
+      expect(yield* put(token("no-machine"), undefined)).toBe(false);
+      expect(memory.writes).toBe(0);
+      yield* catalog.update((document) => ({
+        ...document,
+        targets: [new RelayConnectionTarget({ environmentId, label: "Box" })],
+      }));
+      expect(yield* put(token("first"), undefined)).toBe(true);
+      expect(memory.writes).toBe(2);
+      expect(yield* put(token("late"), undefined)).toBe(false);
+      expect(yield* put(token("late"), "another")).toBe(false);
+      expect(memory.writes).toBe(2);
+      expect(yield* savedToken).toBe("first");
     }),
   );
 });

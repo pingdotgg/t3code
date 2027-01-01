@@ -385,6 +385,30 @@ export function markDpopTunnelFailedInCatalog(
   };
 }
 
+/** `putIfUnchanged` for an `update` that is atomic and writes nothing for an unchanged document. */
+export const putRemoteDpopTokenIfUnchanged =
+  <E>(
+    update: (
+      transform: (document: ConnectionCatalogDocument) => ConnectionCatalogDocument,
+    ) => Effect.Effect<void, E>,
+  ) =>
+  (token: TokenStore.RemoteDpopAccessToken, expectedAccessToken: string | undefined) =>
+    Effect.suspend(() => {
+      let saved = false;
+      return update((document) => {
+        const stored = document.remoteDpopTokens.find(
+          ({ environmentId }) => environmentId === token.environmentId,
+        );
+        const next =
+          stored?.accessToken === expectedAccessToken
+            ? putRemoteDpopTokenInCatalog(document, token)
+            : document;
+        // A removed machine keeps no token.
+        saved = next !== document;
+        return next;
+      }).pipe(Effect.map(() => saved));
+    });
+
 export function putRemoteDpopTokenInCatalog(
   document: ConnectionCatalogDocument,
   token: TokenStore.RemoteDpopAccessToken,

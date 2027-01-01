@@ -183,6 +183,47 @@ describe("IdentityProvider", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("names the sign-in of a plain session token only, and asks Clerk if it is live", () =>
+    Effect.gen(function* () {
+      const { clerk, identity, key } = yield* makeClerk();
+      const verify = (header: object, claims: object) =>
+        key.sign(header, claims).pipe(
+          Effect.flatMap(identity.verifySignInToken),
+          Effect.orElseSucceed(() => null),
+        );
+      const signIn = { userId: "user_1", signInId: "sess_1" };
+      const plain = { aud: undefined, sid: "sess_1" };
+      expect(yield* verify({ cat: SESSION }, plain)).toEqual(signIn);
+      expect(yield* verify({ cat: TEMPLATE }, plain)).toBeNull();
+      expect(yield* verify({ cat: SESSION }, { aud: undefined })).toBeNull();
+      expect(yield* verify({ cat: SESSION }, { ...plain, exp: NOW - 6 })).toBeNull();
+
+      const path = "/v1/sessions/sess_1";
+      const active = {
+        id: "sess_1",
+        user_id: "user_1",
+        status: "active",
+        expire_at: (NOW + 60) * 1_000,
+        abandon_at: (NOW + 60) * 1_000,
+      };
+      expect(yield* identity.isSignInLive(signIn)).toBe(false);
+      for (const [answer, live] of [
+        [active, true],
+        [{ ...active, status: "revoked" }, false],
+        [{ ...active, status: "ended" }, false],
+        [{ ...active, user_id: "user_2" }, false],
+        [{ ...active, expire_at: NOW * 1_000 }, false],
+        [{ ...active, abandon_at: NOW * 1_000 }, false],
+      ] as const) {
+        clerk.responses[path] = answer;
+        expect(yield* identity.isSignInLive(signIn)).toBe(live);
+      }
+      // An answer this relay can't read is no proof of a live sign-in.
+      clerk.responses[path] = { id: "sess_1" };
+      expect((yield* Effect.flip(identity.isSignInLive(signIn))).operation).toBe("get_session");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("picks up rotated keys and forgets retired ones without a fetch per token", () =>
     Effect.gen(function* () {
       const { build, clerk, key } = yield* makeClerk();

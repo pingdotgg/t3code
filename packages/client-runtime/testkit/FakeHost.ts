@@ -1,4 +1,9 @@
-import { AuthStandardClientScopes, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import {
+  AuthStandardClientScopes,
+  CONNECT_CREDENTIAL_QUERY_PARAM,
+  type AuthAccessTokenResult,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
 import { ClientActivityReportInput } from "@t3tools/contracts/background";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -264,6 +269,8 @@ export interface HostEndpointBehavior {
    * stays silent.
    */
   headerSockets: "ok" | "refused" | "ignored" | "closed" | "silent";
+  /** Whether a T3 Connect credential opens a socket. A refused one stays unspent. */
+  credentialSockets: "ok" | "refused";
   /** Hold WebSocket open silently (never fires `open`). */
   socketOpenSilent: boolean;
   /** Delay before firing `open` on new sockets. */
@@ -284,6 +291,7 @@ const defaultEndpointBehavior = (): HostEndpointBehavior => ({
   descriptorOverride: null,
   failSocketOpen: false,
   headerSockets: "ok",
+  credentialSockets: "ok",
   socketOpenSilent: false,
   socketOpenDelay: null,
   socketSilent: false,
@@ -814,6 +822,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     );
   };
 
+  const spentCredentials = new Set<string>();
+  const socketAccessTokens = new Map<FakeWebSocket, AuthAccessTokenResult>();
+
   const handleRpcFrame = (socket: FakeWebSocket, raw: string) => {
     const behavior = getBehavior(socket.origin);
     if (behavior.socketSilent) return;
@@ -932,6 +943,13 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       return;
     }
 
+    if (frame.tag === WS_METHODS.authTakeConnectAccessToken) {
+      const accessToken = socketAccessTokens.get(socket) ?? null;
+      socketAccessTokens.delete(socket);
+      socket.sendExitSuccess(frame.id, accessToken);
+      return;
+    }
+
     if (frame.tag === WS_METHODS.serverProbe) {
       const currentProbe = probeBehavior;
       if (currentProbe.mode === "silent") return;
@@ -985,6 +1003,30 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     });
     sockets.push(socket);
     Queue.offerUnsafe(socketChanges, undefined);
+
+    const credential = new URL(url).searchParams.get(CONNECT_CREDENTIAL_QUERY_PARAM);
+    if (credential !== null) {
+      const refused = behavior.credentialSockets === "refused" || spentCredentials.has(credential);
+      if (behavior.credentialSockets !== "refused") spentCredentials.add(credential);
+      if (refused) {
+        Effect.runForkWith(services)(
+          Effect.yieldNow.pipe(
+            Effect.andThen(Effect.sync(() => socket.failHandshake())),
+            Effect.forkIn(scope),
+          ),
+        );
+        return socket;
+      }
+      const issuedToken = `access-${++tokenCounter}-${options.environmentId}`;
+      issuedAccessTokens.set(issuedToken, { scopes: grantedScopes, tokenType: "DPoP" });
+      socketAccessTokens.set(socket, {
+        access_token: issuedToken,
+        issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+        token_type: "DPoP",
+        expires_in: 3_600,
+        scope: grantedScopes.join(" "),
+      });
+    }
 
     const headerSocket = headers === undefined ? "ok" : behavior.headerSockets;
     if (behavior.socketOpenSilent || headerSocket === "ignored") {
