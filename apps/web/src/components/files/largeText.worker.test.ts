@@ -171,6 +171,37 @@ it("shows a CP949 CSV as Korean instead of GB18030 Chinese", async () => {
   }
 });
 
+it("does not show Windows-1252 text as Chinese while it downloads", async () => {
+  const row = Uint8Array.from("Straße, Müller\n", (char) => char.charCodeAt(0));
+  const pages: string[][][] = [];
+  const failed = Promise.withResolvers<string | undefined>();
+  const worker = Object.assign(new EventTarget(), {
+    postMessage: (result: TextPreviewResult) => {
+      if (result.type === "page") pages.push(result.rows);
+      if (result.type === "error") failed.resolve(result.code);
+    },
+  });
+  vi.stubGlobal("self", worker);
+  const body = new ReadableStream({
+    start(controller) {
+      for (let chunk = 0; chunk < 3; chunk++)
+        controller.enqueue(Uint8Array.from({ length: 600 }, (_, i) => row[i % row.length]!));
+      controller.close();
+    },
+  });
+  vi.stubGlobal("fetch", async () => new Response(body));
+  try {
+    vi.resetModules();
+    await import("./largeText.worker");
+    const data = { type: "open", src: "/latin.txt", delimiter: null };
+    worker.dispatchEvent(new MessageEvent("message", { data }));
+    expect(await failed.promise).toBe("text-not-utf8");
+    expect(pages).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("pages plain text with a BOM, lone CRs and control bytes the same way as splitting it whole", async () => {
   const lines = `${"a\rb\nc\r\nd\te\n".repeat(PREVIEW_PAGE_ROWS)}last`;
   try {

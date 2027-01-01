@@ -280,10 +280,12 @@ function decodeBoundedText(bytes: Uint8Array, truncated: boolean) {
   try {
     const detector = createLegacyTextEncodingDetector();
     detector.push(bytes);
-    return decode(detector.encoding());
+    const legacy = detector.encoding();
+    if (legacy !== null) return decode(legacy);
   } catch {
-    throw new FilePreviewDecodeError({ code: "text-not-utf8" });
+    // A runtime without these decoders, or bytes that fit neither encoding.
   }
+  throw new FilePreviewDecodeError({ code: "text-not-utf8" });
 }
 
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
