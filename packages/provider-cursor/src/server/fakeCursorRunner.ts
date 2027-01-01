@@ -1,6 +1,7 @@
 import type { InteractionUpdate, RunResult } from "@cursor/sdk";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -53,6 +54,8 @@ export interface FakeCursorRunnerOptions {
   readonly readContextUsage?: CursorAgentSdk.CursorAgentSdkSession["readContextUsage"];
   readonly runCheckpointed?: CursorAgentSdk.CursorAgentSdkSession["runCheckpointed"];
   readonly rewindAfterRun?: CursorAgentSdk.CursorAgentSdkSession["rewindAfterRun"];
+  readonly readGoal?: CursorAgentSdk.CursorAgentSdkSession["readGoal"];
+  readonly clearGoal?: CursorAgentSdk.CursorAgentSdkSession["clearGoal"];
 }
 
 export const makeCursorRunner = (
@@ -80,6 +83,8 @@ export const makeCursorRunner = (
             ...(options.rewindAfterRun === undefined
               ? {}
               : { rewindAfterRun: options.rewindAfterRun }),
+            ...(options.readGoal === undefined ? {} : { readGoal: options.readGoal }),
+            ...(options.clearGoal === undefined ? {} : { clearGoal: options.clearGoal }),
             send: Effect.fn("CursorFake.send")(function* (sendInput) {
               const sendIndex = ++runCounter;
               const runId = `native-cursor-run-${sendIndex}`;
@@ -181,4 +186,28 @@ export const openCursorHarness = Effect.fn("CursorTest.openHarness")(function* (
     runtimePolicy,
   });
   return { workspace, instanceId, threadId, modelSelection, adapter, harness, thread };
+});
+
+/** Opens a new session on a stored thread, as T3 does after it released an idle one. */
+export const reopenCursorHarness = Effect.fn("CursorTest.reopenHarness")(function* (
+  previous: AdapterHarness.AdapterHarness,
+  stored: OrchestrationV2ProviderThread,
+) {
+  const harness = yield* AdapterHarness.open(
+    {
+      ...previous.adapter,
+      openSession: (input) =>
+        Effect.map(previous.adapter.openSession(input), (session) => ({
+          ...session,
+          ensureThread: () => session.resumeThread({ providerThread: stored }),
+        })),
+    },
+    {
+      threadId: previous.defaultThreadId,
+      providerSessionId: previous.session.providerSessionId,
+      modelSelection: previous.defaultModelSelection,
+      runtimePolicy: previous.defaultRuntimePolicy,
+    },
+  );
+  return { harness, thread: yield* harness.ensureThread() };
 });

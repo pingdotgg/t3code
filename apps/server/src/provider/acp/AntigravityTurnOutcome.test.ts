@@ -722,21 +722,26 @@ describe("watchAntigravityPromptOutcome", () => {
         );
 
         // agy writes the reply to field 1. Only whitespace there is blank; a missing field is not.
-        const outcomeOf = (payload: Uint8Array, steered = false) =>
+        const outcomeOf = (payload: Uint8Array, steered = false, retired = false) =>
           runRetired(
             [
               [USER_INPUT, 3, 0, Buffer.from("Continue")],
               [PLANNER_RESPONSE, 3, 0, payload],
             ],
             steered,
-            false,
+            retired,
           ).pipe(Effect.map(failureOf));
         const blank = protoField(1, Buffer.from("\n"));
         const thought = protoField(3, Buffer.from("Let me think."));
-        for (const steered of [false, true]) {
+        for (const [steered, retired] of [
+          [false, false],
+          [true, false],
+          [false, true],
+        ] as const) {
           const outcome = yield* outcomeOf(
             protoField(20, Buffer.concat([blank, thought])),
             steered,
+            retired,
           );
           assert.equal(outcome?.failure.code, "EMPTY_RESPONSE");
           assert.equal(outcome?.failure.retryable, true);
@@ -750,6 +755,89 @@ describe("watchAntigravityPromptOutcome", () => {
           assert.isUndefined(yield* outcomeOf(payload));
         }
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("replaces a session only after its stream drops twice before an answer", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversations, { recursive: true });
+      const text = Buffer.from("text");
+      const input = [USER_INPUT, 3, text] as const;
+      const answer = [PLANNER_RESPONSE, 3, text] as const;
+      const aborted = [PLANNER_RESPONSE, 7, text] as const;
+      // agy 1.6.7 with an API key; the adapter test covers the "stream reading error" wording.
+      const eof = [
+        ERROR_MESSAGE,
+        3,
+        Buffer.from(
+          "There was a network issue connecting to the server, please try again.\u0012>agent executor error: generating and executing: unexpected EOF",
+        ),
+      ] as const;
+      const answered = [input, answer];
+      const dropped = [input, aborted, eof];
+
+      /** Runs each prompt against one new session and returns the last one's failure. */
+      const lastFailure = (
+        sessionId: string,
+        prompts: ReadonlyArray<ReadonlyArray<readonly [number, number, Uint8Array]>>,
+        hasBackgroundWork = false,
+      ) =>
+        Effect.forEach(prompts, (steps, prompt) =>
+          Effect.gen(function* () {
+            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+            const database = new NodeSqlite.DatabaseSync(
+              path.join(conversations, `${sessionId}.db`),
+            );
+            try {
+              database.exec(
+                "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+              );
+              const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+              steps.forEach((step, index) => insert.run(prompt * 10 + index, ...step));
+            } finally {
+              database.close();
+            }
+            return failureOf(
+              yield* check(
+                { stopReason: "end_turn" },
+                { hasBackgroundWork: Effect.succeed(hasBackgroundWork) },
+              ),
+            );
+          }),
+        ).pipe(Effect.map((failures) => failures.at(-1)));
+
+      const first = yield* lastFailure("first-drop", [answered, dropped]);
+      assert.equal(first?.failure.code, "NETWORK_ERROR");
+      assert.equal(first?.threadDisposition, "reusable");
+      assert.isUndefined(first?.resumeWith, "an aborted planner step is not an answer");
+
+      const second = yield* lastFailure("second-drop", [answered, dropped, dropped]);
+      assert.equal(second?.failure.code, "NETWORK_ERROR");
+      assert.equal(second?.threadDisposition, "broken");
+
+      const midTurn = yield* lastFailure("mid-turn-drop", [
+        answered,
+        dropped,
+        [input, answer, aborted, eof],
+      ]);
+      assert.equal(midTurn?.threadDisposition, "reusable");
+      assert.equal(midTurn?.resumeWith, "continue");
+
+      const working = yield* lastFailure("working", [answered, dropped, dropped], true);
+      assert.equal(working?.threadDisposition, "reusable", "a restart would end the work");
+
+      for (const [sessionId, prompts] of [
+        ["never-answered", [dropped, dropped]],
+        ["answered-between", [answered, dropped, answered, dropped]],
+        ["compacted", [answered, dropped, [input, [CHECKPOINT, 3, text], aborted, eof]]],
+      ] as const) {
+        const failure = yield* lastFailure(sessionId, prompts);
+        assert.equal(failure?.threadDisposition, "reusable", sessionId);
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 
