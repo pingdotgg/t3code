@@ -251,9 +251,11 @@ function summarizeThreadRun(
         ? providerStarting(run, session, phase, providers)
         : {}
       : turnStatus === "pending" || turnStatus === "running"
-        ? phase === undefined || runHasProviderOutput(projection, run.id)
-          ? {}
-          : providerStarting(run, session, phase, providers)
+        ? phase === "thinking"
+          ? { thinking: true }
+          : phase === undefined || runHasProviderOutput(projection, run.id)
+            ? {}
+            : providerStarting(run, session, phase, providers)
         : { turnEnded: true }),
     ...(run.sourcePlanRef === undefined ? {} : { sourcePlanRef: run.sourcePlanRef }),
   };
