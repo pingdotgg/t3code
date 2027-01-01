@@ -195,6 +195,10 @@ const make = Effect.gen(function* () {
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
+    // The same deadline covers loading the thread, retries and any backup. If it expires
+    // during fallback, keep the original refusal and its reset guidance.
+    let refusal: TextGenerationError | undefined;
+    const { kind } = input;
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -273,8 +277,13 @@ const make = Effect.gen(function* () {
         ...(referencedTitles.length === 0 ? {} : { referencedThreadTitles: referencedTitles }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
-        ...(input.kind.type === "initial"
-          ? { threadModelSelection: initialRunModel(input.threadId, input.kind.messageId) }
+        ...(kind.type === "initial"
+          ? {
+              resolveNamingBackup: (failure: TextGenerationError) => {
+                refusal = failure;
+                return initialRunModel(input.threadId, kind.messageId);
+              },
+            }
           : {}),
         projectId: projection.thread.projectId,
       });
@@ -299,6 +308,7 @@ const make = Effect.gen(function* () {
         operation: "generateThreadTitle",
         responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
       }),
+      Effect.mapError((error) => refusal ?? error),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.interrupt

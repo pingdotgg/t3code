@@ -826,7 +826,7 @@ const make = Effect.gen(function* () {
             ...(message.context ? { context: message.context } : {}),
             modelSelection,
             projectId: input.projectId,
-            threadModelSelection: Effect.succeed(input.modelSelection),
+            resolveNamingBackup: () => Effect.succeed(input.modelSelection),
             responseTimeout: BRANCH_NAME_TIMEOUT,
           });
         },

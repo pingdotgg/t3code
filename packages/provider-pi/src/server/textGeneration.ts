@@ -37,7 +37,7 @@ const piTurnErrorDetail = (errorMessage: string | undefined) => {
 // Pi's own wording for a spent plan allowance. It also says "ChatGPT usage limit" for a plain
 // throttle, and only a real limit has a reset time.
 const PI_USAGE_LIMIT =
-  /(?:Go|Free)UsageLimitError|monthly (?:usage limit|Google AI Ultra allowance) reached|subscription_sharing_(?:workplace_individual_)?usage_limit_exceeded|ChatGPT usage limit\b.{0,80}Try again in ~\d+ min|reached (?:your monthly|today's) .{0,80}?(?:allowance|limit)/i;
+  /\binsufficient_quota\b|(?:Go|Free)UsageLimitError|monthly (?:usage limit|Google AI Ultra allowance) reached|subscription_sharing_(?:workplace_individual_)?usage_limit_exceeded|ChatGPT usage limit\b.{0,80}Try again in ~\d+ min|reached (?:your monthly|today's) .{0,80}?(?:allowance|limit)/i;
 
 export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* (
   piSettings: PiSettings,

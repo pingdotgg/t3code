@@ -492,7 +492,14 @@ describe("ThreadTitleRegenerationService", () => {
 
           const call = harness.generateThreadTitle.mock.calls[0]?.[0];
           assert.equal(call?.message, followUp ? "Try SQLite instead" : "");
-          assert.deepEqual(yield* call?.threadModelSelection ?? Effect.undefined, modelSelection);
+          const failure = new TextGenerationError({
+            operation: "generateThreadTitle",
+            detail: "Quota exhausted.",
+          });
+          assert.deepEqual(
+            yield* call?.resolveNamingBackup?.(failure) ?? Effect.undefined,
+            modelSelection,
+          );
           assert.equal(call?.forkSource?.title, "Seed title");
           assert.include(call?.forkSource?.history, "Move session storage from Redis to Postgres");
           assert.include(call?.forkSource?.history, "Sessions now persist in the Postgres");

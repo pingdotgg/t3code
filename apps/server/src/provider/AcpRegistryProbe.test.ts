@@ -713,27 +713,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
-  it.live.each([
-    { code: -32003, usageLimit: true },
-    { code: -32603, usageLimit: false },
-  ])("reports prompt error $code as a usage limit: $usageLimit", ({ code, usageLimit }) =>
-    Effect.gen(function* () {
-      const textGeneration = yield* makeAcpRegistryTextGeneration({
-        instanceId,
-        settings: localMockSettings,
-        environment: { ...process.env, T3_ACP_PROMPT_ERROR_CODE: String(code) },
-      });
-      const failure = yield* textGeneration
-        .generateThreadTitle({
-          cwd: process.cwd(),
-          message: "Generate a title",
-          modelSelection: { instanceId, model: "default" },
-        })
-        .pipe(Effect.flip);
-      expect(failure.usageLimit).toBe(usageLimit);
-    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
-  );
-
   it.live("times only the agent's answer, not its startup, against a response timeout", () =>
     Effect.gen(function* () {
       const generateBranchName = (env: Record<string, string>) =>
@@ -768,6 +747,27 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         _tag: "Failure",
         failure: { detail: "Timed out after 300 millis." },
       });
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
+  it.live.each([
+    { code: -32003, usageLimit: true },
+    { code: -32603, usageLimit: false },
+  ])("reports prompt error $code as a usage limit: $usageLimit", ({ code, usageLimit }) =>
+    Effect.gen(function* () {
+      const textGeneration = yield* makeAcpRegistryTextGeneration({
+        instanceId,
+        settings: localMockSettings,
+        environment: { ...process.env, T3_ACP_PROMPT_ERROR_CODE: String(code) },
+      });
+      const failure = yield* textGeneration
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Generate a title",
+          modelSelection: { instanceId, model: "default" },
+        })
+        .pipe(Effect.flip);
+      expect(failure.usageLimit).toBe(usageLimit);
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 

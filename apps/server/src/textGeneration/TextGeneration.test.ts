@@ -20,7 +20,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { expect } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 
 import * as Calls from "../../testkit/story/Calls.ts";
 import * as StubAdapter from "../../testkit/story/StubAdapter.ts";
@@ -131,6 +131,13 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
+    const original = new TextGenerationError({
+      operation: "generateThreadTitle",
+      detail: "Usage limit reached. Resets at 12:00.",
+      usageLimit: primaryState === "sharing limit",
+    });
+    const backup = makeRecordingTextGeneration(calls, JSON.stringify({ title: "Generated title" }));
+    const backupTitle = vi.spyOn(backup, "generateThreadTitle");
     const ids = refusal
       ? [primary, ProviderInstanceId.make("claudeAgent"), fallback]
       : [primary, fallback];
@@ -188,16 +195,15 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         enabled: true,
         snapshot: makeStaticSnapshot(snapshot),
         orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
-        textGeneration: makeRecordingTextGeneration(
-          calls,
-          instanceId === primary && refusal
-            ? new TextGenerationError({
-                operation: "generateThreadTitle",
-                detail: "Usage limit reached.",
-                usageLimit: primaryState === "sharing limit",
-              })
-            : JSON.stringify({ title: "Generated title" }),
-        ),
+        textGeneration:
+          instanceId === fallback
+            ? backup
+            : makeRecordingTextGeneration(
+                calls,
+                instanceId === primary && refusal
+                  ? original
+                  : JSON.stringify({ title: "Generated title" }),
+              ),
       };
     });
     const settingsLayer = ServerSettings.layerTest({
@@ -236,10 +242,14 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       ),
     );
     const generate = service.generateThreadTitle({
-      threadModelSelection: Effect.succeed(threadModelSelection),
+      resolveNamingBackup: () => Effect.succeed(threadModelSelection),
       cwd: "/tmp",
-      message: "hello",
-      linkedContext: "",
+      message: "hello ![private](t3-context://v1/image/private)",
+      attachments: [
+        { type: "image", id: "private", name: "private.png", mimeType: "image/png", sizeBytes: 42 },
+      ],
+      linkedContext: "Private issue",
+      forkSource: { title: "Private title", history: "Private history" },
       modelSelection:
         primaryState === "disabled, thread default model cannot generate text"
           ? threadDefault
@@ -263,7 +273,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           cwd: "/tmp",
           message: noCaption,
           modelSelection: selection,
-          threadModelSelection: Effect.succeed(threadModelSelection),
+          resolveNamingBackup: () => Effect.succeed(threadModelSelection),
           projectId,
         })
         .pipe(Effect.exit);
@@ -271,6 +281,22 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       expect(calls).toEqual(
         switches ? [selection, threadModelSelection, selection] : [selection, selection],
       );
+      if (switches) {
+        expect(backupTitle).toHaveBeenCalledWith({
+          cwd: "/tmp",
+          message: "hello",
+          modelSelection: threadModelSelection,
+        });
+        backupTitle.mockReturnValueOnce(
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateThreadTitle",
+              detail: "Backup failed.",
+            }),
+          ),
+        );
+        expect(yield* Effect.flip(generate)).toBe(original);
+      }
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));

@@ -16,8 +16,6 @@ import type * as AcpSchema from "effect-acp/schema";
 import type * as AcpCompat from "effect-acp/compat";
 
 const requestLogPath = process.env.T3_ACP_REQUEST_LOG_PATH;
-const promptErrorCode = process.env.T3_ACP_PROMPT_ERROR_CODE;
-const retainModel = process.env.T3_ACP_RETAIN_MODEL === "1";
 const listedAdditionalDirectory = process.env.T3_ACP_LIST_ADDITIONAL_DIRECTORY;
 const antigravityProfile = process.env.T3_ACP_ANTIGRAVITY === "1";
 const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
@@ -226,9 +224,14 @@ function modelState(): AcpCompat.SessionModelState {
 }
 
 const program = Effect.gen(function* () {
+  const retainModel =
+    (yield* Config.String("T3_ACP_RETAIN_MODEL").pipe(Config.withDefault(""))) === "1";
   // While the load reply is delayed, send one more replay update this often, like a long history.
   const loadReplayIntervalMs = yield* Config.Number("T3_ACP_LOAD_REPLAY_INTERVAL_MS").pipe(
     Config.withDefault(0),
+  );
+  const promptErrorCode = yield* Config.Number("T3_ACP_PROMPT_ERROR_CODE").pipe(
+    Config.withDefault(undefined),
   );
   const agent = yield* EffectAcpAgent.AcpAgent;
   const nativeCancelRequested = yield* Deferred.make<void>();
@@ -573,7 +576,7 @@ const program = Effect.gen(function* () {
       promptCount += 1;
       if (promptErrorCode !== undefined) {
         return yield* new AcpError.AcpRequestError({
-          code: Number(promptErrorCode),
+          code: promptErrorCode,
           errorMessage: "Mock prompt failure",
         });
       }

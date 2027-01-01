@@ -151,6 +151,8 @@ it.effect("keeps Pi's raw error text out of the error", () =>
 it.effect.each([
   ["You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min.", true],
   ['429: {"error":{"type":"GoUsageLimitError","message":"Weekly limit"}}', true],
+  ['429: {"error":{"code":"insufficient_quota"}}', true],
+  ['429: {"error":{"code":"rate_limit_exceeded","message":"Retry in 30s"}}', false],
   ["429: rate limit exceeded. Monthly Google AI Ultra allowance reached.", true],
   ["You have hit your ChatGPT usage limit.", false],
   ["429: Too Many Requests", false],
