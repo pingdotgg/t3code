@@ -54,6 +54,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -4747,6 +4748,49 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("[#70641] completes a turn whose prompt is still being sent during a reconnect", () =>
+    Effect.gen(function* () {
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const recovered = yield* Deferred.make<void>();
+      const gate = makeProviderReplayGate(["after-reconnect"]);
+      const [sent, accepted] = promptSeq("<any>", PROMPT_ID);
+      const { harness, thread } = yield* openResumed(
+        [
+          sent!,
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq(),
+          ...msgList([], { limit: "50" }),
+          modelSel(SESSION, "recovered"),
+          accepted!,
+          ev("session.execution.started", { sessionID: SESSION }, "after-reconnect"),
+          textEnded(ASSISTANT, "Hello"),
+          execOk(),
+          modelSel(SESSION, "after"),
+        ],
+        {
+          replayGate: gate,
+          beforeResponse: (path) =>
+            path.endsWith("/prompt") ? Deferred.await(recovered) : Effect.void,
+        },
+      ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
+      const modelIs = (model: string) =>
+        harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === model,
+        );
+      const starting = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+      yield* modelIs("opencode/recovered");
+      yield* Deferred.succeed(recovered, undefined);
+      const turn = yield* Fiber.join(starting);
+      gate.release("after-reconnect");
+      yield* modelIs("opencode/after");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(asstTexts(harness), ["Hello"]);
+      assert.lengthOf(offers, 0);
+    }),
+  );
+
   it.effect.each(["completed", "failed"] as const)(
     "retains a background child's question past a %s parent turn and lets cancel carry on",
     (status) =>
@@ -5736,6 +5780,105 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+    }),
+  );
+
+  it.effect("keeps MCP servers that sessions of one thread share until the last one unloads", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      const setDocs = (url: string) =>
+        setMcpSession(mcp, {
+          servers: [{ name: "docs", transport: { type: "http" as const, url, headers: [] } }],
+          disabledSkills: [],
+          fingerprint: url,
+        });
+      yield* setDocs("https://docs.example/mcp");
+      const t3 = { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK };
+      const docs = { server: "t3u-c26f2f1f-docs", "location[directory]": WORK };
+      const freshSession = "ses_fresh_context";
+      const turnOf = (sid: string, docsList = listMcp(docs.server, "connected")) => [
+        ...reqData("session.get", { sessionID: sid }, sessionInfo({ id: sid })),
+        ...openRequests([], [], sid),
+        ...activeSeq(),
+        ...req("rpc.call", "<any>", { output: null }),
+        ...req("job.list", { kind: "shell" }, { data: [] }),
+        ...req("session.update", "<any>"),
+        ...req("mcp.add", { ...t3, config: "<any>" }),
+        ...listMcp(t3.server, "connected"),
+        ...req("mcp.add", { ...docs, config: "<any>" }),
+        ...docsList,
+        ...req("session.instructions.entry.put", {
+          sessionID: sid,
+          key: "t3-code",
+          value: "<any>",
+        }),
+        ...promptSeq("<any>", undefined, sid),
+        execOk(sid),
+      ];
+      const requested: Array<string> = [];
+      const retrying = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+      const resume = yield* Deferred.make<void>();
+      const clock = yield* Clock.Clock;
+      // A retry without delay still yields on the real clock. Holds it there.
+      const heldRetry: typeof clock = Object.assign(Object.create(clock), {
+        sleep: (duration: Duration.Duration) =>
+          Duration.isZero(duration)
+            ? Effect.withFiber((fiber) => Deferred.succeed(retrying, fiber)).pipe(
+                Effect.andThen(Deferred.await(resume)),
+              )
+            : clock.sleep(duration),
+      });
+      const harness = yield* openHarness(
+        [
+          ...opening,
+          ...turnOf(SESSION, req("mcp.list", "<any>", { status: 500, body: { message: "busy" } })),
+          ...turnOf(freshSession),
+          ...req("mcp.remove", t3),
+          ...req("mcp.remove", docs),
+          ...turnOf(freshSession),
+          // The old session's late retry sends nothing before these, at shutdown.
+          ...req("mcp.remove", t3),
+          ...req("mcp.remove", docs),
+        ],
+        {
+          version: "2.2.6",
+          beforeResponse: (path) => Effect.sync(() => void requested.push(path)),
+        },
+      );
+      const now = yield* DateTime.now;
+      const old = yield* harness.ensureThread({
+        threadId,
+        existingProviderThread: baseProviderThread(now),
+      });
+      const started = yield* old
+        .startTurn("hi")
+        .pipe(Effect.provideService(Clock.Clock, heldRetry), Effect.forkScoped);
+      const retry = yield* Deferred.await(retrying);
+      yield* TestClock.adjust("6 seconds");
+      assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+      const openFresh = harness.ensureThread({
+        threadId,
+        existingProviderThread: baseProviderThread(now, {
+          id: ProviderThreadId.make("provider-thread:fresh-context"),
+          nativeThreadRef: {
+            driver: OPENCODE_PROVIDER,
+            nativeId: freshSession,
+            strength: "strong",
+          },
+        }),
+      });
+      const fresh = yield* openFresh;
+      assert.equal((yield* fresh.turn("hi")).terminal.status, "completed");
+      requested.length = 0;
+      yield* harness.session.unloadThread!({ providerThread: old.currentProviderThread() });
+      assert.deepEqual(requested, []);
+      yield* harness.session.unloadThread!({ providerThread: fresh.currentProviderThread() });
+      assert.lengthOf(requested, 2);
+      yield* setDocs("https://docs.example/edited");
+      assert.equal((yield* (yield* openFresh).turn("hi")).terminal.status, "completed");
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.await(retry);
     }),
   );
 
