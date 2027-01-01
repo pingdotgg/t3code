@@ -314,7 +314,7 @@ internal class ToolbarSearch(
   }
 
   /** Opens from [segment], the search button the field grows out of. */
-  fun open(segment: View) {
+  fun open(segment: View, initialText: String) {
     if (isOpen) return
     isOpen = true
     animator?.cancel()
@@ -340,9 +340,9 @@ internal class ToolbarSearch(
       it.alpha = 255
       toolbar.overlay.add(it)
     }
-    field.setText("")
     clear.visibility = View.INVISIBLE
     clear.alpha = 0f
+    setText(initialText)
     setProgress(0f)
     container.post {
       animate(0f, 1f, 260L) { done -> if (done) header?.let { toolbar.overlay.remove(it) } }

@@ -4,7 +4,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   excerptExpansionOldContents,
   excerptRows,
+  fileDiffExcerpt,
   fileDiffRows,
+  guideDiffFiles,
   rowsToPatch,
 } from "./reviewGuideTour.js";
 
@@ -107,6 +109,50 @@ describe("excerptRows", () => {
   });
 });
 
+describe("fileDiffExcerpt", () => {
+  const mixed = `diff --git a/routes.ts b/routes.ts
+--- a/routes.ts
++++ b/routes.ts
+@@ -2 +2 @@
+-old
++new
+@@ -5,0 +6,2 @@
++inserted
++also inserted
+@@ -9,2 +10,0 @@
+-removed
+-also removed
+@@ -15,2 +15,2 @@
+-before
+-before again
++after
++after again
+`;
+
+  it.each([
+    { name: "context and gaps", patch: PATCH },
+    { name: "one-sided hunks between replacements", patch: mixed },
+  ])("matches a slice of the full diff for $name", ({ patch }) => {
+    const file = parse(patch);
+    const all = fileDiffRows(file);
+    for (const side of ["old", "new"] as const) {
+      for (const [start, end] of [
+        [2, 15],
+        [6, 9],
+        [11, 12],
+        [15, 41],
+        [20, 30],
+      ] as const) {
+        const range = { side, start, end };
+        expect(fileDiffExcerpt(file, range)).toEqual({
+          rows: excerptRows(all, range),
+          total: all.length,
+        });
+      }
+    }
+  });
+});
+
 describe("rowsToPatch", () => {
   it.each([{ name: "LF slice", patch: PATCH, start: 10, end: 13 }, ...LINE_ENDING_CASES])(
     "cuts a slice that parses back to the same lines and numbers: $name",
@@ -165,4 +211,26 @@ describe("excerptExpansionOldContents", () => {
       expect(excerptExpansionOldContents(newContents, shown)).toBe(oldContents);
     },
   );
+});
+
+describe("guideDiffFiles", () => {
+  it("finds files by both names and keeps earlier pages' files as more load", () => {
+    const page = (patch: string) => ({ result: { patch, truncated: false, nextCursor: null } });
+    const first = page(PATCH);
+    const renamed = page(`diff --git a/old.ts b/new.ts
+similarity index 90%
+rename from old.ts
+rename to new.ts
+--- a/old.ts
++++ b/new.ts
+@@ -1 +1 @@
+-const a = 1;
++const a = 2;
+`);
+    const before = guideDiffFiles([first]);
+    const after = guideDiffFiles([first, page("not a diff"), renamed]);
+    expect([...after.keys()]).toEqual(["src/tray.ts", "new.ts", "old.ts"]);
+    expect(after.get("old.ts")).toBe(after.get("new.ts"));
+    expect(after.get("src/tray.ts")).toBe(before.get("src/tray.ts"));
+  });
 });

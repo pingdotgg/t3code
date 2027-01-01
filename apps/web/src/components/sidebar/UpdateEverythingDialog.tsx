@@ -193,7 +193,7 @@ function UpdateEverythingDialogContent({
         <ScrollArea scrollFade>
           <div className="flex flex-col gap-3 px-6 pb-4">
             {notes.map((note) => (
-              <p key={note} className="text-muted-foreground text-sm">
+              <p key={note} className="text-muted-foreground text-sm wrap-anywhere">
                 {note}
               </p>
             ))}

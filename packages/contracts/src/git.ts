@@ -52,7 +52,8 @@ const GitPushStepStatus = Schema.Literals([
 const GitBranchStepStatus = Schema.Literals(["created", "skipped_not_requested"]);
 const GitPrStepStatus = Schema.Literals(["created", "opened_existing", "skipped_not_requested"]);
 const VcsStatusChangeRequestState = Schema.Literals(["open", "closed", "merged"]);
-const GitPullRequestReference = TrimmedNonEmptyStringSchema;
+/** A number, URL or head branch, whose name may end in Unicode whitespace. */
+const GitPullRequestReference = GitRefName;
 const GitPullRequestState = Schema.Literals(["open", "closed", "merged"]);
 const GitPreparePullRequestThreadMode = Schema.Literals(["local", "worktree"]);
 export const GitRunStackedActionToastRunAction = Schema.Struct({
@@ -233,6 +234,7 @@ const VcsStatusLocalShape = {
   isRepo: Schema.Boolean,
   sourceControlProvider: Schema.optional(SourceControlProviderInfo),
   hasPrimaryRemote: Schema.Boolean,
+  hasOnlyOriginRemote: Schema.optional(Schema.Boolean),
   isDefaultRef: Schema.Boolean,
   refName: Schema.NullOr(GitRefName),
   headSha: Schema.optional(TrimmedNonEmptyString),
@@ -388,7 +390,7 @@ export const VcsPullResult = Schema.Struct({
 export type VcsPullResult = typeof VcsPullResult.Type;
 
 // Git stderr can echo credentials from argv and remote URLs. Only a fixed
-// reason reaches the error and its diagnostic suffix; newer, unknown reasons
+// reason and a missing worktree's folder reach the error; newer, unknown reasons
 // decode as absent through GitCommandError.
 export const GitCommandFailureReason = Schema.Literals([
   "authentication_failed",
@@ -418,6 +420,8 @@ export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitC
   stderrLength: Schema.optional(Schema.Number),
   outputLength: Schema.optional(Schema.Number),
   reason: ForwardCompatibleOptional(GitCommandFailureReason),
+  /** A temporary network failure: the same command can succeed later with nothing changed. */
+  retryable: Schema.optional(Schema.Boolean),
   detail: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {

@@ -21,7 +21,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpThreadReadPage } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+import { SECRET_FILE_NOTE, SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   expandAssistantCitationsForProvider,
@@ -389,6 +389,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           | "activeRunId"
           | "activityRunStatus"
           | "lastErrorClass"
+          | "lastErrorCode"
           | "usageLimitResetAt"
         > = {
           status: "running",
@@ -406,7 +407,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             providerInstanceId: parentInstanceId,
             childThreadId,
           },
-          { taskId: "legacy", kind: "command" },
+          { taskId: "legacy", kind: "command", description: "x\u007fy" },
+          { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
         ];
         const pullRequestLink = (
           number: number,
@@ -507,7 +509,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           const encoded = yield* encodeThreadRead(result);
           expect(encoded.thread.pendingBackgroundTasks).toEqual([
             { taskId: "task-subagent", runId: earlierRunId, kind: "subagent", childThreadId },
-            { taskId: "legacy", kind: "command" },
+            { taskId: "legacy", kind: "command", description: "x␡y" },
+            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
           ]);
           // Every page read must not repeat each linked PR, and an open PR shows whether it is watched.
           // A thread with many open PRs previews a few, watched first, then newest.
@@ -566,6 +569,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           shellState = {
             status: "failed",
             lastErrorClass: "usage_limit",
+            lastErrorCode: "refusal",
             usageLimitResetAt: "2099-01-01T00:00:00.000Z",
             latestRunId: activeRunId,
             activeRunId: null,
@@ -577,6 +581,13 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             lastErrorClass: "usage_limit",
             usageLimitResetAt: "2099-01-01T00:00:00.000Z",
           });
+          // A linked environment's workflow step decides by the code whether to try again.
+          expect(failed.thread.lastErrorCode).toBeUndefined();
+          const linked = yield* service.readThread(
+            { ...makeScope(), thread: undefined },
+            { threadId: parentThreadId },
+          );
+          expect((yield* encodeThreadRead(linked)).thread.lastErrorCode).toBe("refusal");
 
           currentRuns = [makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" })];
           shellState = {
@@ -990,7 +1001,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
           });
         const input = "echo /api/hooks/task/token\nprintf '😀'";
-        const output = "😀a".repeat(30_000);
+        // regression: #43474 a raw DEL broke the Claude thread that read it.
+        const output = `\u007f${"😀a".repeat(30_000)}`;
         const rows = Array.from({ length: 60 }, (_, position) =>
           makeTimelineRow({
             position,
@@ -1045,6 +1057,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(positions).toEqual(rows.map((row) => row.position));
 
           const redacted = input.replace("token", "[withheld]");
+          const shownOutput = output.replace("\u007f", "␡");
           const outsideScope = {
             ...makeScope(),
             thread: undefined,
@@ -1073,8 +1086,9 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             }
             expect(outputs.length).toBeGreaterThan(1);
             expect(inputs.join("")).toBe(redacted);
-            expect(outputs.join("")).toBe(output);
-            if (scope === outsideScope) expect(texts.join("")).toBe(`$ ${redacted}\n${output}`);
+            expect(outputs.join("")).toBe(shownOutput);
+            if (scope === outsideScope)
+              expect(texts.join("")).toBe(`$ ${redacted}\n${shownOutput}`);
             else expect(texts.every((text) => text === undefined)).toBe(true);
           }
 
@@ -1361,7 +1375,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             value: "482916",
             clientRequestId: "pin-1",
           });
-          expect(pasted.status).toBe("saved");
+          expect(pasted).toMatchObject({ status: "saved", note: SECRET_FILE_NOTE });
           expect("file" in pasted && typeof pasted.file === "string").toBe(true);
           expect(JSON.stringify(pasted)).not.toContain("482916");
           if ("file" in pasted && pasted.file !== undefined) {
@@ -1697,7 +1711,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         getRunCount: () => Effect.succeed(1),
         listActiveThreadPage: () =>
           Effect.succeed({ threads: [...threads.values()], total: threads.size }),
-        getShellSnapshot: () => Effect.succeed(makeShellSnapshot([...threads.values()])),
+        readShellSnapshot: () =>
+          Effect.succeed(Effect.succeed(makeShellSnapshot([...threads.values()]))),
         sendToThread: (input) => {
           sends.push(input.threadId);
           return Effect.succeed(makeSendResult(input, RunId.make("run-follow-up")));

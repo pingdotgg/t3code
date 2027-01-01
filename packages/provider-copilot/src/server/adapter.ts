@@ -1,3 +1,4 @@
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -30,7 +31,7 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { AgentScope } from "@t3tools/shared/AgentScope";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { matchSkillMentions } from "@t3tools/shared/composerInlineTokens";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -267,6 +268,8 @@ interface ThreadState {
   appThreadId: ThreadId;
   /** False until Copilot has the session, which it gets with the first turn. */
   created: boolean;
+  /** Copilot discards an unnamed session until its first prompt or explicit save. */
+  needsSave: boolean;
   session: CopilotSessionHandle | null;
   sessionKey: symbol;
   configKey: string;
@@ -298,7 +301,10 @@ interface ThreadState {
   readonly notices: Array<SideProblem>;
   taskRevision: number;
   readonly shells: Map<string, BackgroundShell>;
-  context: { readonly usedTokens: number; readonly maxTokens: number } | undefined;
+  /** Keeps its report time, so a turn that republishes it does not pass it off as new. */
+  context:
+    | { readonly usedTokens: number; readonly maxTokens: number; readonly updatedAt: string }
+    | undefined;
 }
 
 const protocolError = (
@@ -399,6 +405,8 @@ const refusesSandbox = ({ cause }: CopilotSdkError) =>
     `${errorText(cause)} ${JSON.stringify(typeof cause === "object" && cause !== null && "data" in cause ? cause.data : "")}`,
   );
 
+const MISSING_AUTH = "Session was not created with authentication info or custom provider";
+
 function turnFailure(
   data: CopilotEventOf<"session.error">["data"],
   now: DateTime.Utc,
@@ -406,8 +414,7 @@ function turnFailure(
   // Copilot reports a missing login as a generic model resolution error on the first prompt.
   if (
     data.errorCode === "no_account" ||
-    (data.errorType === "query" &&
-      data.message.includes("Session was not created with authentication info or custom provider"))
+    (data.errorType === "query" && data.message.includes(MISSING_AUTH))
   ) {
     return makeProviderFailure({
       class: "permission_error",
@@ -522,14 +529,44 @@ function knownCommand(known: ReadonlyArray<string>, name: string): string | unde
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+const SUPPRESS_INIT = /^\s*\/init\s+suppress\s*$/iu;
+
+const initSuppressCall = <A>(
+  operation: "sessions.save" | "commands.invoke",
+  call: () => Promise<A>,
+) =>
+  copilotCall(operation, call).pipe(
+    Effect.timeout(OPEN_TIMEOUT),
+    Effect.mapError((cause) => {
+      // The CLI is already running. ENOENT here can refer to a session or settings file.
+      if (
+        cause._tag === "CopilotSdkError" &&
+        cause.reason !== "request_failed" &&
+        cause.reason !== "not_installed"
+      ) {
+        return cause;
+      }
+      return new CopilotSdkError({
+        operation,
+        reason: operation === "sessions.save" ? "init_suppress_save" : "init_suppress_unconfirmed",
+        cause,
+      });
+    }),
+  );
+
 /**
  * A skill or one of Copilot's commands is a prompt only its runtime can write out, so it is asked to.
  * T3 composers insert `$name`; `/name` is Copilot's own form and counts only at the start.
  */
-const expandCommands = Effect.fnUntraced(function* (session: CopilotSessionHandle, text: string) {
+const expandCommands = Effect.fnUntraced(function* (
+  session: CopilotSessionHandle,
+  text: string,
+  inlineContextLength = 0,
+) {
   const command = /^\s*\/(\S+)(?:\s+([\s\S]*))?$/u.exec(text);
+  // Mentions in inline handoff history are history, not this turn's skill.
   const mentioned = new Set(
-    Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => match[2] ?? ""),
+    matchSkillMentions(text.slice(inlineContextLength)).map(({ name }) => name),
   );
   if (command === null && mentioned.size === 0) return text;
   const known = yield* copilotCall("commands.list", () => session.commandNames()).pipe(
@@ -629,6 +666,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         ...workspaceEnvironment(input.runtimePolicy, options.environment),
         // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
         T3CODE_THREAD_ID: input.threadId,
+        [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
       };
       const client = yield* sdk
         .open({ binaryPath: options.binaryPath, environment, cwd, threadId: input.threadId })
@@ -740,9 +778,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             status,
             startedAt: turn.startedAt,
             completedAt: settled ? now : null,
-            ...(state.context === undefined
-              ? {}
-              : { tokenUsage: { ...state.context, updatedAt: DateTime.formatIso(now) } }),
+            ...(state.context === undefined ? {} : { tokenUsage: state.context }),
             ...(!settled || usage === undefined
               ? {}
               : {
@@ -930,8 +966,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       ) {
         if (state.turn !== turn) return;
         yield* cancelTurnRequests(turn);
+        // Background agents outlive a failed answer, but not the Copilot process.
+        const keepsAgents = !lost && (turn.preserveBackgroundAgents || status === "failed");
         if (status !== "completed") {
-          yield* settleAgents(state, "interrupted", turn.lane, turn.preserveBackgroundAgents);
+          yield* settleAgents(state, "interrupted", turn.lane, keepsAgents);
         }
         yield* projection.settleLane(turn.lane, status);
         if (turn.compaction !== undefined) {
@@ -971,6 +1009,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           runOrdinal: turn.input.runOrdinal,
           threadDisposition: "reusable" as const,
           ...retainedRequests(turn),
+          ...(keepsAgents && [...state.agents.values()].some((agent) => agent.parent === turn.lane)
+            ? { childTurnsContinue: true as const }
+            : {}),
         };
         yield* emit(
           status === "failed"
@@ -988,10 +1029,6 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 ...terminal,
                 status,
                 failure: null,
-                ...(turn.preserveBackgroundAgents &&
-                [...state.agents.values()].some((agent) => agent.parent === turn.lane)
-                  ? { childTurnsContinue: true as const }
-                  : {}),
               },
         );
         state.turn = null;
@@ -1305,9 +1342,19 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           const finished = state.finishedAgents.get(agentId);
           if (event.type !== "user.message" || finished === undefined) return;
           state.finishedAgents.delete(agentId);
+          // The run that launched the agent may have stopped listening for its output.
+          if (state.turn !== null) {
+            state.turn.hasSubagents = true;
+            state.agentTurns.set(agentId, state.turn);
+          }
           state.agents.set(
             agentId,
-            yield* projection.reopenSubagent(finished, event.id, event.data.content),
+            yield* projection.reopenSubagent(
+              finished,
+              state.turn?.lane ?? finished.parent,
+              event.id,
+              event.data.content,
+            ),
           );
           // An answer already on its way can still list the agent as idle.
           return yield* readTasks(state);
@@ -1662,7 +1709,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   : {}),
               }
             : null,
-          failed ? yield* host.settings.get.pipe(Effect.orElseSucceed(() => undefined)) : undefined,
+          failed
+            ? { settings: yield* host.settings.get.pipe(Effect.orElseSucceed(() => undefined)) }
+            : undefined,
         );
       });
 
@@ -1715,6 +1764,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         const message = event.type === "user.message" ? event.data : undefined;
         const clientTurnId = message?.clientTurnId;
+        // A hook can refuse a sent prompt before Copilot records it.
+        if (clientTurnId !== undefined) state.needsSave = false;
         if (clientTurnId !== undefined && state.droppedSteers.delete(clientTurnId)) {
           const { session, turn } = state;
           if (turn?.prompted && !turn.compacting) {
@@ -1739,6 +1790,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           state.context = {
             usedTokens: event.data.currentTokens,
             maxTokens: event.data.tokenLimit,
+            updatedAt: DateTime.formatIso(yield* DateTime.now),
           };
         }
         if (state.discarding) {
@@ -2301,8 +2353,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           ? []
           : yield* copilotCall("agents.discover", () => client.projectAgentServers(config.cwd));
         const models = yield* readModels;
+        // A replacement session can still be empty after an earlier run in the app thread.
         const neverRan =
-          state.providerThread.firstRunOrdinal === null && state.providerThread.forkedFrom === null;
+          state.needsSave ||
+          (state.providerThread.firstRunOrdinal === null &&
+            state.providerThread.forkedFrom === null);
         // Events can arrive before the call that opens the session returns.
         state.sessionKey = sessionKey;
         state.companyRules = Deferred.makeUnsafe();
@@ -2328,7 +2383,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               ).pipe(
                 Effect.catchIf(
                   (error) => error.reason === "session_missing" && neverRan,
-                  () => create,
+                  () => {
+                    state.needsSave = true;
+                    return create;
+                  },
                 ),
               )
             : create;
@@ -2408,6 +2466,15 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               ...inference,
               ...(isAuto && !keepsTier ? { autoTier } : {}),
             }),
+          ).pipe(
+            Effect.mapError((error) => {
+              const { operation, reason, cause } = error;
+              return isAuto &&
+                reason === "request_failed" &&
+                errorText(cause).includes(MISSING_AUTH)
+                ? new CopilotSdkError({ operation, reason: "not_signed_in", cause })
+                : error;
+            }),
           );
           if (isAuto) state.choseTier = chosenTier !== undefined;
           state.applied.model = model;
@@ -2476,6 +2543,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             providerThread,
             appThreadId,
             created,
+            needsSave: !created,
             session: null,
             sessionKey: Symbol(nativeId),
             configKey: "",
@@ -2542,8 +2610,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const resolveMessage = Effect.fnUntraced(function* (
         session: CopilotSessionHandle,
         message: ProviderAdapter.ProviderAdapterTurnMessage,
+        inlineContextLength?: number,
       ) {
-        const text = yield* expandCommands(session, message.text);
+        const text = yield* expandCommands(session, message.text, inlineContextLength);
         const prompt = yield* providerMessageTextWithAttachmentPaths({
           text,
           attachments: message.attachments,
@@ -2588,19 +2657,28 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             { reason: "previous_turn_active" },
           );
         }
-        const session = yield* load(state, turnInput.modelSelection, turnInput.runtimePolicy);
         const { message } = turnInput;
         const instructions = turnInput.resume === true ? undefined : compactInstructions(message);
         const compacting = compactOnly || instructions !== undefined;
         const adopts =
           !compacting && message.createdBy === "agent" && message.creationSource === "provider";
+        const suppressInit =
+          !adopts && !compacting && !turnInput.resume && SUPPRESS_INIT.test(message.text);
+        if (suppressInit && message.attachments.length > 0) {
+          return yield* new CopilotSdkError({
+            operation: "commands.invoke",
+            reason: "init_suppress_attachments",
+          });
+        }
+        const session = yield* load(state, turnInput.modelSelection, turnInput.runtimePolicy);
         yield* applySettings(state, session, turnInput.modelSelection, turnInput.runtimePolicy);
         const prompt =
-          adopts || compacting
+          adopts || compacting || suppressInit
             ? undefined
             : yield* resolveMessage(
                 session,
                 turnInput.resume === true ? { ...message, text: RESUME_PROMPT } : message,
+                turnInput.inlineContextLength,
               );
         const { wake } = state;
         // Only stored events can be rewound to, so an ephemeral one cannot name the turn.
@@ -2651,6 +2729,14 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           preserveBackgroundAgents: false,
         };
         if (turnInput.onPromptOffer !== undefined) yield* turnInput.onPromptOffer;
+        // Save first so an interrupted save leaves the preference untouched.
+        if (suppressInit && state.needsSave) {
+          yield* initSuppressCall("sessions.save", () => client.saveSession(state.nativeId));
+          state.needsSave = false;
+        }
+        const reply = suppressInit
+          ? yield* initSuppressCall("commands.invoke", () => session.suppressInitSuggestion())
+          : undefined;
         state.turn = turn;
         if (prompt !== undefined) {
           yield* copilotCall("session.send", () =>
@@ -2676,6 +2762,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         yield* publishThread(state);
         for (const { id, message } of state.notices.splice(0)) {
           yield* projection.emitNotice(turn.lane, id, message);
+        }
+        if (reply !== undefined) {
+          yield* projection.completeText(turn.lane, "assistant", "command", reply);
+          return yield* settleTurn(state, turn);
         }
         if (compacting) {
           yield* copilotCall("history.compact", () =>
@@ -2774,33 +2864,62 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               Effect.ignore({ log: true }),
             );
 
+      /** Copilot does not always report a cancelled shell, so its task list is read again. */
+      const cancelShells = (state: ThreadState) =>
+        state.shells.size === 0
+          ? Effect.void
+          : Effect.forEach(
+              [...state.shells.keys()],
+              (id) => stopTask(state, id).pipe(Effect.ignore({ log: true })),
+              { concurrency: "unbounded", discard: true },
+            ).pipe(
+              Effect.andThen(Effect.suspend(() => readTasks(state))),
+              Effect.forkIn(scope),
+              Effect.asVoid,
+            );
+
       const stopBackgroundWork = Effect.fnUntraced(function* (state: ThreadState) {
         yield* endShells(state);
         yield* settleAgents(state, "interrupted");
         yield* interruptCommands(state);
-        yield* cancelTasks(state, [...state.shells.keys()]);
+        yield* cancelShells(state);
         yield* dropWake(state);
       });
 
       /** Files are restored once this returns, so nothing may still be writing to them. */
       const confirmBackgroundWorkStopped = Effect.fnUntraced(function* (state: ThreadState) {
         const { session } = state;
-        const ids = [...state.agents.keys(), ...state.shells.keys()];
-        if (session === null || ids.length === 0) return;
+        if (session === null) return;
         yield* endShells(state);
-        const unconfirmed = yield* Effect.filter(
-          ids,
-          (id) => stopTask(state, id).pipe(Effect.isFailure),
+        const readRunning = copilotCall("tasks.list", () => session.tasks()).pipe(
+          Effect.timeout(INTERRUPT_TIMEOUT_MS),
+          Effect.map((tasks) =>
+            tasks.flatMap(({ id, status }) => (status === "running" ? id : [])),
+          ),
+        );
+        // A shell can run before the first task list that names it has been handled.
+        const running = yield* readRunning;
+        const stopped = yield* Effect.filter(
+          running,
+          (id) => stopTask(state, id).pipe(Effect.isSuccess),
           { concurrency: "unbounded" },
         );
-        if (unconfirmed.length === 0) return;
-        // Work that ended by itself cannot be cancelled either.
-        const tasks = yield* copilotCall("tasks.list", () => session.tasks());
-        if (tasks.some(({ id, status }) => status === "running" && unconfirmed.includes(id))) {
+        // Work that ended by itself cannot be cancelled, and an agent can start more until it stops.
+        if (running.length > 0 && (yield* readRunning).some((id) => !stopped.includes(id))) {
           return yield* protocolError(
             "GitHub Copilot did not stop its background work, so nothing was rewound. Try again.",
           );
         }
+        yield* Effect.forEach(
+          new Set([...state.shells.keys(), ...running]),
+          (id) => projection.settleBackgroundCommand(id, { interrupted: true }),
+          { discard: true },
+        );
+        // A list requested before the shells ended must not bring them back.
+        state.taskRevision += 1;
+        if (state.shells.size === 0) return;
+        state.shells.clear();
+        yield* publishThread(state);
       });
 
       const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -2931,7 +3050,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   turn.interrupted ||
                   turn.compacting ||
                   // Declined, it runs as a turn of its own once this one ends.
-                  compactInstructions(steer.message) !== undefined
+                  compactInstructions(steer.message) !== undefined ||
+                  SUPPRESS_INIT.test(steer.message.text)
                 ) {
                   return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                     driver: COPILOT_PROVIDER,
@@ -2980,6 +3100,16 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 }
                 turn.interrupted = true;
                 turn.preserveBackgroundAgents = !stopsAll;
+                for (const { request, lane, agent } of pendingRequests.values()) {
+                  if (
+                    lane === turn.lane &&
+                    agent?.background !== true &&
+                    request.item.type === "approval_request" &&
+                    request.toolCallId !== undefined
+                  ) {
+                    projection.markStoppedAwaitingApproval(agent?.lane ?? lane, request.toolCallId);
+                  }
+                }
                 yield* cancelTurnRequests(turn);
                 // Copilot ignores an early abort. Its user.message event delivers a pending Stop.
                 if (turn.prompted) yield* interruptAnswer(session, turn);

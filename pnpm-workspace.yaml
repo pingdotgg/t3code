@@ -26,7 +26,7 @@ allowBuilds:
   objc-js: false
   # Ships CPU prebuilds; its postinstall downloads CUDA providers on linux x64.
   onnxruntime-node: false
-  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz": true
+  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-1a94b2c9.tgz": true
   protobufjs: false
   sharp: true
   utf-8-validate: false
@@ -56,6 +56,7 @@ catalog:
   "@effect/platform-bun": 4.2.0
   "@effect/platform-node": 4.2.0
   "@effect/platform-node-shared": 4.2.2
+  "@effect/sql-d1": 4.2.1
   "@effect/sql-pg": 4.2.0
   "@effect/sql-sqlite-do": 4.2.0
   "@effect/vitest": 4.2.0
@@ -98,8 +99,8 @@ catalog:
   tailwindcss: 4.3.3
   tldts: 7.4.2
   undici: 8.12.4
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
-  vite-plus: 1.9.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
+  vite-plus: 1.12.0
   ws: 8.22.0
   yaml: ^2.9.0
   # Markdown pipeline: the server counts find matches with the same parser the
@@ -136,6 +137,7 @@ overrides:
   alchemy: "catalog:"
   expo-audio: 58.0.12
   expo-camera: 58.0.14
+  expo-document-picker: 58.0.5
   expo-image-manipulator: 58.0.16
   expo-network: 58.0.5
   "@clerk/expo-native-components": 1.1.3
@@ -149,8 +151,10 @@ overrides:
   "@react-native-menu/menu": 2.0.0
   "@react-navigation/native-stack": 7.21.0
   dbus-next: 0.10.2
+  playwright-core: 1.64.1
   node-pty: 1.2.0-beta.15
   prosemirror-view: 1.42.3
+  "@e2e-dev/core": 0.24.0
   "@vitest/browser": 5.1.2
   react-native-gesture-handler: 3.5.0
   react-native-reanimated: 4.8.0
@@ -179,6 +183,9 @@ overrides:
   # The dbus-next patch drops usocket from the package, but pnpm resolves from the
   # registry manifest, so the edge has to be cut here as well.
   "dbus-next>usocket": "-"
+  # gt-react-native pulls this in, and pnpm names its folder after every peer. Expo hashes that
+  # path, so with Vite in it each Vite upgrade changes the mobile fingerprint and stops OTAs.
+  "@generaltranslation/web>vite": "-"
   # The SDK always receives the user's Claude executable, so its bundled binaries are unused.
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-x64": "-"
@@ -250,6 +257,8 @@ overrides:
   "ws@^8": "catalog:"
   vite: "catalog:"
   vite-plus: "catalog:"
+  # Oxfmt 0.84 reformats every Astro page. Drop this to take it in a change of its own.
+  "vite-plus>oxfmt": 0.81.0
   yaml: "catalog:"
   # @vercel/routing-utils pins exactly 6.1.0, which has a ReDoS advisory (GHSA-9wv6-86v2-598j).
   "@vercel/routing-utils>path-to-regexp": 6.3.0
@@ -276,6 +285,7 @@ patchedDependencies:
   mdast-util-math@3.0.0: patches/mdast-util-math@3.0.0.patch
   micromark-extension-llm-math@3.1.0: patches/micromark-extension-llm-math@3.1.0.patch
   "@legendapp/list@3.9.0": patches/@legendapp__list@3.9.0.patch
+  micromark-extension-gfm-autolink-literal@2.1.0: patches/micromark-extension-gfm-autolink-literal@2.1.0.patch
   micromark-extension-gfm-table@2.1.1: patches/micromark-extension-gfm-table@2.1.1.patch
   micromark@4.0.2: patches/micromark@4.0.2.patch
   micromark-core-commonmark@2.0.3: patches/micromark-core-commonmark@2.0.3.patch
@@ -285,6 +295,7 @@ patchedDependencies:
   expo-camera@58.0.14: patches/expo-camera@58.0.14.patch
   expo-image-manipulator@58.0.16: patches/expo-image-manipulator@58.0.16.patch
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
+  expo-document-picker@58.0.5: patches/expo-document-picker@58.0.5.patch
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
   "@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch
   "@alchemy.run/test@2.0.0-beta.88": patches/@alchemy.run__test@2.0.0-beta.88.patch
@@ -305,6 +316,8 @@ patchedDependencies:
   "@react-native-menu/menu@2.0.0": patches/@react-native-menu__menu@2.0.0.patch
   "@react-navigation/native-stack@7.21.0": patches/@react-navigation%2Fnative-stack@7.21.0.patch
   dbus-next@0.10.2: patches/dbus-next@0.10.2.patch
+  # Bounds page snapshots inside the page, so a large one is not serialized and sent to be cut.
+  playwright-core@1.64.1: patches/playwright-core@1.64.1.patch
   node-pty@1.2.0-beta.15: patches/node-pty@1.2.0-beta.15.patch
   react-native-gesture-handler@3.5.0: patches/react-native-gesture-handler@3.5.0.patch
   # Screens v5 stack, split and tab screens leave at once, like legacy screens. Exiting animations
@@ -341,6 +354,10 @@ patchedDependencies:
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
   # https://github.com/vitest-dev/vitest/issues/10166
   "@vitest/browser@5.1.2": patches/@vitest__browser@5.1.2.patch
+  # Windows: stopping the app command killed only its first process, so every scenario run left the
+  # server and Vite running and the next one failed on their locked T3 home. Drop this once e2e ships
+  # https://github.com/e2e-inc/e2e/pull/4445
+  "@e2e-dev/core@0.24.0": patches/@e2e-dev__core@0.24.0.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
   "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
@@ -370,6 +387,9 @@ patchedDependencies:
   # Small compressed messages skip libuv's thread pool, so slow file reads no longer hold up
   # pings and other short RPC messages.
   ws@8.22.0: patches/ws@8.22.0.patch
+  # A hover trigger whose `render` switches element (a disabled button in a span, a row that becomes a
+  # button) moves its native hover listeners to the new node; its tooltip never opened again before.
+  "@base-ui/react@1.9.0": patches/@base-ui__react@1.9.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -408,14 +428,14 @@ publicHoistPattern:
 
 minimumReleaseAgeExclude:
   - "@legendapp/list@3.9.0"
-  - "@effect/tsgo-darwin-arm64@0.76.2"
-  - "@effect/tsgo-darwin-x64@0.76.2"
-  - "@effect/tsgo-linux-arm64@0.76.2"
-  - "@effect/tsgo-linux-arm@0.76.2"
-  - "@effect/tsgo-linux-x64@0.76.2"
-  - "@effect/tsgo-win32-arm64@0.76.2"
-  - "@effect/tsgo-win32-x64@0.76.2"
-  - "@effect/tsgo@0.76.2"
+  - "@effect/tsgo-darwin-arm64@0.80.0"
+  - "@effect/tsgo-darwin-x64@0.80.0"
+  - "@effect/tsgo-linux-arm64@0.80.0"
+  - "@effect/tsgo-linux-arm@0.80.0"
+  - "@effect/tsgo-linux-x64@0.80.0"
+  - "@effect/tsgo-win32-arm64@0.80.0"
+  - "@effect/tsgo-win32-x64@0.80.0"
+  - "@effect/tsgo@0.80.0"
   - "@anthropic-ai/claude-agent-sdk@0.3.326"
   - "@pierre/diffs@1.7.0-beta.4"
   - "@pierre/highlights@0.5.0"
@@ -435,16 +455,16 @@ minimumReleaseAgeExclude:
   - "@effect/sql-sqlite-do@4.2.0"
   - "@effect/vitest@4.2.0"
   - effect@4.2.2
-  - "@voidzero-dev/vite-plus-core@8.4.0"
-  - "@voidzero-dev/vite-plus-darwin-arm64@1.9.0"
-  - "@voidzero-dev/vite-plus-darwin-x64@1.9.0"
-  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.9.0"
-  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.9.0"
-  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.9.0"
-  - "@voidzero-dev/vite-plus-linux-x64-musl@1.9.0"
-  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.9.0"
-  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.9.0"
-  - vite-plus@1.9.0
+  - "@voidzero-dev/vite-plus-core@8.4.5000"
+  - "@voidzero-dev/vite-plus-darwin-arm64@1.12.0"
+  - "@voidzero-dev/vite-plus-darwin-x64@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-x64-musl@1.12.0"
+  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.12.0"
+  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.12.0"
+  - vite-plus@1.12.0
   - "@clerk/clerk-js@6.50.4"
   - "@clerk/electron@0.1.28"
   - "@clerk/expo-native-components@1.1.3"

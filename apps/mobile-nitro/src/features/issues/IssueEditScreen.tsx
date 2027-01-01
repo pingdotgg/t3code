@@ -69,7 +69,7 @@ export function IssueEditScreen() {
       return;
     }
     refreshIssueLists(target.environmentId);
-    navigation.goBack();
+    if (navigation.isFocused()) navigation.goBack();
   };
 
   return (

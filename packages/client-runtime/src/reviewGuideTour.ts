@@ -1,5 +1,9 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
+import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
+import type {
+  PullRequestDiffResult,
+  PullRequestReviewThread,
+} from "@t3tools/contracts/pullRequest";
 import type {
   PullRequestReviewGuideExcerpt,
   PullRequestReviewGuideResult,
@@ -85,6 +89,36 @@ export function stepTourPosition(current: number, delta: 1 | -1, stopCount: numb
   return Math.max(Math.min(current + delta, stopCount - 1), 0);
 }
 
+const diffPageFiles = new WeakMap<PullRequestDiffResult, ReadonlyArray<FileDiffMetadata>>();
+
+function parseDiffPage(result: PullRequestDiffResult): ReadonlyArray<FileDiffMetadata> {
+  let files = diffPageFiles.get(result);
+  if (files === undefined) {
+    try {
+      files = parsePatchFiles(result.patch).flatMap((patch) => patch.files);
+    } catch {
+      // A page that does not parse leaves its excerpts on the "not in the loaded diff" note.
+      files = [];
+    }
+    diffPageFiles.set(result, files);
+  }
+  return files;
+}
+
+/** The loaded files by path and former path. Each page is parsed once, however many follow it. */
+export function guideDiffFiles(
+  pages: ReadonlyArray<{ readonly result: PullRequestDiffResult }>,
+): ReadonlyMap<string, FileDiffMetadata> {
+  const files = new Map<string, FileDiffMetadata>();
+  for (const page of pages) {
+    for (const file of parseDiffPage(page.result)) {
+      files.set(file.name, file);
+      if (file.prevName) files.set(file.prevName, file);
+    }
+  }
+  return files;
+}
+
 export function stopFilePaths(stop: PullRequestReviewGuideStop): ReadonlyArray<string> {
   return [
     ...new Set([
@@ -123,8 +157,13 @@ export interface DiffRow {
 }
 
 export function fileDiffRows(file: FileDiffMetadata): ReadonlyArray<DiffRow> {
+  return rowsForHunks(file, 0, file.hunks.length - 1);
+}
+
+function rowsForHunks(file: FileDiffMetadata, first: number, last: number) {
   const rows: DiffRow[] = [];
-  file.hunks.forEach((hunk, hunkIndex) => {
+  for (let hunkIndex = first; hunkIndex <= last; hunkIndex += 1) {
+    const hunk = file.hunks[hunkIndex]!;
     let oldAt = hunk.deletionStart;
     let newAt = hunk.additionStart;
     for (const content of hunk.hunkContent) {
@@ -169,13 +208,34 @@ export function fileDiffRows(file: FileDiffMetadata): ReadonlyArray<DiffRow> {
         newAt += 1;
       }
     }
-  });
+  }
   return rows;
+}
+
+type ExcerptRange = Pick<PullRequestReviewGuideExcerpt, "side" | "start" | "end">;
+
+/** Count all displayed rows, but only build the hunks needed for this excerpt. */
+export function fileDiffExcerpt(file: FileDiffMetadata, excerpt: ExcerptRange) {
+  let first = file.hunks.length;
+  let last = -1;
+  let total = 0;
+  for (let index = 0; index < file.hunks.length; index += 1) {
+    const hunk = file.hunks[index]!;
+    total += hunk.unifiedLineCount;
+    const start = excerpt.side === "new" ? hunk.additionStart : hunk.deletionStart;
+    const count = excerpt.side === "new" ? hunk.additionCount : hunk.deletionCount;
+    if (count > 0 && start <= excerpt.end && start + count > excerpt.start) {
+      first = Math.min(first, index);
+      last = index;
+    }
+  }
+  // Keep intervening hunks even when they only contain lines on the opposite side.
+  return { rows: excerptRows(rowsForHunks(file, first, last), excerpt), total };
 }
 
 export function excerptRows(
   rows: ReadonlyArray<DiffRow>,
-  excerpt: Pick<PullRequestReviewGuideExcerpt, "side" | "start" | "end">,
+  excerpt: ExcerptRange,
 ): ReadonlyArray<DiffRow> {
   const lineOf = (row: DiffRow) => (excerpt.side === "new" ? row.newLine : row.oldLine);
   const inRange = (row: DiffRow) => {

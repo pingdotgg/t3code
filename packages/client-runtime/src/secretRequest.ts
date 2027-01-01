@@ -168,6 +168,11 @@ export function secretRequestLink(item: Pick<SecretRequestItem, "url" | "reason"
   return requestLink(item.url, item.url === undefined ? reasonLinks(item.reason) : []);
 }
 
+/** Every distinct link a reason shows, in order. */
+export function secretRequestReasonLinks(reason: string): ReadonlyArray<string> {
+  return [...new Set(reasonLinks(reason).map((link) => link.href))];
+}
+
 /** Match normalized destinations, but split at the original spelling in the reason. */
 export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "reason">) {
   const reason = item.reason.trim();

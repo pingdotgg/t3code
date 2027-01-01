@@ -329,8 +329,8 @@ export function readHtmlRenderContentHeight(data: unknown) {
 const GROWTH_PAUSE_MS = 300;
 
 /**
- * Holds the frame of a page that chases its height: for good once it keeps changing direction, or
- * until it shrinks or changes width once it keeps growing. A chasing page is quiet while the frame
+ * Holds the frame of a page that chases its height until its width changes: once it keeps changing
+ * direction, or until it shrinks once it keeps growing. A chasing page is quiet while the frame
  * pauses and grows right after; the second pause is longer, so steady growth cannot match both.
  */
 export function htmlRenderHeightFollower() {
@@ -348,13 +348,22 @@ export function htmlRenderHeightFollower() {
     const paused = pause !== undefined;
     clearTimeout(pause);
     pause = undefined;
-    if (flipHeld) return apply(previous!);
     // Changes count as the frame shows them, so a page past the fit cap is never held.
     const height = clampHtmlRenderFitHeight(reported);
+    if (width !== previousWidth) {
+      previousWidth = width;
+      direction = 0;
+      flips = [];
+      flipHeld = false;
+      grows = [];
+      chases = 0;
+      resumedAt = -Infinity;
+      previous = height;
+      return apply(height);
+    }
+    if (flipHeld) return apply(previous!);
     const shown = previous ?? height;
     const next = Math.sign(height - shown);
-    const resized = width !== previousWidth;
-    previousWidth = width;
     if (next !== 0 && next === -direction) {
       flips = [...flips.filter((at) => now - at < 1000), now];
       flipHeld = flips.length >= 4;
@@ -364,7 +373,7 @@ export function htmlRenderHeightFollower() {
       previous = Math.max(height, shown);
       return apply(previous);
     }
-    if (resized || next < 0 || paused) {
+    if (next < 0 || paused) {
       grows = [];
       chases = 0;
     } else if (next > 0) {
@@ -684,7 +693,7 @@ export function readHtmlRenderSelection(data: unknown) {
   const { jsonrpc, method, params } = data as Record<string, unknown>;
   if (jsonrpc !== "2.0" || method !== SELECTION_METHOD) return undefined;
   if (typeof params !== "object" || params === null) return undefined;
-  const { text, left, top, bottom } = params as Record<string, unknown>;
+  const { text, left, right, top, bottom } = params as Record<string, unknown>;
   if (
     typeof text !== "string" ||
     text.length > 8001 ||
@@ -696,5 +705,21 @@ export function readHtmlRenderSelection(data: unknown) {
     !Number.isFinite(bottom)
   )
     return undefined;
-  return text.trim() ? { text, left, top, bottom } : null;
+  if (!text.trim()) return null;
+  return {
+    text,
+    left,
+    // Older servers inject a script that does not report it.
+    right: typeof right === "number" && Number.isFinite(right) ? right : undefined,
+    top,
+    bottom,
+  };
+}
+
+/** Whether a selection message was sent because the page scrolled, not because it lost focus. */
+export function isHtmlRenderSelectionScrolled(data: unknown): boolean {
+  return (
+    readHtmlRenderSelection(data) === null &&
+    (data as { params: Record<string, unknown> }).params.scrolled === true
+  );
 }
