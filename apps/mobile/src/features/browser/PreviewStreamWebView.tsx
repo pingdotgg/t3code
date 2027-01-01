@@ -12,6 +12,7 @@ import {
   type PreviewStreamInput,
   type PreviewStreamSelectMenu,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import {
@@ -37,6 +38,7 @@ import { removePickerCacheFiles } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { usePreviewStreamAccess } from "../../state/preview";
+import { useEnvironmentScopeDenied } from "../../state/session";
 import { previewPromptText } from "./previewPromptText";
 
 import {
@@ -183,7 +185,8 @@ export function PreviewStreamWebView(
 function AuthorizedPreviewStream({
   ref,
   ...props
-}: Omit<PreviewStreamConfiguration, "labels"> & NativeStreamBridge) {
+}: Omit<PreviewStreamConfiguration, "labels"> &
+  NativeStreamBridge & { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const [attempt, setAttempt] = useState(0);
   const [previousAccess, setPreviousAccess] = useState(props.access);
@@ -240,6 +243,7 @@ function AuthorizedPreviewStream({
 
 function PreviewStreamDocumentView({
   ref,
+  environmentId,
   configuration,
   interactive,
   background,
@@ -256,6 +260,7 @@ function PreviewStreamDocumentView({
   onStreaming,
   onRecoverProcess,
 }: Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
+  readonly environmentId: EnvironmentId;
   readonly configuration: string;
   readonly interactive: boolean;
   readonly background: string;
@@ -267,6 +272,7 @@ function PreviewStreamDocumentView({
   const webView = useRef<WebView<object>>(null);
   const gt = useGT();
   const messages = useMessages();
+  const operateDenied = useEnvironmentScopeDenied(environmentId, AuthPreviewOperateScope);
   const active = useRef(false);
   const failed = useRef(false);
   const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -378,6 +384,10 @@ function PreviewStreamDocumentView({
           <AppText className="text-xs text-foreground-muted">
             {previewStreamControlLabel(control, messages)}
           </AppText>
+          {/* Reserve the button's height so connecting doesn't resize the page after its first frame. */}
+          {control === null && !operateDenied ? (
+            <View className="min-h-[44px] android:min-h-[48px]" />
+          ) : null}
           {control?.canOperate ? (
             <Button
               label={gt`Take control`}
