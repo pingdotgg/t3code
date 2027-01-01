@@ -1612,8 +1612,11 @@ function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
       ).size > 0,
   );
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   if (!canOperate || !retryable) return null;
   const retry = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -1621,6 +1624,7 @@ function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
       { environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId, runId } },
       { reportFailure: false },
     );
+    inFlight.current = false;
     setBusy(false);
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     alert(
