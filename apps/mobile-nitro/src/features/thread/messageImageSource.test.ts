@@ -6,14 +6,11 @@ import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUr
 import { galleryAssetUrl } from "../forge/forgeMediaSource.ts";
 import {
   extractInlineMarkdownImageUrls,
+  inlineImageLinks,
+  inlineVideoLinks,
   markdownParts,
-  rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
-import {
-  buildMessageImageGallery,
-  createImageHrefResolver,
-  resolveMessageMedia,
-} from "./messageImageSource.ts";
+import { buildMessageImageGallery, resolveMessageMedia } from "./messageImageSource.ts";
 
 const baseContext = {
   environmentId: EnvironmentId.make("env-1"),
@@ -211,14 +208,45 @@ describe("buildMessageImageGallery", () => {
     const images = extractInlineMarkdownImageUrls(text).map((url) => ({ url, alt: "" }));
     const gallery = buildMessageImageGallery(images, baseContext);
     const signed = new Map(images.map(({ url }, i) => [url, `https://env/signed/${i}`]));
-    const [block, list] = markdownParts(rewriteInlineMarkdownImageUrls(text, signed));
+    const { text: rewritten, originalHref } = inlineImageLinks(text, signed);
+    const [block, list] = markdownParts(rewritten);
     if (block?.kind !== "image" || list?.kind !== "markdown") {
       throw new Error("Expected image and list");
     }
     const taps = [block.image.url, ...extractInlineMarkdownImageUrls(list.text)];
     expect(taps).toEqual(["https://env/signed/0", ...signed.values()]);
-    const originalHref = createImageHrefResolver(signed);
     expect(taps.map((url) => gallery.indexByUrl.get(originalHref(url)))).toEqual([0, 0, 1]);
+  });
+
+  it("keeps a standalone HTML path intact while signing a listed image", () => {
+    const text = '<img src="./foo|9.png">\n\n- <img src="./foo10.png">';
+    const signed = new Map([["./foo10.png", "https://env/signed/10"]]);
+    const mixed = inlineVideoLinks(
+      `${text}\n- <img src="./clip.mp4">`,
+      new Map([["./clip.mp4", { name: "clip.mp4" }]]),
+    );
+    for (const source of [text, mixed.text]) {
+      const [block] = markdownParts(inlineImageLinks(source, signed).text);
+      expect(block).toMatchObject({ kind: "image", image: { url: "./foo|9.png" } });
+    }
+  });
+
+  it("keeps distinct gallery positions when two paths share a signed URL", () => {
+    const text =
+      '- <img src="./foo.png?v=9">\n- <img src="./xfoo.png">\n- <img src="./foo.png?v=10">';
+    const images = extractInlineMarkdownImageUrls(text).map((url) => ({ url, alt: "" }));
+    const gallery = buildMessageImageGallery(images, baseContext);
+    const signed = new Map(
+      images.map(({ url }) => {
+        const media = resolveMessageMedia(url, "", baseContext);
+        if (media.kind !== "environment-image") throw new Error("Expected a local image");
+        return [url, `https://env${media.resource.path}`];
+      }),
+    );
+    const { text: rewritten, originalHref } = inlineImageLinks(text, signed);
+    const taps = rewritten.split("\n").flatMap(extractInlineMarkdownImageUrls);
+    expect(taps.map((url) => url.split("#")[0])).toEqual([...signed.values()]);
+    expect(taps.map((url) => gallery.indexByUrl.get(originalHref(url)))).toEqual([0, 1, 2]);
   });
 
   it("keeps a direct fallback for every forge image when signing fails", () => {
@@ -249,6 +277,7 @@ describe("buildMessageImageGallery", () => {
     expect(gallery.items).toEqual([
       {
         title: "Before",
+        href: "/Users/julius/before.png",
         resource: {
           _tag: "media-file",
           threadId: baseContext.threadId,

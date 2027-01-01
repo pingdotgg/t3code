@@ -636,7 +636,7 @@ function GalleryPreview(props: {
       {props.items.map((item, index) =>
         "resource" in item ? (
           <ResolvedGalleryItemUrl
-            key={`${item.title}:${JSON.stringify(item.resource)}`}
+            key={item.href ?? `${item.title}:${JSON.stringify(item.resource)}`}
             environmentId={props.environmentId}
             index={index}
             item={item}

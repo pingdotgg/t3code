@@ -1161,11 +1161,7 @@ function mediaMarkdown(alt: string, destination: string, kind: "image" | "link")
   return `${kind === "image" ? "!" : ""}[${escapedAlt}](<${destination}>)`;
 }
 
-/**
- * Rewrites image destinations using `replacements`
- * (e.g. substituting local host paths in lists/tables/blockquotes with signed server asset URLs),
- * and turns every HTML `<img>` into a Markdown image, which the native renderer would show as text.
- */
+/** Replace only resolved destinations before splitting out block images. Convert all HTML images at native render. */
 export function rewriteInlineMarkdownImageUrls(
   markdown: string,
   replacements: ReadonlyMap<string, string>,
@@ -1238,7 +1234,7 @@ export function rewriteInlineMarkdownImageUrls(
       const tag = ch === "<" ? htmlImgTagAt(line, pos) : null;
       if (tag !== null) {
         const parsed = parseHtmlImgTag(tag);
-        if (parsed !== null) {
+        if (parsed !== null && (replacements.size === 0 || replacements.has(parsed.url))) {
           out += source.slice(cursor, pos);
           const destination = mediaDestination(replacements.get(parsed.url) ?? parsed.url);
           out += mediaMarkdown(parsed.alt, destination, "image");
@@ -1262,13 +1258,28 @@ export function rewriteInlineMarkdownImageUrls(
     out += markdown.slice(cursor, start) + rewritten;
     cursor = start + line.length;
   });
-  const result = cursor === 0 ? markdown : out + markdown.slice(cursor);
-  return videos?.size && (hasHtmlImage || replacements.size)
-    ? rewriteInlineMarkdownImageUrls(result, replacements)
-    : result;
+  return cursor === 0 ? markdown : out + markdown.slice(cursor);
 }
 
 const NO_REPLACEMENTS: ReadonlyMap<string, string> = new Map();
+
+/** Native taps carry only the displayed URL. Distinguish shared assets without changing the request. */
+export function inlineImageLinks(markdown: string, signedByHref: ReadonlyMap<string, string>) {
+  const replacements = new Map<string, string>();
+  const hrefs = new Map<string, string>();
+  for (const [href, signed] of signedByHref) {
+    const url = mediaDestination(signed);
+    let destination = url;
+    let suffix = hrefs.size;
+    while (hrefs.has(destination)) destination = `${url}#t3-image-${suffix++}`;
+    replacements.set(href, destination);
+    hrefs.set(destination, href);
+  }
+  return {
+    text: replacements.size ? rewriteInlineMarkdownImageUrls(markdown, replacements) : markdown,
+    originalHref: (url: string) => hrefs.get(url) ?? url,
+  };
+}
 
 /** Native callbacks identify a link only by its rendered destination. */
 export function inlineVideoLinks<T extends { readonly name: string }>(

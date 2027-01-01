@@ -64,6 +64,7 @@ export type AddProjectRoutes = {
 
 export type ImageGalleryItem = {
   readonly title: string;
+  readonly href?: string;
 } & (
   | { readonly url: string }
   | { readonly resource: AssetResource; readonly fallbackUrl?: string }

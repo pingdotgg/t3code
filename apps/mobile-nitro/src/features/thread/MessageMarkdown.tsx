@@ -101,12 +101,12 @@ import { fileLinkColor, type MarkdownStyleVariant } from "../markdown/markdownSt
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import {
   extractInlineMarkdownImageUrls,
+  inlineImageLinks,
   inlineVideoLinks,
   joinLinksJson,
   markdownAppLink,
   markdownLinkUrls,
   markdownParts,
-  rewriteInlineMarkdownImageUrls,
 } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
@@ -122,7 +122,6 @@ import {
 } from "./messageLinks.ts";
 import {
   buildMessageImageGallery,
-  createImageHrefResolver,
   type MessageImageContext,
   type MessageImageGallery,
   type ResolvedMessageMedia,
@@ -872,12 +871,11 @@ function InlineResolvedMarkdown(props: {
     });
   }, []);
 
-  const rewrittenText = useMemo(
-    () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
+  const { text: rewrittenText, originalHref } = useMemo(
+    () => inlineImageLinks(props.text, signedByHref),
     [props.text, signedByHref],
   );
 
-  const originalHref = useMemo(() => createImageHrefResolver(signedByHref), [signedByHref]);
   const { onImagePress } = props;
   const handleImagePress = useCallback(
     (url: string) => onImagePress(originalHref(url)),

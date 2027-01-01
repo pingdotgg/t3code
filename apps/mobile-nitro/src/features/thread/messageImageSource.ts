@@ -215,15 +215,6 @@ export function resolveMessageMedia(
   };
 }
 
-/** An inline URL rewrite can also reach a standalone copy of the same image. */
-export function createImageHrefResolver(signedByHref: ReadonlyMap<string, string>) {
-  const hrefs = new Map<string, string>();
-  for (const [href, signed] of signedByHref) {
-    if (!hrefs.has(signed)) hrefs.set(signed, href);
-  }
-  return (url: string) => hrefs.get(url) ?? url;
-}
-
 export interface MessageImageGallery {
   readonly items: ReadonlyArray<ImageGalleryItem>;
   readonly indexByUrl: ReadonlyMap<string, number>;
@@ -249,7 +240,7 @@ export function buildMessageImageGallery(
       );
     } else if (resolved.kind === "environment-image") {
       indexByUrl.set(image.url, items.length);
-      items.push({ title: resolved.title, resource: resolved.resource });
+      items.push({ title: resolved.title, resource: resolved.resource, href: image.url });
     }
   }
 
