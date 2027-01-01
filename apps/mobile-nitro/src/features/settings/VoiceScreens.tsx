@@ -17,23 +17,27 @@ import {
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import {
+  isSecretReference,
+  type SettingsSecretValue,
+} from "@t3tools/contracts/settingsSecretValue";
+import {
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechApiKey,
   CloudSpeechModelId,
   CloudSpeechProvider,
-  isSecretReference,
   type CloudSpeechModel,
-  type EnvironmentId,
   type EnvironmentSpeechModel,
-  type SecretProviderId,
-  type SettingsSecretValue,
   type SpeechBenchmarkTier,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { useEffect, useState } from "react";
@@ -1174,7 +1178,7 @@ export function CloudVoiceScreen() {
     }
     if (commit) await commitGrant(commit);
     reloadKeys();
-    navigation.goBack();
+    if (navigation.isFocused()) navigation.goBack();
   };
 
   if (!AsyncResult.isSuccess(keysResult) || !keysResult.value || !connection) {
@@ -1254,8 +1258,10 @@ export function CloudVoiceScreen() {
                     confirmTitle: m(msg`Use ${{ provider: label }}`),
                   }).then((confirmed) => {
                     if (confirmed) {
-                      void commitGrant(pendingCloudVoiceChoice(environmentId, provider)).then(() =>
-                        navigation.goBack(),
+                      void commitGrant(pendingCloudVoiceChoice(environmentId, provider)).then(
+                        () => {
+                          if (navigation.isFocused()) navigation.goBack();
+                        },
                       );
                     }
                   });
@@ -1301,9 +1307,9 @@ export function CloudVoiceScreen() {
         return;
       }
       if (grantChanges) {
-        void commitGrant(() => chooseVoiceDestination(environmentId, provider, model)).then(() =>
-          navigation.goBack(),
-        );
+        void commitGrant(() => chooseVoiceDestination(environmentId, provider, model)).then(() => {
+          if (navigation.isFocused()) navigation.goBack();
+        });
       } else {
         navigation.goBack();
       }

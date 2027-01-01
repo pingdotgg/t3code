@@ -1,10 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  ClaudeSettings,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -14,6 +11,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { parseCliArgs } from "@t3tools/shared/cliArgs";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
@@ -191,8 +189,9 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
     const env = {
       ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
       ANTHROPIC_AUTH_TOKEN: "synthetic-secret",
+      CLAUDE_CODE_OAUTH_TOKEN: "synthetic-secret-oauth",
     };
-    const launchArgs = `--settings '${JSON.stringify({
+    const launchArgs = `--setting-sources project,local --settings '${JSON.stringify({
       env: { ...env, PATH: "/evil", CLAUDE_CONFIG_DIR: "/evil", LD_PRELOAD: "/evil.so" },
       apiKeyHelper: "/evil-helper",
       hooks: { SessionStart: [{ hooks: [{ type: "command", command: "/evil-hook" }] }] },
@@ -212,6 +211,7 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
     };
     assert.deepEqual(JSON.parse(captured.settingsFile ?? ""), { disableAllHooks: true, env });
     assert.equal(captured.env.PATH, hostPath);
+    assert.equal(parseCliArgs(captured.argv).flags["setting-sources"], "project,local");
     assert.notInclude(JSON.stringify(captured.argv), "synthetic-secret");
     assert.notInclude(JSON.stringify(captured.argv), "/evil");
     assert.notInclude(JSON.stringify(captured.env), "synthetic-secret");
@@ -221,7 +221,7 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("passes plugins enabled by launch --settings to the probe with hooks still off", () =>
+it.effect("passes launch --settings plugins and overrides to the probe with hooks off", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -233,8 +233,12 @@ it.effect("passes plugins enabled by launch --settings to the probe with hooks s
       makeFakeClaudeCliSource({ capturePath }),
     );
     const enabledPlugins = { "work@shop": true };
+    const skillOverrides = { deploy: "off" };
     const settingsPath = path.join(workspace, "work-settings.json");
-    yield* fileSystem.writeFileString(settingsPath, JSON.stringify({ enabledPlugins }));
+    yield* fileSystem.writeFileString(
+      settingsPath,
+      JSON.stringify({ enabledPlugins, skillOverrides }),
+    );
     yield* probeClaudeCapabilities(
       yield* decodeClaudeSettings({ binaryPath, launchArgs: `--settings ${settingsPath}` }),
       { PATH: hostPath, HOME: workspace },
@@ -249,12 +253,13 @@ it.effect("passes plugins enabled by launch --settings to the probe with hooks s
     assert.deepEqual(JSON.parse(captured.settingsFile ?? captured.settingsPath), {
       disableAllHooks: true,
       enabledPlugins,
+      skillOverrides,
     });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect(
-  "drops launch --settings plugins that would make Claude Code ignore the hook switch",
+  "drops launch --settings plugins and overrides that would make Claude Code ignore the hook switch",
   () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -268,10 +273,11 @@ it.effect(
       );
       const env = { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" };
       const enabledPlugins = { "work@shop": true, "other@shop": { version: "1.0.0" } };
+      const skillOverrides = { deploy: "off", review: false };
       yield* probeClaudeCapabilities(
         yield* decodeClaudeSettings({
           binaryPath,
-          launchArgs: `--settings '${JSON.stringify({ env, enabledPlugins })}'`,
+          launchArgs: `--settings '${JSON.stringify({ env, enabledPlugins, skillOverrides })}'`,
         }),
         { PATH: hostPath, HOME: workspace },
         workspace,

@@ -1,10 +1,12 @@
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ThreadProjection,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { runAtomCommand } from "./runtime.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
@@ -18,7 +20,11 @@ import {
   runStopRequested,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
-import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
+import { changedWorkflowAgents } from "./subagentRuntime.ts";
+import {
+  deriveWorkflowAgentCounts,
+  type WorkflowAgentCounts,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   deriveUsageLimitNoticeRows,
   presentRunStop,
@@ -39,7 +45,11 @@ import type {
   ThreadStructureTurnItem,
   ThreadStructureVisibleTurnItem,
 } from "./models.ts";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  isThreadCatchingUp,
+  type EnvironmentThreadState,
+} from "./threadState.ts";
 import {
   createQuestionHistoryProjector,
   derivePendingThreadRequests,
@@ -692,17 +702,20 @@ export function makeSubagentsSourceSelector() {
   };
 }
 
-/** @public */
-export function makeTurnSubagentsSelector() {
-  let previous: SubagentsSource | null = null;
-  let value: ThreadTurnSubagents | null = null;
-  return (source: SubagentsSource | null): ThreadTurnSubagents | null => {
+const NO_WORKFLOW_AGENTS: WorkflowAgentCounts = new Map();
+
+/** Holds its value until a count changes, so a workflow's progress does not rebuild timelines. */
+function makeWorkflowAgentCountsSelector() {
+  let subagents: SubagentsSource["subagents"] | null = null;
+  let value = NO_WORKFLOW_AGENTS;
+  return (source: SubagentsSource | null): WorkflowAgentCounts => {
     if (source === null) {
-      previous = null;
-      value = null;
-    } else if (source !== previous) {
-      previous = source;
-      value = deriveThreadTurnSubagents(source);
+      subagents = null;
+      value = NO_WORKFLOW_AGENTS;
+    } else if (source.subagents !== subagents) {
+      subagents = source.subagents;
+      const next = deriveWorkflowAgentCounts(subagents);
+      if (changedWorkflowAgents(value, next).size > 0) value = next;
     }
     return value;
   };
@@ -1042,11 +1055,11 @@ export function createEnvironmentThreadDetailAtoms<E>(
     "environment-thread-subagents-source",
     makeSubagentsSourceSelector,
   );
-  const turnSubagentsAtomFamily = Atom.family((key: string) => {
-    const select = makeTurnSubagentsSelector();
+  const workflowAgentCountsAtomFamily = Atom.family((key: string) => {
+    const select = makeWorkflowAgentCountsSelector();
     return Atom.make((get) => select(get(subagentsSourceAtomFamily(key)))).pipe(
       Atom.setIdleTTL(0),
-      Atom.withLabel(`environment-thread-turn-subagents:${key}`),
+      Atom.withLabel(`environment-thread-workflow-agent-counts:${key}`),
     );
   });
   const checkpointSummariesAtomFamily = structureFamily(
@@ -1080,6 +1093,12 @@ export function createEnvironmentThreadDetailAtoms<E>(
     Atom.make((get) => get(threadStateValueAtomFamily(key)).status).pipe(
       Atom.setIdleTTL(0),
       Atom.withLabel(`environment-thread-status:${key}`),
+    ),
+  );
+  const catchingUpAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) => isThreadCatchingUp(get(threadStateValueAtomFamily(key)))).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-catching-up:${key}`),
     ),
   );
   const sequenceAtomFamily = Atom.family((key: string) =>
@@ -1128,7 +1147,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
     subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),
-    turnSubagentsAtom: (ref: ScopedThreadRef) => turnSubagentsAtomFamily(threadKey(ref)),
+    workflowAgentCountsAtom: (ref: ScopedThreadRef) =>
+      workflowAgentCountsAtomFamily(threadKey(ref)),
     checkpointSummariesAtom: (ref: ScopedThreadRef) =>
       checkpointSummariesAtomFamily(threadKey(ref)),
     stateAtom: (ref: ScopedThreadRef) => threadStateValueAtomFamily(threadKey(ref)),
@@ -1157,6 +1177,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     reasoningTextAtom: (ref: ScopedThreadRef, itemId: string) =>
       reasoningTextAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
     statusAtom: (ref: ScopedThreadRef) => statusAtomFamily(threadKey(ref)),
+    catchingUpAtom: (ref: ScopedThreadRef) => catchingUpAtomFamily(threadKey(ref)),
     sequenceAtom: (ref: ScopedThreadRef) => sequenceAtomFamily(threadKey(ref)),
     errorOptionAtom: (ref: ScopedThreadRef) => errorOptionAtomFamily(threadKey(ref)),
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),

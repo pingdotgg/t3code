@@ -3,34 +3,39 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type {
   EventId,
   MessageId,
-  ModelSelection,
   NodeId,
-  OrchestrationV2AppThread,
-  OrchestrationV2Actor,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2CreationSource,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ProviderRef,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Actor,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderRef,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  isOrchestrationV2WorkActive,
+  latestProviderTurnForAttempt,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
 import { derive } from "./IdAllocator.ts";
-import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
 
-function trimmed(value: string | null | undefined): string | undefined {
-  const result = value?.trim();
-  return result && result.length > 0 ? result : undefined;
+// App-owned delegations always have a nonempty task. Only provider events need an ordinal.
+export function subagentTitleDetail(prompt: string, title?: string | null): string {
+  const detail = title?.trim() || prompt.trim();
+  return detail.length <= 72 ? detail : `${graphemePrefix(detail, 69)}...`;
 }
 
 export function subagentThreadTitle(input: {
@@ -39,11 +44,10 @@ export function subagentThreadTitle(input: {
   readonly prompt: string;
   readonly ordinal: number;
 }): string {
-  const detail = trimmed(input.title) ?? trimmed(input.prompt);
-  if (detail === undefined) {
-    return `${input.parentTitle} subagent ${input.ordinal}`;
-  }
-  return detail.length <= 72 ? detail : `${graphemePrefix(detail, 69)}...`;
+  return (
+    subagentTitleDetail(input.prompt, input.title) ||
+    `${input.parentTitle} subagent ${input.ordinal}`
+  );
 }
 
 export function makeSubagentChildThread(input: {
@@ -64,6 +68,7 @@ export function makeSubagentChildThread(input: {
     delegatedFrom: _delegatedFrom,
     launchedFrom: _launchedFrom,
     handoff: _handoff,
+    movedFrom: _movedFrom,
     group: _group,
     ...inherited
   } = input.parentThread;
@@ -103,6 +108,7 @@ export function makeSubagentChildThread(input: {
     autoSettleDisabledAt: null,
     // A guest link belongs to the thread it was made for.
     guestShare: null,
+    lastResultAt: null,
     lastVisitedAt: null,
     deletedAt: null,
   };
@@ -235,7 +241,12 @@ export function subagentStopNotice(
       OrchestrationV2TurnItem,
       { readonly type: "system_notice" | "run_interrupt_result" }
     > =>
-      ids.includes(item.id) &&
+      (ids.includes(item.id) ||
+        // The adapter raises a blocked call's notice to a warning when the run ends on it.
+        (run.permissionDenied === true &&
+          item.runId === run.id &&
+          item.type === "system_notice" &&
+          item.level === "warning")) &&
       item.status !== "cancelled" &&
       (item.type === "system_notice" || item.type === "run_interrupt_result"),
   );
@@ -441,7 +452,11 @@ export function delegatedTaskProgress(
       Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
     >;
   },
-  options?: { readonly unsettled?: boolean },
+  options?: {
+    readonly unsettled?: boolean;
+    /** Queued runs a usage limit blocks that nobody waits on. They stay unheld to start after the reset. */
+    readonly limitedRunIds?: ReadonlySet<RunId>;
+  },
 ) {
   const terminal = (status: string) =>
     ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(status);
@@ -455,7 +470,9 @@ export function delegatedTaskProgress(
     (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
-  const active = workRuns.some((run) => !terminal(run.status) && !held(run));
+  const active = workRuns.some(
+    (run) => !terminal(run.status) && !held(run) && options?.limitedRunIds?.has(run.id) !== true,
+  );
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
   const userRunIds = new Set(
     projection.messages.flatMap((message) =>

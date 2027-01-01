@@ -17,12 +17,13 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { useAtomValue } from "@effect/atom-react";
 import { T3Clerk } from "app-t3clerk";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import type { ViewController } from "nitro-ui-renderer";
 
 import {
@@ -80,8 +81,7 @@ export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRun
   label: "nitro:cloud:deregister-environment",
   concurrency: {
     mode: "serial",
-    key: (input: { readonly accountId: string; readonly environmentId: EnvironmentId }) =>
-      input.accountId,
+    key: (input: Parameters<typeof deregisterManagedRelayEnvironment>[1]) => input.accountId,
   },
   execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
 });
@@ -146,9 +146,8 @@ function activate(): void {
   // The same account keeps the session restored at launch, so its connects stay authorized.
   setManagedRelaySession(appAtomRegistry, {
     accountId: user.id,
-    readClerkToken: readRelayClerkToken,
+    readClerkToken: rememberRelayAccount(user.id, readRelayClerkToken),
   });
-  rememberRelayAccount(user.id, readRelayClerkToken);
   const managedSession = appAtomRegistry.get(managedRelaySessionAtom);
   setPushRegistrationSession(
     managedSession && {

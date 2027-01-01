@@ -3,7 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { SourceControlProviderKind, type GitCommandError } from "@t3tools/contracts";
+import type { GitCommandError } from "@t3tools/contracts/git";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -20,7 +21,7 @@ import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
 // source project only by `source_project_id`, never by a `source_project` path.
 it.effect("names a fork merge request's source project from real glab list output", () =>
   Effect.gen(function* () {
-    const branch = "feature/fork-work";
+    const branch = "feature/fork-work\u00a0";
     const mergeRequest = (iid: number, sourceProjectId: number) => ({
       id: 9000 + iid,
       iid,
@@ -52,7 +53,10 @@ it.effect("names a fork merge request's source project from real glab list outpu
               process: {
                 run: (input) =>
                   Effect.sync(() => {
-                    if (input.args[0] !== "api") return TestSourceControlHost.processOutput(output);
+                    if (input.args[0] !== "api") {
+                      expect(input.args).toContain(branch);
+                      return TestSourceControlHost.processOutput(output);
+                    }
                     apiCalls.push(input.args);
                     return TestSourceControlHost.processOutput(
                       input.args[1] === "projects/101"

@@ -1,12 +1,15 @@
-import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./environmentShells.ts";
+import { groupUpdates } from "./groupedUpdates.ts";
 
 export interface EnvironmentShellSummary {
   readonly hasSnapshot: boolean;
@@ -132,13 +135,17 @@ export function createEnvironmentShellAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentShells.EnvironmentShells | R, E>,
 ) {
   const stateAtom = Atom.family((environmentId: EnvironmentId) =>
-    runtime.atom(
-      Stream.unwrap(
-        Effect.map(EnvironmentShells.EnvironmentShells, (shells) => shells.changes(environmentId)),
+    groupUpdates(
+      runtime.atom(
+        Stream.unwrap(
+          Effect.map(EnvironmentShells.EnvironmentShells, (shells) =>
+            shells.changes(environmentId),
+          ),
+        ),
+        {
+          initialValue: EMPTY_SHELL_STATE,
+        },
       ),
-      {
-        initialValue: EMPTY_SHELL_STATE,
-      },
     ),
   );
 

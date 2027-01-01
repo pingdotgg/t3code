@@ -30,13 +30,15 @@ import { GlassSurface } from "./GlassSurface";
 import { useControlTheme } from "./useControlTheme";
 import { IconButton } from "./IconButton";
 import { AppActivityIndicator } from "./AppActivityIndicator";
-import { SymbolView } from "./AppSymbol";
+import { type AppSymbolName, SymbolView } from "./AppSymbol";
 
 export type ToastProps = {
   readonly message: string;
   readonly description?: string;
   readonly singleLine?: boolean;
   readonly tone?: "default" | "success" | "warning" | "danger";
+  /** Replaces the icon the tone gives. */
+  readonly icon?: AppSymbolName;
   readonly busy?: boolean;
   readonly action?: { readonly label: string; readonly onPress: () => void };
   /** Details a chevron beside the message reveals below it while `expanded`. */
@@ -112,9 +114,10 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           ) : (
             <SymbolView
               name={
-                props.tone === "danger" || props.tone === "warning"
+                props.icon ??
+                (props.tone === "danger" || props.tone === "warning"
                   ? "exclamationmark.triangle"
-                  : "checkmark.circle"
+                  : "checkmark.circle")
               }
               size={20}
               tintColorClassName={
