@@ -4979,6 +4979,77 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect.each([{ ownRun: false }, { ownRun: true }])(
+    "[#70865] completes a message prepared as the stopped run ends (OpenCode began its own run: $ownRun)",
+    ({ ownRun }) =>
+      Effect.gen(function* () {
+        const [reading, resume, ended, began] = [
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+          yield* Deferred.make<void>(),
+        ];
+        let subscriptions = 0;
+        let activeReads = 0;
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            ...interruptSeq(),
+            ...openRequests(),
+            ...activeSeq(),
+            execInt(),
+            modelSel(SESSION, "ended"),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...(ownRun ? [execStart()] : []),
+            ...req("session.switchModel", "<any>"),
+            ...promptSeq(),
+            ...(ownRun ? [] : [execStart()]),
+            textEnded(ASSISTANT, "To this one."),
+            execOk(),
+            modelSel(SESSION, "after"),
+          ],
+          {
+            external: true,
+            beforeResponse: (path) => {
+              if (path.endsWith("/event")) subscriptions += 1;
+              if (subscriptions < 2) return Effect.void;
+              if (path.endsWith("/session/active")) {
+                activeReads += 1;
+                return activeReads === 1
+                  ? Deferred.succeed(reading, undefined).pipe(
+                      Effect.andThen(Deferred.await(resume)),
+                    )
+                  : Deferred.await(ended);
+              }
+              return ownRun && path.endsWith(`/session/${SESSION}`)
+                ? Deferred.await(began)
+                : Effect.void;
+            },
+          },
+        ).pipe(offerLayer(() => Deferred.succeed(began, undefined).pipe(Effect.asVoid)));
+        const modelIs = (model: string) =>
+          harness.awaitEventOf(
+            "provider_thread.updated",
+            (e) => e.providerThread.nativeMetadata?.modelSelection?.model === model,
+          );
+        const stopped = yield* thread.startTurn("hi");
+        yield* Deferred.await(reading);
+        yield* stopped.interrupt();
+        assert.equal((yield* stopped.awaitTerminal()).status, "interrupted");
+        const starting = yield* thread.startTurn("next").pipe(Effect.forkScoped);
+        yield* Deferred.succeed(resume, undefined);
+        yield* modelIs("opencode/ended");
+        yield* Deferred.succeed(ended, undefined);
+        const turn = yield* Fiber.join(starting);
+        yield* modelIs("opencode/after");
+        assert.deepEqual(asstTexts(harness), ["To this one."]);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }),
+  );
+
   it.effect("[#70641] completes a turn whose prompt is still being sent during a reconnect", () =>
     Effect.gen(function* () {
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
