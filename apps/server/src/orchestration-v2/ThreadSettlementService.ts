@@ -919,7 +919,11 @@ export const make = Effect.gen(function* () {
   // Scripts waiting for the last open thread in their worktree, bound to that worktree.
   const heldSettleScripts = new Map<
     ThreadId,
-    { readonly worktreePath: string; readonly settledAt: DateTime.Utc }
+    {
+      readonly worktreePath: string;
+      readonly settledAt: DateTime.Utc;
+      readonly damageLogged: boolean;
+    }
   >();
 
   // Skip settle scripts in shared checkouts where other threads may still work.
@@ -996,7 +1000,8 @@ export const make = Effect.gen(function* () {
         isUsed,
       );
       // A thread whose damaged row hides its worktree may work in this one.
-      if (unknownThreadIds.length > 0 && heldIn === undefined) {
+      const damageLogged = heldIn !== undefined && held?.damageLogged === true;
+      if (unknownThreadIds.length > 0 && !damageLogged) {
         yield* Effect.logWarning(
           "settle script waits: a damaged thread may still use the worktree",
           { threadId, worktreePath, damagedThreadIds: unknownThreadIds },
@@ -1004,7 +1009,11 @@ export const make = Effect.gen(function* () {
       }
       // Stays queued: the last thread to leave the worktree retries it.
       if (unknownThreadIds.length > 0 || isUsed(worktree)) {
-        heldSettleScripts.set(threadId, { worktreePath, settledAt: queuedAt });
+        heldSettleScripts.set(threadId, {
+          worktreePath,
+          settledAt: queuedAt,
+          damageLogged: damageLogged || unknownThreadIds.length > 0,
+        });
         return;
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
