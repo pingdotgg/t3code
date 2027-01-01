@@ -188,14 +188,20 @@ describe("directive copy adapter", () => {
 });
 
 describe("markdownWithCodexArtifactTemplateNames", () => {
-  it.each(["<strong>Saved</strong>", '<span title="a > b">Saved</span>', "<br> Saved"])(
-    "names a template immediately after inline HTML: %s",
-    (line) => {
-      expect(markdownWithCodexArtifactTemplateNames(`${line}\n${ARTIFACT_TEMPLATE}`, mSource)).toBe(
-        `${line}\n\n**Hello World**  \nDocument template\n`,
-      );
-    },
-  );
+  it.each([
+    "<strong>Saved</strong>",
+    '<span title="a > b">Saved</span>',
+    "<br> Saved",
+    "Saved.\n<br>",
+    "<strong>Saved\n</strong>",
+    "<pre>Saved</pre>",
+    "<div hidden>\n<pre>\n",
+    "<! not a tag\n",
+  ])("names a template after HTML outside a raw block: %s", (line) => {
+    expect(markdownWithCodexArtifactTemplateNames(`${line}\n${ARTIFACT_TEMPLATE}`, mSource)).toBe(
+      `${line}\n\n**Hello World**  \nDocument template\n`,
+    );
+  });
 
   it.each([
     `<div>Saved</div>\n${ARTIFACT_TEMPLATE}`,
@@ -205,6 +211,18 @@ describe("markdownWithCodexArtifactTemplateNames", () => {
     `<div hidden>\n<!-- note --> tail\n${ARTIFACT_TEMPLATE}\n</div>`,
   ])("leaves a raw HTML block whole: %s", (markdown) => {
     expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(markdown);
+  });
+
+  it.each(["    ", "\t"])("preserves an indented example after inline HTML: %j", (indent) => {
+    const markdown = `<strong>Saved</strong>\n${indent}${ARTIFACT_TEMPLATE}`;
+    expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(markdown);
+  });
+
+  it("names a template indented to continue a list item", () => {
+    const markdown = `1.  <strong>Saved</strong>\n    ${ARTIFACT_TEMPLATE}`;
+    expect(markdownWithCodexArtifactTemplateNames(markdown, mSource)).toBe(
+      "1.  <strong>Saved</strong>\n\n    **Hello World**  \nDocument template\n",
+    );
   });
 
   it("names saved templates in place, but not in code or before the directive is complete", () => {

@@ -1,10 +1,12 @@
 import { directiveFromMarkdown } from "mdast-util-directive";
+import { parse, preprocess } from "micromark";
 import { directive } from "micromark-extension-directive";
 import {
   markdownLineEnding,
   unicodePunctuation,
   unicodeWhitespace,
 } from "micromark-util-character";
+import { subtokenize } from "micromark-util-subtokenize";
 import type { Construct, Extension, Tokenizer } from "micromark-util-types";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -387,6 +389,20 @@ export function renderCodexDirectivesForCopy(markdown: string): string {
     if (match.template === undefined) return undefined;
     return `${match.template.displayName} (${codexArtifactTemplatePresentationLabel(match.template.artifactKind)})`;
   });
+}
+
+// One subtokenize pass resolves blocks without parsing the inline text in every paragraph.
+export function codexArtifactTemplateOffsets(source: string) {
+  const events = parse({ extensions: [CODEX_DIRECTIVE_SYNTAX] })
+    .document()
+    .write(preprocess()(source, undefined, true));
+  subtokenize(events);
+  const bom = bomLength(source);
+  const offsets = new Set<number>();
+  for (const [kind, token] of events) {
+    if (kind === "enter" && token.type === "directiveLeaf") offsets.add(token.start.offset + bom);
+  }
+  return offsets;
 }
 
 export function splitCodexArtifactTemplateMarkdown(
