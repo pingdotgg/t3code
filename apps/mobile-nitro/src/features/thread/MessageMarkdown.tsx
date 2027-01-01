@@ -834,16 +834,14 @@ interface InlineAssetEntry {
   readonly srcFragment: string;
 }
 
-/**
- * Only mounted when a message has inline local/workspace images inside lists, blockquotes, or tables.
- * Resolves signed server URLs and rewrites those destinations before handing the markdown to native.
- */
+/** Keep native image taps tied to the original href across signing and Markdown escaping. */
 function InlineResolvedMarkdown(props: {
   readonly mathScrollKey: string | undefined;
   readonly text: string;
   readonly streaming?: boolean | undefined;
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
+  readonly inlineHrefs: ReadonlySet<string>;
   readonly onLinkPress: (url: string) => void;
   readonly onCite?: MessageMarkdownProps["onCite"];
   readonly linkMenusJson: string;
@@ -872,8 +870,8 @@ function InlineResolvedMarkdown(props: {
   }, []);
 
   const { text: rewrittenText, originalHref } = useMemo(
-    () => inlineImageLinks(props.text, signedByHref),
-    [props.text, signedByHref],
+    () => inlineImageLinks(props.text, signedByHref, props.inlineHrefs),
+    [props.text, signedByHref, props.inlineHrefs],
   );
 
   const { onImagePress } = props;
@@ -936,6 +934,7 @@ interface MessageMarkdownProps {
 const EMPTY_MEDIA_STATE = {
   gallery: { items: [], indexByUrl: new Map<string, number>() } as MessageImageGallery,
   inlineAssets: [] as ReadonlyArray<InlineAssetEntry>,
+  inlineHrefs: new Set<string>(),
   videoLinks: null,
 };
 
@@ -1049,7 +1048,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [threadRef.environmentId, threadRef.threadId, workspaceRoot, directory],
   );
 
-  const { gallery, inlineAssets, videoLinks } = useMemo(() => {
+  const { gallery, inlineAssets, inlineHrefs, videoLinks } = useMemo(() => {
     if (!text.includes("![") && !/<img\b/i.test(text)) return EMPTY_MEDIA_STATE;
     const parts = markdownParts(text);
     const images: MarkdownImage[] = [];
@@ -1058,14 +1057,13 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       string,
       Extract<ResolvedMessageMedia, { kind: "direct-video" | "environment-video" }>
     >();
-    const seenNested = new Set<string>();
+    const inlineHrefs = new Set<string>();
     for (const part of parts) {
       if (part.kind === "image") {
         images.push(part.image);
       } else if (part.kind === "markdown") {
         for (const href of extractInlineMarkdownImageUrls(part.text)) {
-          if (seenNested.has(href)) continue;
-          seenNested.add(href);
+          if (inlineHrefs.has(href) || videos.has(href)) continue;
           const resolved = resolveMessageMedia(href, "", mediaContext);
           if (resolved.kind === "direct-video" || resolved.kind === "environment-video") {
             videos.set(href, resolved);
@@ -1083,6 +1081,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
             });
           }
           if (resolved.kind === "environment-image" || resolved.kind === "direct-image") {
+            inlineHrefs.add(href);
             images.push({ url: href, alt: "" });
           }
         }
@@ -1091,6 +1090,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     return {
       gallery: buildMessageImageGallery(images, mediaContext),
       inlineAssets: nestedAssets,
+      inlineHrefs,
       videoLinks: videos.size ? inlineVideoLinks(text, videos) : null,
     };
   }, [text, mediaContext]);
@@ -1229,7 +1229,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         : undefined,
     [threadRef.environmentId, sourceThreadId, sourceItemId],
   );
-  if (inlineAssets.length > 0) {
+  if (inlineHrefs.size > 0) {
     return (
       <InlineResolvedMarkdown
         mathScrollKey={mathScrollKey}
@@ -1237,6 +1237,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
         inlineAssets={inlineAssets}
+        inlineHrefs={inlineHrefs}
         onLinkPress={openInlineLink}
         linkMenusJson={linkMenusJson}
         onCite={props.onCite}

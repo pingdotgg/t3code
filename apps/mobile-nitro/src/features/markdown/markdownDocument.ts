@@ -1264,14 +1264,27 @@ export function rewriteInlineMarkdownImageUrls(
 const NO_REPLACEMENTS: ReadonlyMap<string, string> = new Map();
 
 /** Native taps carry only the displayed URL. Distinguish shared assets without changing the request. */
-export function inlineImageLinks(markdown: string, signedByHref: ReadonlyMap<string, string>) {
+export function inlineImageLinks(
+  markdown: string,
+  signedByHref: ReadonlyMap<string, string>,
+  inlineHrefs: ReadonlySet<string>,
+) {
   const replacements = new Map<string, string>();
   const hrefs = new Map<string, string>();
-  for (const [href, signed] of signedByHref) {
-    const url = mediaDestination(signed);
+  for (const href of inlineHrefs) {
+    const signed = signedByHref.get(href);
+    const url = mediaDestination(signed ?? href);
+    if (url === href) continue;
     let destination = url;
     let suffix = hrefs.size;
-    while (hrefs.has(destination)) destination = `${url}#t3-image-${suffix++}`;
+    // An escaped URL can also be a standalone image in the same reply.
+    while (
+      inlineHrefs.has(destination) ||
+      hrefs.has(destination) ||
+      (signed === undefined && markdown.includes(destination))
+    ) {
+      destination = `${url}#t3-image-${suffix++}`;
+    }
     replacements.set(href, destination);
     hrefs.set(destination, href);
   }

@@ -9,6 +9,7 @@ import {
   inlineImageLinks,
   inlineVideoLinks,
   markdownParts,
+  preparedMarkdown,
 } from "../markdown/markdownDocument.ts";
 import { buildMessageImageGallery, resolveMessageMedia } from "./messageImageSource.ts";
 
@@ -202,13 +203,36 @@ describe("resolveMessageMedia", () => {
 });
 
 describe("buildMessageImageGallery", () => {
+  it("keeps escaped HTML image taps distinct from signed and already encoded URLs", () => {
+    const raw = "https://cdn.example.org/foo.png?size=9|10";
+    const encoded = "https://cdn.example.org/foo.png?size=9%7C10";
+    for (const second of ["./foo10.png", encoded]) {
+      const text = `- <img src="${raw}">\n- <img src="${second}">`;
+      const urls = extractInlineMarkdownImageUrls(text);
+      const gallery = buildMessageImageGallery(
+        urls.map((url) => ({ url, alt: "" })),
+        baseContext,
+      );
+      const signed = new Map<string, string>();
+      if (second !== encoded) signed.set(second, "https://env/signed/10");
+      const { text: rewritten, originalHref } = inlineImageLinks(text, signed, new Set(urls));
+      const taps = extractInlineMarkdownImageUrls(preparedMarkdown(rewritten, false));
+      expect(taps.map((url) => url.split("#")[0])).toEqual([encoded, signed.get(second) ?? second]);
+      expect(taps.map((url) => gallery.indexByUrl.get(originalHref(url)))).toEqual([0, 1]);
+    }
+  });
+
   it("opens standalone and listed copies of a signed image at the same gallery position", () => {
     const text =
       '<img src="./before.png">\n\n- <img src="./before.png">\n- <img src="./after.png">';
     const images = extractInlineMarkdownImageUrls(text).map((url) => ({ url, alt: "" }));
     const gallery = buildMessageImageGallery(images, baseContext);
     const signed = new Map(images.map(({ url }, i) => [url, `https://env/signed/${i}`]));
-    const { text: rewritten, originalHref } = inlineImageLinks(text, signed);
+    const { text: rewritten, originalHref } = inlineImageLinks(
+      text,
+      signed,
+      new Set(signed.keys()),
+    );
     const [block, list] = markdownParts(rewritten);
     if (block?.kind !== "image" || list?.kind !== "markdown") {
       throw new Error("Expected image and list");
@@ -226,7 +250,7 @@ describe("buildMessageImageGallery", () => {
       new Map([["./clip.mp4", { name: "clip.mp4" }]]),
     );
     for (const source of [text, mixed.text]) {
-      const [block] = markdownParts(inlineImageLinks(source, signed).text);
+      const [block] = markdownParts(inlineImageLinks(source, signed, new Set(signed.keys())).text);
       expect(block).toMatchObject({ kind: "image", image: { url: "./foo|9.png" } });
     }
   });
@@ -243,7 +267,11 @@ describe("buildMessageImageGallery", () => {
         return [url, `https://env${media.resource.path}`];
       }),
     );
-    const { text: rewritten, originalHref } = inlineImageLinks(text, signed);
+    const { text: rewritten, originalHref } = inlineImageLinks(
+      text,
+      signed,
+      new Set(signed.keys()),
+    );
     const taps = rewritten.split("\n").flatMap(extractInlineMarkdownImageUrls);
     expect(taps.map((url) => url.split("#")[0])).toEqual([...signed.values()]);
     expect(taps.map((url) => gallery.indexByUrl.get(originalHref(url)))).toEqual([0, 1, 2]);
