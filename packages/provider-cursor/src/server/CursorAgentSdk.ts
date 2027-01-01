@@ -205,7 +205,12 @@ interface CursorBackgroundShellRef {
 }
 
 export type CursorBackgroundShellEvent =
-  | (CursorBackgroundShellRef & { readonly type: "started"; readonly stop: () => void })
+  | (CursorBackgroundShellRef & {
+      readonly type: "started";
+      /** The call that launched it, which ran first if the command moved to the background. */
+      readonly toolCallId?: string | undefined;
+      readonly stop: () => void;
+    })
   | (CursorBackgroundShellRef & {
       readonly type: "ended";
       /** Killed by the agent or by `stop`, rather than exiting by itself. */
@@ -592,6 +597,7 @@ function isDisposableCursorLocalStore(value: unknown): value is DisposableCursor
 
 interface CursorBackgroundShell {
   readonly conversationId?: unknown;
+  readonly toolCallId?: unknown;
   readonly command?: unknown;
   readonly shell: {
     readonly id?: unknown;
@@ -639,7 +645,12 @@ function listenForBackgroundShells(
   listener: (event: CursorBackgroundShellEvent) => void,
 ) {
   const hooks = globalThis as Record<symbol, unknown>;
-  hooks[BACKGROUND_SHELL_HOOK] ??= ({ conversationId, command, shell }: CursorBackgroundShell) => {
+  hooks[BACKGROUND_SHELL_HOOK] ??= ({
+    conversationId,
+    toolCallId,
+    command,
+    shell,
+  }: CursorBackgroundShell) => {
     const notify =
       typeof conversationId === "string" ? backgroundShellListeners.get(conversationId) : undefined;
     if (notify === undefined) return;
@@ -648,7 +659,12 @@ function listenForBackgroundShells(
       pid: typeof shell.pid === "number" ? shell.pid : undefined,
       command: typeof command === "string" ? command : "",
     };
-    notify({ ...ref, type: "started", stop: () => shell.abort() });
+    notify({
+      ...ref,
+      type: "started",
+      ...(typeof toolCallId === "string" ? { toolCallId } : {}),
+      stop: () => shell.abort(),
+    });
     shell.onComplete((completion) =>
       notify({
         ...ref,

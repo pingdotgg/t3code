@@ -377,6 +377,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
                             id: event.id,
                             pid: event.pid,
                             command: event.command,
+                            toolCallId: event.toolCallId,
                           },
                         });
                         return;

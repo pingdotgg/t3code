@@ -1358,12 +1358,16 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           const providerThreadId = turnInput.providerThread.id;
           if (shell.type === "started") {
             if (stoppedRuns.has(turnInput.runId)) return shell.stop();
+            const launch =
+              shell.toolCallId === undefined
+                ? undefined
+                : (yield* Ref.get(activeTurn))?.tools.get(shell.toolCallId);
             backgroundShells.set(shell.id, {
               providerThreadId,
               runId: turnInput.runId,
               pid: shell.pid,
               command: shell.command,
-              startedAt: yield* DateTime.now,
+              startedAt: launch?.startedAt ?? (yield* DateTime.now),
               stop: shell.stop,
               awaited: false,
               needsUserAction: false,
