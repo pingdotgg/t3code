@@ -1027,7 +1027,7 @@ export const layer = Layer.effect(
     const recoveredWebhookThread = recoveredThread([]);
 
     // Retry failed bookkeeping on the scheduler's next poll, without replaying the dispatch.
-    const pendingRecoveries = new Set<Effect.Effect<boolean>>();
+    const pendingRecoveries = new Map<ScheduledTaskId, Effect.Effect<boolean>>();
 
     // A failure between markRunning and markCompleted must still write a terminal record:
     // runDueTasks skips 'running' rows forever, and the dispatch may already have gone out,
@@ -1068,7 +1068,7 @@ export const layer = Layer.effect(
       (effect, task, _startedAtIso, _message, _keepCadence, _persistedWebhook) =>
         effect.pipe(
           Effect.catch((cause) => {
-            pendingRecoveries.add(Effect.isSuccess(effect));
+            pendingRecoveries.set(task.id, Effect.isSuccess(effect));
             return Effect.logWarning("Could not release stuck schedule task run", {
               taskId: task.id,
               cause,
@@ -1584,6 +1584,28 @@ export const layer = Layer.effect(
       return result.success.code === 0 ? "passed" : "skipped";
     });
 
+    const withRunReservation = <A, E, R>(
+      id: ScheduledTaskId,
+      use: (reserved: boolean) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.acquireUseRelease(
+        Ref.modify(activeRuns, (active) => {
+          if (active.has(id)) return [false, active] as const;
+          const next = new Set(active);
+          next.add(id);
+          return [true, next] as const;
+        }),
+        use,
+        (reserved) =>
+          reserved
+            ? Ref.update(activeRuns, (active) => {
+                const next = new Set(active);
+                next.delete(id);
+                return next;
+              })
+            : Effect.void,
+      );
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1835,6 +1857,8 @@ export const layer = Layer.effect(
               ),
             );
 
+        // A clock step can give two runs the same timestamp. The new run now owns the row.
+        pendingRecoveries.delete(active.id);
         yield* notifyChanged;
 
         const fireKey =
@@ -2060,28 +2084,12 @@ export const layer = Layer.effect(
         ),
       );
 
-      // Reserve and release as one bracket so an interrupt cannot leave the task marked busy.
-      return yield* Effect.acquireUseRelease(
-        Ref.modify(activeRuns, (active) => {
-          if (active.has(task.id)) return [false, active] as const;
-          const next = new Set(active);
-          next.add(task.id);
-          return [true, next] as const;
-        }),
-        (reserved) =>
-          reserved
-            ? run
-            : trigger !== "scheduled"
-              ? Effect.fail(taskError("Schedule task is already running.", { taskId: task.id }))
-              : Effect.succeed({ task, threadId: null, dispatchFailed: false }),
-        (reserved) =>
-          reserved
-            ? Ref.update(activeRuns, (active) => {
-                const next = new Set(active);
-                next.delete(task.id);
-                return next;
-              })
-            : Effect.void,
+      return yield* withRunReservation(task.id, (reserved) =>
+        reserved
+          ? run
+          : trigger !== "scheduled"
+            ? Effect.fail(taskError("Schedule task is already running.", { taskId: task.id }))
+            : Effect.succeed({ task, threadId: null, dispatchFailed: false }),
       );
     });
 
@@ -2175,8 +2183,14 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
-        for (const recovery of pendingRecoveries) {
-          if (yield* recovery) pendingRecoveries.delete(recovery);
+        for (const id of pendingRecoveries.keys()) {
+          yield* withRunReservation(id, (reserved) =>
+            Effect.gen(function* () {
+              if (!reserved) return;
+              const recovery = pendingRecoveries.get(id);
+              if (recovery && (yield* recovery)) pendingRecoveries.delete(id);
+            }),
+          );
         }
         const nowMs = yield* Clock.currentTimeMillis;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
