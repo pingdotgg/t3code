@@ -1,6 +1,7 @@
 import type {
   AgentMessage,
   AgentOptions,
+  CursorAgentPlatform,
   InteractionUpdate,
   Run,
   RunRecord,
@@ -33,6 +34,7 @@ import type { CheckoutInvestigationRequest } from "./checkoutInvestigation.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { type CursorForkSource, prepareCursorFork } from "./cursorFork.ts";
 import { makeMcpLeaseCache } from "./mcpLeaseCache.ts";
+import { withCursorStartupRequests } from "./startupRequests.ts";
 import {
   CURSOR_QUESTION_UNANSWERED,
   type CursorQuestionHandler,
@@ -731,6 +733,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
   // index.db handle while still disposing handles, page caches, and FDs once the last one closes.
   interface WorkspaceStoreLease {
     readonly store: DisposableCursorLocalStore;
+    platform: Promise<CursorAgentPlatform> | undefined;
     users: number;
   }
   const workspaceStores = new Map<string, WorkspaceStoreLease>();
@@ -757,6 +760,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             const lease: WorkspaceStoreLease = {
               // T3 persists its own event log and does not tail SDK run events.
               store: Object.assign(opened, { persistRunEvents: false }),
+              platform: undefined,
               users: 1,
             };
             workspaceStores.set(workspaceRef, lease);
@@ -779,6 +783,17 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         }).pipe(Effect.ignore);
       }),
     );
+
+  // The SDK caches its model catalog on the platform, and `Agent.create` with a custom store
+  // builds a new platform every time.
+  const workspacePlatform = (workspaceRef: string, lease: WorkspaceStoreLease) =>
+    (lease.platform ??= sdk
+      .load()
+      .createAgentPlatform({ workspaceRef, localStore: lease.store })
+      .catch((cause) => {
+        lease.platform = undefined;
+        throw cause;
+      }));
 
   return CursorAgentSdkRunner.of({
     open: Effect.fn("CursorAgentSdkRunner.open")(function* (input) {
@@ -889,7 +904,11 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             forkedAgentId !== undefined
               ? Agent.resume(forkedAgentId, effectiveOptions)
               : input.operation === "create"
-                ? Agent.create(effectiveOptions)
+                ? ownedStoreLease === undefined || storeWorkspace === undefined
+                  ? Agent.create(effectiveOptions)
+                  : workspacePlatform(storeWorkspace, ownedStoreLease).then((shared) =>
+                      shared.createAgent(effectiveOptions),
+                    )
                 : resolvedStorePlatform === undefined
                   ? Agent.resume(input.agentId!, effectiveOptions)
                   : resolvedStorePlatform.resumeAgent(input.agentId!, effectiveOptions),
@@ -1089,15 +1108,18 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               ? startSdkRun(signal)
               : mcpLeases.run(sendInput.options?.mcpServers, () => startSdkRun(signal));
           const startWhenReady = (signal: AbortSignal) =>
-            onPromptReady === undefined
-              ? startLeasedRun(signal)
-              : listeningForPromptReady(
-                  () =>
-                    Effect.runPromiseWith(context)(onPromptReady, {
-                      signal: startSignalFor(signal),
-                    }),
-                  () => startLeasedRun(signal),
-                );
+            withCursorStartupRequests((closeStartupRequests) =>
+              listeningForPromptReady(
+                async () => {
+                  closeStartupRequests();
+                  if (onPromptReady === undefined) return;
+                  await Effect.runPromiseWith(context)(onPromptReady, {
+                    signal: startSignalFor(signal),
+                  });
+                },
+                () => startLeasedRun(signal),
+              ),
+            );
           const startRun = () =>
             Effect.tryPromise({
               try: (signal) =>
