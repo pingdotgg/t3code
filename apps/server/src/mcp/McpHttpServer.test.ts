@@ -24,6 +24,8 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Sink from "effect/Sink";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -540,6 +542,104 @@ it.effect("keeps screenshot results only for provider instances that recover the
       });
     }),
   ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(McpProviderSessions.layer)))),
+);
+
+it.effect("binds Mac window access to one live provider turn and honors view-only consent", () =>
+  Effect.gen(function* () {
+    const actions: string[] = [];
+    let closed = 0;
+    let grantControl = false;
+    const turnEnded = yield* Deferred.make<void>();
+    const sessionClosed = yield* Deferred.make<void>();
+    const spawner = ChildProcessSpawner.make(() =>
+      Effect.gen(function* () {
+        const frames = yield* Queue.unbounded<Uint8Array>();
+        const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+        yield* Effect.addFinalizer(() =>
+          Effect.gen(function* () {
+            closed++;
+            yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0));
+            if (closed === 2) yield* Deferred.succeed(sessionClosed, undefined);
+          }),
+        );
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(42),
+          exitCode: Deferred.await(exited),
+          exitStatus: Effect.never,
+          isRunning: Effect.succeed(true),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.forEach((bytes: Uint8Array) => {
+            const command = decodeJsonText(new TextDecoder().decode(bytes)) as { action: string };
+            actions.push(command.action);
+            const frame = {
+              app: "TextEdit",
+              control: grantControl,
+              screenshot: snapshotResult.screenshot,
+            };
+            return Queue.offer(frames, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
+          }),
+          stdout: Stream.fromQueue(frames),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }),
+    );
+    const config = yield* ServerConfig.ServerConfig;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const tools = McpHttpServer.layerComputerToolkit.pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provide(
+        Layer.succeed(ServerConfig.ServerConfig, {
+          ...config,
+          mode: "desktop",
+          computerUsePath: "/native/t3-computer-use",
+        }),
+      ),
+      Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+      Layer.provide(
+        Layer.succeed(ThreadManagementService.ThreadManagementService, {
+          ...threads,
+          waitForThread: () =>
+            Deferred.await(turnEnded).pipe(Effect.as({ threadId, run: null, timedOut: false })),
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const call = (args: Record<string, unknown>, providerSessionId = "owner", subagent = false) =>
+        server.callTool({ name: "computer_use", arguments: args }).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...invocation,
+            capabilities: new Set(["orchestration"] as const),
+            thread: { ...invocation.thread, providerSessionId, subagent },
+          }),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect((yield* call({ action: "start" }, "sub", true)).isError).toBe(true);
+      expect((yield* call({ action: "click", x: 1, y: 1 })).isError).toBe(true);
+      const first = yield* call({ action: "start", control: true });
+      expect(first.structuredContent).toMatchObject({ app: "TextEdit", control: false });
+      expect(first.content.map((block) => block.type)).toEqual(["text", "image"]);
+      expect((yield* call({ action: "type", text: "hello" })).isError).toBe(true);
+      expect((yield* call({ action: "screenshot" }, "other")).isError).toBe(true);
+      expect((yield* call({ action: "stop" }, "other")).isError).toBe(true);
+      expect((yield* call({ action: "screenshot" })).isError).toBe(false);
+      const stop = yield* call({ action: "stop" });
+      expect(stop.structuredContent).toEqual({ stopped: true });
+      expect(stop.content).toHaveLength(1);
+      expect(closed).toBe(1);
+      grantControl = true;
+      expect((yield* call({ action: "start", control: true })).isError).toBe(false);
+      expect((yield* call({ action: "click", x: 1, y: 1 })).isError).toBe(false);
+      yield* Deferred.succeed(turnEnded, undefined);
+      yield* Deferred.await(sessionClosed);
+      expect((yield* call({ action: "screenshot" })).isError).toBe(true);
+      expect(actions).toEqual(["start", "screenshot", "start", "click"]);
+    }).pipe(Effect.provide(tools));
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("refuses preview tools to a client outside a thread before they run", () =>

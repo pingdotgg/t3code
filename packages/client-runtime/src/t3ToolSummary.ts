@@ -1840,6 +1840,9 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "computer":
+      label = resolve(msg("Computer use"));
+      break;
     case "device": {
       const count = selected.length;
       label = done

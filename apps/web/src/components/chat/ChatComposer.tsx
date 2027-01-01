@@ -542,6 +542,7 @@ export interface ChatComposerProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
+  supportsComputerUse?: boolean;
   attachmentUploadsCapabilityKnown: boolean;
   supportsAttachmentUploads: boolean;
   supportsQuestionAttachments: boolean;
@@ -807,6 +808,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     embedded,
     canOperateThread,
+    supportsComputerUse,
     attachmentUploadsCapabilityKnown,
     supportsAttachmentUploads,
     supportsQuestionAttachments,
@@ -4167,6 +4169,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       // Only "remote" or not matters here; WSL conversion is decided when a folder is picked.
       primaryRunsInWsl: false,
     }) !== "remote";
+  // This is an editable request, never a grant. Only the local macOS picker can share a window.
+  const requestComputerUse = useStableCallback((control: boolean) => {
+    insertComposerTextAtEndStable(
+      control
+        ? "Use computer_use to request control of the Mac window I choose. "
+        : "Use computer_use to view the Mac window I choose without controlling it. ",
+      { ensureLeadingBoundary: true },
+    );
+  });
   const pickComposerFolder = async () => {
     const target = resolveFolderTarget();
     if (!pickFolder || target === "remote") return;
@@ -5143,6 +5154,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerAttachButton
         onOpenPicker={() => composerAttachInputRef.current?.click()}
         onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
+        onComputerUse={
+          supportsComputerUse &&
+          canPickLocalFolder &&
+          acceptsComposerText &&
+          !activePendingUserInput
+            ? requestComputerUse
+            : undefined
+        }
         onAddSecret={
           canStorePastedSecrets && !requiresSelections ? () => openAddSecret() : undefined
         }

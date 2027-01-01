@@ -135,6 +135,8 @@ import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
+import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
+import { ComputerTool, ComputerToolkit } from "./toolkits/computer/tools.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -1088,7 +1090,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
 });
 
 interface ImageToolResult {
-  readonly screenshot: {
+  readonly screenshot?: {
     readonly mimeType: "image/png";
     readonly data: string;
     readonly width: number;
@@ -1193,6 +1195,16 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
             onFailure: imageToolFailure(tool.name, operation, failureText),
             onSuccess: ({ encodedResult }) => {
               const { screenshot, ...rest } = encodedResult as ImageToolResult;
+              // Ending a share must not capture a final frame.
+              if (screenshot === undefined) {
+                return Effect.succeed(
+                  new McpSchema.CallToolResult({
+                    isError: false,
+                    structuredContent: rest,
+                    content: [{ type: "text", text: JSON.stringify(rest) }],
+                  }),
+                );
+              }
               const metadata = {
                 ...rest,
                 screenshot: {
@@ -1220,6 +1232,25 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
         );
       }),
   });
+});
+
+const registerComputerUse = Effect.fn("McpHttpServer.registerComputerUse")(function* () {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(ComputerToolkit);
+  yield* registerImageTool(
+    ComputerTool,
+    (payload) =>
+      built
+        .handle("computer_use", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(Effect.provideService(ThreadManagementService.ThreadManagementService, threads)),
+    "computer_use",
+    (error) =>
+      isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ?? "Computer use failed."),
+  );
 });
 
 const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreenshot")(function* () {
@@ -1552,6 +1583,7 @@ const withToolAnalytics =
   });
 
 const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
+  "computer_use",
   "preview_snapshot",
   "device_screenshot",
   "html_preview",
@@ -1801,6 +1833,14 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
+export const layerComputerToolkit = Layer.unwrap(
+  Effect.map(ServerConfig.ServerConfig, (config) =>
+    config.mode === "desktop" && config.computerUsePath
+      ? imageToolRegistration(registerComputerUse(), ComputerHandlers.layer(config.computerUsePath))
+      : Layer.empty,
+  ),
+);
+
 export const layerHtmlToolkit = Layer.mergeAll(
   servedToolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
   imageToolRegistration(registerHtmlPreview(), HtmlHandlers.layerPreview),
@@ -1961,6 +2001,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
+  layerComputerToolkit,
   layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,

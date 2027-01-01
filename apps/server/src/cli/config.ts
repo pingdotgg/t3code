@@ -520,6 +520,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ...(desktopAppUpdate === undefined ? {} : { desktopAppUpdate }),
     desktopBrowserFd,
     desktopBrowserControlFd,
+    computerUsePath: bootstrap?.computerUsePath,
     resourceMonitorPath,
     autoBootstrapProjectFromCwd,
     logWebSocketEvents,

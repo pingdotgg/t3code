@@ -92,6 +92,7 @@ export type T3McpToolSummaryAction =
   | "ci-logs"
   | "ci-rerun"
   | "browser"
+  | "computer"
   | "device"
   | "html-preview"
   | "html-render"
@@ -102,7 +103,7 @@ export type T3McpToolSummaryAction =
 export interface T3McpToolDefinition {
   readonly displayName: string;
   readonly labels: readonly [action: string, running: string, completed: string, detail: string];
-  readonly icon: "t3-code" | "browser" | "device" | "pull-request";
+  readonly icon: "t3-code" | "browser" | "computer" | "device" | "pull-request";
   readonly summaryAction: T3McpToolSummaryAction;
 }
 
@@ -274,6 +275,12 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "worktree-handoff",
   ),
   t3_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
+  computer_use: tool(
+    ["Use", "Using", "Used", "a Mac window"],
+    "computer",
+    "computer",
+    "Computer use",
+  ),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
   preview_open: tool(
     ["Open", "Opening", "Opened", "a page in the preview browser"],
