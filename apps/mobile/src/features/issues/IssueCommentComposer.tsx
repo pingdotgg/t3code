@@ -94,7 +94,7 @@ export function IssueCommentComposer(props: {
       return current.posting ? null : current.body;
     },
     selection,
-    disabled: props.blocked !== null,
+    disabled: props.blocked !== null || posting,
     hidden: props.blocked !== null,
     onChangeDraftMessage: changeDraft,
     onChangeSelection: setSelection,
