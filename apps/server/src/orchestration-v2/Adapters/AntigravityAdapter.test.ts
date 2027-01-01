@@ -65,6 +65,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
+import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
@@ -311,35 +312,57 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
         db.close();
       }
     });
-  const field = (n: number, body: Uint8Array) => {
-    const varint = (v: number) => {
-      const bytes: number[] = [];
-      let rem = v;
-      do {
-        let b = rem & 0x7f;
-        rem >>>= 7;
-        if (rem > 0) b |= 0x80;
-        bytes.push(b);
-      } while (rem > 0);
-      return Buffer.from(bytes);
-    };
-    return Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
+  const varint = (v: number) => {
+    const bytes: number[] = [];
+    let rem = v;
+    do {
+      let b = rem & 0x7f;
+      rem >>>= 7;
+      if (rem > 0) b |= 0x80;
+      bytes.push(b);
+    } while (rem > 0);
+    return Buffer.from(bytes);
   };
-  const writeStep = (index: number, type: number, status: number, payload: Uint8Array) =>
+  const field = (n: number, body: Uint8Array) =>
+    Buffer.concat([varint((n << 3) | 2), varint(body.length), body]);
+  const varintField = (n: number, value: number) => Buffer.concat([varint(n << 3), varint(value)]);
+  const writeStep = (
+    index: number,
+    type: number,
+    status: number,
+    payload: Uint8Array,
+    metadata: Uint8Array | null = null,
+  ) =>
     Effect.sync(() => {
       const db = new NodeSqlite.DatabaseSync(dbPath);
       try {
         db.exec(
-          "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+          "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB, metadata BLOB)",
         );
-        db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)").run(index, type, status, 0, payload);
+        db.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?, ?)").run(
+          index,
+          type,
+          status,
+          0,
+          payload,
+          metadata,
+        );
       } finally {
         db.close();
       }
     });
   const writePlannerStep = (
     index: number,
-    options?: { readonly status?: number; readonly withToolCall?: boolean },
+    options?: {
+      readonly status?: number;
+      readonly withToolCall?: boolean;
+      readonly usage?: {
+        readonly uncachedInput?: number;
+        readonly cachedRead?: number;
+        readonly output?: number;
+        readonly reasoning?: number;
+      };
+    },
   ) => {
     const body = options?.withToolCall
       ? Buffer.concat([
@@ -347,11 +370,29 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
           field(7, field(1, Buffer.from("call_1"))),
         ])
       : field(1, Buffer.from("Recovered reply."));
-    return writeStep(index, 15, options?.status ?? 3, field(20, body));
+    const usage = options?.usage;
+    const metadata =
+      usage === undefined
+        ? null
+        : field(
+            9,
+            Buffer.concat([
+              ...(usage.uncachedInput === undefined ? [] : [varintField(2, usage.uncachedInput)]),
+              ...(usage.output === undefined ? [] : [varintField(3, usage.output)]),
+              ...(usage.cachedRead === undefined ? [] : [varintField(5, usage.cachedRead)]),
+              ...(usage.reasoning === undefined ? [] : [varintField(9, usage.reasoning)]),
+            ]),
+          );
+    return writeStep(index, 15, options?.status ?? 3, field(20, body), metadata);
   };
   /** agy 1.6.4's `run_command` step: metadata{4: tool call{1: id}}; its task id is `task-<index>`. */
   const writeCommandStep = (index: number, toolCallId: string) =>
     writeStep(index, 132, 6, field(5, field(4, field(1, Buffer.from(toolCallId)))));
+  /** The steps agy 1.6.6 records for a finished `/compact`: the prompt, then a CHECKPOINT. */
+  const writeCompactionSteps = (index: number) =>
+    writeStep(index, 14, 3, field(19, field(2, Buffer.from("/compact")))).pipe(
+      Effect.andThen(writeStep(index + 1, 23, 3, field(30, Buffer.from("Summary.")))),
+    );
   return {
     dir,
     dbPath,
@@ -365,6 +406,7 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
     appendStep,
     writePlannerStep,
     writeCommandStep,
+    writeCompactionSteps,
   };
 });
 
@@ -552,7 +594,9 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
+    readonly firstPromptUsage?: EffectAcpSchema.Usage;
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
+    readonly watchPromptOutcome?: AcpAdapterFlavor["watchPromptOutcome"];
     readonly onFollowUpPrompt?: (input: {
       readonly attempt: number;
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -578,9 +622,10 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
   const agy = yield* openAgyHarness({
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.agentVersion ? { agentVersion: options.agentVersion } : {}),
-    ...(options.hasPendingReply
-      ? { flavorOverrides: { hasPendingReply: () => options.hasPendingReply!() } }
-      : {}),
+    flavorOverrides: {
+      ...(options.hasPendingReply ? { hasPendingReply: () => options.hasPendingReply!() } : {}),
+      ...(options.watchPromptOutcome ? { watchPromptOutcome: options.watchPromptOutcome } : {}),
+    },
     runtime: {
       onPrompt: Effect.fn("runningCmd.onPrompt")(function* (payload, promptOptions, ctrl) {
         const emitNorm = (update: EffectAcpSchema.SessionUpdate) =>
@@ -623,7 +668,9 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
         if (options.skipInitialUsage !== true) yield* emitNorm(AGY_USAGE);
         if (options.holdsFirstPrompt === true) yield* Deferred.await(steered);
         if (options.beforeFirstPromptEnds) yield* options.beforeFirstPromptEnds;
-        return END_TURN;
+        return options.firstPromptUsage === undefined
+          ? END_TURN
+          : { ...END_TURN, usage: options.firstPromptUsage };
       }),
     },
   });
@@ -745,11 +792,14 @@ describe("AntigravityAdapter compaction", () => {
         );
 
         yield* thread.turn("/goal Count to 3");
+        const goals = harness
+          .eventsOf("provider_thread.updated")
+          .flatMap((e) => (e.providerThread.goal !== undefined ? [e.providerThread.goal] : []));
+        const startedAt = goals[0]?.startedAt;
+        assert.equal(startedAt !== undefined, nativeGoals);
         assert.deepEqual(
-          harness
-            .eventsOf("provider_thread.updated")
-            .flatMap((e) => (e.providerThread.goal !== undefined ? [e.providerThread.goal] : [])),
-          nativeGoals ? [{ objective: "Count to 3", status: "active" }, null] : [],
+          goals,
+          nativeGoals ? [{ objective: "Count to 3", status: "active", startedAt }, null] : [],
         );
       }).pipe(Effect.provide(layerSession)),
   );
@@ -1893,7 +1943,24 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
   it.effect("keeps the run open while a command the agent waits for still runs", () =>
     Effect.gen(function* () {
-      const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
+      const profile = yield* makeAgyProfile("t3-agy-deferred-usage-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          firstPromptUsage: {
+            inputTokens: 10,
+            cachedReadTokens: 100,
+            outputTokens: 8,
+            thoughtTokens: 3,
+            totalTokens: 118,
+          },
+          beforeFirstPromptEnds: profile.writePlannerStep(0, {
+            status: 3,
+            usage: { uncachedInput: 10, cachedRead: 100, output: 8, reasoning: 3 },
+          }),
+        },
+      );
       const turn = yield* agy.thread.startTurn("chart");
       yield* agy.awaitPromptSettled();
       for (const minute of [10, 20, 30]) {
@@ -1909,11 +1976,34 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       yield* agy.send(u.cmdDone(agy.command));
       yield* TestClock.adjust("10 seconds");
       yield* agy.send(u.msg("Here is the chart."));
+      yield* profile.writePlannerStep(1, {
+        status: 3,
+        usage: { uncachedInput: 25, cachedRead: 250, output: 12, reasoning: 5 },
+      });
       yield* agy.send(AGY_USAGE);
       yield* TestClock.adjust("3 seconds");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.include(agy.harness.assistantText(turn), "Here is the chart.");
       assert.lengthOf(agy.offers, 0);
+      // Even though PromptResponse reported wire usage before the background hold, post-settle
+      // steps inside the same deferred turn are still folded into turnTokenUsage.
+      const turnId = yield* turn.providerTurnId;
+      assert.deepEqual(
+        agy.harness
+          .eventsOf("provider_turn.updated")
+          .find((e) => e.providerTurn.id === turnId && e.providerTurn.status === "completed")
+          ?.providerTurn.turnTokenUsage,
+        {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 385,
+          cachedInputTokens: 350,
+          cacheCreationTokens: 0,
+          outputTokens: 20,
+          reasoningTokens: 8,
+        },
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -1967,6 +2057,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         {},
         {
           profileDirectory: profile.dir,
+          firstPromptUsage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
           initialToolCalls: [
             { sessionUpdate: "tool_call", ...cmd1, status: "in_progress" },
             { sessionUpdate: "tool_call", ...cmd2, status: "in_progress" },
@@ -2028,6 +2119,15 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.include(agy.harness.assistantText(turn), "All 34 tests passed.");
       assert.lengthOf(agy.offers, 0);
+      // Post-settle output ran without a readable step DB, so wire-only usage stays partial.
+      const turnId = yield* turn.providerTurnId;
+      assert.equal(
+        agy.harness
+          .eventsOf("provider_turn.updated")
+          .find((e) => e.providerTurn.id === turnId && e.providerTurn.status === "completed")
+          ?.providerTurn.turnTokenUsage?.usageStatus,
+        "partial",
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -2101,7 +2201,26 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
   it.effect("steers a running prompt with the next one and leaves its work running", () =>
     Effect.gen(function* () {
-      const agy = yield* openRunningCommand({}, { agentVersion: "1.5.11", holdsFirstPrompt: true });
+      const profile = yield* makeAgyProfile("t3-agy-steer-usage-");
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.11",
+          holdsFirstPrompt: true,
+          firstPromptUsage: {
+            inputTokens: 10,
+            cachedReadTokens: 100,
+            outputTokens: 8,
+            thoughtTokens: 3,
+            totalTokens: 118,
+          },
+          beforeFirstPromptEnds: profile.writePlannerStep(0, {
+            status: 3,
+            usage: { uncachedInput: 10, cachedRead: 100, output: 8, reasoning: 3 },
+          }),
+        },
+      );
       assert.isTrue(agy.harness.capabilities.turns.supportsActiveSteering);
       const turn = yield* agy.thread.startTurn("chart");
       yield* agy.harness.awaitEventOf(
@@ -2125,9 +2244,32 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
       yield* agy.send(u.cmdDone(agy.command));
       yield* agy.send(u.msg("Switching to opus subagents."));
+      yield* profile.writePlannerStep(1, {
+        status: 3,
+        usage: { uncachedInput: 15, cachedRead: 150, output: 6, reasoning: 2 },
+      });
       yield* agy.send(AGY_USAGE);
       yield* agy.releaseSteer;
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      // The steer's PromptResponse omitted usage, leaving wire usage partial; native step usage
+      // recovers the whole steered turn as complete.
+      const turnId = yield* turn.providerTurnId;
+      assert.deepEqual(
+        agy.harness
+          .eventsOf("provider_turn.updated")
+          .find((e) => e.providerTurn.id === turnId && e.providerTurn.status === "completed")
+          ?.providerTurn.turnTokenUsage,
+        {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: true,
+          inputTokens: 275,
+          cachedInputTokens: 250,
+          cacheCreationTokens: 0,
+          outputTokens: 14,
+          reasoningTokens: 5,
+        },
+      );
       assert.include(agy.harness.assistantText(turn), "Switching to opus subagents.");
       assert.equal(
         agy.harness
@@ -2631,6 +2773,73 @@ describe("AntigravityAdapter work after the prompt ends", () => {
                 [steerId, "pending", false],
                 [steerId, "completed", false],
               ],
+        );
+      }).pipe(Effect.provide(layerSession)),
+    );
+
+    // Step order recorded from agy 1.6.5: a steer becomes user input only once agy takes it.
+    it.effect.each([
+      { label: "keeps a launch notice unread through the old step's own tool call", read: false },
+      { label: "reports a launch notice answered in one reply after a tool", read: true },
+    ])("$label", ({ read }) =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-notice-");
+        yield* profile.appendStep(14, 3, "prompt 1");
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.6.5",
+            holdsFirstPrompt: true,
+            initialToolCalls: [u.msg("Running the tests.")],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            hasPendingReply: () => Effect.succeed(false),
+          },
+        );
+        assert.isTrue(agy.harness.session.reportsLaunchNoticeReads);
+        const notice = "The thread you launched ended.";
+        const messageId = MessageId.make("launch-completed");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        const tool = (status: "in_progress" | "completed") =>
+          status === "completed"
+            ? u.tcu("call_tests", status)
+            : u.tc("call_tests", "vp test", "execute", status, { CommandLine: "vp test" });
+        const steer = turn.steer(notice, { messageId, requeuedIfUnread: true });
+
+        if (!read) yield* steer;
+        yield* profile.appendStep(15, 3, "Running the tests.");
+        yield* agy.send(AGY_USAGE);
+        yield* agy.send(tool("in_progress"));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "call_tests",
+        );
+        if (read) {
+          yield* steer;
+          yield* agy.send(tool("completed"));
+          yield* profile.appendStep(14, 3, notice);
+          yield* profile.appendStep(15, 3, "The launched thread is done.");
+          yield* agy.send(u.msg("The launched thread is done."));
+          yield* agy.send(AGY_USAGE);
+          // Reported while the turn runs, not only when it settles.
+          yield* agy.harness.awaitEventOf("steer.updated", (e) => e.status === "completed");
+          yield* agy.releaseSteer;
+        } else {
+          const stop = yield* turn
+            .interrupt({ requestRuntimeRestart: true })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* agy.releaseSteer;
+          yield* Fiber.join(stop);
+        }
+        yield* turn.awaitTerminal();
+        assert.deepEqual(
+          steerEvents(agy.harness.events()),
+          read ? [[messageId, "completed", false]] : [],
         );
       }).pipe(Effect.provide(layerSession)),
     );
@@ -3654,13 +3863,19 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
               Effect.gen(function* () {
                 if (attempt === 2) {
                   yield* send(u.msg("Next message answered."));
-                  yield* profile.writePlannerStep(2, { status: 3 });
+                  yield* profile.writePlannerStep(2, {
+                    status: 3,
+                    usage: { uncachedInput: 30, cachedRead: 300, output: 15, reasoning: 5 },
+                  });
                   yield* send(AGY_USAGE);
                   yield* Deferred.succeed(turn3UsageSent, undefined);
                   return END_TURN;
                 }
                 yield* send(u.msg("Queued check-in answered."));
-                yield* profile.writePlannerStep(1, { status: 3 });
+                yield* profile.writePlannerStep(1, {
+                  status: 3,
+                  usage: { uncachedInput: 20, cachedRead: 200, output: 10, reasoning: 4 },
+                });
                 yield* send(AGY_USAGE);
                 yield* Deferred.succeed(turn2UsageSent, undefined);
                 return undefined;
@@ -3677,6 +3892,20 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           },
         ];
 
+        const completedUsageOf = (turn: {
+          readonly providerTurnId: Effect.Effect<string | undefined>;
+        }) =>
+          turn.providerTurnId.pipe(
+            Effect.map((id) =>
+              id === undefined
+                ? null
+                : (agy.harness
+                    .eventsOf("provider_turn.updated")
+                    .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+                    ?.providerTurn.turnTokenUsage ?? null),
+            ),
+          );
+
         const turn1 = yield* agy.thread.startTurn("turn 1");
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",
@@ -3686,7 +3915,10 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           .turnItems(turn1)
           .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId);
         assert.isDefined(origCmd);
-        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* profile.writePlannerStep(0, {
+          status: 3,
+          usage: { uncachedInput: 10, cachedRead: 100, output: 8, reasoning: 3 },
+        });
         yield* agy.send(AGY_USAGE);
         yield* TestClock.adjust("5 seconds");
         yield* agy.send({
@@ -3697,6 +3929,16 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         });
         yield* TestClock.adjust("6 seconds");
         assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        assert.deepEqual(yield* completedUsageOf(turn1), {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 110,
+          cachedInputTokens: 100,
+          cacheCreationTokens: 0,
+          outputTokens: 8,
+          reasoningTokens: 3,
+        });
         assert.equal(agy.controller().cancels(), 0);
         assert.isTrue(yield* Deferred.isDone(agy.prompts[0]!.released!));
         assert.equal(
@@ -3714,6 +3956,16 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         yield* Deferred.await(turn2UsageSent);
         yield* TestClock.adjust("10 seconds");
         assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        assert.deepEqual(yield* completedUsageOf(turn2), {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 220,
+          cachedInputTokens: 200,
+          cacheCreationTokens: 0,
+          outputTokens: 10,
+          reasoningTokens: 4,
+        });
         assert.equal(agy.controller().cancels(), 0);
         assert.lengthOf(agy.prompts, 2);
         assert.isTrue(yield* Deferred.isDone(agy.prompts[1]!.released!));
@@ -3744,9 +3996,23 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         const wake = yield* agy.thread.startTurn("wake", agy.continuation);
         yield* TestClock.adjust("8 seconds");
         yield* agy.send(u.msg("Background fetch succeeded."));
+        yield* profile.writePlannerStep(3, {
+          status: 3,
+          usage: { uncachedInput: 40, cachedRead: 400, output: 12, reasoning: 6 },
+        });
         yield* agy.send(AGY_USAGE);
         yield* TestClock.adjust("3 seconds");
         assert.equal((yield* wake.awaitTerminal()).status, "completed");
+        assert.deepEqual(yield* completedUsageOf(wake), {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 440,
+          cachedInputTokens: 400,
+          cacheCreationTokens: 0,
+          outputTokens: 12,
+          reasoningTokens: 6,
+        });
         assert.include(agy.harness.assistantText(wake), "Background fetch succeeded.");
         assert.deepEqual(
           agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
@@ -3759,6 +4025,70 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         yield* Queue.take(agy.promptCallbacks);
         assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #69323 agy leaves /compact unanswered while a background command runs
+  it.effect("completes a finished /compact and keeps the background command running", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-compact-");
+      const retiredOutcomes = yield* Queue.unbounded<unknown>();
+      const compacted = yield* Deferred.make<void>();
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 500 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.6.6",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          watchPromptOutcome: (sessionId, turnStart) =>
+            watchAntigravityPromptOutcome(profile.dir, sessionId, turnStart).pipe(
+              Effect.map(
+                (check): Effect.Success<ReturnType<typeof watchAntigravityPromptOutcome>> =>
+                  (result, options) =>
+                    check(result, options).pipe(
+                      Effect.tap((outcome) =>
+                        options?.retired === true
+                          ? Queue.offer(retiredOutcomes, outcome)
+                          : Effect.void,
+                      ),
+                    ),
+              ),
+            ),
+          onFollowUpPrompt: Effect.fn("compact.onFollowUpPrompt")(function* ({ send }) {
+            yield* profile.writeCompactionSteps(1);
+            yield* send(AGY_USAGE);
+            yield* Deferred.succeed(compacted, undefined);
+            return undefined;
+          }),
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal(yield* Queue.take(retiredOutcomes), "completed");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+      yield* agy
+        .controller()
+        .emitAvailableCommands([{ name: "compact", description: "Compact the conversation" }]);
+      const compact = yield* agy.thread.startTurn("/compact");
+      yield* Deferred.await(compacted);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal(
+        yield* Queue.take(retiredOutcomes),
+        "completed",
+        "the session log records the finished compaction",
+      );
+      assert.equal((yield* compact.awaitTerminal()).status, "completed");
+      assert.equal(agy.controller().cancels(), 0);
+      assert.equal(agy.spawnCount(), 1);
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerSession)),
   );
 
   // regression: #67079 the detached prompt belongs to the session the rewind dropped
@@ -4147,9 +4477,20 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           beforeFirstPromptEnds: Deferred.await(failPrompt).pipe(Effect.andThen(providerError)),
           onFollowUpPrompt: ({ send }) => {
             followUps += 1;
-            return (
-              followUps === 1 ? providerError : send(u.msg("The command is still running."))
-            ).pipe(Effect.as(END_TURN));
+            if (followUps === 1) return providerError.pipe(Effect.as(END_TURN));
+            if (followUps === 2) {
+              return Effect.gen(function* () {
+                yield* profile.appendStep(15, 3, "Recovered reply.");
+                yield* send(u.msg("The command is still running."));
+                return END_TURN;
+              });
+            }
+            return Effect.gen(function* () {
+              yield* profile.appendStep(14, 3, "continue");
+              yield* profile.appendStep(15, 7, "aborted planner");
+              yield* profile.appendStep(17, 7, "stream reading error: unexpected EOF");
+              return END_TURN;
+            });
           },
         },
       );
@@ -4203,14 +4544,25 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       // The command now belongs to an earlier turn than the one that fails.
       const turn2 = yield* agy.thread.startTurn("turn 2");
       assert.equal((yield* turn2.awaitTerminal()).status, "failed");
-      yield* agy.thread.startTurn("turn 3");
+      const turn3 = yield* agy.thread.startTurn("turn 3");
       yield* agy.harness.awaitEventOf(
         "turn_item.updated",
         (e) =>
           e.turnItem.type === "assistant_message" &&
           e.turnItem.text === "The command is still running.",
       );
+      yield* TestClock.adjust("31 minutes");
+      assert.equal((yield* turn3.awaitTerminal()).status, "completed");
       assert.equal(agy.spawnCount(), spawned, "a restart would end the command");
+
+      for (const label of ["first drop", "second drop"]) {
+        const turn = yield* agy.thread.startTurn(label);
+        const dropped = yield* turn.awaitTerminal();
+        assert.equal(dropped.failure?.code, "NETWORK_ERROR");
+        assert.equal(dropped.threadDisposition, "reusable");
+        assert.equal(agy.spawnCount(), spawned);
+        assert.equal(commandStatuses().at(-1), "running");
+      }
 
       yield* agy.send(u.cmdDone(agy.command));
       yield* agy.harness.awaitEventOf(
@@ -4220,6 +4572,62 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           e.turnItem.status === "completed",
       );
       assert.notInclude(commandStatuses(), "failed");
+      yield* agy.offers.at(-1)!.onRunEndedWithoutStarting!();
+
+      const afterCommand = yield* agy.thread.startTurn("third drop");
+      assert.equal((yield* afterCommand.awaitTerminal()).threadDisposition, "broken");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("keeps a detached scheduled wake when a dropped stream fails a later turn", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-error-schedule-");
+      const wake = { toolCallId: "call_wake", kind: "other", title: "Run schedule" } as const;
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.13",
+          initialToolCalls: [{ sessionUpdate: "tool_call", ...wake, status: "in_progress" }],
+          onFollowUpPrompt: ({ attempt, send }) =>
+            Effect.gen(function* () {
+              yield* profile.appendStep(14, 3, "continue");
+              if (attempt === 1) {
+                yield* profile.appendStep(15, 7, "aborted planner");
+                yield* profile.appendStep(17, 7, "stream reading error: unexpected EOF");
+              } else {
+                yield* profile.appendStep(15, 3, "Recovered reply.");
+                yield* send(u.msg("Recovered reply."));
+                yield* send(AGY_USAGE);
+              }
+              return END_TURN;
+            }),
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.awaitPromptSettled();
+      yield* agy.harness.session.awaitBackgroundTasks!({
+        providerThread: agy.thread.currentProviderThread(),
+        taskIds: [wake.toolCallId],
+        awaited: false,
+      });
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      const spawned = agy.spawnCount();
+
+      const turn2 = yield* agy.thread.startTurn("turn 2");
+      const dropped = yield* turn2.awaitTerminal();
+      assert.equal(dropped.failure?.code, "NETWORK_ERROR");
+      assert.equal(dropped.threadDisposition, "reusable");
+
+      const turn3 = yield* agy.thread.startTurn("turn 3");
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn3.awaitTerminal()).status, "completed");
+      assert.equal(agy.spawnCount(), spawned, "a restart would end the wake");
+
+      yield* agy.send(u.tcu(wake.toolCallId, "completed"));
+      yield* agy.send(u.msg("The timer fired."));
+      yield* Queue.take(agy.offered);
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -4300,9 +4708,9 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect(
-    "reports the settled thread's lost command before clearing it when the agent exits",
-    () =>
+  it.effect.each(["exits", "times out"] as const)(
+    "reports the earlier turn's lost command before clearing it when the agent %s",
+    (reason) =>
       Effect.gen(function* () {
         const profile = yield* makeAgyProfile("t3-agy-exit-bg-");
         const agy = yield* openRunningCommand(
@@ -4326,13 +4734,26 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         const eventsBeforeExit = agy.harness.events().length;
         const updatesBeforeExit = new Set(agy.harness.eventsOf("provider_thread.updated"));
 
-        yield* agy.controller().terminate(acpTransportError("agent exited"));
+        if (reason === "times out") {
+          const next = yield* agy.thread.startTurn("Check progress.");
+          yield* TestClock.adjust("15 minutes");
+          assert.equal((yield* next.awaitTerminal()).status, "failed");
+        } else {
+          yield* agy.controller().terminate(acpTransportError("agent exited"));
+        }
         const clearedThread = yield* agy.harness.awaitEventOf(
           "provider_thread.updated",
           (event) =>
             !updatesBeforeExit.has(event) &&
             (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
         );
+        assert.equal(
+          agy.harness
+            .turnItems(turn1)
+            .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId)?.status,
+          "failed",
+        );
+        assert.lengthOf(agy.harness.eventsOf("background_work.lost"), 1);
         const afterExit = agy.harness.events().slice(eventsBeforeExit);
         const lostIndex = afterExit.findIndex((event) => event.type === "background_work.lost");
         const clearIndex = afterExit.findIndex(
@@ -4354,7 +4775,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
             },
           ]);
         }
-        assert.equal(clearedThread.providerThread.status, "idle");
+        assert.equal(clearedThread.providerThread.status, reason === "exits" ? "idle" : "active");
       }).pipe(Effect.provide(layerSession)),
   );
 

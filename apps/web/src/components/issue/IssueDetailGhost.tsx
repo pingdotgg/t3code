@@ -3,6 +3,7 @@ import type { IssueListEntry } from "@t3tools/contracts/issue";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
+import type { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
 import { useRepositoryLabel } from "~/state/entities";
 import { textDirection } from "~/textDirection";
@@ -22,9 +23,11 @@ import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 export function IssueDetailGhost({
   environmentId,
   seed,
+  openLink,
 }: {
   environmentId: EnvironmentId;
   seed?: IssueListEntry | null;
+  openLink: ReturnType<typeof useOpenLink>;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -55,6 +58,10 @@ export function IssueDetailGhost({
               variant="ghost"
               aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
               render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
+              onClick={(event) => {
+                event.preventDefault();
+                void openLink(seed.url, { event }).catch(console.error);
+              }}
             >
               <ExternalLinkIcon aria-hidden className="size-3.5" />
             </Button>
