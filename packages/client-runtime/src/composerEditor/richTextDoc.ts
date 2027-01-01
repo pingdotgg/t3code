@@ -47,6 +47,7 @@ import { isClosingFence, parseOpeningFence } from "@t3tools/shared/composerCodeF
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 import { contentColumn, indentWidth, nextOrderedMarkerText } from "./listContinuation.ts";
 import {
+  inlineMarkdownUnitMarks,
   MARKDOWN_SOURCE_MARK,
   parseInlineMarkdown,
   RICH_TEXT_DELIMITERS,
@@ -629,6 +630,34 @@ function parseTaskPrefix(head: string): { prefix: TaskLinePrefix; markerLength: 
   };
 }
 
+// The owner may be offscreen or edited since recording started. Use the Markdown that will be rebuilt.
+export function richTextAppendBoundary(
+  text: string,
+  transcript: string,
+): "line" | "mark" | "space" | undefined {
+  const start = text.lastIndexOf("\n") + 1;
+  const line = text.slice(start);
+  const block = parseOpeningFence(line) || RULE_LINE.test(line);
+  const bareMarker = parseListPrefix(line)?.markerLength === line.length && !/[ \t]$/.test(line);
+  if (!block && !bareMarker && !/[*_~`]$/.test(line)) return;
+
+  // Match the editor's column-zero fences. Markdown also accepts indented openers.
+  let fence: string | undefined;
+  for (const previous of text.slice(0, start).split("\n")) {
+    if (!fence) fence = parseOpeningFence(previous)?.fence;
+    else if (isClosingFence(previous, fence)) fence = undefined;
+  }
+  if (fence) return isClosingFence(line, fence) ? "line" : undefined;
+  if (block) return "line";
+  if (bareMarker) return "space";
+
+  // The sent message also recognizes underscore emphasis. Only force a space if the mark would break.
+  const underscores = line.endsWith("_");
+  if (inlineMarkdownUnitMarks(line, underscores).at(-1) !== null) return;
+  const joined = inlineMarkdownUnitMarks(line + transcript.slice(0, 2), underscores);
+  return joined[line.length - 1] === null ? "mark" : "space";
+}
+
 type ListLinePrefix =
   | ({ kind: "task" } & TaskLinePrefix)
   | { kind: "bullet" | "ordered"; indent: string; marker: string; space: string };
@@ -871,7 +900,7 @@ function paragraphText(node: ProseMirrorNode): string {
 }
 
 /** Rebuilding from Markdown merges adjacent lists of one type whose markers share a delimiter. */
-function joinCompatibleLists(tr: Transaction, pos: number): void {
+export function joinCompatibleLists(tr: Transaction, pos: number): void {
   const $pos = tr.doc.resolve(pos);
   const before = $pos.nodeBefore;
   const after = $pos.nodeAfter;
@@ -1605,8 +1634,8 @@ function appendInlineRuns(
   }
 }
 
-const LIST_NODE_NAMES = new Set(["taskList", "bulletList", "orderedList"]);
-const LIST_ITEM_NODE_NAMES = new Set(["taskItem", "listItem"]);
+export const LIST_NODE_NAMES = new Set(["taskList", "bulletList", "orderedList"]);
+export const LIST_ITEM_NODE_NAMES = new Set(["taskItem", "listItem"]);
 
 // Tiptap leaves indent and marker attributes unchanged when moving items; rebuilding would undo the move.
 function alignListItemWithSiblings(tr: Transaction, itemType: string): void {
@@ -1831,8 +1860,12 @@ function backspaceAcrossList(editor: Editor): boolean {
   const itemType = listItemTypeAt($from);
   if (itemType && $from.index(-1) === 0) {
     const lift: Command = ({ commands, tr }) => {
+      const before = tr.selection.$from;
       const moved = commands.liftListItem(itemType);
-      if (moved) alignListItemWithSiblings(tr, itemType);
+      if (moved) {
+        alignListItemWithSiblings(tr, itemType);
+        if (before.depth > tr.selection.$from.depth) renumberAdoptedOrderedList(tr, before);
+      }
       return moved;
     };
     // can() skips the schema check and can accept tasks with no parent list to lift into.
@@ -1991,10 +2024,16 @@ export function serializeSelection(doc: ProseMirrorNode, from: number, to: numbe
     }
   }
   const { runs, value } = serializeEditorDoc(doc.type.create(null, content));
-  if (!endsBeforeMarkedText(doc.resolve(to))) return value;
+  // Nothing of the first block is selected when the selection starts at its end, so skip its markers.
+  const { parent, parentOffset } = $from;
+  const start =
+    parent.isTextblock && parentOffset > 0 && parentOffset === parent.content.size
+      ? (runs.find((run) => run.kind === "break")?.mdStart ?? 0)
+      : 0;
+  if (!endsBeforeMarkedText(doc.resolve(to))) return value.slice(start);
   // Nothing of the last block is selected, so keep the line break before it but not its markers.
   const lineBreak = runs.findLast((run) => run.kind === "break");
-  return lineBreak ? value.slice(0, lineBreak.mdStart + lineBreak.mdLen) : value;
+  return value.slice(start, lineBreak ? lineBreak.mdStart + lineBreak.mdLen : undefined);
 }
 
 function endsBeforeMarkedText($to: ResolvedPos): boolean {

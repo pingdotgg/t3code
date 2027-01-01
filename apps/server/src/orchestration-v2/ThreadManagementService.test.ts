@@ -69,6 +69,7 @@ import {
   makeRun,
   makeThread,
   makeTurnItem,
+  makeUserSteer,
   messageUpdatedEvent,
   providerThreadUpdatedEvent,
   runEvent,
@@ -828,6 +829,209 @@ it.effect(
       expect(waited.run?.id).toBe(retry.id);
       expect(waited.resultRun?.id).toBe(retry.id);
     }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([
+  { steer: "arrives during the wait", unread: false, from: {}, gaveUpAt: 1_000 },
+  { steer: "is still unread", unread: true, from: {}, gaveUpAt: 0 },
+  { steer: "comes from an agent", unread: false, from: { createdBy: "agent" }, gaveUpAt: 45_000 },
+  // Its agent reading it at last is no new message either.
+  { steer: "stays unread for long", unread: true, age: 60_000, from: {}, gaveUpAt: 45_000 },
+  {
+    steer: "only records a live question's answer",
+    unread: false,
+    from: {
+      messageId: MessageId.make("async-answer:live"),
+      nodeId: NodeId.make("node:question"),
+    },
+    gaveUpAt: 45_000,
+  },
+  {
+    steer: "answers an earlier question",
+    unread: false,
+    from: {
+      messageId: MessageId.make("async-answer:earlier"),
+      nodeId: NodeId.make("node:caller-root"),
+    },
+    gaveUpAt: 1_000,
+  },
+] as const)("a wait on another thread gives up at $gaveUpAt ms when a steer $steer", (scenario) =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const caller = makeThread(ThreadId.make("thread:steered-caller"), now);
+    const child = makeThread(ThreadId.make("thread:waited-on"), now);
+    const run = makeRun(caller.id, RunId.make("caller-run"), now, {
+      status: "running",
+      rootNodeId: NodeId.make("node:caller-root"),
+    });
+    const steer = turnItemUpdatedEvent("user-steer", {
+      ...makeUserSteer(caller.id, run.id, now),
+      ...scenario.from,
+    });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("caller", caller),
+        threadCreatedEvent("child", child),
+        runEvent("caller-run", "run.created", run),
+        runEvent(
+          "child-run",
+          "run.created",
+          makeRun(child.id, RunId.make("child-run"), now, { status: "running" }),
+        ),
+        ...(scenario.unread ? [steer] : []),
+      ],
+    });
+    yield* TestClock.adjust("age" in scenario ? scenario.age : 0);
+    const startedAt = yield* DateTime.now;
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: child.id,
+        projectId: child.projectId,
+        timeoutMs: 45_000,
+        giveUp: threads.awaitUserSteer(caller.id),
+      })
+      .pipe(
+        Effect.zipWith(
+          Effect.suspend(() => DateTime.now),
+          ({ timedOut }, at) => ({
+            timedOut,
+            after: DateTime.toEpochMillis(at) - DateTime.toEpochMillis(startedAt),
+          }),
+        ),
+        Effect.forkChild,
+      );
+    if (scenario.gaveUpAt > 0) {
+      yield* TestClock.adjust(1_000);
+      yield* sink.write({
+        events: [
+          scenario.unread
+            ? turnItemUpdatedEvent("user-steer-read", {
+                ...makeUserSteer(caller.id, run.id, now),
+                status: "completed",
+                completedAt: now,
+              })
+            : steer,
+        ],
+      });
+      if (scenario.gaveUpAt === 45_000) yield* TestClock.adjust(44_000);
+    }
+    expect(yield* Fiber.join(waiter)).toEqual({ timedOut: true, after: scenario.gaveUpAt });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread settles a queued run that starts behind a newer one", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:overtaken"), now);
+    const waited = makeRun(thread.id, RunId.make("waited"), now, {
+      ordinal: 2,
+      status: "queued",
+      startedAt: null,
+      completedAt: null,
+    });
+    const newer = makeRun(thread.id, RunId.make("newer"), now, { ordinal: 3 });
+    const created = (run: OrchestrationV2Run) => [
+      runEvent(`run:${run.id}`, "run.created", run),
+      messageUpdatedEvent(
+        `message:${run.id}`,
+        makeMessage(thread.id, run.userMessageId, now, { role: "user", runId: run.id }),
+      ),
+    ];
+    yield* sink.write({ events: [threadCreatedEvent("thread", thread), ...created(waited)] });
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        runId: waited.id,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 15_000,
+      })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+
+    yield* sink.write({
+      events: [
+        ...created(newer),
+        runEvent("waited-done", "run.updated", {
+          ...waited,
+          ordinal: 4,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        }),
+      ],
+    });
+
+    const result = yield* Fiber.join(waiter).pipe(
+      Effect.timeoutOption("5 seconds"),
+      TestClock.withLive,
+    );
+    expect(Option.getOrNull(result)).toMatchObject({
+      timedOut: false,
+      resultRun: { id: waited.id },
+    });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([{ read: true }, { read: false }])(
+  "a restart holds a steer for resending only when its provider has no record of it ($read)",
+  ({ read }) =>
+    Effect.gen(function* () {
+      const { sink, now, active, steer } = yield* promotedMessage;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const providerThread = makeProviderThread(
+        active.threadId,
+        ProviderThreadId.make("provider-thread:cut"),
+        now,
+      );
+      yield* sink.write({
+        commandId: CommandId.make("command:runtime-reconcile:cut"),
+        events: [
+          providerThreadUpdatedEvent("cut-provider-thread", providerThread),
+          turnItemUpdatedEvent("cut-steer", {
+            ...steer,
+            providerThreadId: providerThread.id,
+            providerTurnId: ProviderTurnId.make("turn:cut"),
+          }),
+          runEvent("cut", "run.updated", {
+            ...active,
+            providerThreadId: providerThread.id,
+            status: "cancelled",
+            completedAt: now,
+          }),
+        ],
+      });
+
+      yield* orchestrator.recoverDelegatedTasks;
+
+      const { runs, turnItems } = yield* orchestrator.getThreadProjection(active.threadId);
+      expect(runs.filter((run) => run.queueHeld === true)).toHaveLength(read ? 0 : 1);
+      expect(turnItems.find((item) => item.id === steer.id)).toMatchObject(
+        read ? { runId: active.id, status: "completed" } : { inputIntent: "queued_turn" },
+      );
+    }).pipe(
+      Effect.provide(
+        makeLayer({
+          adapters: [
+            {
+              ...makeStubAdapter(codexInstanceId),
+              readSteers: ({ steers }) =>
+                Effect.succeed(
+                  read
+                    ? steers.flatMap((steer) =>
+                        steer.providerTurnId === "turn:cut" ? [steer.messageId] : [],
+                      )
+                    : [],
+                ),
+            },
+          ],
+        }),
+      ),
+    ),
 );
 
 it.effect("waitForThread settles once Stop discards the promoted message's unread steer", () =>

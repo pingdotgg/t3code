@@ -1783,6 +1783,20 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.equal(yield* runOf("raced"), undefined);
       yield* read("bbbbbbbbbb");
       assert.equal((yield* runOf("wake"))?.status, "cancelled");
+
+      // Dropping a wake after a turn ends leaves that turn as the thread's latest.
+      yield* send("last");
+      yield* read("bbbbbbbbbb", "unseen");
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.checks-reopen",
+        commandId: CommandId.make(`${threadId}-push-again`),
+        threadId,
+      });
+      yield* end("last");
+      yield* TestClock.adjust("1 second");
+      yield* read("cccccccccc");
+      assert.equal((yield* runOf("unseen"))?.status, "cancelled");
+      assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, "completed");
     }),
   );
 
@@ -2091,6 +2105,69 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.isUndefined(yield* watchOf);
       const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
       assert.deepEqual(messages, []);
+    }),
+  );
+
+  // regression: #70810 hosts stamp remarks to the second, which dated them before the watch
+  it.effect("wakes for a remark posted later in the second the watch started", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const millis = (yield* DateTime.now).epochMilliseconds % 1_000;
+      yield* TestClock.adjust(`${1_742 - millis} millis`);
+      const { threadId, key, watch } = yield* createWatchedThread("same-second");
+      const stamp = `${watch.startedAt.slice(0, 19)}Z`;
+      assert.isBelow(Date.parse(stamp), Date.parse(watch.startedAt));
+      // A host that keeps milliseconds shows this one was there before the watch.
+      const earlier = `${watch.startedAt.slice(0, 19)}.321Z`;
+      yield* TestClock.adjust("100 millis");
+      const projectId = ProjectId.make(`${threadId}-project`);
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              detail: () =>
+                Effect.succeed(
+                  watchedPullRequestDetail({ projectId, number: key.number, at: watch.startedAt }),
+                ),
+              activity: () =>
+                Effect.succeed({
+                  comments: [
+                    { id: "same-second", body: "One more thing.", createdAt: stamp },
+                    { id: "precise", body: "Already there.", createdAt: earlier },
+                  ].map((comment) => ({
+                    ...comment,
+                    kind: "issue-comment" as const,
+                    author: { login: "reviewer", name: null, avatarUrl: null },
+                    url: null,
+                    path: null,
+                    reviewState: null,
+                  })),
+                  commentCount: 2,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                }),
+            }),
+          ),
+        ),
+      );
+      yield* reactor.sweep;
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-stop`),
+        threadId,
+        ...key,
+        watching: false,
+      });
+      assert.deepEqual(
+        messages.map((message) => message.notification?.summary),
+        ["#7: new comments"],
+      );
+      assert.include(messages[0]?.text, "One more thing.");
+      assert.notInclude(messages[0]?.text, "Already there.");
     }),
   );
 });

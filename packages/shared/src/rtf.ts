@@ -75,7 +75,10 @@ const MAC_CYRILLIC = "x-mac-cyrillic";
 const FONT_CODE_PAGES = new Map([
   [0, "windows-1252"],
   [77, "macintosh"],
+  [78, "shift_jis"],
   [89, MAC_CYRILLIC],
+  // TextEdit's number for Simplified Chinese.
+  [102, "gbk"],
   [128, "shift_jis"],
   [129, "euc-kr"],
   [134, "gbk"],
@@ -170,9 +173,32 @@ function rtfDecoder(label: string): RtfDecoder {
   };
 }
 
+// Mac Japanese and Mac Simplified Chinese use a lone A0 as a no-break space. TextDecoder has no Mac
+// variant of either: it rejects A0 or pairs it with the next letter.
+function macAsianRtfDecoder(label: string): RtfDecoder {
+  const decoder = rtfDecoder(label);
+  const startsPair = (byte: number) =>
+    byte > 0x80 && byte < 0xfd && (label === "gbk" || byte < 0xa0 || byte > 0xdf);
+  return {
+    decode: (bytes) => {
+      let text = "";
+      let start = 0;
+      for (let i = 0; i < bytes.length; i++) {
+        const byte = bytes[i]!;
+        if (byte === 0xa0) {
+          text += `${decoder.decode(bytes.subarray(start, i))}\u00a0`;
+          start = i + 1;
+        } else if (startsPair(byte)) i++;
+      }
+      return text + decoder.decode(bytes.subarray(start));
+    },
+  };
+}
+
 export function rtfFontDecoder(charset: number) {
   const label = FONT_CODE_PAGES.get(charset);
-  return label ? rtfDecoder(label) : undefined;
+  if (!label) return;
+  return charset === 78 || charset === 102 ? macAsianRtfDecoder(label) : rtfDecoder(label);
 }
 
 export function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
@@ -180,7 +206,8 @@ export function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
   if (value === 850) return dosMultilingualDecoder;
   const label =
     RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
-  return label ? rtfDecoder(label) : undefined;
+  if (!label) return;
+  return value === 10001 || value === 10008 ? macAsianRtfDecoder(label) : rtfDecoder(label);
 }
 
 export interface RtfCharacterStyle {
