@@ -320,7 +320,7 @@ export type ProjectionSettlementCandidate = Pick<
     readonly latestResumingMessageAt: DateTime.Utc | null;
     /** The displayed run ended on blocked tool calls, and the thread was not opened since. */
     readonly hasUnseenPermissionDenial?: boolean;
-    /** Whether a person has written directly to this thread (excluding scheduled runs, idle compaction, and runtime-request answers). */
+    /** Delegated threads only: a person sent it a message, not just an answer to its requests. */
     readonly hasDirectUserMessage?: boolean;
   };
 
@@ -14303,7 +14303,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND json_extract(message.payload_json, '$.createdBy') = 'user'
                   AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
                   AND json_extract(message.payload_json, '$.creationSource') IS NOT 'server'
-                  AND message.message_id NOT LIKE 'approval-feedback:%'
                   AND message.message_id NOT LIKE 'async-answer:%'
                   AND NOT ${isIdleCompactionMessage("message")}
               ) ELSE 0 END AS has_direct_user_message
