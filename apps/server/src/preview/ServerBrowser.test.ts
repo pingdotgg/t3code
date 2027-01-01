@@ -4510,6 +4510,20 @@ it.effect("reads and preview_open use the remaining tab when the remembered tab 
         input: { profileId: "incognito", show: false },
       });
       expect(incognito.tabId).not.toBe(remainingTab);
+      contexts.at(-1)!.page.emit("close");
+
+      // A crashed tab is still open, so preview_open does not navigate the remaining one instead.
+      desktopRendersNext = true;
+      const manager = yield* Manager.PreviewManager;
+      const other = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      yield* broker.invoke<PreviewAutomationSnapshot>({
+        scope,
+        tabId: PreviewTabId.make(other.tabId),
+        operation: "snapshot",
+        input: {},
+      });
+      desktopConnections.at(-1)!.context.page.emit("crash");
+      expect((yield* reopen).tabId).not.toBe(remainingTab);
     }),
   ).pipe(Effect.provide(layer)),
 );

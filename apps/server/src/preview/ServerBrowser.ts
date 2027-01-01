@@ -3288,7 +3288,14 @@ const make = Effect.gen(function* () {
               )
             : undefined;
         const remaining =
-          reuse && !request.tabIdExplicit && open.profileId === undefined
+          reuse &&
+          !request.tabIdExplicit &&
+          open.profileId === undefined &&
+          // Still open: it crashed, or it is not this agent's to reuse.
+          !(
+            request.tabId !== undefined &&
+            (await runPromise(readServerSession(request.threadId, request.tabId)))
+          )
             ? latestThreadTab(request.threadId, request.agentSessionId)
             : undefined;
         // A remaining tab that a person drives or a dialog blocks would fail this open.
