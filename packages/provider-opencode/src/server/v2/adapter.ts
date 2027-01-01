@@ -2730,6 +2730,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         | undefined;
       readonly markedStopping: boolean;
       readonly removed: boolean;
+      applied?: boolean;
     }
 
     const runStopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {
@@ -2792,58 +2793,87 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     });
 
-    const applyStopShell = Effect.fnUntraced(function* (outcome: ShellStopOutcome) {
-      const { id, shell, snapshotCursor, fetched, markedStopping, removed } = outcome;
-      if (fetched !== undefined && shells.get(id) === shell && shell.running) {
-        const racedWithPoll = shell.cursor !== snapshotCursor;
-        const fromStart = shell.cursor === 0;
-        const delta = commitShellOutput(shell, fetched);
-        if (racedWithPoll) {
-          // A concurrent poll advanced `shell.cursor`; replace so already-published bytes are not duplicated.
-          if (delta.length > 0) yield* emitShellOutputDelta(id, shell.output, true);
-        } else {
-          // Replace when reading from byte 0 or after a >256 KiB settled skip where delta is the whole tail.
-          yield* emitShellOutputDelta(id, delta, fromStart || delta.length === shell.output.length);
-        }
-        outcome.fetched = undefined;
-      }
-      if (!removed) {
-        if (markedStopping) {
-          if (
-            shell.deferredExit?.drainOutput === true &&
-            shells.get(id) === shell &&
-            shell.running
-          ) {
-            yield* readShellDelta(id, true);
-          }
-          shell.stopping = false;
-          const deferred = shell.deferredExit;
-          delete shell.deferredExit;
-          if (deferred !== undefined && shells.get(id) === shell && shell.running) {
-            shell.running = false;
-            yield* emitShell(id, deferred.status, deferred.exit);
-            if (deferred.provisional) rememberBounded(settledShells, id, shell);
-            shells.delete(id);
-            shellInfo.delete(id);
-            if (shell.state.subagent !== undefined && deferred.reported !== true) {
-              yield* awaitShellReport(shell.state, id);
+    const applyStopShell = Effect.fnUntraced(function* (
+      outcome: ShellStopOutcome,
+      retained = false,
+    ) {
+      if (outcome.applied === true) return;
+      const { id, shell, snapshotCursor, markedStopping, removed } = outcome;
+      // Keep only network I/O (`readShellDelta`) interruptible; local shell state and event
+      // emissions commit atomically so cancellation cannot leave a shell half-settled.
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          if (outcome.fetched !== undefined && shells.get(id) === shell && shell.running) {
+            const racedWithPoll = shell.cursor !== snapshotCursor;
+            const fromStart = shell.cursor === 0;
+            const delta = commitShellOutput(shell, outcome.fetched);
+            if (racedWithPoll) {
+              // A concurrent poll advanced `shell.cursor`; replace so already-published bytes are not duplicated.
+              if (delta.length > 0) yield* emitShellOutputDelta(id, shell.output, true);
+            } else {
+              // Replace when reading from byte 0 or after a >256 KiB settled skip where delta is the whole tail.
+              yield* emitShellOutputDelta(
+                id,
+                delta,
+                fromStart || delta.length === shell.output.length,
+              );
             }
-            yield* syncRosterAncestors(shell.state);
+            outcome.fetched = undefined;
           }
-        }
-        return;
+        }),
+      );
+      if (
+        !removed &&
+        markedStopping &&
+        shell.deferredExit?.drainOutput === true &&
+        shells.get(id) === shell &&
+        shell.running
+      ) {
+        yield* readShellDelta(id, true);
       }
-      if (markedStopping) {
-        shell.stopping = false;
-        delete shell.deferredExit;
-      }
-      if (shells.get(id) !== shell || !shell.running) return;
-      shell.running = false;
-      shell.state.stoppedChildren.add(id);
-      yield* emitShell(id, "interrupted");
-      shells.delete(id);
-      shellInfo.delete(id);
-      yield* syncRosterAncestors(shell.state);
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          if (outcome.applied === true) return;
+          outcome.applied = true;
+          const root = rootOf(shell.state);
+          const sessionScoped =
+            root.sessionScopedBackground === true ||
+            (retained &&
+              root.active !== undefined &&
+              root.active.input.runId !== shell.turn?.input.runId);
+          const target = sessionScoped ? shell : undefined;
+          if (!removed) {
+            if (markedStopping) {
+              shell.stopping = false;
+              const deferred = shell.deferredExit;
+              delete shell.deferredExit;
+              if (deferred !== undefined && shells.get(id) === shell && shell.running) {
+                shell.running = false;
+                yield* emitShell(id, deferred.status, deferred.exit, target);
+                if (deferred.provisional) rememberBounded(settledShells, id, shell);
+                shells.delete(id);
+                shellInfo.delete(id);
+                if (shell.state.subagent !== undefined && deferred.reported !== true) {
+                  yield* awaitShellReport(shell.state, id);
+                }
+                yield* syncRosterAncestors(shell.state);
+              }
+            }
+            return;
+          }
+          if (markedStopping) {
+            shell.stopping = false;
+            delete shell.deferredExit;
+          }
+          if (shells.get(id) !== shell || !shell.running) return;
+          shell.running = false;
+          shell.state.stoppedChildren.add(id);
+          yield* emitShell(id, "interrupted", undefined, target);
+          shells.delete(id);
+          shellInfo.delete(id);
+          yield* syncRosterAncestors(shell.state);
+        }),
+      );
     });
 
     const stopShell = Effect.fn("OpenCode2Adapter.stopShell")(function* (id: string) {
@@ -3518,43 +3548,46 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.forkIn(sessionScope),
       );
       let appliedScriptsAndCalls = false;
-      const applyLocked = Effect.gen(function* () {
+      const applyLocked = Effect.fnUntraced(function* (retained: boolean) {
         releaseInFlight();
         while (shellResults.length > 0) {
-          yield* applyStopShell(shellResults[0]!);
+          yield* applyStopShell(shellResults[0]!, retained);
           shellResults.shift();
         }
-        if (!appliedScriptsAndCalls) {
-          appliedScriptsAndCalls = true;
-          for (const { caller, id } of scripts) {
-            if (!cancelledScripts.has(id)) continue;
-            caller.scriptJobs.delete(id);
-            caller.pendingScriptDiscovery?.add(id);
-            caller.stoppedChildren.add(id);
-          }
-          for (const call of calls) {
-            if (childrenOf(call).some((childId) => unreached.has(childId))) {
-              call.stopped = false;
-              continue;
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            if (appliedScriptsAndCalls) return;
+            appliedScriptsAndCalls = true;
+            for (const { caller, id } of scripts) {
+              if (!cancelledScripts.has(id)) continue;
+              caller.scriptJobs.delete(id);
+              caller.pendingScriptDiscovery?.add(id);
+              caller.stoppedChildren.add(id);
             }
-            yield* settleCall(call, "interrupted");
-          }
-          yield* syncRosterAncestors(state);
-        }
+            for (const call of calls) {
+              if (childrenOf(call).some((childId) => unreached.has(childId))) {
+                call.stopped = false;
+                continue;
+              }
+              yield* settleCall(call, "interrupted");
+            }
+            yield* syncRosterAncestors(state);
+          }),
+        );
       });
       let settled = false;
       let finishFiber: Fiber.Fiber<void, never> | undefined;
       const runFinish = Effect.gen(function* () {
         if (settled) return;
         yield* Fiber.await(phase1);
-        yield* lock.withPermit(applyLocked);
+        yield* lock.withPermit(applyLocked(true));
         settled = true;
       });
       return {
         finishLocked: Effect.gen(function* () {
           if (settled) return;
           yield* Fiber.await(phase1);
-          yield* applyLocked;
+          yield* applyLocked(false);
           settled = true;
         }),
         retain: Effect.suspend(() => {
@@ -3772,6 +3805,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* startModelRefresh(directory);
       }
       if (Exit.isFailure(cleanupExit)) {
+        // When no continuing subagents keep run ingestion open, retained cleanup finishes after
+        // the run consumer closes and must persist settled rows and the empty roster session-scoped.
+        if (terminal.status === "interrupted" && !childTurnsContinue) {
+          state.sessionScopedBackground = true;
+        }
         return yield* Effect.failCause(cleanupExit.cause);
       }
     });
@@ -7332,46 +7370,50 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       let appliedScripts = false;
       let appliedCallsAndWakes = false;
       let wakeInterruptNeeded = false;
-      const applyLocked = Effect.gen(function* () {
+      const applyLocked = Effect.fnUntraced(function* (retained: boolean) {
         releaseInFlight();
         while (shellResults.length > 0) {
-          yield* applyStopShell(shellResults[0]!);
+          yield* applyStopShell(shellResults[0]!, retained);
           shellResults.shift();
         }
-        if (!appliedScripts) {
-          appliedScripts = true;
-          for (const { caller, discovery, known, running, cancelled } of scriptResults) {
-            if (running !== undefined) applyRecoveredScripts(caller, discovery, known, running);
-            for (const id of cancelled) {
-              caller.scriptJobs.delete(id);
-              caller.pendingScriptDiscovery?.add(id);
-              caller.stoppedChildren.add(id);
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            if (!appliedScripts) {
+              appliedScripts = true;
+              for (const { caller, discovery, known, running, cancelled } of scriptResults) {
+                if (running !== undefined) applyRecoveredScripts(caller, discovery, known, running);
+                for (const id of cancelled) {
+                  caller.scriptJobs.delete(id);
+                  caller.pendingScriptDiscovery?.add(id);
+                  caller.stoppedChildren.add(id);
+                }
+                if (running !== undefined || cancelled.size > 0) yield* syncRosterAncestors(caller);
+              }
             }
-            if (running !== undefined || cancelled.size > 0) yield* syncRosterAncestors(caller);
-          }
-        }
-        if (!appliedCallsAndWakes) {
-          appliedCallsAndWakes = true;
-          for (const call of calls) {
-            if (childrenOf(call).some((childId) => unreached.has(childId))) {
-              call.stopped = false;
-              continue;
+            if (!appliedCallsAndWakes) {
+              appliedCallsAndWakes = true;
+              for (const call of calls) {
+                if (childrenOf(call).some((childId) => unreached.has(childId))) {
+                  call.stopped = false;
+                  continue;
+                }
+                yield* settleCall(call, "interrupted");
+              }
+              for (const caller of callers) {
+                for (const report of caller.reports.values()) {
+                  caller.stoppedChildren.add(report.childId);
+                }
+              }
+              const running = state.wakes.some((wake) => wake.running);
+              discardWakes(state, state.wakes.splice(0));
+              yield* syncRosterAncestors(state);
+              if (running) {
+                markUnsettled(state);
+                wakeInterruptNeeded = true;
+              }
             }
-            yield* settleCall(call, "interrupted");
-          }
-          for (const caller of callers) {
-            for (const report of caller.reports.values()) {
-              caller.stoppedChildren.add(report.childId);
-            }
-          }
-          const running = state.wakes.some((wake) => wake.running);
-          discardWakes(state, state.wakes.splice(0));
-          yield* syncRosterAncestors(state);
-          if (running) {
-            markUnsettled(state);
-            wakeInterruptNeeded = true;
-          }
-        }
+          }),
+        );
       });
 
       let settled = false;
@@ -7379,7 +7421,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const runFinish = Effect.gen(function* () {
         if (settled) return;
         yield* Fiber.await(phase1);
-        yield* lock.withPermit(applyLocked);
+        yield* lock.withPermit(applyLocked(true));
         if (settled) return;
         const interruptWake = wakeInterruptNeeded;
         wakeInterruptNeeded = false;
@@ -7401,7 +7443,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         finishLocked: Effect.gen(function* () {
           if (settled) return;
           yield* Fiber.await(phase1);
-          yield* applyLocked;
+          yield* applyLocked(false);
           yield* stopStrays(state);
           if (!wakeInterruptNeeded) settled = true;
         }),

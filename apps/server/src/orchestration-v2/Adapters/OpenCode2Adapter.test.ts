@@ -1932,8 +1932,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const reconnecting = yield* Deferred.make<void>();
         const releaseReconnect = yield* Deferred.make<void>();
+        const draining = yield* Deferred.make<void>();
+        const releaseDrain = yield* Deferred.make<void>();
         const releaseRemove = yield* Deferred.make<void>();
         let subscribes = 0;
+        let shOneOutputs = 0;
         const { harness, thread } = yield* openResumed(
           [
             ...promptSeq(),
@@ -1957,7 +1960,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             reply("session.interrupt", { interrupted: true }),
             reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
             out("shell.remove", { id: "sh_one", "location[directory]": WORK }),
-            reply("shell.remove", null),
+            // sh_one exits while removal is in flight and removal fails, so applyStopShell drains output.
+            ev("shell.exited", { id: "sh_one", exit: 0, status: "exited" }),
+            reply("shell.remove", { status: 500, body: {} }),
             // A second shell launches after Stop's snapshot and before finishTurn runs.
             ev("shell.created", { info: shellInfo("sh_late") }),
             ...toolOk(
@@ -1970,15 +1975,37 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...shellOut("", 0, 0, { id: "sh_late" }),
             { type: "runtime_exit", status: "success" },
             out("event.subscribe"),
+            // finishTurn runs applyStopShell(sh_one) -> readShellDelta (interrupted), then retained
+            // cleanup retries readShellDelta and finishes removing sh_late.
+            out("shell.output", {
+              id: "sh_one",
+              "location[directory]": WORK,
+              cursor: "0",
+              limit: "65536",
+            }),
             out("shell.output", {
               id: "sh_late",
               "location[directory]": WORK,
               cursor: "0",
               limit: "65536",
             }),
+            reply(
+              "shell.output",
+              dirResp({ output: "final\n", cursor: 6, size: 6, truncated: false }),
+            ),
             reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
             out("shell.remove", { id: "sh_late", "location[directory]": WORK }),
             reply("shell.remove", null),
+            out("shell.output", {
+              id: "sh_one",
+              "location[directory]": WORK,
+              cursor: "0",
+              limit: "65536",
+            }),
+            reply(
+              "shell.output",
+              dirResp({ output: "final\n", cursor: 6, size: 6, truncated: false }),
+            ),
           ],
           {
             external: true,
@@ -1989,9 +2016,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 );
               }
               if (path.endsWith("/interrupt")) return Deferred.await(reconnecting);
-              return path.endsWith("/shell/sh_one") || path.endsWith("/shell/sh_late")
-                ? Deferred.await(releaseRemove)
-                : Effect.void;
+              if (path.endsWith("/shell/sh_one/output") && ++shOneOutputs === 3) {
+                return Deferred.succeed(draining, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseDrain)),
+                );
+              }
+              return path.endsWith("/shell/sh_late") ? Deferred.await(releaseRemove) : Effect.void;
             },
           },
         );
@@ -2003,38 +2033,37 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const stopping = yield* turn
           .interrupt({ requestRuntimeRestart: true })
           .pipe(Effect.forkScoped);
-        // finishTurn cleared state.active and now awaits both initial and late-launch cleanup.
-        yield* harness.awaitEventOf(
-          "provider_turn.updated",
-          (e) => e.providerTurn.runAttemptId !== null && e.providerTurn.status === "interrupted",
-        );
-        // Cancelling Stop interrupts the cleanup wait without dropping turn.terminal.
+        // Wait until finishTurn is mid-result-application on sh_one (readShellDelta) under lock.
+        yield* Deferred.await(draining);
+        // Cancelling Stop interrupts result application without dropping turn.terminal.
         yield* Fiber.interrupt(stopping);
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
         assert.lengthOf(harness.eventsOf("turn.terminal"), 1);
         const afterCancel = harness.events().length;
-        // Retained settlement in sessionScope still removes both the initial and late shells.
+        // Retained settlement in sessionScope resumes sh_one and removes sh_late session-scoped.
+        yield* Deferred.succeed(releaseDrain, undefined);
         yield* Deferred.succeed(releaseRemove, undefined);
-        yield* harness.awaitEventOf(
+        const shOneSettled = yield* harness.awaitEventOf(
           "turn_item.updated",
           (e) =>
             e.turnItem.type === "command_execution" &&
-            e.turnItem.status === "interrupted" &&
-            harness
-              .eventsOf("turn_item.updated")
-              .filter(
-                (item) =>
-                  item.turnItem.type === "command_execution" &&
-                  item.turnItem.status === "interrupted",
-              ).length === 2,
+            e.turnItem.status === "completed" &&
+            e.turnItem.output === "final\n",
         );
-        yield* harness.awaitEventOf(
+        assert.isTrue(shOneSettled.sessionScoped);
+        const shLateSettled = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+        );
+        assert.isTrue(shLateSettled.sessionScoped);
+        const clearedRoster = yield* harness.awaitEventOf(
           "provider_thread.updated",
           (e) =>
             Array.isArray(e.providerThread.pendingBackgroundTasks) &&
             e.providerThread.pendingBackgroundTasks.length === 0 &&
             harness.events().indexOf(e) >= afterCancel,
         );
+        assert.isTrue(clearedRoster.sessionScoped);
         assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks, []);
       }),
   );
