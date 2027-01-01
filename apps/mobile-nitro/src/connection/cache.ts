@@ -19,6 +19,7 @@ import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ServerConfig, ServerProviders } from "@t3tools/contracts/server";
 import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
+import { VcsListRefsResult } from "@t3tools/contracts/git";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -266,6 +267,17 @@ function makeStoredServerConfigEncoder() {
   });
 }
 
+const StoredVcsRefs = Schema.fromJsonString(
+  Schema.Struct({
+    schemaVersion: Schema.Literal(1),
+    environmentId: Schema.String,
+    cwd: Schema.String,
+    refs: VcsListRefsResult,
+  }),
+);
+const decodeStoredVcsRefs = Schema.decodeUnknownEffect(StoredVcsRefs);
+const encodeStoredVcsRefs = Schema.encodeEffect(StoredVcsRefs);
+
 /** Files under the app's cache directory, one folder per environment. */
 const paths = {
   environment: (environmentId: EnvironmentId) => encodeURIComponent(environmentId),
@@ -274,7 +286,17 @@ const paths = {
     `${paths.environment(environmentId)}/server-config.json`,
   thread: (environmentId: EnvironmentId, threadId: string) =>
     `${paths.environment(environmentId)}/threads/${encodeURIComponent(threadId)}.json`,
+  allVcsRefs: (environmentId: EnvironmentId) => `${paths.environment(environmentId)}/vcs-refs`,
+  // Hashed: a folder's path can be longer than a file name may be.
+  vcsRefs: (environmentId: EnvironmentId, cwd: string) =>
+    `${paths.allVcsRefs(environmentId)}/${hashedFileName(cwd)}.json`,
 };
+
+function hashedFileName(key: string): string {
+  return Hex.encode(
+    new Uint8Array(t3Platform().digest("SHA-256", toArrayBuffer(new TextEncoder().encode(key)))),
+  );
+}
 
 const sharedQueryStore = createEnvironmentQueryStore({
   readFile: (path) => t3Platform().readCacheFile(path),
@@ -289,10 +311,7 @@ export const imageStore = createImageStore({
   writeFile: (path, bytes) => t3Platform().writeCacheFileBytes(path, bytes),
   removeFiles: (path) => t3Platform().removeCacheFiles(path),
   filesSize: (path) => t3Platform().cacheFilesSize(path),
-  fileName: (key) =>
-    Hex.encode(
-      new Uint8Array(t3Platform().digest("SHA-256", toArrayBuffer(new TextEncoder().encode(key)))),
-    ),
+  fileName: hashedFileName,
 });
 
 /** Bytes the environment's cached files take on disk; 0 when it has none or the read fails. */
@@ -469,11 +488,33 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       yield* write(paths.serverConfig(environmentId), encoded, "save-server-config");
       serverConfigReuse.forget(environmentId);
     }),
-    // The trial has no git UI, so refs are never cached.
-    loadVcsRefs: Effect.fn("NitroCache.loadVcsRefs")(() => Effect.succeedNone),
-    saveVcsRefs: Effect.fn("NitroCache.saveVcsRefs")(() => Effect.void),
-    removeVcsRefs: Effect.fn("NitroCache.removeVcsRefs")(() => Effect.void),
-    clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
+    loadVcsRefs: Effect.fn("NitroCache.loadVcsRefs")((environmentId, cwd) =>
+      loadRecord({
+        path: paths.vcsRefs(environmentId, cwd),
+        operation: "load-vcs-refs",
+        decode: decodeStoredVcsRefs,
+        select: (stored) =>
+          stored.environmentId === environmentId && stored.cwd === cwd
+            ? Option.some(stored.refs)
+            : Option.none(),
+      }),
+    ),
+    saveVcsRefs: Effect.fn("NitroCache.saveVcsRefs")(function* (environmentId, cwd, refs) {
+      yield* waitUntilScrollIdle;
+      const encoded = yield* encodeStoredVcsRefs({
+        schemaVersion: 1,
+        environmentId,
+        cwd,
+        refs,
+      }).pipe(Effect.mapError(persistenceError("save-vcs-refs")));
+      yield* write(paths.vcsRefs(environmentId, cwd), encoded, "save-vcs-refs");
+    }),
+    removeVcsRefs: Effect.fn("NitroCache.removeVcsRefs")((environmentId, cwd) =>
+      remove(paths.vcsRefs(environmentId, cwd), "remove-vcs-refs"),
+    ),
+    clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")((environmentId) =>
+      remove(paths.allVcsRefs(environmentId), "clear-vcs-refs"),
+    ),
     clear: Effect.fn("NitroCache.clear")(function* (environmentId) {
       threadWriteOrder.clearEnvironment(environmentId);
       sharedQueryStore.clearEnvironment(environmentId);

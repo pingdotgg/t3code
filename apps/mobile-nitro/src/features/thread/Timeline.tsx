@@ -177,6 +177,8 @@ export interface TimelineActions {
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
     onCopied?: (rowId: string) => void,
   ) => void;
+  /** Takes a waiting message back into the composer. */
+  readonly editPending: (messageId: MessageId) => void;
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
   readonly openAgents: () => void;
@@ -221,6 +223,8 @@ export interface TimelineRow {
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
   /** The cached entry can be out of date while the thread checks in. */
   readonly dimmed?: boolean;
+  /** The user's message has not left this device and can still be taken back. */
+  readonly waiting?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -854,11 +858,12 @@ const AutomationMessage = memo(function AutomationMessage(props: {
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly continuesSteer: boolean;
+  readonly waiting: boolean;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, editPending } = useActions();
   const { message } = props.entry;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
@@ -1025,8 +1030,19 @@ const UserMessage = memo(function UserMessage(props: {
         <View layout={USER_META_LAYOUT}>
           <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
+            {props.waiting
+              ? m(msg({ context: "message not yet sent" })`Pending`)
+              : formatMessageTime(message.createdAt)}
           </Text>
+          {props.waiting ? (
+            <Pressable
+              onPress={() => editPending(message.id)}
+              accessibilityTitle={m(msg("Edit pending message"))}
+              layout={COPY_LAYOUT_28}
+            >
+              <Icon name="square.and.pencil" size={13} color={theme.iconSubtle} />
+            </Pressable>
+          ) : null}
           {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
         </View>
       </View>
@@ -2315,7 +2331,13 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
           />
         );
       }
-      return <UserMessage entry={entry} continuesSteer={props.row.continuesSteer === true} />;
+      return (
+        <UserMessage
+          entry={entry}
+          continuesSteer={props.row.continuesSteer === true}
+          waiting={props.row.waiting === true}
+        />
+      );
     case "run-fold":
       return (
         <RunFold

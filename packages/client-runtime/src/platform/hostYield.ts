@@ -4,15 +4,21 @@ import * as Scheduler from "effect/Scheduler";
 
 import { runIsolated } from "./runEach.ts";
 
-/** React Native's own task queue, the one React renders from. Other hosts do not have it. */
+/** React Native's own task queue, the one React renders from. */
 interface NativeRuntimeScheduler {
   readonly unstable_NormalPriority: number;
   readonly unstable_LowPriority: number;
   readonly unstable_scheduleCallback: (priority: number, task: () => void) => unknown;
 }
 
-const nativeRuntimeScheduler = () =>
-  (globalThis as { nativeRuntimeScheduler?: NativeRuntimeScheduler }).nativeRuntimeScheduler;
+// Nitro UI defines a global of the same name without these methods.
+const nativeRuntimeScheduler = (): NativeRuntimeScheduler | undefined => {
+  const native = (globalThis as { nativeRuntimeScheduler?: Partial<NativeRuntimeScheduler> })
+    .nativeRuntimeScheduler;
+  return typeof native?.unstable_scheduleCallback === "function"
+    ? (native as NativeRuntimeScheduler)
+    : undefined;
+};
 
 // React Native runs due timers before any render that waits, for up to five seconds. A yield
 // there takes its turn behind the renders instead, and timers still run before it.

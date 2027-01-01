@@ -491,6 +491,19 @@ export function restoreComposerDraft(
   update(key, (draft) => putAhead(draft, text, records));
 }
 
+const composerReturnsFamily = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
+
+/** Counts the messages the outbox gave back to a thread, so its open composer shows them. */
+export function composerReturnsAtom(key: string) {
+  return composerReturnsFamily(key);
+}
+
+/** {@linkcode restoreComposerDraft} for a sender outside the composer, which may be open. */
+export function returnToComposer(...[key, ...message]: Parameters<typeof restoreComposerDraft>) {
+  restoreComposerDraft(key, ...message);
+  appAtomRegistry.update(composerReturnsFamily(key), (count) => count + 1);
+}
+
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));
 
 /** Set while `/clear` is armed: the thread's next message starts a fresh provider session. */

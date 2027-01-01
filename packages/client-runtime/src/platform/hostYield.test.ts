@@ -161,4 +161,12 @@ describe("yields on React Native", () => {
     await settle();
     expect(ran).toBe(10);
   });
+
+  // Nitro UI has a global of this name that is a plain function.
+  it.effect("still yields where the scheduler global is not React Native's", () =>
+    Effect.gen(function* () {
+      vi.stubGlobal("nativeRuntimeScheduler", () => undefined);
+      yield* yieldToHostTimer;
+    }),
+  );
 });

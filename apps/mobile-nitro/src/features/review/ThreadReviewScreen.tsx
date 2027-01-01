@@ -55,6 +55,9 @@ import {
   relocateReviewComments,
 } from "../../state/reviewComments.ts";
 import { Button } from "../../ui/Button.tsx";
+import { EnvironmentConnectionNotice } from "../../ui/EnvironmentConnectionNotice.tsx";
+import { environmentPresentations } from "../../state/environments.ts";
+import { reconnectEnvironment } from "../settings/environmentActions.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -438,6 +441,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         : !access.canReadFiles && !access.isPending
           ? (access.error ?? m(msg("This connection cannot read local diffs.")))
           : null;
+  // A diff this device still has stays readable offline.
+  const offline = useAtomValue(
+    environmentPresentations.presentationAtom(environmentId),
+    (presentation) => (presentation?.connection.phase === "connected" ? null : presentation),
+  );
   const empty =
     data.rows.length === 0
       ? error
@@ -615,7 +623,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           },
         }}
       />
-      {empty ? (
+      {empty && offline ? (
+        <EnvironmentConnectionNotice
+          environmentLabel={offline.entry.target.label}
+          connection={offline.connection}
+          resource="review"
+          onRetry={() => reconnectEnvironment(environmentId)}
+        />
+      ) : empty ? (
         <ListMessage
           {...empty}
           {...(error && checkout.gitRepositoryError && section?.kind !== "turn"

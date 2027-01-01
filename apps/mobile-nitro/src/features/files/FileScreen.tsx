@@ -46,6 +46,7 @@ import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
+import { AssetPreview } from "./AssetPreview.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -297,14 +298,12 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const [player, setPlayer] = useState<NativeVideoPlayerView | null>(null);
   const theme = useTheme();
   const m = useMessages();
-  const url = useAssetUrl(
-    props.threadRef.environmentId,
-    workspaceAssetResource({
-      threadId: props.isDraft ? null : props.threadRef.threadId,
-      workspaceRoot: props.cwd,
-      path: props.path,
-    }),
-  );
+  const resource = workspaceAssetResource({
+    threadId: props.isDraft ? null : props.threadRef.threadId,
+    workspaceRoot: props.cwd,
+    path: props.path,
+  });
+  const url = useAssetUrl(props.threadRef.environmentId, resource);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -335,19 +334,23 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
           ],
         }}
       />
-      {props.view === "image" ? (
-        <FittedImage url={url} />
-      ) : props.view === "pdf" ? (
-        <PdfFilePreview url={url} />
-      ) : props.view === "video" ? (
-        <VideoFilePreview playerRef={setPlayer} url={url} media={{ name: props.title }} />
-      ) : props.view === "audio" ? (
-        <AudioFilePreview url={url} />
-      ) : props.view === "epub" ? (
-        <EpubFilePreview url={url} name={props.title} />
-      ) : (
-        <ZipArchiveView name={props.title} url={url} />
-      )}
+      <AssetPreview environmentId={props.threadRef.environmentId} resource={resource}>
+        {(url) =>
+          props.view === "image" ? (
+            <FittedImage url={url} />
+          ) : props.view === "pdf" ? (
+            <PdfFilePreview url={url} />
+          ) : props.view === "video" ? (
+            <VideoFilePreview playerRef={setPlayer} url={url} media={{ name: props.title }} />
+          ) : props.view === "audio" ? (
+            <AudioFilePreview url={url} />
+          ) : props.view === "epub" ? (
+            <EpubFilePreview url={url} name={props.title} />
+          ) : (
+            <ZipArchiveView name={props.title} url={url} />
+          )
+        }
+      </AssetPreview>
     </View>
   );
 }
@@ -373,16 +376,6 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     input: { cwd, relativePath: path },
   });
   const previewsHtml = props.kind === "html" && rendered;
-  const htmlUrl = useAssetUrl(
-    threadRef.environmentId,
-    previewsHtml
-      ? workspaceAssetResource({
-          threadId: props.isDraft ? null : threadRef.threadId,
-          workspaceRoot: cwd,
-          path,
-        })
-      : null,
-  );
   // The HTML preview loads the file itself; its source is read only when shown.
   const fileResult: Atom.Type<typeof fileAtom> = useAtomValue(
     previewsHtml ? IDLE_FILE_ATOM : fileAtom,
@@ -558,7 +551,20 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         />
       );
     }
-    if (previewsHtml) return <HtmlFilePreview url={htmlUrl} />;
+    if (previewsHtml) {
+      return (
+        <AssetPreview
+          environmentId={threadRef.environmentId}
+          resource={workspaceAssetResource({
+            threadId: props.isDraft ? null : threadRef.threadId,
+            workspaceRoot: cwd,
+            path,
+          })}
+        >
+          {(url) => <HtmlFilePreview url={url} />}
+        </AssetPreview>
+      );
+    }
     if (file === null) return <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />;
     if (props.kind === "svg" && rendered) {
       return <SvgFilePreview svg={file.contents} />;
