@@ -96,6 +96,7 @@ describe("takeDueProfileReports", () => {
       profiles,
       defaultProfileId: "default",
       recordingFrameRate: 30,
+      defaultViewport: { _tag: "fill" },
     });
 
     expect(takeDueProfileReports(reported, targets, report([work, personal]))).toHaveLength(1);

@@ -140,7 +140,11 @@ export const ServerBrowserContextsProvider = Context.Reference<ServerBrowserCont
 const SERVER_HOST_CLIENT_ID = SERVER_BROWSER_AUTOMATION_CLIENT_ID;
 // Each client's report is capped, but the saved catalog is their union, so it has no cap.
 const SavedProfilesJson = Schema.fromJsonString(
-  Schema.Struct({ profiles: Schema.Array(BrowserProfile), defaultProfileId: BrowserProfileId }),
+  Schema.Struct({
+    profiles: Schema.Array(BrowserProfile),
+    defaultProfileId: BrowserProfileId,
+    defaultViewport: Schema.optional(PreviewViewportSettingSchema),
+  }),
 );
 const decodeSavedProfiles = Schema.decodeUnknownEffect(SavedProfilesJson);
 const encodeSavedProfiles = Schema.encodeSync(SavedProfilesJson);
@@ -2041,7 +2045,11 @@ const make = Effect.gen(function* () {
         openerTabId: opener.tabId,
         ...(opener.control.agentId === null
           ? {}
-          : { automationOwner: opener.control.agentId, reveal: false }),
+          : {
+              automationOwner: opener.control.agentId,
+              reveal: false,
+              viewport: defaultViewport,
+            }),
         beforePublish: (snapshot) =>
           adoptedPages.set(tabKey(snapshot.threadId, snapshot.tabId), {
             page: popup,
@@ -2347,10 +2355,17 @@ const make = Effect.gen(function* () {
   );
   const reportsByClient = new Map<number, PreviewReportProfilesInput>();
   let nextClient = 0;
+  // Agents open tabs here, so they need the client's Default browser viewport.
+  let defaultViewport: PreviewViewportSetting = FILL_PREVIEW_VIEWPORT;
   let reportedProfiles: {
     readonly profiles: ReadonlyArray<BrowserProfile>;
     readonly defaultProfileId: string;
   } | null = yield* decodeSavedProfiles(savedProfiles).pipe(
+    Effect.tap((saved) =>
+      Effect.sync(() => {
+        defaultViewport = saved.defaultViewport ?? defaultViewport;
+      }),
+    ),
     Effect.map(resolveReportedProfiles),
     Effect.tapError((cause) =>
       savedProfiles === ""
@@ -2391,6 +2406,7 @@ const make = Effect.gen(function* () {
     const contents = encodeSavedProfiles({
       profiles: catalogToSave.profiles.filter((profile) => !isBuiltInBrowserProfileId(profile.id)),
       defaultProfileId: catalogToSave.defaultProfileId,
+      defaultViewport,
     });
     if (contents === savedProfiles) return;
     yield* writeFileStringAtomically({ filePath: savedProfilesPath, contents }).pipe(
@@ -2420,6 +2436,7 @@ const make = Effect.gen(function* () {
           Effect.sync(() => {
             if (input.recordingFrameRate !== undefined)
               recordingFrameRate = input.recordingFrameRate;
+            if (input.defaultViewport !== undefined) defaultViewport = input.defaultViewport;
             reportsByClient.delete(client);
             reportsByClient.set(client, input);
             rebuildReportedProfiles();
@@ -3218,6 +3235,7 @@ const make = Effect.gen(function* () {
                 runtime: "server",
                 reveal: false,
                 automationOwner: request.agentSessionId,
+                viewport: defaultViewport,
               },
               { reclaimIdleSlot: true },
             ),

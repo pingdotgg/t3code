@@ -259,6 +259,8 @@ export const PreviewReportProfilesInput = Schema.Struct({
   defaultProfileId: BrowserProfileId,
   /** Optional so older clients keep reporting; omitting it keeps the last reported rate. */
   recordingFrameRate: Schema.optional(BrowserRecordingFrameRate),
+  /** Optional so older clients keep reporting; omitting it keeps the last reported viewport. */
+  defaultViewport: Schema.optional(PreviewViewportSetting),
 });
 export type PreviewReportProfilesInput = typeof PreviewReportProfilesInput.Type;
 
