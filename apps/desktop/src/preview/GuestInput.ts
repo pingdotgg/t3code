@@ -442,6 +442,7 @@ const sendPointerCommand = async (
 
 const keyCommands = new WeakMap<Electron.WebContents, Promise<unknown>>();
 type InputDispatch = <A>(dispatch: () => A) => A;
+const dispatchDirectly: InputDispatch = (dispatch) => dispatch();
 
 /**
  * Electron's input skips a key's editing commands, so they run here unless the page prevented
@@ -452,7 +453,7 @@ const sendKeyCommand = async (
   debuggee: Electron.Debugger,
   params: Record<string, unknown>,
   beforeDispatch: (() => void) | undefined,
-  duringInputDispatch: InputDispatch | undefined,
+  duringInputDispatch: InputDispatch,
 ) => {
   const commands = editingCommands(params) ?? [];
   const previous = keyCommands.get(webContents) ?? Promise.resolve();
@@ -480,9 +481,7 @@ const sendKeyCommand = async (
       try {
         beforeDispatch?.();
         for (const event of toKeyboardInputEvents(params)) {
-          const dispatch = () => webContents.sendInputEvent(event);
-          if (duringInputDispatch) duringInputDispatch(dispatch);
-          else dispatch();
+          duringInputDispatch(() => webContents.sendInputEvent(event));
         }
       } catch (error) {
         if (commands.length > 0) {
@@ -525,12 +524,8 @@ export const sendPageCommand = async (
   routeMouse?: PointerRoute,
   beforeDispatch?: () => void,
   routeKeys?: KeyRoute,
-  duringInputDispatch?: InputDispatch,
+  duringInputDispatch: InputDispatch = dispatchDirectly,
 ): Promise<unknown> => {
-  const dispatchKey = (dispatch: () => Promise<unknown>) =>
-    method === "Input.dispatchKeyEvent" && duringInputDispatch
-      ? duringInputDispatch(dispatch)
-      : dispatch();
   if (method === "Input.dispatchMouseEvent") {
     return sendPointerCommand(
       webContents,
@@ -555,7 +550,7 @@ export const sendPageCommand = async (
   }
   if (sessionId !== undefined) {
     beforeDispatch?.();
-    return dispatchKey(() => debuggee.sendCommand(method, params, sessionId));
+    return duringInputDispatch(() => debuggee.sendCommand(method, params, sessionId));
   }
   // Electron's debugger routes Page.reload on a webview to its embedder window.
   if (method === "Page.reload") {
@@ -569,7 +564,7 @@ export const sendPageCommand = async (
   }
   if (!FOCUS_ROUTED_INPUT.has(method) || webContents.focusedFrame) {
     beforeDispatch?.();
-    return dispatchKey(() => debuggee.sendCommand(method, params));
+    return duringInputDispatch(() => debuggee.sendCommand(method, params));
   }
   // Direct input reaches only the page's process; insertText crashes when a cross-site frame has focus.
   const focus = await walkFocus(debuggee);
@@ -578,7 +573,7 @@ export const sendPageCommand = async (
     const routed = routeKeys ? await routeKeys(params, focus.frameId) : null;
     if (!routed) throw new Error(CROSS_SITE_FOCUS_MESSAGE);
     beforeDispatch?.();
-    return dispatchKey(() => sendToFrame(debuggee, method, routed));
+    return duringInputDispatch(() => sendToFrame(debuggee, method, routed));
   }
   releaseObject(debuggee, focus.document);
   switch (method) {

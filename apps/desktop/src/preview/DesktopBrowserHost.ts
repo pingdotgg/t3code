@@ -984,9 +984,8 @@ export const make = Effect.gen(function* () {
         if (tab.pressedLocally) tab.agentOwnsPage = false;
       },
       onBeforeInput: (_event, input) => {
-        if (!LOCAL_PRESS.has(input.type)) return;
-        tab.pressedLocally =
-          input.type === "keyDown" ? !tab.relayingInput : tab.relayedPresses === 0;
+        if (input.type !== "keyDown") return;
+        tab.pressedLocally = !tab.relayingInput;
         if (tab.pressedLocally) tab.agentOwnsPage = false;
       },
       focusEmulated: false,
@@ -1073,13 +1072,9 @@ export const make = Effect.gen(function* () {
     };
     tabs.set(id, tab);
     debuggee.debugger.on("message", tab.onMessage);
-    if (debuggee.webContents.prependListener) {
-      debuggee.webContents.prependListener("before-mouse-event", tab.onLocalInput);
-      debuggee.webContents.prependListener("before-input-event", tab.onBeforeInput);
-    } else {
-      debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
-      debuggee.webContents.on("before-input-event", tab.onBeforeInput);
-    }
+    debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
+    // The preview manager's own listener, already attached, reads `pressedLocally` for its shortcuts.
+    debuggee.webContents.prependListener("before-input-event", tab.onBeforeInput);
     // The two above miss touch, and this one misses cross-site frames.
     debuggee.webContents.on("input-event", tab.onLocalInput);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);

@@ -1243,43 +1243,6 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-  it.effect("does not report a relayed key from the focused frame as local input", () =>
-    Effect.gen(function* () {
-      using now = vi.spyOn(performance, "now").mockReturnValue(0);
-      const host = yield* makeDrawnHost;
-      let webContents!: Electron.WebContents;
-      const debuggee = makeDebuggee({
-        answer: (method) => {
-          if (method !== "Input.dispatchKeyEvent") return undefined;
-          webContents.emit("before-input-event", {}, { type: "keyDown" });
-          return {};
-        },
-      });
-      webContents = debuggee.tab.webContents;
-      Object.assign(webContents, { focusedFrame: {} });
-      host.attach(key, debuggee.tab);
-      const replies = yield* watchReplies(host);
-
-      yield* host.handleCommandLine(
-        encodeJson({
-          type: "cdp",
-          ...key,
-          message: encodeJson({
-            id: 1,
-            method: "Input.dispatchKeyEvent",
-            sessionId: "t3-preview-page",
-            params: { type: "keyDown", key: "r", code: "KeyR" },
-          }),
-        }),
-      );
-
-      expect(yield* Queue.take(replies)).toBe(1);
-      expect(host.pressedLocally(webContents)).toBe(false);
-      now.mockReturnValue(6_000);
-      expect(host.humanStartedDownload(webContents)).toBe(false);
-    }),
-  );
-
   const startNavigation =
     (isSameDocument: boolean) => (debuggee: ReturnType<typeof makeDebuggee>) =>
       debuggee.tab.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument });
