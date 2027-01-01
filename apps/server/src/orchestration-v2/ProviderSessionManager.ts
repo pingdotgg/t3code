@@ -1517,11 +1517,13 @@ export const layerWithOptions = (
         function* (input: {
           readonly entry: LiveSessionEntry;
           readonly reason: ProviderSessionReleaseReason;
+          readonly retireProcess?: boolean;
           readonly detachedThreadId?: ThreadId;
         }) {
           if (
             input.reason === "server_shutdown" ||
-            input.entry.runtime.backgroundTasksEndWithProcess !== true
+            (input.entry.runtime.backgroundTasksEndWithProcess !== true &&
+              input.retireProcess !== true)
           ) {
             return [];
           }
@@ -2180,19 +2182,40 @@ export const layerWithOptions = (
                   const releasedProviderThreads = yield* readReleasedProviderThreads({
                     entry,
                     reason: input.reason,
+                    ...(input.retireProcess === undefined
+                      ? {}
+                      : { retireProcess: input.retireProcess }),
                     ...detachedThread,
                   });
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
                   }
-                  const afterDrain = Effect.forEach(
-                    releasedProviderThreads,
-                    (thread) =>
-                      writeReleasedToolCallEvents(thread, releasedAt).pipe(
-                        Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
+                  const afterDrain = Effect.all(
+                    [
+                      Effect.exit(
+                        writeReleasedRuntimeRequestEvents({
+                          entry,
+                          reason: input.reason,
+                          releasedAt,
+                          ...detachedThread,
+                        }).pipe(entry.requestEventPermit.withPermits(1)),
                       ),
-                    { discard: true },
-                  ).pipe(logReleaseFailure(input.providerSessionId));
+                      Effect.exit(
+                        Effect.forEach(
+                          releasedProviderThreads,
+                          (thread) =>
+                            writeReleasedToolCallEvents(thread, releasedAt).pipe(
+                              Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
+                            ),
+                          { discard: true },
+                        ),
+                      ),
+                    ],
+                    { concurrency: 1 },
+                  ).pipe(
+                    Effect.flatMap(Exit.asVoidAll),
+                    logReleaseFailure(input.providerSessionId),
+                  );
                   let interrupted: ReadonlyArray<SessionSubscriber> = [];
                   if (input.gracefulSubscribers === true) {
                     yield* endSubscribers(entry, afterDrain);
@@ -3217,14 +3240,6 @@ export const layerWithOptions = (
                 ? Queue.clear(queue).pipe(Effect.andThen(Queue.end(queue)), Effect.asVoid)
                 : Effect.void,
             ),
-            // Detached so the consumer's run failure is not ordered behind release cleanup.
-            Effect.andThen(
-              Effect.suspend(() => {
-                const cleanup = subscriberReleaseCleanup.get(queue);
-                subscriberReleaseCleanup.delete(queue);
-                return cleanup === undefined ? Effect.void : FiberSet.run(releaseCleanups, cleanup);
-              }),
-            ),
           );
           const events = Stream.fromQueue(queue).pipe(
             Stream.onStart(
@@ -3239,8 +3254,17 @@ export const layerWithOptions = (
             ),
             Stream.ensuring(unsubscribe),
           );
-          // The stream ends before its last events are stored, so only the consumer's own close counts.
+          // The stream ends before its last buffered events are stored, so release cleanup and
+          // drain completion both wait for the consumer's own close.
           const close = unsubscribe.pipe(
+            // Detached so the consumer's run failure is not ordered behind release cleanup.
+            Effect.andThen(
+              Effect.suspend(() => {
+                const cleanup = subscriberReleaseCleanup.get(queue);
+                subscriberReleaseCleanup.delete(queue);
+                return cleanup === undefined ? Effect.void : FiberSet.run(releaseCleanups, cleanup);
+              }),
+            ),
             Effect.andThen(Deferred.succeed(subscriber.closed, undefined)),
             Effect.asVoid,
           );

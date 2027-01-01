@@ -2549,7 +2549,12 @@ it.effect(
         const consumers = yield* Effect.forEach(Array.from({ length: subscriberCount }), () =>
           runtime.subscribeEvents!().pipe(
             Effect.flatMap((subscription) =>
-              subscription.events.pipe(Stream.runDrain, Effect.exit, Effect.forkScoped),
+              subscription.events.pipe(
+                Stream.runDrain,
+                Effect.ensuring(subscription.close),
+                Effect.exit,
+                Effect.forkScoped,
+              ),
             ),
           ),
         );
@@ -4718,6 +4723,449 @@ it.effect(
               { mergeWithExisting: false },
             ),
           ),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+// regression: #70645 queued approval persisted while draining a closing session is cancelled after drain
+it.effect(
+  "ProviderSessionManagerV2 cancels a queued approval persisted while draining a closing session",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const releaseDrain = yield* Deferred.make<void>();
+      const consumerStarted = yield* Deferred.make<void>();
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-queued-approval");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const nodeId = idAllocator.derive.rootNode({ runId });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const subscription = yield* runtime.subscribeEvents!();
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: CODEX_DRIVER,
+          nativeTurnId: "queued-approval-turn-1",
+        });
+        const requestId = yield* idAllocator.allocate.runtimeRequest({
+          driver: CODEX_DRIVER,
+          providerTurnId,
+          nativeRequestId: "queued-approval-1",
+        });
+        const approvalItemId = idAllocator.derive.turnItemFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: "queued-approval-card-1",
+        });
+
+        // Simulate a subscriber blocked on a DB write while events queue up, then draining after close().
+        const consumer = yield* subscription.events.pipe(
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(consumerStarted, undefined);
+              yield* Deferred.await(releaseDrain);
+              if (event.type === "runtime_request.updated") {
+                yield* eventSink.write({
+                  events: [
+                    {
+                      id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                      type: "runtime-request.updated",
+                      threadId,
+                      nodeId,
+                      driver: CODEX_DRIVER,
+                      occurredAt: now,
+                      payload: event.runtimeRequest,
+                    },
+                  ],
+                });
+              } else if (event.type === "turn_item.updated") {
+                yield* eventSink.write({
+                  events: [
+                    {
+                      id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                      type: "turn-item.updated",
+                      threadId,
+                      runId,
+                      nodeId,
+                      driver: CODEX_DRIVER,
+                      occurredAt: now,
+                      payload: event.turnItem,
+                    },
+                  ],
+                });
+              }
+            }),
+          ),
+          Effect.ensuring(subscription.close),
+          Effect.exit,
+          Effect.forkScoped,
+        );
+
+        const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterQueue);
+        // Queue a finished command ahead of the approval, then block on the first event.
+        yield* Queue.offer(adapterQueue!, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: {
+            id: idAllocator.derive.turnItemFromProviderItem({
+              driver: CODEX_DRIVER,
+              nativeItemId: "cmd-before-approval",
+            }),
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId: providerThread.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "command_execution",
+            input: "echo ok",
+          },
+        });
+        yield* Deferred.await(consumerStarted);
+        yield* Queue.offer(adapterQueue!, {
+          type: "runtime_request.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          runtimeRequest: {
+            id: requestId,
+            nodeId,
+            providerTurnId,
+            nativeRequestRef: null,
+            kind: "command",
+            status: "pending",
+            responseCapability: {
+              type: "live",
+              providerSessionId,
+            },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        });
+        yield* Queue.offer(adapterQueue!, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: {
+            id: approvalItemId,
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId: providerThread.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "waiting",
+            title: "Run rm -rf",
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "approval_request",
+            requestId,
+            requestKind: "command",
+          },
+        });
+        // Wait for the session pump to forward all queued events to subscribers before close().
+        const barrierId = idAllocator.derive.turnItemFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: "cmd-barrier-after-approval",
+        });
+        const pumpDelivered = yield* Deferred.make<void>();
+        const probe = yield* runtime.subscribeEvents!();
+        const probeFiber = yield* probe.events.pipe(
+          Stream.filter(
+            (event) => event.type === "turn_item.updated" && event.turnItem.id === barrierId,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.andThen(Deferred.succeed(pumpDelivered, undefined)),
+          Effect.forkScoped,
+        );
+        yield* Queue.offer(adapterQueue!, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: {
+            id: barrierId,
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId: providerThread.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 3,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "command_execution",
+            input: "echo barrier",
+          },
+        });
+        yield* Deferred.await(pumpDelivered);
+        yield* Fiber.join(probeFiber);
+        yield* probe.close;
+
+        yield* manager.close(providerSessionId);
+
+        // Now let the subscriber drain the queued approval and hit the session-closed failure.
+        yield* Deferred.succeed(releaseDrain, undefined);
+        yield* Fiber.join(consumer);
+        yield* Effect.yieldNow;
+
+        const records = yield* store.getThreadRecords(threadId, ["runtimeRequests", "turnItems"]);
+        const request = records.runtimeRequests.find((r) => r.id === requestId);
+        const card = records.turnItems.find((item) => item.id === approvalItemId);
+        assert.isDefined(request);
+        assert.equal(request!.status, "cancelled");
+        assert.isDefined(card);
+        assert.equal(card!.status, "cancelled");
+      });
+
+      yield* effect.pipe(
+        Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })),
+        Effect.scoped,
+      );
+    }),
+);
+
+// regression: #70645 queued running command on Force stop is interrupted after drain even when backgroundTasksEndWithProcess is false
+it.effect(
+  "ProviderSessionManagerV2 interrupts a queued running command after drain on retiring release without backgroundTasksEndWithProcess",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const releaseDrain = yield* Deferred.make<void>();
+      const consumerStarted = yield* Deferred.make<void>();
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-force-stop-queued-cmd");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const nodeId = idAllocator.derive.rootNode({ runId });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const subscription = yield* runtime.subscribeEvents!();
+        const runningCmdId = idAllocator.derive.turnItemFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: "cmd-running-on-force-stop",
+        });
+
+        const consumer = yield* subscription.events.pipe(
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(consumerStarted, undefined);
+              yield* Deferred.await(releaseDrain);
+              if (event.type === "turn_item.updated") {
+                yield* eventSink.write({
+                  events: [
+                    {
+                      id: yield* idAllocator.allocate.event({ threadId, providerSessionId }),
+                      type: "turn-item.updated",
+                      threadId,
+                      runId,
+                      nodeId,
+                      driver: CODEX_DRIVER,
+                      occurredAt: now,
+                      payload: event.turnItem,
+                    },
+                  ],
+                });
+              }
+            }),
+          ),
+          Effect.ensuring(subscription.close),
+          Effect.exit,
+          Effect.forkScoped,
+        );
+
+        const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterQueue);
+        yield* Queue.offer(adapterQueue!, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: {
+            id: idAllocator.derive.turnItemFromProviderItem({
+              driver: CODEX_DRIVER,
+              nativeItemId: "cmd-finished-before-force-stop",
+            }),
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId: providerThread.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "command_execution",
+            input: "echo done",
+          },
+        });
+        yield* Deferred.await(consumerStarted);
+        yield* Queue.offer(adapterQueue!, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: {
+            id: runningCmdId,
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId: providerThread.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "running",
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "command_execution",
+            input: "sleep 60",
+          },
+        });
+        const barrierId = idAllocator.derive.turnItemFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: "cmd-barrier-after-force-stop",
+        });
+        const pumpDelivered = yield* Deferred.make<void>();
+        const probe = yield* runtime.subscribeEvents!();
+        const probeFiber = yield* probe.events.pipe(
+          Stream.filter(
+            (event) => event.type === "turn_item.updated" && event.turnItem.id === barrierId,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.andThen(Deferred.succeed(pumpDelivered, undefined)),
+          Effect.forkScoped,
+        );
+        yield* Queue.offer(adapterQueue!, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: {
+            id: barrierId,
+            threadId,
+            runId,
+            nodeId,
+            providerThreadId: providerThread.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 3,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "command_execution",
+            input: "echo barrier",
+          },
+        });
+        yield* Deferred.await(pumpDelivered);
+        yield* Fiber.join(probeFiber);
+        yield* probe.close;
+
+        yield* manager.releaseUnlessBusy({
+          providerSessionId,
+          ownProviderThreadIds: [providerThread.id],
+          throughRunOrdinal: 1,
+          retireProcess: true,
+          reason: "manual_shutdown",
+          detail: "Force stopped.",
+        });
+
+        yield* Deferred.succeed(releaseDrain, undefined);
+        yield* Fiber.join(consumer);
+        yield* Effect.yieldNow;
+
+        const { turnItems } = yield* store.getThreadRecords(threadId, ["turnItems"]);
+        const cmd = turnItems.find((item) => item.id === runningCmdId);
+        assert.isDefined(cmd);
+        assert.equal(cmd!.status, "interrupted");
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            backgroundTasksEndWithProcess: false,
+          }),
         ),
         Effect.scoped,
       );
