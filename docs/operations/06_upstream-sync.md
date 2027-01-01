@@ -59,7 +59,8 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 3f    | The rest, through `137283e9ab` (`#65148`), and nine older server and provider fixes                         | Ported, 133 commits |
 | 4a    | The first 171 of 667 web, desktop and shared fixes, through `c809266607` (`#60922`), and 35 older fixes     | Ported, 167 commits |
 | 4b    | The next 165, through `60863d9108` (`#62151`), and 12 older fixes                                           | Ported, 160 commits |
-| 4c–5  | The other web, desktop and shared fixes, then mobile                                                        | Open                |
+| 4c    | The next 165, through `1485db88bf` (`#63769`), 17 commits missed by the first screening, and 5 older fixes  | Ported, 169 commits |
+| 4d–5  | The other web, desktop and shared fixes, then mobile                                                        | Open                |
 | 6–7   | Named small features, then the missing mobile settings                                                      | Open                |
 
 Some commits came forward because later fixes build on them: `#60345`, `#53260` and `#61030` in batch 1a, and `#59604`, `#63508` and `#63601` in batch 1b. Batch 1b also takes `#64395`, which adds migration `153_WorkflowStepMessage`. A commit that leaves out part of its upstream fix has a `Not ported:` line in its message.
@@ -179,9 +180,23 @@ Things to know about the rest of 4b:
 - Two fixes are left out because of what they would do here: `aa893fc2cc` (`#61596`) would replace translated sign-in progress in Settings with the server's English text, and `c85eed6937` (`#61392`) passes on a variable that nothing here reads.
 - These do not apply because the code they fix is not here: `0345c2a4cb`, `3e68467487` and `b091fadcc9`, `1c9d987750` (telemetry consent), `ba721d1d6e` (usage limits in the server configuration), `97c014c897` (sidebar row layout), `2f5ad6d58b` (read-aloud), `18c8d04f50` (whole threads in their own window), `c22d8f32f2`, `4006d31887`, `2d84203da5` and `bda99363d2` (voice messages), `8978e668ac`, `a582660c16` and `60863d9108`. `1e5a1e1625` is covered by `clipboardNavigator()`.
 
+Things to know about 4c:
+
+- The first screening of the window marked two groups as not applicable by mistake: 119 commits to `packages/terminal-ghostty`, and 152 commits whose files were missing when it ran. The terminal is here, in `apps/web/src/terminal/ghostty` and `apps/web/src/terminal-links.ts`, and earlier batches had since added some of the missing files. Both groups were screened again and 17 commits came out of them. Before skipping a commit because its files are absent, check the current tree and look for the same code under another path.
+- Two terminal performance fixes are on hold: `024556d14f` (`#60957`) and `4b93d067eb` (`#61331`) need libghostty-vt 1.0.2 (`6d49f5ec95`, `#47842`). That upgrade also replaces the Android libraries and the iOS headers, so it needs approval and a device to test on.
+- Terminal links follow a few general patterns now (`#62883`) instead of about 90 rules for single tools. An emoji after a URL is no longer part of the link, and a position after a closing quote, as in `"src/a.ts":12:7`, opens the file without the position.
+- The older fixes are `#46335`, `#46856`, `#47044`, `#57321` and `#59345`. `#47044` bounds the `t3.json` retry of `#62533`, which could otherwise hold Send for as long as the host stalls.
+- A better-route check that finds the LAN again ends the live session and reconnects; upstream opens the better route beside it. The short LAN grace of `#62693` would therefore send a LAN slower than that back to the tailnet every minute. `keepHeadStart` in `connection/driver.ts` prevents this and has no upstream counterpart; keep it.
+- Archive, delete and mark unread show before the server answers (`#62385`). The rules are inline in `packages/client-runtime/src/state/threadCommands.ts`. The rule for which failed sends are retried is in `state/threadOutbox.ts` and reads the English `message` of an error, so an error it should recognize must carry its translation with `translatableError`.
+- A new thread in a project that several machines share opens on one with a usable provider (`#62732`). A folder under an environment in the sidebar tree keeps its machine.
+- Saved threads on phones are compressed by a new native method (`#63428`). Installed apps ship JavaScript and native code together, but a development client has to be rebuilt.
+- Text inputs and cut-off text take their direction from the content (`#62568`). Paths, branch names and commands need `dir="ltr"`, also in fork-only screens such as Git history.
+- The desktop app keeps its own updater, so the fixes to background downloads do not apply. Page scripts of the preview browser are inline strings in `ServerBrowser.ts`, not `.raw.js` files. Usage fixes go into `apps/server/src/usage/readers`.
+- These do not apply because the code they fix is not here: `3971524765`, `f0efca9219`, `760ee40621` (usage limits), `5f190892bc` (sidebar row layout), `d542563275` (read-aloud), `31ac790196`, `3db1315dfa`, `fca010fbba` and `534d3fb743` (thread groups), `ae3f14f27c` and `26b9b32b12` (background downloads), `8c6a38f71c`, `2069caad8c`, `75aecb88f3`, `30cd052df1` and `8f67db2c2c`.
+
 Older commits that are not taken: `bb93db04cc` (`#56301`) needs the quota code this fork removed, `861a51a6c4` (`#26164`) is a feature this fork removed on purpose, `9c2f55756f` (`#51951`) belongs to Simlock, and `e1b810e48f` (`#48089`) saves little once `#47115` is in.
 
-After all batches, audit the other older gaps: 2,427 upstream commits from 2026-11-29 through `v0.1.17` are not in the tree, 2,022 of them fixes. Some were left out on purpose or do not apply; nobody has gone through them yet. To list them again, compare the `(#number)` in the upstream titles with the titles on `main`. One is known to matter: `c62790181d` (`#47089`), without which a failed browser stream that reports a long setup command throws, because a WebSocket close reason holds 123 bytes. Another is `a42d8487d0` (`#46335`): a composer code block that contains an indented closing fence ends at that fence once it is sent.
+After all batches, audit the other older gaps: 2,427 upstream commits from 2026-11-29 through `v0.1.17` are not in the tree, 2,022 of them fixes. Some were left out on purpose or do not apply; nobody has gone through them yet. To list them again, compare the `(#number)` in the upstream titles with the titles on `main`. One is known to matter: `c62790181d` (`#47089`), without which a failed browser stream that reports a long setup command throws, because a WebSocket close reason holds 123 bytes.
 
 Still open after batch 3:
 
