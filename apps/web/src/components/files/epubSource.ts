@@ -12,7 +12,11 @@ export function epubSource(page: EpubPage, dark: boolean) {
         ({ css, media }) =>
           `<style media="${media.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")}">${css}</style>`,
       )
-      .join("") ?? "";
+      .join("")
+      // A styled book gets a white page in every theme, so its own dark mode must never apply.
+      .replace(/prefers-color-scheme\s*:\s*dark/gi, "max-width: -1px")
+      .replace(/prefers-color-scheme\s*:\s*light/gi, "min-width: 0px")
+      .replace(/color-scheme\s*:\s*(?:light\s+dark|dark\s+light)\b/gi, "color-scheme: light") ?? "";
   const attributes = [
     page.htmlAttrs,
     page.fixed && "data-fixed",
