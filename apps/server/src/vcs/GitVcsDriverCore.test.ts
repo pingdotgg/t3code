@@ -1492,6 +1492,23 @@ it.effect("resolves a branch's base once while its refs and branch config are un
   ).pipe(Effect.provide(layerTest)),
 );
 
+// Git before 2.31 does not know GIT_CONFIG_COUNT: this one is started without it.
+const environmentWithOlderGit = Effect.gen(function* () {
+  const env = yield* HostProcess.Environment;
+  const realGit = (env.PATH ?? "")
+    .split(NodePath.delimiter)
+    .map((directory) => NodePath.join(directory, "git"))
+    .find((candidate) => NodeFS.existsSync(candidate));
+  assert.isDefined(realGit);
+  const bin = yield* makeTmpDir("git-without-config-env-");
+  NodeFS.writeFileSync(
+    NodePath.join(bin, "git"),
+    `#!/bin/sh\nunset GIT_CONFIG_COUNT\nexec '${realGit}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  return { ...env, PATH: `${bin}${NodePath.delimiter}${env.PATH}` };
+});
+
 describe("pullCurrentBranch", () => {
   // A fast-forward that prints over 1 MB takes thousands of files, so the real pull's output is
   // padded past the cap instead.
@@ -2005,7 +2022,14 @@ describe("pullCurrentBranch", () => {
       const head = yield* git(cwd, ["rev-parse", "HEAD"]);
       const driver = yield* makeGitVcsDriverCore();
 
-      const error = yield* Effect.flip(driver.pullCurrentBranch(cwd));
+      const environment =
+        (yield* HostProcess.Platform) === "win32"
+          ? yield* HostProcess.Environment
+          : yield* environmentWithOlderGit;
+
+      const error = yield* driver
+        .pullCurrentBranch(cwd)
+        .pipe(Effect.flip, Effect.provideService(HostProcess.Environment, environment));
 
       assert.include(error.detail, "Untracked files would be overwritten by the pull.");
       assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "mine\n");
@@ -2172,7 +2196,7 @@ describe("pullCurrentBranch", () => {
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command) || command.args[0] !== subcommand) {
+            if (!ChildProcess.isStandardCommand(command) || !command.args.includes(subcommand)) {
               return handle;
             }
             yield* Deferred.succeed(checkoutStarted, undefined);
@@ -12676,23 +12700,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
         NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
         NodeFS.writeFileSync(hook, `#!/bin/sh\necho pre-push >> '${repo.ran}'\n`, { mode: 0o755 });
-        // Git before 2.31 does not know GIT_CONFIG_COUNT: this one is started without it.
-        const env = yield* HostProcess.Environment;
-        const realGit = (env.PATH ?? "")
-          .split(NodePath.delimiter)
-          .map((directory) => NodePath.join(directory, "git"))
-          .find((candidate) => NodeFS.existsSync(candidate));
-        assert.isDefined(realGit);
-        const bin = yield* makeTmpDir("git-without-config-env-");
-        NodeFS.writeFileSync(
-          NodePath.join(bin, "git"),
-          `#!/bin/sh\nunset GIT_CONFIG_COUNT\nexec '${realGit}' "$@"\n`,
-          { mode: 0o755 },
+        const olderGit = Effect.provideService(
+          HostProcess.Environment,
+          yield* environmentWithOlderGit,
         );
-        const olderGit = Effect.provideService(HostProcess.Environment, {
-          ...env,
-          PATH: `${bin}${NodePath.delimiter}${env.PATH}`,
-        });
 
         const pushed = yield* repo.driver
           .pushCurrentBranch(repo.cwd, null)
