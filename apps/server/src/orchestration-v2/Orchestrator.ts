@@ -1876,6 +1876,43 @@ function providerThreadForRun(
     : projection.providerThreads.find((candidate) => candidate.id === run.providerThreadId);
 }
 
+// Codex has a separate thread/goal/clear request. Use the running turn's delivery
+// and receipt machinery only for a plain user control on that same session.
+function runningCodexGoalClearTarget(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "messages" | "providerThreads" | "providerTurns" | "providerSessions"
+  >,
+  runId: RunId,
+  instanceId: ProviderInstanceId,
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "scheduledTaskId" | "senderThreadId" | "linkedSender" | "context"
+  >,
+) {
+  if (
+    message.createdBy !== "user" ||
+    message.scheduledTaskId !== undefined ||
+    message.senderThreadId !== undefined ||
+    message.linkedSender !== undefined ||
+    message.context?.records.length
+  )
+    return;
+  const run = projection.runs.find((candidate) => candidate.id === runId);
+  if (
+    run?.status !== "running" ||
+    run.providerInstanceId !== instanceId ||
+    providerThreadForRun(projection, run)?.driver !== "codex" ||
+    !providerTurnCapabilities(projection, run)?.supportsActiveSteering ||
+    !projection.providerTurns.some(
+      (turn) => turn.runAttemptId === run.activeAttemptId && turn.status === "running",
+    )
+  )
+    return;
+  const current = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+  return current && isNativeMaintenanceCommand(current) ? undefined : run;
+}
+
 function providerTurnForRun(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts">,
   run: OrchestrationV2Run,
@@ -8539,6 +8576,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly askingProviderThreadId?: OrchestrationV2ConversationMessage["askingProviderThreadId"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
+    readonly clearsCodexGoal?: boolean;
     readonly stopRuledOut?: boolean;
   }) {
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
@@ -8549,9 +8587,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Target run ${input.targetRunId} was not found.`,
       });
     }
-    yield* ensureSteeringMessage(input.command, input);
+    if (!input.clearsCodexGoal) yield* ensureSteeringMessage(input.command, input);
     // An explicit restart already gives up the turn, so only steering holds commands back.
-    if (!input.forceRestart && isSlashCommand(input)) {
+    if (!input.clearsCodexGoal && !input.forceRestart && isSlashCommand(input)) {
       return yield* new OrchestratorDispatchError({
         commandId: input.command.commandId,
         commandType: input.command.type,
@@ -8818,7 +8856,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
       // Only a user's steer carries the picker's selection; the adapter applies it to the live turn.
       const steerCarriesSelection =
-        input.delegatedCompletion === undefined && input.notification === undefined;
+        !input.clearsCodexGoal &&
+        input.delegatedCompletion === undefined &&
+        input.notification === undefined;
       if (
         steerCarriesSelection &&
         (instanceChanged ||
@@ -9978,7 +10018,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
-    // Native goal commands must not steer an existing turn.
+    // Resolve native goal controls before the generic slash-command queue policy.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
       parsedGoalCommand === null ||
@@ -10170,8 +10210,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let queuedRunStop:
       | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
       | undefined;
-    if (goalCommand !== null) {
-      // A goal command never joins a running turn. One that starts or ends goal
+    const clearsGoalOn =
+      goalCommand?.type === "clear" && dispatchMode.type === "steer_active"
+        ? runningCodexGoalClearTarget(
+            projection,
+            dispatchMode.targetRunId,
+            modelSelection.instanceId,
+            command,
+          )
+        : undefined;
+    if (clearsGoalOn !== undefined) {
+      modelSelection = clearsGoalOn.modelSelection;
+    } else if (goalCommand !== null) {
+      // Other goal commands need their own turn. One that starts or ends goal
       // work stops the run and goes first in the queue; the rest wait. A send
       // that asked to be queued (no delivery intent) only queues, and a run
       // that is only finishing or running background work is never stopped.
@@ -10504,6 +10555,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         forceRestart: dispatchMode.type === "restart_active",
+        clearsCodexGoal: clearsGoalOn !== undefined,
         stopRuledOut: dispatchMode.targetRunId === runWithoutStop,
       });
       return;
@@ -15496,7 +15548,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     // A steered command replaces the turn's task, so promoting one only moves it first.
-    const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
+    const clearsGoalOn =
+      goalCommand?.type === "clear"
+        ? runningCodexGoalClearTarget(
+            projection,
+            command.targetRunId,
+            modelSelection.instanceId,
+            queuedMessage,
+          )
+        : undefined;
+    const isCommand =
+      clearsGoalOn === undefined && (goalCommand !== null || isSlashCommand(queuedMessage));
     // Only the session that asked knows what the answer is about, so on another session it waits
     // for its own turn, like a command.
     const askingSession = askingScheduledSession(projection, queuedMessage.askingProviderThreadId);
@@ -15506,7 +15568,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       target.providerThreadId !== askingSession.id;
     // The agent would decline this steer and queue it again, so it runs next like a command.
     const needsOwnTurn =
-      !isCommand && target !== undefined && isLiveRun(target)
+      !isCommand && clearsGoalOn === undefined && target !== undefined && isLiveRun(target)
         ? yield* providerAdapters.get(target.providerInstanceId).pipe(
             Effect.flatMap(
               (adapter) =>
@@ -15678,7 +15740,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events,
       effects,
       projection,
-      modelSelection,
+      modelSelection: clearsGoalOn?.modelSelection ?? modelSelection,
+      clearsCodexGoal: clearsGoalOn !== undefined,
       targetRunId: command.targetRunId,
       messageId: queuedMessage.id,
       text: queuedMessage.text,

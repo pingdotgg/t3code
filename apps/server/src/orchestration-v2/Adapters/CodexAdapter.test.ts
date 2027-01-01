@@ -7851,6 +7851,44 @@ describe("CodexAdapter native goals", () => {
   const providerGoals = (harness: AdapterHarness.AdapterHarness) =>
     harness.eventsOf("provider_thread.updated").map((e) => e.providerThread.goal?.status ?? null);
 
+  it.effect("clears the current Codex goal without steering or interrupting the running turn", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "clear-running-goal",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
+              yield* Deferred.await(release);
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/goal/clear" ? Effect.succeed({ cleared: true }) : fallback(),
+        },
+      });
+      const turn = yield* thread.startTurn("Work.");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.goal?.status === "active",
+      );
+      yield* turn.steer("/goal clear");
+      assert.deepEqual(
+        controller
+          .requests()
+          .map((r) => r.method)
+          .filter((method) =>
+            ["turn/steer", "turn/interrupt", "thread/goal/clear"].includes(method),
+          ),
+        ["thread/goal/clear"],
+      );
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.equal(providerGoals(harness).at(-1), null);
+      assert.equal(harness.eventsOf("steer.updated").at(-1)?.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps a /goal run open across turns Codex continues on its own", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
