@@ -602,6 +602,13 @@ export async function enqueueNewChat(
     if (pairings === null) return null;
     const pairingId = pairings.get(chat.environmentId);
     if (pairingId === undefined) return "removed";
+    const readRefusal = () =>
+      readEnvironmentReady(chat.environmentId)
+        ? attachmentRefusal(chat.environmentId, chat.attachments)
+        : null;
+    // Refusing before the save leaves no saved copy that a restart could send.
+    const known = readRefusal();
+    if (known !== null) return { refusal: known };
     const next = [...readOutbox(), { ...chat, pairingId: pairingId ?? undefined }];
     try {
       await writeOutbox(next);
@@ -614,13 +621,13 @@ export async function enqueueNewChat(
       await writeOutbox(readOutbox()).catch(() => undefined);
       return "removed";
     }
-    const queued = !readEnvironmentReady(chat.environmentId);
     // Publishing starts the delivery, so nothing can change between this check and its own.
-    const refusal = queued ? null : attachmentRefusal(chat.environmentId, chat.attachments);
+    const refusal = readRefusal();
     if (refusal !== null) {
       await writeOutbox(readOutbox()).catch(() => undefined);
       return { refusal };
     }
+    const queued = !readEnvironmentReady(chat.environmentId);
     publishOutbox(next);
     return { queued };
   });
