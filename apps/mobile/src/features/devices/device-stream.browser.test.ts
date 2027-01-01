@@ -180,4 +180,48 @@ describe("native iOS simulator viewer", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("pastes what was copied inside the simulator until the app's clipboard changes", async () => {
+    try {
+      const { posted, sent, sockets } = viewerFixture(true);
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[0]!.onmessage?.({ data: Uint8Array.of(0x83).buffer });
+      const screen = document.querySelector<HTMLElement>('[role="application"]')!;
+      const press = (code: string) => {
+        for (const type of ["keydown", "keyup"])
+          screen.dispatchEvent(new KeyboardEvent(type, { code, metaKey: true, cancelable: true }));
+      };
+      const answerRead = (text: string) =>
+        answer(posted.findLast((m) => m.type === "clipboard")!.id!, text);
+      const keyC = [
+        [0x06, { type: "down", usage: 0x06 }],
+        [0x06, { type: "up", usage: 0x06 }],
+      ];
+      const commandV = [
+        [0x06, { type: "down", usage: 0xe3 }],
+        [0x06, { type: "down", usage: 0x19 }],
+        [0x06, { type: "up", usage: 0x19 }],
+        [0x06, { type: "up", usage: 0xe3 }],
+      ];
+
+      // The copy goes straight to the simulator; the tablet still holds older text.
+      press("KeyC");
+      expect(sent).toEqual(keyC);
+      answerRead("old tablet text");
+      press("KeyV");
+      answerRead("old tablet text");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(sent.slice(2)).toEqual(commandV);
+
+      // Text copied on the tablet afterwards is newer than the simulator's copy.
+      press("KeyV");
+      answerRead("new tablet text");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent.slice(6)).toEqual([[0x12, { requestId: 1, text: "new tablet text" }]]);
+    } finally {
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -213,6 +213,7 @@ export function start(configuration: DeviceStreamConfiguration) {
   // Keys pressed during that read wait for it, so every paste and key arrives in the order pressed.
   let reading: Promise<void> | null = null;
   let pasteKeyHeld = false;
+  let clipboardAtDeviceCopy: Promise<unknown> | null = null;
   const afterRead = (step: () => void, text?: Promise<unknown>) => {
     if (!reading && !text) return step();
     const next = (reading ?? Promise.resolve())
@@ -232,9 +233,30 @@ export function start(configuration: DeviceStreamConfiguration) {
     event.preventDefault();
     const paste =
       (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.code === "KeyV";
-    if (!paste) return afterRead(() => client.sendKey(event, "down"));
+    if (!paste) {
+      // A copy or cut inside the simulator is newer than whatever the app's clipboard holds now.
+      const copy =
+        platform === "ios" &&
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.repeat &&
+        (event.code === "KeyC" || event.code === "KeyX");
+      if (copy) clipboardAtDeviceCopy = ask({ type: "clipboard" });
+      return afterRead(() => client.sendKey(event, "down"));
+    }
     pasteKeyHeld = true;
-    if (!event.repeat) afterRead(() => {}, ask({ type: "clipboard" }));
+    if (event.repeat) return;
+    const atCopy = clipboardAtDeviceCopy;
+    afterRead(
+      () => {},
+      ask({ type: "clipboard" }).then(async (text) => {
+        // Unchanged since that copy: the shortcut alone pastes what the simulator copied.
+        if (atCopy && (await atCopy) === text) return "";
+        if (clipboardAtDeviceCopy === atCopy) clipboardAtDeviceCopy = null;
+        return text;
+      }),
+    );
   });
   frame.addEventListener("keyup", (event) => {
     // The device never saw this V go down.
