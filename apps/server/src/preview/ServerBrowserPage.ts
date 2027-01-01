@@ -503,29 +503,30 @@ const openReaders = async (page: Page, cdp: CDPSession, state: PageRefs, observe
   };
   const sessionReader = (frame: Frame, session: CDPSession) => {
     const owned = frames.filter((each) => ownerOf(each) === session);
+    const collectEntries = (
+      node: Awaited<ReturnType<typeof session.send<"Page.getFrameTree">>>["frameTree"],
+    ): Array<{ readonly id: string; readonly loaderId: string }> => [
+      { id: node.frame.id, loaderId: node.frame.loaderId },
+      ...(node.childFrames ?? []).flatMap(collectEntries),
+    ];
     const open = async () => {
       const { frameTree } = await session.send("Page.getFrameTree");
-      const ids = (node: typeof frameTree): Array<string> => [
-        node.frame.id,
-        ...(node.childFrames ?? []).flatMap(ids),
-      ];
+      const entries = collectEntries(frameTree);
       const contexts = await Promise.all(
-        ids(frameTree).map((frameId) =>
+        entries.map(({ id: frameId }) =>
           session.send("Page.createIsolatedWorld", { frameId, worldName: "t3-preview" }).then(
             (world) => world.executionContextId,
             () => undefined,
           ),
         ),
       );
-      // Frames Playwright knows but this session doesn't go unread.
-      while (contexts.length < owned.length) contexts.push(undefined);
-      return contexts;
+      return { entries, contexts };
     };
-    let contexts: ReturnType<typeof open> | undefined;
+    let opened: ReturnType<typeof open> | undefined;
     const read = async (): Promise<FrameValues> => {
-      const values = (contexts ??= open()).then((ids) =>
+      const values = (opened ??= open()).then(({ contexts }) =>
         Promise.all(
-          ids.map(async (contextId) => {
+          contexts.map(async (contextId) => {
             if (contextId === undefined) return undefined;
             const evaluated = await session
               .send("Runtime.evaluate", {
@@ -545,9 +546,32 @@ const openReaders = async (page: Page, cdp: CDPSession, state: PageRefs, observe
         frameSessions.delete(frame);
         void session.detach().catch(Function.constVoid);
       }
+      // Frames Playwright knows but this session didn't list still count as unread for disturbance.
+      if (read.length > 0 && read.length < owned.length) {
+        return [...read, ...Array<undefined>(owned.length - read.length).fill(undefined)];
+      }
       return read;
     };
-    return { frames: owned, read };
+    const unchangedMissingRead = async (values: FrameValues) => {
+      if (!values.includes(undefined)) return false;
+      const snapshot = await opened?.catch(() => undefined);
+      if (!snapshot) return true;
+      const { entries } = snapshot;
+      // An attached frame Playwright saw that CDP's frame tree missed cannot be proven read.
+      if (owned.filter((each) => !each.isDetached()).length > entries.length) return true;
+      const current = await answered(session.send("Page.getFrameTree"));
+      if (!current) return true;
+      const loaders = new Map(
+        collectEntries(current.frameTree).map(({ id, loaderId }) => [id, loaderId]),
+      );
+      // Only a frame whose own document detached or reloaded (different loaderId) may be missing a
+      // read; a sibling's change cannot excuse a failed read on an unchanged frame.
+      return entries.some(
+        ({ id, loaderId }, index) =>
+          values[index] === undefined && loaders.has(id) && loaders.get(id) === loaderId,
+      );
+    };
+    return { frames: owned, read, unchangedMissingRead };
   };
   const documents: Array<Promise<JSHandle>> = [];
   const documentOf = (frame: Frame) => {
@@ -560,7 +584,7 @@ const openReaders = async (page: Page, cdp: CDPSession, state: PageRefs, observe
     const read = async (): Promise<FrameValues> => [
       (await (await document).evaluate(DOTTED_SCRIPT)) as Array<string>,
     ];
-    return { frames: [frame], read };
+    return { frames: [frame], read, unchangedMissingRead: async () => false };
   };
   const readers = [
     sessionReader(page.mainFrame(), cdp),
@@ -605,22 +629,30 @@ const openReaders = async (page: Page, cdp: CDPSession, state: PageRefs, observe
       frames.some((frame) => ownerOf(frame) === "unreadable") ||
       last.some((values) => !values?.[0] || values.includes(undefined)),
     changed: (frame: Frame) => !frames.includes(frame) || changed(frame),
+    /** Whether any responsive session missed reading a frame whose own document is unchanged. */
+    hasUnchangedMissingRead: async (last: ReadonlyArray<FrameValues | undefined>) => {
+      const missing = await Promise.all(
+        readers.map((reader, i) => {
+          const values = last[i];
+          return values ? reader.unchangedMissingRead(values) : false;
+        }),
+      );
+      return missing.includes(true);
+    },
     /** Whether a frame still shows the document it had before the tree was taken. */
     verified: async (frame: Frame, last: ReadonlyArray<FrameValues | undefined>) => {
       const i = readers.findIndex((reader) => reader.frames.includes(frame));
       const values = last[i];
       if (!values?.[0]) return false;
-      const { frames: owned } = readers[i]!;
-      if (frame === owned[0]) return true;
+      const reader = readers[i]!;
+      if (frame === reader.frames[0]) return true;
       if (changed(frame)) {
         const same = identified
           ?.get(frame)
           ?.evaluate((each) => each === (globalThis as { document?: unknown }).document);
-        return same !== undefined && (await answered(same)) === true;
+        if (same === undefined || (await answered(same)) !== true) return false;
       }
-      // Every document that is gone must be explained by a frame that changed.
-      const lost = values.filter((each) => each === undefined).length;
-      return lost <= owned.filter(changed).length;
+      return !(await reader.unchangedMissingRead(values));
     },
     [Symbol.dispose]: () => {
       for (const document of documents)
@@ -1076,13 +1108,28 @@ const capture = async (
     // Returns no refs, so the ones the agent already holds stay valid.
     const state = refsFor(input.page);
     const { generation } = state;
+    const main = input.page.mainFrame();
+    const changedAt = state.changedAt.get(main) ?? 0;
+    await using before = await track("page state", () => input.page.evaluateHandle("document"));
+    const readUrl = () =>
+      track("page state", () =>
+        answered(
+          before.evaluate((doc) =>
+            doc === (globalThis as { document?: unknown }).document
+              ? (doc as { location: { href: string } }).location.href
+              : null,
+          ),
+        ),
+      );
     const [url, data] = await Promise.all([
-      track("page state", () => input.page.evaluate("location.href") as Promise<string>),
+      readUrl(),
       track("screenshot", () => captureViewport(input.cdp, { format: "png" })),
     ]);
-    if (state.generation !== generation) throw pageChanged();
+    if (typeof url !== "string" || state.generation !== generation) throw pageChanged();
+    const currentUrl = (state.changedAt.get(main) ?? 0) === changedAt ? url : await readUrl();
+    if (typeof currentUrl !== "string") throw pageChanged();
     return {
-      url: withoutDataPayload(url),
+      url: withoutDataPayload(currentUrl),
       screenshot: { mimeType: "image/png" as const, data, ...pngSize(data) },
     };
   }
@@ -1163,13 +1210,17 @@ const capture = async (
     state.frameChanges === checkedAt ? after : await track("frames", () => readers.read());
   if (!last[0]?.[0]) throw pageChanged();
   if (readers.disturbed(last)) {
+    if (await track("frames", () => readers.hasUnchangedMissingRead(last))) throw frameUnanswered();
     // A document that is gone may have held a password nobody read. Mask what the present ones
     // hold, then keep only text that is still shown, so nothing copied from a lost one slips out.
-    const reread = await track("frames", async () => {
+    const rereadOk = await track("frames", async () => {
       using current = await openReaders(input.page, input.cdp, state, observed);
-      return await current.read();
+      const reread = await current.read();
+      return Boolean(reread[0]?.[0]) && !(await current.hasUnchangedMissingRead(reread));
     });
-    if (!reread[0]?.[0]) throw pageChanged();
+    if (!rereadOk) throw pageChanged();
+    const verifiedAt = state.frameChanges;
+    const represented: Array<Frame> = [];
     // Frames that show nothing in the tree may come and go; the others must keep their document.
     for (const [, ref] of tree.matchAll(/^\s*- iframe .*?\[ref=(\S+?)\].*:$/gm)) {
       const [iframe] =
@@ -1180,11 +1231,27 @@ const capture = async (
       void iframe?.dispose().catch(Function.constVoid);
       if (!frame || !(await track("frames", () => readers.verified(frame, last))))
         throw !frame || readers.changed(frame) ? pageChanged() : frameUnanswered();
+      represented.push(frame);
     }
     const [shownTree, shownPage] = await Promise.all([readTree(), readPage()]);
     const shown = new Set([shownTree, shownPage.title, shownPage.visibleText].flatMap(textLines));
     const taken = [tree, page.title, page.visibleText].flatMap(textLines);
     if (taken.some((line) => !shown.has(line))) throw pageChanged();
+    if (state.frameChanges !== verifiedAt) {
+      const finalRead = await track("frames", () => readers.read());
+      if (
+        !finalRead[0]?.[0] ||
+        (await track("frames", () => readers.hasUnchangedMissingRead(finalRead)))
+      )
+        throw pageChanged();
+      for (const frame of represented) {
+        if (
+          frame.isDetached() ||
+          !(await track("frames", () => readers.verified(frame, finalRead)))
+        )
+          throw frame.isDetached() || readers.changed(frame) ? pageChanged() : frameUnanswered();
+      }
+    }
   }
   if (state.generation !== generation) throw pageChanged();
   const dotted = dottedPattern([...observed]);

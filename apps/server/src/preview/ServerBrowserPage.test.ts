@@ -217,25 +217,53 @@ describe("server browser element refs", () => {
   });
 
   it("captures only pixels without revoking the refs the agent holds", async () => {
-    await page.setContent("<button onclick=\"this.textContent='clicked'\">original</button>");
+    await page.route("http://pixels.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: route.request().url().endsWith("/next")
+          ? "<p>next</p>"
+          : "<button onclick=\"this.textContent='clicked'\">original</button>",
+      }),
+    );
+    await page.goto("http://pixels.test/start");
     const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "original");
     const ariaSnapshot = vi.spyOn(page, "ariaSnapshot");
-    const pixels = await ServerBrowserPage.snapshotPixels({
-      page,
-      cdp,
-      renderScale: 1,
-      zoomFactor: 1,
-      consoleEntries: [],
-      networkEntries: [],
-      actionTimeline: [],
+    const takePixels = () =>
+      ServerBrowserPage.snapshotPixels({
+        page,
+        cdp,
+        renderScale: 1,
+        zoomFactor: 1,
+        consoleEntries: [],
+        networkEntries: [],
+        actionTimeline: [],
+      });
+    const send = cdp.send.bind(cdp);
+    const cdpSpy = vi.spyOn(cdp, "send").mockImplementation(async (method, params) => {
+      if (method === "Page.captureScreenshot") {
+        await page.evaluate("history.replaceState(null, '', '/pushed')");
+      }
+      return send(method, params);
     });
+    const pixels = await takePixels();
     expect(pixels).toEqual({
-      url: "about:blank",
+      url: "http://pixels.test/pushed",
       screenshot: { mimeType: "image/png", data: expect.any(String), width: 1280, height: 720 },
     });
     expect(ariaSnapshot).not.toHaveBeenCalled();
     await ServerBrowserPage.click(page, { locator, timeoutMs: 1_000 });
     expect(await page.locator("button").textContent()).toBe("clicked");
+
+    let shots = 0;
+    cdpSpy.mockImplementation(async (method, params) => {
+      if (method === "Page.captureScreenshot" && shots++ === 0) {
+        await page.goto("http://pixels.test/next");
+      }
+      return send(method, params);
+    });
+    const navigated = await takePixels();
+    expect(shots).toBe(2);
+    expect(navigated.url).toBe("http://pixels.test/next");
   });
 
   it("returns from a click once it opens a dialog", async () => {
@@ -608,6 +636,78 @@ describe("server browser element refs", () => {
     const { accessibilityTree, visibleText } = await takeSnapshot();
     expect(accessibilityTree).toContain('button "Go"');
     expect(`${accessibilityTree}${visibleText}`).not.toContain("brief-pass");
+  });
+
+  it("rejects a visible iframe whose masking read fails even when a sibling navigates", async () => {
+    await page.route("http://masking.test/**", (route) => {
+      const { pathname } = new URL(route.request().url());
+      const body =
+        pathname === "/visible"
+          ? '<input type="password" aria-label="secret" value="child-secret">'
+          : pathname === "/sibling"
+            ? "<p>sibling</p>"
+            : `<p>Echo child-secret</p>
+              <iframe src="/visible"></iframe>
+              <iframe id="sibling" style="display:none" src="/sibling"></iframe>`;
+      return route.fulfill({ contentType: "text/html", body });
+    });
+    await page.goto("http://masking.test/");
+    await page.frameLocator('iframe[src="/visible"]').getByRole("textbox").waitFor();
+    const { frameTree } = await cdp.send("Page.getFrameTree");
+    const visibleFrameId = frameTree.childFrames?.find((child) =>
+      child.frame.url.endsWith("/visible"),
+    )?.frame.id;
+    expect(visibleFrameId).toBeDefined();
+    const send = cdp.send.bind(cdp);
+    vi.spyOn(cdp, "send").mockImplementation(async (method, params) => {
+      if (
+        method === "Page.createIsolatedWorld" &&
+        (params as { readonly frameId?: string } | undefined)?.frameId === visibleFrameId
+      ) {
+        throw new Error("Simulated isolated-world failure");
+      }
+      return send(method, params);
+    });
+    const sibling = page.frames().find((frame) => frame.url().endsWith("/sibling"))!;
+    const ariaSnapshot = page.ariaSnapshot.bind(page);
+    vi.spyOn(page, "ariaSnapshot").mockImplementation(async (options) => {
+      await sibling.evaluate("history.pushState(null, '', '#' + Math.random())");
+      return ariaSnapshot(options);
+    });
+    await expect(takeSnapshot()).rejects.toThrow("couldn't be checked for hidden values");
+  });
+
+  it("retries when a represented iframe reloads with identical text during the final reread", async () => {
+    let loads = 0;
+    await page.route("http://reread.test/**", (route) => {
+      const { pathname } = new URL(route.request().url());
+      const body =
+        pathname === "/child"
+          ? `<button onclick="this.dataset.hit = 'load-${++loads}'">inner</button>`
+          : `<iframe id="child" src="/child"></iframe>
+            <iframe id="ad" style="display:none" srcdoc="ad"></iframe>`;
+      return route.fulfill({ contentType: "text/html", body });
+    });
+    await page.goto("http://reread.test/");
+    await page.frameLocator("#child").getByRole("button").waitFor();
+    const child = page.frames().find((frame) => frame.url().endsWith("/child"))!;
+    const ariaSnapshot = page.ariaSnapshot.bind(page);
+    let calls = 0;
+    vi.spyOn(page, "ariaSnapshot").mockImplementation(async (options) => {
+      calls += 1;
+      if (calls === 1) {
+        await page.evaluate("document.querySelector('#ad').remove()");
+      } else if (calls === 2) {
+        await child.goto("http://reread.test/child");
+      }
+      return ariaSnapshot(options);
+    });
+    const { accessibilityTree } = await takeSnapshot();
+    expect(calls).toBeGreaterThan(2);
+    await ServerBrowserPage.click(page, { locator: buttonLocator(accessibilityTree, "inner") });
+    expect(await page.frameLocator("#child").getByRole("button").getAttribute("data-hit")).toBe(
+      "load-2",
+    );
   });
 
   it("accepts history updates but not a replaced document in a desktop cross-site iframe", async () => {
