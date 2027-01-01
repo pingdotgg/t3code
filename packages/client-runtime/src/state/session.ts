@@ -26,6 +26,7 @@ import {
   RemoteEnvironmentAuthUndeclaredStatusError,
 } from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { groupUpdates } from "./groupedUpdates.ts";
 import {
   EnvironmentSessions,
   initialConfigChanges,
@@ -98,12 +99,14 @@ function makeEnvironmentSessionAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
 ) {
   const initialConfigAtom = Atom.family((environmentId: EnvironmentId) =>
-    runtime.atom(
-      sharedOrDirectSessionStream(
-        (sessions) => sessions.initialConfig(environmentId),
-        initialConfigChanges(environmentId),
+    groupUpdates(
+      runtime.atom(
+        sharedOrDirectSessionStream(
+          (sessions) => sessions.initialConfig(environmentId),
+          initialConfigChanges(environmentId),
+        ),
+        { initialValue: Option.none() },
       ),
-      { initialValue: Option.none() },
     ),
   );
 
