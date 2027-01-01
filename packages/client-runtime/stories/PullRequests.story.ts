@@ -1240,42 +1240,6 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       },
     );
 
-    it.effect("keeps one held row's accepted edit when another row closes and reopens", () =>
-      Story.make({
-        name: "pr-held-rows-stay-independent",
-        hosts: [ORIGIN_HOST],
-      })(
-        ...connectOrigin({
-          refreshStream: "silent",
-          runActionReply: "summary-reply",
-          actionReply: { ...ACTION_REPLY, state: "closed" },
-        }),
-        PullRequests.openClient({
-          clearCache: true,
-          trackHeld: {
-            listInput: { state: "open" },
-            initialEntries: [makeListEntry(), makeListEntry({ number: 2 })],
-          },
-        }),
-        PullRequests.mount(ORIGIN_HOST, [
-          { kind: "retainedList", as: "retained", input: { state: "open" } },
-        ]),
-        PullRequests.mutate(ORIGIN_HOST, "update", {
-          ...ACTION_REFERENCE,
-          number: 2,
-          title: "Edited",
-        }),
-        PullRequests.mutate(ORIGIN_HOST, "runAction", { ...ACTION_REFERENCE, action: "close" }),
-        PullRequests.expectEntries("retained", [{ number: 2, title: "Edited" }]),
-        PullRequests.unmount("retained"),
-        PullRequests.configureHost(ORIGIN_HOST, {
-          actionReply: { ...ACTION_REPLY, state: "open", updatedAt: "2026-10-27T11:00:00Z" },
-        }),
-        PullRequests.mutate(ORIGIN_HOST, "runAction", { ...ACTION_REFERENCE, action: "reopen" }),
-        PullRequests.expectEntries("retained", [{ number: 2, title: "Edited" }]),
-      ),
-    );
-
     it.effect("keeps optimistic closed state in checks panel while re-read remains pending", () =>
       Story.make({
         name: "pr-optimistic-checks-panel",

@@ -1,4 +1,3 @@
-import { readHeldPullRequestListEntries } from "@t3tools/client-runtime/state/pull-requests";
 import {
   type EnvironmentPullRequestEntry,
   type MergedPullRequestList,
@@ -131,6 +130,7 @@ import {
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import {
   pullRequestEnvironment,
+  readHeldPullRequestListEntries,
   withObservedMergeability,
   usePullRequestHostList,
   usePullRequestListStats,

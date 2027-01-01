@@ -6,15 +6,29 @@ import type {
   PullRequestListResult,
   PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { it as effectIt } from "@effect/vitest";
+import {
+  EnvironmentRegistry,
+  EnvironmentSupervisor,
+  PrimaryConnectionTarget,
+  type ConnectionCatalogEntry,
+} from "@t3tools/client-runtime/connection";
+import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
 import * as Cause from "effect/Cause";
 import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
@@ -64,6 +78,8 @@ import {
   observePullRequestMetadata,
   newestPullRequestSummary,
   newestDisplayedPullRequestSummary,
+  pullRequestListEntryToSummary,
+  readHeldPullRequestListEntries,
   rememberPullRequestListAnswer,
   restorePullRequestList,
   usePullRequestList,
@@ -549,6 +565,109 @@ describe("pull request list answers across a reload", () => {
     expect(restored?.errors).toEqual([]);
     expect(restored?.nextCursors).toEqual({});
   });
+
+  effectIt.effect("keeps the other held rows when a pull request closes and reopens", () =>
+    Effect.gen(function* () {
+      const { createPullRequestEnvironmentAtoms } = yield* Effect.promise(() =>
+        vi.importActual<typeof import("@t3tools/client-runtime/state/pull-requests")>(
+          "@t3tools/client-runtime/state/pull-requests",
+        ),
+      );
+      let reply: PullRequestSummary | undefined;
+      const client = {
+        [WS_METHODS.pullRequestsRunAction]: () => Effect.sync(() => reply),
+        [WS_METHODS.pullRequestsUpdate]: () => Effect.void,
+      };
+      const target = new PrimaryConnectionTarget({
+        environmentId: local,
+        label: "Local",
+        httpBaseUrl: "https://local.test",
+        wsBaseUrl: "wss://local.test",
+      });
+      const prepared = {
+        ...target,
+        socketUrl: target.wsBaseUrl,
+        httpAuthorization: { _tag: "Bearer", token: "token" },
+      };
+      const supervisor = {
+        target,
+        session: yield* SubscriptionRef.make(Option.some({ client })),
+        prepared: yield* SubscriptionRef.make(Option.some(prepared)),
+      } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+      const environments = {
+        entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+          new Map(),
+        ),
+        run: (_id, effect) =>
+          Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        followStream: (_id, stream) =>
+          Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      } satisfies Pick<
+        EnvironmentRegistry.EnvironmentRegistry["Service"],
+        "entries" | "run" | "followStream"
+      >;
+      const session = {
+        authenticated: true,
+        auth: {
+          policy: "remote-reachable",
+          bootstrapMethods: [],
+          sessionMethods: [],
+          sessionCookieName: "t3_session",
+        },
+        scopes: ["source-control:write"],
+      };
+      const runtime = Atom.runtime(
+        Layer.merge(
+          layerRemoteHttpClient(async () => Response.json(session)),
+          Layer.succeed(
+            EnvironmentRegistry.EnvironmentRegistry,
+            environments as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"],
+          ),
+        ),
+      ) as Parameters<typeof createPullRequestEnvironmentAtoms>[0];
+      const atoms = createPullRequestEnvironmentAtoms(runtime);
+      const held = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => held.dispose()));
+      const rows = [1, 2, 3, 4].map((number) => ({
+        ...listEntry(number),
+        environmentId: local,
+        isDraft: number === 4,
+      }));
+      const shown = Atom.make((get) =>
+        readHeldPullRequestListEntries(get, { state: "open", filters: { draft: "hide" } }, rows),
+      );
+      const titles = () => held.get(shown).map((row) => row.title);
+      const reference = (number: number) => {
+        const { projectId, host, repository } = listEntry(number);
+        return { projectId, host, repository, number };
+      };
+      const act = (number: number, action: "close" | "reopen" | "ready", updatedAt: string) =>
+        Effect.promise(() => {
+          const state = action === "close" ? "closed" : "open";
+          reply = pullRequestListEntryToSummary({ ...listEntry(number, updatedAt), state });
+          const input = { ...reference(number), action };
+          return runAtomCommand(held, atoms.runAction, { environmentId: local, input });
+        });
+
+      const leave = held.mount(shown);
+      yield* Effect.promise(() =>
+        runAtomCommand(held, atoms.update, {
+          environmentId: local,
+          input: { ...reference(2), title: "Edited" },
+        }),
+      );
+      yield* act(1, "close", "2026-07-03T00:00:00Z");
+      expect(titles()).toEqual(["Edited", "Pull request 3"]);
+      expect(held.get(shown)[1]).toBe(rows[2]);
+      // The draft was hidden while the others were edited.
+      yield* act(4, "ready", "2026-07-03T00:00:00Z");
+      expect(titles()).toEqual(["Edited", "Pull request 3", "Pull request 4"]);
+
+      leave();
+      yield* act(1, "reopen", "2026-07-04T00:00:00Z");
+      expect(titles()).toEqual(["Edited", "Pull request 3", "Pull request 4"]);
+    }),
+  );
 
   it("names the environment whose list failed while the others' rows still show", () => {
     const failure = new Error(

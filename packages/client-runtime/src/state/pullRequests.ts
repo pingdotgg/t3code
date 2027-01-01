@@ -68,7 +68,6 @@ import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
-import type { EnvironmentPullRequestEntry } from "../pullRequestListMerge.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
@@ -736,88 +735,18 @@ export function editHeldPullRequestListEntries<Entry extends PullRequestListEntr
   return changed ? shown : entries;
 }
 
-type HeldRowSlots = ReadonlyArray<ReadonlyArray<EnvironmentPullRequestEntry>>;
-
-/**
- * One reader for rows read together. Each row has its own slot, so a reply or an accepted edit
- * for one pull request never drops, moves or recreates another's row.
- */
-function heldRowSlotsAtom(
+export function heldPullRequestListEntriesAtom<Entry extends PullRequestListEntry>(
   environmentId: EnvironmentId,
   input: PullRequestListInput,
-  entries: ReadonlyArray<EnvironmentPullRequestEntry>,
+  entries: ReadonlyArray<Entry>,
 ) {
-  const mapSlots = (
-    slots: HeldRowSlots,
-    change: (
-      slot: HeldRowSlots[number],
-      entry: EnvironmentPullRequestEntry,
-    ) => HeldRowSlots[number],
-  ): HeldRowSlots => {
-    const next = slots.map((slot, index) => change(slot, entries[index]!));
-    return next.every((slot, index) => slot === slots[index]) ? slots : next;
-  };
-  return actionPatchedQuery(
-    () => Atom.make(AsyncResult.success<HeldRowSlots>(entries.map((entry) => [entry]))),
-    {
-      label: "pull-requests:held-list-entries",
-      concerns: (_input: PullRequestListInput, reference) =>
-        entries.some((entry) => samePullRequest(entry, reference)),
-      edit: (_input, slots, edits, pending) =>
-        mapSlots(slots, (slot, entry) =>
-          // Only a settled edit passes `pending`, and it changes no row but the one it names.
-          pending !== undefined && !edits.some((edit) => samePullRequest(entry, edit.reference))
-            ? slot
-            : editPullRequestListEntries(input, slot, edits, pending),
-        ),
-      patch: (_input, slots, reference, reply, pending) =>
-        mapSlots(slots, (slot) => {
-          const next = patchPullRequestListEntries(input, slot, reference, reply, pending);
-          // Nothing here to read again: the list's own answer brings a removed row back.
-          return next === "refresh" ? slot : next;
-        }),
-    },
-  )({ environmentId, input });
-}
-
-interface HeldRowReader {
-  readonly slots: ReturnType<typeof heldRowSlotsAtom>;
-  readonly index: number;
-}
-
-const heldRowReaders = new WeakMap<EnvironmentPullRequestEntry, Map<string, HeldRowReader>>();
-
-/**
- * Held rows with edits in flight, accepted edits and action replies applied, without the rows that
- * left the listing. Rows first read together share a reader, and each row object keeps its reader
- * across refreshes and appended pages.
- */
-export function readHeldPullRequestListEntries(
-  get: <A>(atom: Atom.Atom<A>) => A,
-  input: PullRequestListInput,
-  entries: ReadonlyArray<EnvironmentPullRequestEntry>,
-): ReadonlyArray<EnvironmentPullRequestEntry> {
-  const key = JSON.stringify(input);
-  const arrived = new Map<EnvironmentId, Set<EnvironmentPullRequestEntry>>();
-  for (const entry of entries) {
-    if (heldRowReaders.get(entry)?.has(key)) continue;
-    const rows = arrived.get(entry.environmentId);
-    if (rows === undefined) arrived.set(entry.environmentId, new Set([entry]));
-    else rows.add(entry);
-  }
-  for (const [environmentId, rows] of arrived) {
-    const batch = Array.from(rows);
-    const slots = heldRowSlotsAtom(environmentId, input, batch);
-    batch.forEach((entry, index) => {
-      const readers = heldRowReaders.get(entry) ?? new Map<string, HeldRowReader>();
-      heldRowReaders.set(entry, readers.set(key, { slots, index }));
-    });
-  }
-  return entries.flatMap((entry) => {
-    const reader = heldRowReaders.get(entry)?.get(key);
-    if (reader === undefined) return [];
-    return AsyncResult.getOrElse(get(reader.slots), (): HeldRowSlots => [])[reader.index] ?? [];
-  });
+  return actionPatchedQuery(() => Atom.make(AsyncResult.success(entries)), {
+    label: "pull-requests:held-list-entries",
+    concerns: (_input: PullRequestListInput, reference) =>
+      entries.some((entry) => samePullRequest(entry, reference)),
+    edit: editPullRequestListEntries<Entry>,
+    patch: patchPullRequestListEntries<Entry>,
+  })({ environmentId, input });
 }
 
 function patchListWithReply(
