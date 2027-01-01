@@ -7944,4 +7944,48 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.deepEqual(stoppedEdits, [TOOL_STOPPED_AWAITING_APPROVAL, undefined]);
     }),
   );
+
+  it.effect("keeps the turn when OpenCode confirms an approval but the HTTP reply is lost", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["after-timeout"]);
+      const call = toolOf(SESSION, "call_1");
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ev("session.tool.input.started", { ...call, name: "shell" }),
+          ev("session.tool.called", {
+            ...call,
+            name: "shell",
+            input: { command: "echo FIRST" },
+            executed: false,
+          }),
+          ev("permission.asked", shellAsk),
+          ...req(
+            "permission.reply",
+            { sessionID: SESSION, requestID: shellAsk.id, decision: "once" },
+            "<hang>",
+          ),
+          ev("permission.replied", { sessionID: SESSION, requestID: shellAsk.id, reply: "once" }),
+          ev(
+            "session.tool.success",
+            { ...call, content: [{ type: "text", text: "FIRST" }], metadata: {}, executed: true },
+            undefined,
+            2,
+          ),
+          ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "after-timeout"),
+          execOk(),
+        ],
+        { supervised: true, replayGate: gate },
+      );
+      const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      const request = yield* turn.awaitRequest();
+      yield* turn
+        .respond({ requestId: request.id, decision: "accept" })
+        .pipe(Effect.ignore, Effect.forkScoped);
+      yield* TestClock.adjust("11 seconds");
+      gate.release("after-timeout");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
 });
