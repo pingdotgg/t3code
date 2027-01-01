@@ -55,6 +55,7 @@ const VENDORS: Readonly<Record<string, string>> = {
   antigravity: "Google",
   claudeAgent: "Anthropic",
   codex: "OpenAI",
+  opencode: "OpenCode",
 };
 
 /**
@@ -197,12 +198,13 @@ export function providerRuntimeState(
             : installation.totalBytes
               ? msg`${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download.`
               : msg("Not installed.");
-  // The vendor scripts (Claude Code, and Codex outside ChatGPT account mode) stop at an installed
-  // CLI, so they cannot reinstall it.
+  // The vendor scripts (Claude Code, OpenCode, and Codex outside ChatGPT account mode) stop at an
+  // installed CLI, so they cannot reinstall it.
   const canReplace =
     installation?.installedVersion != null &&
     provider.driver !== "claudeAgent" &&
-    provider.driver !== "codex";
+    provider.driver !== "codex" &&
+    provider.driver !== "opencode";
   const offered =
     !active &&
     !checking &&

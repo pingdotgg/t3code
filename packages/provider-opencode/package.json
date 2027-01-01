@@ -6,6 +6,7 @@
     "./client": "./src/client.ts",
     "./settings": "./src/settings.ts",
     "./server": "./src/server.ts",
+    "./server/database": "./src/server/database.ts",
     "./server/driver": "./src/server/driver.ts",
     "./testing": "./src/testing.ts",
     "./server/OpenCodeRuntime": "./src/server/OpenCodeRuntime.ts",

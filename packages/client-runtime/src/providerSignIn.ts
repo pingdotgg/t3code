@@ -1,8 +1,9 @@
-import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ProviderAuthLogoutInput, ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { type M, mSource, type Msg, msg } from "gt-i18n";
 
 import { getProviderClient } from "./providerClients.ts";
+import { providerNeedsInstall } from "./providerInstall.ts";
 import {
   isProviderCheckPending,
   isProviderSnapshotHealthy,
@@ -12,6 +13,10 @@ export const isProviderSignInActive = (
   auth: Pick<ProviderAuthState, "phase"> | null | undefined,
 ): boolean =>
   auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
+
+/** Whether the sign-in page gives the user a code to paste, not a URL. */
+export const signInCallbackIsCode = (interaction: ProviderAuthState["interaction"]): boolean =>
+  interaction?.type === "browser" && interaction.callbackKind === "code";
 
 /** Some agents can't say whether they are signed in, so a sign-in that just worked counts too. */
 export const isProviderSignedIn = (
@@ -61,6 +66,7 @@ export const providerAccountHasContent = (
 ): boolean =>
   (!signsInOutsideApp(provider, auth) && !isDiscoveringSignInMethods(provider, auth)) ||
   (provider.enabled &&
+    !providerNeedsInstall(provider) &&
     (provider.auth.status === "unauthenticated" || !isProviderSnapshotHealthy(provider)));
 
 /** An Antigravity that runs on an API key or Agent Platform connects instead of signing in. */
@@ -96,6 +102,8 @@ export function providerAccountStatus(
   }
   if (discovering) return resolve(msg("Checking how to sign in…"));
   if (signsInOutsideApp(provider, auth)) {
+    // Only the installed program can say how it signs in.
+    if (providerNeedsInstall(provider)) return "";
     return resolve(
       provider.auth.status === "unauthenticated"
         ? msg`Sign in to ${{ provider: name }} outside T3 Code.`
@@ -113,6 +121,15 @@ export function providerAccountStatus(
       : msg`Sign in to use it on ${{ environment }}.`,
   );
 }
+
+/** Names the account on screen, so one that signed in meanwhile is not signed out in its place. */
+export const providerSignOutInput = ({
+  instanceId,
+  auth,
+}: Pick<ServerProvider, "instanceId" | "auth">): ProviderAuthLogoutInput => ({
+  instanceId,
+  ...(auth.profileId === undefined ? {} : { profileId: auth.profileId }),
+});
 
 /** What signing out reaches beyond T3 Code, for a login the provider shares with its own CLI. */
 export const providerSignOutNote = (

@@ -15,8 +15,10 @@ import {
   providerAccountStatus,
   providerNames,
   providerSignOutBlocked,
+  providerSignOutInput,
   providerSignOutNote,
   providerUsesCredentials,
+  signInCallbackIsCode,
   signsInOutsideApp,
 } from "@t3tools/client-runtime/provider-sign-in";
 import { isProviderSnapshotHealthy } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -121,6 +123,7 @@ export function ProviderAuthenticationSection({
   const signedIn = isProviderSignedIn(provider, auth);
   const isDiscovering = !query.error && isDiscoveringSignInMethods(provider, auth);
   const needsExternalSetup = signsInOutsideApp(provider, auth);
+  const acceptsCode = provider.driver === "claudeAgent" || signInCallbackIsCode(interaction);
   const usesCredentials = providerUsesCredentials(provider);
   const { name } = providerNames(provider);
   const signInPlace = useSignInPlace(environmentId);
@@ -129,6 +132,7 @@ export function ProviderAuthenticationSection({
     gt`Signed in to ${{ provider: name }}`,
   );
   const canStart = provider.enabled && provider.installed;
+  const checking = justInstalled && !provider.installed;
   const methods = signInChoices(auth?.methods ?? []);
   const keyMethod = methods.length === 2 ? methods.find(({ id }) => id === "apiKey") : undefined;
   const keyText =
@@ -169,7 +173,7 @@ export function ProviderAuthenticationSection({
           auth,
           {
             discovering: isDiscovering,
-            checking: justInstalled && !provider.installed,
+            checking,
             environment: signInPlace,
           },
           m,
@@ -271,13 +275,16 @@ export function ProviderAuthenticationSection({
     const confirmed = await ensureLocalApi().dialogs.confirm(
       note === null ? question : `${question} ${m(note)}`,
     );
-    if (confirmed && (await run("signOut", () => logout(target)))) {
+    if (
+      confirmed &&
+      (await run("signOut", () => logout({ environmentId, input: providerSignOutInput(provider) })))
+    ) {
       toastManager.add({ type: "success", title: gt`Signed out of ${{ provider: name }}` });
     }
   }
 
   // What went wrong with an action taken here stays, even once the row has nothing else to say.
-  if (!providerAccountHasContent(provider, auth) && error === null) return null;
+  if (!providerAccountHasContent(provider, auth) && error === null && !checking) return null;
 
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
@@ -529,8 +536,7 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label className="grid gap-1">
-                {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
-                {provider.driver === "claudeAgent" ? (
+                {acceptsCode ? (
                   gt`Paste the code`
                 ) : (
                   <T>If the final localhost page does not load, paste its full URL here.</T>
@@ -538,7 +544,7 @@ export function ProviderAuthenticationSection({
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
-                  type={provider.driver === "claudeAgent" ? "password" : "url"}
+                  type={acceptsCode ? "password" : "url"}
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}

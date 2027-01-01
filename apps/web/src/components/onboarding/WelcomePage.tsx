@@ -75,13 +75,16 @@ import {
 import { resolveOnboardingProviderLoginCommand } from "../../onboarding/providerReadiness.logic";
 import {
   groupWelcomeAgents,
-  isBrokenVersion,
   isFirstClassAgentDriver,
   welcomeGuidesSignIn,
-  welcomeAgentState,
   welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
-import { openSetupAgent, welcomeSetupStep } from "../../onboarding/welcomeSetup.logic";
+import {
+  isBrokenVersion,
+  openSetupAgent,
+  welcomeAgentState,
+  welcomeSetupStep,
+} from "@t3tools/client-runtime/welcome-setup";
 import {
   StoredWelcomeImportSelection,
   type WelcomeImportSelection,

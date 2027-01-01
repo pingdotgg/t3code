@@ -57,7 +57,7 @@ export class ProviderAuthService extends Context.Service<
       input: ProviderAuthTarget & { readonly methodId: string },
     ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
     readonly logout: (
-      input: ProviderAuthTarget,
+      input: ProviderAuthTarget & { readonly profileId?: string },
     ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
     readonly subscribe: (
       input: ProviderAuthTarget,
@@ -332,7 +332,10 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
           const auth = yield* getController(input.instanceId, "logout");
           yield* checkSharedBinding(input.instanceId, "logout", auth);
           lastAttempts.delete(input.instanceId);
-          return yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
+          return yield* auth.logout(
+            stopSessions(input.instanceId, auth.credentialBinding),
+            input.profileId,
+          );
         }),
       );
     }),

@@ -160,6 +160,13 @@ export const ProviderAuthCancelInput = Schema.Struct({
 });
 export type ProviderAuthCancelInput = typeof ProviderAuthCancelInput.Type;
 
+export const ProviderAuthLogoutInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  /** `ServerProviderAuth.profileId` of the account the person was shown. */
+  profileId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ProviderAuthLogoutInput = typeof ProviderAuthLogoutInput.Type;
+
 const ByteCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const ProviderInstallState = Schema.Struct({

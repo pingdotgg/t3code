@@ -1,6 +1,6 @@
 # OpenCode
 
-On the host install OpenCode 2.0.18+ (`npm install -g @opencode/cli`), run `opencode auth login` and enable **Settings → Providers → OpenCode**. Version 1.14.19+ has limited support. **Don't run both versions together.** Version 2 converts the shared database. The updater doesn't switch major versions.
+Choose **Set up** on Welcome or **Settings → Providers → OpenCode** to install OpenCode 2 on the host. Its free models need no account. To use your own subscription or API key, sign in under **Settings → Providers → OpenCode**. You can also install 2.0.18+ yourself (`npm install -g @opencode/cli`) and run `opencode auth login`. Version 1.14.19+ has limited support. **Don't run both versions together.** Version 2 converts the shared database, so T3 Code doesn't install it on a computer with OpenCode 1 data. The updater doesn't switch major versions.
 
 ## Local or external server
 

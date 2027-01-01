@@ -807,7 +807,6 @@ export const withOpenCode2Catalog = (
     : {
         ...snapshot,
         status: "ready",
-        auth: { ...snapshot.auth, status: "authenticated" },
         message: openCode2ReadyMessage(snapshot.version, catalog.length),
         models: openCode2ProviderModels(settings, catalog),
       };
@@ -962,7 +961,8 @@ const checkOpenCode2 = Effect.fn("checkOpenCode2")(function* (
     installed: true,
     version,
     status,
-    auth: { status: status === "ready" ? ("authenticated" as const) : ("unknown" as const) },
+    // Free models need no account, so a model list says nothing about sign-in.
+    auth: { status: "unknown" as const },
     message,
   });
   if (result._tag === "Failure") {
@@ -1015,6 +1015,7 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
   >,
   environment?: NodeJS.ProcessEnv,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  readSignIn: Effect.Effect<ServerProvider["auth"]> = Effect.succeed({ status: "unknown" }),
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -1087,7 +1088,14 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
   }
   const probed = probedExit.value;
   if (probed.generation === "v2") {
-    return yield* checkOpenCode2(openCodeSettings, probed.version, checkedAt, loadOpenCode2Models);
+    const [provider, auth] = yield* Effect.all(
+      [
+        checkOpenCode2(openCodeSettings, probed.version, checkedAt, loadOpenCode2Models),
+        readSignIn,
+      ],
+      { concurrency: "unbounded" },
+    );
+    return { ...provider, auth, setup: { canAuthenticate: true, canInstall: false } };
   }
   const refuseBroken = Effect.fnUntraced(function* (detected: string) {
     const broken = brokenVersionDetail({
