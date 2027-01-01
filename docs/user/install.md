@@ -44,7 +44,7 @@ Choose your installer on the [download page](https://t3.codes/download) or insta
 
 If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
 
-- **Ubuntu and Debian**: Install the `.deb` package. T3 Code asks for your password when it installs an update. Without a graphical session it uses `sudo -n` instead; see [Linux .deb updates without a graphical session](./updating.md#linux-deb-updates-without-a-graphical-session).
+- **Ubuntu and Debian**: Install the `.deb` package. T3 Code asks for your password when it installs an update.
 - **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./T3-Code-*.AppImage && ./T3-Code-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
 - **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
 - **NixOS / Home Manager**: Add `pkgs.t3code` to `environment.systemPackages` or `home.packages` (`t3code-desktop` launches the app; `t3` is included). Update via Nix rather than the in-app updater.

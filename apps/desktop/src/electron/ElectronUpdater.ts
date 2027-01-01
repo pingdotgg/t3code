@@ -18,11 +18,6 @@ import {
 } from "electron-updater";
 
 import { CLOSE_INHERITED_FDS_THEN_EXEC } from "./appImageRelaunch.ts";
-import {
-  hasGraphicalSession,
-  isMissingElevationAgentFailure,
-  NON_INTERACTIVE_SUDO,
-} from "./linuxDebElevation.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -41,10 +36,7 @@ const relaunchWithoutInheritedDescriptors = (updater: AppImageUpdater) => {
 
 interface DebUpdaterInternals {
   readonly installerPath: string | null;
-  readonly downloadedUpdateHelper: {
-    readonly downloadedFileInfo: unknown;
-    readonly file?: string | null;
-  } | null;
+  readonly downloadedUpdateHelper: { readonly downloadedFileInfo: unknown } | null;
   quitAndInstallCalled: boolean;
   readonly app: { relaunch: () => void };
   readonly _logger: {
@@ -53,7 +45,6 @@ interface DebUpdaterInternals {
     error: (message: string) => void;
   };
   hasCommand: (cmd: string) => boolean;
-  isRunningAsRoot: () => boolean;
   detectPackageManager: (pms: Array<string>) => string;
   sudoWithArgs: (installComment: string) => Array<string>;
   runCommandWithSudoIfNeeded: (commandWithArgs: Array<string>) => string;
@@ -62,105 +53,44 @@ interface DebUpdaterInternals {
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
-interface ResolvedCommand {
-  readonly cmd: string;
-  readonly args: Array<string>;
+interface InstallCommandResult {
+  readonly failure?: string;
+  /** No root without a prompt nobody can answer, so another command would fail the same way. */
+  readonly cannotElevate?: boolean;
 }
 
-const stderrSummary = (stderr: string): string => {
-  const line =
-    stderr
-      .split(/\r?\n/)
-      .map((value) => value.trim())
-      .find(Boolean) ?? "";
-  return line.slice(0, 300);
-};
+// "interactive authentication" is sudo-rs. "sorry" means sudoers does not allow this command.
+const SUDO_REFUSAL =
+  /^(?:sudo: )?(?:a password is required|a terminal is required|interactive authentication is required|sorry, user .+ is not allowed)/im;
 
-// POSIX single-quote escaping for a command shown to the user: inside single quotes nothing is
-// expanded, and a literal single quote is written as '\''.
-const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
-
-// electron-updater's installerPath getter escapes the raw path for its own shell:true spawn.
-// The manual-install hint needs the unescaped path so it can quote it itself.
-const rawInstallerPath = (updater: DebUpdaterInternals): string | null =>
-  updater.downloadedUpdateHelper?.file ?? updater.installerPath;
-
-// sudo's own refusals when -n cannot ask for a password. The spawn below runs with LC_ALL=C, so
-// these messages stay in English regardless of the user's locale. sudo-rs prints the
-// "interactive authentication" variant.
-const NON_INTERACTIVE_SUDO_REFUSAL =
-  /^sudo: (?:a password is required|interactive authentication is required|a terminal is required|no tty present|sorry, user .+ is not allowed)/i;
-
-const isNonInteractiveSudoRefusal = (stderr: string): boolean =>
-  stderr.split(/\r?\n/).some((line) => NON_INTERACTIVE_SUDO_REFUSAL.test(line.trim()));
-
-class DebInstallCommandError extends Schema.TaggedError<DebInstallCommandError>()(
-  "DebInstallCommandError",
-  {
-    command: Schema.String,
-    exitCode: Schema.NullOr(Schema.Number),
-    // First stderr line only, bounded: the full output stays in the log.
-    stderr: Schema.String,
-    // sudo -n refused to elevate, so running another command through it cannot help.
-    elevationRefused: Schema.Boolean,
-    hint: Schema.String,
-  },
-) {
-  override get message(): string {
-    return `Command ${this.command} exited with code ${this.exitCode}${this.stderr ? `: ${this.stderr}` : ""}${this.hint}`;
-  }
-}
-
-const isDebInstallCommandError = Schema.is(DebInstallCommandError);
-
-// Resolves the DebUpdater command electron-updater would run. Without a display, no graphical
-// helper can prompt (pkexec is also run with --disable-internal-agent), so sudo -n is used
-// instead: it installs where passwordless sudo is configured and fails immediately where not.
-const resolveInstallCommand = (
+// DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
+// whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
+// quoting, PATH sanitizing) and runs it asynchronously instead.
+const runInBackground = (
   updater: DebUpdaterInternals,
   commandWithArgs: Array<string>,
-  nonInteractiveSudo: boolean,
-): ResolvedCommand => {
-  if (nonInteractiveSudo && !updater.isRunningAsRoot() && !updater.hasCommand("sudo")) {
-    const installerPath = rawInstallerPath(updater);
-    const manualInstall = installerPath
-      ? `dpkg -i ${shellQuote(installerPath)}`
-      : "dpkg -i <path-to-downloaded>.deb";
-    throw new Error(
-      `Could not authorize the update: sudo is not installed and no graphical password prompt is available. Install the downloaded .deb manually as root: ${manualInstall}`,
-    );
-  }
-  let resolved: ResolvedCommand | undefined;
+  sudo?: Array<string>,
+) => {
+  let resolved: { cmd: string; args: Array<string> } | undefined;
   updater.spawnSyncLog = function (cmd, args = [], env) {
     if (cmd === "command") return DebUpdater.prototype["spawnSyncLog"].call(this, cmd, args, env);
     resolved = { cmd, args };
     return "";
   };
-  if (nonInteractiveSudo) {
-    // Upstream's sudoWithArgs calls determineSudoCommand(); replacing it skips the graphical
-    // helpers and adds -n so sudo never waits for a password on a terminal.
-    updater.sudoWithArgs = () => [...NON_INTERACTIVE_SUDO];
-  }
+  if (sudo) updater.sudoWithArgs = () => sudo;
   try {
     updater.runCommandWithSudoIfNeeded(commandWithArgs);
   } finally {
     delete (updater as Partial<DebUpdaterInternals>).spawnSyncLog;
     delete (updater as Partial<DebUpdaterInternals>).sudoWithArgs;
   }
-  return resolved!;
-};
-
-const runInstallCommand = (
-  updater: DebUpdaterInternals,
-  { cmd, args }: ResolvedCommand,
-  commandWithArgs: Array<string>,
-) => {
+  const { cmd, args } = resolved!;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<InstallCommandResult & { readonly cmd: string }>((resolve, reject) => {
     const child = NodeChildProcess.spawn(cmd, args, {
       env: {
         ...process.env,
-        // sudo prints its refusal in English, so elevationRefused below recognizes it.
+        // SUDO_REFUSAL matches sudo's untranslated messages.
         LC_ALL: "C",
         PATH: updater.sanitizeEnvPath(process.env.PATH ?? ""),
       },
@@ -173,81 +103,38 @@ const runInstallCommand = (
     });
     child.once("error", reject);
     child.once("close", (status) => {
-      if (status === 0) return resolve();
+      if (status === 0) return resolve({ cmd });
       updater._logger.error(stderr);
-      const detail = stderrSummary(stderr);
-      const elevationRefused =
-        cmd === "sudo" && args[0] === "-n" && isNonInteractiveSudoRefusal(stderr);
-      const installerPath = commandWithArgs[0] === "dpkg" ? rawInstallerPath(updater) : null;
-      const hint =
-        elevationRefused && installerPath
-          ? `. Elevation was refused. Install the update manually: sudo dpkg -i ${shellQuote(installerPath)}`
-          : "";
-      reject(
-        new DebInstallCommandError({
-          command: cmd,
-          exitCode: status,
-          stderr: detail,
-          elevationRefused,
-          hint,
-        }),
-      );
+      const detail = stderr.trim().replace(/\s+/g, " ").slice(0, 300);
+      resolve({
+        cmd,
+        failure: `Command ${cmd} exited with code ${status}${detail && `: ${detail}`}`,
+        // pkexec exits 127 both without an authentication agent and after a failed password. Only
+        // the latter says "Not authorized", and that answer must stand.
+        cannotElevate:
+          status === 127
+            ? !stderr.includes("Not authorized")
+            : cmd === "sudo" && SUDO_REFUSAL.test(stderr),
+      });
     });
   });
 };
 
-// DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
-// whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
-// quoting, PATH sanitizing) and runs it asynchronously instead.
 const runWithSudoInBackground = async (
   updater: DebUpdaterInternals,
   commandWithArgs: Array<string>,
-) => {
-  const graphicalSession = hasGraphicalSession(process.env);
-  try {
-    await runInstallCommand(
-      updater,
-      resolveInstallCommand(updater, commandWithArgs, !graphicalSession),
-      commandWithArgs,
-    );
-  } catch (error) {
-    // A graphical helper can exist while no agent answers it: no polkit agent is running, it
-    // stopped after a restart, or the dialog was dismissed on the remote machine. Passwordless
-    // sudo may still be configured, so try it before failing with the helper's own error.
-    if (
-      graphicalSession &&
-      isDebInstallCommandError(error) &&
-      isMissingElevationAgentFailure(error.command, error.exitCode)
-    ) {
-      updater._logger.warn(
-        `${error.command} could not elevate the update; retrying with ${NON_INTERACTIVE_SUDO.join(" ")}`,
-      );
-      try {
-        await runInstallCommand(
-          updater,
-          resolveInstallCommand(updater, commandWithArgs, true),
-          commandWithArgs,
-        );
-        return;
-      } catch (sudoError) {
-        updater._logger.warn(
-          `Non-interactive sudo fallback failed: ${sudoError instanceof Error ? sudoError.message : String(sudoError)}`,
-        );
-        // Keep the helper's diagnostics, but carry the refusal so apt-get is not retried
-        // through the same refused sudo.
-        if (isDebInstallCommandError(sudoError) && sudoError.elevationRefused) {
-          throw new DebInstallCommandError({
-            command: error.command,
-            exitCode: error.exitCode,
-            stderr: error.stderr,
-            elevationRefused: true,
-            hint: sudoError.hint,
-          });
-        }
-      }
-    }
-    throw error;
+): Promise<InstallCommandResult> => {
+  const result = await runInBackground(updater, commandWithArgs);
+  if (!result.cannotElevate) return result;
+  if (result.cmd !== "sudo") {
+    updater._logger.warn(`${result.failure}. Retrying with sudo -n`);
+    const fallback = await runInBackground(updater, commandWithArgs, ["sudo", "-n"]);
+    if (!fallback.cannotElevate) return fallback;
   }
+  return {
+    failure: `${result.failure} To install the update manually, run as root: ${commandWithArgs.join(" ")}`,
+    cannotElevate: true,
+  };
 };
 
 const installDebInBackground = async (
@@ -275,17 +162,15 @@ const installDebInBackground = async (
   );
   updater.quitAndInstallCalled = true;
   try {
-    await runWithSudoInBackground(updater, install!).catch((error) => {
-      if (install![0] !== "dpkg") throw error;
-      // Passwordless sudo was refused; apt-get through the same sudo -n would be refused too,
-      // and its error would hide the manual install hint.
-      if (isDebInstallCommandError(error) && error.elevationRefused) throw error;
-      updater._logger.warn(String(error instanceof Error ? error.message : error));
+    let result = await runWithSudoInBackground(updater, install!);
+    if (result.failure && !result.cannotElevate && install![0] === "dpkg") {
+      updater._logger.warn(result.failure);
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
       );
-      return runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
-    });
+      result = await runWithSudoInBackground(updater, ["apt-get", "install", "-f", "-y"]);
+    }
+    if (result.failure) throw new Error(result.failure);
   } finally {
     updater.quitAndInstallCalled = false;
   }
