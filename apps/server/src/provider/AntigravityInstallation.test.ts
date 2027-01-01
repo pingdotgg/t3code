@@ -440,6 +440,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  it.effect("offers no removal after a failed first install", () =>
+    Effect.gen(function* () {
+      const { installation } = yield* makeHarness({ body: Stream.empty });
+      yield* installation.start;
+      expect(yield* terminalState(installation)).toMatchObject({
+        phase: "failed",
+        canRemove: false,
+      });
+    }),
+  );
+
+  it.effect("offers no removal after cancelling a first download", () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const { installation } = yield* makeHarness({
+        body: Stream.fromEffect(
+          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+        ),
+      });
+      const started = yield* installation.start;
+      yield* Deferred.await(entered);
+      expect(
+        yield* installation.cancel(started.operationId ?? "missing-operation-id"),
+      ).toMatchObject({
+        phase: "cancelled",
+        canRemove: false,
+      });
+    }),
+  );
+
   it.effect.skipIf(hostPlatform === "win32" || process.getuid?.() === 0)(
     "still offers removal when a nonempty versions folder cannot be listed",
     () =>
@@ -831,6 +861,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* installation.start;
         const state = yield* terminalState(installation);
         expect(state.phase).toBe("failed");
+        expect(state.canRemove).toBe(true);
         expect(state.message).toBeTruthy();
         expect(validations).toEqual([]);
         yield* Deferred.await(stagingReleased);
