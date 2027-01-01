@@ -11301,7 +11301,7 @@
   "d368f8bcfca38fdd": "Niestandardowe instrukcje commitów i pull requestów",
   "dbfe853f1c951250": "Dodaje zakładkę Przewodnik do pull requestów. Agent wyjaśnia zmiany i wskazuje decyzje wymagające przeglądu.",
   "1376d0133ea47960": "Przewodniki przeglądu",
-  "d5369c73812d6bce": "Musi to być agent kodujący: czyta pull request wieloma krokami. Opcja Wył. używa modelu zapisu albo Codex lub Claude, jeśli ten model jest generatorem tekstu.",
+  "3340b7dfee1a3a28": "Musi to być agent kodujący: czyta pull request wieloma krokami. Opcja Wył. używa modelu zapisu albo Codex, Claude lub Grok Build, jeśli ten model jest generatorem tekstu.",
   "dec43e2a35a7a286": "Model przewodnika przeglądu",
   "6250776b73dd2d26": "Nie zapisano modelu przewodnika przeglądu",
   "74892f6cb1b355a4": "Użyj osobnego modelu przewodnika przeglądu",
