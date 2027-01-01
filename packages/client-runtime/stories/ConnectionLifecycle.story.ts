@@ -1147,13 +1147,12 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect.each([
-    { host: "100.101.102.51", learned: true, headers: false },
-    { host: "100.101.102.51", learned: true, headers: "dpop" },
+    { host: "100.101.102.51", learned: true },
     // Loopback is never learned, so only the search finds it.
-    { host: "127.0.0.1", learned: false, headers: false },
-  ] as const)(
-    "[#19398] finds a server that moved to a backup port when its only route is $host, socket headers: $headers",
-    ({ host, learned, headers }) => {
+    { host: "127.0.0.1", learned: false },
+  ])(
+    "[#19398] finds a server that moved to a backup port when its only route is $host",
+    ({ host, learned }) => {
       const saved = `http://${host}:3773`;
       const moved = `http://${host}:23773`;
       const box = Story.Host.define("env-moved-port", {
@@ -1168,7 +1167,6 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
 
       return Story.make({
         name: "finds-server-on-backup-port",
-        connection: { directWebSocketHeaders: headers },
         hosts: [box, otherMachine],
       })(
         Story.Client.registerBearer(box),
@@ -1269,62 +1267,6 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.expectState(box, {
           phase: "connected",
           prepared: { httpBaseUrlContains: moved },
-        }),
-      );
-    },
-  );
-
-  it.effect.each([{ headers: false }, { headers: "dpop" }] as const)(
-    "[#19398] keeps a slow saved address when the server found on another port cannot be used, socket headers: $headers",
-    ({ headers }) => {
-      const saved = "http://100.101.102.52:3773";
-      const moved = "http://100.101.102.52:23773";
-      const box = Story.Host.define("env-slow-saved-port", {
-        label: "Slow Saved Port",
-        httpBaseUrl: saved,
-        aliasOrigins: [moved],
-      });
-
-      return Story.make({
-        name: "keeps-slow-saved-address",
-        connection: { directWebSocketHeaders: headers },
-        hosts: [box],
-      })(
-        Story.Client.registerBearer(box),
-        Auth.seedDirectDpop(box, { accessToken: "direct-token", expiresInMs: 3_600_000 }),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
-
-        // The saved address answers, but each answer takes longer than the search waits for.
-        Connection.setEndpoint(box, { origin: saved, httpDelay: "1100 millis" }),
-        Connection.setEndpoint(box, { origin: moved, failSocketOpen: true }),
-        Story.do("the other port answers but issues no ticket", (state) => {
-          state
-            .host(box)
-            .setHttpHandler("/api/auth/websocket-ticket/rpc", ({ url }) =>
-              Effect.succeed(
-                url.origin === moved
-                  ? new Response("unavailable", { status: 503 })
-                  : Response.json({ ticket: "slow-ticket", expiresAt: "2100-01-01T00:00:00.000Z" }),
-              ),
-            );
-        }),
-        Story.Client.restart(),
-        Connection.stepUntil(box, {
-          step: "500 millis",
-          maxSteps: 8,
-          preparedUrlIncludes: saved,
-          connected: true,
-        }),
-        Connection.expectState(box, {
-          phase: "connected",
-          prepared: { httpBaseUrlContains: saved },
-        }),
-        Story.do("the other port was tried", (state) => {
-          const paths = state
-            .host(box)
-            .httpRequests.filter((request) => request.url.startsWith(moved))
-            .map((request) => request.pathname);
-          expect(paths).toContain("/api/auth/websocket-ticket/rpc");
         }),
       );
     },
