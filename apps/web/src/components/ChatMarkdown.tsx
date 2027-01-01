@@ -139,6 +139,7 @@ import {
 } from "../editorPreferences";
 import { openInEditorMenuLabel } from "../editorLabels";
 import { useDiffThemeName } from "../lib/diffRendering";
+import { useSyntaxHighlighterSettled } from "../lib/syntaxHighlighting";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
@@ -2316,7 +2317,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         resetKeys={[codeBlock.code, language, diffThemeName, isStreaming]}
         fallback={<pre {...props}>{children}</pre>}
       >
-        <Suspense
+        <HighlighterBoundary
           fallback={
             <pre {...props} className="invisible" aria-hidden>
               {children}
@@ -2329,7 +2330,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             themeName={diffThemeName}
             isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
           />
-        </Suspense>
+        </HighlighterBoundary>
       </RenderErrorBoundary>
     );
     if (/^mermaid$/i.test(language)) {
@@ -2381,6 +2382,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
 } satisfies MarkdownComponents;
+
+function HighlighterBoundary({ fallback, children }: { fallback: ReactNode; children: ReactNode }) {
+  return useSyntaxHighlighterSettled() ? (
+    <Suspense fallback={fallback}>{children}</Suspense>
+  ) : (
+    fallback
+  );
+}
 
 function PreviewableMarkdownFence({
   code,

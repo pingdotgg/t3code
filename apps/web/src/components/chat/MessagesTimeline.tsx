@@ -62,6 +62,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
+import { preloadSyntaxHighlighterWhenIdle } from "../../lib/syntaxHighlighting";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   memo,
@@ -421,6 +422,8 @@ export function MessagesTimeline({
     },
     [props.routeThreadKey],
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for a thread to be on screen, so the load never delays startup
+  useEffect(preloadSyntaxHighlighterWhenIdle, []);
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
   const liveFollowEnabled = !findOpen && props.liveFollowEnabled;

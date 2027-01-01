@@ -6,7 +6,9 @@ import {
   type HighlighterTypes,
   type SupportedLanguages,
 } from "@pierre/diffs";
+import { useLayoutEffect, useState } from "react";
 
+import { preloadChunk } from "./chunkReloadGuard";
 import { DIFF_THEME_NAMES } from "./diffRendering";
 
 /**
@@ -58,4 +60,29 @@ export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHigh
     () => undefined,
   );
   return promise;
+}
+
+function isSyntaxHighlighterLoaded(): boolean {
+  return getHighlighterIfLoaded({ theme: DIFF_THEME_NAMES }) !== undefined;
+}
+
+/** Without idle callbacks (Safari), the first code block starts the load. */
+export function preloadSyntaxHighlighterWhenIdle(): void {
+  if (isSyntaxHighlighterLoaded()) return;
+  window.requestIdleCallback?.(() => preloadChunk(() => getSyntaxHighlighterPromise("text")));
+}
+
+/**
+ * False until the shared highlighter's first load ends, in success or failure. Suspense can keep
+ * its fallback for 300 ms after that load; a state update shows the code at once.
+ */
+export function useSyntaxHighlighterSettled(): boolean {
+  const [settled, setSettled] = useState(isSyntaxHighlighterLoaded);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the highlighter load and follows its promise
+  useLayoutEffect(() => {
+    if (settled) return;
+    const settle = () => setSettled(true);
+    void getSyntaxHighlighterPromise("text").then(settle, settle);
+  }, [settled]);
+  return settled;
 }
