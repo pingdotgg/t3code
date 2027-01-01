@@ -120,7 +120,7 @@ const PATH_OR_SKILL_PREFIX = /^(?:\(?@|\p{Sc}|:(?=[\p{L}\p{N}_-]|$))/u;
 
 // Keep punctuation in file names like `@说明，草稿`, but never fall back to an earlier
 // mention once another starts, even after the new one ends (`@src，#123。`).
-function composerTokenStart(word: string): number {
+export function composerTokenStart(word: string): number {
   let start = 0;
   let segment = word;
   for (const match of word.matchAll(MENTION_BOUNDARY)) {

@@ -1,4 +1,5 @@
 import {
+  composerTokenStart,
   detectComposerTrigger,
   isLineReferenceQuery,
   type ComposerTrigger,
@@ -97,9 +98,11 @@ export function continueComposerTrigger(input: {
         input.text.startsWith(previous.text.slice(0, active.rangeStart + 1));
   if (!prefixIntact || cursor <= active.rangeStart) return null;
 
-  const query = input.text.slice(active.rangeStart + 1, cursor);
+  const token = input.text.slice(active.rangeStart, cursor);
+  const query = token.slice(1);
   if (
     PATH_CONTINUATION_BOUNDARY.test(query) ||
+    composerTokenStart(token) !== 0 ||
     isLineReferenceQuery(query) ||
     (input.text[active.rangeStart - 1] === "(" && query.split(")").length > query.split("(").length)
   ) {
