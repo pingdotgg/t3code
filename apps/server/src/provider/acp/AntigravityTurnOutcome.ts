@@ -134,7 +134,8 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
-  readonly repeatedPreModelStreamEof: boolean;
+  /** The prompt before this one also lost its stream, with no completed answer since. */
+  readonly repeatedStreamEof: boolean;
   readonly promptFinished: boolean;
   readonly blankReply: boolean;
 }
@@ -171,6 +172,36 @@ const readSteps = <A>(file: string, read: (database: NodeSqlite.DatabaseSync) =>
 const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
   const index = database.prepare("SELECT max(idx) AS idx FROM steps").get()?.idx;
   return typeof index === "number" ? index : -1;
+};
+
+const isStreamEofStep = (type: unknown, payload: unknown) => {
+  if (type !== ERROR_STEP_TYPE || !(payload instanceof Uint8Array)) return false;
+  const text = new TextDecoder().decode(payload);
+  // An HTTP error can quote the same words in its body.
+  return (
+    STREAM_READING_EOF.test(text) && API_ERROR.exec(text) === null && statusError(text) === null
+  );
+};
+
+/** False for a session the model never answered: a fresh one would start no better. */
+const previousPromptLostStream = (database: NodeSqlite.DatabaseSync, turnStartIndex: number) => {
+  const previous = database
+    .prepare(
+      `SELECT step_type AS type, substr(step_payload, 1, ?) AS payload
+       FROM steps WHERE idx <= ? ORDER BY idx DESC LIMIT 1`,
+    )
+    .get(MAX_ERROR_PAYLOAD_BYTES, turnStartIndex);
+  if (!isStreamEofStep(previous?.type, previous?.payload)) return false;
+  const input = database
+    .prepare("SELECT idx FROM steps WHERE idx <= ? AND step_type = ? ORDER BY idx DESC LIMIT 1")
+    .get(turnStartIndex, USER_INPUT_STEP_TYPE)?.idx;
+  // A checkpoint shortens the history, so the next failure is not the same one again.
+  const progress = database
+    .prepare(
+      "SELECT idx FROM steps WHERE step_type IN (?, ?) AND status = ? ORDER BY idx DESC LIMIT 1",
+    )
+    .get(PLANNER_RESPONSE_STEP_TYPE, CHECKPOINT_STEP_TYPE, DONE_STEP_STATUS)?.idx;
+  return typeof input === "number" && typeof progress === "number" && progress < input;
 };
 
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
@@ -241,86 +272,25 @@ const lastStepAfter =
       compacted =
         input?.payload instanceof Uint8Array && antigravityIsCompactInput(input.payload) === true;
     }
+    // A dropped stream leaves its planner step behind unfinished.
     const reachedModel =
       database
         .prepare(
-          `SELECT 1 FROM steps
-           WHERE idx > ? AND step_type = ?${hasStatus ? " AND status = ?" : ""} LIMIT 1`,
+          `SELECT 1 FROM steps WHERE idx > ? AND step_type = ?
+           ${hasStatus ? `AND status = ${DONE_STEP_STATUS}` : ""} LIMIT 1`,
         )
-        .get(
-          ...(hasStatus
-            ? [turnStartIndex, PLANNER_RESPONSE_STEP_TYPE, DONE_STEP_STATUS]
-            : [turnStartIndex, PLANNER_RESPONSE_STEP_TYPE]),
-        ) !== undefined;
-    let repeatedPreModelStreamEof = false;
-    if (row.type === ERROR_STEP_TYPE && !reachedModel) {
-      const priorPlanner = database
-        .prepare(
-          `SELECT 1 FROM steps
-           WHERE idx <= ? AND step_type = ?${hasStatus ? " AND status = ?" : ""} LIMIT 1`,
-        )
-        .get(
-          ...(hasStatus
-            ? [turnStartIndex, PLANNER_RESPONSE_STEP_TYPE, DONE_STEP_STATUS]
-            : [turnStartIndex, PLANNER_RESPONSE_STEP_TYPE]),
-        );
-      const prior = database
-        .prepare(
-          `SELECT idx, step_type AS type,
-             substr(step_payload, 1, ?) AS payload
-           FROM steps WHERE idx <= ? ORDER BY idx DESC LIMIT 1`,
-        )
-        .get(MAX_ERROR_PAYLOAD_BYTES, turnStartIndex);
-      const priorText =
-        prior?.payload instanceof Uint8Array ? new TextDecoder().decode(prior.payload) : undefined;
-      const previousInput = database
-        .prepare("SELECT idx FROM steps WHERE idx <= ? AND step_type = ? ORDER BY idx DESC LIMIT 1")
-        .get(turnStartIndex, USER_INPUT_STEP_TYPE);
-      const previousInputIdx =
-        typeof previousInput?.idx === "number" ? previousInput.idx : undefined;
-      const completedAfterInput =
-        previousInputIdx === undefined
-          ? undefined
-          : database
-              .prepare(
-                `SELECT 1 FROM steps
-                 WHERE idx > ? AND idx <= ?
-                   AND step_type IN (?, ?)${hasStatus ? " AND status = ?" : ""}
-                 LIMIT 1`,
-              )
-              .get(
-                ...(hasStatus
-                  ? [
-                      previousInputIdx,
-                      typeof row.idx === "number" ? row.idx : turnStartIndex,
-                      PLANNER_RESPONSE_STEP_TYPE,
-                      CHECKPOINT_STEP_TYPE,
-                      DONE_STEP_STATUS,
-                    ]
-                  : [
-                      previousInputIdx,
-                      typeof row.idx === "number" ? row.idx : turnStartIndex,
-                      PLANNER_RESPONSE_STEP_TYPE,
-                      CHECKPOINT_STEP_TYPE,
-                    ]),
-              );
-      repeatedPreModelStreamEof =
-        priorPlanner !== undefined &&
-        prior?.type === ERROR_STEP_TYPE &&
-        priorText !== undefined &&
-        API_ERROR.exec(priorText) === null &&
-        statusError(priorText) === null &&
-        !STREAM_IDLE_TIMEOUT.test(priorText) &&
-        STREAM_READING_EOF.test(priorText) &&
-        previousInputIdx !== undefined &&
-        completedAfterInput === undefined;
-    }
+        .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    const payload = row.payload instanceof Uint8Array ? row.payload : null;
     return {
       type: row.type,
       status,
-      payload: row.payload instanceof Uint8Array ? row.payload : null,
+      payload,
       reachedModel,
-      repeatedPreModelStreamEof,
+      repeatedStreamEof:
+        hasStatus &&
+        !reachedModel &&
+        isStreamEofStep(row.type, payload) &&
+        previousPromptLostStream(database, turnStartIndex),
       promptFinished: plannerFinal || compacted,
       blankReply,
     };
@@ -408,7 +378,7 @@ function turnFailure(
   stopReason: EffectAcpSchema.StopReason,
   step: LastStep | undefined,
   now: DateTime.Utc | undefined,
-  options?: { readonly retired?: boolean; readonly hasBackgroundWork?: boolean },
+  sessionStuck = false,
 ):
   | {
       readonly failure: OrchestrationV2ProviderFailure;
@@ -474,25 +444,19 @@ function turnFailure(
     );
   }
   if (apiError === null) {
-    const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
-    if (
-      !streamIdleTimeout &&
-      STREAM_READING_EOF.test(text) &&
-      step?.reachedModel !== true &&
-      step?.repeatedPreModelStreamEof === true &&
-      options?.hasBackgroundWork !== true
-    ) {
+    if (sessionStuck) {
       return {
         failure: makeProviderFailure({
           class: "transport_error",
           message:
-            "Antigravity's saved conversation repeatedly dropped while streaming from the server. The next message starts a fresh Antigravity session with this thread's context.",
+            "Antigravity lost its connection to the server again before it could answer. The next message starts a fresh Antigravity session with this thread's context.",
           code: "NETWORK_ERROR",
           retryable: true,
         }),
         threadDisposition: "broken",
       };
     }
+    const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
     if (streamIdleTimeout || NETWORK_ISSUE_BANNER.test(text) || TRANSPORT_ERROR_LINE.test(text)) {
       const failure = makeProviderFailure({
         class: "transport_error",
@@ -560,7 +524,10 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean; readonly hasBackgroundWork?: boolean },
+  options?: {
+    readonly retired?: boolean;
+    readonly hasBackgroundWork?: Effect.Effect<boolean>;
+  },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | typeof BLANK_REPLY | "completed">;
 
 interface PromptBaseline {
@@ -723,8 +690,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
 ) {
-  const typedOnly: PromptOutcomeCheck = (result, options) =>
-    DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now, options)));
+  const typedOnly: PromptOutcomeCheck = (result) =>
+    DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
@@ -776,7 +743,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       : startIndex;
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
+    options?: Parameters<PromptOutcomeCheck>[1],
   ) {
     const file = (yield* sameSessionLog({ ...before, sessionId }))?.path;
     const step =
@@ -794,7 +761,11 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
-    const failure = turnFailure(result.stopReason, step, now, options);
+    // A fresh session ends the work this one still runs, so it waits for a later failure.
+    const sessionStuck =
+      step?.repeatedStreamEof === true &&
+      !(options?.hasBackgroundWork !== undefined && (yield* options.hasBackgroundWork));
+    const failure = turnFailure(result.stopReason, step, now, sessionStuck);
     if (failure !== undefined) return failure;
     // The prompt finished but session/prompt never answered.
     if (retired) return step?.promptFinished === true ? ("completed" as const) : undefined;
