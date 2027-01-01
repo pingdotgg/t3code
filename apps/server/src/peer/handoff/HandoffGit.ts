@@ -1322,7 +1322,7 @@ const make = Effect.gen(function* () {
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
       // A directory now at a force-added path would pull in every ignored file beneath it.
       const onDisk = yield* Effect.filter(forceAdded, (entry) =>
-        fileSystem.stat(path.join(topLevel, entry)).pipe(
+        fileSystem.lstat(path.join(topLevel, entry)).pipe(
           Effect.map((info) => info.type !== "Directory"),
           Effect.orElseSucceed(() => false),
         ),

@@ -1688,7 +1688,16 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* fileSystem.writeFileString(path.join(laptop, "script.sh"), "#!/bin/sh\n");
         yield* sh(laptop, ["add", "--chmod=+x", "script.sh"]);
         yield* sh(laptop, ["commit", "--quiet", "-m", "add script"]);
-        yield* fileSystem.writeFileString(path.join(laptop, ".gitignore"), "fixture.txt\nold.ts\n");
+        yield* fileSystem.writeFileString(
+          path.join(laptop, ".gitignore"),
+          "fixture.txt\nold.ts\n*.link\n",
+        );
+        const supportsSymlinks = HostProcess.Platform.defaultValue() !== "win32";
+        if (supportsSymlinks) {
+          yield* fileSystem.symlink(".", path.join(laptop, "directory.link"));
+          yield* fileSystem.symlink("missing", path.join(laptop, "broken.link"));
+          yield* sh(laptop, ["add", "-f", "directory.link", "broken.link"]);
+        }
         yield* sh(laptop, ["rm", "--cached", "old.ts", "script.sh"]);
         yield* fileSystem.writeFileString(path.join(laptop, "old.ts"), "local build output\n");
         yield* fileSystem.writeFileString(path.join(laptop, "fixture.txt"), "staged content\n");
@@ -1707,6 +1716,10 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           snapshot: packed.snapshot,
         });
 
+        if (supportsSymlinks) {
+          assert.equal(yield* fileSystem.readLink(path.join(worktree, "directory.link")), ".");
+          assert.equal(yield* fileSystem.readLink(path.join(worktree, "broken.link")), "missing");
+        }
         assert.isFalse(yield* fileSystem.exists(path.join(worktree, "old.ts")));
         assert.include(yield* status(worktree), "D  old.ts");
         // The tests run with core.filemode=false, where only HEAD's entry knows the bit.
