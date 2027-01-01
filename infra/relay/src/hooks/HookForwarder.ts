@@ -1,4 +1,3 @@
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -12,22 +11,17 @@ import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import { EnvironmentId } from "@t3tools/contracts";
-import { RelayApi, type RelayHookDeliveryProofPayload } from "@t3tools/contracts/relay";
-import {
-  normalizeRelayIssuer,
-  RELAY_HOOK_DELIVERY_HEADER,
-  RELAY_HOOK_DELIVERY_TYP,
-} from "@t3tools/shared/relayJwt";
+import { RelayApi } from "@t3tools/contracts/relay";
+import { RELAY_HOOK_DELIVERY_HEADER } from "@t3tools/shared/relayJwt";
 
 import * as RelayConfiguration from "../Config.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import { MANAGED_ENDPOINT_KEY_PATTERN } from "../deploymentConfig.ts";
+import { signDeliveryProof } from "./deliveryProof.ts";
 import * as HeldHooks from "./HeldHooks.ts";
 import * as HookInbox from "./HookInbox.ts";
 import { sendUpstream, TUNNEL_OFFLINE_STATUS } from "./upstream.ts";
 
-const RELAY_HOOK_PATH_PREFIX = "/v1/hooks/";
 export const RELAY_HOOK_MAX_BODY_BYTES = 1_048_576;
 export const RELAY_HOOK_RATE_LIMIT = { limit: 60, periodSeconds: 60 } as const;
 /** URL budgets alone are bypassable by minting URLs; cap each endpoint too. */
@@ -61,15 +55,37 @@ const DROPPED_REQUEST_HEADERS = new Set([
 ]);
 const DROPPED_REQUEST_HEADER_PREFIXES = ["proxy-", "cf-", "x-forwarded-", "x-b3-"];
 
-export const isRelayHookPath = (url: string): boolean => url.startsWith(RELAY_HOOK_PATH_PREFIX);
-
-export const redactRelayHookUrl = (url: string): string => {
-  const path = url.split("?", 1)[0] ?? url;
-  const segments = path.split("/");
-  if (segments.length >= 6) {
-    segments[5] = "redacted";
+/**
+ * The path's segments as the router sees them: it ends the path at `?`, `#` or `;`, decodes
+ * escapes other than reserved characters, ignores empty segments and matches static segments
+ * case-insensitively.
+ */
+const relayRoutedSegments = (url: string): Array<string> => {
+  const path = url.replace(/^https?:\/\/.*?\//, "/").split(/[?#;]/, 1)[0] ?? "";
+  let decoded = path;
+  try {
+    decoded = decodeURI(path.replaceAll("%25", "%2525"));
+  } catch {
+    // The router rejects a malformed escape; still redact by the undecoded segments.
   }
-  return segments.join("/");
+  return decoded.split("/").filter((segment) => segment !== "");
+};
+
+export const isRelayHookPath = (url: string): boolean => {
+  const [version, hooks] = relayRoutedSegments(url);
+  return version?.toLowerCase() === "v1" && hooks?.toLowerCase() === "hooks";
+};
+
+/**
+ * Keeps the endpoint key, and the hook id only when the path has the hook route's shape. Any
+ * other segment after the endpoint key may be a token, so it is redacted.
+ */
+export const redactRelayHookUrl = (url: string): string => {
+  const segments = relayRoutedSegments(url);
+  const redacted = segments.map((segment, index) =>
+    index < 3 || (index === 3 && segments.length === 5) ? segment : "redacted",
+  );
+  return `/${redacted.join("/")}`;
 };
 
 /** Budget decoded tokens so equivalent spellings share limits and wrong tokens cannot exhaust a real sender's budget. */
@@ -117,9 +133,6 @@ const errorResponse = (status: number, error: string, headers?: Record<string, s
   HttpServerResponse.jsonUnsafe({ error }, { status, ...(headers ? { headers } : {}) });
 
 const hookNotFound = () => errorResponse(404, "hook_not_found");
-
-/** Longer than the inbox holds a request, so a held delivery's proof still verifies. */
-const DELIVERY_PROOF_LIFETIME_SECONDS = 25 * 60 * 60;
 
 // HEAD reaches GET routing but must be refused.
 const FORWARDED_METHODS = new Set(["GET", "POST", "PUT", "PATCH"]);
@@ -221,34 +234,6 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const mint = yield* CloudMintSigner.CloudMintSigner;
 
-  const signDeliveryProof = Effect.fn("HookForwarder.signDeliveryProof")(
-    function* (input: {
-      readonly environmentId: string;
-      readonly deliveryId: string;
-      readonly receivedAt: string;
-      readonly hookId: string;
-      readonly jti: string;
-    }) {
-      const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
-      return yield* mint.sign({
-        typ: RELAY_HOOK_DELIVERY_TYP,
-        payload: {
-          iss: normalizeRelayIssuer(settings.relayIssuer),
-          aud: `t3-env:${input.environmentId}`,
-          sub: input.environmentId,
-          jti: input.jti,
-          iat: now,
-          exp: now + DELIVERY_PROOF_LIFETIME_SECONDS,
-          environmentId: EnvironmentId.make(input.environmentId),
-          deliveryId: input.deliveryId,
-          receivedAt: input.receivedAt,
-          hookId: input.hookId,
-        } satisfies RelayHookDeliveryProofPayload,
-      });
-    },
-    (effect, _input) => effect.pipe(Effect.orDie),
-  );
-
   const handle = Effect.fn("relay.hooks.forward")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -318,14 +303,15 @@ const make = Effect.gen(function* () {
     // Reuse one delivery ID so inbox retries cannot rerun requests that reached the environment before timeout.
     yield* Effect.annotateCurrentSpan({ "relay.hook.body_bytes": body.success.byteLength });
     const deliveryId = yield* random.uuidV4();
-    // Sign once before storing held requests so the inbox needs no signing key.
-    const proof = yield* signDeliveryProof({
+    // The inbox signs held requests again on each attempt (deliveryProof.ts).
+    const proof = yield* signDeliveryProof(mint, {
+      issuer: settings.relayIssuer,
       environmentId: endpoint.environmentId,
       deliveryId,
       receivedAt,
       hookId: parsed.hookId,
       jti: yield* random.uuidV4(),
-    });
+    }).pipe(Effect.orDie);
     const hook = {
       id: deliveryId,
       receivedAt,

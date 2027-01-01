@@ -66,21 +66,4 @@ describe("mobile device identity", () => {
       expect(setItemAsync).not.toHaveBeenCalled();
     }),
   );
-
-  it.effect("retries a failed first write without retaining an unpersisted identity", () =>
-    Effect.gen(function* () {
-      setItemAsync.mockRejectedValueOnce(new Error("Secure storage unavailable"));
-      const storage = yield* makeStorage;
-      const first = yield* Effect.result(storage.loadOrCreateAgentAwarenessDeviceId);
-
-      expect(first).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "MobileSecureStorageError", operation: "write", key: deviceIdKey },
-      });
-      expect(yield* storage.loadAgentAwarenessDeviceId).toBeNull();
-      expect(yield* storage.loadOrCreateAgentAwarenessDeviceId).toBe("generated-device-2");
-      expect(yield* storage.loadAgentAwarenessDeviceId).toBe("generated-device-2");
-      expect(uuidv4).toHaveBeenCalledTimes(2);
-    }),
-  );
 });

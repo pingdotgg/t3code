@@ -48,6 +48,9 @@ export const EventStoreV2Error = Schema.Union([
 export type EventStoreV2Error = typeof EventStoreV2Error.Type;
 
 export interface EventStoreV2Shape {
+  readonly prepareProgressInsert?: NonNullable<
+    OrchestrationEventStore.OrchestrationEventStore["Service"]["prepareProgressInsert"]
+  >;
   readonly append: (input: {
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -107,6 +110,9 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
           );
 
       return EventStoreV2.of({
+        ...(applicationEvents.prepareProgressInsert && {
+          prepareProgressInsert: applicationEvents.prepareProgressInsert,
+        }),
         append: Effect.fn("EventStoreV2.append")(function (input) {
           return applicationEvents.appendAgentEvents(input).pipe(
             Effect.mapError(

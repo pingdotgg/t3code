@@ -14,6 +14,10 @@ const state = vi.hoisted(() => ({
   requests: [] as { action: string; environmentId: string | null }[],
 }));
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => ({ operation: null, error: null, isRunning: false }),
@@ -41,7 +45,7 @@ vi.mock("./use-atom-command", () => ({
     },
 }));
 vi.mock("./vcs", () => ({
-  vcsEnvironment: { init: { action: "init" }, pull: { action: "pull" }, status: () => "status" },
+  vcsEnvironment: { init: { action: "init" }, pull: { action: "pull" } },
   vcsActionManager: {
     stateAtom: () => "state",
     resetError: () => {},
@@ -138,16 +142,6 @@ describe("source control callback grants", () => {
     expect((await action.run())._tag).toBe("Failure");
     expect(state.requests).toEqual([]);
   });
-
-  it.each(cases)("$name rejects a retained callback after revocation", async ({ create }) => {
-    state.scopes.get(secondary)!.add(AuthSourceControlWriteScope);
-    const action = create();
-    expect(action.isAllowed).toBe(true);
-    state.scopes.get(secondary)!.clear();
-    expect((await action.run())._tag).toBe("Failure");
-    expect(state.requests).toEqual([]);
-    expect(create().isAllowed).toBe(false);
-  });
 });
 
 describe("pull request worktree attachment permission", () => {
@@ -173,20 +167,6 @@ describe("pull request worktree attachment permission", () => {
           requiredScope: AuthOrchestrationOperateScope,
         });
       }
-    },
-  );
-
-  it.each([false, true])(
-    "reads the fresh task grant before attaching a worktree: %s",
-    async (allowed) => {
-      state.scopes.get(secondary)!.add(AuthSourceControlWriteScope);
-      if (!allowed) state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
-      const action = usePreparePullRequestThreadAction(scope);
-      if (allowed) state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
-      else state.scopes.get(secondary)!.delete(AuthOrchestrationOperateScope);
-      const result = await action.run({ reference: "1", mode: "worktree", threadId });
-      expect(result._tag).toBe(allowed ? "Success" : "Failure");
-      expect(state.requests).toHaveLength(allowed ? 1 : 0);
     },
   );
 

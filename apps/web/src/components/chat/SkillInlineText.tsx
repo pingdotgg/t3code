@@ -1,6 +1,11 @@
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import type { EnvironmentId, ScopedThreadRef, ServerProviderSkill } from "@t3tools/contracts";
+import {
+  providerSkillHasFile,
+  type ProviderMentionSkill,
+} from "@t3tools/client-runtime/providerSkills";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { T, useGT } from "gt-react";
 import { Children, cloneElement, isValidElement, type ReactNode } from "react";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 
@@ -8,11 +13,12 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { SKILL_CHIP_ICON_SVG } from "../composerInlineChip";
 import { ContextChipPopover } from "../contextChipParts";
 import { Button } from "../ui/button";
+import { PopoverClose } from "../ui/popover";
 import { ModelMentionChip } from "./ModelMentionChip";
 
 function SkillInlineText(props: {
   text: string;
-  skills: ReadonlyArray<ServerProviderSkill>;
+  skills: ReadonlyArray<ProviderMentionSkill>;
   threadRef: ScopedThreadRef | undefined;
   environmentId: EnvironmentId | null;
 }) {
@@ -69,7 +75,7 @@ function SkillInlineText(props: {
 
 export function renderSkillInlineMarkdownChildren(
   children: ReactNode,
-  skills: ReadonlyArray<ServerProviderSkill>,
+  skills: ReadonlyArray<ProviderMentionSkill>,
   threadRef: ScopedThreadRef | undefined,
   environmentId: EnvironmentId | null,
 ): ReactNode {
@@ -104,17 +110,18 @@ export function renderSkillInlineMarkdownChildren(
 }
 
 export function skillPopoverDescription(
-  skill: Pick<ServerProviderSkill, "description" | "shortDescription">,
+  skill: Pick<ProviderMentionSkill, "description" | "shortDescription">,
 ) {
   return skill.description?.trim() || skill.shortDescription?.trim() || null;
 }
 
 export function skillInstructionsOpener(
   threadRef: ScopedThreadRef | null | undefined,
-  skill: Pick<ServerProviderSkill, "path"> | undefined,
+  skill: Pick<ProviderMentionSkill, "path"> | undefined,
 ) {
-  if (!threadRef || !skill?.path) return undefined;
-  return () => useRightPanelStore.getState().openFile(threadRef, skill.path);
+  const path = skill?.path;
+  if (!threadRef || !path || !providerSkillHasFile({ path })) return undefined;
+  return () => useRightPanelStore.getState().openFile(threadRef, path);
 }
 
 export function SkillChipPopover(props: {
@@ -123,28 +130,32 @@ export function SkillChipPopover(props: {
   copyMarkdown?: string | undefined;
   onViewInstructions: (() => void) | undefined;
 }) {
+  const gt = useGT();
   return (
     <ContextChipPopover
       kind="skill"
       icon={<SkillChipIcon />}
       label={props.label}
-      accessibleLabel={`Skill ${props.label}`}
+      accessibleLabel={gt`Skill ${{ label: props.label }}`}
       copyMarkdown={props.copyMarkdown}
     >
       <div className="space-y-3 p-2 text-sm">
         <p className="font-medium">{props.label}</p>
-        <p>{props.description || "No description is available for this skill."}</p>
+        <p>{props.description || gt`No description is available for this skill.`}</p>
         {props.onViewInstructions ? (
-          <Button variant="outline" size="sm" onClick={props.onViewInstructions}>
-            View instructions
-          </Button>
+          <PopoverClose
+            render={<Button variant="outline" size="sm" />}
+            onClick={props.onViewInstructions}
+          >
+            <T>View instructions</T>
+          </PopoverClose>
         ) : null}
       </div>
     </ContextChipPopover>
   );
 }
 
-function SkillChipIcon() {
+export function SkillChipIcon() {
   return (
     <span
       aria-hidden="true"

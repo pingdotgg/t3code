@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import type { AgentOptions, SDKModel } from "@cursor/sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -19,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import * as HttpClient from "effect/http/HttpClient";
@@ -42,10 +42,10 @@ import { loadCursorSdk } from "./sdk.ts";
 const { Cursor } = loadCursorSdk();
 
 const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
-  Layer.provideMerge(CursorSdk.layer),
+  Layer.provideMerge(CursorSdk.layer.pipe(Layer.provide(NodeServices.layer))),
   Layer.provideMerge(
     Layer.mock(CursorAgentSdk.CursorAgentSdkRunner)({
       open: () => Effect.die("Maintenance resolution must not open a Cursor session"),
@@ -63,6 +63,7 @@ const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
       HttpClient.make(() => Effect.die("Disabled Cursor must not make an HTTP request")),
     ),
   ),
+  Layer.provideMerge(NodeCrypto.layer),
 );
 
 it.layer(layerTest)("CursorDriver", (it) => {
@@ -82,9 +83,38 @@ it.layer(layerTest)("CursorDriver", (it) => {
           });
           return { apiKey: "instance-browser-key", apiKeyExpiresAtMs: 4_000_000_000_000 };
         });
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const cache = path.join(home, ".cursor", "plugins", "cache", "cursor-public");
+        for (const name of ["demo", "disabled"]) {
+          const root = path.join(cache, name, "revision");
+          yield* fs.makeDirectory(root, { recursive: true });
+          yield* fs.writeFileString(path.join(root, ".cache-complete"), "");
+          yield* fs.writeFileString(path.join(root, "SKILL.md"), "Demo");
+        }
         const requests: Array<{ url: string; authorization: string | undefined }> = [];
         const client = HttpClient.make((request) => {
           requests.push({ url: request.url, authorization: request.headers.authorization });
+          if (request.url.endsWith("/auth/exchange_user_api_key")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, Response.json({ accessToken: "test-token" })),
+            );
+          }
+          if (request.url.endsWith("/GetEffectiveUserPlugins")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  plugins: [
+                    { isEnabled: true, plugin: { name: "demo", marketplaceId: "7" } },
+                    { isEnabled: false, plugin: { name: "disabled", marketplaceId: "7" } },
+                  ],
+                  marketplaces: [{ id: "7", name: "cursor-public" }],
+                }),
+              ),
+            );
+          }
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
@@ -109,7 +139,10 @@ it.layer(layerTest)("CursorDriver", (it) => {
           instanceId: ProviderInstanceId.make("cursor-browser-persisted"),
           displayName: "Personal Cursor",
           enabled: true,
-          environment: [{ name: "CURSOR_API_KEY", value: "", sensitive: true }],
+          environment: [
+            { name: "CURSOR_API_KEY", value: "", sensitive: true },
+            { name: "HOME", value: home, sensitive: false },
+          ],
           config: CursorDriver.defaultConfig(),
         };
         const openedKeys: Array<string | undefined> = [];
@@ -133,6 +166,10 @@ it.layer(layerTest)("CursorDriver", (it) => {
           }),
         );
         expect((yield* instance.snapshot.refresh).auth.status).toBe("unauthenticated");
+        const skills = instance.snapshotForCwd!(home).pipe(
+          Effect.map((snapshot) => snapshot.skills?.map((skill) => skill.name)),
+        );
+        expect(yield* skills).toEqual([]);
         yield* instance.auth!.start("client");
         yield* instance.auth!.subscribe("client").pipe(
           Stream.filter((state) => state.phase === "succeeded"),
@@ -153,9 +190,10 @@ it.layer(layerTest)("CursorDriver", (it) => {
           },
           setup: { canAuthenticate: true, canInstall: false },
         });
+        expect(yield* skills).toEqual(["demo"]);
         const threadId = ThreadId.make("cursor-browser-thread");
         const modelSelection = { instanceId: input.instanceId, model: "auto" };
-        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),
@@ -175,6 +213,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
         expect((yield* recreated.snapshot.refresh).auth.status).toBe("authenticated");
         yield* instance.auth!.logout(Effect.void);
         expect(closed).toBe(1);
+        expect(yield* skills).toEqual([]);
         expect((yield* instance.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
         expect((yield* recreated.snapshot.refresh).auth.status).toBe("unauthenticated");
         expect(
@@ -183,7 +222,50 @@ it.layer(layerTest)("CursorDriver", (it) => {
         ).toBe("Failure");
         expect(openedKeys).toEqual(["instance-browser-key"]);
         expect(closed).toBe(1);
-      }).pipe(Effect.scoped),
+      }),
+  );
+
+  it.effect("keeps the SDK session open after a turn start's own scope ends", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("cursor-turn-start-scope");
+      let closed = 0;
+      const instance = yield* CursorDriver.create({
+        instanceId,
+        displayName: "Grok Build",
+        enabled: true,
+        environment: [{ name: "CURSOR_API_KEY", value: "turn-start-scope-key", sensitive: true }],
+        config: CursorDriver.defaultConfig(),
+      }).pipe(
+        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          assertComplete: Effect.void,
+          open: () =>
+            Effect.succeed({
+              agentId: "turn-start-scope-agent",
+              listMessages: Effect.succeed([]),
+              send: () => Effect.die("This test only opens a session"),
+              close: Effect.sync(() => {
+                closed += 1;
+              }),
+            }),
+        }),
+      );
+      const threadId = ThreadId.make("cursor-turn-start-scope-thread");
+      const modelSelection = { instanceId, model: "auto" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const runtime = yield* instance.orchestrationAdapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("cursor-turn-start-scope-session"),
+        modelSelection,
+        runtimePolicy,
+      });
+      // ProviderTurnStartService.start opens the thread inside a scope that ends once the turn starts.
+      yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy }).pipe(Effect.scoped);
+      expect(closed).toBe(0);
+    }),
   );
 
   it.effect("budgets handoffs for the SDK model across catalog refreshes and option changes", () =>
@@ -215,7 +297,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
       const sentModels: Array<AgentOptions["model"]> = [];
       const instance = yield* CursorDriver.create({
         instanceId,
-        displayName: "Cursor",
+        displayName: "Grok Build",
         enabled: true,
         environment: [{ name: "CURSOR_API_KEY", value: "catalog-window-key", sensitive: true }],
         config: CursorDriver.defaultConfig(),
@@ -259,7 +341,7 @@ it.layer(layerTest)("CursorDriver", (it) => {
           : { options: [{ id: "contextWindow", value: contextWindow }] }),
       });
       const threadId = ThreadId.make("cursor-catalog-window-thread");
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: workspace,
@@ -386,12 +468,12 @@ it.layer(layerTest)("CursorDriver", (it) => {
         beforeCatalog: {
           model: { id: "claude-opus-5-5", params: [{ id: "context", value: "1m" }] },
           window: 1_000_000,
-          allowance: DEFAULT_HANDOFF_TOKEN_CAP,
+          allowance: 64_000,
         },
         catalogDefault: {
-          model: { id: "claude-opus-5-5" },
+          model: { id: "claude-opus-5-5", params: [{ id: "context", value: "1m" }] },
           window: 1_000_000,
-          allowance: DEFAULT_HANDOFF_TOKEN_CAP,
+          allowance: 64_000,
         },
         explicitWindow: {
           model: { id: "claude-opus-5-5", params: [{ id: "context", value: "500k" }] },
@@ -405,6 +487,6 @@ it.layer(layerTest)("CursorDriver", (it) => {
         },
         retainedDefault: catalogDefault,
       });
-    }).pipe(Effect.scoped),
+    }),
   );
 });

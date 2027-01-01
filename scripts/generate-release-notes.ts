@@ -102,9 +102,9 @@ export function formatReleaseSummary(
   const bullets = highlights.map(
     ({ label, detail }) => `- **${label.replace(/\.$/, "")}.** ${detail}`,
   );
-  const remaining = commits.flatMap(({ subject }, index) => {
-    if (covered.has(index + 1)) return [];
-    return /^(fix|perf)(?:\([^)]*\))?!?:/i.exec(subject)?.[1]?.toLowerCase() ?? [];
+  const remaining = commits.flatMap((commit, index) => {
+    if (covered.has(index + 1) || !isReleaseNoteCommit(commit)) return [];
+    return /^(fix|perf)(?:\([^)]*\))?!?:/i.exec(commit.subject)?.[1]?.toLowerCase() ?? [];
   });
   if (remaining.length === 0) return Option.some(bullets.join("\n"));
 
@@ -141,7 +141,9 @@ function trimPullRequestBody(body: string, limit = PULL_REQUEST_BODY_LIMIT): str
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
-  return text.length > limit ? `${text.slice(0, limit)}...` : text;
+  if (text.length <= limit) return text;
+  // Keep half an emoji out: a lone surrogate is not well-formed Unicode, so the request can be rejected.
+  return `${text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "")}...`;
 }
 
 function buildSummaryInput(

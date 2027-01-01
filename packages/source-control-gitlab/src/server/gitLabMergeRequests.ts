@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 export interface NormalizedGitLabMergeRequestRecord {
@@ -23,6 +23,8 @@ export interface NormalizedGitLabMergeRequestRecord {
   readonly isCrossRepository?: boolean;
   readonly headRepositoryNameWithOwner?: string | null;
   readonly headRepositoryOwnerLogin?: string | null;
+  /** Set when a cross-repository MR names its source project only by id. */
+  readonly unresolvedSourceProjectId?: number;
 }
 
 const GitLabProjectReferenceSchema = Schema.Struct({
@@ -43,8 +45,8 @@ const GitLabMergeRequestSchema = Schema.Struct({
   iid: PositiveInt,
   title: TrimmedNonEmptyString,
   web_url: TrimmedNonEmptyString,
-  source_branch: TrimmedNonEmptyString,
-  target_branch: TrimmedNonEmptyString,
+  source_branch: GitRefName,
+  target_branch: GitRefName,
   sha: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.optional(Schema.NullOr(Schema.String)),
   draft: Schema.optional(Schema.Boolean),
@@ -72,7 +74,7 @@ function normalizeGitLabMergeRequestState(
 }
 
 function projectPathWithNamespace(
-  project: Schema.Schema.Type<typeof GitLabProjectReferenceSchema> | null | undefined,
+  project: typeof GitLabProjectReferenceSchema.Type | null | undefined,
 ): string | null {
   const explicit =
     trimOptionalString(project?.path_with_namespace) ??
@@ -94,7 +96,7 @@ function ownerLoginFromPathWithNamespace(pathWithNamespace: string | null): stri
 }
 
 function normalizeGitLabMergeRequestRecord(
-  raw: Schema.Schema.Type<typeof GitLabMergeRequestSchema>,
+  raw: typeof GitLabMergeRequestSchema.Type,
 ): NormalizedGitLabMergeRequestRecord {
   const sourceProjectPath = projectPathWithNamespace(raw.source_project);
   const targetProjectPath = projectPathWithNamespace(raw.target_project);
@@ -122,6 +124,24 @@ function normalizeGitLabMergeRequestRecord(
     ...(typeof isCrossRepository === "boolean" ? { isCrossRepository } : {}),
     ...(sourceProjectPath ? { headRepositoryNameWithOwner: sourceProjectPath } : {}),
     ...(headRepositoryOwnerLogin ? { headRepositoryOwnerLogin } : {}),
+    ...(isCrossRepository === true &&
+    !sourceProjectPath &&
+    typeof raw.source_project_id === "number"
+      ? { unresolvedSourceProjectId: raw.source_project_id }
+      : {}),
+  };
+}
+
+export function withSourceProjectPath(
+  record: NormalizedGitLabMergeRequestRecord,
+  sourceProjectPath: string | null,
+): NormalizedGitLabMergeRequestRecord {
+  const { unresolvedSourceProjectId: _, ...resolved } = record;
+  const headRepositoryOwnerLogin = ownerLoginFromPathWithNamespace(sourceProjectPath);
+  return {
+    ...resolved,
+    ...(sourceProjectPath ? { headRepositoryNameWithOwner: sourceProjectPath } : {}),
+    ...(headRepositoryOwnerLogin ? { headRepositoryOwnerLogin } : {}),
   };
 }
 
@@ -129,10 +149,12 @@ const decodeGitLabMergeRequestList = decodeJsonResult(Schema.Array(Schema.Unknow
 const decodeGitLabMergeRequest = decodeJsonResult(GitLabMergeRequestSchema);
 const decodeGitLabMergeRequestEntry = Schema.decodeUnknownExit(GitLabMergeRequestSchema);
 
-export function decodeGitLabMergeRequestListJson(
-  raw: string,
-): Result.Result<
-  ReadonlyArray<NormalizedGitLabMergeRequestRecord>,
+export function decodeGitLabMergeRequestListJson(raw: string): Result.Result<
+  {
+    readonly records: ReadonlyArray<NormalizedGitLabMergeRequestRecord>;
+    /** Count before decoding to avoid ending pagination on skipped rows. */
+    readonly rawCount: number;
+  },
   Cause.Cause<Schema.SchemaError>
 > {
   const result = decodeGitLabMergeRequestList(raw);
@@ -145,7 +167,7 @@ export function decodeGitLabMergeRequestListJson(
       }
       mergeRequests.push(normalizeGitLabMergeRequestRecord(decodedEntry.value));
     }
-    return Result.succeed(mergeRequests);
+    return Result.succeed({ records: mergeRequests, rawCount: result.success.length });
   }
   return Result.fail(result.failure);
 }

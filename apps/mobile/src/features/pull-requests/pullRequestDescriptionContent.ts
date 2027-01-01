@@ -1,5 +1,9 @@
+import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import type { PullRequestBodySegment } from "@t3tools/client-runtime/pull-request-markdown";
+import { videoMimeType } from "@t3tools/shared/video";
+import { mSource, msg } from "gt-react-native";
 import type { MarkdownNode } from "../../lib/markdownDocument";
+import type { MessageResolver } from "../../i18n/messages";
 
 function isWebUrl(url: string): boolean {
   try {
@@ -13,6 +17,8 @@ function isWebUrl(url: string): boolean {
 export function pullRequestDescriptionContent(
   document: MarkdownNode,
   media: readonly PullRequestBodySegment[] = [],
+  resolve: MessageResolver = mSource,
+  resolveUrl: (url: string) => string = (url) => url,
 ) {
   const attachments = new Map<
     string,
@@ -21,11 +27,13 @@ export function pullRequestDescriptionContent(
   const text: string[] = [];
   const visit = (node: MarkdownNode) => {
     if (node.type === "image") {
-      if (node.url && isWebUrl(node.url) && !attachments.has(node.url)) {
-        attachments.set(node.url, {
-          uri: node.url,
-          caption: node.alt || node.title || "Image",
-          kind: "image",
+      const uri = node.url && resolveUrl(node.url);
+      if (uri && isWebUrl(uri) && !attachments.has(uri)) {
+        const isVideo = videoMimeType({ name: new URL(uri).pathname, mimeType: "" }) !== null;
+        attachments.set(uri, {
+          uri,
+          caption: node.alt || node.title || resolve(isVideo ? msg("Video") : msg("Image")),
+          kind: isVideo ? "video" : "image",
         });
       }
       return;
@@ -43,10 +51,12 @@ export function pullRequestDescriptionContent(
       return;
     }
     if (segment.kind === "attachment" && !attachments.has(segment.url)) {
-      const name = new URL(segment.url).pathname.split("/").pop();
+      const name = mediaReferenceFileName({ kind: "url", url: segment.url });
       attachments.set(segment.url, {
         uri: segment.url,
-        caption: segment.media === "video" ? "Video" : name || "Image",
+        caption:
+          segment.label ||
+          (segment.media === "video" ? resolve(msg("Video")) : name || resolve(msg("Image"))),
         kind: segment.media,
       });
     }

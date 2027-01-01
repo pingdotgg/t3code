@@ -36,12 +36,14 @@ export class BackgroundPolicy extends Context.Service<
     readonly snapshot: Effect.Effect<BackgroundPolicySnapshot>;
     readonly shouldRunScopeWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
     readonly shouldRunOpportunisticWork: Effect.Effect<boolean>;
+    /** Host power and lock state only, for server-owned work that no client lease asks for. */
+    readonly shouldRunHostWork: Effect.Effect<boolean>;
   }
 >()("t3/background/BackgroundPolicy") {}
 
 const DEFAULT_LEASE_TTL_MS = 45_000;
 const MAX_LEASE_TTL_MS = 120_000;
-export const MAX_CLIENT_ACTIVITY_LEASES_PER_RPC_CLIENT = 16;
+const MAX_CLIENT_ACTIVITY_LEASES_PER_RPC_CLIENT = 16;
 
 function scopeKey(scope: BackgroundScope): string {
   switch (scope.type) {
@@ -261,6 +263,11 @@ export const make = Effect.fn("background.policy.make")(function* () {
     );
   });
 
+  const shouldRunHostWork = Effect.all([
+    hostPowerMonitor.snapshot,
+    backgroundActivitySettings,
+  ]).pipe(Effect.map(([hostPower, settings]) => !isHostConstrained(hostPower, settings)));
+
   const shouldRunOpportunisticWork = Effect.map(
     snapshot,
     (current) => current.shouldRunOpportunisticWork,
@@ -291,6 +298,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
     snapshot,
     shouldRunScopeWork,
     shouldRunOpportunisticWork,
+    shouldRunHostWork,
   });
 });
 

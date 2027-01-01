@@ -1,0 +1,20 @@
+// clerk-android's AuthView and UserProfileView are Jetpack Compose, like apps/mobile's
+// @clerk/expo-native-components. This script is applied to the shared :runtime project, so Compose
+// is enabled there; Compose code only loads when a Clerk sheet opens.
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+android {
+  buildFeatures { compose true }
+  packaging { resources { excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF'] } }
+}
+
+// clerk-android is built with a newer Kotlin than the app's; the root build reads its metadata
+// anyway (-Xskip-metadata-version-check) and these keep the app's own stdlib.
+dependencies {
+  implementation('com.clerk:clerk-android-api:1.5.1') { exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib' }
+  implementation('com.clerk:clerk-android-ui:1.5.1') { exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib' }
+  implementation(platform('androidx.compose:compose-bom:2026.06.01'))
+  implementation('androidx.compose.ui:ui')
+  implementation('androidx.compose.foundation:foundation')
+  implementation('androidx.lifecycle:lifecycle-runtime-compose:2.10.0')
+}

@@ -28,6 +28,12 @@ const OUTCOMES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "interrupted",
 ]);
 
+// Provider and server timestamps can disagree. Keep the outcome, not an impossible latency.
+const elapsed = (start: DateTime.Utc | null, end: DateTime.Utc | null) =>
+  start === null || end === null || DateTime.toEpochMillis(end) < DateTime.toEpochMillis(start)
+    ? undefined
+    : DateTime.distance(start, end);
+
 export interface RunOutcome {
   readonly runId: RunId;
   readonly attributes: ReturnType<typeof metricAttributes>;
@@ -70,12 +76,8 @@ export const makeRunOutcomeRecorder = <E>(
           outcome: run.status,
           delegated,
         }),
-        queueWait:
-          run.startedAt === null ? undefined : DateTime.distance(run.requestedAt, run.startedAt),
-        duration:
-          run.startedAt === null || run.completedAt === null
-            ? undefined
-            : DateTime.distance(run.startedAt, run.completedAt),
+        queueWait: elapsed(run.requestedAt, run.startedAt),
+        duration: elapsed(run.startedAt, run.completedAt),
       });
     }
     return outcomes;

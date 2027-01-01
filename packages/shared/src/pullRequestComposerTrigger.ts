@@ -7,6 +7,8 @@ import type {
 } from "@t3tools/contracts";
 
 import { replaceTextRange } from "./composerTrigger.ts";
+import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
+import { foldSearchText } from "./path.ts";
 
 export type PullRequestComposerTrigger = {
   readonly query: string;
@@ -17,8 +19,11 @@ export type PullRequestComposerTrigger = {
   | { readonly kind: "reference"; readonly sigil: PullRequestReferenceSigil }
 );
 
-// Mentions cover GitHub logins (letters, digits, hyphens) and GitLab usernames (also `_` and `.`).
-const TOKEN = /^(?:@([A-Za-z0-9_][A-Za-z0-9_.-]*)?|([#!])([\p{L}\p{N}_-]*))$/u;
+// Logins are ASCII, but queries also match display names and reference titles in any script.
+// Combining marks (\p{M}) attach to the letter before them, so they cannot start a query.
+// Only a mention may open parentheses: `(#12` is as likely a link's anchor as a reference.
+const TOKEN =
+  /^(?:(\(*)@([\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*)?|([#!])([\p{L}\p{N}_-][\p{L}\p{M}\p{N}_-]*)?)$/u;
 
 /** What a pull request's host can complete; absent fields complete nothing. */
 export type PullRequestCompletionSupport = Pick<
@@ -26,9 +31,14 @@ export type PullRequestCompletionSupport = Pick<
   "mentions" | "referenceSigils"
 >;
 
+function isTriggerBoundary(char: string): boolean {
+  return /\s/.test(char) || SCRIPT_PUNCTUATION.test(char);
+}
+
 /**
  * The `@login`, `#123` or `!123` being typed at the caret, when the caret sits at its end and the
- * host completes that sigil.
+ * host completes that sigil. A mention may also sit in parentheses (`(@login)`, `(cc @login)`),
+ * and full-width or script punctuation (`SCRIPT_PUNCTUATION`) bounds a trigger like whitespace.
  */
 export function detectPullRequestComposerTrigger(
   text: string,
@@ -37,41 +47,77 @@ export function detectPullRequestComposerTrigger(
 ): PullRequestComposerTrigger | null {
   const end = Math.max(0, Math.min(text.length, cursor));
   const next = text[end];
-  if (next !== undefined && !/\s/.test(next)) return null;
+  const closesParenthesis = next === ")";
+  if (next !== undefined && !isTriggerBoundary(next) && !closesParenthesis) return null;
   let start = end;
-  while (start > 0 && !/\s/.test(text[start - 1] ?? "")) start -= 1;
+  while (start > 0 && !isTriggerBoundary(text[start - 1] ?? "")) start -= 1;
   const match = TOKEN.exec(text.slice(start, end));
   if (!match) return null;
-  const sigil = match[2];
+  const sigil = match[3];
   if (sigil === "#" || sigil === "!") {
-    return support.referenceSigils?.includes(sigil)
-      ? { kind: "reference", sigil, query: match[3] ?? "", rangeStart: start, rangeEnd: end }
+    return !closesParenthesis && support.referenceSigils?.includes(sigil)
+      ? { kind: "reference", sigil, query: match[4] ?? "", rangeStart: start, rangeEnd: end }
       : null;
   }
   return support.mentions === true
-    ? { kind: "mention", sigil: "@", query: match[1] ?? "", rangeStart: start, rangeEnd: end }
+    ? {
+        kind: "mention",
+        sigil: "@",
+        query: match[2] ?? "",
+        rangeStart: start + (match[1]?.length ?? 0),
+        rangeEnd: end,
+      }
     : null;
 }
 
-/** Replaces the trigger with `token` and leaves the caret past the space after it. */
+/**
+ * Replaces the trigger with `token` and leaves the caret past the space after it. Before `)` or
+ * `SCRIPT_PUNCTUATION` no space is added and the caret stays at the token's end, where the trigger
+ * is detected again: `stillTriggers` tells the caller to keep its suggestions closed until the
+ * text changes.
+ */
 export function insertPullRequestCompletion(
   text: string,
   trigger: PullRequestComposerTrigger,
   token: string,
-): { text: string; cursor: number } {
-  const followedBySpace = /[ \t]/.test(text[trigger.rangeEnd] ?? "");
-  if (!followedBySpace) {
-    return replaceTextRange(text, trigger.rangeStart, trigger.rangeEnd, `${token} `);
-  }
-  const inserted = replaceTextRange(text, trigger.rangeStart, trigger.rangeEnd, token);
-  return { ...inserted, cursor: inserted.cursor + 1 };
+): { text: string; cursor: number; stillTriggers: boolean } {
+  const following = text[trigger.rangeEnd] ?? "";
+  const stillTriggers = following === ")" || SCRIPT_PUNCTUATION.test(following);
+  const followedBySpace = /[ \t]/.test(following);
+  const inserted = replaceTextRange(
+    text,
+    trigger.rangeStart,
+    trigger.rangeEnd,
+    stillTriggers || followedBySpace ? token : `${token} `,
+  );
+  return {
+    text: inserted.text,
+    cursor: followedBySpace ? inserted.cursor + 1 : inserted.cursor,
+    stillTriggers,
+  };
 }
+
+const MAX_COMPLETION_SEARCH_UNITS = 100;
 
 /** The key a debounce delays: the trigger's sigil and its host search, or `null` with no trigger. */
 export function pullRequestCompletionKey(
   trigger: Pick<PullRequestComposerTrigger, "sigil" | "query"> | null,
 ): string | null {
-  return trigger === null ? null : `${trigger.sigil}${trigger.query.slice(0, 100)}`;
+  if (trigger === null) return null;
+  // Only an oversized query is composed: some hosts route on a short query's UTF-16 length.
+  const query =
+    trigger.query.length > MAX_COMPLETION_SEARCH_UNITS
+      ? trigger.query.normalize("NFC")
+      : trigger.query;
+  let end = MAX_COMPLETION_SEARCH_UNITS;
+  const before = query.charCodeAt(end - 1);
+  const after = query.charCodeAt(end);
+  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end -= 1;
+  return `${trigger.sigil}${query.slice(0, end)}`;
+}
+
+function canonicalReferenceQuery(query: string): string {
+  return /^\d+$/u.test(query) ? query.replace(/^0+(?=\d)/u, "") : query;
 }
 
 /**
@@ -82,9 +128,15 @@ export function debouncedPullRequestCompletionSearch(
   trigger: Pick<PullRequestComposerTrigger, "sigil">,
   debouncedKey: string | null,
 ): string | undefined {
-  return debouncedKey?.startsWith(trigger.sigil)
-    ? debouncedKey.slice(trigger.sigil.length) || undefined
-    : undefined;
+  if (!debouncedKey?.startsWith(trigger.sigil)) return undefined;
+  const query = debouncedKey.slice(trigger.sigil.length);
+  if (!query) return undefined;
+  return trigger.sigil === "@" ? query : canonicalReferenceQuery(query);
+}
+
+/** Search folding plus final sigma "ς", which lowercases apart from "σ". */
+export function foldPullRequestCompletionSearch(text: string): string {
+  return foldSearchText(text).replace(/ς/g, "σ");
 }
 
 export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(
@@ -92,12 +144,12 @@ export function narrowPullRequestMentions<A extends { login: string; name: strin
   typed: string,
   limit: number,
 ): A[] {
-  const needle = typed.toLowerCase();
+  const needle = foldPullRequestCompletionSearch(typed);
   return users
     .filter(
       (user) =>
-        user.login.toLowerCase().includes(needle) ||
-        (user.name?.toLowerCase().includes(needle) ?? false),
+        foldPullRequestCompletionSearch(user.login).includes(needle) ||
+        (user.name !== null && foldPullRequestCompletionSearch(user.name).includes(needle)),
     )
     .slice(0, limit);
 }
@@ -110,13 +162,14 @@ export function narrowPullRequestReferences<
   trigger: Pick<PullRequestComposerTrigger, "sigil" | "query">,
   limit: number,
 ): A[] {
-  const needle = trigger.query.toLowerCase();
+  const needle = foldPullRequestCompletionSearch(trigger.query);
+  const numberNeedle = canonicalReferenceQuery(needle);
   return candidates
     .filter(
       (candidate) =>
         candidate.reference.startsWith(trigger.sigil) &&
-        (String(candidate.number).startsWith(needle) ||
-          candidate.title.toLowerCase().includes(needle)),
+        (String(candidate.number).startsWith(numberNeedle) ||
+          foldPullRequestCompletionSearch(candidate.title).includes(needle)),
     )
     .slice(0, limit);
 }

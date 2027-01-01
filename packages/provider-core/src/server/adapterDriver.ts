@@ -22,16 +22,11 @@ export class ProviderAdapterDriverCreateError extends Schema.TaggedError<Provide
 }
 
 export interface ProviderAdapterDriver<Config, R = never> {
-  readonly driverKind: ProviderDriverKind;
-  readonly configSchema: Schema.Codec<Config, unknown>;
-  readonly defaultConfig: () => Config;
   readonly create: (
     input: ProviderDriverCreateInput<Config>,
   ) => Effect.Effect<
-    ProviderAdapter.ProviderAdapterV2["Service"],
+    ProviderAdapter.ProviderAdapter["Service"],
     ProviderAdapterDriverCreateError,
     R | Scope.Scope
   >;
 }
-
-export type AnyProviderAdapterDriver<R = never> = ProviderAdapterDriver<any, R>;

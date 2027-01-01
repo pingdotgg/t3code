@@ -4,9 +4,11 @@ import { es } from "./es";
 import { fr } from "./fr";
 import { ja } from "./ja";
 import { ko } from "./ko";
+import { pl } from "./pl";
 import type { Locale } from "./locales";
 import { ptBR } from "./pt-BR";
 import { ru } from "./ru";
+import { sv } from "./sv";
 import { zh } from "./zh";
 
 const MESSAGES: Record<Locale, Messages> = {
@@ -18,7 +20,9 @@ const MESSAGES: Record<Locale, Messages> = {
   de,
   ja,
   ko,
+  pl,
   ru,
+  sv,
 };
 
 export const messagesFor = (locale: Locale): Messages => MESSAGES[locale];

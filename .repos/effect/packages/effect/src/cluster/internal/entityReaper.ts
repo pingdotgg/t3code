@@ -39,11 +39,14 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
         const now = clock.currentTimeMillisUnsafe()
         for (const { entities, maxIdleTime, servers } of registered) {
           for (const state of servers.values()) {
-            const duration = now - state.lastActiveCheck
-            if (state.keepAliveEnabled || state.activeRequests.size > 0 || duration < maxIdleTime) {
-              continue
-            }
-            yield* Effect.forkChild(entities.removeIgnore(state.address))
+            if (!isIdle(state, now, maxIdleTime)) continue
+            // Recheck when the entry is detached, as a request may have arrived since.
+            yield* Effect.forkChild(
+              entities.removeIgnore(
+                state.address,
+                (current) => current === state && isIdle(state, clock.currentTimeMillisUnsafe(), maxIdleTime)
+              )
+            )
           }
         }
       }
@@ -57,3 +60,7 @@ export class EntityReaper extends Context.Service<EntityReaper>()("effect/cluste
 }) {
   static readonly layer: Layer.Layer<EntityReaper> = Layer.effect(this)(this.make)
 }
+
+const isIdle = (state: EntityState, now: number, maxIdleTime: number): boolean =>
+  state.keepAliveRequestId === undefined && state.activeRequests.size === 0 &&
+  now - state.lastActiveCheck >= maxIdleTime

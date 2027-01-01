@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit",
     "scenarios": "E2E_TELEMETRY_DISABLED=1 e2e run",
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
@@ -14,10 +13,11 @@
     "@electron/asar": "^4.3.0",
     "@electron/osx-sign": "2.7.0",
     "@t3tools/contracts": "workspace:*",
+    "@t3tools/provider-testing": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
-    "agent-device": "0.21.36",
-    "e2e": "0.23.0",
+    "agent-device": "0.22.0",
+    "e2e": "0.24.0",
     "effect": "catalog:",
     "playwright-core": "1.64.1",
     "plist": "catalog:",
@@ -29,7 +29,7 @@
     "@types/plist": "catalog:",
     "@types/pngjs": "6.0.5",
     "esbuild": "0.28.2",
-    "postject": "1.0.0-alpha.6",
+    "jszip": "3.10.1",
     "typescript-legacy": "npm:typescript@~6.0.3",
     "vite-plus": "catalog:"
   }

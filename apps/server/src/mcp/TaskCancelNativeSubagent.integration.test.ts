@@ -1,4 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -9,174 +8,135 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
-import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-
-const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
-  Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
-  Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-);
 
 const driver = ProviderDriverKind.make("claudeAgent");
 const instanceId = ProviderInstanceId.make("claudeAgent");
 const modelSelection = { instanceId, model: "claude-test" };
+const provider: ServerProvider = {
+  instanceId,
+  driver,
+  enabled: true,
+  installed: true,
+  version: "test",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-06-17T00:00:00.000Z",
+  models: [
+    {
+      slug: modelSelection.model,
+      name: modelSelection.model,
+      isCustom: false,
+      capabilities: null,
+    },
+  ],
+  slashCommands: [],
+  skills: [],
+};
 
-it.effect("task_cancel ends a delegated child's background native subagent", () =>
+// Cancellation races with turn completion and checkpoint capture; "recorded" restarts before the Stop outbox runs.
+const cancelBackgroundOnlyTask = (
+  background: "subagent" | "command",
+  {
+    cancelAt = "settled",
+    remote = false,
+  }: {
+    readonly remote?: boolean;
+    readonly cancelAt?: "settled" | "checkpoint" | "recorded" | "delegate";
+  } = {},
+) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace("task-cancel-native-subagent");
-      const turns: Array<{
-        readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
-        readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
-      }> = [];
-      const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      const cwd = yield* checkpointWorkspace(`task-cancel-background-${background}`);
+      const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+      const interrupted: Array<ReadonlyArray<string> | undefined> = [];
+      const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
         instanceId,
         driver,
-        getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
-        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-        openSession: (input) =>
-          Effect.gen(function* () {
-            const now = yield* DateTime.now;
-            const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-            return {
-              instanceId,
-              driver,
-              providerSessionId: input.providerSessionId,
-              providerSession: {
-                id: input.providerSessionId,
-                driver,
-                providerInstanceId: instanceId,
-                status: "ready",
-                cwd,
-                model: modelSelection.model,
-                capabilities: ClaudeProviderCapabilitiesV2,
-                createdAt: now,
-                updatedAt: now,
-                lastError: null,
-              },
-              events: Stream.fromQueue(events),
-              ensureThread: ({ threadId }) =>
-                Effect.succeed({
-                  id: ProviderThreadId.make(`provider-thread:${threadId}`),
-                  driver,
-                  providerInstanceId: instanceId,
-                  providerSessionId: input.providerSessionId,
-                  appThreadId: threadId,
-                  ownerNodeId: null,
-                  nativeThreadRef: { driver, nativeId: `native:${threadId}`, strength: "strong" },
-                  nativeConversationHeadRef: null,
-                  status: "idle",
-                  firstRunOrdinal: null,
-                  lastRunOrdinal: null,
-                  handoffIds: [],
-                  forkedFrom: null,
-                  createdAt: now,
-                  updatedAt: now,
-                }),
-              resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-              startTurn: (turn) =>
-                Effect.gen(function* () {
-                  turns.push({ turn, events });
-                  yield* Queue.offer(events, {
-                    type: "provider_turn.updated",
-                    driver,
-                    providerTurn: {
-                      id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-                      providerThreadId: turn.providerThread.id,
-                      nodeId: turn.rootNodeId,
-                      runAttemptId: turn.attemptId,
-                      nativeTurnRef: null,
-                      ordinal: turn.providerTurnOrdinal,
-                      status: "running",
-                      startedAt: now,
-                      completedAt: null,
-                    },
-                  });
-                }),
-              steerTurn: () => Effect.die("unused"),
-              interruptTurn: () => Effect.void,
-              respondToRuntimeRequest: () => Effect.die("unused"),
-              readThreadSnapshot: () => Effect.die("unused"),
-              rollbackThread: () => Effect.die("unused"),
-              forkThread: () => Effect.die("unused"),
-            };
+        model: modelSelection.model,
+        cwd,
+        capabilities: ClaudeProviderCapabilities,
+        turns,
+        onInterrupt: ({ providerThread }) =>
+          Effect.sync(() => {
+            interrupted.push(providerThread.pendingBackgroundTasks?.map((t) => t.taskId));
           }),
-      };
+      });
       const layerAdapters = ProviderAdapterRegistry.layerSingle(adapter);
-      const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-        { name: "task-cancel-native-subagent" },
-        layerAdapters,
-        { runEffectWorker: false },
-      );
-      const layerOrchestration = Layer.merge(
-        layerOrchestrator,
-        ThreadManagementService.layer.pipe(
-          Layer.provide(layerOrchestrator),
-          Layer.provide(ServerSettings.layerTest()),
-          Layer.provide(
-            CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-task-cancel-" });
+      const databaseLayer = SqlitePersistence.layerFromPath(
+        path.join(directory, "state.sqlite"),
+      ).pipe(Layer.provide(NodeServices.layer));
+      // Migrate the file first, as an existing install's database already is.
+      yield* Effect.provide(Effect.void, databaseLayer);
+      // Each build is a server on the same database; the second runs startup recovery.
+      const makeLayerTest = (restarted: boolean) =>
+        OrchestratorMcpService.layer.pipe(
+          Layer.provideMerge(
+            McpToolkitSupport.makeMcpTestBaseLayer({
+              prefix: "t3-task-cancel-native-",
+              name: "task-cancel-native-subagent",
+              databaseLayer,
+              adapterRegistry: layerAdapters,
+              providerRegistry: ProviderRegistryMock.layer([provider]),
+              recoverOnStartup: restarted,
+              environmentDescriptor: descriptorOf(
+                EnvironmentId.make("environment:task-cancel"),
+                "Task Cancel",
+              ),
+            }),
           ),
-        ),
-      );
-      const layerTest = layerOrchestratorService.pipe(
-        Layer.provideMerge(layerOrchestration),
-        Layer.provide(
-          Layer.mergeAll(
-            layerAdapters,
-            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-            Layer.mock(ProjectService.ProjectService)({}),
-            Layer.mock(SecretRequests.SecretRequests)({}),
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-            ServerSettings.layerTest(),
-            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      );
+          Layer.fresh,
+        );
 
-      yield* Effect.gen(function* () {
+      const stopped = yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const eventSink = yield* EventSink.EventSinkV2;
         const parentThreadId = ThreadId.make("thread:task-cancel-parent");
+        // Read the cursor before forking: provider events offered right after a watch can
+        // commit before a live-tail subscriber has read its starting sequence.
         const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-          orchestrator.streamDomainEvents.pipe(
-            Stream.filter(predicate),
-            Stream.take(1),
-            Stream.runDrain,
-            Effect.forkScoped,
+          eventSink.latestSequence().pipe(
+            Effect.flatMap((afterSequence) =>
+              eventSink.stream({ afterSequence }).pipe(
+                Stream.map((stored) => stored.event),
+                Stream.filter(predicate),
+                Stream.take(1),
+                Stream.runDrain,
+                Effect.forkScoped,
+              ),
+            ),
           );
         const turnRunning = () =>
           watch(
@@ -256,9 +216,9 @@ it.effect("task_cancel ends a delegated child's background native subagent", () 
           (event) =>
             event.type === "run.updated" &&
             event.payload.id === child.turn.runId &&
-            event.payload.status === "waiting",
+            event.payload.status === "completed",
         );
-        for (const event of [
+        const nativeSubagentEvents = [
           {
             type: "node.updated",
             driver,
@@ -307,6 +267,71 @@ it.effect("task_cancel ends a delegated child's background native subagent", () 
               subagentId,
             },
           },
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
+        const shellEvents = [
+          {
+            type: "provider_thread.updated",
+            driver,
+            providerThread: {
+              ...child.turn.providerThread,
+              status: "active",
+              pendingBackgroundTasks: [
+                { taskId: "bg-sleep", description: "sleep 300", kind: "command", awaited: true },
+              ],
+              updatedAt: now,
+            },
+          },
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
+        const started = yield* watch((event) =>
+          background === "subagent"
+            ? event.type === "subagent.updated" && event.payload.id === subagentId
+            : event.type === "provider-thread.updated" &&
+              event.threadId === task.childThreadId &&
+              (event.payload.pendingBackgroundTasks?.length ?? 0) > 0,
+        );
+        // An async question the child asked during its turn, and one no run of this task owns.
+        const question = (id: string, nodeId: NodeId) =>
+          ({
+            type: "runtime_request.updated",
+            driver,
+            runtimeRequest: {
+              id: RuntimeRequestId.make(id),
+              nodeId,
+              providerTurnId: childTurn.id,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "message" },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          }) satisfies ProviderAdapter.ProviderAdapterEvent;
+        for (const event of [
+          question("request:owned", child.turn.rootNodeId),
+          question("request:unrelated", NodeId.make("node:unrelated")),
+          ...(background === "subagent" ? nativeSubagentEvents : shellEvents),
+        ]) {
+          yield* Queue.offer(child.events, event);
+        }
+        yield* Fiber.join(started);
+        if (remote) {
+          yield* orchestrator.dispatch({
+            type: "delegated_task.remote.request",
+            commandId: CommandId.make("remote-descendant"),
+            parentThreadId: task.childThreadId!,
+            parentRunId: child.turn.runId,
+            parentNodeId: child.turn.rootNodeId,
+            task: "Work in a linked environment",
+            driver,
+            modelSelection,
+            remoteChild: {
+              environmentId: EnvironmentId.make("environment:remote-descendant"),
+              threadId: ThreadId.make("thread:remote-descendant"),
+              label: "Remote",
+            },
+          });
+        }
+        for (const event of [
           {
             type: "provider_turn.updated",
             driver,
@@ -322,11 +347,11 @@ it.effect("task_cancel ends a delegated child's background native subagent", () 
             failure: null,
             threadDisposition: "reusable",
           },
-        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) {
+        ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) {
           yield* Queue.offer(child.events, event);
         }
         yield* Fiber.join(waiting);
-        yield* worker.drain();
+        if (cancelAt !== "checkpoint" && cancelAt !== "recorded") yield* worker.drain();
 
         const scope: McpInvocationScope = {
           environmentId: EnvironmentId.make("environment:task-cancel"),
@@ -340,35 +365,163 @@ it.effect("task_cancel ends a delegated child's background native subagent", () 
           capabilities: new Set(["orchestration"]),
           issuedAt: 1,
         };
+        if (cancelAt === "delegate") {
+          // The child's run settled while its native subagent still runs, and that subagent delegates.
+          const childScope: McpInvocationScope = {
+            ...scope,
+            thread: { ...scope.thread!, threadId: task.childThreadId! },
+          };
+          const delegated = yield* service.delegateTask(childScope, { task: "Reply OK." });
+          assert.equal(delegated.status, "starting");
+          return undefined;
+        }
         const before = yield* service.taskStatus(scope, task.id);
         assert.equal(before.status, "running");
+        // The child's run completes when its turn ends, before its checkpoint capture runs.
         assert.equal(before.workState, "waiting_for_children");
 
+        const parentTask = Effect.map(orchestrator.getThreadProjection(parentThreadId), (parent) =>
+          parent.subagents.find((entry) => entry.id === task.id),
+        );
+        if (cancelAt === "recorded") {
+          const commandId = CommandId.make("stop-recorded");
+          yield* orchestrator.cancelDelegatedTask({
+            parentThreadId,
+            taskId: task.id,
+            command: {
+              type: "thread.stop",
+              commandId,
+              threadId: task.childThreadId!,
+              stopDelegatedTasks: false,
+            },
+            stopDescendants: () => Effect.void,
+          });
+          const committed = yield* eventSink.readByCommandId({ commandId }).pipe(Stream.runCollect);
+          assert.isTrue(
+            committed.some(
+              ({ event }) =>
+                event.type === "subagent.updated" && event.payload.cancelledRunId !== undefined,
+            ),
+          );
+          assert.isTrue(
+            committed.some(
+              ({ event }) =>
+                event.type === "turn-item.updated" &&
+                event.payload.type === "run_interrupt_request",
+            ),
+          );
+          // The child's turn already ended, so the cancel settles its finished run in this commit.
+          assert.equal((yield* parentTask)?.status, "interrupted");
+          return { scope, taskId: task.id, settled: undefined };
+        }
+        // Settling the task ends the async question it left, after its own row.
+        const settled = yield* watch(
+          (event) =>
+            event.type === "runtime-request.updated" &&
+            event.payload.id === "request:owned" &&
+            event.payload.status === "resolved",
+        );
         const cancelled = yield* service.cancelTask(scope, {
           taskId: task.id,
           clientRequestId: "cancel-task",
         });
         assert.equal(cancelled.status, "cancel_requested");
+        assert.equal((yield* parentTask)?.cancelledRunId, child.turn.runId);
         yield* worker.drain();
+        const owned = Effect.map(orchestrator.getThreadProjection(task.childThreadId!), (child) =>
+          child.runtimeRequests.find((request) => request.id === "request:owned"),
+        );
+        // task_cancel settles a finished turn itself; a running one settles when it ends.
+        if ((yield* owned)?.status !== "resolved") yield* Fiber.join(settled);
 
         const childAfter = yield* orchestrator.getThreadProjection(task.childThreadId!);
+        const nativeStatus = background === "subagent" ? "interrupted" : undefined;
         assert.equal(
           childAfter.subagents.find((entry) => entry.id === subagentId)?.status,
-          "interrupted",
+          nativeStatus,
         );
         assert.equal(
           childAfter.nodes.find((entry) => entry.id === subagentId)?.status,
-          "interrupted",
+          nativeStatus,
         );
         assert.equal(
-          childAfter.turnItems.find((item) => item.type === "subagent")?.status,
-          "interrupted",
+          childAfter.turnItems.find(
+            (item) => item.type === "subagent" && item.subagentId === subagentId,
+          )?.status,
+          nativeStatus,
+        );
+        if (remote) {
+          const descendant = childAfter.subagents.find((entry) => entry.remoteChild !== undefined);
+          assert.equal(descendant?.status, "interrupted");
+          assert.notEqual(descendant?.remoteChild?.stoppedThere, true);
+        }
+        // Stop reached the provider turn that owns the shell.
+        if (background === "command") assert.deepEqual(interrupted, [["bg-sleep"]]);
+        assert.equal(childAfter.runs.length, 1);
+        // A Stop accepted before the run's checkpoint settled it ends that run as interrupted.
+        assert.equal(
+          childAfter.runs.find((run) => run.id === child.turn.runId)?.status,
+          cancelAt === "checkpoint" ? "interrupted" : "completed",
+        );
+        assert.deepEqual(
+          childAfter.runtimeRequests.map((request) => [request.id, request.status]),
+          [
+            ["request:owned", "resolved"],
+            ["request:unrelated", "pending"],
+          ],
         );
 
         const after = yield* service.taskStatus(scope, task.id);
-        assert.equal(after.status, "completed");
-        assert.notEqual(after.workState, "waiting_for_children");
-      }).pipe(Effect.provide(layerTest));
+        assert.equal(after.status, "interrupted");
+        assert.equal(after.workState, "result_available");
+        const settledTask = yield* parentTask;
+        assert.equal(settledTask?.status, "interrupted");
+        assert.notEqual(settledTask?.completedAt, null);
+        assert.equal(settledTask?.cancelledRunId, child.turn.runId);
+
+        return { scope, taskId: task.id, settled: settledTask };
+      }).pipe(Effect.provide(makeLayerTest(false)));
+      if (stopped === undefined) return;
+
+      // A server restarted on the same database runs startup recovery and keeps the outcome.
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        yield* orchestrator.recoverDelegatedTasks;
+        const task = (yield* orchestrator.getThreadProjection(
+          stopped.scope.thread!.threadId,
+        )).subagents.find((entry) => entry.id === stopped.taskId);
+        const status = yield* service.taskStatus(stopped.scope, stopped.taskId);
+        assert.equal(status.status, "interrupted");
+        assert.equal(status.summary, task?.result);
+        assert.equal(task?.status, "interrupted");
+        assert.notEqual(task?.completedAt, null);
+        if (stopped.settled !== undefined) assert.deepEqual(task, stopped.settled);
+      }).pipe(Effect.provide(makeLayerTest(true)));
     }),
-  ),
+  ).pipe(Effect.provide(NodeServices.layer));
+
+it.effect("task_cancel ends a delegated child's background native subagent", () =>
+  cancelBackgroundOnlyTask("subagent"),
+);
+
+it.effect("task_cancel ends a delegated child's background shell command", () =>
+  cancelBackgroundOnlyTask("command"),
+);
+
+it.effect("task_cancel ends background work while the child's run captures its checkpoint", () =>
+  cancelBackgroundOnlyTask("command", { cancelAt: "checkpoint" }),
+);
+
+it.effect("cancellation and Stop commit together and recover before the outbox ran", () =>
+  cancelBackgroundOnlyTask("subagent", { cancelAt: "recorded" }),
+);
+
+it.effect("task_cancel stops a remote descendant without reacquiring its parent lock", () =>
+  cancelBackgroundOnlyTask("command", { remote: true }),
+);
+
+it.effect("a native background subagent delegates after its parent's run completes", () =>
+  cancelBackgroundOnlyTask("subagent", { cancelAt: "delegate" }),
 );

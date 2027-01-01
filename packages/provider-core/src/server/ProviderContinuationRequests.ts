@@ -6,8 +6,11 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { Quiescence } from "@t3tools/shared/Quiescence";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -23,6 +26,8 @@ export interface ProviderContinuationRequest {
     readonly generation: number;
     readonly messageId: MessageId;
   };
+  /** Optional backoff before dispatching a retried delegated completion wake. */
+  readonly delayMs?: number;
   /** adapter_buffered (default) ingests existing CLI output; message_text delivers app-owned wake text. */
   readonly delivery?: "adapter_buffered" | "message_text";
   readonly messageId?: MessageId;
@@ -30,12 +35,26 @@ export interface ProviderContinuationRequest {
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<Option.Option<A>, E, R>;
   readonly clearIfCurrent?: () => Effect.Effect<void>;
+  /** Called when the run this request dispatched ends without starting, such as a cancelled queued run. */
+  readonly onRunEndedWithoutStarting?: () => Effect.Effect<void>;
+}
+
+export interface TrackedProviderContinuationRequest {
+  readonly request: ProviderContinuationRequest;
+  /** Call once the work the request starts is tracked elsewhere. */
+  readonly release: () => void;
+  /** The request's dispatch committed or failed. */
+  readonly settle: () => void;
 }
 
 /** The default drops requests; share the live layer with the worker that drains them. */
 export class ProviderContinuationRequests extends Context.Reference<{
   readonly offer: (request: ProviderContinuationRequest) => Effect.Effect<void>;
-  readonly take: Effect.Effect<ProviderContinuationRequest>;
+  readonly take: Effect.Effect<TrackedProviderContinuationRequest>;
+  /** Counts a run that is on its way for the thread. Call the result once it is active or failed. */
+  readonly track?: (threadId: ThreadId) => () => void;
+  /** Ends when the next run on its way for the thread settles. Undefined when there is none. */
+  readonly settled?: (threadId: ThreadId) => Effect.Effect<void> | undefined;
 }>("@t3tools/provider-core/server/ProviderContinuationRequests", {
   defaultValue: () => ({ offer: () => Effect.void, take: Effect.never }),
 }) {}
@@ -43,14 +62,45 @@ export class ProviderContinuationRequests extends Context.Reference<{
 export const layer = Layer.effect(
   ProviderContinuationRequests,
   Effect.gen(function* () {
-    const queue = yield* Queue.unbounded<ProviderContinuationRequest>();
+    const quiescence = yield* Quiescence;
+    const queue = yield* Queue.unbounded<TrackedProviderContinuationRequest>();
+    const open = new Map<ThreadId, { count: number; next: Deferred.Deferred<void> }>();
+    const track = (threadId: ThreadId) => {
+      const entry = open.get(threadId) ?? { count: 0, next: Deferred.makeUnsafe<void>() };
+      entry.count += 1;
+      open.set(threadId, entry);
+      return () => {
+        const settled = entry.next;
+        entry.count -= 1;
+        entry.next = Deferred.makeUnsafe<void>();
+        if (entry.count === 0) open.delete(threadId);
+        Deferred.doneUnsafe(settled, Exit.void);
+      };
+    };
     return {
       offer: Effect.fn("ProviderContinuationRequests.offer")(function (
         request: ProviderContinuationRequest,
       ) {
-        return Queue.offer(queue, request).pipe(Effect.asVoid);
+        return Effect.suspend(() => {
+          const release = quiescence.enqueue();
+          const settle = track(request.threadId);
+          return Queue.offer(queue, { request, release, settle }).pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                release();
+                settle();
+              }),
+            ),
+            Effect.asVoid,
+          );
+        });
       }),
       take: Queue.take(queue),
+      track,
+      settled: (threadId: ThreadId) => {
+        const entry = open.get(threadId);
+        return entry === undefined ? undefined : Deferred.await(entry.next);
+      },
     };
   }),
 );

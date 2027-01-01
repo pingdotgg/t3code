@@ -1,5 +1,6 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import type { AssistantCitation, MessageId, ScopedThreadRef } from "@t3tools/contracts";
+import { type M, useMessages, msg } from "gt-react";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
   resolveAssistantCitationRange,
@@ -14,8 +15,10 @@ const CITATION_HIGHLIGHT_FADE_MS = 450;
 const CITATION_HIGHLIGHT_TOTAL_MS =
   1.5 * CITATION_PULSE_DURATION_MS + CITATION_HIGHLIGHT_HOLD_MS + CITATION_HIGHLIGHT_FADE_MS;
 const CITATION_HIGHLIGHT_OPACITY = "--assistant-citation-highlight-opacity";
-const CITATION_HIGHLIGHT_PEAK = 0.45;
+const CITATION_HIGHLIGHT_PEAK = 1;
 const COMMENT_HIGHLIGHT_NAME = "t3-assistant-citation-comment";
+/** The body belongs to this window. A pop-out mirrors the main window's root attributes. */
+const COMMENT_HIGHLIGHT_MARKER = "data-citation-comment-highlights";
 
 export function observeAssistantCitationCommentSource({
   anchor,
@@ -27,7 +30,9 @@ export function observeAssistantCitationCommentSource({
   onUnavailable: () => void;
 }): () => void {
   const { source, range, viewport } = anchor;
-  const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
+  const view = source.ownerDocument.defaultView;
+  const registry = view?.CSS?.highlights;
+  const body = source.ownerDocument.body;
   let highlight: Highlight | null = null;
   let stopped = false;
   const observer = new MutationObserver((records) => {
@@ -43,6 +48,7 @@ export function observeAssistantCitationCommentSource({
     highlight.delete(range);
     if (highlight.size === 0 && registry?.get(COMMENT_HIGHLIGHT_NAME) === highlight) {
       registry.delete(COMMENT_HIGHLIGHT_NAME);
+      body.removeAttribute(COMMENT_HIGHLIGHT_MARKER);
     }
   };
   const unavailable = () => {
@@ -73,11 +79,14 @@ export function observeAssistantCitationCommentSource({
   };
 
   if (!validate(false)) return dispose;
-  if (typeof Highlight !== "undefined" && registry) {
+  if (view?.Highlight && registry) {
     const existing = registry.get(COMMENT_HIGHLIGHT_NAME);
-    highlight = existing ?? new Highlight();
+    highlight = existing ?? new view.Highlight();
     highlight.add(range);
-    if (!existing) registry.set(COMMENT_HIGHLIGHT_NAME, highlight);
+    if (!existing) {
+      registry.set(COMMENT_HIGHLIGHT_NAME, highlight);
+      body.setAttribute(COMMENT_HIGHLIGHT_MARKER, "");
+    }
   }
   observer.observe(viewport, { childList: true, subtree: true, characterData: true });
   return dispose;
@@ -99,22 +108,28 @@ export interface AssistantCitationTarget extends AssistantCitationRequest {
   onComplete: () => void;
 }
 
-function observeAssistantCitationSource({
-  root,
-  itemKey,
-  request,
-  list,
-}: {
-  root: HTMLElement;
-  itemKey: string;
-  request: AssistantCitationTarget;
-  list: LegendListRef;
-}) {
+function observeAssistantCitationSource(
+  {
+    root,
+    itemKey,
+    request,
+    list,
+  }: {
+    root: HTMLElement;
+    itemKey: string;
+    request: AssistantCitationTarget;
+    list: LegendListRef;
+  },
+  m: M,
+) {
   const activation = request.activationRef.current;
   if (activation.dismissed) return;
   const scrollNode = list.getScrollableNode();
   if (!(scrollNode instanceof HTMLElement)) return;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // The window that shows the quote paints it: a thread pop-out has its own highlight registry.
+  const view = root.ownerDocument.defaultView;
+  const registry = view?.CSS?.highlights;
   let highlighted: Highlight | null = null;
   let ownedRange: Range | null = null;
   let selected: { range: Range; snapshot: Range } | null = null;
@@ -132,8 +147,8 @@ function observeAssistantCitationSource({
     selected.range.endContainer === selected.snapshot.endContainer &&
     selected.range.endOffset === selected.snapshot.endOffset;
   const clear = () => {
-    if (highlighted && CSS.highlights.get("t3-assistant-citation") === highlighted) {
-      CSS.highlights.delete("t3-assistant-citation");
+    if (highlighted && registry?.get("t3-assistant-citation") === highlighted) {
+      registry.delete("t3-assistant-citation");
     }
     highlighted = null;
     ownedRange = null;
@@ -194,8 +209,8 @@ function observeAssistantCitationSource({
             request.onComplete();
             toastManager.add({
               type: "warning",
-              title: "Could not open the cited response",
-              description: "Click the citation to try again.",
+              title: m(msg("Could not open the cited response")),
+              description: m(msg("Click the citation to try again.")),
             });
           },
         );
@@ -204,11 +219,19 @@ function observeAssistantCitationSource({
       if (rect.bottom <= scrollRect.top || rect.top >= scrollRect.bottom) return;
       activation.scrolled = true;
       request.onComplete();
+      // Screen readers follow focus, not scroll; leave someone already typing alone.
+      const active = root.ownerDocument.activeElement;
+      if (
+        !(active instanceof HTMLElement) ||
+        !(active.isContentEditable || active.matches("input, textarea, select"))
+      ) {
+        root.focus({ preventScroll: true });
+      }
       if (!range) {
         toastManager.add({
           type: "warning",
-          title: "The quoted text has changed",
-          description: "Showing the source response. The saved quote is unchanged.",
+          title: m(msg("The quoted text has changed")),
+          description: m(msg("Showing the source response. The saved quote is unchanged.")),
         });
       }
     }
@@ -216,9 +239,9 @@ function observeAssistantCitationSource({
       finishHighlight();
       return;
     }
-    if (typeof Highlight !== "undefined" && typeof CSS !== "undefined" && CSS.highlights) {
-      highlighted = new Highlight(range);
-      CSS.highlights.set("t3-assistant-citation", highlighted);
+    if (view?.Highlight && registry) {
+      highlighted = new view.Highlight(range);
+      registry.set("t3-assistant-citation", highlighted);
       ownedRange = range;
       root.dataset.citationHighlighted = "true";
     } else {
@@ -347,18 +370,21 @@ export function AssistantCitationSource({
   listRef: RefObject<LegendListRef | null>;
   children: ReactNode;
 }) {
+  const m = useMessages();
   const rootRef = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes this message's DOM for a citation reveal request and scrolls the LegendList to it
   useEffect(() => {
     const root = rootRef.current;
     const list = listRef.current;
     if (!root || !list || !request || request.citation.messageId !== messageId) return;
-    return observeAssistantCitationSource({ root, itemKey, request, list });
-  }, [itemKey, listRef, messageId, request]);
+    return observeAssistantCitationSource({ root, itemKey, request, list }, m);
+  }, [itemKey, listRef, messageId, request, m]);
 
   return (
     <div
       ref={rootRef}
+      tabIndex={-1}
+      className="outline-none"
       data-assistant-citation-source={messageId}
       data-assistant-citation-environment={threadRef?.environmentId}
       data-assistant-citation-thread={threadRef?.threadId}

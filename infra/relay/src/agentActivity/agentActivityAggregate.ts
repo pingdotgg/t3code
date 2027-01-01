@@ -5,6 +5,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import {
+  agentActivityExpiresAt,
   isExpiredAgentActivityState,
   isTerminalPhase,
   MAX_ACTIVITY_ROWS,
@@ -69,6 +70,18 @@ function isRecentTerminalState(state: RelayAgentActivityState, nowMs: number): b
     return false;
   }
   return nowMs - updatedAtMs <= TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS;
+}
+
+/** When the relay stops showing every row of the aggregate, in epoch milliseconds. */
+export function aggregateExpiresAt(aggregate: RelayAgentActivityAggregateState): number {
+  return Math.max(
+    0,
+    ...aggregate.activities.map((row) =>
+      row.phase === "completed" || row.phase === "failed"
+        ? Date.parse(row.updatedAt) + TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS
+        : agentActivityExpiresAt(row),
+    ),
+  );
 }
 
 export function makeAggregateState(input: {

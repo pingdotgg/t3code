@@ -10,26 +10,28 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { AcpRegistryAvailableCommands, AcpRegistryLiveConfiguration } from "./probe.ts";
 
-interface AvailableCommandsUpdate {
-  readonly instanceId: ProviderInstanceId;
-  readonly commands: AcpRegistryAvailableCommands;
-}
-
-interface LiveConfigurationUpdate {
-  readonly instanceId: ProviderInstanceId;
+interface LiveConfigurationEntry {
   readonly configuration: AcpRegistryLiveConfiguration;
+  readonly revision: number;
 }
 
-interface UrlAuthActionUpdate {
-  readonly instanceId: ProviderInstanceId;
-  readonly action: AcpRegistryUrlAuthAction | null;
+interface LiveConfigurationState {
+  readonly nextRevision: number;
+  readonly entries: ReadonlyMap<ProviderInstanceId, LiveConfigurationEntry>;
+}
+
+export interface AcpRegistryLiveConfigurationSnapshot {
+  readonly configuration: Option.Option<AcpRegistryLiveConfiguration>;
+  readonly revision: number;
 }
 
 const URL_AUTH_ACTION_TTL = Duration.minutes(10);
@@ -67,6 +69,10 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
       onUpdate: (commands: AcpRegistryAvailableCommands) => Effect.Effect<void>,
     ) => Effect.Effect<void>;
     readonly clearLiveConfiguration: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
+    readonly clearLiveConfigurationIfRevision: (
+      instanceId: ProviderInstanceId,
+      revision: number,
+    ) => Effect.Effect<boolean>;
     readonly publishLiveConfiguration: (
       instanceId: ProviderInstanceId,
       configuration: AcpRegistryLiveConfiguration,
@@ -74,9 +80,16 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
     readonly getLiveConfiguration: (
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<Option.Option<AcpRegistryLiveConfiguration>>;
+    readonly getLiveConfigurationWithRevision: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<AcpRegistryLiveConfigurationSnapshot>;
     readonly watchLiveConfiguration: (
       instanceId: ProviderInstanceId,
-      onUpdate: (configuration: AcpRegistryLiveConfiguration) => Effect.Effect<void>,
+      onUpdate: (
+        configuration: AcpRegistryLiveConfiguration,
+        revision: number,
+      ) => Effect.Effect<void>,
+      options?: { readonly afterRevision?: number },
     ) => Effect.Effect<void>;
     readonly requestUrlAuthentication: (
       instanceId: ProviderInstanceId,
@@ -95,22 +108,36 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
   }
 >()("@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator") {}
 
+const withoutEntry = <K, V>(entries: ReadonlyMap<K, V>, key: K): ReadonlyMap<K, V> => {
+  const next = new Map(entries);
+  next.delete(key);
+  return next;
+};
+
+/** The selected value now and each time it is replaced; changes to other entries are dropped. */
+const selectedChanges = <S, A>(
+  store: SubscriptionRef.SubscriptionRef<S>,
+  select: (state: S) => A,
+) =>
+  SubscriptionRef.changes(store).pipe(
+    Stream.map(select),
+    Stream.changesWith((left, right) => left === right),
+  );
+
 const make = Effect.gen(function* () {
   const foregroundStarts = yield* PubSub.unbounded<string>();
   const activeForegroundCounts = yield* Ref.make(new Map<string, number>());
-  const availableCommandsUpdates = yield* PubSub.unbounded<AvailableCommandsUpdate>();
-  const availableCommandsByInstance = yield* Ref.make(
-    new Map<ProviderInstanceId, AcpRegistryAvailableCommands>(),
-  );
-  const liveConfigurationUpdates = yield* PubSub.unbounded<LiveConfigurationUpdate>();
-  const liveConfigurationByInstance = yield* Ref.make(
-    new Map<ProviderInstanceId, AcpRegistryLiveConfiguration>(),
-  );
-  const urlAuthActionUpdates = yield* PubSub.unbounded<UrlAuthActionUpdate>();
-  const pendingUrlAuthActions = yield* Ref.make(
-    new Map<ProviderInstanceId, PendingUrlAuthAction>(),
-  );
-  const urlAuthActionPermit = yield* Semaphore.make(1);
+  // Each publish stores a new object, so a repeated advertisement still reaches the watchers.
+  const availableCommands = yield* SubscriptionRef.make<
+    ReadonlyMap<ProviderInstanceId, { readonly commands: AcpRegistryAvailableCommands }>
+  >(new Map());
+  const liveConfigurations = yield* SubscriptionRef.make<LiveConfigurationState>({
+    nextRevision: 0,
+    entries: new Map(),
+  });
+  const pendingUrlAuthActions = yield* SubscriptionRef.make<
+    ReadonlyMap<ProviderInstanceId, PendingUrlAuthAction>
+  >(new Map());
   const sessionMutationPermit = yield* Semaphore.make(1);
 
   const withForegroundStartup: AcpRegistryRuntimeCoordinator["Service"]["withForegroundStartup"] = (
@@ -160,97 +187,76 @@ const make = Effect.gen(function* () {
 
   const clearAvailableCommands: AcpRegistryRuntimeCoordinator["Service"]["clearAvailableCommands"] =
     (instanceId) =>
-      Ref.update(availableCommandsByInstance, (current) => {
-        const next = new Map(current);
-        next.delete(instanceId);
-        return next;
-      });
+      SubscriptionRef.update(availableCommands, (current) => withoutEntry(current, instanceId));
 
   const publishAvailableCommands: AcpRegistryRuntimeCoordinator["Service"]["publishAvailableCommands"] =
     (instanceId, commands) =>
-      Ref.update(availableCommandsByInstance, (current) => {
-        const next = new Map(current);
-        next.set(instanceId, commands);
-        return next;
-      }).pipe(
-        Effect.andThen(
-          PubSub.publish(availableCommandsUpdates, {
-            instanceId,
-            commands,
-          }),
-        ),
-        Effect.asVoid,
+      SubscriptionRef.update(availableCommands, (current) =>
+        new Map(current).set(instanceId, { commands }),
       );
 
   const getAvailableCommands: AcpRegistryRuntimeCoordinator["Service"]["getAvailableCommands"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.getAvailableCommands")(function* (instanceId) {
-      return Option.fromNullishOr((yield* Ref.get(availableCommandsByInstance)).get(instanceId));
+      const entry = (yield* SubscriptionRef.get(availableCommands)).get(instanceId);
+      return Option.fromNullishOr(entry?.commands);
     });
 
   const watchAvailableCommands: AcpRegistryRuntimeCoordinator["Service"]["watchAvailableCommands"] =
     (instanceId, onUpdate) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          // Subscribe before reading to avoid missing publications.
-          const subscription = yield* PubSub.subscribe(availableCommandsUpdates);
-          const current = yield* getAvailableCommands(instanceId);
-          if (Option.isSome(current)) {
-            yield* onUpdate(current.value);
-          }
-          yield* Stream.fromSubscription(subscription).pipe(
-            Stream.filter((update) => update.instanceId === instanceId),
-            Stream.runForEach((update) => onUpdate(update.commands)),
-          );
-        }),
+      selectedChanges(availableCommands, (current) => current.get(instanceId)).pipe(
+        Stream.filter(Predicate.isNotUndefined),
+        Stream.runForEach(({ commands }) => onUpdate(commands)),
       );
 
   const clearLiveConfiguration: AcpRegistryRuntimeCoordinator["Service"]["clearLiveConfiguration"] =
     (instanceId) =>
-      Ref.update(liveConfigurationByInstance, (current) => {
-        const next = new Map(current);
-        next.delete(instanceId);
-        return next;
-      });
+      SubscriptionRef.update(liveConfigurations, (current) => ({
+        ...current,
+        entries: withoutEntry(current.entries, instanceId),
+      }));
+
+  const clearLiveConfigurationIfRevision: AcpRegistryRuntimeCoordinator["Service"]["clearLiveConfigurationIfRevision"] =
+    Effect.fn("AcpRegistryRuntimeCoordinator.clearLiveConfigurationIfRevision")(
+      (instanceId, revision) =>
+        SubscriptionRef.modify(liveConfigurations, (current) => {
+          const entry = current.entries.get(instanceId);
+          if (entry !== undefined && entry.revision !== revision) return [false, current];
+          return [true, { ...current, entries: withoutEntry(current.entries, instanceId) }];
+        }),
+    );
 
   const publishLiveConfiguration: AcpRegistryRuntimeCoordinator["Service"]["publishLiveConfiguration"] =
     (instanceId, configuration) =>
-      Ref.update(liveConfigurationByInstance, (current) =>
-        new Map(current).set(instanceId, configuration),
-      ).pipe(
-        Effect.andThen(
-          PubSub.publish(liveConfigurationUpdates, {
-            instanceId,
-            configuration,
-          }),
-        ),
-        Effect.asVoid,
-      );
+      SubscriptionRef.update(liveConfigurations, (current) => {
+        const revision = current.nextRevision + 1;
+        return {
+          nextRevision: revision,
+          entries: new Map(current.entries).set(instanceId, { configuration, revision }),
+        };
+      });
+
+  const getLiveConfigurationWithRevision: AcpRegistryRuntimeCoordinator["Service"]["getLiveConfigurationWithRevision"] =
+    Effect.fn("AcpRegistryRuntimeCoordinator.getLiveConfigurationWithRevision")(
+      function* (instanceId) {
+        const entry = (yield* SubscriptionRef.get(liveConfigurations)).entries.get(instanceId);
+        return entry === undefined
+          ? { configuration: Option.none(), revision: 0 }
+          : { configuration: Option.some(entry.configuration), revision: entry.revision };
+      },
+    );
 
   const getLiveConfiguration: AcpRegistryRuntimeCoordinator["Service"]["getLiveConfiguration"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.getLiveConfiguration")(function* (instanceId) {
-      return Option.fromNullishOr((yield* Ref.get(liveConfigurationByInstance)).get(instanceId));
+      return (yield* getLiveConfigurationWithRevision(instanceId)).configuration;
     });
 
   const watchLiveConfiguration: AcpRegistryRuntimeCoordinator["Service"]["watchLiveConfiguration"] =
-    (instanceId, onUpdate) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(liveConfigurationUpdates);
-          const current = yield* getLiveConfiguration(instanceId);
-          if (Option.isSome(current)) {
-            yield* onUpdate(current.value);
-          }
-          yield* Stream.fromSubscription(subscription).pipe(
-            Stream.filter((update) => update.instanceId === instanceId),
-            Stream.runForEach((update) => onUpdate(update.configuration)),
-          );
-        }),
+    (instanceId, onUpdate, options) =>
+      selectedChanges(liveConfigurations, (current) => current.entries.get(instanceId)).pipe(
+        Stream.filter(Predicate.isNotUndefined),
+        Stream.filter((entry) => entry.revision > (options?.afterRevision ?? 0)),
+        Stream.runForEach((entry) => onUpdate(entry.configuration, entry.revision)),
       );
-
-  const publishUrlAuthAction = (
-    instanceId: ProviderInstanceId,
-    action: AcpRegistryUrlAuthAction | null,
-  ) => PubSub.publish(urlAuthActionUpdates, { instanceId, action }).pipe(Effect.asVoid);
 
   const requestUrlAuthentication: AcpRegistryRuntimeCoordinator["Service"]["requestUrlAuthentication"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.requestUrlAuthentication")(
@@ -263,33 +269,19 @@ const make = Effect.gen(function* () {
           createdAt: DateTime.formatIso(createdAt),
           expiresAt: DateTime.formatIso(expiresAt),
         } satisfies AcpRegistryUrlAuthAction;
-        const cleanup = Ref.modify(pendingUrlAuthActions, (current) => {
-          if (current.get(instanceId)?.consent !== consent) {
-            return [false, current] as const;
-          }
-          const next = new Map(current);
-          next.delete(instanceId);
-          return [true, next] as const;
-        }).pipe(
-          Effect.flatMap((removed) =>
-            removed ? publishUrlAuthAction(instanceId, null) : Effect.void,
-          ),
+        const cleanup = SubscriptionRef.update(pendingUrlAuthActions, (current) =>
+          current.get(instanceId)?.consent === consent
+            ? withoutEntry(current, instanceId)
+            : current,
         );
         return yield* Effect.gen(function* () {
-          yield* urlAuthActionPermit.withPermits(1)(
-            Effect.gen(function* () {
-              const previous = yield* Ref.modify(pendingUrlAuthActions, (current) => {
-                const next = new Map(current);
-                const existing = next.get(instanceId);
-                next.set(instanceId, { action: publishedAction, consent, expiresAt });
-                return [existing, next] as const;
-              });
-              if (previous !== undefined) {
-                yield* Deferred.succeed(previous.consent, false).pipe(Effect.ignore);
-              }
-              yield* publishUrlAuthAction(instanceId, publishedAction);
-            }),
-          );
+          const previous = yield* SubscriptionRef.modify(pendingUrlAuthActions, (current) => [
+            current.get(instanceId),
+            new Map(current).set(instanceId, { action: publishedAction, consent, expiresAt }),
+          ]);
+          if (previous !== undefined) {
+            yield* Deferred.succeed(previous.consent, false).pipe(Effect.ignore);
+          }
           return yield* Deferred.await(consent).pipe(
             Effect.timeoutOrElse({
               duration: URL_AUTH_ACTION_TTL,
@@ -302,7 +294,7 @@ const make = Effect.gen(function* () {
 
   const acceptUrlAuthentication: AcpRegistryRuntimeCoordinator["Service"]["acceptUrlAuthentication"] =
     Effect.fn("AcpRegistryRuntimeCoordinator.acceptUrlAuthentication")(function* (input) {
-      const pending = (yield* Ref.get(pendingUrlAuthActions)).get(input.instanceId);
+      const pending = (yield* SubscriptionRef.get(pendingUrlAuthActions)).get(input.instanceId);
       if (pending?.action.elicitationId !== input.elicitationId) return false;
       if (DateTime.isGreaterThanOrEqualTo(yield* DateTime.now, pending.expiresAt)) {
         yield* Deferred.succeed(pending.consent, false).pipe(Effect.ignore);
@@ -314,26 +306,18 @@ const make = Effect.gen(function* () {
   const getUrlAuthAction: AcpRegistryRuntimeCoordinator["Service"]["getUrlAuthAction"] = Effect.fn(
     "AcpRegistryRuntimeCoordinator.getUrlAuthAction",
   )(function* (instanceId) {
-    return Option.fromNullishOr((yield* Ref.get(pendingUrlAuthActions)).get(instanceId)?.action);
+    const pending = (yield* SubscriptionRef.get(pendingUrlAuthActions)).get(instanceId);
+    return Option.fromNullishOr(pending?.action);
   });
 
   const watchUrlAuthAction: AcpRegistryRuntimeCoordinator["Service"]["watchUrlAuthAction"] = (
     instanceId,
     onUpdate,
   ) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(urlAuthActionUpdates);
-        const current = yield* getUrlAuthAction(instanceId);
-        if (Option.isSome(current)) {
-          yield* onUpdate(current.value);
-        }
-        yield* Stream.fromSubscription(subscription).pipe(
-          Stream.filter((update) => update.instanceId === instanceId),
-          Stream.runForEach((update) => onUpdate(update.action)),
-        );
-      }),
-    );
+    selectedChanges(
+      pendingUrlAuthActions,
+      (current) => current.get(instanceId)?.action ?? null,
+    ).pipe(Stream.runForEach(onUpdate));
 
   return AcpRegistryRuntimeCoordinator.of({
     withForegroundStartup,
@@ -344,8 +328,10 @@ const make = Effect.gen(function* () {
     getAvailableCommands,
     watchAvailableCommands,
     clearLiveConfiguration,
+    clearLiveConfigurationIfRevision,
     publishLiveConfiguration,
     getLiveConfiguration,
+    getLiveConfigurationWithRevision,
     watchLiveConfiguration,
     requestUrlAuthentication,
     acceptUrlAuthentication,

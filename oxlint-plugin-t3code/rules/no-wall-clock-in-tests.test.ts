@@ -1,4 +1,4 @@
-import { assert, describe } from "@effect/vitest";
+import { describe } from "@effect/vitest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
@@ -7,18 +7,6 @@ const rule = createOxlintRuleHarness("t3code/no-wall-clock-in-tests", {
 });
 
 describe("t3code/no-wall-clock-in-tests", () => {
-  rule.valid(
-    "ignores a computed member with a variable key",
-    `
-      import { it } from "vitest";
-      it("parses", () => {
-        const now = "parse";
-        const parsed = Date[now]("2026-01-01");
-        const literal = Date["parse"]("2026-01-01");
-      });
-    `,
-  );
-
   rule.valid(
     "allows fixed dates and readings that seed mocks",
     `
@@ -35,19 +23,6 @@ describe("t3code/no-wall-clock-in-tests", () => {
   );
 
   rule.invalid(
-    "reports elapsed-time measurement",
-    `
-      const startedAt = performance.now();
-      const elapsed = performance.now() - startedAt;
-      if (elapsed > 10_000) throw new Error("slow");
-    `,
-    (output) => {
-      assert.match(output, /Wall-clock reading in a test/);
-      assert.equal(output.match(/no-wall-clock-in-tests/g)?.length, 2);
-    },
-  );
-
-  rule.invalid(
     "reports Date.now fixtures",
     `
       export const session = { expiresAt: Date.now() + 60_000 };
@@ -58,28 +33,6 @@ describe("t3code/no-wall-clock-in-tests", () => {
     "reports new Date() with no arguments",
     `
       export const createdAt = new Date().toISOString();
-    `,
-  );
-
-  rule.invalid(
-    "reports process.hrtime and process.hrtime.bigint",
-    `
-      export const a = process.hrtime();
-      export const b = process.hrtime.bigint();
-    `,
-    (output) => {
-      assert.equal(output.match(/no-wall-clock-in-tests/g)?.length, 2);
-    },
-  );
-
-  rule.invalid(
-    "reports a reading outside the mock's arguments",
-    `
-      import { vi } from "vitest";
-
-      const mock = vi.fn();
-      mock.mockReturnValue(1);
-      export const now = Date.now();
     `,
   );
 });

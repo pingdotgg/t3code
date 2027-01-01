@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off - scenario windows are wall-clock by nature.
 /**
  * Scenarios drive one flow on the device and return metrics. Cases in `cases.ts` name a
  * scenario and check its metrics, so one flow can serve several issues.
@@ -219,6 +218,25 @@ export const SCENARIOS = {
       draftCleared: after.composer.draft === "",
       editorCleared: nativeText === "",
     } satisfies Metrics;
+  }, failure),
+
+  /** Types a message, scrolls up, taps "Scroll to end", then taps Send once. */
+  scrollToEndThenSend: Effect.fn("scenario.scrollToEndThenSend")(function* (ctx: ScenarioContext) {
+    yield* openThread(ctx, ctx.fixtures.longThread);
+    const text = `Follow-up ${(yield* uuid).slice(0, 8)} [[eval:reply]]`;
+    yield* typeInComposer(ctx, text);
+    const { height, threadX } = yield* geometry(ctx);
+    yield* ctx.device.swipe(threadX, Math.round(height * 0.2), Math.round(height * 0.45));
+    yield* waitForStill(ctx);
+    yield* ctx.device.press('label="Scroll to end"');
+    yield* waitForStill(ctx);
+    const scrolledToEnd = (yield* ctx.device.state).feed?.atEnd === true;
+    // Nothing may touch the screen between these taps. The bug lost the first touch after the arrow.
+    yield* ctx.device.press('label="Send"');
+    if (!(yield* ctx.env.delivered(ctx.fixtures.longThread, text)))
+      return { scrolledToEnd, serverMessages: 0 } satisfies Metrics;
+    const projection = yield* ctx.env.settled(ctx.fixtures.longThread);
+    return { scrolledToEnd, serverMessages: countUserText(projection, text) } satisfies Metrics;
   }, failure),
 
   /** A thread in the background finishes while the long thread sits mid-scroll. */
@@ -585,7 +603,7 @@ const waitForRow = Effect.fn("scenario.waitForRow")(function* (
     // A finished row can stay folded in the Working shelf; open it once if it is collapsed.
     const shelf = nodes.find((node) => /^\d+ working threads?$/.test(node.label ?? ""));
     const collapsed = (yield* ctx.device.state).homeList?.some(
-      (entry) => entry.type === "v2-working-shelf" && entry.expanded === false,
+      (entry) => entry.type === "list-working-shelf" && entry.expanded === false,
     );
     if (attempt === 10 && collapsed && shelf?.label)
       yield* ctx.device.press(`label="${shelf.label}"`);
@@ -595,5 +613,5 @@ const waitForRow = Effect.fn("scenario.waitForRow")(function* (
 });
 
 function shelfCount(state: ProbeState) {
-  return state.homeList?.find((entry) => entry.type === "v2-working-shelf")?.count ?? 0;
+  return state.homeList?.find((entry) => entry.type === "list-working-shelf")?.count ?? 0;
 }

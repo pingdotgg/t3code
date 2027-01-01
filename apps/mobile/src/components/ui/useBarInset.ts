@@ -1,5 +1,5 @@
 import { HeaderHeightContext } from "@react-navigation/elements";
-import { use } from "react";
+import { use, useLayoutEffect } from "react";
 import { Platform } from "react-native";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
@@ -9,7 +9,9 @@ import type { AppBarSearch } from "./AppBar.types";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
-import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { isDuoDevice } from "../../lib/device-type";
+import { useScreenOptionsWriter } from "../../native/StackHeader";
+import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useToolbarLayout } from "./useToolbarLayout";
 
 /**
@@ -35,6 +37,17 @@ export function useBarInset(): number {
 export function useBarOverlap(): number {
   const barInset = useBarInset();
   return Platform.OS === "android" ? 0 : barInset;
+}
+
+export function usePreventHeaderMinimization() {
+  const setOptions = useScreenOptionsWriter();
+  const duo = isDuoDevice(useDeviceType());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the native bar expanded until the scrolling overlay unmounts
+  useLayoutEffect(() => {
+    if (!duo || !setOptions) return;
+    setOptions({ headerMinimizationDisabled: true });
+    return () => setOptions({ headerMinimizationDisabled: false });
+  }, [duo, setOptions]);
 }
 
 /**
@@ -64,4 +77,22 @@ export function useSearchToolbarInset(search: AppBarSearch | undefined): number 
     usesNativeMailSearchToolbar
     ? NATIVE_MAIL_SEARCH_TOOLBAR_CONTENT_INSET
     : 0;
+}
+
+/** How far a sheet's glass bar and its blur cover the content on iOS; Android draws the bar above. */
+export const SHEET_BAR_OVERLAP = Platform.OS === "ios" ? 100 : 0;
+
+/** Where a sheet's scrolling content ends: clear of the bottom safe area, with a little room. */
+export function useSheetContentBottomInset(): number {
+  const insets = useSafeAreaInsets();
+  const columnMetrics = useNativeColumnLayoutMetrics();
+  return Platform.OS === "ios"
+    ? (columnMetrics?.safeArea.bottom ?? insets.bottom) + 8
+    : Math.max(insets.bottom, 18) + 18;
+}
+
+/** The bottom safe area a list in a sheet pads itself: Android's, which its sheets don't adjust for. */
+export function useUnadjustedBottomInset(): number {
+  const insets = useSafeAreaInsets();
+  return Platform.OS === "android" ? insets.bottom : 0;
 }

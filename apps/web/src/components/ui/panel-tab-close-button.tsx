@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 interface PanelTabCloseButtonProps {
   children: ReactNode;
@@ -20,6 +20,7 @@ export function PanelTabCloseButton({
       type="button"
       className="cursor-pointer group/close relative flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
       aria-label={label}
+      onPointerDown={(event) => event.stopPropagation()}
       onClick={onClick}
     >
       <span className="relative flex size-3 items-center justify-center group-hover/tab:hidden group-focus-visible/close:hidden">
@@ -31,10 +32,5 @@ export function PanelTabCloseButton({
 
   if (!tooltip) return button;
 
-  return (
-    <Tooltip>
-      <TooltipTrigger render={button} />
-      <TooltipPopup>{tooltip}</TooltipPopup>
-    </Tooltip>
-  );
+  return <SharedTooltipTrigger render={button} label={tooltip} />;
 }

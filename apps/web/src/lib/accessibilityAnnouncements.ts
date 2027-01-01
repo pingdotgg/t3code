@@ -1,8 +1,10 @@
+import { type M, msg } from "gt-react";
+
 let latestOpen = false;
 let firstWritePending = false;
 
 /** Alternating atomic live regions allow repeated user actions to be announced, as in VS Code aria.ts. */
-export function announceSidebarVisibility(open: boolean) {
+export function announceSidebarVisibility(open: boolean, m: M) {
   latestOpen = open;
   if (firstWritePending) return;
   let container = document.getElementById("workspace-visibility-alerts");
@@ -25,7 +27,7 @@ export function announceSidebarVisibility(open: boolean) {
     const next = first!.textContent ? second! : first!;
     first!.textContent = "";
     second!.textContent = "";
-    next.textContent = `Sidebar ${latestOpen ? "shown" : "hidden"}`;
+    next.textContent = latestOpen ? m(msg("Sidebar shown")) : m(msg("Sidebar hidden"));
   };
   // Screen readers ignore text written in the same task that inserts its live region.
   // Toggles during that delay only update the state the pending write announces.

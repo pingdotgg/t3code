@@ -1,6 +1,10 @@
 import type { FilesystemEntryMetadata } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import { joinPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import {
+  joinPath,
+  resolveMarkdownLinkPath,
+  resolvePathLinkTarget,
+} from "@t3tools/shared/fileLinks";
 import {
   isWorkspaceAudioPreviewPath,
   isWorkspaceVideoPreviewPath,
@@ -58,13 +62,33 @@ function normalizeRelativePath(value: string): string | null {
 export function resolveFileLinkPath(
   workspaceRoot: string | null | undefined,
   targetPath: string,
+  homeDirectory?: string,
 ): string | null {
   if (targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
     if (!workspaceRoot) return null;
-    const expanded = resolvePathLinkTarget(targetPath, workspaceRoot);
+    const expanded = resolvePathLinkTarget(targetPath, workspaceRoot, homeDirectory);
     return isAbsolutePath(expanded) ? expanded : null;
   }
-  return isAbsolutePath(targetPath) ? targetPath : normalizeRelativePath(targetPath);
+  if (isAbsolutePath(targetPath)) return targetPath;
+  const relativePath = normalizeRelativePath(targetPath);
+  if (relativePath !== null || !workspaceRoot || !targetPath.split(/[\\/]/).includes("..")) {
+    return relativePath;
+  }
+  // Above `/` there is nothing to collapse, so the result keeps its `..`.
+  const resolved = resolveMarkdownLinkPath(targetPath, workspaceRoot);
+  return resolved.split(/[\\/]/).includes("..") ? null : resolved;
+}
+
+export function resolveMarkdownFileLinkPath(
+  workspaceRoot: string,
+  markdownDirectory: string,
+  targetPath: string,
+  homeDirectory?: string,
+): string | null {
+  if (targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
+    return resolveFileLinkPath(workspaceRoot, targetPath, homeDirectory);
+  }
+  return resolveMarkdownLinkPath(targetPath, markdownDirectory);
 }
 
 export function resolveWorkspaceRelativeFilePath(
@@ -100,15 +124,15 @@ export function isVideoPreviewFile(path: string): boolean {
 }
 
 export function isAudioPreviewFile(path: string): boolean {
-  return isWorkspaceAudioPreviewPath(path.split(/[?#]/, 1)[0] ?? "");
+  return isWorkspaceAudioPreviewPath(path);
 }
 
 export function isSvgImagePreviewFile(path: string): boolean {
-  return /\.svg$/i.test(path.split(/[?#]/, 1)[0] ?? "");
+  return /\.svg$/i.test(path);
 }
 
 export function isMarkdownPreviewFile(path: string): boolean {
-  return /\.(?:md|mdx)$/i.test(path.split(/[?#]/, 1)[0] ?? "");
+  return /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);
 }
 
 export function needsWorkspaceFileContents(input: {

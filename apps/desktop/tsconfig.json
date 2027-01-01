@@ -1,8 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "composite": true,
-    "types": ["node", "electron"],
+    "types": ["node", "electron", "vite-plus/client"],
     "lib": ["ESNext", "DOM", "esnext.disposable"]
   },
   "include": ["src", "vite.config.ts", "../../scripts/lib"]

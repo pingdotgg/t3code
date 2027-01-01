@@ -15,7 +15,7 @@ interface AttachmentPreviewHandoffInput {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly serverVisibleTurnItems: ReturnType<typeof useQuietThreadVisibleTurnItems>;
-  /** Blob previews of acknowledged messages, by message id; they stand in for the server's copy. */
+  /** Blob preview slots of acknowledged messages, by message id; they stand in for the server's copy. */
   readonly handoff: OptimisticUserMessages["handoff"];
   readonly blobPreviews: OptimisticBlobPreviews;
   readonly setOptimisticUserMessages: Dispatch<SetStateAction<OptimisticUserMessages>>;
@@ -58,26 +58,24 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
     }),
   );
 
-  // Each handoff whose server previews are all minted, as [messageId, serverUrls, blobUrls].
+  // Each handoff whose paired server previews are all minted, as [messageId, serverUrls, blobUrls].
   const pendingPreloads: Array<readonly [MessageId, ReadonlyArray<string>, ReadonlyArray<string>]> =
     [];
   for (const row of serverVisibleTurnItems) {
     if (row.item.type !== "user_message") continue;
     const handoffUrls = handoffByMessageId[row.item.messageId];
     if (handoffUrls === undefined || row.item.attachments.length === 0) continue;
-    const serverPreviewUrls = row.item.attachments.flatMap((attachment) => {
-      if (attachment.type !== "image") return [];
-      const url = serverAttachmentUrlById.get(attachment.id);
-      return url === undefined ? [] : [url];
-    });
-    if (
-      serverPreviewUrls.length === 0 ||
-      serverPreviewUrls.length !== handoffUrls.length ||
-      serverPreviewUrls.some((previewUrl) => previewUrl.startsWith("blob:"))
-    ) {
-      continue;
-    }
-    pendingPreloads.push([row.item.messageId, serverPreviewUrls, handoffUrls]);
+    const pairs = row.item.attachments
+      .filter((attachment) => attachment.type === "image")
+      .flatMap((attachment, imageIndex) => {
+        const blobUrl = handoffUrls[imageIndex];
+        return blobUrl ? [[serverAttachmentUrlById.get(attachment.id), blobUrl] as const] : [];
+      });
+    const serverPreviewUrls = pairs.flatMap(([serverUrl]) =>
+      serverUrl === undefined || serverUrl.startsWith("blob:") ? [] : [serverUrl],
+    );
+    if (serverPreviewUrls.length === 0 || serverPreviewUrls.length !== pairs.length) continue;
+    pendingPreloads.push([row.item.messageId, serverPreviewUrls, pairs.map(([, url]) => url)]);
   }
   const loadedHandoffMessageIds = useAtomValue(
     loadedHandoffMessageIdsAtom(JSON.stringify(pendingPreloads)),
@@ -104,7 +102,7 @@ export function useAttachmentPreviewHandoff(input: AttachmentPreviewHandoffInput
         if (attachment.type !== "image") continue;
         const handoffUrl = handoffUrls[imageIndex];
         imageIndex += 1;
-        if (handoffUrl !== undefined) urls.set(attachment.id, handoffUrl);
+        if (handoffUrl) urls.set(attachment.id, handoffUrl);
       }
     }
     return urls;

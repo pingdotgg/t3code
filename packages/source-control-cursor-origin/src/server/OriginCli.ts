@@ -17,7 +17,10 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
-import { CURSOR_ORIGIN_GIT_HOST } from "../shared/definition.ts";
+import {
+  CURSOR_ORIGIN_GIT_HOST,
+  CURSOR_ORIGIN_REPOSITORY_PAGE_PATH,
+} from "../shared/definition.ts";
 import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -36,6 +39,7 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
   operation: Schema.String,
   cwd: Schema.String,
   detail: Schema.String,
+  userFacingDetail: Schema.optional(Schema.String),
   reason: Schema.Literals([
     "missing-tool",
     "unauthenticated",
@@ -88,6 +92,51 @@ const OriginNamespaceListSchema = Schema.Struct({
 /** `owner/repo` for a REST path, each segment escaped. */
 export function originRepositoryPath(repository: string): string {
   return `/v1/origin/repos/${repository.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+const INVALID_REPOSITORY_SEGMENT = /[\s:@?#\\]/u;
+
+function normalizeOriginRepositoryPath(path: string): string | null {
+  const segments = path
+    .replace(/\/+$/u, "")
+    .replace(/\.git$/iu, "")
+    .split("/");
+  if (
+    segments.length !== 2 ||
+    segments.some(
+      (segment) =>
+        segment === "" ||
+        segment === "." ||
+        segment === ".." ||
+        INVALID_REPOSITORY_SEGMENT.test(segment),
+    )
+  ) {
+    return null;
+  }
+  return segments.join("/");
+}
+
+/** Parses `owner/name` or a Cursor Origin git/web URL into `owner/name`. */
+export function parseOriginRepository(input: string): string | null {
+  const trimmed = input.trim();
+  if (trimmed.length === 0) return null;
+  if (parseGitRemoteHost(trimmed)?.hostname === CURSOR_ORIGIN_GIT_HOST) {
+    const remotePath = repositoryPathFromRemoteUrl(trimmed);
+    return remotePath === null ? null : normalizeOriginRepositoryPath(remotePath);
+  }
+  const url = URL.parse(trimmed);
+  if (url !== null) {
+    const hostname = url.hostname.toLowerCase();
+    if (
+      (url.protocol !== "https:" && url.protocol !== "http:") ||
+      (hostname !== "cursor.com" && hostname !== "www.cursor.com")
+    ) {
+      return null;
+    }
+    const webPath = CURSOR_ORIGIN_REPOSITORY_PAGE_PATH.exec(url.pathname)?.[1];
+    return webPath === undefined ? null : normalizeOriginRepositoryPath(webPath);
+  }
+  return normalizeOriginRepositoryPath(trimmed);
 }
 
 /** The message an Origin error body carries, Connect-style or REST-style. */
@@ -271,6 +320,7 @@ const make = Effect.gen(function* () {
   let tokenExpiresAt = 0;
   let viewerAccount: string | null = null;
   let viewerExpiresAt = 0;
+  let sessionEpoch = 0;
   const currentToken = (cwd: string) =>
     tokenLock.withPermits(1)(
       Effect.gen(function* () {
@@ -305,6 +355,8 @@ const make = Effect.gen(function* () {
         if (token !== null && Result.isSuccess(token) && token.success === refused) {
           token = null;
           viewerAccount = null;
+          viewerExpiresAt = 0;
+          sessionEpoch += 1;
         }
       }),
     );
@@ -415,27 +467,29 @@ const make = Effect.gen(function* () {
     if (viewerAccount !== null && viewerExpiresAt > (yield* Clock.currentTimeMillis))
       return viewerAccount;
     yield* Effect.forkIn(warmUp(cwd), scope);
-    return yield* authStatus(cwd).pipe(
-      Effect.flatMap((status) => {
-        const account = originAccount(status);
-        if (account === null)
-          return Effect.fail(
-            new OriginCliError({
-              operation: "viewer",
-              cwd,
-              reason: "unauthenticated",
-              detail: UNAUTHENTICATED_DETAIL,
-            }),
-          );
-        viewerAccount = account;
-        return Clock.currentTimeMillis.pipe(
-          Effect.map((now) => {
-            viewerExpiresAt = now + SESSION_TTL_MS;
-            return account;
-          }),
-        );
-      }),
-    );
+    // Callers cache the returned account too. Retry once if a 401 invalidated this read.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const epoch = sessionEpoch;
+      const account = originAccount(yield* authStatus(cwd));
+      const now = yield* Clock.currentTimeMillis;
+      if (sessionEpoch !== epoch) continue;
+      if (account === null)
+        return yield* new OriginCliError({
+          operation: "viewer",
+          cwd,
+          reason: "unauthenticated",
+          detail: UNAUTHENTICATED_DETAIL,
+        });
+      viewerAccount = account;
+      viewerExpiresAt = now + SESSION_TTL_MS;
+      return account;
+    }
+    return yield* new OriginCliError({
+      operation: "viewer",
+      cwd,
+      reason: "failed",
+      detail: "The Cursor Origin session changed. Retry the request.",
+    });
   });
 
   const resolveRepository: OriginCli["Service"]["resolveRepository"] = Effect.fn(

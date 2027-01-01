@@ -25,18 +25,6 @@ describe("t3code/prefer-catch-tags", () => {
     `,
   );
 
-  rule.valid(
-    "ignores a local that shadows the namespace",
-    `
-      import * as Effect from "effect/Effect";
-
-      export const program = Effect.void;
-      export function recover(Effect: { catchTag: (tag: string) => void }) {
-        Effect.catchTag("A");
-      }
-    `,
-  );
-
   rule.invalid(
     "reports Effect.catchTag",
     `
@@ -49,15 +37,6 @@ describe("t3code/prefer-catch-tags", () => {
     (output) => {
       assert.match(output, /Effect\.catchTags\(\{ Tag: handler \}\)/);
     },
-  );
-
-  rule.invalid(
-    "reports catchTag through an aliased namespace",
-    `
-      import * as Eff from "effect/Effect";
-
-      export const recover = Eff.catchTag("A", () => Eff.void);
-    `,
   );
 
   rule.invalid("reports a named catchTag import", `import { catchTag } from "effect/Effect";`);

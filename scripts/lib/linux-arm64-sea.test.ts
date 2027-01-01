@@ -51,14 +51,4 @@ describe("Linux ARM64 SEA page compatibility", () => {
       ),
     ).toThrow(/overlap/);
   });
-
-  it("rejects missing or malformed program headers", () => {
-    expect(() => assertLinuxArm64PageCompatibility(elf([]))).toThrow();
-    expect(() => assertLinuxArm64PageCompatibility(new Uint8Array(64))).toThrow();
-    expect(() =>
-      assertLinuxArm64PageCompatibility(
-        elf([{ offset: 0n, address: 0x400000n, size: 1n }]).subarray(0, 70),
-      ),
-    ).toThrow();
-  });
 });

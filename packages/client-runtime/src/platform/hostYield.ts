@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 // nothing from the host runs before the fiber resumes. A timer yields on every host;
 // a browser can pass a yield that its timer clamping and throttling do not slow.
 export const yieldToHostTimer = Effect.callback<void>((resume) => {
-  // @effect-diagnostics-next-line globalTimersInEffect:off - A host timer, not Effect.sleep, is the point.
+  // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- A host timer, not Effect.sleep, is the point.
   const timer = setTimeout(() => resume(Effect.void), 0);
   return Effect.sync(() => clearTimeout(timer));
 });

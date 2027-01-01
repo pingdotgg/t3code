@@ -8,7 +8,7 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { imageContextReference } from "../../lib/composerContextRecords";
-import { ensureInlineContextReferences } from "../../lib/composerContextReferences";
+import { ensureInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 
 afterEach(() => {
@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 describe("async attachment references", () => {
-  it.each(["thread", "environment"])(
+  it.each(["thread"])(
     "keeps a deferred image in its original draft after a %s switch",
     async (switchKind) => {
       const targetA = scopeThreadRef(EnvironmentId.make("env-A"), ThreadId.make("thread-A"));

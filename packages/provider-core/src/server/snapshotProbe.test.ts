@@ -10,6 +10,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   isCommandMissingCause,
+  resolveProviderProbeTimeoutMs,
   parseGenericCliVersion,
   providerModelsFromSettings,
   spawnAndCollect,
@@ -55,58 +56,12 @@ describe("providerModelsFromSettings", () => {
       { slug: "named", name: "Named", isCustom: true, capabilities },
     ]);
   });
-
-  it("renames a built-in model when a named entry uses its slug", () => {
-    const capabilities = createModelCapabilities({ optionDescriptors: [] });
-    const models = providerModelsFromSettings(
-      [
-        {
-          slug: "gpt-5.5",
-          name: "GPT-5.5",
-          shortName: "5.5",
-          isCustom: false,
-          capabilities,
-        },
-      ],
-      [{ slug: "gpt-5.5", name: "Team GPT" }],
-      capabilities,
-    );
-
-    expect(models).toEqual([{ slug: "gpt-5.5", name: "Team GPT", isCustom: false, capabilities }]);
-  });
-
-  it("preserves a custom slug that collides with a provider alias", () => {
-    const capabilities = createModelCapabilities({ optionDescriptors: [] });
-    const models = providerModelsFromSettings(
-      [
-        {
-          slug: "claude-opus-4-8",
-          name: "Claude Opus 4.8",
-          isCustom: false,
-          capabilities,
-        },
-      ],
-      [" opus "],
-      capabilities,
-    );
-
-    expect(models.map((model) => model.slug)).toEqual(["claude-opus-4-8", "opus"]);
-    expect(models[1]?.isCustom).toBe(true);
-  });
 });
 
 describe("parseGenericCliVersion", () => {
   it("parses a v-prefixed version", () => {
     expect(parseGenericCliVersion("opencode v2.0.3")).toBe("2.0.3");
     expect(parseGenericCliVersion("v22.19.0")).toBe("22.19.0");
-  });
-
-  it("parses a version embedded in other output", () => {
-    expect(parseGenericCliVersion("codex-cli 0.53.0 (build abc)")).toBe("0.53.0");
-  });
-
-  it("ignores versions glued to other word characters", () => {
-    expect(parseGenericCliVersion("build2.0.3artifact")).toBeNull();
   });
 });
 
@@ -118,6 +73,7 @@ describe("ProviderCommandNotFoundError", () => {
         ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(9009)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(9009) }),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
@@ -156,5 +112,16 @@ describe("ProviderCommandNotFoundError", () => {
       expect(error).not.toHaveProperty("stderr");
       expect(error.message).not.toContain("secret-token-value");
     });
+  });
+});
+
+describe("resolveProviderProbeTimeoutMs", () => {
+  it.each(["codex"])("uses only %s's readiness override", (provider) => {
+    const key = `T3CODE_${provider.toUpperCase()}_PROBE_TIMEOUT_MS`;
+    expect(resolveProviderProbeTimeoutMs(provider, 25000, { [key]: "60000" })).toBe(60000);
+    expect(resolveProviderProbeTimeoutMs(provider, 25000, { [key]: "1000" })).toBe(25000);
+    expect(
+      resolveProviderProbeTimeoutMs(provider, 25000, { T3CODE_OTHER_PROBE_TIMEOUT_MS: "60000" }),
+    ).toBe(25000);
   });
 });

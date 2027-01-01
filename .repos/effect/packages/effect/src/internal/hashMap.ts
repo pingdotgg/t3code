@@ -14,7 +14,7 @@ import { pipeArguments } from "../Pipeable.ts"
 import { hasProperty } from "../Predicate.ts"
 import * as Result from "../Result.ts"
 import type { NoInfer } from "../Types.ts"
-import { backEdges } from "./hash.ts"
+import { backEdges } from "./equal.ts"
 
 /** @internal */
 export const HashMapTypeId = "~effect/HashMap"
@@ -56,6 +56,25 @@ const popcount = (n: number): number => {
 
 /** @internal */
 const mask = (hash: number, shift: number): number => (hash >>> shift) & BITMAP_INDEX_MASK
+
+// Copies of `array` with an item inserted or removed at `index`, made in one
+// pass: `slice` followed by `splice` moves the tail twice.
+const insertAt = <A>(array: ReadonlyArray<A>, index: number, value: A): Array<A> => {
+  const out = new Array<A>(array.length + 1)
+  let i = 0
+  for (; i < index; i++) out[i] = array[i]
+  out[index] = value
+  for (; i < array.length; i++) out[i + 1] = array[i]
+  return out
+}
+
+const removeAt = <A>(array: ReadonlyArray<A>, index: number): Array<A> => {
+  const out = new Array<A>(array.length - 1)
+  let i = 0
+  for (; i < index; i++) out[i] = array[i]
+  for (i++; i < array.length; i++) out[i - 1] = array[i]
+  return out
+}
 
 /** @internal */
 const bitpos = (hash: number, shift: number): number => 1 << mask(hash, shift)
@@ -110,6 +129,7 @@ abstract class Node<K, V> {
   abstract readonly _tag: "EmptyNode" | "LeafNode" | "IndexedNode" | "CollisionNode" | "ArrayNode"
   abstract readonly edit: number
   abstract get size(): number
+  // `hash` must be a 32-bit integer: callers coerce with `| 0` before entering the trie.
   abstract get(shift: number, hash: number, key: K): Option.Option<V>
   abstract has(shift: number, hash: number, key: K): boolean
   abstract set(
@@ -384,7 +404,7 @@ class CollisionNode<K, V> extends Node<K, V> {
           this.entries[i] = [key, value]
           return this
         }
-        const newEntries = [...this.entries]
+        const newEntries = this.entries.slice()
         newEntries[i] = [key, value]
         return new CollisionNode(edit, this.hash, newEntries)
       }
@@ -431,9 +451,7 @@ class CollisionNode<K, V> extends Node<K, V> {
       return this
     }
 
-    const newEntries = [...this.entries]
-    newEntries.splice(idx, 1)
-    return new CollisionNode(edit, this.hash, newEntries)
+    return new CollisionNode(edit, this.hash, removeAt(this.entries, idx))
   }
 
   computeHash(): number {
@@ -516,7 +534,7 @@ class IndexedNode<K, V> extends Node<K, V> {
         return this
       }
 
-      const newChildren = [...this.children]
+      const newChildren = this.children.slice()
       newChildren[idx] = newChild
       return new IndexedNode(edit, this.bitmap, newChildren)
     } else {
@@ -536,8 +554,7 @@ class IndexedNode<K, V> extends Node<K, V> {
         return this
       }
 
-      const newChildren = [...this.children]
-      newChildren.splice(idx, 0, newChild)
+      const newChildren = insertAt(this.children, idx, newChild)
 
       if (newChildren.length > MAX_INDEX_NODE) {
         return this.expand(edit, newBitmap, newChildren)
@@ -588,9 +605,7 @@ class IndexedNode<K, V> extends Node<K, V> {
         return this
       }
 
-      const newChildren = [...this.children]
-      newChildren.splice(idx, 1)
-      return new IndexedNode(edit, newBitmap, newChildren)
+      return new IndexedNode(edit, newBitmap, removeAt(this.children, idx))
     }
 
     if (child === newChild) {
@@ -602,7 +617,7 @@ class IndexedNode<K, V> extends Node<K, V> {
       return this
     }
 
-    const newChildren = [...this.children]
+    const newChildren = this.children.slice()
     newChildren[idx] = newChild
     return new IndexedNode(edit, this.bitmap, newChildren)
   }
@@ -685,7 +700,7 @@ class ArrayNode<K, V> extends Node<K, V> {
         return this
       }
 
-      const newChildren = [...this.children]
+      const newChildren = this.children.slice()
       newChildren[idx] = newChild
       return new ArrayNode(edit, this.count, newChildren)
     } else {
@@ -699,7 +714,7 @@ class ArrayNode<K, V> extends Node<K, V> {
         return this
       }
 
-      const newChildren = [...this.children]
+      const newChildren = this.children.slice()
       newChildren[idx] = newChild
       return new ArrayNode(edit, this.count + 1, newChildren)
     }
@@ -745,7 +760,7 @@ class ArrayNode<K, V> extends Node<K, V> {
       return this
     }
 
-    const newChildren = [...this.children]
+    const newChildren = this.children.slice()
     newChildren[idx] = newChild
     return new ArrayNode(edit, newCount, newChildren)
   }
@@ -924,7 +939,7 @@ export const fromIterable = <K, V>(entries: Iterable<readonly [K, V]>): HashMap<
   const added = { value: false }
 
   for (const [key, value] of entries) {
-    const hash = Hash.hash(key)
+    const hash = Hash.hash(key) | 0
     added.value = false
     root = root.set(NaN, 0, hash, key, value, added)
     if (added.value) {
@@ -944,7 +959,7 @@ export const get = dual<
   <K1 extends K, K, V>(self: HashMap<K, V>, key: K1) => Option.Option<V>
 >(2, <K, V>(self: HashMap<K, V>, key: K): Option.Option<V> => {
   const impl = self as HashMapImpl<K, V>
-  return impl._root.get(0, Hash.hash(key), key)
+  return impl._root.get(0, Hash.hash(key) | 0, key)
 })
 
 /** @internal */
@@ -953,7 +968,7 @@ export const getHash = dual<
   <K1 extends K, K, V>(self: HashMap<K, V>, key: K1, hash: number) => Option.Option<V>
 >(3, <K, V>(self: HashMap<K, V>, key: K, hash: number): Option.Option<V> => {
   const impl = self as HashMapImpl<K, V>
-  return impl._root.get(0, hash, key)
+  return impl._root.get(0, hash | 0, key)
 })
 
 /** @internal */
@@ -974,7 +989,7 @@ export const has = dual<
   <K1 extends K, K, V>(self: HashMap<K, V>, key: K1) => boolean
 >(2, <K, V>(self: HashMap<K, V>, key: K): boolean => {
   const impl = self as HashMapImpl<K, V>
-  return impl._root.has(0, Hash.hash(key), key)
+  return impl._root.has(0, Hash.hash(key) | 0, key)
 })
 
 /** @internal */
@@ -983,7 +998,7 @@ export const hasHash = dual<
   <K1 extends K, K, V>(self: HashMap<K, V>, key: K1, hash: number) => boolean
 >(3, <K, V>(self: HashMap<K, V>, key: K, hash: number): boolean => {
   const impl = self as HashMapImpl<K, V>
-  return impl._root.has(0, hash, key)
+  return impl._root.has(0, hash | 0, key)
 })
 
 /** @internal */
@@ -1005,7 +1020,7 @@ const setHash = <K, V>(self: HashMap<K, V>, key: K, hash: number, value: V): Has
 
   // Pass edit context: use current edit if editable, otherwise NaN (never matches any edit)
   const edit = impl._editable ? impl._edit : NaN
-  const newRoot = impl._root.set(edit, 0, hash, key, value, added)
+  const newRoot = impl._root.set(edit, 0, hash | 0, key, value, added)
 
   if (impl._editable) {
     // In-place mutation
@@ -1125,7 +1140,7 @@ const removeHash = <K, V>(self: HashMap<K, V>, key: K, hash: number): HashMap<K,
   const removed = { value: false }
 
   const edit = impl._editable ? impl._edit : NaN
-  const newRoot = impl._root.remove(edit, 0, hash, key, removed)
+  const newRoot = impl._root.remove(edit, 0, hash | 0, key, removed)
 
   if (!removed.value) {
     return self

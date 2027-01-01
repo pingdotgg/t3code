@@ -1,8 +1,10 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Notification,
   OrchestrationV2NotificationSource,
   OrchestrationV2Subagent,
+  OrchestrationV2ThreadReference,
   OrchestrationV2TurnItem,
   ThreadId,
 } from "@t3tools/contracts";
@@ -26,13 +28,7 @@ export function reportLabel(label: string | undefined): string | undefined {
   const firstLine = label?.trim().split("\n")[0]?.trim();
   if (firstLine === undefined || firstLine.length === 0) return undefined;
   if (firstLine.length <= LABEL_MAX_LENGTH) return firstLine;
-  let end = LABEL_MAX_LENGTH - 1;
-  const previous = firstLine.charCodeAt(end - 1);
-  const next = firstLine.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${firstLine.slice(0, end)}…`;
+  return `${graphemePrefix(firstLine, LABEL_MAX_LENGTH - 1)}…`;
 }
 
 const KIND_NOUN: Record<BackgroundWork["kind"], readonly [string, string]> = {
@@ -71,11 +67,26 @@ function exitSuffix(report: BackgroundWorkReport): string {
     : "";
 }
 
-function namedReport(report: BackgroundWorkReport, capitalize: boolean): string {
+function namedReport(report: BackgroundWorkReport, capitalize: boolean, verb?: string): string {
   const noun = KIND_NOUN[report.kind][0];
   const label = reportLabel(report.label);
   const named = `${capitalize ? noun : noun.toLowerCase()}${label === undefined ? "" : ` "${label}"`}`;
-  return `${named}${exitSuffix(report)}`;
+  return `${named}${verb === undefined ? "" : ` ${verb}`}${exitSuffix(report)}`;
+}
+
+const OUTCOME_GROUPS = ["failed", "cancelled", "updated", "completed"] as const;
+
+function groupVerb(group: (typeof OUTCOME_GROUPS)[number], count: number): string {
+  switch (group) {
+    case "failed":
+      return "failed";
+    case "cancelled":
+      return count === 1 ? "was stopped" : "were stopped";
+    case "updated":
+      return "updated";
+    case "completed":
+      return "finished";
+  }
 }
 
 function joinNames(names: ReadonlyArray<string>): string {
@@ -85,7 +96,6 @@ function joinNames(names: ReadonlyArray<string>): string {
 
 function reportsSummary(
   reports: readonly [BackgroundWorkReport, ...ReadonlyArray<BackgroundWorkReport>],
-  outcome: NotificationOutcome,
 ): string {
   const [first] = reports;
   if (reports.length === 1) {
@@ -93,20 +103,30 @@ function reportsSummary(
     const noun = KIND_NOUN[first.kind][0];
     return `${noun}${label === undefined ? "" : ` "${label}"`} ${outcomeVerb(first.kind, first.outcome)}${exitSuffix(first)}`;
   }
-  const verb =
-    outcome === "failed"
-      ? "failed"
-      : outcome === "cancelled"
-        ? "were stopped"
-        : outcome === "updated"
-          ? "updated"
-          : "finished";
+  const groups = OUTCOME_GROUPS.flatMap((group) => {
+    const count = reports.filter(
+      (report) => (report.outcome === "unknown" ? "completed" : report.outcome) === group,
+    ).length;
+    return count === 0 ? [] : [{ group, count }];
+  });
   if (reports.length > 3 || reports.every((report) => reportLabel(report.label) === undefined)) {
     const kinds = new Set(reports.map((report) => report.kind));
-    const noun = kinds.size === 1 ? KIND_NOUN[first.kind][1] : "background tasks";
-    return `${reports.length} ${noun} ${verb}`;
+    const [noun, nouns] = kinds.size === 1 ? KIND_NOUN[first.kind] : KIND_NOUN.background_task;
+    return joinNames(
+      groups.map(
+        ({ group, count }, index) =>
+          `${count}${index === 0 ? ` ${count === 1 ? noun.toLowerCase() : nouns}` : ""} ${groupVerb(group, count)}`,
+      ),
+    );
   }
-  return `${joinNames(reports.map((report, index) => namedReport(report, index === 0)))} ${verb}`;
+  if (groups.length > 1) {
+    return joinNames(
+      reports.map((report, index) =>
+        namedReport(report, index === 0, outcomeVerb(report.kind, report.outcome)),
+      ),
+    );
+  }
+  return `${joinNames(reports.map((report, index) => namedReport(report, index === 0)))} ${groupVerb(groups[0]!.group, reports.length)}`;
 }
 
 function reportsSource(
@@ -120,6 +140,7 @@ function reportsSource(
         ? { kind: "subagent", childThreadId: first.childThreadId }
         : { kind: "subagent" };
     case "command":
+      return { kind: "command", commandCount: reports.length };
     case "monitor":
     case "background_task":
       return { kind: first.kind };
@@ -138,10 +159,22 @@ export function backgroundWorkNotification(
   const [first, ...rest] = reports;
   if (first === undefined) return null;
   const outcome = combinedOutcome(reports.map((report) => report.outcome));
+  const command = rest.length === 0 && first.kind === "command" ? first.label?.trim() : undefined;
+  // A lone subagent's thread is the source's own.
+  const threads =
+    rest.length === 0
+      ? []
+      : reports.flatMap((report): Array<OrchestrationV2ThreadReference> => {
+          if (report.kind !== "subagent" || report.childThreadId === undefined) return [];
+          const title = reportLabel(report.label);
+          return [{ threadId: report.childThreadId, ...(title === undefined ? {} : { title }) }];
+        });
   return {
     source: reportsSource([first, ...rest]),
     outcome,
-    summary: reportsSummary([first, ...rest], outcome),
+    summary: reportsSummary([first, ...rest]),
+    ...(threads.length === 0 ? {} : { threads }),
+    ...(command && command !== reportLabel(command) ? { detail: command } : {}),
   };
 }
 
@@ -177,6 +210,21 @@ function delegatedCompletionNotification(
   ).length;
   const outcome = combinedOutcome(reports.map((report) => report.outcome));
   const verb = outcome === "failed" ? "failed" : outcome === "cancelled" ? "stopped" : "finished";
+  const groupOf = ({ outcome }: BackgroundWorkReport) =>
+    outcome === "unknown" ? "completed" : outcome;
+  // In the order the summary names them, so tasks that share a title keep their own.
+  const namedTaskIds = OUTCOME_GROUPS.flatMap((group) =>
+    taskIds.filter((_, index) => groupOf(reports[index]!) === group),
+  );
+  const threads = namedTaskIds.flatMap((taskId): Array<OrchestrationV2ThreadReference> => {
+    const task = tasks.find((candidate) => candidate.id === taskId);
+    const title = reportLabel(task?.title?.trim() || task?.prompt);
+    const named = title === undefined ? {} : { title };
+    if (task?.childThreadId != null) return [{ threadId: task.childThreadId, ...named }];
+    if (task?.remoteChild === undefined) return [];
+    const { environmentId, threadId } = task.remoteChild;
+    return [{ environmentId, threadId, ...named }];
+  });
   const [only] = reports;
   if (reports.length === 1 && only !== undefined) {
     const label = reportLabel(only.label);
@@ -188,17 +236,31 @@ function delegatedCompletionNotification(
       },
       outcome,
       summary: `Delegated task${label === undefined ? "" : ` "${label}"`} ${verb}`,
+      ...(only.childThreadId === undefined && threads.length > 0 ? { threads } : {}),
     };
   }
-  const labels = reports.flatMap((report) => reportLabel(report.label) ?? []);
-  const count =
-    delegatedByRun > taskIds.length
-      ? `${taskIds.length} of ${delegatedByRun}`
-      : `${taskIds.length}`;
+  const groups = OUTCOME_GROUPS.flatMap((group) => {
+    const members = reports.filter((report) => groupOf(report) === group);
+    const labels = members.flatMap((report) => reportLabel(report.label) ?? []);
+    return members.length === 0 ? [] : [{ group, count: members.length, labels }];
+  });
+  const partial = delegatedByRun > taskIds.length;
+  const count = partial ? `${taskIds.length} of ${delegatedByRun}` : `${taskIds.length}`;
+  const summary =
+    groups.length > 1
+      ? `${partial ? `${count} delegated tasks: ` : ""}${joinNames(
+          groups.map(({ group, count: n, labels }, index) => {
+            const subject =
+              index === 0 && !partial ? ` delegated ${n === 1 ? "task" : "tasks"}` : "";
+            return `${n}${subject} ${groupVerb(group, n)}${labels.length === 0 ? "" : ` (${labels.join(", ")})`}`;
+          }),
+        )}`
+      : `${count} delegated tasks ${verb}${groups[0]?.labels.length ? `: ${groups[0].labels.join(", ")}` : ""}`;
   return {
     source: { kind: "delegated_task", taskIds },
     outcome,
-    summary: `${count} delegated tasks ${verb}${labels.length === 0 ? "" : `: ${labels.join(", ")}`}`,
+    summary,
+    ...(threads.length === 0 ? {} : { threads }),
   };
 }
 

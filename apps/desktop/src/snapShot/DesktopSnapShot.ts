@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
+// oxlint-disable effecttsgo/global-timers -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
 
 import { pipe } from "effect/Function";
 import {
@@ -28,6 +28,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -262,9 +263,14 @@ export class DesktopSnapShotSetupError extends Schema.TaggedError<DesktopSnapSho
     if (this.action === "preview-config" || this.action === "apply-config") {
       if (this.reason === "unsupported-session")
         return "Config setup requires a Niri or Hyprland session.";
-      return this.action === "preview-config"
-        ? "Couldn't prepare your capture shortcut changes."
-        : "Couldn't save your capture shortcut.";
+      const summary =
+        this.action === "preview-config"
+          ? "Couldn't prepare your capture shortcut changes."
+          : "Couldn't save your capture shortcut.";
+      // Only the message crosses IPC, and the config steps throw the reason the user needs.
+      return this.cause instanceof Error && this.cause.message
+        ? `${summary} ${this.cause.message}`
+        : summary;
     }
     const kde = this.action === "install-kde-helper" || this.action === "remove-kde-helper";
     const hyprland =
@@ -495,11 +501,10 @@ async function captureSource({
       if (!active) {
         throw new DesktopSnapShotError({ operation: "window-unavailable", captureId });
       }
-      ({ source, png } = await captureMacWindowSnapshot(
-        active,
-        imageTempPath,
-        snapShotThumbnailSize(active),
-      ));
+      ({ active, source, png } = await captureMacWindowSnapshot(active, imageTempPath, {
+        width: MAX_CAPTURE_WIDTH,
+        height: MAX_CAPTURE_HEIGHT,
+      }));
       imageTempReady = true;
     } else if (mode === "direct") {
       if (!active) {
@@ -773,6 +778,8 @@ export const make = Effect.gen(function* () {
   });
   const snapshotMutex = yield* Semaphore.make(1);
   const configurationMutex = yield* Semaphore.make(1);
+  // Early IPC reads wait for saved shortcut state; later permission dialogs must not block them.
+  const startupReady = yield* Latch.make(true);
   const context = yield* Effect.context<
     DesktopEnvironment.DesktopEnvironment | DesktopWindow.DesktopWindow
   >();
@@ -1060,6 +1067,7 @@ export const make = Effect.gen(function* () {
   const checkShortcut = Effect.fn("desktop.snapShot.checkShortcut")(function* (
     shortcut: SnapShotShortcut,
   ) {
+    yield* startupReady.await;
     const mode = captureMode(environment.platform);
     if (mode === "unavailable") {
       return { available: false, message: "SnapShots are not supported on this platform." };
@@ -1422,11 +1430,10 @@ export const make = Effect.gen(function* () {
             });
           yield* Effect.tryPromise({
             try: () =>
-              captureMacWindowSnapshot(
-                active,
-                path.join(directory, "test.png"),
-                snapShotThumbnailSize(active),
-              ),
+              captureMacWindowSnapshot(active, path.join(directory, "test.png"), {
+                width: MAX_CAPTURE_WIDTH,
+                height: MAX_CAPTURE_HEIGHT,
+              }),
             catch: (cause) =>
               new DesktopSnapShotSetupError({
                 action,
@@ -1597,7 +1604,8 @@ export const make = Effect.gen(function* () {
 
   return DesktopSnapShot.of({
     initialize: configurationMutex.withPermits(1)(
-      clientSettings.get.pipe(
+      startupReady.close.pipe(
+        Effect.andThen(clientSettings.get),
         Effect.flatMap((stored) =>
           applySettings(
             Option.getOrElse(stored, () => DEFAULT_CLIENT_SETTINGS),
@@ -1605,6 +1613,7 @@ export const make = Effect.gen(function* () {
           ),
         ),
         Effect.ignore,
+        Effect.ensuring(startupReady.open),
       ),
     ),
     configure,
@@ -1612,7 +1621,7 @@ export const make = Effect.gen(function* () {
     setup,
     previewConfig,
     applyConfig,
-    state: Ref.get(stateRef).pipe(
+    state: startupReady.whenOpen(Ref.get(stateRef)).pipe(
       Effect.flatMap((state) =>
         state.mode === "portal"
           ? Effect.tryPromise({
@@ -1719,7 +1728,7 @@ export const make = Effect.gen(function* () {
     ),
     checkShortcut,
     setShortcutSuppressed,
-    capture,
+    capture: startupReady.whenOpen(capture),
     listPending: fileSystem.readDirectory(captureDirectory).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>

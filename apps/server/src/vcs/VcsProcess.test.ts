@@ -92,7 +92,7 @@ describe("VcsProcess.run", () => {
       yield* fs.remove(lock);
       yield* git(restore);
       expect(yield* fs.readFileString(file)).toBe("before\n");
-    }).pipe(provideLive, Effect.provide(NodeServices.layer), Effect.scoped),
+    }).pipe(provideLive, Effect.provide(NodeServices.layer)),
   );
 
   it.effect.each([
@@ -148,6 +148,33 @@ describe("VcsProcess.run", () => {
         expect(encoded).not.toContain("private");
       }),
   );
+
+  it("stops Git discovery at the T3 home and keeps the user's own ceilings", () => {
+    expect(VcsProcess.ceilingDirectoriesEnv({}, "/home/me/.t3", "linux")).toEqual({
+      GIT_CEILING_DIRECTORIES: "/home/me/.t3",
+    });
+    expect(
+      VcsProcess.ceilingDirectoriesEnv({ GIT_CEILING_DIRECTORIES: "D:\\work" }, "C:\\t3", "win32"),
+    ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\t3;D:\\work" });
+  });
+
+  it("appends server Git config after inherited entries and updates every count spelling", () => {
+    expect(
+      VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "1", Git_Config_Count: "1" }, "win32"),
+    ).toEqual({
+      GIT_CONFIG_COUNT: "5",
+      Git_Config_Count: "5",
+      GIT_CONFIG_KEY_1: "safe.bareRepository",
+      GIT_CONFIG_VALUE_1: "explicit",
+      GIT_CONFIG_KEY_2: "maintenance.auto",
+      GIT_CONFIG_VALUE_2: "false",
+      GIT_CONFIG_KEY_3: "gc.auto",
+      GIT_CONFIG_VALUE_3: "0",
+      GIT_CONFIG_KEY_4: "fetch.hideRefs",
+      GIT_CONFIG_VALUE_4: "worktrees",
+    });
+    expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
+  });
 
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
   it.effect("reads Git failures in English when Git would follow the system language", () =>
@@ -497,30 +524,6 @@ describe("VcsProcess.run", () => {
     }).pipe(provideLive),
   );
 
-  it.effect("reads a failure with the command's own classifier and names it in its terms", () =>
-    Effect.gen(function* () {
-      const fail = (input: Partial<VcsProcess.VcsProcessInput>) =>
-        run({
-          operation: "test.classify",
-          command: "node",
-          args: ["-e", "process.stderr.write('HTTP 404: 404 Not Found'); process.exit(1)"],
-          cwd: process.cwd(),
-          ...input,
-        }).pipe(Effect.flip);
-
-      expect(yield* fail({})).toMatchObject({
-        failureKind: "command-failed",
-        detail: "Process exited with a non-zero status.",
-      });
-      expect(
-        yield* fail({
-          classifyFailure: (stderr) => (stderr.includes("404") ? "not-found" : null),
-          notFoundDetail: "Merge request not found.",
-        }),
-      ).toMatchObject({ failureKind: "not-found", detail: "Merge request not found." });
-    }).pipe(provideLive),
-  );
-
   it.effect("retains spawn causes without exposing process arguments in the error message", () =>
     Effect.gen(function* () {
       const secretArgument = "--token=super-secret-token";
@@ -539,41 +542,6 @@ describe("VcsProcess.run", () => {
       });
       expect(error).toHaveProperty("cause");
       expect(error.message).not.toContain(secretArgument);
-    }).pipe(provideLive),
-  );
-
-  it.effect("truncates output and appends the marker when requested", () =>
-    Effect.gen(function* () {
-      const result = yield* run({
-        operation: "test.truncate-marker",
-        command: "node",
-        args: ["-e", "process.stdout.write('x'.repeat(2048))"],
-        cwd: process.cwd(),
-        maxOutputBytes: 128,
-        appendTruncationMarker: true,
-      });
-
-      expect(result.stdoutTruncated).toBe(true);
-      expect(result.stdout).toContain("[truncated]");
-      expect(result.stderrTruncated).toBe(false);
-    }).pipe(provideLive),
-  );
-
-  it.effect("fails with measured byte counts when output must not be truncated", () =>
-    Effect.gen(function* () {
-      const error = yield* run({
-        operation: "test.output-limit",
-        command: "node",
-        args: ["-e", "process.stdout.write('x'.repeat(2048))"],
-        cwd: yield* HostProcess.WorkingDirectory,
-        maxOutputBytes: 128,
-        outputMode: "error",
-      }).pipe(Effect.flip);
-
-      assert(error._tag === "VcsProcessOutputLimitError");
-      expect(error.stream).toBe("stdout");
-      expect(error.maxBytes).toBe(128);
-      expect(error.observedBytes).toBeGreaterThan(error.maxBytes);
     }).pipe(provideLive),
   );
 

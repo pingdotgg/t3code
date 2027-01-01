@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react";
 import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { DeviceActionInput, DeviceSummary, EnvironmentId } from "@t3tools/contracts";
@@ -21,6 +22,7 @@ export function useDeviceControls(options: {
   visible: boolean;
 }) {
   const { environmentId, device, access, visible } = options;
+  const m = useMessages();
   const runAction = useAtomCommand(deviceEnvironment.action, { reportFailure: false });
   const { hostId, id: deviceId } = device;
   const key = { environmentId, hostId, deviceId };
@@ -51,7 +53,7 @@ export function useDeviceControls(options: {
         setView((current) =>
           result._tag === "Success"
             ? { detail: result.value, error: null }
-            : { ...current, error: formatEnvironmentQueryError(result.cause) },
+            : { ...current, error: result.cause },
         );
         return result._tag === "Success";
       })
@@ -64,7 +66,7 @@ export function useDeviceControls(options: {
   return {
     detail,
     pending,
-    error,
+    error: error === null ? null : formatEnvironmentQueryError(error, m),
     act,
     disabled: pending || !detail || !visible,
     foregroundApp: foreground === undefined ? (detail?.foregroundApp ?? null) : foreground,

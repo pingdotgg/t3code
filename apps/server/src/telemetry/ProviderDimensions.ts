@@ -3,21 +3,9 @@ import type {
   OrchestrationV2ThreadShell,
   ServerProvider,
 } from "@t3tools/contracts";
+import { scrubModelId } from "@t3tools/shared/telemetryScrub";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
-
-/**
- * Drivers whose model catalogs are published by the vendor. Other drivers
- * (OpenCode, Pi, ACP agents) list models from the user's own configuration,
- * such as local Ollama tags, so their model names stay out of analytics.
- */
-const VENDOR_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "grok",
-  "antigravity",
-]);
 
 export interface ProviderDimensions {
   readonly provider: string;
@@ -25,9 +13,8 @@ export interface ProviderDimensions {
 }
 
 /**
- * Anonymous provider and model for a model selection. Instance ids are
- * user-defined, so only the driver kind is reported. The model is reported
- * only when it comes from a vendor catalog and is not a user-added custom model.
+ * Provider and catalog model for a model selection. Instance ids are
+ * user-defined, so only the driver kind is reported.
  */
 export function providerDimensions(
   providers: ReadonlyArray<ServerProvider>,
@@ -35,16 +22,17 @@ export function providerDimensions(
 ): ProviderDimensions {
   const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
   if (provider === undefined) return { provider: "unknown" };
-  const model = provider.models.find((candidate) => candidate.slug === selection.model);
-  return VENDOR_CATALOG_DRIVERS.has(provider.driver) && model !== undefined && !model.isCustom
-    ? { provider: provider.driver, model: model.slug }
-    : { provider: provider.driver };
+  if (selection.model === "") return { provider: provider.driver };
+  return {
+    provider: provider.driver,
+    model: modelLabel(providers, provider.driver, selection.model),
+  };
 }
 
 const DATED_SNAPSHOT = /-\d{8}$/u;
+// Some agents report the model they ran with the effort level appended, as in `gemini-4-neon-low`.
+const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh|max)$/u;
 
-// The bundled manifest is reviewed in this repo. Codex lists whatever its configured
-// model provider serves, so only the manifest vouches for Codex, Claude, and Antigravity.
 const MANIFEST_LABELS: ReadonlyMap<string, string> = new Map(
   Object.values(BUNDLED_MODEL_MANIFEST.providers ?? {}).flatMap((catalog) =>
     catalog.models.flatMap((model) =>
@@ -52,27 +40,107 @@ const MANIFEST_LABELS: ReadonlyMap<string, string> = new Map(
     ),
   ),
 );
-const REGISTRY_LABEL_DRIVERS: ReadonlySet<string> = new Set(["cursor", "grok"]);
+
+// Drivers with no bundled catalog, whose model lists come from the vendor. OpenCode, Pi, fx,
+// and ACP agents list the user's own configuration.
+const VENDOR_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["cursor", "grok", "kiro", "muse"]);
+
+// Claude sign-ins that reach the models through a cloud deployment or a gateway.
+const CLAUDE_INDIRECT_AUTH: ReadonlySet<string> = new Set(["bedrock", "cloudProvider"]);
+
+// Codex, Claude and Antigravity list the vendor's own models only when the account signs in to
+// the vendor itself. Through a gateway, a cloud deployment or an enterprise tenant the list can
+// hold names their owner chose. A sign-in with no type is unknown, so it is not trusted. A direct
+// sign-in can list early-access models, and those names are reported.
+const SIGNS_IN_TO_VENDOR: Readonly<Record<string, (type: string | undefined) => boolean>> = {
+  antigravity: (type) => type === "oauth-personal" || type === "gemini-api-key",
+  codex: (type) => type === "chatgpt" || type === "apiKey",
+  claudeAgent: (type) => type !== undefined && !CLAUDE_INDIRECT_AUTH.has(type),
+};
+
+// A custom endpoint serves whatever names its owner chose, and so can one that could not be read.
+// A list that is not from a complete, ready probe can still hold such names: the registry keeps
+// earlier models when a probe fails.
+const listsVendorModels = ({ driver, auth, status, modelsIncomplete }: ServerProvider) =>
+  status === "ready" &&
+  modelsIncomplete !== true &&
+  auth.endpoint === undefined &&
+  auth.endpointUnknown !== true &&
+  auth.type !== "customEndpoint" &&
+  (VENDOR_CATALOG_DRIVERS.has(driver) ||
+    (Object.hasOwn(SIGNS_IN_TO_VENDOR, driver) && SIGNS_IN_TO_VENDOR[driver]!(auth.type)));
+
+const CLAUDE_PLANS: ReadonlySet<string> = new Set(["max", "pro", "team", "enterprise", "free"]);
+
+// The Claude SDK reports a plan by its display name, such as "Claude Max", and one it does not
+// know as "Claude subscription".
+function claudePlan(subscriptionType: string): string {
+  const plan = subscriptionType
+    .toLowerCase()
+    .replace(/[\s_-]+/gu, "")
+    .replace(/^claude/u, "")
+    .replace(/(?:subscription|plan)$/u, "")
+    .replace(/\d+x?$/u, "");
+  return CLAUDE_PLANS.has(plan) ? plan : "subscription";
+}
+
+/** The sign-in kind analytics reports, as an identifier. Undefined when it is not known. */
+export function providerAuthKind({
+  driver,
+  auth,
+}: Pick<ServerProvider, "driver" | "auth">): string | undefined {
+  if (driver === "claudeAgent" && auth.type !== undefined) {
+    return auth.type === "apiKey" ||
+      auth.type === "customEndpoint" ||
+      CLAUDE_INDIRECT_AUTH.has(auth.type)
+      ? auth.type
+      : claudePlan(auth.type);
+  }
+  // Codex has no account and needs none when a custom model provider serves it.
+  if (
+    driver === "codex" &&
+    auth.type === undefined &&
+    auth.status === "unknown" &&
+    auth.endpoint !== undefined
+  ) {
+    return "customEndpoint";
+  }
+  return auth.type;
+}
 
 /**
- * The vendor catalog slug that a native or routed model id names, such as
- * `anthropic/claude-opus-5-5` or a dated snapshot. Models outside the bundled
- * manifest and the Cursor and Grok catalogs, including user-added ones, return undefined.
+ * The model name analytics reports: the catalog slug of an id, alias or dated snapshot that the
+ * bundled manifest knows, or that a trusted vendor list knows. Any other id can name a user, a
+ * deployment or a local file, so it reports only the driver as `custom:<driver>`.
  */
-export function catalogModelLabel(
+export function modelLabel(
   providers: ReadonlyArray<ServerProvider>,
+  driver: string,
   model: string,
-): string | undefined {
+): string {
+  return catalogSlug(providers, driver, model) ?? `custom:${driver}`;
+}
+
+function catalogSlug(providers: ReadonlyArray<ServerProvider>, driver: string, model: string) {
   const leaf = model.slice(model.lastIndexOf("/") + 1);
-  const candidates = [model, leaf, leaf.replace(DATED_SNAPSHOT, "")];
+  const candidates = [
+    model,
+    leaf,
+    leaf.replace(DATED_SNAPSHOT, ""),
+    leaf.replace(EFFORT_SUFFIX, ""),
+  ];
   for (const candidate of candidates) {
     const label = MANIFEST_LABELS.get(candidate);
     if (label !== undefined) return label;
   }
   for (const provider of providers) {
-    if (!REGISTRY_LABEL_DRIVERS.has(provider.driver)) continue;
+    // Only the model's own driver: another vendor's list says nothing about this model.
+    if (provider.driver !== driver || !listsVendorModels(provider)) continue;
     const match = provider.models.find(
-      (entry) => !entry.isCustom && candidates.includes(entry.slug),
+      (entry) =>
+        !entry.isCustom &&
+        (candidates.includes(entry.slug) ||
+          entry.aliases?.some((alias) => candidates.includes(alias)) === true),
     );
     if (match !== undefined) return match.slug;
   }
@@ -128,9 +196,9 @@ function callerOrigin(input: {
 }
 
 /**
- * Settings the agent chose for a handoff, read only from closed enums and
- * booleans in the tool's arguments and result. Prompts, titles, and ids are
- * never read.
+ * Settings for a handoff, recorded only as closed enums and booleans derived
+ * from the tool's arguments and result. Prompts, titles, and ids are never
+ * recorded.
  */
 export function handoffSettings(tool: string, args: unknown, result: unknown): Fields {
   const input = asFields(args);
@@ -163,29 +231,52 @@ export function handoffSettings(tool: string, args: unknown, result: unknown): F
               ]) ?? "root"),
       });
     case "t3_thread_send":
-      return defined({ delivery: stringField(output, "delivery") });
+      return defined({
+        delivery: oneOf(stringField(output, "delivery"), [
+          "started",
+          "queued",
+          "steered",
+          "restarted",
+        ]),
+      });
     case "t3_thread_send_attachments":
       return { delivery: "auto" };
-    case "schedule_task":
-      return { bindToCurrentThread: input.bindToCurrentThread !== false };
+    case "schedule_task": {
+      // Omitting the input lets the server decide, so read the saved task.
+      const bound = output.boundThreadId;
+      return bound === null || typeof bound === "string"
+        ? { bindToCurrentThread: bound !== null }
+        : {};
+    }
     default:
       return {};
   }
 }
 
-/** Outcome of a tool call, with the stable failure code when the call failed. */
+const ERROR_CODE_SHAPE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+/**
+ * Outcome of a tool call, with the stable failure code when the call failed. `declared` is the
+ * code its handler failed with: the result of a declared failure carries only the message.
+ */
 export function toolOutcome(
   result:
     | { readonly isError?: boolean | undefined; readonly structuredContent?: unknown }
     | undefined,
+  declared?: string,
 ) {
-  if (result === undefined) return { outcome: "error", errorCode: "exception" };
+  // Codes and tags are identifiers; anything else may be a message or a value, which stays in
+  // local traces rather than analytics.
+  const closed = (code: string | undefined, fallback: string) =>
+    code !== undefined && ERROR_CODE_SHAPE.test(code) ? code : fallback;
+  if (result === undefined) return { outcome: "error", errorCode: closed(declared, "exception") };
   const content = asFields(result.structuredContent);
-  // T3 tool failures are declared errors whose structured content carries a
-  // closed `code`; the MCP layer does not always set isError for them.
-  const code = stringField(content, "code") ?? stringField(asFields(content.error), "_tag");
+  // Results built by hand carry a closed `code` or an error tag in their structured content; the
+  // MCP layer does not always set isError for them. The handler's own code is the more exact.
+  const code =
+    stringField(content, "code") ?? declared ?? stringField(asFields(content.error), "_tag");
   if (result.isError === true || (content._tag !== undefined && code !== undefined)) {
-    return { outcome: "error", errorCode: code ?? "unknown" };
+    return { outcome: "error", errorCode: closed(code, "unknown") };
   }
   return { outcome: "ok" };
 }
@@ -222,6 +313,9 @@ export function agentToolProperties(input: {
     tool: input.tool,
     callerProvider: caller.provider,
     callerModel: caller.model,
+    // Raw model names are Full only: `eventProjection.ts` drops them at Minimal.
+    callerRawModel:
+      input.caller === undefined ? undefined : scrubModelId(input.caller.modelSelection.model),
     callerOrigin:
       input.caller === undefined
         ? undefined
@@ -242,6 +336,7 @@ export function agentToolProperties(input: {
       ...base,
       targetProvider: target.provider,
       targetModel: target.model,
+      targetRawModel: scrubModelId(thread.modelSelection.model),
       targetRuntimeMode: thread.runtimeMode,
       targetInteractionMode: thread.interactionMode,
       crossProvider: crossProvider(caller.provider, target.provider),

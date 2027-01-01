@@ -65,7 +65,7 @@ export type TypeId = "~@effect/sql-sqlite-do/SqliteClient"
  * @category services
  * @since 4.0.0
  */
-export interface SqliteClient extends Client.SqlClient {
+export interface SqliteClient extends Client.Base {
   readonly [TypeId]: TypeId
   readonly config: SqliteClientConfig
 
@@ -85,7 +85,9 @@ export interface SqliteClient extends Client.SqlClient {
  * @category services
  * @since 4.0.0
  */
-export const SqliteClient = Context.Service<SqliteClient>("@effect/sql-sqlite-do/SqliteClient")
+export const SqliteClient = Context.Service<SqliteClient, SqliteClient & Client.SqlClient>(
+  "@effect/sql-sqlite-do/SqliteClient"
+)
 
 const SqliteTransaction = Context.Service<Client.TransactionConnection, Client.TransactionConnection.Service>(
   "@effect/sql-sqlite-do/SqliteClient/SqliteTransaction"
@@ -208,7 +210,7 @@ const makeStorageBackedWithTransaction = (
  */
 export const make = (
   options: SqliteClientConfig
-): Effect.Effect<SqliteClient, never, Scope.Scope | Reactivity.Reactivity> =>
+): Effect.Effect<SqliteClient & Client.SqlClient, never, Scope.Scope | Reactivity.Reactivity> =>
   Effect.gen(function*() {
     const compiler = Statement.makeCompilerSqlite(options.transformQueryNames)
     const transformRows = options.transformResultNames
@@ -313,10 +315,10 @@ export const make = (
       connection
     )
 
-    const spanAttributes: ReadonlyArray<readonly [string, unknown]> = [
-      ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
-      [ATTR_DB_SYSTEM_NAME, "sqlite"]
-    ]
+    const spanAttributes = Object.entries({
+      [ATTR_DB_SYSTEM_NAME]: "sqlite",
+      ...options.spanAttributes
+    })
 
     const client = (yield* Client.make({
       driver: "sqlite-do",
@@ -326,7 +328,7 @@ export const make = (
       transactionService: SqliteTransaction,
       spanAttributes,
       transformRows
-    })) as SqliteClient
+    })) as SqliteClient & Client.SqlClient
 
     return Object.assign(client, {
       [TypeId]: TypeId as TypeId,

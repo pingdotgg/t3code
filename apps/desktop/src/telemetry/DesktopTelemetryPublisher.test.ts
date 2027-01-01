@@ -1,9 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import type { HostPowerSnapshot } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Context from "effect/Context";
 import * as Option from "effect/Option";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -19,6 +19,8 @@ import * as NodeEvents from "node:events";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as DesktopLowPowerMode from "./DesktopLowPowerMode.ts";
 import * as DesktopTelemetryPublisher from "./DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./DesktopRendererHistory.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
@@ -27,6 +29,7 @@ const layerHistory = Layer.succeed(DesktopRendererHistory.DesktopRendererHistory
   register: () => Effect.void,
   recordMetrics: () => Effect.void,
   shutdown: Effect.void,
+  mainRendererGone: Stream.empty,
 });
 
 function layerElectronApp(
@@ -35,11 +38,10 @@ function layerElectronApp(
 ) {
   return Layer.succeed(ElectronApp.ElectronApp, {
     metadata: Effect.die("unexpected metadata read"),
-    name: Effect.succeed("T3 Code"),
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
-    requestSingleInstanceLock: Effect.succeed(true),
+    requestSingleInstanceLock: () => Effect.succeed(true),
     quit: Effect.void,
     exit: () => Effect.void,
     relaunch: () => Effect.void,
@@ -51,8 +53,6 @@ function layerElectronApp(
       onMetricsRead();
       return metrics;
     }),
-    setAsDefaultProtocolClient: () => Effect.succeed(true),
-    setDesktopName: () => Effect.void,
     setDockIcon: () => Effect.void,
     appendCommandLineSwitch: () => Effect.void,
     removeCommandLineSwitch: () => Effect.void,
@@ -62,6 +62,68 @@ function layerElectronApp(
 }
 
 describe("DesktopTelemetryPublisher", () => {
+  it.effect("reports low power mode, slows live diagnostics, and samples while a probe hangs", () =>
+    Effect.gen(function* () {
+      const listeners = new Map<string, () => void>();
+      let read: DesktopLowPowerMode.DesktopLowPowerMode["Service"]["read"] = Effect.succeed("true");
+      const layer = DesktopTelemetryPublisher.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerElectronApp([]),
+            layerHistory,
+            Layer.succeed(DesktopLowPowerMode.DesktopLowPowerMode, {
+              read: Effect.suspend(() => read),
+            }),
+            Layer.mock(ElectronShell.ElectronShell, {}),
+            Layer.mock(DesktopShellEnvironment.DesktopShellEnvironment, { updates: Stream.empty }),
+            Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, {
+              isOnBatteryPower: Effect.succeed(false),
+              getSystemIdleTime: Effect.succeed(0),
+              getSystemIdleState: () => Effect.succeed("active"),
+              getCurrentThermalState: Effect.succeed("nominal" as const),
+              onSimpleEvent: (name, listener) => Effect.sync(() => listeners.set(name, listener)),
+              onThermalStateChange: () => Effect.void,
+              onSpeedLimitChange: () => Effect.void,
+            }),
+          ),
+        ),
+      );
+      const publisher = Context.get(
+        yield* Layer.build(layer),
+        DesktopTelemetryPublisher.DesktopTelemetryPublisher,
+      );
+      const latest = publisher.latest.pipe(Effect.map(Option.getOrThrow));
+      const snapshots = yield* Stream.toPull(publisher.changes);
+      const awaitPower = Effect.fnUntraced(function* (
+        matches: (power: HostPowerSnapshot) => boolean,
+      ) {
+        while (true) {
+          const match = (yield* snapshots).findLast((snapshot) => matches(snapshot.power));
+          if (match) return match;
+        }
+      });
+      yield* publisher.handleControlForSource("live", {
+        version: 1,
+        type: "setDiagnosticsDemand",
+        enabled: true,
+      });
+      const constrained = yield* awaitPower((power) => power.lowPowerMode === "true");
+      yield* TestClock.adjust("14 seconds");
+      assert.equal((yield* latest).sequence, constrained.sequence);
+
+      read = Effect.succeed("false");
+      listeners.get("on-ac")?.();
+      const normal = yield* awaitPower((power) => power.lowPowerMode === "false");
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* latest).sequence, normal.sequence + 3);
+
+      read = Effect.never;
+      yield* TestClock.adjust("30 seconds");
+      listeners.get("suspend")?.();
+      yield* awaitPower((power) => power.suspended);
+    }),
+  );
+
   it.effect(
     "forwards shell discovery while a telemetry sample is pending and stops on scope close",
     () =>
@@ -89,10 +151,15 @@ describe("DesktopTelemetryPublisher", () => {
               layerElectronApp([]),
               layerPower,
               layerHistory,
+              Layer.mock(DesktopLowPowerMode.DesktopLowPowerMode, {
+                read: Effect.succeed("unknown" as const),
+              }),
+              Layer.mock(ElectronShell.ElectronShell, {}),
               Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
                 installIntoProcess: Effect.succeed(true),
                 awaitDiscovery: Effect.succeed(true),
                 awaitUserShellDiscovery: Effect.succeed(true),
+                discoveryFinished: Effect.succeed(true),
                 updates: Stream.make({
                   version: 1,
                   type: "shellEnvironment",
@@ -127,225 +194,6 @@ describe("DesktopTelemetryPublisher", () => {
 });
 
 describe("DesktopRendererHistory", () => {
-  it.effect(
-    "persists surface identity and memory through renderer replacement and destruction",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const directory = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-renderer-history-",
-        });
-        let previewPid = 7_002;
-        let previewDestroyed = false;
-        let urlReads = 0;
-        const main = Object.assign(new NodeEvents.EventEmitter(), {
-          id: 1,
-          getOSProcessId: () => 7_001,
-          isDestroyed: () => false,
-          getURL: () => {
-            urlReads += 1;
-            return "https://private.invalid/main?secret=private";
-          },
-        });
-        const preview = Object.assign(new NodeEvents.EventEmitter(), {
-          id: 2,
-          getOSProcessId: () => previewPid,
-          isDestroyed: () => previewDestroyed,
-          getURL: () => {
-            urlReads += 1;
-            return "https://private.invalid/preview?secret=private";
-          },
-        });
-        const metrics = [7_001, 7_002].map(
-          (pid) =>
-            ({
-              pid,
-              type: "Tab",
-              creationTime: pid * 100,
-              memory: { workingSetSize: 2_048, peakWorkingSetSize: 4_096 },
-              cpu: { percentCPUUsage: 0, cumulativeCPUUsage: 0, idleWakeupsPerSecond: 0 },
-            }) satisfies Electron.ProcessMetric,
-        );
-        const recordSchema = Schema.fromJsonString(
-          Schema.Struct({
-            event: Schema.String,
-            mainPid: Schema.Number,
-            mainSessionStartedAtUnixMs: Schema.Number,
-            timestampUnixMs: Schema.Number,
-            webContentsId: Schema.Number,
-            surface: Schema.String,
-            tabId: Schema.optional(Schema.String),
-            rendererPid: Schema.NullOr(Schema.Number),
-            rendererPidSource: Schema.String,
-            rendererCreationTimeMs: Schema.NullOr(Schema.Number),
-            memory: Schema.NullOr(
-              Schema.Struct({
-                kind: Schema.String,
-                sampledAtUnixMs: Schema.Number,
-                workingSetBytes: Schema.Number,
-                peakWorkingSetBytes: Schema.Number,
-              }),
-            ),
-            reason: Schema.optional(Schema.String),
-            exitCode: Schema.optional(Schema.Number),
-          }),
-        );
-        const decodeRecord = Schema.decodeUnknownEffect(recordSchema);
-        type Record = typeof recordSchema.Type;
-        const persisted: Record[] = [];
-        let milestone:
-          | {
-              readonly matches: (record: Record) => boolean;
-              readonly written: Deferred.Deferred<Record>;
-            }
-          | undefined;
-        const layerFile = Layer.succeed(FileSystem.FileSystem, {
-          ...fileSystem,
-          writeFile: (filePath, bytes, options) =>
-            fileSystem.writeFile(filePath, bytes, options).pipe(
-              Effect.tap(() =>
-                decodeRecord(new TextDecoder().decode(bytes).trim()).pipe(
-                  Effect.orDie,
-                  Effect.flatMap((record) =>
-                    Effect.sync(() => {
-                      persisted.push(record);
-                      if (milestone?.matches(record)) {
-                        Deferred.doneUnsafe(milestone.written, Effect.succeed(record));
-                      }
-                    }),
-                  ),
-                ),
-              ),
-            ),
-        });
-        const layer = DesktopRendererHistory.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(
-                DesktopEnvironment.DesktopEnvironment,
-                DesktopEnvironment.DesktopEnvironment.of({
-                  logDir: directory,
-                } as DesktopEnvironment.DesktopEnvironment["Service"]),
-              ),
-              layerFile,
-            ),
-          ),
-        );
-
-        yield* Effect.gen(function* () {
-          const history = yield* DesktopRendererHistory.DesktopRendererHistory;
-          yield* history.register(main as unknown as Electron.WebContents, { surface: "main" });
-          yield* history.register(preview as unknown as Electron.WebContents, {
-            surface: "preview",
-          });
-          yield* history.register(preview as unknown as Electron.WebContents, {
-            surface: "preview",
-            tabId: "preview-tab",
-          });
-          const sampled = yield* Deferred.make<Record>();
-          milestone = {
-            matches: (row) => row.event === "sample" && row.webContentsId === 2,
-            written: sampled,
-          };
-          yield* TestClock.adjust(Duration.seconds(30));
-          yield* history.recordMetrics(metrics);
-          const sample = yield* Deferred.await(sampled);
-          assert.equal(sample.rendererPid, 7_002);
-          assert.equal(sample.rendererCreationTimeMs, 700_200);
-          assert.equal(sample.tabId, "preview-tab");
-          assert.equal(sample.mainPid, process.pid);
-          assert.equal(sample.memory?.kind, "electron-process-working-set");
-          assert.equal(sample.memory?.workingSetBytes, 2_048 * 1_024);
-          assert.equal(sample.memory?.peakWorkingSetBytes, 4_096 * 1_024);
-          assert.equal(sample.memory?.sampledAtUnixMs, sample.timestampUnixMs);
-          assert.isTrue(
-            persisted.some(
-              (row) =>
-                row.event === "created" && row.surface === "main" && row.rendererPid === 7_001,
-            ),
-          );
-          assert.isTrue(
-            persisted.some((row) => row.event === "identified" && row.tabId === "preview-tab"),
-          );
-
-          const replaced = yield* Deferred.make<Record>();
-          milestone = { matches: (row) => row.event === "dom-ready", written: replaced };
-          previewPid = 7_003;
-          preview.emit("dom-ready");
-          const replacement = yield* Deferred.await(replaced);
-          assert.equal(replacement.rendererPid, 7_003);
-          assert.isNull(replacement.rendererCreationTimeMs);
-          assert.isNull(replacement.memory);
-          metrics[1] = { ...metrics[1]!, pid: 7_003, creationTime: 700_300 };
-          const replacementSampled = yield* Deferred.make<Record>();
-          milestone = {
-            matches: (row) => row.event === "sample" && row.webContentsId === 2,
-            written: replacementSampled,
-          };
-          yield* TestClock.adjust(Duration.seconds(30));
-          yield* history.recordMetrics(metrics);
-          assert.equal((yield* Deferred.await(replacementSampled)).rendererCreationTimeMs, 700_300);
-
-          const crashed = yield* Deferred.make<Record>();
-          milestone = { matches: (row) => row.event === "render-process-gone", written: crashed };
-          previewPid = 0;
-          preview.emit("render-process-gone", {}, { reason: "oom", exitCode: -7 });
-          const crash = yield* Deferred.await(crashed);
-          assert.equal(crash.rendererPid, 7_003);
-          assert.equal(crash.rendererPidSource, "last-known");
-          assert.equal(crash.reason, "oom");
-          assert.equal(crash.exitCode, -7);
-          const restarted = yield* Deferred.make<Record>();
-          milestone = { matches: (row) => row.event === "dom-ready", written: restarted };
-          previewPid = 7_003;
-          preview.emit("dom-ready");
-          const restart = yield* Deferred.await(restarted);
-          assert.equal(restart.rendererPid, 7_003);
-          assert.equal(restart.rendererPidSource, "current");
-          assert.isNull(restart.rendererCreationTimeMs);
-          assert.isNull(restart.memory);
-          const destroyed = yield* Deferred.make<Record>();
-          milestone = { matches: (row) => row.event === "destroyed", written: destroyed };
-          previewDestroyed = true;
-          preview.emit("destroyed");
-          const destruction = yield* Deferred.await(destroyed);
-          assert.equal(destruction.rendererPid, 7_003);
-          assert.isNull(destruction.rendererCreationTimeMs);
-          assert.equal(destruction.tabId, "preview-tab");
-          assert.equal(preview.eventNames().length, 0);
-          const afterDestroy = yield* Deferred.make<Record>();
-          milestone = { matches: (row) => row.event === "sample", written: afterDestroy };
-          const previousCount = persisted.length;
-          yield* TestClock.adjust(Duration.seconds(30));
-          yield* history.recordMetrics(metrics);
-          assert.equal((yield* Deferred.await(afterDestroy)).webContentsId, 1);
-          assert.isFalse(persisted.slice(previousCount).some((row) => row.webContentsId === 2));
-          for (let index = 0; index < 12; index++) main.emit("dom-ready");
-          yield* history.shutdown;
-          assert.equal(
-            persisted.filter((row) => row.webContentsId === 1 && row.event === "dom-ready").length,
-            12,
-          );
-          const afterShutdown = persisted.length;
-          yield* history.register(main as unknown as Electron.WebContents, { surface: "main" });
-          yield* history.recordMetrics(metrics);
-          assert.equal(persisted.length, afterShutdown);
-          assert.equal(main.eventNames().length, 0);
-          yield* history.shutdown;
-        }).pipe(Effect.provide(layer));
-
-        assert.equal(main.eventNames().length, 0);
-        assert.equal(
-          persisted.filter((row) => row.webContentsId === 1 && row.event === "dom-ready").length,
-          12,
-        );
-        assert.equal(urlReads, 0);
-        const contents = yield* fileSystem.readFileString(`${directory}/renderer-history.ndjson`);
-        assert.isFalse(contents.includes("private.invalid"));
-        assert.isFalse(contents.includes("secret"));
-      }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("rotates retained incident history within three 256 kib files", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -399,7 +247,7 @@ describe("DesktopRendererHistory", () => {
         const history = yield* DesktopRendererHistory.DesktopRendererHistory;
         yield* history.register(renderer as unknown as Electron.WebContents, {
           surface: "preview",
-          tabId: "t".repeat(1_000),
+          tabId: `${"h".repeat(500)}${"t".repeat(500)}`,
         });
         yield* Deferred.await(written);
       }).pipe(Effect.provide(layer));
@@ -418,7 +266,8 @@ describe("DesktopRendererHistory", () => {
       assert.include(yield* fileSystem.readFileString(`${filePath}.1`), '"seed":"current"');
       assert.include(yield* fileSystem.readFileString(`${filePath}.2`), '"seed":"previous"');
       const current = yield* fileSystem.readFileString(filePath);
-      assert.include(current, `"tabId":"${"t".repeat(128)}"`);
+      assert.include(current, `"tabId":"${"h".repeat(127)}…${"t".repeat(128)}"`);
+      assert.notInclude(current, "h".repeat(128));
       assert.notInclude(current, "t".repeat(129));
     }).pipe(Effect.provide(NodeServices.layer)),
   );

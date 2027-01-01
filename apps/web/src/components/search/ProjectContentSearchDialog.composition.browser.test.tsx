@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -71,4 +73,21 @@ it("ignores composing keys in the search", async () => {
   await userEvent.keyboard("{Enter}");
   expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
   expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a.ts", 1);
+});
+
+it("counts every match of a file, not only the rendered ones", async () => {
+  const matches = search.matches;
+  search.matches = Array.from({ length: 150 }, (_, index) => ({
+    path: "big.ts",
+    lineNumber: index + 1,
+    lineContent: "計画",
+    matchRanges: [],
+  }));
+  try {
+    await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+    await page.getByRole("combobox").fill("計画");
+    await expect.element(page.getByText("150", { exact: true })).toBeVisible();
+  } finally {
+    search.matches = matches;
+  }
 });

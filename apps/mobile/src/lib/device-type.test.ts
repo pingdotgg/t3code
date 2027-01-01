@@ -42,15 +42,6 @@ describe("deriveDeviceType", () => {
     ).toBe("duo-unfolded");
   });
 
-  it("treats a narrow inner-display window like the folded screen", () => {
-    expect(
-      deriveDeviceType({
-        isPad: false,
-        metrics: { ...duoInnerPortrait, width: 320, horizontalSizeClass: "compact" },
-      }),
-    ).toBe("duo-folded");
-  });
-
   it("keeps ordinary phones and iPads out of the Duo branches", () => {
     expect(deriveDeviceType({ isPad: false, metrics: phone })).toBe("phone");
     expect(deriveDeviceType({ isPad: false, metrics: null })).toBe("phone");

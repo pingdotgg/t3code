@@ -1,4 +1,6 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   readToolOutputImage,
@@ -10,6 +12,7 @@ const IMAGE_BODY_KEYS = new Set(["data", "blob", "base64"]);
 const MAX_DEPTH = 32;
 const MIN_BODY_LENGTH = 64;
 const BASE64_BODY = /^[A-Za-z0-9+/_-]+={0,2}$/;
+const IMAGE_DATA_URL_PREFIX = /^data:image\/[\w.+-]{1,64};base64,/i;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -34,6 +37,15 @@ function isBase64Body(value: unknown): value is string {
   return typeof value === "string" && value.length >= MIN_BODY_LENGTH && BASE64_BODY.test(value);
 }
 
+// With viewedImagePath previewing the file, a data:image URL anywhere repeats its bytes.
+function imageDataUrlBody(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const prefix = IMAGE_DATA_URL_PREFIX.exec(value);
+  if (prefix === null) return undefined;
+  const body = value.slice(prefix[0].length);
+  return isBase64Body(body) ? body : undefined;
+}
+
 function base64DecodedLength(encoded: string): number {
   let length = encoded.length;
   while (length > 0 && encoded.charCodeAt(length - 1) === 0x3d) {
@@ -42,8 +54,18 @@ function base64DecodedLength(encoded: string): number {
   return Math.floor((length * 3) / 4);
 }
 
+// An MCP app receives `result` as its tool result, so those images are served too.
+function servedImageSource(output: object): unknown {
+  return "result" in output &&
+    MCP_APP_OUTPUT_KEY in output &&
+    readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) !== undefined
+    ? output.result
+    : output;
+}
+
 interface StripContext {
   readonly output: unknown;
+  readonly stripDataUrls: boolean;
   served: ReadonlyArray<unknown> | undefined;
 }
 
@@ -89,6 +111,13 @@ function strip(
       removedBody = entry;
       continue;
     }
+    const dataUrlBody = context.stripDataUrls ? imageDataUrlBody(entry) : undefined;
+    if (dataUrlBody !== undefined) {
+      next ??= { ...record };
+      delete next[entryKey];
+      removedBody = dataUrlBody;
+      continue;
+    }
     const stripped = strip(entry, entryKey, context, depth + 1);
     if (stripped !== entry) {
       next ??= { ...record };
@@ -102,13 +131,19 @@ function strip(
 }
 
 /** Image bytes are stored twice; retain only size-limited toolOutputImageBlocks that are served.
- * Read-file previews use viewedImagePath, and context handoffs skip tools. */
+ * A viewedImagePath previews the file itself, so its item serves none; context handoffs skip tools. */
 export function stripUnservedToolOutputImageBytes(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2TurnItem {
   if (item.type !== "dynamic_tool" || typeof item.output !== "object" || item.output === null) {
     return item;
   }
-  const output = strip(item.output, undefined, { output: item.output, served: undefined }, 0);
+  const served = viewedImagePreviewPath(item.viewedImagePath) === undefined ? undefined : [];
+  const output = strip(
+    item.output,
+    undefined,
+    { output: servedImageSource(item.output), stripDataUrls: served !== undefined, served },
+    0,
+  );
   return output === item.output ? item : { ...item, output };
 }

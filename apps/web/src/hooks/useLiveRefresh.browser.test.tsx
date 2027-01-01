@@ -4,7 +4,7 @@ import { act, fakeTimers, render } from "../../test/render";
 import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "./useLiveRefresh";
 
 function Probe(props: {
-  readonly refresh: () => void;
+  readonly refresh: (() => boolean | void) | null;
   readonly viewKey: string;
   readonly enabled?: boolean;
   readonly intervalMs?: number | null;

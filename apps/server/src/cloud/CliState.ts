@@ -3,11 +3,14 @@ import * as Option from "effect/Option";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
+  CLOUD_MINT_KEY_MANIFEST,
   CLOUD_MINT_PUBLIC_KEY,
+  HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
@@ -61,9 +64,13 @@ export const dropRevokedCloudLink = Effect.gen(function* () {
     [
       secrets.remove(CLOUD_LINKED_USER_ID),
       secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-      secrets.remove(CLOUD_MINT_PUBLIC_KEY),
+      // Pin before manifest: verification reads them in the other order (CloudMintKeys.ts).
+      secrets
+        .remove(CLOUD_MINT_PUBLIC_KEY)
+        .pipe(Effect.andThen(secrets.remove(CLOUD_MINT_KEY_MANIFEST))),
       secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
       secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+      secrets.remove(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET),
     ],
     { concurrency: "unbounded" },
   );
@@ -81,10 +88,15 @@ export const clearPersistedCloudLink = Effect.gen(function* () {
       secrets.remove(RELAY_URL_SECRET),
       secrets.remove(RELAY_ISSUER_SECRET),
       secrets.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-      secrets.remove(CLOUD_MINT_PUBLIC_KEY),
+      // Pin before manifest: verification reads them in the other order (CloudMintKeys.ts).
+      secrets
+        .remove(CLOUD_MINT_PUBLIC_KEY)
+        .pipe(Effect.andThen(secrets.remove(CLOUD_MINT_KEY_MANIFEST))),
       secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
       secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
       secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
+      secrets.remove(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET),
+      secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
       secrets.remove(CLOUD_LINK_REVOKED),
     ],
     { concurrency: "unbounded" },

@@ -1,0 +1,25 @@
+<resources>
+  <style name="NitroUITheme" parent="Theme.Material3.DayNight.NoActionBar">
+    <item name="android:windowLightStatusBar">false</item>
+    <item name="android:windowLightNavigationBar">false</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:enforceNavigationBarContrast">false</item>
+    <item name="android:windowBackground">#141414</item>
+    <item name="android:colorBackground">#0A0A0A</item>
+    <item name="colorPrimary">#346BF1</item>
+    <item name="colorOnPrimary">#FFFFFF</item>
+    <item name="colorSecondary">#A1A1AA</item>
+    <item name="colorOnSecondary">#0A0A0A</item>
+    <item name="colorSecondaryContainer">#27272A</item>
+    <item name="colorOnSecondaryContainer">#F5F5F5</item>
+    <item name="colorSurface">#0A0A0A</item>
+    <item name="colorSurfaceContainer">#141414</item>
+    <item name="colorSurfaceContainerLow">#111111</item>
+    <item name="colorSurfaceContainerHigh">#1C1C1F</item>
+    <item name="colorOnSurface">#F5F5F5</item>
+    <item name="colorOnSurfaceVariant">#838383</item>
+    <item name="colorOutline">#27272A</item>
+    <item name="colorOutlineVariant">#191919</item>
+  </style>
+</resources>

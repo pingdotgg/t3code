@@ -1,8 +1,10 @@
+import { canWhenClauseMatch } from "@t3tools/client-runtime/keybinding-when";
 import {
   isModifierPairShortcut,
   snapShotModifierPairLabel,
   snapShotShortcutModifierPair,
   type KeybindingShortcut,
+  type KeybindingWhenNode,
   type SnapShotModifier,
   type SnapShotShortcut,
 } from "@t3tools/contracts";
@@ -21,6 +23,17 @@ const DESKTOP_KEY_ALIASES: Readonly<Record<string, string>> = {
   down: "arrowdown",
   plus: "+",
   minus: "-",
+  equal: "=",
+  comma: ",",
+  period: ".",
+  slash: "/",
+  semicolon: ";",
+  apostrophe: "'",
+  grave: "`",
+  backslash: "\\",
+  bracketleft: "[",
+  bracketright: "]",
+  print: "printscreen",
 };
 
 export function parseDesktopSnapShotShortcut(label: string): KeybindingShortcut | null {
@@ -63,6 +76,7 @@ function modifierKeyLabel(modifier: SnapShotModifier, platform: string): string 
     if (modifier === "control") return "⌃";
     return "⌥";
   }
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- key names stay English
   if (modifier === "meta") return isWindowsPlatform(platform) ? "⊞" : "Super";
   return modifier === "control" ? "Ctrl" : "Alt";
 }
@@ -108,13 +122,21 @@ export function sameSnapShotShortcut(
 
 export function snapShotKeybindingConflict<Command extends string>(
   shortcut: SnapShotShortcut,
-  keybindings: ReadonlyArray<{ readonly command: Command; readonly shortcut: KeybindingShortcut }>,
+  keybindings: ReadonlyArray<{
+    readonly command: Command;
+    readonly shortcut: KeybindingShortcut;
+    readonly whenAst?: KeybindingWhenNode | undefined;
+  }>,
   platform = navigator.platform,
 ): Command | null {
   if (isModifierPairShortcut(shortcut)) return null;
   const key = shortcutConflictKey(shortcut, platform);
+  const context = { isMac: isMacPlatform(platform), isDesktop: true, isWeb: false };
   return (
-    keybindings.find((binding) => shortcutConflictKey(binding.shortcut, platform) === key)
-      ?.command ?? null
+    keybindings.find(
+      (binding) =>
+        shortcutConflictKey(binding.shortcut, platform) === key &&
+        canWhenClauseMatch(binding.whenAst, context),
+    )?.command ?? null
   );
 }

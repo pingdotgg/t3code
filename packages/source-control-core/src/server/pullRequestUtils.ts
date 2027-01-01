@@ -16,7 +16,7 @@ export function toIsoUtc(value: string): string {
 }
 
 export function normalizeRefName(refName: string): string {
-  return refName.trim().replace(/^refs\/heads\//, "");
+  return refName.replace(/^refs\/heads\//, "");
 }
 
 export function normalizeHost(host: string): string {

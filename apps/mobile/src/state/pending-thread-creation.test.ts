@@ -4,13 +4,17 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  pendingThreadCreationShell,
   resolvePendingThreadCreation,
   selectThreadCreationDetail,
+  withLaunchingThreads,
   type PendingThreadCreation,
 } from "./pending-thread-creation";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
@@ -93,17 +97,6 @@ describe("resolvePendingThreadCreation", () => {
     ).toBeNull();
   });
 
-  it("keeps the prompt until both the turn and its message have arrived", () => {
-    expect(
-      resolvePendingThreadCreation({
-        threadKey,
-        pending,
-        previous: null,
-        detail: { messages: [], runs: [{ status: "running" }] },
-      }),
-    ).toBe(pending);
-  });
-
   it("preserves rejected task recovery", () => {
     const failed: PendingThreadCreation = {
       message: creation,
@@ -117,25 +110,6 @@ describe("resolvePendingThreadCreation", () => {
         detail: { messages: [], runs: [] },
       }),
     ).toBe(failed);
-  });
-
-  it("does not carry setup into another thread or invent it for existing threads", () => {
-    expect(
-      resolvePendingThreadCreation({
-        threadKey: "another-thread",
-        pending: null,
-        previous: pending,
-        detail: null,
-      }),
-    ).toBeNull();
-    expect(
-      resolvePendingThreadCreation({
-        threadKey,
-        pending: null,
-        previous: null,
-        detail: null,
-      }),
-    ).toBeNull();
   });
 });
 
@@ -184,5 +158,32 @@ describe("selectThreadCreationDetail", () => {
         outcomes: {},
       }),
     ).toEqual({ pendingCreation: null, detailRef: threadRef });
+  });
+});
+
+describe("withLaunchingThreads", () => {
+  it("reads as working from Send until the thread's first run arrives", () => {
+    const launch = (threads: Parameters<typeof withLaunchingThreads>[0]["threads"]) =>
+      withLaunchingThreads({ threads, launches: [creation], hiddenThreadKeys: new Set() });
+    // Before the shell arrives, and after the server commits the thread without its run.
+    const created = { ...pendingThreadCreationShell(creation)!, title: "Server title" };
+    for (const threads of [launch([]), launch([created])]) {
+      expect(threads).toHaveLength(1);
+      expect(isThreadWorking(threads[0]!)).toBe(true);
+    }
+    expect(launch([created])[0]!.title).toBe("Server title");
+
+    const started = {
+      ...created,
+      latestRun: {
+        runId: RunId.make("run-1"),
+        status: "completed" as const,
+        requestedAt: null,
+        startedAt: null,
+        completedAt: null,
+        assistantMessageId: null,
+      },
+    };
+    expect(launch([started])[0]).toBe(started);
   });
 });

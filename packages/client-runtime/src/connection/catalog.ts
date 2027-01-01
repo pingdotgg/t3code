@@ -29,6 +29,11 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
      * interface. A bare 100.64.0.0/10 address could belong to any VPN.
      */
     network: Schema.optionalKey(Schema.Literal("tailscale")),
+    /**
+     * Paired with a code minted over T3 Connect. The session is the host's own, but this device
+     * holds it for the signed-in account, so signing out or switching accounts removes it.
+     */
+    pairedOver: Schema.optionalKey(Schema.Literal("t3-connect")),
   },
 ) {}
 
@@ -53,6 +58,7 @@ export interface ConnectionCatalogEntry {
   readonly profile: Option.Option<ConnectionProfile>;
   readonly alternateRoutes?: ReadonlyArray<ConnectionRoute>;
   readonly enabled: boolean;
+  readonly pinned?: boolean;
   readonly unsupportedReason?: string;
   readonly serverUpdateRequired?: boolean;
 }
@@ -64,7 +70,19 @@ export class BearerConnectionCredential extends Schema.TaggedClass<BearerConnect
   },
 ) {}
 
-export const ConnectionCredential = Schema.Union([BearerConnectionCredential]);
+/** A token bound to this device's DPoP key, which the host renews while the device uses it. */
+export class DpopConnectionCredential extends Schema.TaggedClass<DpopConnectionCredential>()(
+  "DpopConnectionCredential",
+  {
+    accessToken: Schema.String,
+    expiresAtEpochMs: Schema.Number,
+  },
+) {}
+
+export const ConnectionCredential = Schema.Union([
+  BearerConnectionCredential,
+  DpopConnectionCredential,
+]);
 export type ConnectionCredential = typeof ConnectionCredential.Type;
 
 export class PrimaryConnectionRegistration extends Schema.TaggedClass<PrimaryConnectionRegistration>()(
@@ -86,7 +104,7 @@ export class BearerConnectionRegistration extends Schema.TaggedClass<BearerConne
   {
     target: BearerConnectionTarget,
     profile: BearerConnectionProfile,
-    credential: BearerConnectionCredential,
+    credential: ConnectionCredential,
   },
 ) {}
 

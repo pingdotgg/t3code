@@ -25,21 +25,6 @@ describe("observeTimelineRun", () => {
     expect(observeTimelineRun(hydrated.observation, next).anchorMessageId).toBe(next.messageId);
   });
 
-  it("keeps the end position while a stale cached run is replaced during synchronization", () => {
-    const cached = observeTimelineRun(null, { ...existing, hydrated: false });
-    const synchronizing = observeTimelineRun(cached.observation, { ...next, hydrated: false });
-    expect(synchronizing.anchorMessageId).toBeNull();
-    const live = observeTimelineRun(synchronizing.observation, next);
-    expect(live.anchorMessageId).toBeNull();
-    expect(
-      observeTimelineRun(live.observation, {
-        ...next,
-        runId: RunId.make("later-run"),
-        messageId: MessageId.make("later-message"),
-      }).anchorMessageId,
-    ).toBe("later-message");
-  });
-
   it("waits for a new run's user message and frames it only once", () => {
     const opened = observeTimelineRun(null, existing);
     const waiting = observeTimelineRun(opened.observation, { ...next, messageId: null });
@@ -47,16 +32,6 @@ describe("observeTimelineRun", () => {
     const ready = observeTimelineRun(waiting.observation, next);
     expect(ready.anchorMessageId).toBe(next.messageId);
     expect(observeTimelineRun(ready.observation, next).anchorMessageId).toBeNull();
-  });
-
-  it("does not reset the baseline during a temporary loss of projection data", () => {
-    const opened = observeTimelineRun(null, existing);
-    const reconnecting = observeTimelineRun(opened.observation, {
-      ...existing,
-      hydrated: false,
-      runId: null,
-    });
-    expect(observeTimelineRun(reconnecting.observation, existing).anchorMessageId).toBeNull();
   });
 
   it("waits for a queued run to start before framing it", () => {

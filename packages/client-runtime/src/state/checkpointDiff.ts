@@ -23,3 +23,42 @@ export interface CheckpointDiffTarget {
   readonly ignoreWhitespace: boolean;
   readonly cacheScope?: string | null;
 }
+
+/** A from-zero range reads the whole thread's diff; any other range reads one span of turns. */
+export function buildCheckpointDiffTargets(target: CheckpointDiffTarget) {
+  if (
+    target.environmentId === null ||
+    target.threadId === null ||
+    target.fromTurnCount === null ||
+    target.toTurnCount === null
+  ) {
+    return { fullThread: null, turn: null } as const;
+  }
+
+  if (target.fromTurnCount === 0) {
+    return {
+      fullThread: {
+        environmentId: target.environmentId,
+        input: {
+          threadId: target.threadId,
+          toTurnCount: target.toTurnCount,
+          ignoreWhitespace: target.ignoreWhitespace,
+        },
+      },
+      turn: null,
+    } as const;
+  }
+
+  return {
+    fullThread: null,
+    turn: {
+      environmentId: target.environmentId,
+      input: {
+        threadId: target.threadId,
+        fromTurnCount: target.fromTurnCount,
+        toTurnCount: target.toTurnCount,
+        ignoreWhitespace: target.ignoreWhitespace,
+      },
+    },
+  } as const;
+}

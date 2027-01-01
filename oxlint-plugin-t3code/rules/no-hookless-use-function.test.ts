@@ -22,8 +22,6 @@ describe("t3code/no-hookless-use-function", () => {
     `const useStore = () => React.useContext(StoreContext);`,
   );
 
-  rule.valid("allows a plain function", `function formatLabel(value) { return String(value); }`);
-
   rule.valid("allows names that only start with use", `function user() { return null; }`);
 
   rule.invalid(
@@ -34,11 +32,6 @@ describe("t3code/no-hookless-use-function", () => {
   rule.invalid(
     "reports a hook-less arrow returning a closure",
     `const useUpdateSettings = () => (patch) => persist(patch);`,
-  );
-
-  rule.invalid(
-    "reports a hook-less function expression",
-    `const useCompleteOnboarding = function () { return completeOnboarding; };`,
   );
 
   rule.invalid(

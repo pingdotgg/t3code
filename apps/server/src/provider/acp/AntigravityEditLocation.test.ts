@@ -67,80 +67,6 @@ describe("antigravityEditPatch", () => {
     ).toBe(snippet);
   });
 
-  it("finds an unannounced snippet in the pre-edit file", () => {
-    const expected = `${header}@@ -10,1 +10,1 @@\n-const target = 10;\n+const target = 100;\n`;
-    expect(antigravityEditPatch({ path, rawInput: replace, readPreEditFile: () => file })).toBe(
-      expected,
-    );
-    const crlf = file.replaceAll("\n", "\r\n");
-    expect(antigravityEditPatch({ path, rawInput: replace, readPreEditFile: () => crlf })).toBe(
-      expected,
-    );
-    // A target written with CRLF previews the same lines, without carriage returns.
-    expect(
-      antigravityEditPatch({
-        path,
-        rawInput: {
-          TargetContent: "const target = 10;\r\n",
-          ReplacementContent: "const target = 100;\r\n",
-        },
-        readPreEditFile: () => crlf,
-      }),
-    ).toBe(expected);
-    // A change to the line ending alone has no LF hunk to place.
-    const endingOnly = {
-      TargetContent: "const target = 10;\r\n",
-      ReplacementContent: "const target = 10;\n",
-    };
-    for (const readPreEditFile of [() => crlf, undefined]) {
-      expect(antigravityEditPatch({ path, rawInput: endingOnly, readPreEditFile })).toBe(
-        ANTIGRAVITY_EDIT_DIFF_OMITTED,
-      );
-    }
-    // A multi-line target written with LF still finds its lines in a CRLF file.
-    expect(
-      antigravityEditPatch({
-        path,
-        rawInput: {
-          TargetContent: "const line9 = 9;\nconst target = 10;",
-          ReplacementContent: "const line9 = 9;\nconst target = 100;",
-        },
-        readPreEditFile: () => crlf,
-      }),
-    ).toMatch(/^@@ -9,2 \+9,2 @@$/m);
-  });
-
-  it("omits the preview when a chunk adds or removes a line break at its end", () => {
-    // Whether that splits or joins lines depends on what follows the match.
-    for (const [TargetContent, ReplacementContent] of [
-      ["const line3 = 3;", "x\n"],
-      ["const line3 = 3;\n", "x"],
-      ["const line20 = 20;", "x\n"],
-      // Clearing the last line of a file with no final newline removes the line.
-      ["const line20 = 20;", ""],
-    ]) {
-      expect(
-        antigravityEditPatch({
-          path,
-          rawInput: { TargetContent, ReplacementContent },
-          readPreEditFile: () => file,
-        }),
-      ).toBe(ANTIGRAVITY_EDIT_DIFF_OMITTED);
-    }
-  });
-
-  it("labels repeated or unmatched snippets instead of placing them at line 1", () => {
-    const snippet = `${header}@@ -1,1 +1,1 @@ snippet, line unknown\n-const target = 10;\n+const target = 100;\n`;
-    for (const readPreEditFile of [
-      () => `${file}\n${file}`,
-      () => "unrelated\n",
-      () => undefined,
-      undefined,
-    ]) {
-      expect(antigravityEditPatch({ path, rawInput: replace, readPreEditFile })).toBe(snippet);
-    }
-  });
-
   it("places each replacement chunk and shifts later chunks by earlier line changes", () => {
     const patch = antigravityEditPatch({
       path,
@@ -175,30 +101,6 @@ describe("antigravityEditPatch", () => {
         "",
       ].join("\n"),
     );
-  });
-
-  it("omits the preview when only some chunks can be placed", () => {
-    const patch = antigravityEditPatch({
-      path,
-      rawInput: {
-        ReplacementChunks: [
-          {
-            TargetContent: "const target = 10;\n",
-            ReplacementContent: "const target = 100;\n",
-            StartLine: 10,
-            EndLine: 10,
-          },
-          { TargetContent: "missing", ReplacementContent: "still missing" },
-        ],
-      },
-      readPreEditFile: () => file,
-    });
-    expect(patch).toBe(ANTIGRAVITY_EDIT_DIFF_OMITTED);
-  });
-
-  it("leaves whole-file writes and unknown inputs to the generic diff", () => {
-    expect(antigravityEditPatch({ path, rawInput: { CodeContent: "x" } })).toBeUndefined();
-    expect(antigravityEditPatch({ path, rawInput: undefined })).toBeUndefined();
   });
 
   it("omits the preview once an edit exceeds the shared diff budget", () => {

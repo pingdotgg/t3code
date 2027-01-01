@@ -43,7 +43,11 @@ jobs:
           # Leave memory for the runner and package builds on the 8 GB runner.
           # The native TypeScript compiler uses Go's soft memory limit.
           GOMEMLIMIT: 4GiB
-        run: pnpm build
+        # Builds the projects one at a time first. In parallel, the larger ones
+        # together exceed the runner's memory. `pnpm build` then finds them up to date.
+        run: |
+          pnpm exec tsc -b tsconfig.packages.json --builders 1 --checkers 2
+          pnpm build
       - name: Create snapshot
         id: snapshot
-        run: pnpm exec pkg-pr-new publish --pnpm --comment=off ./packages/* ./packages/atom/* ./packages/ai/* ./packages/platform/* ./packages/sql/* ./packages/tools/*
+        run: pnpm exec pkg-pr-new publish --pnpm --comment=off ./packages/* ./packages/atom/* ./packages/ai/* ./packages/chat/* ./packages/platform/* ./packages/sql/* ./packages/tools/* ./packages/ui/*

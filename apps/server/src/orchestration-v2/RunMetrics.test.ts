@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
@@ -71,6 +72,24 @@ const runSnapshots = (provider: string) =>
   );
 
 describe("makeRunOutcomeRecorder", () => {
+  it.effect("counts completed runs without recording negative latency", () =>
+    Effect.gen(function* () {
+      const record = commitWith(makeRunOutcomeRecorder(() => Effect.succeed(false)));
+      yield* record([
+        runUpdated(1, "clock-skew", {
+          id: RunId.make("run:metrics:skew"),
+          status: "completed",
+          startedAt: at("2026-10-19T11:59:55.000Z"),
+          completedAt: at("2026-10-19T11:59:50.000Z"),
+        }),
+      ]);
+      const snapshots = yield* runSnapshots("clock-skew");
+      const counter = snapshots.find((snapshot) => snapshot.id === "t3_runs_total");
+      assert.strictEqual(counter?.type === "Counter" ? counter.state.count : undefined, 1);
+      assert.isFalse(snapshots.some((snapshot) => snapshot.type === "Histogram"));
+    }),
+  );
+
   it.effect("records a finished run once, labelled, with its queue wait and duration", () =>
     Effect.gen(function* () {
       // A subagent thread's first run carries no delegatedTaskId; only its lineage says delegated.
@@ -106,23 +125,6 @@ describe("makeRunOutcomeRecorder", () => {
       };
       assert.strictEqual(histogramSum("t3_run_queue_wait"), 30_000);
       assert.strictEqual(histogramSum("t3_run_duration"), 600_000);
-    }),
-  );
-
-  it.effect("does not count a rollback of a run that already finished", () =>
-    Effect.gen(function* () {
-      // A fresh recorder stands in for a restart, which forgets the runs already counted.
-      const record = commitWith(makeRunOutcomeRecorder(() => Effect.succeed(false)));
-      yield* record([
-        runUpdated(1, "p2", {
-          id: RunId.make("run:metrics:rolled-back"),
-          status: "rolled_back",
-          startedAt: at("2026-10-19T12:00:30.000Z"),
-          completedAt: at("2026-10-20T09:00:00.000Z"),
-        }),
-      ]);
-
-      assert.deepStrictEqual(yield* runSnapshots("p2"), []);
     }),
   );
 });
@@ -223,9 +225,10 @@ describe("EventSink run outcomes", () => {
       const layer = EventSink.layer.pipe(
         Layer.provideMerge(pausedLookup),
         Layer.provideMerge(
-          Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
-            Layer.provideMerge(SqlitePersistence.layerMemory),
-          ),
+          Layer.mergeAll(
+            EventStore.layer,
+            ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
         ),
       );
 

@@ -14,7 +14,7 @@ export const PREVIEW_MINI_PLAYER_CORNER_RADIUS = 12;
 // The mini-player shell straddles this webview at 47 and 49: above --z-sheet, under dialogs (50).
 export const PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX = 48;
 const PREVIEW_MINI_PLAYER_DEFAULT_BOX = { width: 320, height: 320 } as const;
-const PREVIEW_MINI_PLAYER_MIN_SIZE = { width: 240, height: 150 } as const;
+export const PREVIEW_MINI_PLAYER_MIN_SIZE = { width: 240, height: 150 } as const;
 
 export interface PreviewMiniPlayerFrame extends PreviewMiniPlayerPosition, PreviewMiniPlayerSize {}
 
@@ -108,10 +108,7 @@ const availableArea = (
 });
 
 const minimumPreviewMiniPlayerWidth = (source: PreviewMiniPlayerSize) =>
-  Math.max(
-    PREVIEW_MINI_PLAYER_MIN_SIZE.width,
-    (PREVIEW_MINI_PLAYER_MIN_SIZE.height * source.width) / source.height,
-  );
+  (PREVIEW_MINI_PLAYER_MIN_SIZE.height * source.width) / source.height;
 
 function fitPreviewMiniPlayerWidth(
   desiredWidth: number,
@@ -245,20 +242,32 @@ export function resolvePreviewMiniPlayerFrame(input: {
     availableArea(
       container,
       position && width ? { composer: obstacles.composer, detailsCard: null } : obstacles,
-      position && width ? spanOf(position.x, width) : null,
+      position && width
+        ? spanOf(clampToContainer(position, container, { width, height: 0 }).x, width)
+        : null,
     ),
     width ?? undefined,
   );
   const { detailsCard } = obstacles;
-  const anchored =
+  const anchor = (w: number) =>
     position ??
     (detailsCard
-      ? { x: detailsCard.right - size.width, y: detailsCard.bottom + PREVIEW_MINI_PLAYER_EDGE_GAP }
+      ? { x: detailsCard.right - w, y: detailsCard.bottom + PREVIEW_MINI_PLAYER_EDGE_GAP }
       : {
-          x: container.width - PREVIEW_MINI_PLAYER_EDGE_GAP - size.width,
+          x: container.width - PREVIEW_MINI_PLAYER_EDGE_GAP - w,
           y: PREVIEW_MINI_PLAYER_EDGE_GAP,
         });
-  return { ...clampPreviewMiniPlayerPosition(anchored, container, size, obstacles), ...size };
+  const place = (player: PreviewMiniPlayerSize): PreviewMiniPlayerFrame => ({
+    ...clampPreviewMiniPlayerPosition(anchor(player.width), container, player, obstacles),
+    ...player,
+  });
+  const frame = place(size);
+  if (width !== null || !overlapsObstacle(frame, size, container, obstacles)) return frame;
+  // A stored width keeps its size on purpose.
+  const area = availableArea(container, obstacles, spanOf(frame.x, size.width));
+  return area.height < PREVIEW_MINI_PLAYER_MIN_SIZE.height
+    ? frame
+    : place(fitPreviewMiniPlayerWidth(size.width, source, area));
 }
 
 export function resizePreviewMiniPlayer(input: {

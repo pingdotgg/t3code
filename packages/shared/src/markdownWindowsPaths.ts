@@ -1,4 +1,6 @@
 import type { Processor } from "unified";
+import { decodeString } from "micromark-util-decode-string";
+import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { isWindowsAbsolutePath } from "./path.ts";
 
 interface DestinationCompileContext {
@@ -11,13 +13,11 @@ function keepWindowsPathDestination(this: DestinationCompileContext, token: unkn
   const decoded = this.resume();
   const authored = this.sliceSerialize(token);
   const node = this.stack.at(-1);
-  // Character references still need decoding, so those destinations keep the parsed URL.
   if (node)
-    node.url = isWindowsAbsolutePath(authored) && !authored.includes("&") ? authored : decoded;
+    node.url = isWindowsAbsolutePath(authored)
+      ? decodeString(authored.replaceAll("\\", "\\\\"))
+      : decoded;
 }
-
-// A drive path that has not reached whitespace yet: `C:`, `C:\Users\me`, `C:/work`.
-const UNFINISHED_DRIVE_PATH = /(?:^|\W)[A-Za-z]:(?:[\\/]\S*)?$/;
 
 interface EscapeCompileContext {
   readonly stack: ReadonlyArray<{
@@ -41,6 +41,9 @@ function keepWindowsPathEscape(this: EscapeCompileContext) {
   const end = text.value.length - 1;
   if (UNFINISHED_DRIVE_PATH.test(text.value.slice(scan.wordStart, end))) {
     text.value = `${text.value.slice(0, end)}\\${text.value.slice(end)}`;
+  } else if (text.value[end] === ":") {
+    // An escaped colon (`C\:`) opts out of drive-path escaping for later escapes in this word.
+    scan.wordStart = text.value.length;
   }
   scan.scannedTo = text.value.length;
 }

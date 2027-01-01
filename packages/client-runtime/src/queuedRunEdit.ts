@@ -1,3 +1,5 @@
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 /**
  * A queued-message edit ends on save, cancel, or when its run leaves the queue.
  * The store owns one watcher per edit, so "run left the queue" is handled exactly
@@ -66,10 +68,15 @@ export function resolveQueuedEditExit(input: {
  * can. An open question takes the composer over for its answer, so an edit
  * begun then would happen out of sight and could be sent before it is seen.
  */
-export function queuedRunEditBlockedReason(input: {
-  readonly openQuestionCount: number;
-}): string | null {
-  return input.openQuestionCount > 0 ? "Answer the question to edit queued messages" : null;
+export function queuedRunEditBlockedReason(
+  input: {
+    readonly openQuestionCount: number;
+  },
+  resolve: M = mSource,
+): string | null {
+  return input.openQuestionCount > 0
+    ? resolve(msg("Answer the question to edit queued messages"))
+    : null;
 }
 
 interface ExitWatch<E> {
@@ -101,6 +108,8 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
   );
   // Each begin creates a new watch, so the watch is the edit's identity.
   const watches = new Map<string, ExitWatch<E>>();
+
+  const isSaving = (threadKey: string) => threadKey in registry.get(savingAtom);
 
   const setSaving = (threadKey: string, saving: boolean) => {
     const current = registry.get(savingAtom);
@@ -159,9 +168,10 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
     savingAtom,
     get,
     /**
-     * Starts an edit, replacing any edit already open on the thread. When the
-     * run leaves the queue the edit is removed and `onRunLeftQueue` receives
-     * it; if the run already left, that happens immediately.
+     * Starts an edit, replacing any edit already open on the thread. Returns
+     * false without changing state while a save is in flight. When the run
+     * leaves the queue the edit is removed and `onRunLeftQueue` receives it; if
+     * the run already left, that happens immediately.
      */
     begin(
       threadKey: string,
@@ -170,20 +180,25 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
         readonly runs: QueuedRunsAtom;
         readonly onRunLeftQueue: (threadKey: string, edit: E) => void;
       },
-    ) {
+    ): boolean {
+      if (isSaving(threadKey)) return false;
       stopWatch(threadKey);
       write(threadKey, edit);
       const next: ExitWatch<E> = { ...watch, runId: edit.runId, cancel: null };
       watches.set(threadKey, next);
       subscribe(threadKey, next);
+      return true;
     },
     update(threadKey: string, f: (edit: E) => E) {
       const edit = get(threadKey);
       if (edit !== null) write(threadKey, f(edit));
     },
-    end(threadKey: string) {
+    /** Ends the open edit, or returns false without changing state while a save is in flight. */
+    end(threadKey: string): boolean {
+      if (isSaving(threadKey)) return false;
       stopWatch(threadKey);
       write(threadKey, null);
+      return true;
     },
     /**
      * Claims the open edit for a save, or returns null when there is no edit
@@ -193,15 +208,14 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
      */
     startSave(threadKey: string): FinishQueuedRunEditSave | null {
       const watch = watches.get(threadKey);
-      if (watch === undefined || threadKey in registry.get(savingAtom)) return null;
+      if (watch === undefined || isSaving(threadKey)) return null;
       setSaving(threadKey, true);
       unsubscribe(watch);
       let settled = false;
       return (succeeded) => {
-        if (!settled) {
-          settled = true;
-          setSaving(threadKey, false);
-        }
+        if (settled) return false;
+        settled = true;
+        setSaving(threadKey, false);
         if (watches.get(threadKey) !== watch) return false;
         if (succeeded) {
           stopWatch(threadKey);

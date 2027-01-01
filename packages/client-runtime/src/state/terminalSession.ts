@@ -9,6 +9,7 @@ import type {
 import { DEFAULT_MAX_TERMINAL_BUFFER_BYTES } from "@t3tools/contracts";
 import {
   appendOutput,
+  clearOutput,
   EMPTY_TERMINAL_OUTPUT_STATE,
   resetOutput,
   type TerminalOutputState,
@@ -17,6 +18,7 @@ import {
 export {
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   readTerminalOutputUpdate,
+  terminalOutputReplay,
   terminalOutputText,
   type TerminalOutputCursor,
   type TerminalOutputState,
@@ -32,6 +34,8 @@ export interface TerminalGrid {
 
 export interface TerminalSessionState {
   readonly summary: TerminalSummary | null;
+  readonly pid: number | null;
+  readonly supportsConditionalWrites: boolean;
   readonly output: TerminalOutputState;
   /** Null when the server predates shared terminal geometry. */
   readonly grid: TerminalGrid | null;
@@ -41,9 +45,14 @@ export interface TerminalSessionState {
   readonly updatedAt: string | null;
   readonly version: number;
   readonly lifecycleVersion: number;
+  readonly attachGeneration: number;
+  readonly sessionGeneration: string | null;
+  readonly lastSequence: number | null;
 }
 
 export interface TerminalBufferState {
+  readonly pid: number | null;
+  readonly supportsConditionalWrites: boolean;
   readonly output: TerminalOutputState;
   readonly grid: TerminalGrid | null;
   readonly status: TerminalSessionSnapshot["status"] | "closed";
@@ -51,6 +60,9 @@ export interface TerminalBufferState {
   readonly updatedAt: string | null;
   readonly version: number;
   readonly lifecycleVersion: number;
+  readonly attachGeneration: number;
+  readonly sessionGeneration: string | null;
+  readonly lastSequence: number | null;
 }
 
 export interface KnownTerminalSessionTarget {
@@ -73,6 +85,8 @@ export function selectRunningSubprocessTerminalIds(
 }
 
 export const EMPTY_TERMINAL_BUFFER_STATE = Object.freeze<TerminalBufferState>({
+  pid: null,
+  supportsConditionalWrites: false,
   output: EMPTY_TERMINAL_OUTPUT_STATE,
   grid: null,
   status: "closed",
@@ -80,10 +94,15 @@ export const EMPTY_TERMINAL_BUFFER_STATE = Object.freeze<TerminalBufferState>({
   updatedAt: null,
   version: 0,
   lifecycleVersion: 0,
+  attachGeneration: 0,
+  sessionGeneration: null,
+  lastSequence: null,
 });
 
 export const EMPTY_TERMINAL_SESSION_STATE = Object.freeze<TerminalSessionState>({
   summary: null,
+  pid: null,
+  supportsConditionalWrites: false,
   output: EMPTY_TERMINAL_OUTPUT_STATE,
   grid: null,
   status: "closed",
@@ -92,6 +111,9 @@ export const EMPTY_TERMINAL_SESSION_STATE = Object.freeze<TerminalSessionState>(
   updatedAt: null,
   version: 0,
   lifecycleVersion: 0,
+  attachGeneration: 0,
+  sessionGeneration: null,
+  lastSequence: null,
 });
 
 let terminalAttachGeneration = 0;
@@ -107,19 +129,29 @@ export function nextTerminalAttachSeedState(): TerminalBufferState {
   };
 }
 
+function nextSequence(current: number | null, sequence: number | undefined): number | null {
+  if (sequence === undefined) return current;
+  return current === null || sequence > current ? sequence : current;
+}
+
 function terminalBufferStateFromSnapshot(
   snapshot: TerminalSessionSnapshot,
   maxBufferBytes: number,
   current: TerminalBufferState = EMPTY_TERMINAL_BUFFER_STATE,
 ): TerminalBufferState {
   return {
-    output: resetOutput(current.output, snapshot.history, maxBufferBytes),
+    pid: snapshot.pid,
+    supportsConditionalWrites: snapshot.supportsConditionalWrites === true,
+    output: resetOutput(current.output, snapshot, maxBufferBytes),
     grid: nextGrid(current.grid, snapshot),
     status: snapshot.status,
-    error: null,
+    error: snapshot.error ?? null,
     updatedAt: snapshot.updatedAt,
     version: current.version + 1,
     lifecycleVersion: current.lifecycleVersion,
+    attachGeneration: current.attachGeneration + 1,
+    sessionGeneration: snapshot.sessionGeneration ?? null,
+    lastSequence: snapshot.sequence ?? null,
   };
 }
 
@@ -145,6 +177,8 @@ export function combineTerminalSessionState(
 ): TerminalSessionState {
   return {
     summary,
+    pid: buffer.pid,
+    supportsConditionalWrites: buffer.supportsConditionalWrites,
     output: buffer.output,
     grid: buffer.grid,
     status: buffer.version > 0 ? buffer.status : (summary?.status ?? buffer.status),
@@ -153,6 +187,9 @@ export function combineTerminalSessionState(
     updatedAt: latestTimestamp(summary?.updatedAt ?? null, buffer.updatedAt),
     version: buffer.version,
     lifecycleVersion: buffer.lifecycleVersion,
+    attachGeneration: buffer.attachGeneration,
+    sessionGeneration: buffer.sessionGeneration,
+    lastSequence: buffer.lastSequence,
   };
 }
 
@@ -166,8 +203,35 @@ export function applyTerminalAttachStreamEvent(
       if (current.version === 0) {
         return terminalBufferStateFromSnapshot(event.snapshot, maxBufferBytes, current);
       }
-      // A later snapshot is a new server attachment, as after a socket reconnect. It starts a
-      // new generation because viewers replay their measured grid once per generation.
+      if (
+        event.snapshot.incremental === true &&
+        event.snapshot.sessionGeneration !== undefined &&
+        current.sessionGeneration === event.snapshot.sessionGeneration
+      ) {
+        const alreadyApplied =
+          event.snapshot.sequence !== undefined &&
+          current.lastSequence !== null &&
+          event.snapshot.sequence <= current.lastSequence;
+        return {
+          ...current,
+          pid: event.snapshot.pid,
+          supportsConditionalWrites: event.snapshot.supportsConditionalWrites === true,
+          output:
+            !alreadyApplied && event.snapshot.history.length > 0
+              ? appendOutput(current.output, event.snapshot.history, maxBufferBytes)
+              : current.output,
+          grid: nextGrid(current.grid, event.snapshot),
+          status: event.snapshot.status,
+          error: event.snapshot.error ?? null,
+          updatedAt: event.snapshot.updatedAt,
+          version: current.version + 1,
+          attachGeneration: current.attachGeneration + 1,
+          sessionGeneration: event.snapshot.sessionGeneration,
+          lastSequence: nextSequence(current.lastSequence, event.snapshot.sequence),
+        };
+      }
+      // A later full snapshot is a new server attachment, as after a socket reconnect or eviction.
+      // It starts a new generation because viewers replay their measured grid once per generation.
       const reattached = {
         ...current,
         output: { ...current.output, generation: ++terminalAttachGeneration },
@@ -183,19 +247,30 @@ export function applyTerminalAttachStreamEvent(
         lifecycleVersion: current.lifecycleVersion + 1,
       };
     case "output":
+      if (
+        event.sequence !== undefined &&
+        current.lastSequence !== null &&
+        event.sequence <= current.lastSequence
+      ) {
+        return current;
+      }
       return {
         ...current,
         output: appendOutput(current.output, event.data, maxBufferBytes),
         status: current.status === "closed" ? "running" : current.status,
         error: null,
         version: current.version + 1,
+        lastSequence: nextSequence(current.lastSequence, event.sequence),
       };
     case "cleared":
       return {
         ...current,
-        output: resetOutput(current.output, "", maxBufferBytes),
+        output: clearOutput(current.output, maxBufferBytes, event.pendingControlSequence),
         error: null,
         version: current.version + 1,
+        // Clear rotates the server's generation; drop the old token until the next snapshot.
+        sessionGeneration: null,
+        lastSequence: null,
       };
     case "exited":
       return {
@@ -210,6 +285,8 @@ export function applyTerminalAttachStreamEvent(
         status: "closed",
         error: null,
         version: current.version + 1,
+        sessionGeneration: null,
+        lastSequence: null,
       };
     case "error":
       return {

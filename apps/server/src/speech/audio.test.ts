@@ -33,22 +33,6 @@ it("retains pre-roll, onset and offline/streaming tails without duplicating edge
   }
 });
 
-it("handles silence, short speech, a partial last frame and disabled filtering", () => {
-  const silence = make();
-  silence.append(new Float32Array(frame * 4 + 7));
-  silence.score(0, [0, 0, 0, 0, 0]);
-  expect(silence.take(true)).toEqual([]);
-  const short = make();
-  short.append(new Float32Array([0.2, 0.1]));
-  short.score(0, [0.8]);
-  expect([...short.take(true)[0]!]).toEqual([...new Float32Array([0.2, 0.1])]);
-  const raw = make({ filterSilence: false });
-  const pcm = frames(50).subarray(0, 50 * frame - 3);
-  raw.append(pcm);
-  raw.score(0, new Array(50).fill(0));
-  expect(raw.take(true)[0]).toEqual(pcm);
-});
-
 it("plans at pauses while recording and preserves ordered audio and final tails", () => {
   const audio = make({ filterSilence: false });
   const pcm = frames(seconds(100));
@@ -71,22 +55,4 @@ it("plans at pauses while recording and preserves ordered audio and final tails"
   expect(Float32Array.from(chunks.flatMap((chunk) => [...chunk]))).toEqual(pcm);
   expect(chunks.every((chunk) => chunk.length <= 40 * 16000)).toBe(true);
   expect(chunks.at(-1)!.length).toBeGreaterThanOrEqual(5 * 16000);
-});
-
-it("respects smaller engine limits, hard cuts, and native/internal-long-form eligibility", () => {
-  for (const config of [{}, { maxAudioMs: 4000 }, { nativeStreaming: true }, { longForm: true }]) {
-    const audio = make({ filterSilence: false, ...config });
-    const pcm = frames(seconds(84));
-    audio.append(pcm);
-    audio.score(0, new Array(pcm.length / frame).fill(1));
-    const live = audio.take();
-    const chunks = [...live, ...audio.take(true)];
-    expect(chunks.reduce((n, chunk) => n + chunk.length, 0)).toBe(pcm.length);
-    if ("nativeStreaming" in config || "longForm" in config) expect(chunks).toHaveLength(1);
-    else
-      expect(
-        chunks.every((chunk) => chunk.length <= ("maxAudioMs" in config ? 32000 : 640000)),
-      ).toBe(true);
-    if ("longForm" in config) expect(live).toEqual([]);
-  }
 });

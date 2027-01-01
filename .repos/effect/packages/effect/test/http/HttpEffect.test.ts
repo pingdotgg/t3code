@@ -1,8 +1,8 @@
 import { describe, it, test } from "@effect/vitest"
-import { deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { Cause, Context, Effect, Exit, Option, References, Scope, Stream, Tracer } from "effect"
+import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
+import { Cause, Context, Effect, ErrorReporter, Exit, Option, References, Schema, Scope, Stream, Tracer } from "effect"
 import { identity } from "effect/Function"
-import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerRespondable, HttpServerResponse } from "effect/http"
 import * as Layer from "effect/Layer"
 
 const TestValue = Context.Reference<number>("test/TestValue", { defaultValue: () => 0 })
@@ -67,6 +67,85 @@ describe("HttpEffect", () => {
       Effect.provideService(References.TracerEnabled, false)
     )
   })
+
+  it.effect.each(["app fails", "middleware skips the app"] as const)(
+    "runs a failing pre-response handler once and sends a 500 when the %s",
+    (outcome) => {
+      const request = HttpServerRequest.fromWeb(new Request("http://localhost:3000/"))
+      let calls = 0
+      const sent: Array<number> = []
+      const hook = HttpEffect.appendPreResponseHandler(() => {
+        calls++
+        throw new Error("hook failed")
+      })
+      return Effect.gen(function*() {
+        yield* HttpEffect.toHandled(
+          outcome === "app fails"
+            ? Effect.andThen(hook, Effect.fail("app failed"))
+            : Effect.succeed(HttpServerResponse.empty()),
+          (_request, response) =>
+            Effect.sync(() => {
+              sent.push(response.status)
+            }),
+          outcome === "middleware skips the app"
+            ? () => Effect.as(hook, HttpServerResponse.empty({ status: 429 }))
+            : identity
+        )
+        deepStrictEqual([calls, sent], [1, [500]])
+      }).pipe(
+        Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+        Effect.provideService(References.TracerEnabled, false)
+      )
+    }
+  )
+
+  it.effect.each(["plain", "failure", "stream"] as const)(
+    "a disabled, untransferred request scope stays open until the host closes it: %s",
+    (responseKind) =>
+      Effect.gen(function*() {
+        let requestScope!: Scope.Closeable
+        let response!: HttpServerResponse.HttpServerResponse
+        const exits: Array<Exit.Exit<unknown, unknown>> = []
+        const handledExit = yield* HttpEffect.toHandled(
+          Effect.gen(function*() {
+            requestScope = (yield* Effect.scope) as Scope.Closeable
+            HttpEffect.scopeDisableClose(requestScope)
+            yield* Effect.addFinalizer((exit) =>
+              Effect.sync(() => {
+                exits.push(exit)
+              })
+            )
+            if (responseKind === "failure") return yield* Effect.fail(new Error("handler failed"))
+            return responseKind === "stream"
+              ? HttpServerResponse.stream(Stream.make("body").pipe(Stream.encodeText))
+              : HttpServerResponse.text("body")
+          }),
+          (_, handled) =>
+            Effect.sync(() => {
+              response = handled
+            })
+        ).pipe(Effect.exit)
+        strictEqual(Exit.isFailure(handledExit), responseKind === "failure")
+        deepStrictEqual(exits, [])
+        strictEqual(response.status, responseKind === "failure" ? 500 : 200)
+        if (responseKind === "stream") {
+          assertTrue(response.body._tag === "Stream")
+          strictEqual(yield* Stream.mkString(Stream.decodeText(response.body.stream)), "body")
+          deepStrictEqual(exits, [])
+        }
+        const hostExit = Exit.fail(new Error("host background work failed"))
+        yield* Scope.close(requestScope, hostExit)
+        deepStrictEqual(exits, [hostExit])
+        yield* Scope.close(requestScope, Exit.void)
+        deepStrictEqual(exits, [hostExit])
+      }).pipe(
+        Effect.provideService(
+          HttpServerRequest.HttpServerRequest,
+          HttpServerRequest.fromWeb(new Request("http://localhost:3000/"))
+        ),
+        Effect.provideService(References.TracerEnabled, false)
+      )
+  )
 
   describe("toWebHandler", () => {
     test("skips the server span with the default tracer", async () => {
@@ -253,6 +332,130 @@ describe("HttpEffect", () => {
       strictEqual(streamFinalized < handlerFinalized, true)
     })
 
+    test("a streamed body that exits during the request closes the request scope after the request ends", async () => {
+      const events: Array<string> = []
+      let scopeExit: Exit.Exit<unknown, unknown> | undefined
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options)
+          const end = span.end.bind(span)
+          span.end = (endTime, exit) => {
+            events.push("span ended")
+            end(endTime, exit)
+          }
+          return span
+        }
+      })
+      const controller = new AbortController()
+      // A pre-aborted signal interrupts the body while the response is still being handled.
+      controller.abort()
+      const handler = HttpEffect.toWebHandler(Effect.gen(function*() {
+        yield* Effect.addFinalizer((exit) =>
+          Effect.sync(() => {
+            events.push("scope closed")
+            scopeExit = exit
+          })
+        )
+        return HttpServerResponse.stream(Stream.make("body").pipe(Stream.encodeText))
+      }))
+
+      await handler(
+        new Request("http://localhost:3000/", { signal: controller.signal }),
+        Context.make(Tracer.Tracer, tracer)
+      )
+
+      deepStrictEqual(events, ["span ended", "scope closed"])
+      strictEqual(scopeExit !== undefined && Exit.hasInterrupts(scopeExit), true)
+    })
+
+    test("a streamed body that exits before middleware finishes closes the request scope after the middleware", async () => {
+      const events: Array<string> = []
+      let release!: () => void
+      const released = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const handler = HttpEffect.toWebHandler(
+        Effect.gen(function*() {
+          yield* Effect.addFinalizer(() => Effect.sync(() => events.push("scope closed")))
+          return HttpServerResponse.stream(Stream.make("body").pipe(Stream.encodeText))
+        }),
+        (app) =>
+          Effect.tap(app, () =>
+            Effect.promise(() => released).pipe(
+              Effect.andThen(Effect.sync(() => events.push("middleware finished")))
+            ))
+      )
+
+      const response = await handler(new Request("http://localhost:3000/"))
+      strictEqual(await response.text(), "body")
+      release()
+      await new Promise<void>((resolve) => {
+        const deadline = Date.now() + 1000
+        const poll = () => events.length === 2 || Date.now() > deadline ? resolve() : setImmediate(poll)
+        poll()
+      })
+
+      deepStrictEqual(events, ["middleware finished", "scope closed"])
+    })
+
+    test("a streamed body closes the request scope after the handler disables closing", async () => {
+      let finalized = false
+      const handler = HttpEffect.toWebHandler(Effect.gen(function*() {
+        HttpEffect.scopeDisableClose(yield* Effect.scope)
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            finalized = true
+          })
+        )
+        return HttpServerResponse.stream(Stream.make("body").pipe(Stream.encodeText))
+      }))
+
+      const response = await handler(new Request("http://localhost:3000/"))
+      strictEqual(await response.text(), "body")
+
+      strictEqual(finalized, true)
+    })
+
+    test("a transferred body keeps its first exit when a later transfer succeeds before the request ends", async () => {
+      let release!: () => void
+      const released = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const failure = new Error("body failed")
+      let scopeExit: Exit.Exit<unknown, unknown> | undefined
+      const handler = HttpEffect.toWebHandler(
+        Effect.gen(function*() {
+          yield* Effect.addFinalizer((exit) =>
+            Effect.sync(() => {
+              scopeExit = exit
+            })
+          )
+          // A helper transfers a failing body, an outer layer recovers it, and the web
+          // handler transfers the recovered response again.
+          const transferred = HttpEffect.scopeTransferToStream(HttpServerResponse.stream(Stream.fail(failure)))
+          const failing = transferred.body._tag === "Stream" ? transferred.body.stream : Stream.empty
+          return HttpServerResponse.stream(
+            Stream.catchCause(failing, () => Stream.make("fallback").pipe(Stream.encodeText))
+          )
+        }),
+        (app) => Effect.tap(app, () => Effect.promise(() => released))
+      )
+
+      const response = await handler(new Request("http://localhost:3000/"))
+      strictEqual(await response.text(), "fallback")
+      release()
+      await new Promise<void>((resolve) => {
+        const deadline = Date.now() + 1000
+        const poll = () => scopeExit !== undefined || Date.now() > deadline ? resolve() : setImmediate(poll)
+        poll()
+      })
+
+      strictEqual(
+        scopeExit !== undefined && Exit.isFailure(scopeExit) && Cause.squash(scopeExit.cause) === failure,
+        true
+      )
+    })
+
     test("streaming HEAD closes the request scope", async () => {
       let finalized = false
       const handler = HttpEffect.toWebHandler(Effect.gen(function*() {
@@ -348,6 +551,30 @@ describe("HttpEffect", () => {
     })
   })
 
+  test("reports a failed cause without the built-in client errors", async () => {
+    const schemaError = Effect.runSync(Effect.flip(Schema.decodeUnknownEffect(Schema.Number)("abc")))
+    const respondable = Object.assign(new Cause.NoSuchElementError("respondable"), {
+      [HttpServerRespondable.symbol]: () => Effect.succeed(HttpServerResponse.empty({ status: 409 }))
+    })
+    const reported: Array<string> = []
+    let seen: Cause.Cause<unknown> | undefined
+    const { dispose, handler } = HttpEffect.toWebHandlerLayer(
+      Effect.failCause(Cause.fromReasons<unknown>([
+        Cause.makeFailReason(schemaError),
+        Cause.makeFailReason(new Cause.NoSuchElementError()),
+        Cause.makeFailReason(respondable),
+        Cause.makeFailReason("boom")
+      ])),
+      ErrorReporter.layer([ErrorReporter.make(({ error }) => reported.push(error.message))]),
+      // The middleware propagates the cause, so both reporting paths see it.
+      { middleware: (app) => Effect.tapCause(app, (cause) => Effect.sync(() => seen = cause)) }
+    )
+    await handler(new Request("http://localhost/"))
+    await dispose()
+    deepStrictEqual(reported, ["respondable", "boom"])
+    assertTrue(seen!.reasons.some((reason) => reason._tag === "Fail" && reason.error === schemaError))
+  })
+
   test("custom context", async () => {
     const Env = Context.Reference<{ foo: string }>("Env", {
       defaultValue: () => ({ foo: "bar" })
@@ -382,7 +609,26 @@ describe("HttpEffect", () => {
       await dispose()
     })
 
-    test("a failing layer rejects every request without an unhandled rejection", async () => {
+    test("ready and early requests wait for an asynchronous layer build", async () => {
+      const gate = Promise.withResolvers<void>()
+      const { dispose, handler, ready } = HttpEffect.toWebHandlerLayer(
+        Effect.map(TestValue, (value) => HttpServerResponse.text(String(value))),
+        Layer.effect(TestValue, Effect.as(Effect.promise(() => gate.promise), 420))
+      )
+      let isReady = false
+      const readied = ready().then(() => {
+        isReady = true
+      })
+      const response = handler(new Request("http://localhost:3000/"))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      strictEqual(isReady, false)
+      gate.resolve()
+      await readied
+      strictEqual(await (await response).text(), "420")
+      await dispose()
+    })
+
+    test("a failing layer rejects ready and every request without an unhandled rejection", async () => {
       const unhandled: Array<unknown> = []
       const onUnhandled = (reason: unknown) => {
         unhandled.push(reason)
@@ -390,11 +636,12 @@ describe("HttpEffect", () => {
       process.on("unhandledRejection", onUnhandled)
       try {
         const error = new Error("boom")
-        const { handler } = HttpEffect.toWebHandlerLayer(
+        const { handler, ready } = HttpEffect.toWebHandlerLayer(
           Effect.succeed(HttpServerResponse.empty()),
           Layer.effectDiscard(Effect.fail(error))
         )
         await new Promise((resolve) => setTimeout(resolve, 0))
+        strictEqual(await ready().then(() => undefined, (cause) => cause), error)
         for (let i = 0; i < 2; i++) {
           const rejected = await handler(new Request("http://localhost:3000/")).then(
             () => undefined,

@@ -14,23 +14,21 @@ import {
   Terminal
 } from "effect"
 import { Prompt } from "effect/cli"
+import { TestTerminal } from "effect/testing"
 import { afterEach, vi } from "vitest"
-import * as MockTerminal from "./services/MockTerminal.ts"
+import { withIgnoredProperties } from "../utils/structFields.ts"
 
 const FileSystemLayer = FileSystem.layerNoop({})
 const PathLayer = Path.layer
-const TerminalLayer = MockTerminal.layer
 
 // Styling assertions assume a color-capable terminal, independent of the test
 // process environment.
 const ThemeLayer = Layer.succeed(Prompt.Theme, Prompt.makeTheme({ colors: true }))
 
-const TestLayer = Layer.mergeAll(
-  FileSystemLayer,
-  PathLayer,
-  TerminalLayer,
-  ThemeLayer
-)
+const makeTestLayer = (options?: TestTerminal.TestTerminal.Options) =>
+  Layer.mergeAll(FileSystemLayer, PathLayer, TestTerminal.layer(options), ThemeLayer)
+
+const TestLayer = makeTestLayer()
 const Action = Data.taggedEnum<Prompt.ActionDefinition>()
 
 const escape = String.fromCharCode(27)
@@ -91,13 +89,13 @@ describe("Prompt colors", () => {
 
   it.effect("omits styles when the context theme disables colors", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
       yield* Prompt.run(Prompt.Select({
         message: "Choose a color",
         choices: [{ title: "Blue", value: "blue" }]
       }))
 
-      const output = (yield* MockTerminal.displayLines).join("\n")
+      const output = (yield* TestTerminal.output).join("\n")
       assert.include(output, "Choose a color")
       assert.notMatch(output, new RegExp(`${escape}\\[[0-9;]*m`))
     }).pipe(
@@ -113,10 +111,10 @@ describe("Prompt.Date", () => {
         { year: 2024, month: 1, day: 11, hour: 12 },
         { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true }
       ))
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "YY Do A" }))
-      const output = (yield* MockTerminal.displayLines).map(String).join("\n")
+      const output = (yield* TestTerminal.output).map(String).join("\n")
 
       assert.include(output, "24 11th PM")
     }).pipe(Effect.provide(TestLayer)))
@@ -124,10 +122,9 @@ describe("Prompt.Date", () => {
   it.effect("starts a fresh typed buffer when Tab advances to the next field", () =>
     Effect.gen(function*() {
       const initial = new Date(2024, 0, 1, 12)
-      yield* MockTerminal.inputText("1")
-      yield* MockTerminal.inputKey("tab")
-      yield* MockTerminal.inputText("5")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("1")
+      yield* TestTerminal.inputKey("tab")
+      yield* TestTerminal.inputText("5\n")
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "MM-DD" }))
 
@@ -137,11 +134,10 @@ describe("Prompt.Date", () => {
   it.effect("starts a fresh typed buffer when Tab wraps to the first field", () =>
     Effect.gen(function*() {
       const initial = new Date(2024, 0, 1, 12)
-      yield* MockTerminal.inputKey("tab")
-      yield* MockTerminal.inputText("1")
-      yield* MockTerminal.inputKey("tab")
-      yield* MockTerminal.inputText("5")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("tab")
+      yield* TestTerminal.inputText("1")
+      yield* TestTerminal.inputKey("tab")
+      yield* TestTerminal.inputText("5\n")
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "DD-MM" }))
 
@@ -151,8 +147,7 @@ describe("Prompt.Date", () => {
   it.effect("accumulates multiple digits while staying in the same field", () =>
     Effect.gen(function*() {
       const initial = new Date(2024, 0, 1, 12)
-      yield* MockTerminal.inputText("15")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("15\n")
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "DD" }))
 
@@ -162,10 +157,9 @@ describe("Prompt.Date", () => {
   it.effect("starts a fresh typed buffer when Tab wraps a single editable field", () =>
     Effect.gen(function*() {
       const initial = new Date(2024, 0, 1, 12)
-      yield* MockTerminal.inputText("1")
-      yield* MockTerminal.inputKey("tab")
-      yield* MockTerminal.inputText("5")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("1")
+      yield* TestTerminal.inputKey("tab")
+      yield* TestTerminal.inputText("5\n")
 
       const result = yield* Prompt.run(Prompt.Date({ message: "When", initial, dateMask: "DD" }))
 
@@ -199,6 +193,17 @@ describe("Prompt.succeed", () => {
 })
 
 describe("Prompt.all", () => {
+  it.effect("collects enumerable symbol fields and ignores hidden or inherited prompts", () =>
+    Effect.gen(function*() {
+      const key = Symbol("value")
+      const result = yield* Prompt.all(withIgnoredProperties({
+        name: Prompt.succeed("value"),
+        [key]: Prompt.succeed(1)
+      }))
+
+      assert.deepStrictEqual(result, { name: "value", [key]: 1 })
+    }).pipe(Effect.provide(TestLayer)))
+
   it.effect("supports an empty record", () =>
     Effect.gen(function*() {
       const result = yield* Prompt.all({})
@@ -217,7 +222,7 @@ describe("Prompt.Int", () => {
     Effect.gen(function*() {
       const prompt = Prompt.Int({ message: "Count", default: 42 })
 
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, 42)
@@ -227,8 +232,7 @@ describe("Prompt.Int", () => {
     Effect.gen(function*() {
       const prompt = Prompt.Int({ message: "Count", default: 4 })
 
-      yield* MockTerminal.inputText("2")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("2\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, 42)
@@ -238,37 +242,52 @@ describe("Prompt.Int", () => {
     Effect.gen(function*() {
       const prompt = Prompt.Int({ message: "Count", default: 42 })
 
-      yield* MockTerminal.inputKey("u", { ctrl: true })
-      yield* MockTerminal.inputText("7")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("u", { ctrl: true })
+      yield* TestTerminal.inputText("7\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, 7)
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("preserves the sign of a negative integer with a leading zero", () =>
+    Effect.gen(function*() {
+      yield* TestTerminal.inputText("-07\n")
+
+      const value = yield* Prompt.run(Prompt.Int({ message: "Count" }))
+
+      assert.strictEqual(value, -7)
     }).pipe(Effect.provide(TestLayer)))
 })
 
 describe("Prompt.Number", () => {
   it.effect("preserves a leading zero in the fractional part", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputText("0.05")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("0.05\n")
 
       const value = yield* Prompt.run(Prompt.Number({ message: "Rate" }))
 
       assert.strictEqual(value, 0.05)
     }).pipe(Effect.provide(TestLayer)))
 
+  it.effect("accepts a negative value between -1 and 0", () =>
+    Effect.gen(function*() {
+      yield* TestTerminal.inputText("-0.05\n")
+
+      const value = yield* Prompt.run(Prompt.Number({ message: "Rate" }))
+
+      assert.strictEqual(value, -0.05)
+    }).pipe(Effect.provide(TestLayer)))
+
   it.effect("renders appended input without literal parsed", () =>
     Effect.gen(function*() {
       const prompt = Prompt.Number({ message: "Rate" })
 
-      yield* MockTerminal.inputText("12.5")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("12.5\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, 12.5)
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const rendered = frames.join("\n")
 
@@ -280,10 +299,9 @@ describe("Prompt.Number", () => {
     Effect.gen(function*() {
       const prompt = Prompt.Number({ message: "Rate" })
 
-      yield* MockTerminal.inputText("12.5")
-      yield* MockTerminal.inputKey("u", { ctrl: true })
-      yield* MockTerminal.inputText("7.25")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("12.5")
+      yield* TestTerminal.inputKey("u", { ctrl: true })
+      yield* TestTerminal.inputText("7.25\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, 7.25)
@@ -293,17 +311,17 @@ describe("Prompt.Number", () => {
 describe("Prompt.String", () => {
   it.effect("renders the default prompt theme", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(Prompt.String({ message: "Name" }))
 
-      const frames = toFrames(yield* MockTerminal.displayLines)
+      const frames = toFrames(yield* TestTerminal.output)
       assert.include(frames[0] ?? "", "? Name")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders the prompt theme from context", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(Prompt.String({ message: "Name" })).pipe(
         Effect.provideService(
@@ -317,15 +335,14 @@ describe("Prompt.String", () => {
         )
       )
 
-      const frames = toFrames(yield* MockTerminal.displayLines)
+      const frames = toFrames(yield* TestTerminal.output)
       assert.include(frames[0] ?? "", "! Name >")
       assert.include(frames.at(-1) ?? "", "+ Name ~")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders theme colors from context with per-prompt overrides", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputText("A")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("A\n")
 
       yield* Prompt.run(Prompt.String({
         message: "Name",
@@ -343,7 +360,7 @@ describe("Prompt.String", () => {
         )
       )
 
-      const output = toRawFrames(yield* MockTerminal.displayLines).join("\n")
+      const output = toRawFrames(yield* TestTerminal.output).join("\n")
       assert.include(output, `${escape}[35m?`)
       assert.include(output, `${escape}[34m›`)
       assert.include(output, `${escape}[33m✔`)
@@ -353,11 +370,9 @@ describe("Prompt.String", () => {
 
   it.effect("renders validation errors with the theme error color", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputText("bad")
-      yield* MockTerminal.inputKey("enter")
-      yield* MockTerminal.inputKey("u", { ctrl: true })
-      yield* MockTerminal.inputText("ok")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("bad\n")
+      yield* TestTerminal.inputKey("u", { ctrl: true })
+      yield* TestTerminal.inputText("ok\n")
 
       yield* Prompt.run(Prompt.String({
         message: "Name",
@@ -365,7 +380,7 @@ describe("Prompt.String", () => {
         theme: { errorColor: `${escape}[35m` }
       }))
 
-      const output = toRawFrames(yield* MockTerminal.displayLines).join("\n")
+      const output = toRawFrames(yield* TestTerminal.output).join("\n")
       assert.include(output, `${escape}[35m›`)
       assert.include(output, `${escape}[35mbad`)
       assert.notInclude(output, `${escape}[31m›`)
@@ -373,14 +388,14 @@ describe("Prompt.String", () => {
 
   it.effect("omits spacing for empty theme symbols", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(Prompt.String({
         message: "Name",
         theme: { prefix: "", pointerSmall: "" }
       }))
 
-      const frames = toFrames(yield* MockTerminal.displayLines)
+      const frames = toFrames(yield* TestTerminal.output)
       assert.strictEqual(frames[0], "Name")
     }).pipe(Effect.provide(TestLayer)))
 
@@ -391,8 +406,7 @@ describe("Prompt.String", () => {
         default: "Jane"
       })
 
-      yield* MockTerminal.inputText(" Doe")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText(" Doe\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "Jane Doe")
@@ -405,10 +419,9 @@ describe("Prompt.String", () => {
         default: "Jane"
       })
 
-      yield* MockTerminal.inputText(" Doe")
-      yield* MockTerminal.inputKey("u", { ctrl: true })
-      yield* MockTerminal.inputText("John")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText(" Doe")
+      yield* TestTerminal.inputKey("u", { ctrl: true })
+      yield* TestTerminal.inputText("John\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "John")
@@ -421,10 +434,9 @@ describe("Prompt.String", () => {
         default: "Jane"
       })
 
-      yield* MockTerminal.inputText(" Doe")
-      yield* MockTerminal.inputKey("a", { ctrl: true })
-      yield* MockTerminal.inputText("Dr. ")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText(" Doe")
+      yield* TestTerminal.inputKey("a", { ctrl: true })
+      yield* TestTerminal.inputText("Dr. \n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "Dr. Jane Doe")
@@ -436,12 +448,11 @@ describe("Prompt.String", () => {
         message: "Name"
       })
 
-      yield* MockTerminal.inputText("Jane")
-      yield* MockTerminal.inputKey("left")
-      yield* MockTerminal.inputKey("left")
-      yield* MockTerminal.inputKey("e", { ctrl: true })
-      yield* MockTerminal.inputText(" Doe")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("Jane")
+      yield* TestTerminal.inputKey("left")
+      yield* TestTerminal.inputKey("left")
+      yield* TestTerminal.inputKey("e", { ctrl: true })
+      yield* TestTerminal.inputText(" Doe\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "Jane Doe")
@@ -453,10 +464,9 @@ describe("Prompt.String", () => {
         message: "Name"
       })
 
-      yield* MockTerminal.inputText("Ja")
-      yield* MockTerminal.inputKey("l", { ctrl: true })
-      yield* MockTerminal.inputText("ne")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("Ja")
+      yield* TestTerminal.inputKey("l", { ctrl: true })
+      yield* TestTerminal.inputText("ne\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "Jane")
@@ -469,13 +479,13 @@ describe("Prompt.String", () => {
         default: "Jane"
       })
 
-      yield* MockTerminal.inputKey("u", { ctrl: true })
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("u", { ctrl: true })
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const lastFrame = frames.at(-1)
 
@@ -484,11 +494,22 @@ describe("Prompt.String", () => {
     }).pipe(Effect.provide(TestLayer)))
 })
 
+describe("Prompt.List", () => {
+  it.effect("preserves an empty string delimiter", () =>
+    Effect.gen(function*() {
+      yield* TestTerminal.inputText("hello\n")
+
+      const result = yield* Prompt.run(Prompt.List({ message: "Letters", delimiter: "" }))
+
+      assert.deepStrictEqual(result, ["h", "e", "l", "l", "o"])
+    }).pipe(Effect.provide(TestLayer)))
+})
+
 describe("Prompt.Select", () => {
   it.effect("renders only the choice list when message is omitted", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(Prompt.Select({
         choices: [
@@ -498,7 +519,7 @@ describe("Prompt.Select", () => {
       }))
 
       assert.strictEqual(result, "second")
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       assert.deepStrictEqual(frames, [
         "❯ First \n  Second ",
@@ -510,18 +531,18 @@ describe("Prompt.Select", () => {
 
   it.effect("keeps the header when message is empty", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(Prompt.Select({ message: "", choices: [{ title: "First", value: "first" }] }))
 
-      const frames = toFrames(yield* MockTerminal.displayLines)
+      const frames = toFrames(yield* TestTerminal.output)
       assert.strictEqual(frames[0]?.split("\n")[0], "?  › ")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders a per-prompt theme across redraws", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(Prompt.Select({
         message: "Pick item",
@@ -537,14 +558,14 @@ describe("Prompt.Select", () => {
       }))
 
       assert.strictEqual(result, "second")
-      const frames = toFrames(yield* MockTerminal.displayLines)
+      const frames = toFrames(yield* TestTerminal.output)
       assert.strictEqual(frames.filter((frame) => frame.includes("! Pick item")).length, 2)
       assert.isTrue(frames.some((frame) => frame.includes("> Second : two")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders selection colors from the prompt theme", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(Prompt.Select({
         message: "Pick item",
@@ -557,7 +578,7 @@ describe("Prompt.Select", () => {
         choices: [{ title: "First", value: "first", description: "one" }]
       }))
 
-      const output = toRawFrames(yield* MockTerminal.displayLines).join("\n")
+      const output = toRawFrames(yield* TestTerminal.output).join("\n")
       assert.include(output, `${escape}[35m❯`)
       assert.include(output, `${escape}[34m- one`)
       assert.include(output, `${escape}[33m✔`)
@@ -566,7 +587,7 @@ describe("Prompt.Select", () => {
 
   it.effect("keeps title and description separated when the theme separator is empty", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(Prompt.Select({
         message: "Pick item",
@@ -577,7 +598,7 @@ describe("Prompt.Select", () => {
         choices: [{ title: "First", value: "first", description: "one" }]
       }))
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const rawFrames = toRawFrames(output)
       assert.isTrue(frames.some((frame) => frame.includes("First one")))
@@ -587,9 +608,9 @@ describe("Prompt.Select", () => {
 
   it.effect("aligns choices when paging arrows have different widths", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(Prompt.Select({
         message: "Pick item",
@@ -602,39 +623,50 @@ describe("Prompt.Select", () => {
         ]
       }))
 
-      const frames = toFrames(yield* MockTerminal.displayLines)
+      const frames = toFrames(yield* TestTerminal.output)
       assert.isTrue(frames.some((frame) => frame.includes("❯   Alpha") && frame.includes("vvv Beta")))
       assert.isTrue(frames.some((frame) => frame.includes("    Beta") && frame.includes("❯   Gamma")))
+    }).pipe(Effect.provide(TestLayer)))
+
+  it.effect("fails with QuitError when scripted input runs out", () =>
+    Effect.gen(function*() {
+      yield* TestTerminal.inputKey("x")
+
+      const error = yield* Effect.flip(Prompt.run(Prompt.Select({
+        message: "Pick",
+        choices: [{ title: "Alpha", value: "alpha" }]
+      })))
+
+      assert.isTrue(Terminal.isQuitError(error))
     }).pipe(Effect.provide(TestLayer)))
 })
 
 describe("Prompt.Password", () => {
   it.effect("renders the password mask from the prompt theme", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputText("abc")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("abc\n")
 
       yield* Prompt.run(Prompt.Password({ message: "Password" })).pipe(
         Effect.provideService(Prompt.Theme, Prompt.makeTheme({ passwordMask: "•" }))
       )
 
-      const frames = toFrames(yield* MockTerminal.displayLines)
+      const frames = toFrames(yield* TestTerminal.output)
       assert.isTrue(frames.some((frame) => frame.includes("•••")))
       assert.isFalse(frames.some((frame) => frame.includes("***")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("keeps cursor movement aligned with a multi-character password mask", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputText("abc")
-      yield* MockTerminal.inputKey("left")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("abc")
+      yield* TestTerminal.inputKey("left")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(Prompt.Password({
         message: "Password",
         theme: { passwordMask: "**" }
       }))
 
-      const frames = toRawFrames(yield* MockTerminal.displayLines)
+      const frames = toRawFrames(yield* TestTerminal.output)
       assert.isTrue(frames.some((frame) => frame.includes("******") && frame.endsWith(`${escape}[2D`)))
     }).pipe(Effect.provide(TestLayer)))
 
@@ -645,8 +677,7 @@ describe("Prompt.Password", () => {
         default: "secret"
       })
 
-      yield* MockTerminal.inputText("123")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("123\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(Redacted.value(result), "secret123")
@@ -659,8 +690,8 @@ describe("Prompt.Password", () => {
         default: "secret"
       })
 
-      yield* MockTerminal.inputKey("u", { ctrl: true })
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("u", { ctrl: true })
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(Redacted.value(result), "")
@@ -670,28 +701,28 @@ describe("Prompt.Password", () => {
 describe("Prompt.Toggle", () => {
   it.effect("renders the separator from the prompt theme", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(Prompt.Toggle({
         message: "Enabled",
         theme: { toggleSeparator: "|" }
       }))
 
-      const frames = toFrames(yield* MockTerminal.displayLines)
+      const frames = toFrames(yield* TestTerminal.output)
       assert.isTrue(frames.some((frame) => frame.includes("on | off")))
       assert.isFalse(frames.some((frame) => frame.includes("on / off")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("keeps labels separated when the theme separator is empty", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(Prompt.Toggle({
         message: "Enabled",
         theme: { toggleSeparator: "" }
       }))
 
-      const frames = toFrames(yield* MockTerminal.displayLines)
+      const frames = toFrames(yield* TestTerminal.output)
       assert.isTrue(frames.some((frame) => frame.includes("on off")))
       assert.isFalse(frames.some((frame) => frame.includes("onoff")))
     }).pipe(Effect.provide(TestLayer)))
@@ -709,13 +740,12 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* MockTerminal.inputText("ban")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("ban\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "banana")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: ban]")
 
@@ -735,14 +765,14 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* MockTerminal.inputText("al")
-      yield* MockTerminal.inputKey("backspace")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("al")
+      yield* TestTerminal.inputKey("backspace")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "alpha")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const narrowedFrame = findFrame(frames, "[filter: al]")
       const expandedFrame = findFrame(frames, "[filter: a]")
@@ -764,14 +794,14 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* MockTerminal.inputText("al")
-      yield* MockTerminal.inputKey("u", { ctrl: true })
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("al")
+      yield* TestTerminal.inputKey("u", { ctrl: true })
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "alpha")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const narrowedFrame = findFrame(frames, "[filter: al]")
       const clearedFrame = findFrame(frames, "[filter: type to filter]")
@@ -792,17 +822,16 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* MockTerminal.inputText("zzz")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("zzz\n")
       for (let i = 0; i < 3; i++) {
-        yield* MockTerminal.inputKey("backspace")
+        yield* TestTerminal.inputKey("backspace")
       }
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "cat")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
 
       assert.isTrue(output.some((line) => String(line).includes("\x07")))
@@ -819,14 +848,14 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* MockTerminal.inputKey("enter")
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "fast")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       assert.isTrue(output.some((line) => String(line).includes("\x07")))
     }).pipe(Effect.provide(TestLayer)))
 
@@ -837,11 +866,11 @@ describe("Prompt.AutoComplete", () => {
         choices: []
       })
 
-      yield* MockTerminal.inputKey("c", { ctrl: true })
+      yield* TestTerminal.inputKey("c", { ctrl: true })
       const exit = yield* Prompt.run(prompt).pipe(Effect.exit)
       assert.isTrue(exit._tag === "Failure")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
 
       assert.isTrue(findFrame(frames, "No matches") !== undefined)
@@ -858,13 +887,12 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* MockTerminal.inputText("jira")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("jira\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "feat/jira-fetch-tool")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: jira]")
 
@@ -884,13 +912,12 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* MockTerminal.inputText("worktree")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("worktree\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "feat/worktree-tool")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: worktree]")
 
@@ -910,10 +937,10 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* MockTerminal.inputKey("n", { ctrl: true })
-      yield* MockTerminal.inputKey("n", { ctrl: true })
-      yield* MockTerminal.inputKey("p", { ctrl: true })
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("n", { ctrl: true })
+      yield* TestTerminal.inputKey("n", { ctrl: true })
+      yield* TestTerminal.inputKey("p", { ctrl: true })
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "beta")
@@ -930,10 +957,10 @@ describe("Prompt.AutoComplete", () => {
         ]
       })
 
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("k", { ctrl: true })
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("k", { ctrl: true })
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "beta")
@@ -958,7 +985,7 @@ describe("Prompt.File", () => {
         )
     }),
     PathLayer,
-    TerminalLayer
+    TestTerminal.layer()
   )
 
   it.effect("starts from the default value so it can be submitted", () =>
@@ -968,7 +995,7 @@ describe("Prompt.File", () => {
         default: "/workspace/banana.txt"
       })
 
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "/workspace/banana.txt")
@@ -981,13 +1008,12 @@ describe("Prompt.File", () => {
         startingPath: "/workspace"
       })
 
-      yield* MockTerminal.inputText("ban")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("ban\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "/workspace/banana.txt")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: ban]")
 
@@ -1004,14 +1030,14 @@ describe("Prompt.File", () => {
         startingPath: "/workspace"
       })
 
-      yield* MockTerminal.inputText("ban")
-      yield* MockTerminal.inputKey("backspace")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("ban")
+      yield* TestTerminal.inputKey("backspace")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "/workspace/banana.txt")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const narrowedFrame = findFrame(frames, "[filter: ban]")
       const expandedFrame = findFrame(frames, "[filter: ba]")
@@ -1034,7 +1060,7 @@ describe("Prompt.File", () => {
       stat: () => Effect.succeed({ type: "File" } as any)
     }),
     PathLayer,
-    TerminalLayer
+    TestTerminal.layer()
   )
 
   it.effect("keeps `j` in the filter query instead of moving the cursor", () =>
@@ -1044,13 +1070,12 @@ describe("Prompt.File", () => {
         startingPath: "/workspace"
       })
 
-      yield* MockTerminal.inputText("jest")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("jest\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "/workspace/jest.config.ts")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: jest]")
 
@@ -1066,13 +1091,12 @@ describe("Prompt.File", () => {
         startingPath: "/workspace"
       })
 
-      yield* MockTerminal.inputText("package")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("package\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "/workspace/package.json")
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       const filteredFrame = findFrame(frames, "[filter: package]")
 
@@ -1088,10 +1112,10 @@ describe("Prompt.File", () => {
         startingPath: "/workspace"
       })
 
-      yield* MockTerminal.inputKey("n", { ctrl: true })
-      yield* MockTerminal.inputKey("n", { ctrl: true })
-      yield* MockTerminal.inputKey("p", { ctrl: true })
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("n", { ctrl: true })
+      yield* TestTerminal.inputKey("n", { ctrl: true })
+      yield* TestTerminal.inputKey("p", { ctrl: true })
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "/workspace/alpha.txt")
@@ -1104,10 +1128,10 @@ describe("Prompt.File", () => {
         startingPath: "/workspace"
       })
 
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("k", { ctrl: true })
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("k", { ctrl: true })
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "/workspace/alpha.txt")
@@ -1117,8 +1141,8 @@ describe("Prompt.File", () => {
 describe("Prompt.MultiSelect", () => {
   it.effect("renders only the choice list when message is omitted", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("space")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("space")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(Prompt.MultiSelect({
         choices: [
@@ -1128,7 +1152,7 @@ describe("Prompt.MultiSelect", () => {
       }))
 
       assert.deepStrictEqual(result, ["first", "second"])
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       assert.deepStrictEqual(frames, [
         "  Select All\n  Inverse Selection\n  ☐ First \n  ☐ Second ",
@@ -1141,9 +1165,9 @@ describe("Prompt.MultiSelect", () => {
 
   it.effect("clears validation errors without a message", () =>
     Effect.gen(function*() {
-      yield* MockTerminal.inputKey("enter")
-      yield* MockTerminal.inputKey("space")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("space")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Prompt.run(Prompt.MultiSelect({
         min: 1,
@@ -1154,7 +1178,7 @@ describe("Prompt.MultiSelect", () => {
       }))
 
       assert.deepStrictEqual(result, ["first", "second"])
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toFrames(output)
       assert.isTrue(frames[1]?.endsWith("\n❯ At least 1 are required"))
       assert.strictEqual(frames.at(-1), "✔ First, Second\n")
@@ -1181,15 +1205,15 @@ describe("Prompt.MultiSelect", () => {
           { title: "Beta", value: "beta" }
         ]
       })
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("space")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("space")
+      yield* TestTerminal.inputKey("enter")
 
       const value = yield* Prompt.run(prompt)
 
       assert.deepStrictEqual(value, ["alpha"])
-      const frames = toFrames(yield* MockTerminal.displayLines)
+      const frames = toFrames(yield* TestTerminal.output)
       assert.isTrue(frames.some((frame) => frame.includes("v [ ] Alpha")))
       assert.isTrue(frames.some((frame) => frame.includes("[x] Alpha")))
     }).pipe(Effect.provide(TestLayer)))
@@ -1204,11 +1228,11 @@ describe("Prompt.MultiSelect", () => {
           { title: "Beta", value: "beta" }
         ]
       })
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       yield* Prompt.run(prompt)
 
-      const frame = toFrames(yield* MockTerminal.displayLines).find((frame) =>
+      const frame = toFrames(yield* TestTerminal.output).find((frame) =>
         frame.includes("[x] Alpha") && frame.includes("Beta")
       )
       assert.isTrue(frame !== undefined)
@@ -1223,15 +1247,15 @@ describe("Prompt.MultiSelect", () => {
         message: "Pick items",
         choices: [{ title: "Unavailable", value: "unavailable", disabled: true }]
       })
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("space")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("space")
+      yield* TestTerminal.inputKey("enter")
 
       const value = yield* Prompt.run(prompt)
 
       assert.deepStrictEqual(value, [])
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       assert.isTrue(output.some((line) => String(line).includes("\x07")))
     }).pipe(Effect.provide(TestLayer)))
 
@@ -1244,13 +1268,13 @@ describe("Prompt.MultiSelect", () => {
           { title: "Unavailable", value: "unavailable", disabled: true }
         ]
       })
-      yield* MockTerminal.inputKey("space")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("space")
+      yield* TestTerminal.inputKey("enter")
 
       const value = yield* Prompt.run(prompt)
 
       assert.deepStrictEqual(value, ["available"])
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       assert.isTrue(findFrame(toFrames(output), "Select None") !== undefined)
     }).pipe(Effect.provide(TestLayer)))
 
@@ -1263,9 +1287,9 @@ describe("Prompt.MultiSelect", () => {
           { title: "Unavailable", value: "unavailable", disabled: true }
         ]
       })
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("space")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("space")
+      yield* TestTerminal.inputKey("enter")
 
       const value = yield* Prompt.run(prompt)
 
@@ -1282,12 +1306,12 @@ describe("Prompt.MultiSelect", () => {
         ],
         max: 1
       })
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       const value = yield* Prompt.run(prompt)
 
       assert.deepStrictEqual(value, ["available"])
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const initialFrame = findFrame(toFrames(output), "Unavailable")
       assert.isTrue(initialFrame?.includes("☐ Unavailable"))
       const rawInitialFrame = findFrame(toRawFrames(output), "Unavailable")
@@ -1308,23 +1332,23 @@ describe("Prompt.MultiSelect", () => {
       const fiber = yield* Prompt.run(prompt).pipe(Effect.forkChild)
 
       yield* Effect.yieldNow
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("down")
-      yield* MockTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("down")
+      yield* TestTerminal.inputKey("down")
       yield* Effect.yieldNow
 
-      const output = yield* MockTerminal.displayLines
+      const output = yield* TestTerminal.output
       const frames = toRawFrames(output)
       const highlightedFrame = [...frames].reverse().find((frame) => frame.includes("Beta"))
 
       assert.isTrue(highlightedFrame !== undefined)
       assert.isTrue(highlightedFrame?.includes(`${escape}[4m${escape}[96mBeta${escape}[0m`))
 
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Fiber.join(fiber)
       assert.deepStrictEqual(result, [])
-    }).pipe(Effect.provide(TestLayer)))
+    }).pipe(Effect.provide(makeTestLayer({ open: true }))))
 })
 
 describe("Prompt.Custom", () => {
@@ -1360,14 +1384,14 @@ describe("Prompt.Custom", () => {
         })
 
         if (transition === "NextFrame") {
-          yield* MockTerminal.inputKey("enter")
-          yield* MockTerminal.inputKey("b")
+          yield* TestTerminal.inputKey("enter")
+          yield* TestTerminal.inputKey("b")
         }
-        yield* MockTerminal.inputKey("q")
+        yield* TestTerminal.inputKey("q")
         const fiber = yield* Prompt.run(prompt).pipe(Effect.forkChild)
         yield* Deferred.await(rendering)
 
-        assert.deepStrictEqual(yield* MockTerminal.displayLines, ["Frame 0"])
+        assert.deepStrictEqual(yield* TestTerminal.output, ["Frame 0"])
         assert.deepStrictEqual(calls, [
           "render 0 NextFrame",
           `clear 0 ${transition}`,
@@ -1377,7 +1401,7 @@ describe("Prompt.Custom", () => {
         yield* Deferred.succeed(resume, undefined)
         assert.strictEqual(yield* Fiber.join(fiber), 42)
         assert.deepStrictEqual(
-          yield* MockTerminal.displayLines,
+          yield* TestTerminal.output,
           transition === "NextFrame"
             ? ["Frame 0", `${clear}Frame 1`, bell, `${clear}Done 1`, `${escape}[?25h`]
             : ["Frame 0", `${clear}Done 0`, `${escape}[?25h`]
@@ -1409,10 +1433,9 @@ describe("Prompt.Custom", () => {
 
       const fiber = yield* Prompt.run(prompt).pipe(Effect.forkChild)
 
-      // Give the prompt loop time to start and block on the race
+      // Let the prompt start waiting for input or external events.
       yield* Effect.yieldNow
 
-      // Push two events
       yield* Queue.offer(eventQueue, "tick")
       yield* Effect.yieldNow
       yield* Queue.offer(eventQueue, "tock")
@@ -1420,12 +1443,11 @@ describe("Prompt.Custom", () => {
       yield* Queue.offer(eventQueue, "tick")
       yield* Effect.yieldNow
 
-      // Submit via keypress
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputKey("enter")
 
       const result = yield* Fiber.join(fiber)
       assert.strictEqual(result, 2)
-    }).pipe(Effect.provide(TestLayer)))
+    }).pipe(Effect.provide(makeTestLayer({ open: true }))))
 
   it.effect("falls back to process when no events are pending", () =>
     Effect.gen(function*() {
@@ -1451,9 +1473,9 @@ describe("Prompt.Custom", () => {
         }
       )
 
-      yield* MockTerminal.inputKey("a")
-      yield* MockTerminal.inputKey("b")
-      yield* MockTerminal.inputKey("c")
+      yield* TestTerminal.inputKey("a")
+      yield* TestTerminal.inputKey("b")
+      yield* TestTerminal.inputKey("c")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, 3)
@@ -1483,9 +1505,7 @@ describe("Prompt.Custom", () => {
         }
       )
 
-      yield* MockTerminal.inputKey("x")
-      yield* MockTerminal.inputKey("y")
-      yield* MockTerminal.inputKey("enter")
+      yield* TestTerminal.inputText("xy\n")
 
       const result = yield* Prompt.run(prompt)
       assert.strictEqual(result, "xy")

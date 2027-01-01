@@ -1,18 +1,40 @@
-import { secondTick } from "@t3tools/client-runtime/clock";
+import { type ClockStore, durationClock, secondTick } from "@t3tools/client-runtime/clock";
+import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import type { MessageResolver } from "~/i18n/messages";
+import { visibleClock } from "./visibleClock";
+
+export function tickLiveDuration(
+  startedAtMs: number,
+  resolve: MessageResolver,
+  locale: string | undefined,
+) {
+  return tickTextContent(
+    (nowMs) => formatLiveDuration(nowMs - startedAtMs, resolve, locale),
+    true,
+    durationClock(startedAtMs),
+  );
+}
 
 /**
- * Ref callback that writes `format(Date.now())` into a node and, while `live`,
- * rewrites it on the shared second tick. Running timers update through the DOM
+ * Ref callback that writes the formatted time into a node and, while `live`,
+ * rewrites it on the shared clock. Running timers update through the DOM
  * so a ticking label never re-renders the timeline or composer around it.
  */
-export function tickTextContent(format: (nowMs: number) => string, live: boolean) {
+export function tickTextContent(
+  format: (nowMs: number) => string,
+  live: boolean,
+  clock?: ClockStore<number>,
+) {
   return (node: HTMLElement | null) => {
     if (!node) return;
     const write = () => {
-      const text = format(Date.now());
+      const text = format(clock?.getSnapshot() ?? Date.now());
       if (node.textContent !== text) node.textContent = text;
     };
     write();
-    return live ? secondTick.subscribe(write) : undefined;
+    if (!live) return undefined;
+    return visibleClock(clock ?? secondTick, node.ownerDocument.defaultView ?? window).subscribe(
+      write,
+    );
   };
 }

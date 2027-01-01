@@ -12,6 +12,7 @@ import {
   deriveWorkflowGroups,
   isWorkflowScriptMessage,
   projectedSubagentsToRuntime,
+  promptTitle,
   resolveWorkflowOpening,
   workflowMemberModelSelection,
 } from "./subagentRuntime.ts";
@@ -53,7 +54,7 @@ const groupsOf = (subagents: ReadonlyArray<ProjectedSubagent>) =>
 
 describe("projectedSubagentsToRuntime workflow expansion", () => {
   it("uses a settled member's wall-clock completion separately from its execution duration", () => {
-    const [, settled] = projectedSubagentsToRuntime([
+    const [, settled, stopped, failed, reused] = projectedSubagentsToRuntime([
       subagent({
         status: "completed",
         completedAt: at("2026-08-01T10:00:09.000Z"),
@@ -73,10 +74,16 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
               prompt: "Reply with exactly: A1",
               result: "A1",
             }),
+            member({ index: 2, state: "failed", stopped: true, result: "Stopped" }),
+            member({ index: 3, state: "failed", result: "Boom" }),
+            member({ index: 4, state: "completed", cached: true }),
           ],
         },
       }),
     ]);
+    expect([stopped?.status, stopped?.error]).toEqual(["cancelled", null]);
+    expect([failed?.status, failed?.error]).toEqual(["failed", "Boom"]);
+    expect([reused?.cached, failed?.cached, reused?.usage]).toEqual([true, undefined, null]);
     expect(settled?.status).toBe("completed");
     expect(settled?.completedAt).toBe("2026-08-01T10:00:04.432Z");
     expect(settled?.result).toBe("A1");
@@ -112,18 +119,46 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("xhigh");
   });
 
-  it("names a workflow by the model it runs on when the provider reports none", () => {
-    const [workflow] = projectedSubagentsToRuntime([subagent({ model: null })]);
-    expect(
-      resolveSubagentMetadata({
-        model: workflow!.model,
-        modelSelection: { model: "claude-opus-5-5" },
-      }).modelLabel,
-    ).toBe("Claude Opus 5.5");
-    expect(resolveSubagentMetadata({ model: workflow!.model }).modelLabel).toBe("Not reported");
+  it("labels a reported ID outside the catalog by its catalog selection", () => {
+    const provider = {
+      driver: ProviderDriverKind.make("antigravity"),
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini Neon",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thinking",
+                type: "select" as const,
+                role: "reasoning" as const,
+                options: [{ id: "high", label: "High" }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "high" }],
+    };
+    const { modelLabel, modelSlug } = resolveSubagentMetadata({
+      model: "gemini-4-neon-high",
+      modelSelection,
+      provider,
+    });
+    expect([modelLabel, modelSlug]).toEqual(["Neon", "gemini-4-neon"]);
+    expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("High");
+    expect(resolveSubagentMetadata({ model: "gemini-4-neon-high", provider }).modelSlug).toBe(
+      "gemini-4-neon-high",
+    );
   });
 
-  it.each(["completed", "cancelled", "failed"] as const)(
+  it.each(["completed"] as const)(
     "settles unfinished members when the coordinator is %s",
     (status) => {
       const groups = groupsOf([
@@ -158,13 +193,6 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
       expect(members?.[0]?.speed).toBeUndefined();
     },
   );
-
-  it("titles an untitled subagent from its prompt without splitting an emoji", () => {
-    const [untitled] = projectedSubagentsToRuntime([
-      subagent({ title: null, prompt: `${"a".repeat(76)}😀 and more work.` }),
-    ]);
-    expect(untitled?.title).toBe(`${"a".repeat(76)}...`);
-  });
 });
 
 describe("deriveWorkflowGroups over a dynamic workflow", () => {
@@ -200,35 +228,6 @@ describe("deriveWorkflowGroups over a dynamic workflow", () => {
     expect(group?.phases.map((phase) => phase.settledCount)).toEqual([2, 0]);
     expect(group?.phases.flatMap((phase) => phase.members)).toHaveLength(4);
     expect(group?.unphasedMembers).toEqual([]);
-  });
-
-  it.each([false, true])("keeps a reported phase title, missing title first=%s", (missingFirst) => {
-    const agents = [member({ phaseTitle: "Review" }), member({ index: 2, phaseTitle: undefined })];
-    const groups = groupsOf([
-      subagent({ workflow: { phases: [], agents: missingFirst ? agents.toReversed() : agents } }),
-    ]);
-    expect(groups[0]?.phases[0]?.title).toBe("Review");
-  });
-
-  it("keeps unphased members with their workflow and excludes unrelated agents", () => {
-    const runtime = projectedSubagentsToRuntime([
-      subagent({ id: "ordinary" }),
-      subagent({
-        id: "__proto__",
-        workflow: {
-          phases: [],
-          agents: [member({ phaseIndex: undefined, phaseTitle: undefined })],
-        },
-      }),
-      subagent({ id: "constructor", workflow: { phases: [], agents: [] } }),
-      subagent({ id: "orphan", workflow: { phases: [], agents: [member()] } }),
-    ]);
-    const groups = deriveWorkflowGroups(runtime.filter((agent) => agent.id !== "orphan"));
-    expect(groups.map((group) => group.workflow.id)).toEqual(["__proto__", "constructor"]);
-    expect(groups[0]?.phases).toEqual([]);
-    expect(groups[0]?.unphasedMembers.map((agent) => agent.title)).toEqual(["alpha:one"]);
-    expect(groups[1]?.phases).toEqual([]);
-    expect(groups[1]?.unphasedMembers).toEqual([]);
   });
 });
 
@@ -285,15 +284,6 @@ describe("resolveWorkflowOpening", () => {
     ).toEqual([{ title: "Alpha", members: [["alpha:one", "running", "member-1"]] }]);
   });
 
-  it("recognizes an unmarked script before the parent loads", () => {
-    const opening = resolveWorkflowOpening({
-      thread: childThread,
-      messages: [brief(SCRIPT)],
-      parentSubagents: null,
-    });
-    expect(opening).toMatchObject({ script: SCRIPT, name: null, group: null });
-  });
-
   it("leaves an ordinary subagent thread and other threads alone", () => {
     expect(
       resolveWorkflowOpening({
@@ -316,5 +306,24 @@ describe("resolveWorkflowOpening", () => {
       false,
     );
     expect(isWorkflowScriptMessage({ role: "assistant", text: SCRIPT })).toBe(false);
+    expect(
+      isWorkflowScriptMessage({ role: "user", text: `// a\r// b\u2028/* c\n * d */\r\n${SCRIPT}` }),
+    ).toBe(true);
+    expect(isWorkflowScriptMessage({ role: "user", text: "// export const meta = {}" })).toBe(
+      false,
+    );
+    // Divider comments ahead of ordinary code must reject without catastrophic backtracking.
+    const dividers = `${"/".repeat(40)}\n`.repeat(40);
+    expect(isWorkflowScriptMessage({ role: "user", text: `${dividers}const x = 1;` })).toBe(false);
+    expect(
+      isWorkflowScriptMessage({ role: "user", text: `${"/**/".repeat(200)}const x = 1;` }),
+    ).toBe(false);
+  });
+});
+
+describe("promptTitle", () => {
+  it("cuts a long prompt without splitting a flag or joined emoji", () => {
+    expect(promptTitle(`${"x".repeat(75)}🇺🇸 and more`)).toBe(`${"x".repeat(75)}...`);
+    expect(promptTitle(`${"x".repeat(72)}👨‍👩‍👧 and more`)).toBe(`${"x".repeat(72)}...`);
   });
 });

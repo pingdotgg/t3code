@@ -15,7 +15,6 @@ export const ChatCanvasContext = createContext<{
   lane: { padding: number; minChatWidth: number };
   layout: ReturnType<typeof resolveChatCanvasLayout>;
   previewKey: string | null;
-  registerTimeline: (element: HTMLElement | null) => void;
   measureDetailsCard: (measurement: DetailsCardMeasurement) => void;
   detailsCardTopInset: number;
   /** Where an inline card sits when nothing overlaps it; null when the canvas is too narrow. */
@@ -25,3 +24,8 @@ export const ChatCanvasContext = createContext<{
 } | null>(null);
 
 export const useChatCanvas = () => useContext(ChatCanvasContext);
+
+export const ChatCanvasTimelineContext = createContext<{
+  previewEndInset: number | null;
+  registerTimeline: (element: HTMLElement | null) => void;
+} | null>(null);

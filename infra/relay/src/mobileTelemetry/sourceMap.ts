@@ -33,27 +33,25 @@ interface OriginalPosition {
 const isStringArray = (value: unknown): value is ReadonlyArray<string> =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 
+type SegmentColumns = Omit<CompactSourceMap, "sources">;
+
 /**
- * Calls `visit` per segment in order; `sourceIndex` is -1 for a segment that maps to no source.
- * False if a segment is malformed.
+ * Decodes `mappings` and returns how many segments it keeps, or -1 if a segment is malformed.
+ * With `into`, also writes them there. One inlined loop: a Hermes map has millions of segments,
+ * and a per-segment callback with float VLQ math doubled the decode time.
  */
-function walkSegments(
-  mappings: string,
-  visit: (
-    line: number,
-    generatedColumn: number,
-    sourceIndex: number,
-    originalLine: number,
-    originalColumn: number,
-  ) => void,
-): boolean {
-  // Names keep the running offsets right but are not stored: they name an identifier, not the function.
-  const fields = [0, 0, 0, 0, 0];
+function decodeSegments(mappings: string, into: SegmentColumns | undefined): number {
   let line = 0;
   let generatedColumn = 0;
   let sourceIndex = 0;
   let originalLine = 0;
   let originalColumn = 0;
+  let kept = 0;
+  let lastLine = -1;
+  let lastSource = -2;
+  let lastOriginalLine = 0;
+  let lastOriginalColumn = 0;
+  let startedLine = 0;
   let index = 0;
 
   while (index < mappings.length) {
@@ -69,6 +67,11 @@ function walkSegments(
       continue;
     }
 
+    // Names keep the running offsets right but are not stored: they name an identifier, not the function.
+    let field0 = 0;
+    let field1 = 0;
+    let field2 = 0;
+    let field3 = 0;
     let fieldCount = 0;
     while (index < mappings.length) {
       const next = mappings.charCodeAt(index);
@@ -79,29 +82,67 @@ function walkSegments(
       do {
         const char = mappings.charCodeAt(index);
         digit = char < 128 ? BASE64_VALUES[char]! : -1;
-        if (digit === -1) return false;
-        value += (digit & 31) * 2 ** shift;
+        if (digit === -1) return -1;
+        // Integer shifts until one could reach the sign bit, then exact float math.
+        value += shift < 30 ? (digit & 31) << shift : (digit & 31) * 2 ** shift;
         shift += 5;
         index += 1;
       } while (digit & 32);
-      const negative = value % 2 === 1;
-      value = Math.floor(value / 2);
-      if (fieldCount < fields.length) fields[fieldCount] = negative ? -value : value;
+      const negative = value % 2;
+      value = (value - negative) / 2;
+      if (negative) value = -value;
+      if (fieldCount === 0) field0 = value;
+      else if (fieldCount === 1) field1 = value;
+      else if (fieldCount === 2) field2 = value;
+      else if (fieldCount === 3) field3 = value;
       fieldCount += 1;
     }
-    if (fieldCount !== 1 && fieldCount !== 4 && fieldCount !== 5) return false;
+    if (fieldCount !== 1 && fieldCount !== 4 && fieldCount !== 5) return -1;
 
-    generatedColumn += fields[0]!;
-    if (fieldCount === 1) {
-      visit(line, generatedColumn, -1, 0, 0);
-    } else {
-      sourceIndex += fields[1]!;
-      originalLine += fields[2]!;
-      originalColumn += fields[3]!;
-      visit(line, generatedColumn, sourceIndex, originalLine, originalColumn);
+    generatedColumn += field0;
+    let source = -1;
+    let segmentLine = 0;
+    let segmentColumn = 0;
+    if (fieldCount !== 1) {
+      sourceIndex += field1;
+      originalLine += field2;
+      originalColumn += field3;
+      source = sourceIndex;
+      segmentLine = originalLine;
+      segmentColumn = originalColumn;
+    }
+    // Hermes maps most bytecode instructions to the same position as the one before; a lookup
+    // lands on the earlier segment instead with the same answer. Dropping them shrinks our iOS
+    // map from 2.1M segments to 1.2M.
+    const repeats =
+      line === lastLine &&
+      source === lastSource &&
+      (source === -1 || (segmentLine === lastOriginalLine && segmentColumn === lastOriginalColumn));
+    lastLine = line;
+    lastSource = source;
+    lastOriginalLine = segmentLine;
+    lastOriginalColumn = segmentColumn;
+    if (repeats) continue;
+
+    if (into) {
+      while (startedLine < line) {
+        startedLine += 1;
+        into.lineStarts[startedLine] = kept;
+      }
+      into.generatedColumns[kept] = generatedColumn;
+      into.sourceIndexes[kept] = source;
+      into.originalLines[kept] = segmentLine;
+      into.originalColumns[kept] = segmentColumn;
+    }
+    kept += 1;
+  }
+  if (into) {
+    while (startedLine < into.lineStarts.length - 1) {
+      startedLine += 1;
+      into.lineStarts[startedLine] = kept;
     }
   }
-  return true;
+  return kept;
 }
 
 /**
@@ -116,34 +157,13 @@ export function decodeSourceMap(raw: unknown): CompactSourceMap | "too_large" | 
   const sourceRoot = Reflect.get(raw, "sourceRoot");
   if (version !== 3 || typeof mappings !== "string" || !isStringArray(sources)) return "invalid";
 
-  // Hermes maps most bytecode instructions to the same position as the one before; a lookup
-  // lands on the earlier segment instead with the same answer. Dropping them shrinks our iOS
-  // map from 2.1M segments to 1.2M, so the first pass counts what the second keeps.
+  // The first pass counts what the second keeps, so the arrays are allocated at their exact size.
   let lineCount = 1;
   for (let index = 0; index < mappings.length; index += 1) {
     if (mappings.charCodeAt(index) === SEMICOLON) lineCount += 1;
   }
-  let kept = 0;
-  let lastLine = -1;
-  let lastSource = -2;
-  let lastOriginalLine = 0;
-  let lastOriginalColumn = 0;
-  const repeats = (line: number, source: number, originalLine: number, originalColumn: number) => {
-    const same =
-      line === lastLine &&
-      source === lastSource &&
-      (source === -1 ||
-        (originalLine === lastOriginalLine && originalColumn === lastOriginalColumn));
-    lastLine = line;
-    lastSource = source;
-    lastOriginalLine = originalLine;
-    lastOriginalColumn = originalColumn;
-    return same;
-  };
-  const counted = walkSegments(mappings, (line, _column, source, originalLine, originalColumn) => {
-    if (!repeats(line, source, originalLine, originalColumn)) kept += 1;
-  });
-  if (!counted) return "invalid";
+  const kept = decodeSegments(mappings, undefined);
+  if (kept === -1) return "invalid";
 
   const prefixLength = typeof sourceRoot === "string" ? sourceRoot.length + 1 : 0;
   let sourceChars = 0;
@@ -152,40 +172,19 @@ export function decodeSourceMap(raw: unknown): CompactSourceMap | "too_large" | 
   const decodedBytes = kept * 16 + (lineCount + 1) * 4 + sourceChars * 2 + sources.length * 32;
   if (decodedBytes > MAX_DECODED_BYTES) return "too_large";
 
-  const lineStarts = new Int32Array(lineCount + 1);
-  const generatedColumns = new Int32Array(kept);
-  const sourceIndexes = new Int32Array(kept);
-  const originalLines = new Int32Array(kept);
-  const originalColumns = new Int32Array(kept);
-  let segment = 0;
-  let currentLine = 0;
-  lastLine = -1;
-  lastSource = -2;
-  walkSegments(mappings, (line, generatedColumn, source, originalLine, originalColumn) => {
-    if (repeats(line, source, originalLine, originalColumn)) return;
-    while (currentLine < line) {
-      currentLine += 1;
-      lineStarts[currentLine] = segment;
-    }
-    generatedColumns[segment] = generatedColumn;
-    sourceIndexes[segment] = source;
-    originalLines[segment] = originalLine;
-    originalColumns[segment] = originalColumn;
-    segment += 1;
-  });
-  while (currentLine < lineCount) {
-    currentLine += 1;
-    lineStarts[currentLine] = segment;
-  }
+  const columns: SegmentColumns = {
+    lineStarts: new Int32Array(lineCount + 1),
+    generatedColumns: new Int32Array(kept),
+    sourceIndexes: new Int32Array(kept),
+    originalLines: new Int32Array(kept),
+    originalColumns: new Int32Array(kept),
+  };
+  decodeSegments(mappings, columns);
 
   const prefix = typeof sourceRoot === "string" && sourceRoot !== "" ? sourceRoot : undefined;
   return {
     sources: prefix ? sources.map((source) => `${prefix.replace(/\/?$/u, "/")}${source}`) : sources,
-    lineStarts,
-    generatedColumns,
-    sourceIndexes,
-    originalLines,
-    originalColumns,
+    ...columns,
   };
 }
 
@@ -225,7 +224,34 @@ function originalPositionFor(
  * the composed map's generated column. On iOS the path is absolute, and an OTA bundle's
  * contains a space (`Application Support`).
  */
-const BUNDLE_FRAME = /address at (.+?):(\d+):(\d+)(?=\)?$)/u;
+const FRAME_MARKER = "address at ";
+const FRAME_POSITION = /:(\d+):(\d+)\)?$/u;
+
+/**
+ * One anchored match and a few scans instead of `/address at (.+?):(\d+):(\d+)(?=\)?$)/`, which
+ * retries from every marker and is quadratic on a line of them. Telemetry is unauthenticated.
+ */
+function bundleFrame(line: string) {
+  const position = FRAME_POSITION.exec(line);
+  if (!position) return null;
+  // `.` stops at these, so a path never spans one.
+  const lineBreak = Math.max(
+    line.lastIndexOf("\r", position.index),
+    line.lastIndexOf("\u2028", position.index),
+    line.lastIndexOf("\u2029", position.index),
+  );
+  const index = line.indexOf(FRAME_MARKER, lineBreak + 1);
+  const pathStart = index + FRAME_MARKER.length;
+  if (index === -1 || pathStart >= position.index) return null;
+  return {
+    index,
+    path: line.slice(pathStart, position.index),
+    line: Number(position[1]),
+    column: Number(position[2]),
+    /** After the column, before a closing parenthesis. */
+    end: line.length - (line.endsWith(")") ? 1 : 0),
+  };
+}
 /** Hermes's own runtime, not in the map. */
 const HERMES_RUNTIME = "InternalBytecode.js";
 
@@ -236,10 +262,10 @@ export function stripBundlePaths(stack: string): string {
   return stack
     .split("\n")
     .map((line) => {
-      const match = BUNDLE_FRAME.exec(line);
-      if (!match || !match[1]!.includes("/")) return line;
-      const start = match.index + "address at ".length;
-      return line.slice(0, start) + baseName(match[1]!) + line.slice(start + match[1]!.length);
+      const frame = bundleFrame(line);
+      if (!frame || !frame.path.includes("/")) return line;
+      const start = frame.index + FRAME_MARKER.length;
+      return line.slice(0, start) + baseName(frame.path) + line.slice(start + frame.path.length);
     })
     .join("\n");
 }
@@ -265,14 +291,14 @@ export function symbolicateStack(
   let growth = 0;
   let exhausted = false;
   const lines = stack.split("\n").map((line) => {
-    const match = BUNDLE_FRAME.exec(line);
-    if (!match || baseName(match[1]!) === HERMES_RUNTIME) return line;
+    const frame = bundleFrame(line);
+    if (!frame || baseName(frame.path) === HERMES_RUNTIME) return line;
     bundleFrames += 1;
     if (exhausted) return line;
-    const position = originalPositionFor(map, Number(match[2]), Number(match[3]));
+    const position = originalPositionFor(map, frame.line, frame.column);
     if (!position) return line;
     const lineAndColumn = `:${position.line}:${position.column + 1}`;
-    const added = position.source.length + lineAndColumn.length - match[0].length;
+    const added = position.source.length + lineAndColumn.length - (frame.end - frame.index);
     if (growth + added > maxGrowth) {
       exhausted = true;
       return line;
@@ -280,8 +306,7 @@ export function symbolicateStack(
     growth += added;
     mappedFrames += 1;
     // Spliced, not `replace`d: a replacement string would expand `$&` and `$'` in the path.
-    const end = match.index + match[0].length;
-    return line.slice(0, match.index) + position.source + lineAndColumn + line.slice(end);
+    return line.slice(0, frame.index) + position.source + lineAndColumn + line.slice(frame.end);
   });
   return { stack: lines.join("\n"), bundleFrames, mappedFrames, growth };
 }
