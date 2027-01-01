@@ -104,6 +104,11 @@ export function removeWorktreeContents(
       process.exit(1);
     }
   };
+  // A commit made on a detached HEAD since it was saved would go with the worktree.
+  const refuseMovedHead = () => {
+    if (headState !== undefined && readHeadState(NodePath.dirname(mark)) !== headState)
+      throw new Error(`'${worktreePath}' is on another commit or branch now`);
+  };
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
   let movingBack = false;
@@ -135,6 +140,9 @@ export function removeWorktreeContents(
       }
     }
     if (created) fs.chmodSync(to, mode);
+    // `.git` is gone, so no new Git command can start here. The folder itself is still there, so
+    // what moves back finds it with the mode it had.
+    if (from === worktreePath) refuseMovedHead();
     if (leftAside === leftAsideBefore) fs.rmdirSync(from);
   };
   // Deleting what moved as one piece must not stop partway, so whatever would have refused to
@@ -160,14 +168,11 @@ export function removeWorktreeContents(
       }
     };
     inspect(from);
+    // Last, as inspecting a large worktree takes time.
+    if (from === worktreePath) refuseMovedHead();
     stopWithServer();
     fs.renameSync(from, to);
     for (const link of links) movedLinks.push(link);
-  };
-  // A commit made on a detached HEAD since it was saved would go with the worktree.
-  const refuseMovedHead = () => {
-    if (headState !== undefined && readHeadState(NodePath.dirname(mark)) !== headState)
-      throw new Error(`'${worktreePath}' is on another commit or branch now`);
   };
   // Beside the worktree, so the moves stay on its filesystem.
   const prefix = `${worktreePath}.removing-`;
@@ -178,11 +183,8 @@ export function removeWorktreeContents(
       // Nothing has moved yet, so a full disk that has no room for the mark needs none.
       fs.writeFileSync(mark, asides[0]!, { flush: true });
       moveTree(worktreePath, asides[0]!);
-      // Only now can no new Git command start in the worktree.
-      refuseMovedHead();
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== "ENOSPC") throw cause;
-      refuseMovedHead();
       // A full disk has no room for new folders, but renaming what is left as one piece needs none.
       const rest = `${prefix}${process.getBuiltinModule("node:crypto").randomUUID()}`;
       moveWhole(worktreePath, rest);

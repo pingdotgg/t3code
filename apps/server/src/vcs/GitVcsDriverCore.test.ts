@@ -55,7 +55,11 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
-import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
+import {
+  readHeadState,
+  removeRebuildableFolders,
+  removeWorktreeContents,
+} from "./worktreeContentsWorker.ts";
 import { REMOVAL_MARK, undoStoppedRemoval } from "./worktreeRemoval.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
@@ -10360,7 +10364,24 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }),
         );
 
-        removeWorktreeContents(worktreePath, mark, process.pid);
+        // A commit lands while the files are inspected, before they move as one piece.
+        const adminDir = pathService.dirname(mark);
+        yield* writeTextFile(adminDir, "HEAD", "saved\n");
+        const headState = readHeadState(adminDir);
+        const { chmodSync } = fs;
+        const chmod = vi.spyOn(fs, "chmodSync").mockImplementation((path, mode) => {
+          fs.writeFileSync(pathService.join(adminDir, "HEAD"), "late\n");
+          chmodSync(path, mode);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => chmod.mockRestore()));
+        assert.throws(
+          () => removeWorktreeContents(worktreePath, mark, process.pid, headState),
+          /is on another commit or branch now/,
+        );
+        for (const file of files)
+          assert.isTrue(fs.existsSync(pathService.join(worktreePath, file)), file);
+
+        removeWorktreeContents(worktreePath, mark, process.pid, readHeadState(adminDir));
 
         assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
       }),
@@ -10702,9 +10723,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ]);
 
           yield* git(worktreePath, ["add", "late.txt"]);
+          NodeFS.chmodSync(worktreePath, 0o700);
+          const { mode } = NodeFS.statSync(worktreePath);
           const commit = git(worktreePath, ["commit", "-m", "late"]);
           const committed = yield* Effect.flip(remove(commit));
           assert.include(committed.detail, "is on another commit or branch now");
+          assert.equal(NodeFS.statSync(worktreePath).mode, mode);
           const late = yield* git(worktreePath, ["rev-parse", "HEAD"]);
           assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
           assert.equal(yield* savedRefs, "");
