@@ -160,6 +160,8 @@ export interface Preferences {
   readonly customThemes?: ReadonlyArray<ThemeDefinition>;
   readonly themeMode?: MobileThemeMode;
   readonly androidNavigationStyle?: AndroidNavigationStyle;
+  /** The iPhone model that last ran the app without a hinge; see `createHingeMemory`. */
+  readonly hingelessDeviceModel?: string | null;
   readonly baseFontSize?: number;
   readonly fontId?: MobileFontId;
   readonly monoFontId?: MobileMonoFontId;
@@ -214,8 +216,6 @@ export interface Preferences {
   readonly foldBackgroundUpdates?: boolean;
   /** Set once the Labs page's experimental-features notice is dismissed. */
   readonly labsWarningAccepted?: boolean;
-  /** Shows the hidden Labs section. Typing its phrase into settings search sets this. */
-  readonly hiddenSettingsUnlocked?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
   readonly useLastProjectForNewThreads?: boolean;
@@ -271,6 +271,13 @@ export class MobilePreferencesStore extends Context.Service<
     readonly savePatch: (
       patch: Partial<Preferences>,
     ) => Effect.Effect<Preferences, MobilePreferencesSaveError>;
+    /**
+     * For what the app notices by itself: saves nothing unless the stored preferences were read
+     * without an error. After a failed read it would replace all of them, which the user may not see.
+     */
+    readonly saveNoticed: (
+      patch: Partial<Preferences>,
+    ) => Effect.Effect<void, MobilePreferencesSaveError>;
     readonly update: (
       transform: (current: Preferences) => Partial<Preferences>,
     ) => Effect.Effect<Preferences, MobilePreferencesSaveError>;
@@ -300,6 +307,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     customThemes?: ReadonlyArray<ThemeDefinition>;
     themeMode?: MobileThemeMode;
     androidNavigationStyle?: AndroidNavigationStyle;
+    hingelessDeviceModel?: string;
     baseFontSize?: number;
     fontId?: MobileFontId;
     monoFontId?: MobileMonoFontId;
@@ -342,7 +350,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     boringSidebarWorkingAtEnd?: boolean;
     foldBackgroundUpdates?: boolean;
     labsWarningAccepted?: boolean;
-    hiddenSettingsUnlocked?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
@@ -418,6 +425,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (parsed.androidNavigationStyle === "one-ui" || parsed.androidNavigationStyle === "material") {
     preferences.androidNavigationStyle = parsed.androidNavigationStyle;
+  }
+  if (typeof parsed.hingelessDeviceModel === "string") {
+    preferences.hingelessDeviceModel = parsed.hingelessDeviceModel;
   }
   if (typeof parsed.baseFontSize === "number") preferences.baseFontSize = parsed.baseFontSize;
   if (parsed.fontId === "system" || parsed.fontId === "dm-sans") preferences.fontId = parsed.fontId;
@@ -561,9 +571,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.labsWarningAccepted === "boolean") {
     preferences.labsWarningAccepted = parsed.labsWarningAccepted;
-  }
-  if (typeof parsed.hiddenSettingsUnlocked === "boolean") {
-    preferences.hiddenSettingsUnlocked = parsed.hiddenSettingsUnlocked;
   }
   if (typeof parsed.workflowQuestionKind === "string") {
     preferences.workflowQuestionKind = parsed.workflowQuestionKind;
@@ -816,12 +823,13 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
     .pipe(Effect.mapError((cause) => new MobilePreferencesLoadError({ cause })));
 
   const update = Effect.fn("MobilePreferencesStore.update")(
-    (transform: (current: Preferences) => Partial<Preferences>) =>
+    (transform: (current: Preferences) => Partial<Preferences>, onlyIfClean = false) =>
       lock
         .withPermits(1)(
           Effect.gen(function* () {
             const current = yield* loadUnlocked;
             const wasClean = clean !== null;
+            if (onlyIfClean && !wasClean) return current;
             const patch = yield* Effect.try({
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
@@ -847,6 +855,9 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   return MobilePreferencesStore.of({
     load,
     update,
+    saveNoticed: Effect.fn("MobilePreferencesStore.saveNoticed")((patch) =>
+      update(() => patch, true).pipe(Effect.asVoid),
+    ),
     savePatch: Effect.fn("MobilePreferencesStore.savePatch")((patch) => update(() => patch)),
   });
 });

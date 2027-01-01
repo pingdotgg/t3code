@@ -116,7 +116,6 @@ describe("decodePreferences", () => {
       boringSidebarWorkingAtEnd: true,
       foldBackgroundUpdates: true,
       labsWarningAccepted: true,
-      hiddenSettingsUnlocked: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
       lastModelSelection: {
