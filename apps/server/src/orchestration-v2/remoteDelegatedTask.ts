@@ -1,3 +1,8 @@
+import {
+  isListedThreadLineage,
+  type OrchestrationV2AppThread,
+} from "@t3tools/contracts/orchestrationV2";
+
 /**
  * An app-owned subagent row for a task delegated to another environment: it has no child thread
  * here. The partial index on it is only used when the read spells this text the same way.
@@ -17,3 +22,20 @@ export const OPEN_REMOTE_DELEGATED_TASK = `(
   )
   OR json_type(payload_json, '$.remoteChild.stoppedThere') = 'false'
 )`;
+
+/**
+ * Whether a thread's `delegatedFrom` may be released when its parent has no task for it. Before
+ * November 2026 a local subagent copied its parent's claim, and no parent there lists that one.
+ */
+export const hasReleasableDelegationClaim = (
+  thread: Pick<
+    OrchestrationV2AppThread,
+    "delegatedFrom" | "deletedAt" | "lineage" | "workflowRun" | "handoff"
+  >,
+) =>
+  thread.delegatedFrom != null &&
+  thread.deletedAt === null &&
+  isListedThreadLineage(thread.lineage) &&
+  thread.workflowRun == null &&
+  thread.handoff?.state !== "departing" &&
+  thread.handoff?.state !== "departed";
