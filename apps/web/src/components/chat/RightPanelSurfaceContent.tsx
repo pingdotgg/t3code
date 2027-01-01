@@ -20,6 +20,7 @@ import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
+import type { AssistantCitationSourceAnchor } from "../../lib/assistantTextSelection";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import { lazyPanel } from "../../lib/lazyPanel";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
@@ -112,7 +113,9 @@ interface RightPanelSurfaceContentProps {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
-  readonly onCiteAssistantText?: ((citation: AssistantCitation) => boolean) | undefined;
+  readonly onCiteAssistantText?:
+    | ((citation: AssistantCitation, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
+    | undefined;
   readonly onAskAssistantTextInSideChat?: ((citation: AssistantCitation) => boolean) | undefined;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?:
@@ -196,12 +199,13 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
     })
     .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
   const htmlRenderSelectionAction = (
-    action: ((citation: AssistantCitation) => boolean) | undefined,
+    action: RightPanelSurfaceContentProps["onCiteAssistantText"],
     sourceThreadRef: ScopedThreadRef,
     messageId: string | undefined,
   ) =>
     action && messageId
-      ? (text: string) => action(htmlRenderCitation(sourceThreadRef, messageId, text))
+      ? (text: string, sourceAnchor?: AssistantCitationSourceAnchor) =>
+          action(htmlRenderCitation(sourceThreadRef, messageId, text), sourceAnchor)
       : undefined;
   return (
     <>

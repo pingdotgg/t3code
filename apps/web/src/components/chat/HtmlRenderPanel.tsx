@@ -11,6 +11,7 @@ import { useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
+import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { observeResize } from "~/lib/observeResize";
 import type { HtmlRenderSurface } from "~/rightPanelStore";
 import { textDirection } from "~/textDirection";
@@ -30,7 +31,9 @@ export function HtmlRenderPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly surface: HtmlRenderSurface;
   readonly threadRef: ScopedThreadRef;
-  readonly onCite?: ((text: string) => boolean) | undefined;
+  readonly onCite?:
+    | ((text: string, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
+    | undefined;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
 }) {
   const gt = useGT();
