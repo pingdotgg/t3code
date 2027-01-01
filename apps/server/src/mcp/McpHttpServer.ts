@@ -436,9 +436,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const body = response.body;
     if (client === undefined || Option.isNone(sessions) || body._tag !== "Stream") return response;
     if (request.headers["mcp-method"] === "events/stream") return response;
-    const invalidated = sessions.value
-      .awaitInvalidation(AuthSessionId.make(client.sessionId))
-      .pipe(Effect.retry(SessionStore.INVALIDATION_READ_RETRY));
+    // A failed read fails the body, which aborts the response instead of ending it as if complete.
+    const invalidated = sessions.value.awaitInvalidation(AuthSessionId.make(client.sessionId));
     return HttpServerResponse.setBody(
       response,
       HttpBody.stream(

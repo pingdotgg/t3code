@@ -644,37 +644,60 @@ it.effect("keeps an event stream open through a failed read of its session", () 
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
-it.effect("ends an event stream with a server error when its session stays unreadable", () =>
+it.effect("delivers nothing after a revocation that follows a failed read", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const { poll, stream } = yield* serve;
+    const hub = yield* MilestoneHub.MilestoneHub;
+    const { poll, stream, revoke } = yield* serve;
     yield* sql`ALTER TABLE auth_sessions RENAME TO auth_sessions_away`;
     const live = yield* stream({ cursor: null });
     expect((yield* Queue.take(live)).method).toBe("notifications/events/active");
     yield* poll({ cursor: null });
-    yield* TestClock.adjust("10 seconds");
+    yield* sql`ALTER TABLE auth_sessions_away RENAME TO auth_sessions`;
+    yield* revoke;
+    yield* hub.publish(settled("a"));
     expect(yield* Queue.take(live)).toMatchObject({
       method: "notifications/events/terminated",
-      params: { error: { code: -32603 } },
+      params: { error: { code: -32024 } },
     });
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
-it.effect("keeps other streamed responses open through a failed read of their session", () =>
+it.effect("ends an event stream with a server error while its session is unreadable", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const { post, poll, revoke } = yield* serve;
+    const hub = yield* MilestoneHub.MilestoneHub;
+    const { poll, stream } = yield* serve;
     yield* sql`ALTER TABLE auth_sessions RENAME TO auth_sessions_away`;
-    const response = yield* post("subscriptions/listen", {
+    const unreadable = {
+      method: "notifications/events/terminated",
+      params: { error: { code: -32603 } },
+    };
+    const idle = yield* stream({ cursor: null }, 7);
+    expect((yield* Queue.take(idle)).method).toBe("notifications/events/active");
+    yield* poll({ cursor: null });
+    yield* TestClock.adjust("10 seconds");
+    expect(yield* Queue.take(idle)).toMatchObject(unreadable);
+
+    const live = yield* stream({ cursor: null }, 8);
+    expect((yield* Queue.take(live)).method).toBe("notifications/events/active");
+    yield* poll({ cursor: null });
+    yield* hub.publish(settled("a"));
+    expect(yield* Queue.take(live)).toMatchObject(unreadable);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("aborts other streamed responses when their session cannot be read", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { post } = yield* serve;
+    yield* sql`ALTER TABLE auth_sessions RENAME TO auth_sessions_away`;
+    const exit = yield* post("subscriptions/listen", {
       notifications: { toolsListChanged: true },
-    });
-    const ended = yield* Effect.forkChild(Stream.runDrain(response.stream));
-    yield* poll({ cursor: null });
-    yield* sql`ALTER TABLE auth_sessions_away RENAME TO auth_sessions`;
-    yield* poll({ cursor: null });
-    expect(ended.pollUnsafe()).toBeUndefined();
-    yield* revoke;
-    yield* TestClock.adjust("1 second");
-    yield* Fiber.join(ended);
+    }).pipe(
+      Effect.flatMap((response) => Stream.runDrain(response.stream)),
+      Effect.exit,
+    );
+    expect(exit._tag).toBe("Failure");
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );

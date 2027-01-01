@@ -13,6 +13,8 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -82,22 +84,35 @@ export const make = Effect.gen(function* () {
     const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
     const sessionId = Option.getOrUndefined(scope)?.client?.sessionId;
     if (sessionId === undefined || Option.isNone(sessions)) return items;
-    const revoked = sessions.value.awaitInvalidation(AuthSessionId.make(sessionId)).pipe(
-      Effect.retry(SessionStore.INVALIDATION_READ_RETRY),
-      Effect.tapError((cause) =>
-        Effect.logWarning("ending an MCP event stream: its session cannot be read", { cause }),
-      ),
-      Effect.mapError(() => new McpSchema.InternalError({ message: "Internal error" })),
-      Effect.andThen(
-        Effect.fail(
-          new McpSchema.Forbidden({
-            message: "Access revoked",
-            data: { reason: "Access revoked" },
-          }),
-        ),
-      ),
+    const store = sessions.value;
+    const id = AuthSessionId.make(sessionId);
+    const accessRevoked = Effect.fail(
+      new McpSchema.Forbidden({ message: "Access revoked", data: { reason: "Access revoked" } }),
     );
-    return items.pipe(Stream.interruptWhen(revoked));
+    const unreadable = (cause: SessionStore.SessionCredentialVerificationError) =>
+      Effect.logWarning("ending an MCP event stream: its session cannot be read", { cause }).pipe(
+        Effect.andThen(Effect.fail(new McpSchema.InternalError({ message: "Internal error" }))),
+      );
+    // A failed read stops the watch until its retry, which misses a revocation in between. From
+    // then on each item waits for a read of its own.
+    const unwatched = yield* Ref.make(false);
+    const invalidated = store.awaitInvalidation(id).pipe(
+      Effect.tapError(() => Ref.set(unwatched, true)),
+      Effect.retry({ schedule: Schedule.exponential("200 millis"), times: 5 }),
+      Effect.catchTags({ SessionCredentialVerificationError: unreadable }),
+      Effect.andThen(accessRevoked),
+    );
+    const recheck = store
+      .verifyActive(id)
+      .pipe(
+        Effect.catch((error): Effect.Effect<never, McpSchema.Forbidden | McpSchema.InternalError> =>
+          error._tag === "SessionCredentialVerificationError" ? unreadable(error) : accessRevoked,
+        ),
+      );
+    return items.pipe(
+      Stream.tap(() => Effect.when(recheck, Ref.get(unwatched))),
+      Stream.interruptWhen(invalidated),
+    );
   });
   const digest = yield* Digest.Digest;
   // TODO(#41158): drop this bridge for clients predating SEP-3415 (ChatGPT, @ai-sdk/mcp).
