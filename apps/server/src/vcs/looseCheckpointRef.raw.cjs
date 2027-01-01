@@ -294,9 +294,13 @@ function isVerifiedLooseCommitObject(compressedBytes, expectedOid) {
   if (index >= headerLines.length || !COMMIT_TREE_LINE_PATTERN.test(headerLines[index])) {
     return false;
   }
+  const treeOid = headerLines[index].slice(5);
   index += 1;
   while (index < headerLines.length && headerLines[index].startsWith("parent ")) {
-    if (!COMMIT_PARENT_LINE_PATTERN.test(headerLines[index])) return false;
+    const parentLine = headerLines[index];
+    if (!COMMIT_PARENT_LINE_PATTERN.test(parentLine)) return false;
+    const parentOid = parentLine.slice(7);
+    if (parentOid === treeOid || parentOid === expectedOid) return false;
     index += 1;
   }
   if (index >= headerLines.length || !COMMIT_AUTHOR_LINE_PATTERN.test(headerLines[index])) {
@@ -318,7 +322,15 @@ function isEnoent(error) {
 }
 
 function isOwnedByCurrentUser(uid) {
-  return typeof process.getuid !== "function" || uid === process.getuid();
+  return typeof process.getuid === "function" && uid === process.getuid();
+}
+
+function lstatOrNull(target) {
+  try {
+    return fs.lstatSync(target);
+  } catch {
+    return null;
+  }
 }
 
 function statOrNull(target) {
@@ -327,6 +339,14 @@ function statOrNull(target) {
   } catch {
     return null;
   }
+}
+
+function statOwnedEntryAndTarget(target) {
+  const entry = lstatOrNull(target);
+  if (entry === null || !isOwnedByCurrentUser(entry.uid)) return null;
+  const resolved = entry.isSymbolicLink() ? statOrNull(target) : entry;
+  if (resolved === null || !isOwnedByCurrentUser(resolved.uid)) return null;
+  return resolved;
 }
 
 function isAbsentSync(target) {
@@ -423,11 +443,48 @@ function resolveCommonDirPath(realGitDir, commonRaw) {
   return path.resolve(realGitDir, commonTarget);
 }
 
-function verifyCommonDirSync(commonDir, checkpointRef, allowBare) {
-  const commonStat = statOrNull(commonDir);
-  if (commonStat === null || !commonStat.isDirectory() || !isOwnedByCurrentUser(commonStat.uid)) {
+function isOptionalConfigValidSync(configPath, allowBare) {
+  const file = readBoundedOptionalSync(configPath, MAX_CONFIG_BYTES, false);
+  if (file._tag === "missing") return true;
+  if (file._tag === "invalid") return false;
+  const text = decodeUtf8(file.bytes);
+  return text !== null && isStandardSha1GitConfig(text, allowBare);
+}
+
+function areExternalConfigsValidSync(envConfig, allowBare) {
+  if (!envConfig.skipSystem && !isOptionalConfigValidSync("/etc/gitconfig", allowBare)) {
+    return false;
+  }
+  if (!envConfig.skipGlobal) {
+    const xdgDir =
+      typeof envConfig.xdgConfigHome === "string" && path.isAbsolute(envConfig.xdgConfigHome)
+        ? envConfig.xdgConfigHome
+        : typeof envConfig.home === "string" && envConfig.home !== ""
+          ? path.join(envConfig.home, ".config")
+          : "";
+    if (
+      xdgDir !== "" &&
+      !isOptionalConfigValidSync(path.join(xdgDir, "git", "config"), allowBare)
+    ) {
+      return false;
+    }
+    if (
+      typeof envConfig.home === "string" &&
+      envConfig.home !== "" &&
+      !isOptionalConfigValidSync(path.join(envConfig.home, ".gitconfig"), allowBare)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function verifyCommonDirSync(commonDir, checkpointRef, allowBare, envConfig) {
+  const commonStat = statOwnedEntryAndTarget(commonDir);
+  if (commonStat === null || !commonStat.isDirectory()) {
     return null;
   }
+  if (!areExternalConfigsValidSync(envConfig, allowBare)) return null;
   const headText = readBoundedUtf8Sync(path.join(commonDir, "HEAD"), MAX_HEAD_BYTES, true);
   if (headText === null || !VALID_HEAD_PATTERN.test(headText)) return null;
   const configText = readBoundedUtf8Sync(path.join(commonDir, "config"), MAX_CONFIG_BYTES, false);
@@ -443,6 +500,7 @@ function verifyCommonDirSync(commonDir, checkpointRef, allowBare) {
 
   if (!isAbsentSync(path.join(commonDir, "reftable"))) return null;
   if (!isAbsentSync(path.join(commonDir, "refs", "replace"))) return null;
+  if (!isAbsentSync(path.join(commonDir, "shallow"))) return null;
 
   const packedRefs = readBoundedOptionalSync(
     path.join(commonDir, "packed-refs"),
@@ -462,17 +520,17 @@ function verifyCommonDirSync(commonDir, checkpointRef, allowBare) {
   return oid;
 }
 
-function resolveLooseCheckpointCommitSync(cwd, checkpointRef) {
-  const cwdStat = statOrNull(cwd);
-  if (cwdStat === null || !cwdStat.isDirectory() || !isOwnedByCurrentUser(cwdStat.uid)) {
+function resolveLooseCheckpointCommitSync(cwd, checkpointRef, envConfig) {
+  const cwdStat = statOwnedEntryAndTarget(cwd);
+  if (cwdStat === null || !cwdStat.isDirectory()) {
     return null;
   }
   const realCwd = realPathOrNull(cwd);
   if (realCwd === null) return null;
 
   const dotGit = path.join(realCwd, ".git");
-  const dotGitStat = statOrNull(dotGit);
-  if (dotGitStat === null || !isOwnedByCurrentUser(dotGitStat.uid)) return null;
+  const dotGitStat = statOwnedEntryAndTarget(dotGit);
+  if (dotGitStat === null) return null;
 
   if (dotGitStat.isDirectory()) {
     const headText = readBoundedUtf8Sync(path.join(dotGit, "HEAD"), MAX_HEAD_BYTES, true);
@@ -484,14 +542,15 @@ function resolveLooseCheckpointCommitSync(cwd, checkpointRef) {
     );
     if (commonDirFile._tag === "invalid") return null;
     if (commonDirFile._tag === "ok") {
+      if (!isAbsentSync(path.join(dotGit, "shallow"))) return null;
       const commonRaw = decodeUtf8(commonDirFile.bytes);
       const realGitDir = realPathOrNull(dotGit);
       if (commonRaw === null || realGitDir === null) return null;
       const commonDir = resolveCommonDirPath(realGitDir, commonRaw);
       if (commonDir === null) return null;
-      return verifyCommonDirSync(commonDir, checkpointRef, true);
+      return verifyCommonDirSync(commonDir, checkpointRef, true, envConfig);
     }
-    return verifyCommonDirSync(dotGit, checkpointRef, false);
+    return verifyCommonDirSync(dotGit, checkpointRef, false, envConfig);
   }
 
   if (!dotGitStat.isFile() || dotGitStat.size <= 0 || dotGitStat.size > MAX_GITFILE_BYTES) {
@@ -509,8 +568,8 @@ function resolveLooseCheckpointCommitSync(cwd, checkpointRef) {
     return null;
   }
   const gitDir = path.resolve(realCwd, target);
-  const gitDirStat = statOrNull(gitDir);
-  if (gitDirStat === null || !gitDirStat.isDirectory() || !isOwnedByCurrentUser(gitDirStat.uid)) {
+  const gitDirStat = statOwnedEntryAndTarget(gitDir);
+  if (gitDirStat === null || !gitDirStat.isDirectory()) {
     return null;
   }
   const realGitDir = realPathOrNull(gitDir);
@@ -525,24 +584,24 @@ function resolveLooseCheckpointCommitSync(cwd, checkpointRef) {
   );
   if (commonDirFile._tag === "invalid") return null;
   if (commonDirFile._tag === "missing") {
-    return verifyCommonDirSync(realGitDir, checkpointRef, false);
+    return verifyCommonDirSync(realGitDir, checkpointRef, false, envConfig);
   }
+  if (!isAbsentSync(path.join(realGitDir, "shallow"))) return null;
   const commonRaw = decodeUtf8(commonDirFile.bytes);
   if (commonRaw === null) return null;
   const commonDir = resolveCommonDirPath(realGitDir, commonRaw);
   if (commonDir === null) return null;
-  return verifyCommonDirSync(commonDir, checkpointRef, true);
+  return verifyCommonDirSync(commonDir, checkpointRef, true, envConfig);
 }
 
 if (parentPort !== null) {
   parentPort.on("message", (msg) => {
     let oid = null;
     try {
-      oid = resolveLooseCheckpointCommitSync(msg.cwd, msg.checkpointRef);
+      oid = resolveLooseCheckpointCommitSync(msg.cwd, msg.checkpointRef, msg.envConfig);
     } catch {
       oid = null;
     }
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node worker_threads MessagePort has no targetOrigin.
-    parentPort.postMessage({ id: msg.id, oid });
+    parentPort.postMessage({ id: msg.id, oid }, []);
   });
 }

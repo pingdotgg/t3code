@@ -65,7 +65,9 @@ const makeCountedDriverLayer = (root: string, onRun: (args: ReadonlyArray<string
     Layer.provideMerge(countedVcsProcess),
     Layer.provideMerge(ServerConfig.ServerConfig.layerTest(root, { prefix: "t3-loose-ref-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    Layer.provideMerge(Layer.succeed(HostProcess.Environment, {})),
+    Layer.provideMerge(
+      Layer.succeed(HostProcess.Environment, { HOME: root, GIT_CONFIG_NOSYSTEM: "true" }),
+    ),
   );
 };
 
@@ -479,6 +481,53 @@ it.effect(
         NodeFS.writeFileSync(corruptedObjPath, NodeZlib.deflateSync(corrupted));
         NodeFS.writeFileSync(NodePath.join(highBitRepo, ".git", TEST_REF), `${corruptedOid}\n`);
         assert.isNull(yield* checkDirect(highBitRepo, {}));
+
+        // 20. Commit whose parent OID matches its tree OID rejected.
+        const { cwd: treeParentRepo } = initRepoWithCheckpoint(root, "tree-as-parent");
+        const tpTree = runGit(treeParentRepo, "rev-parse", "HEAD^{tree}");
+        const tpCommit = NodeChildProcess.execFileSync(
+          "git",
+          ["-C", treeParentRepo, "hash-object", "-t", "commit", "--literally", "-w", "--stdin"],
+          {
+            input: `tree ${tpTree}\nparent ${tpTree}\nauthor a <a@b> 0 +0000\ncommitter a <a@b> 0 +0000\n\nmsg\n`,
+            encoding: "utf8",
+          },
+        ).trim();
+        NodeFS.writeFileSync(NodePath.join(treeParentRepo, ".git", TEST_REF), `${tpCommit}\n`);
+        assert.isNull(yield* checkDirect(treeParentRepo, { HOME: root, GIT_CONFIG_NOSYSTEM: "1" }));
+
+        // 21. `.git/shallow` present (e.g. malformed shallow file) falls back to Git.
+        const { cwd: shallowRepo } = initRepoWithCheckpoint(root, "bad-shallow");
+        NodeFS.writeFileSync(NodePath.join(shallowRepo, ".git", "shallow"), "not-an-oid\n");
+        assert.isNull(yield* checkDirect(shallowRepo, { HOME: root, GIT_CONFIG_NOSYSTEM: "1" }));
+
+        // 22. Invalid global `~/.gitconfig` (`[core] compression = 100`) falls back to Git.
+        const { cwd: globalCfgRepo, commitOid: globalCfgOid } = initRepoWithCheckpoint(
+          root,
+          "global-cfg",
+        );
+        const cleanHome = NodePath.join(root, "clean-home");
+        const badHome = NodePath.join(root, "bad-home");
+        NodeFS.mkdirSync(cleanHome, { recursive: true });
+        NodeFS.mkdirSync(badHome, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(badHome, ".gitconfig"), "[core]\n\tcompression = 100\n");
+        assert.strictEqual(
+          yield* checkDirect(globalCfgRepo, { HOME: cleanHome, GIT_CONFIG_NOSYSTEM: "1" }),
+          globalCfgOid,
+        );
+        assert.isNull(
+          yield* checkDirect(globalCfgRepo, { HOME: badHome, GIT_CONFIG_NOSYSTEM: "1" }),
+        );
+
+        // 23. Windows falls back to Git so native dubious-ownership checks are never bypassed.
+        assert.isNull(
+          yield* resolveLooseCheckpointCommit({
+            cwd: globalCfgRepo,
+            checkpointRef: TEST_REF,
+            env: { HOME: cleanHome, GIT_CONFIG_NOSYSTEM: "1" },
+            platform: "win32",
+          }),
+        );
       } finally {
         NodeFS.rmSync(root, { recursive: true, force: true });
       }

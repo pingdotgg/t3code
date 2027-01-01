@@ -18,13 +18,21 @@ const DISALLOWED_CONFIG_ENV_KEYS = new Set([
 ]);
 
 const OPTIONAL_NULL_CONFIG_ENV_KEYS = new Set(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"]);
-const GIT_BOOL_VALUES = new Set(["true", "false", "1", "0", "yes", "no", "on", "off"]);
+const GIT_BOOL_TRUE = new Set(["true", "1", "yes", "on"]);
+const GIT_BOOL_FALSE = new Set(["false", "0", "no", "off"]);
 
 const workerSource = rawAsset("vcs/looseCheckpointRef.raw.cjs");
 
 interface WorkerReply {
   readonly id: number;
   readonly oid: string | null;
+}
+
+interface WorkerEnvConfig {
+  readonly home: string;
+  readonly xdgConfigHome: string;
+  readonly skipGlobal: boolean;
+  readonly skipSystem: boolean;
 }
 
 interface ActiveWorker {
@@ -40,19 +48,37 @@ function isSafeLooseCheckpointRef(ref: string): boolean {
   return true;
 }
 
-function hasCustomGitConfigEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): boolean {
-  const isWin = platform === "win32";
-  for (const [rawKey, value] of Object.entries(env)) {
+function extractWorkerEnvConfig(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): WorkerEnvConfig | null {
+  if (platform === "win32") return null;
+  let home = "";
+  let xdgConfigHome = "";
+  let skipGlobal = false;
+  let skipSystem = false;
+  for (const [key, value] of Object.entries(env)) {
     if (value === undefined || value === "") continue;
-    const key = isWin ? rawKey.toUpperCase() : rawKey;
-    if (DISALLOWED_CONFIG_ENV_KEYS.has(key)) return true;
-    if (key === "GIT_CONFIG_NOSYSTEM" && !GIT_BOOL_VALUES.has(value.toLowerCase())) return true;
-    if (OPTIONAL_NULL_CONFIG_ENV_KEYS.has(key)) {
-      const normalized = isWin ? value.toLowerCase() : value;
-      if (normalized !== "/dev/null" && (!isWin || normalized !== "nul")) return true;
+    if (DISALLOWED_CONFIG_ENV_KEYS.has(key)) return null;
+    if (key === "GIT_CONFIG_NOSYSTEM") {
+      const lower = value.toLowerCase();
+      if (GIT_BOOL_TRUE.has(lower)) {
+        skipSystem = true;
+      } else if (!GIT_BOOL_FALSE.has(lower)) {
+        return null;
+      }
+      continue;
     }
+    if (OPTIONAL_NULL_CONFIG_ENV_KEYS.has(key)) {
+      if (value !== "/dev/null") return null;
+      if (key === "GIT_CONFIG_GLOBAL") skipGlobal = true;
+      if (key === "GIT_CONFIG_SYSTEM") skipSystem = true;
+      continue;
+    }
+    if (key === "HOME") home = value;
+    if (key === "XDG_CONFIG_HOME") xdgConfigHome = value;
   }
-  return false;
+  return { home, xdgConfigHome, skipGlobal, skipSystem };
 }
 
 /** Rejects `..` after a non-`..` segment, where lexical resolution can disagree with symlinks. */
@@ -108,7 +134,11 @@ class LooseCheckpointRefWorkerClient {
     }
   }
 
-  resolve(cwd: string, checkpointRef: string): Effect.Effect<string | null> {
+  resolve(
+    cwd: string,
+    checkpointRef: string,
+    envConfig: WorkerEnvConfig,
+  ): Effect.Effect<string | null> {
     return Effect.callback<string | null>((resume) => {
       const instance = this.#ensureWorker();
       if (instance === null) {
@@ -122,8 +152,7 @@ class LooseCheckpointRefWorkerClient {
       }
       pending.set(id, (oid) => resume(Effect.succeed(oid)));
       try {
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node worker_threads Worker has no targetOrigin.
-        worker.postMessage({ id, cwd, checkpointRef });
+        worker.postMessage({ id, cwd, checkpointRef, envConfig }, []);
       } catch {
         pending.delete(id);
         if (pending.size === 0) {
@@ -158,7 +187,8 @@ export const resolveLooseCheckpointCommit = Effect.fnUntraced(function* (input: 
 }) {
   const { cwd, checkpointRef, env, platform } = input;
   if (!isSafeLooseCheckpointRef(checkpointRef)) return null;
-  if (hasCustomGitConfigEnv(env, platform)) return null;
   if (hasUnsafeParentTraversal(cwd)) return null;
-  return yield* sharedWorker.resolve(cwd, checkpointRef);
+  const envConfig = extractWorkerEnvConfig(env, platform);
+  if (envConfig === null) return null;
+  return yield* sharedWorker.resolve(cwd, checkpointRef, envConfig);
 });
