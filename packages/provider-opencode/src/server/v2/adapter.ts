@@ -1045,7 +1045,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Deferred.succeed(lent, connection).pipe(Effect.andThen(Effect.never)),
       )
       .pipe(
-        Effect.catch((error) => Deferred.fail(lent, error)),
+        Effect.catchCause((cause) => Deferred.failCause(lent, cause)),
         Effect.forkScoped,
       );
     return yield* Deferred.await(lent);
@@ -5720,6 +5720,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* placeRemainingShells([...threads.values()]);
       return stream;
     }).pipe(
+      // Retry and the session failure in follow only see typed errors.
+      Effect.catchDefect((cause) =>
+        Effect.fail(
+          new OpenCodeRuntime.OpenCodeRuntimeError({
+            operation: "reconnect",
+            detail: "Reconnecting to the OpenCode event stream failed unexpectedly.",
+            cause,
+          }),
+        ),
+      ),
       // Borrows and process exits stay bounded; only a live owned process is waited on above.
       Effect.retry({
         times: RECONNECT_ATTEMPTS - 1,
@@ -5812,7 +5822,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     yield* Effect.gen(function* () {
       for (const [id, shell] of shells) {
         if (shell.running && shell.unconfirmed === true)
-          yield* confirmShell(id, shell).pipe(Effect.ignore({ log: true }));
+          yield* confirmShell(id, shell).pipe(Effect.ignoreCause({ log: true }));
       }
       const snapshots = yield* lock.withPermit(
         Effect.sync(() =>
@@ -5847,7 +5857,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 }),
               ),
             ),
-            Effect.ignore({ log: true }),
+            Effect.ignoreCause({ log: true }),
           ),
         { concurrency: 4, discard: true },
       );
