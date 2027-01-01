@@ -216,8 +216,7 @@ export function createEnvironmentShellAtoms<R, E>(
   );
   const stateAtom = Atom.family((environmentId: EnvironmentId) => {
     const live = groupUpdates(sourceAtom(environmentId), {
-      awaited: (previous, next) =>
-        stateOf(next).status === "live" && stateOf(previous).status !== "live",
+      upToDate: (result) => stateOf(result).status === "live",
     });
     return placeholders === undefined ? live : withPlaceholder(live, placeholders, environmentId);
   });

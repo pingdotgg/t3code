@@ -234,7 +234,7 @@ describe("grouped environment updates", () => {
     const noise = Atom.make(0);
     const grouped = shells.map((shell) =>
       groupUpdates(shell, {
-        awaited: (previous, next) => next === "live" && previous !== "live",
+        upToDate: (state) => state !== "cached",
       }),
     );
     const list = Atom.make((get) => grouped.map((shell) => get(shell)).join());
@@ -265,6 +265,13 @@ describe("grouped environment updates", () => {
     expect(seen).toHaveLength(1);
     vi.advanceTimersByTime(MAX_GROUP_MS);
     expect(seen.at(-1)).toBe("live again,live,cached");
+
+    // The last one shows on the next turn, since no other can join it.
+    vi.advanceTimersByTime(MAX_GROUP_MS);
+    registry.set(noise, 0);
+    registry.set(shells[2]!, "live");
+    vi.advanceTimersByTime(1);
+    expect(seen.at(-1)).toBe("live again,live,live");
     registry.dispose();
   });
 });
