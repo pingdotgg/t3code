@@ -330,7 +330,11 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { explicitLimitResume, limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import {
+  explicitLimitResume,
+  limitRecoveryCommand,
+  MAX_OVERDUE_ARM_MS,
+} from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -5417,17 +5421,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       isListedThreadLineage(member.lineage),
     );
     const nowMs = DateTime.toEpochMillis(now);
-    // As the client shows it: a wait marked for the user after the snooze wakes the member.
-    const asleep = (member: (typeof members)[number]) =>
-      isSnoozed(member, nowMs) &&
-      !(member.pendingBackgroundTasks ?? []).some(
-        (task) =>
-          task.needsUserAction === true &&
-          (member.snoozedAt == null ||
-            task.needsUserActionAt === undefined ||
-            DateTime.toEpochMillis(member.snoozedAt) < Date.parse(task.needsUserActionAt)),
-      );
-    if (members.length === 0 || !members.every(asleep)) return null;
+    if (members.length === 0 || !members.every((member) => isSnoozed(member, nowMs))) return null;
     return members.reduce(
       (latest, member) => DateTime.max(latest, member.snoozedUntil!),
       members[0]!.snoozedUntil!,
@@ -6366,7 +6360,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject("The thread's workspace changed. Try again.");
       }
-      if (thread.lineage.sideChat && command.projectId !== thread.projectId) {
+      if (
+        thread.lineage.sideChat &&
+        command.projectId !== thread.projectId &&
+        !command.recoverToScratch
+      ) {
         return yield* reject("Side chats cannot change projects.");
       }
       if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") {
@@ -6714,8 +6712,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
-        case "thread.unarchive":
-          return { ...thread, archivedAt: null, updatedAt: now };
+        case "thread.unarchive": {
+          const recovery = thread.limitRecovery;
+          // Reopening a thread long after its resume was due must not start the agent. A snooze
+          // that outlasts the reset delays the resume until it ends.
+          const stale =
+            recovery?.autoResume === true &&
+            DateTime.toEpochMillis(now) -
+              Math.max(
+                Date.parse(recovery.resetAt),
+                thread.snoozedUntil == null ? 0 : DateTime.toEpochMillis(thread.snoozedUntil),
+              ) >
+              MAX_OVERDUE_ARM_MS;
+          return {
+            ...thread,
+            archivedAt: null,
+            ...(stale ? { limitRecovery: { ...recovery, autoResume: false } } : {}),
+            updatedAt: now,
+          };
+        }
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =
@@ -13284,10 +13299,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
         ),
       );
-    // A follow-up to a finished task there binds as one to a child here does.
+    // A follow-up to a task there binds as one to a child here does.
     const followsUp = parentProjection.subagents.some(
       (task) =>
-        task.result !== null &&
         task.remoteChild?.environmentId === command.remoteChild.environmentId &&
         task.remoteChild.threadId === command.remoteChild.threadId,
     );
