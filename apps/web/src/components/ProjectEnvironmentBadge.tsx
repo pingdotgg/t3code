@@ -37,6 +37,8 @@ export function ProjectEnvironmentBadge(props: {
         />
       }
       label={description}
+      // It opens over the row above, which must stay clickable.
+      className="data-open:pointer-events-none"
     >
       <EnvironmentMachineIcon
         aria-hidden

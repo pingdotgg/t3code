@@ -495,6 +495,8 @@ function DraftHeroProjectPicker({
                 <SharedTooltipTrigger
                   render={<span className="min-w-0 flex-1 text-sm" />}
                   label={label}
+                  // It opens over the row above, which must stay clickable.
+                  className="data-open:pointer-events-none"
                 >
                   <DraftProjectName value={label} />
                 </SharedTooltipTrigger>
