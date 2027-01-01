@@ -141,16 +141,22 @@ function PendingSecretRequestForm(props: {
   const [error, setError] = useState<string | null>(null);
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
+  // The values a pasted key was claimed against: until they change, a second paste must not claim too.
+  const claimed = useRef<typeof values>(null);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
   const fill = useEffectEvent((value: string, consume: () => boolean) => {
-    if (inFlight.current || source !== null) return false;
+    if (inFlight.current || source !== null || claimed.current === values) return false;
     const input = inputs.find(
       (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
     );
     if (!input) return false;
+    claimed.current = values;
     // The native editor drops an edit made inside its own change event, so take the key a frame later.
     requestAnimationFrame(() => {
-      if (!consume()) return;
+      if (!consume()) {
+        claimed.current = null;
+        return;
+      }
       setError(null);
       setValues((current) => ({ ...current, [input.key]: value }));
     });
