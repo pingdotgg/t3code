@@ -729,6 +729,14 @@ export function useDescendantSubagentShells(
   );
 }
 
+const NO_WORKFLOW_AGENTS_ATOM = Atom.make(undefined);
+
+export function useWorkflowAgentCounts(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? NO_WORKFLOW_AGENTS_ATOM : environmentThreadDetails.workflowAgentCountsAtom(ref),
+  );
+}
+
 const NO_SUBAGENTS_ATOM = Atom.make(false);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 
