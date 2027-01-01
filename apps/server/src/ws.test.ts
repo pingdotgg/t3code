@@ -1702,7 +1702,7 @@ const serveWebSocketRoute = (subject: string) =>
 it.live.each([
   { subject: "desktop-bootstrap", extensions: "" },
   { subject: "one-time-token", extensions: "permessage-deflate" },
-])("negotiates compression and batches frames for $subject sessions", ({ subject, extensions }) =>
+])("negotiates compression for $subject sessions", ({ subject, extensions }) =>
   Effect.gen(function* () {
     const url = yield* serveWebSocketRoute(subject);
     const socket = yield* Effect.acquireRelease(
@@ -1728,7 +1728,8 @@ it.live.each([
       });
       socket.send(JSON.stringify(Array.from({ length: 40 }, () => ({ _tag: "Ping" }))));
     });
-    assert.isBelow(frames, 10);
+    if (extensions === "") assert.equal(frames, 40);
+    else assert.isBelow(frames, 10);
   }).pipe(Effect.scoped),
 );
 

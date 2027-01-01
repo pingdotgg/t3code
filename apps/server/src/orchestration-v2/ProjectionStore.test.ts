@@ -2522,6 +2522,32 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       [ThreadId.make("thread:archived")]: "Title for thread:archived",
     },
   );
+
+  // A settle script may delete what a thread with an unknown worktree still uses.
+  const project = ProjectId.make("project:worktree-paths");
+  const elsewhere = ProjectId.make("project:elsewhere");
+  const damaged = [ThreadId.make("thread:active"), ThreadId.make("thread:local")];
+  const unknownIn = (projectId: ProjectId) =>
+    store
+      .getWorktreeUse(projectId, "/worktrees/none", () => false)
+      .pipe(Effect.map(({ unknownThreadIds }) => [...unknownThreadIds].sort()));
+  assert.deepEqual(yield* unknownIn(project), []);
+  yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
+    WHERE project_id = ${project}`;
+  // Without a stored project, the threads count for every project.
+  assert.deepEqual(yield* unknownIn(elsewhere), damaged);
+  yield* sql`INSERT INTO projection_projects
+    (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+    VALUES (${project}, 'Worktree paths', '/worktree-paths', '[]', '', '')`;
+  for (const payload of ['{"worktreePath":', '{"worktreePath":" \\t"}']) {
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
+      WHERE project_id = ${project}`;
+    assert.deepEqual(yield* unknownIn(project), damaged);
+  }
+  assert.deepEqual(yield* unknownIn(elsewhere), []);
+  // Later tests share this database.
+  yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE project_id = ${project}`;
+  yield* sql`DELETE FROM projection_projects WHERE project_id = ${project}`;
 });
 
 const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
