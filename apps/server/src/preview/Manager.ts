@@ -57,7 +57,10 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<void, PreviewError>;
     readonly requestReveal: (
       input: PreviewCloseInput & { readonly tabId: string; readonly force: boolean },
-    ) => Effect.Effect<{ readonly offscreen: Effect.Effect<void> }, PreviewError>;
+    ) => Effect.Effect<
+      { readonly offscreen: Effect.Effect<void>; readonly firstReveal: boolean },
+      PreviewError
+    >;
     readonly resize: (
       input: PreviewResizeInput,
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
@@ -487,7 +490,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           },
           updatedAt: yield* currentIsoTimestamp,
         };
-        const reply = input.force && previewClients === 1 ? yield* Deferred.make<void>() : null;
+        const reply = previewClients === 1 ? yield* Deferred.make<void>() : null;
         if (reply) offscreenReplies.set(snapshot.revealRequest, reply);
         return {
           next: snapshot,
@@ -498,7 +501,10 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             createdAt: snapshot.updatedAt,
             snapshot,
           },
-          result: { offscreen: reply ? Deferred.await(reply) : Effect.never },
+          result: {
+            offscreen: reply ? Deferred.await(reply) : Effect.never,
+            firstReveal: session.reveal === false,
+          },
         };
       }),
     );

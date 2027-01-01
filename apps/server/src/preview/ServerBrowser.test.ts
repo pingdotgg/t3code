@@ -4236,14 +4236,16 @@ it.effect("preview_open returns when the desktop reports this reveal is off scre
         }),
         Effect.forkScoped({ startImmediately: true }),
       );
-      const opened = yield* broker.invoke<PreviewAutomationStatus>({
-        scope,
-        tabId,
-        operation: "open",
-        input: { open: true },
-      });
-      expect(opened.visible).toBe(false);
-      expect(opened.notVisibleReason).toContain("No client");
+      for (const input of [{}, { open: true }]) {
+        const opened = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "open",
+          input,
+        });
+        expect(opened.visible).toBe(false);
+        expect(opened.notVisibleReason).toContain("No client");
+      }
     }),
   ).pipe(Effect.provide(layer)),
 );

@@ -198,7 +198,7 @@ function followThread(
       });
       for (const session of revealed) {
         if (
-          !session.revealRequest?.force ||
+          !session.revealRequest ||
           next.desktopByTabId[session.tabId]?.pictureInPicture ||
           !rendersServerTabNatively(
             threadRef.environmentId,
