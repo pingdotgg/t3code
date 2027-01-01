@@ -12556,17 +12556,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           timeoutMs: null,
           appendTruncationMarker: true,
         };
-        yield* executeGitWithStableDiagnostics(operation, staged, [...quiet, "checkout"], checkout);
+        const checkOut = (target: readonly string[]) =>
+          executeGitWithStableDiagnostics(
+            operation,
+            staged,
+            [...quiet, "checkout", ...target],
+            checkout,
+          );
+        // Only a branch another worktree has can be left out: other failures can leave half the files.
+        yield* checkOut(saved.refName === saved.savedRef ? [] : [saved.refName, "--"]).pipe(
+          Effect.catchIf(
+            ({ reason }) => reason === "branch_checked_out_in_worktree",
+            () => checkOut([]),
+          ),
+        );
         // Registered at its final path first: `git worktree move` renames before it records that.
         const adminDir = yield* Effect.fromOption(yield* linkedAdminDir(staged));
         const filePath = path.join(adminDir, "gitdir");
         const registered = yield* fileSystem.readFileString(filePath);
         const contents = registered.replace(`${suffix}/.git`, "/.git");
         yield* writeFileStringAtomically({ filePath, contents });
-        if (saved.refName !== saved.savedRef)
-          yield* runGit(operation, staged, [...quiet, "checkout", saved.refName, "--"]).pipe(
-            Effect.ignore({ log: true }),
-          );
         if (inPlace === null) yield* fileSystem.makeDirectory(worktreePath);
         // A rename can replace what somebody put there meanwhile, these fail on a taken name.
         const move = async (from: string, to: string): Promise<void> => {
