@@ -51,6 +51,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
 import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
@@ -5312,6 +5313,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
     { name: "unrecorded", outcome: "starting", cancelled: false, recorded: false },
     { name: "cancelled", outcome: "cancelled", cancelled: true, recorded: true },
     { name: "cancelled-unrecorded", outcome: "cancelled", cancelled: true, recorded: false },
+    { name: "preparing", outcome: "preparing", cancelled: false, recorded: true },
+    { name: "queued", outcome: "cancelled", cancelled: false, recorded: true },
   ] as const)(
     "leaves a workflow step's unstarted prompt $outcome after a restart: $name",
     ({ name: kind, outcome, cancelled, recorded }) =>
@@ -5332,7 +5335,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           title: "Workflow resend",
           workspaceRoot: `/tmp/${projectId}`,
         });
-        if (kind !== "new") {
+        const launched = kind === "new" || kind === "preparing";
+        if (!launched) {
           yield* orchestrator.dispatch({
             type: "thread.create",
             createdBy: "user",
@@ -5355,9 +5359,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           prompt: "Do the step.",
           outputSchema: undefined,
           model: modelSelection,
-          project: kind === "new" ? projectId : undefined,
+          project: launched ? projectId : undefined,
           environment: undefined,
-          thread: kind !== "new" ? continuedThreadId : undefined,
+          thread: launched ? undefined : continuedThreadId,
         };
         yield* store.runStarted({
           runId,
@@ -5382,21 +5386,33 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           Stream.runHead,
         );
 
+        const stepRun = Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
+          runs.find((run) => run.id === turn.turnId)!,
+        );
+        if (kind === "preparing" || kind === "queued") {
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:${kind}`),
+                type: "run.updated",
+                threadId,
+                runId: RunId.make(turn.turnId),
+                occurredAt: yield* DateTime.now,
+                payload: { ...(yield* stepRun), status: kind },
+              },
+            ],
+          });
+        }
+
         yield* recovery.recover;
 
-        assert.deepEqual(
-          (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => [
-            run.id,
-            run.status,
-          ]),
-          [[turn.turnId, outcome]],
-        );
+        assert.equal((yield* stepRun).status, outcome);
         const resends = yield* outbox.listByCommandId(
           CommandId.make(`command:restart-resend:${turn.turnId}`),
         );
         assert.deepEqual(
           resends.map((effect) => [effect.status, effect.request]),
-          cancelled
+          outcome === "cancelled"
             ? []
             : [["pending", { type: "provider-turn.start", runId: RunId.make(turn.turnId) }]],
         );
@@ -5405,6 +5421,16 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           assert.deepEqual(yield* store.runningThreads(runId), [
             { name: "step", turn: { threadId, turnId: turn.turnId } },
           ]);
+        }
+        if (kind === "preparing") {
+          const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+          yield* Effect.forkScoped(agents.result(turn));
+          yield* eventSink.stream({ threadId, afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) => event.type === "run.updated" && event.payload.status === "starting",
+            ),
+            Stream.runHead,
+          );
         }
         assert.deepEqual(yield* agents.start(step), turn);
       }).pipe(
@@ -6017,16 +6043,25 @@ const SCRATCH_ROOT = "/tmp/runtime-layer-promotion-scratch";
 const SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-promotion-scratch");
 const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
-    Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-      scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
-      settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
-      relocateScratchProject: Effect.void,
-      ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
-      isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
-      folderForThread: () => Effect.succeedNone,
-      namedProjectsRoot: "/projects",
-      createNamedProject: () => Effect.die("unused createNamedProject"),
-    }),
+    Layer.effect(
+      ManagedProjectFolders.ManagedProjectFolders,
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const recoveryFolder = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-scratch-recovery-",
+        });
+        return ManagedProjectFolders.ManagedProjectFolders.of({
+          scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
+          settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
+          relocateScratchProject: Effect.void,
+          ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
+          isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
+          folderForThread: () => Effect.succeedSome(recoveryFolder),
+          namedProjectsRoot: "/projects",
+          createNamedProject: () => Effect.die("unused createNamedProject"),
+        });
+      }),
+    ),
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   Layer.provideMerge(layerProjectDeletionTest),
@@ -6115,6 +6150,55 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal(saved?.projectId, projectId);
       assert.deepEqual(yield* promotion.promote({ threadId }), { projectId });
     }),
+  );
+
+  it.effect("lets a side chat continue in No project only when its folder is missing", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const fs = yield* FileSystem.FileSystem;
+      const { folder, createThread } = yield* setup("side-recovery");
+      const parentId = yield* createThread("parent", folder);
+      const { projectId } = yield* workspace.promote({ threadId: parentId });
+      const worktree = yield* fs.makeTempDirectoryScoped({ prefix: "t3-side-worktree-" });
+      yield* workspace.moveWorkspace({
+        threadId: parentId,
+        target: { type: "directory", path: worktree },
+      });
+      const threadId = ThreadId.make("side-recovery");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("side-recovery"),
+        sourceThreadId: parentId,
+        targetThreadId: threadId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      const recover = workspace.moveWorkspace({ threadId, target: { type: "scratch" } });
+      assert.match((yield* Effect.flip(recover)).message, /Side chats cannot change projects/);
+      yield* fs.remove(worktree, { recursive: true });
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      const moveTasks = vi
+        .spyOn(tasks, "moveThreadTasks")
+        .mockReturnValueOnce(
+          Effect.fail(new ScheduledTaskError({ message: "Task update failed." })),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => moveTasks.mockRestore()));
+      assert.match((yield* Effect.flip(recover)).message, /Retry the move/);
+      const recoveryFolder = (yield* shellOf(threadId))?.worktreePath;
+      const moved = yield* recover;
+      const side = yield* shellOf(threadId);
+      assert.equal(moveTasks.mock.calls.length, 2);
+      assert.equal(moved.cwd, recoveryFolder);
+      assert.equal(side?.projectId, SCRATCH_PROJECT_ID);
+      assert.equal(side?.worktreePath, moved.cwd);
+      assert.equal(side?.lineage.parentThreadId, parentId);
+      assert.isTrue(side?.lineage.sideChat);
+      assert.equal((yield* shellOf(parentId))?.projectId, projectId);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("moves a thread and its schedule and starts the next run in the destination", () =>

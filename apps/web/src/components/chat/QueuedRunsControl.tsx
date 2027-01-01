@@ -24,6 +24,7 @@ import {
   deriveThreadQueueWorkflowState,
   pendingQueueOrder,
   planQueuedRunDragReorder,
+  queuedRunMoves,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   assistantCitationsToPlainText,
@@ -45,6 +46,8 @@ import { Link } from "@tanstack/react-router";
 import {
   ArrowUpIcon,
   CalendarClockIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   Clock3Icon,
   LinkIcon,
   MessagesSquareIcon,
@@ -53,7 +56,7 @@ import {
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   Children,
   useId,
@@ -77,6 +80,8 @@ import { trimMessageText } from "@t3tools/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
+import { useAtom } from "@effect/atom-react";
+import { queueBusyRunAtom, useSendQueuedRun } from "./useSendQueuedRun";
 import { toastManager } from "../ui/toast";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -130,8 +135,8 @@ export function QueuedRunsControl({
   >;
   readonly editingRunId: RunId | null;
   readonly isSavingEdit?: boolean;
-  /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
+  /** Set while something else holds the composer, such as an open question or another edit. */
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
@@ -148,8 +153,7 @@ export function QueuedRunsControl({
   const projection = useQuietThreadProjection(
     scopeThreadRef(props.environmentId, props.threadId),
   )?.projection;
-  const promote = useAtomCommand(threadEnvironment.promoteQueuedRun);
-  const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
+  const sendQueuedRun = useSendQueuedRun();
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun);
   const merge = useAtomCommand(threadEnvironment.mergeQueuedRuns);
@@ -163,16 +167,7 @@ export function QueuedRunsControl({
   const [optimisticOrder, setOptimisticOrder] = useState<readonly RunId[] | null>(null);
   const dragMutationInFlightRef = useRef(false);
   const threadKey = scopedThreadKey(props);
-  const pendingRef = useRef(new Map<string, RunId>());
-  const [pendingByThread, setPendingByThread] = useState<ReadonlyMap<string, RunId>>(
-    () => new Map(),
-  );
-  const busyRunId = pendingByThread.get(threadKey) ?? null;
-  const setBusyRunId = (runId: RunId | null) => {
-    if (runId === null) pendingRef.current.delete(threadKey);
-    else pendingRef.current.set(threadKey, runId);
-    setPendingByThread(new Map(pendingRef.current));
-  };
+  const [busyRunId, setBusyRunId] = useAtom(queueBusyRunAtom(threadKey));
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
   const queuedImageAttachmentResources = queuedImageResources(projection);
@@ -246,31 +241,8 @@ export function QueuedRunsControl({
     const startsOwnTurn = queued.some(
       (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
     );
-    if (!canSendRun(startsOwnTurn) || pendingRef.current.has(threadKey)) return;
-    setBusyRunId(queuedRunId);
-    const result = workflow?.canSendNow
-      ? await resume({
-          environmentId: props.environmentId,
-          input: { threadId: props.threadId, runId: queuedRunId },
-        })
-      : activeRun !== null
-        ? await promote({
-            environmentId: props.environmentId,
-            input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
-          })
-        : null;
-    setBusyRunId(null);
-    if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: messages(msg("Could not send queued message")),
-        description:
-          error instanceof Error
-            ? (thrownErrorMessage(error, messages) ?? error.message)
-            : messages(msg("An error occurred.")),
-      });
-    }
+    if (!canSendRun(startsOwnTurn)) return;
+    await sendQueuedRun(props.environmentId, props.threadId, queuedRunId, activeRun);
   };
 
   useImperativeHandle(ref, () => ({
@@ -355,13 +327,20 @@ export function QueuedRunsControl({
     ) {
       return;
     }
-    const orderedRunIds = queued.map(({ run }) => run.id);
     const plan = planQueuedRunDragReorder(
-      orderedRunIds,
+      queued.map(({ run }) => run.id),
       String(event.active.id) as RunId,
       String(event.over.id) as RunId,
     );
-    if (plan === null) return;
+    if (plan !== null) commitReorder(plan);
+  };
+
+  const commitReorder = (plan: {
+    readonly orderedRunIds: ReadonlyArray<RunId>;
+    readonly runId: RunId;
+    readonly beforeRunId: RunId | null;
+  }) => {
+    if (busyRunId !== null || dragMutationInFlightRef.current) return;
     const optimisticNext = plan.orderedRunIds;
     setOptimisticOrder(optimisticNext);
     dragMutationInFlightRef.current = true;
@@ -388,6 +367,25 @@ export function QueuedRunsControl({
       }
     })();
   };
+
+  // The buttons beside the grip step one place; they share the drag's optimistic path.
+  const stepMoves = (runId: RunId, serverIndex: number) =>
+    queuedRunMoves(queued, serverIndex, messages).map(({ id, title, beforeRunId }) => ({
+      id,
+      title,
+      onClick:
+        beforeRunId === undefined
+          ? null
+          : () => {
+              const ids = queued.map(({ run }) => run.id).filter((id) => id !== runId);
+              const at = beforeRunId === null ? ids.length : ids.indexOf(beforeRunId);
+              commitReorder({
+                orderedRunIds: [...ids.slice(0, at), runId, ...ids.slice(at)],
+                runId,
+                beforeRunId,
+              });
+            },
+    }));
 
   return (
     <section
@@ -614,6 +612,12 @@ export function QueuedRunsControl({
                         )
                       }
                       reorder={reorderHandle}
+                      moves={
+                        item.runId !== null && item.serverIndex !== null
+                          ? stepMoves(item.runId, item.serverIndex)
+                          : []
+                      }
+                      movesDisabled={busyRunId !== null}
                       footerLeading={mergeControl}
                       removeControl={removeControl}
                       onImageExpand={props.onImageExpand}
@@ -799,6 +803,12 @@ function QueuedMessage(props: {
     readonly listeners: ReturnType<typeof useSortable>["listeners"];
     readonly setActivatorNodeRef: ReturnType<typeof useSortable>["setActivatorNodeRef"];
   } | null;
+  readonly moves: ReadonlyArray<{
+    readonly id: string;
+    readonly title: string;
+    readonly onClick: (() => void) | null;
+  }>;
+  readonly movesDisabled: boolean;
   readonly footerLeading?: ReactNode;
   readonly removeControl?: ReactNode;
   readonly children: ReactNode;
@@ -969,7 +979,36 @@ function QueuedMessage(props: {
             ) : null}
           </div>
           {props.reorder ? (
-            <div className="absolute start-full top-1/2 ms-1.5 -translate-y-1/2">
+            <div className="absolute start-full top-1/2 ms-1.5 flex -translate-y-1/2 flex-col items-center">
+              {props.moves.map((move) => (
+                <SharedTooltipTrigger
+                  key={move.id}
+                  // Only the row under the pointer or focus shows its arrows; the grip stays put.
+                  render={
+                    <span
+                      className={cn(
+                        "flex opacity-0 transition-opacity duration-150 motion-reduce:transition-none pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100",
+                        move.id === "moveUp" ? "order-first" : "order-last",
+                      )}
+                    />
+                  }
+                  label={move.title}
+                >
+                  <button
+                    type="button"
+                    aria-label={move.title}
+                    disabled={props.movesDisabled || move.onClick === null}
+                    onClick={move.onClick ?? undefined}
+                    className="flex h-3.5 w-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+                  >
+                    {move.id === "moveUp" ? (
+                      <ChevronUpIcon className="size-3.5" />
+                    ) : (
+                      <ChevronDownIcon className="size-3.5" />
+                    )}
+                  </button>
+                </SharedTooltipTrigger>
+              ))}
               <SharedTooltipTrigger
                 render={<span className="flex size-6 cursor-grab active:cursor-grabbing" />}
                 label={

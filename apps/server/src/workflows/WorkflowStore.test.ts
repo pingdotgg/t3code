@@ -510,6 +510,7 @@ it.effect("tells the milestone hub of each run and question transition once", ()
         });
       yield* store.runStarted(start);
       yield* store.runStarted(start);
+      yield* store.stepStarted("r1", "approve", "ask");
       yield* ask("approve", { title: "Ship it?" });
       yield* ask("approve", { title: "Ship it?" });
       // A wait nobody is asked is no question.
@@ -524,7 +525,8 @@ it.effect("tells the milestone hub of each run and question transition once", ()
         watchJson: null,
         deadline: null,
       });
-      yield* store.waitSignalled("r1", "approve", { expired: false, value: true });
+      const answer = { choice: "No", reason: "Needs changes", ...sender };
+      yield* store.waitSignalled("r1", "approve", { expired: false, value: answer });
       yield* store.waitSignalled("r1", "approve", { expired: false, value: false });
       yield* store.waitSignalled("r1", "checks", { expired: false, value: null });
       yield* ask("later", {});
@@ -546,6 +548,9 @@ it.effect("tells the milestone hub of each run and question transition once", ()
         const restarted = yield* WorkflowStore.make;
         const freshHub = yield* MilestoneHub.MilestoneHub;
         yield* restarted.runEnded("r1", "cancelled", "stopped by a person", null);
+        // The run never consumed the answer, but its history still needs it.
+        const [step] = yield* restarted.steps("r1");
+        assert.equal(step?.result_json, WorkflowStore.jsonText(answer));
         return (yield* freshHub.recent()).events;
       }).pipe(Effect.provide(Layer.fresh(MilestoneHub.layer)));
       yield* store.runEnded("r1", "completed", null, null);

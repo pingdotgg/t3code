@@ -1,3 +1,5 @@
+import * as NodeZlib from "node:zlib";
+
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -37,6 +39,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
@@ -73,6 +76,7 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../Pee
 import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
+import * as HandoffScratch from "./HandoffScratch.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 
 // A thread on the laptop moves to the box: both are real orchestrators, the
@@ -479,6 +483,7 @@ const makeLaptop = (
       sink: Context.get(core, EventSink.EventSinkV2),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
+      sql: Context.get(core, SqlClient.SqlClient),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
     };
   });
@@ -1057,8 +1062,46 @@ it.live.each([
       expect(firstTurn?.text).toContain("USER_CORRECTION");
       expect(firstTurn?.text).toContain('scheduled task "scheduled-task:nightly" sent this prompt');
       expect(firstTurn?.text).toContain(
-        'the agent in T3 thread "thread:laptop-reviewer" on linked environment "environment-laptop" sent this message, not the user. You are running on "Box"',
+        'the agent in T3 thread "thread:laptop-reviewer" on another environment "environment-laptop" sent this message, not the user. You are running on "Box"',
       );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a user move checks for unfinished work without reading finished runs", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:prepare"),
+        threadId,
+        messageId: MessageId.make("message:prepare"),
+        text: "Prepare the workspace.",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+      });
+      // Decoding this finished run would report the whole thread as missing.
+      yield* a.sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('run:finished', ${threadId}, 0, 'codex', 'completed', '2026-01-01T00:00:00Z', '{}')`;
+
+      const refused = yield* a.handoff
+        .start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("The thread is running a turn");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -1236,7 +1279,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("moves only this No project folder and resumes once after a lost reply", () =>
+const moveScratch = (format: "tar" | "gzip") =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1245,13 +1288,18 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       const scratch = path.join(root, "laptop-state", "scratch");
       const folder = path.join(scratch, "login");
       yield* fs.makeDirectory(path.join(folder, "results"), { recursive: true });
-      yield* fs.writeFileString(path.join(folder, "results", "notes.md"), "# findings");
+      const notes = "# findings\n".repeat(100_000);
+      yield* fs.writeFileString(path.join(folder, "results", "notes.md"), notes);
       yield* fs.writeFileString(path.join(folder, ".gitignore"), "private.txt");
       yield* fs.writeFileString(path.join(folder, "private.txt"), "private");
       yield* fs.writeFileString(path.join(scratch, "other-thread.txt"), "other");
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const boxState = path.join(root, "box-state");
-      const b = yield* serveBox(root, boxState, turns, []);
+      const peer =
+        format === "gzip"
+          ? descriptorOf(box.environmentId, box.label, { scratchHandoffGzip: true })
+          : box;
+      const b = yield* serveBox(root, boxState, turns, [], peer);
       const a = yield* makeLaptop(
         path.join(root, "laptop"),
         turns,
@@ -1284,7 +1332,20 @@ it.live("moves only this No project folder and resumes once after a lost reply",
         "failed",
       );
       yield* fs.remove(link);
-      yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId }));
+      const nativeFetch = yield* FetchHttpClient.Fetch;
+      const uploads: number[][] = [];
+      yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId })).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, (input, init) => {
+          if (
+            new URL(String(input)).pathname.startsWith(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`) &&
+            init?.body instanceof Uint8Array
+          ) {
+            uploads.push([...init.body.subarray(0, 2)]);
+          }
+          return nativeFetch(input, init);
+        }),
+      );
+      expect(uploads).toEqual([format === "gzip" ? [0x1f, 0x8b] : [0x2e, 0x2f]]);
       yield* fs.remove(folder, { recursive: true });
       yield* a.handoff.settle(threadId);
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
@@ -1297,12 +1358,48 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       const destination = path.join(boxState, "scratch");
       expect(path.dirname(cwd)).toBe(destination);
       expect(yield* fs.readDirectory(destination)).toEqual([path.basename(cwd)]);
-      expect(yield* fs.readFileString(path.join(cwd, "results", "notes.md"))).toBe("# findings");
+      expect(yield* fs.readFileString(path.join(cwd, "results", "notes.md"))).toBe(notes);
       expect(yield* fs.exists(path.join(cwd, "private.txt"))).toBe(false);
       expect(yield* fs.exists(path.join(cwd, "other-thread.txt"))).toBe(false);
       expect(there.runs).toHaveLength(1);
     }),
-  ).pipe(Effect.provide(layerTestHost)),
+  ).pipe(Effect.provide(layerTestHost));
+
+it.live.each(["tar", "gzip"] as const)(
+  "moves only this No project folder and resumes once after a lost reply (%s)",
+  moveScratch,
+);
+
+it.live("rejects corrupt, nested and oversized No project archives before extraction", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const folder = path.join(root, "source");
+      const destination = path.join(root, "destination");
+      yield* fs.makeDirectory(folder);
+      yield* fs.makeDirectory(destination);
+      yield* fs.writeFileString(path.join(folder, "note"), "hello");
+      const { bundlePath } = yield* HandoffScratch.pack(root, folder, root);
+      const tar = yield* fs.readFile(bundlePath);
+      const gzip = NodeZlib.gzipSync(tar);
+      // A valid tar with trailing padding would extract successfully without the size limit.
+      const oversized = Buffer.alloc(HandoffGit.MAX_HANDOFF_BUNDLE_BYTES + 1);
+      oversized.set(tar);
+      for (const upload of [
+        gzip.subarray(0, -1),
+        NodeZlib.gzipSync(gzip),
+        NodeZlib.gzipSync(oversized, { level: 1 }),
+        oversized,
+      ]) {
+        yield* fs.writeFile(bundlePath, upload);
+        const error = yield* Effect.flip(HandoffScratch.unpack(bundlePath, destination));
+        expect(error.code).toBe("invalid_request");
+        expect(yield* fs.readDirectory(destination)).toEqual([]);
+      }
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.live("a thread outside git does not arrive without its files", () =>
@@ -1833,14 +1930,17 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
 
         yield* acceptDuringTurn(threadId, box.environmentId);
         yield* Effect.promise(() => uploadStarted.promise);
+        const probesBefore = yield* Ref.get(b.probes);
+        yield* Ref.set(c.descriptor, { ...healthy, label: "Renamed box" });
         const second = ThreadId.make("thread:laptop-other");
         yield* acceptDuringTurn(second, healthy.environmentId);
+        expect(yield* Ref.get(b.probes)).toBe(probesBefore);
         yield* idle(a.orchestrator, second);
         yield* until(a.orchestrator, second, (p) => p.thread.handoff?.state === "departed").pipe(
           Effect.timeoutOption("10 seconds"),
         );
         const { thread } = yield* a.orchestrator.getThreadProjection(second);
-        expect(thread.handoff?.state).toBe("departed");
+        expect(thread.handoff).toMatchObject({ state: "departed", label: "Renamed box" });
       }),
     ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
   }).pipe(Effect.provide(layerTestHost)),
@@ -1884,24 +1984,26 @@ it.live(
           .getThreadProjection(threadId)
           .pipe(Effect.map((projection) => projection.thread.handoff?.state ?? null));
         // The agent only asks, with a card in its turn; the user answers it in a client.
-        const askToMove = a.handoff.propose(
-          {
-            environmentId: laptop.environmentId,
-            requestNamespace: "test",
-            thread: {
-              threadId,
-              providerSessionId: "session",
-              providerInstanceId: modelSelection.instanceId,
+        const propose = (input: Parameters<typeof a.handoff.propose>[1]) =>
+          a.handoff.propose(
+            {
+              environmentId: laptop.environmentId,
+              requestNamespace: "test",
+              thread: {
+                threadId,
+                providerSessionId: "session",
+                providerInstanceId: modelSelection.instanceId,
+              },
+              client: undefined,
+              capabilities: new Set(["orchestration"]),
+              issuedAt: 0,
             },
-            client: undefined,
-            capabilities: new Set(["orchestration"]),
-            issuedAt: 0,
-          },
-          {
-            environmentId: EnvironmentId.make("unlinked-suggestion"),
-            continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there.",
-          },
-        );
+            input,
+          );
+        const askToMove = propose({
+          environmentId: EnvironmentId.make("unlinked-suggestion"),
+          continuationPrompt: "SELF_HANDOFF_CONTINUE: run the e2e suite there.",
+        });
         const cards = a.orchestrator
           .getThreadProjection(threadId)
           .pipe(
@@ -1938,6 +2040,16 @@ it.live(
 
         // Mid-turn, the agent asks to move: nothing moves yet.
         yield* runTurn("turn-1", "Wrap up and move this to the box.");
+        // A project here is not a move between machines: no card, and the agent hears why.
+        for (const input of [
+          { projectId: ProjectId.make("project:laptop") },
+          { environmentId: laptop.environmentId },
+        ]) {
+          const refused = yield* propose(input).pipe(Effect.flip);
+          expect(refused).toMatchObject({ reason: "refused" });
+          expect(refused.message).toContain("Move to project");
+        }
+        expect(yield* cards).toEqual([]);
         expect(yield* askToMove).toMatchObject({ environmentId: "unlinked-suggestion" });
         expect(yield* handoffState).toBe(null);
         expect((yield* accept).state).toBe("pending");
