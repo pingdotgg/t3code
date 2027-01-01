@@ -220,6 +220,36 @@ describe("Spec: Environment Shell Synchronization", () => {
     );
   });
 
+  it.effect("saves HTTP rows as soon as their links are in when the app was left before", () => {
+    const relay = Shell.familyBox("env-shell-left-links");
+    return Story.make({
+      name: "shell-left-links",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [relay],
+    })(
+      Shell.setClock(NOW),
+      Activity.setAppState("background"),
+      Shell.open(relay, {
+        transport: "relay",
+        http: {
+          kind: "custom",
+          snapshot: {
+            ...v2ShellSnapshot,
+            snapshotSequence: HTTP_SEQUENCE,
+            threads: [{ ...v2ThreadShell, pullRequests: [TEST_PR_LINK] }],
+          },
+        },
+      }),
+      // No clock moves from here: Android stops its timers.
+      Shell.acceptSub(relay, { match: { afterSequence: HTTP_SEQUENCE } }),
+      Story.settle(),
+      Shell.expectDiskCache(relay, {
+        sequence: HTTP_SEQUENCE,
+        threadPullRequests: [TEST_PR_LINK],
+      }),
+    );
+  });
+
   it.effect("publishes only meaningful status transitions across reconnects", () => {
     const box = Shell.box("env-shell-status");
     return Story.make({ name: "shell-status-transitions", hosts: [box] })(
@@ -467,6 +497,38 @@ describe("Spec: Environment Shell Synchronization", () => {
       );
     },
   );
+
+  it.effect("saves rows that replaced ones whose links are still being read", () => {
+    const box = Shell.familyBox("env-pr-replaced");
+    return Story.make({
+      name: "shell-pr-links-replaced",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+      seedStorage: (storage) =>
+        storage.shellCache.set(box.environmentId, {
+          ...v2ShellSnapshot,
+          snapshotSequence: 10_000,
+          threads: [v2ThreadShell],
+          origin: FAMILY_ORIGIN,
+          loadPullRequests: Effect.never,
+        }),
+    })(
+      Shell.setClock(NOW),
+      Shell.open(box, { transport: "relay", http: "resumable" }),
+      Shell.acceptSub(box, { match: { afterSequence: 10_000 } }),
+      Shell.push(box, Shell.synced()),
+      Story.advance("20 seconds"),
+      Shell.expectSaves(box, []),
+      Shell.push(
+        box,
+        Shell.snapshot(10_100, { threads: [{ ...v2ThreadShell, pullRequests: [TEST_PR_LINK] }] }),
+        Shell.synced(),
+      ),
+      Shell.expectLive(box, { sequence: 10_100 }),
+      Story.advance("20 seconds"),
+      Shell.expectDiskCache(box, { sequence: 10_100, threadPullRequests: [TEST_PR_LINK] }),
+    );
+  });
 
   it.effect("guards socket-confirmed rows from late deferred HTTP PR link fills", () => {
     const relay = Shell.familyBox("env-pr-race");
@@ -1037,6 +1099,242 @@ describe("Spec: Environment Shell Synchronization", () => {
       );
     },
   );
+
+  describe("a cache that gives its list rows before the full shell", () => {
+    const row = (id: string, fields?: Partial<OrchestrationV2ThreadShell>) => ({
+      ...v2ThreadShell,
+      id: ThreadId.make(id),
+      ...fields,
+    });
+    const full = {
+      ...v2ShellSnapshot,
+      snapshotSequence: 10_000,
+      threads: [
+        row("patched", {
+          pullRequests: [TEST_PR_LINK],
+          opens: { openedAt: 1, score: 1, picks: [] },
+        }),
+        row("replaced", { pullRequests: [STALE_PR_LINK] }),
+        row("removed", { pullRequests: [STALE_PR_LINK] }),
+        row("untouched"),
+      ],
+      archivedThreads: [row("archived")],
+    };
+    const setup = (name: string, loadFull?: Effect.Effect<never>) => {
+      const box = Shell.familyBox(name);
+      const stored = Deferred.makeUnsafe<Option.Option<typeof full>>();
+      const start = [
+        Shell.setClock(NOW),
+        Shell.open(box, { transport: "relay", http: "resumable" }),
+        Shell.acceptSub(box, { match: { afterSequence: 10_000 } }),
+        Shell.remember(box, "list rows"),
+      ] as const;
+      return {
+        box,
+        start,
+        read: (found: Option.Option<typeof full>) =>
+          Story.Host.configure(box, "the full shell is read", () => {
+            Deferred.doneUnsafe(stored, Effect.succeed(found));
+          }),
+        expectSaves: (saves: number) =>
+          Shell.expectState(box, `${saves} saves`, (_current, { storage }) => {
+            expect(storage.counters.shellSaves).toBe(saves);
+          }),
+        story: Story.make({
+          name,
+          initialCloudAccount: { accountId: "account-1" },
+          hosts: [box],
+          seedStorage: (storage) =>
+            storage.shellCache.set(box.environmentId, {
+              ...full,
+              threads: full.threads.map(({ pullRequests: _links, opens: _opens, ...rest }) => rest),
+              archivedThreads: [],
+              origin: FAMILY_ORIGIN,
+              loadFull: loadFull ?? Deferred.await(stored),
+            }),
+        }),
+      };
+    };
+
+    it.effect("saves nothing until the rest is in, and keeps live changes when it comes", () => {
+      const { box, start, read, expectSaves, story } = setup("shell-partial-rows");
+      return story(
+        ...start,
+        Shell.push(
+          box,
+          Shell.threadPatched(10_001, "patched", { title: "Renamed" }),
+          Shell.threadUpdated(10_002, { ...row("replaced"), title: "Unlinked" }),
+          Shell.threadRemoved(10_003, "removed"),
+          Shell.synced(),
+        ),
+        Shell.expectLive(box, { sequence: 10_003 }),
+        Story.advance("20 seconds"),
+        expectSaves(0),
+
+        read(Option.some(full)),
+        Story.advance("1 millis"),
+        Shell.expectState(box, "has both", (current, { remembered }) => {
+          const snapshot = Option.getOrThrow(current.snapshot);
+          expect(snapshot.threads).toMatchObject([
+            { ...full.threads[0], title: "Renamed" },
+            { ...row("replaced"), title: "Unlinked" },
+            { ...full.threads[3] },
+          ]);
+          // The update came without the links that the full shell still had.
+          expect(snapshot.threads[1]).not.toHaveProperty("pullRequests");
+          expect(snapshot.archivedThreads).toEqual(full.archivedThreads);
+          // A list does not redraw a row that gained nothing.
+          expect(snapshot.threads[2]).toBe(remembered("list rows").threads[3]);
+        }),
+        Story.advance("10 seconds"),
+        expectSaves(1),
+        Shell.expectState(box, "saved all of it", (current, { storage }) => {
+          expect(storage.shellCache.get(box.environmentId)).toEqual({
+            ...Option.getOrThrow(current.snapshot),
+            origin: FAMILY_ORIGIN,
+          });
+        }),
+      );
+    });
+
+    it.effect("keeps a deleted thread deleted when an older update arrives late", () => {
+      const { box, start, read, story } = setup("shell-partial-stale");
+      return story(
+        ...start,
+        Shell.push(box, Shell.threadRemoved(10_003, "removed"), Shell.synced(10_050)),
+        Shell.expectLive(box, { sequence: 10_050 }),
+        Shell.push(box, Shell.threadUpdated(10_040, row("removed"))),
+        Shell.push(box, Shell.threadPatched(10_060, "patched", { title: "Newer" })),
+        Shell.expectSnapshot(box, { sequence: 10_060, await: true }),
+        read(Option.some(full)),
+        Story.advance("1 millis"),
+        Shell.expectState(box, "has every other thread", (current) => {
+          const snapshot = Option.getOrThrow(current.snapshot);
+          expect(snapshot.snapshotSequence).toBe(10_060);
+          expect(snapshot.threads.map(({ id }) => id)).toEqual([
+            "patched",
+            "replaced",
+            "untouched",
+          ]);
+          expect(snapshot.archivedThreads).toHaveLength(1);
+        }),
+      );
+    });
+
+    it.effect("saves no partial rows when it closes while the server replaces them", () => {
+      const ending = Deferred.makeUnsafe<void>();
+      const ended = Deferred.makeUnsafe<void>();
+      const { box, start, story } = setup(
+        "shell-partial-closing",
+        Effect.never.pipe(
+          Effect.onInterrupt(() =>
+            Deferred.succeed(ending, undefined).pipe(Effect.andThen(Deferred.await(ended))),
+          ),
+        ),
+      );
+      return story(
+        ...start,
+        Shell.push(box, Shell.threadUpdated(10_001, row("patched")), Shell.synced()),
+        Shell.expectLive(box, { sequence: 10_001 }),
+        Shell.push(box, Shell.snapshot(10_100, { threads: [row("patched")] }), Shell.synced()),
+        Story.do("close while the read of the full shell ends", (state) =>
+          Effect.gen(function* () {
+            yield* Deferred.await(ending);
+            const closing = yield* Shell.close(box)
+              .run(state)
+              .pipe(Effect.forkChild({ startImmediately: true }));
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(ended, undefined);
+            yield* Fiber.join(closing);
+            const stored = state.storage.shellCache.get(box.environmentId);
+            // Either the untouched cache or all that the server sent.
+            if (state.storage.counters.shellSaves === 0) expect(stored?.loadFull).toBeDefined();
+            else {
+              expect(stored).toMatchObject({ snapshotSequence: 10_100, threads: [row("patched")] });
+              expect(stored?.threads).toHaveLength(1);
+              expect(stored?.archivedThreads).toEqual([]);
+            }
+          }),
+        ),
+      );
+    });
+
+    it.effect("saves as soon as the rest is in when the app was left before", () => {
+      const { box, start, read, expectSaves, story } = setup("shell-partial-left");
+      return story(
+        ...start,
+        Shell.push(box, Shell.threadRemoved(10_003, "removed"), Shell.synced()),
+        Shell.expectLive(box, { sequence: 10_003 }),
+        Activity.setAppState("background"),
+        Story.settle(),
+        expectSaves(0),
+        // No clock moves from here: Android stops its timers.
+        read(Option.some(full)),
+        Story.settle(),
+        expectSaves(1),
+        Shell.expectDiskCache(box, { sequence: 10_003, threadPullRequests: [TEST_PR_LINK] }),
+      );
+    });
+
+    it.effect("does not save a shell again that nothing changed", () => {
+      const { box, start, read, expectSaves, story } = setup("shell-partial-unchanged");
+      return story(
+        ...start,
+        Shell.push(box, Shell.synced(10_050)),
+        Shell.expectLive(box, { sequence: 10_050 }),
+        read(Option.some(full)),
+        Story.advance("20 seconds"),
+        Shell.expectState(box, "is complete", (current) => {
+          expect(Option.getOrThrow(current.snapshot).threads).toEqual(full.threads);
+        }),
+        expectSaves(0),
+      );
+    });
+
+    it.effect("drops the rest when the server replaced the rows first", () => {
+      const { box, start, read, expectSaves, story } = setup("shell-partial-replaced");
+      return story(
+        ...start,
+        Shell.push(
+          box,
+          Shell.snapshot(10_100, { threads: [row("patched", { title: "From the server" })] }),
+          Shell.synced(),
+        ),
+        Shell.expectLive(box, { sequence: 10_100 }),
+        Story.advance("20 seconds"),
+        expectSaves(1),
+        read(Option.some(full)),
+        Story.advance("20 seconds"),
+        Shell.expectSnapshot(box, { sequence: 10_100, threadTitle: "From the server" }),
+        Shell.expectState(box, "has only what the server sent", (current) => {
+          const snapshot = Option.getOrThrow(current.snapshot);
+          expect(snapshot.threads).toHaveLength(1);
+          expect(snapshot.threads[0]).not.toHaveProperty("pullRequests");
+          expect(snapshot.archivedThreads).toEqual([]);
+        }),
+      );
+    });
+
+    it.effect("asks the server for everything when the full shell is gone", () => {
+      const { box, start, read, expectSaves, story } = setup("shell-partial-gone");
+      return story(
+        ...start,
+        Shell.push(box, Shell.synced()),
+        Shell.expectLive(box, { sequence: 10_000 }),
+        read(Option.none()),
+        Shell.acceptSub(box),
+        expectSaves(0),
+        Shell.push(
+          box,
+          Shell.snapshot(10_200, { threads: [...full.threads], archivedThreads: [] }),
+          Shell.synced(),
+        ),
+        Shell.expectLive(box, { sequence: 10_200 }),
+        Story.advance("20 seconds"),
+        expectSaves(1),
+      );
+    });
+  });
 
   it.effect("stops partial replay at the last applied delta on mid-stream defect", () => {
     const box = Shell.box("env-through-partial");
