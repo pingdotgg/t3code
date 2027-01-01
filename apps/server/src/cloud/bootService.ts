@@ -2057,15 +2057,20 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       otherBaseDir === undefined
     ) {
       const atInstalledHome = (file: string) =>
-        path.join(installedBaseDir, path.relative(input.baseDir, file));
+        isInside(input.baseDir, file)
+          ? path.join(installedBaseDir, path.relative(input.baseDir, file))
+          : file;
+      const installedBinDir = serviceUnitEnvironmentValueOf(unit, "T3CODE_INSTALL_BIN_DIR");
       expectedPlan = {
         ...expectedPlan,
         baseDir: installedBaseDir,
         program: [atInstalledHome(launcherPaths.entryPath), ...expectedPlan.program.slice(1)],
-        logPath:
-          manager.kind !== "launchd" && isInside(input.baseDir, logPath)
-            ? atInstalledHome(logPath)
-            : logPath,
+        logPath: manager.kind === "launchd" ? logPath : atInstalledHome(logPath),
+        // Set by the user's shell, so it may name this home by either path.
+        ...(expectedPlan.installBinDir !== undefined &&
+        atInstalledHome(expectedPlan.installBinDir) === installedBinDir
+          ? { installBinDir: installedBinDir }
+          : {}),
       };
     }
     const normalizeUnit = (contents: string) =>
