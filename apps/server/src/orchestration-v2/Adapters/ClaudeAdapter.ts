@@ -6292,14 +6292,18 @@ function claudeSubagentLimit(
           failedAt,
         );
   if (textResetAt !== undefined) return { resetAt: textResetAt };
-  const resets = [...context.rateLimitResetTimes.values()];
-  const resetAt = resets.includes(null) ? null : (resets.sort().at(-1) ?? null);
   // An agent definition can choose a model that no frame names.
   const modelStart = details === -1 ? -1 : message.summary.indexOf(CLAUDE_SUBAGENT_MODEL, details);
   const model =
     modelStart === -1
       ? undefined
       : message.summary.slice(modelStart + CLAUDE_SUBAGENT_MODEL.length).split(/[\s,)]/, 1)[0];
+  // The turn's other agents can have met a limit that only their model has.
+  const resets = [...context.rateLimitResetTimes].flatMap(([type, time]) => {
+    const family = /^seven_day_(opus|sonnet)$/.exec(type)?.[1];
+    return family === undefined || !model || model.includes(family) ? [time] : [];
+  });
+  const resetAt = resets.includes(null) ? null : (resets.sort().at(-1) ?? null);
   return { resetAt, ...(model ? { model } : {}) };
 }
 

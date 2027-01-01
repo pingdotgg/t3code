@@ -815,7 +815,9 @@ it.effect.each([
         gatewayReset === undefined
           ? limit
           : `API Error: Request rejected (429) · All credentials for model haylo-alpha are cooling down${gatewayReset}`
-      } (error type rate_limit, HTTP 429, model sent to the API: haylo-alpha)`;
+      } (error type rate_limit, HTTP 429, model sent to the API: ${
+        gatewayReset === undefined ? modelSelection.model : "haylo-alpha"
+      })`;
       const agent = { taskId: "task-limited", toolUseId: "toolu-limited" };
       const frames = [
         F.init(),
@@ -896,6 +898,7 @@ it.effect.each([
       });
       const settings = { autoResumeLimitedThreads: true };
       let failing = armingFails;
+      const armFailed = yield* Deferred.make<void>();
       const base = ProviderReplayHarness.layerWithRegistry(
         { name },
         ClaudeOrchestratorReplayHarness.makeProviderAdapterRegistryLayer(transcript),
@@ -916,7 +919,11 @@ it.effect.each([
               if (!failing || options.threadId === undefined) {
                 return store.getLimitRecoveryCandidates(options);
               }
-              return Effect.fail(new ProjectionStore.ProjectionStoreSetupError({ cause: "busy" }));
+              return Deferred.succeed(armFailed, undefined).pipe(
+                Effect.andThen(
+                  Effect.fail(new ProjectionStore.ProjectionStoreSetupError({ cause: "busy" })),
+                ),
+              );
             },
           }),
         },
@@ -993,6 +1000,7 @@ it.effect.each([
         // The turn-end checkpoint, which lands long before a reset.
         yield* worker.drain();
 
+        if (armingFails) yield* Deferred.await(armFailed);
         failing = false;
         // One sweep arms the resume and the next, after the reset, sends it.
         yield* sweep;

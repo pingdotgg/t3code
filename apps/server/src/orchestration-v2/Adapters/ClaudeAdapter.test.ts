@@ -2177,6 +2177,32 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       ]);
       assert.equal(yield* resetOf(h, 3), reset);
 
+      // Another agent's model-only window says nothing about this agent's model.
+      for (const [model, expected] of [
+        ["claude-sonnet-5-6", reset],
+        ["claude-haiku-5-5", undefined],
+      ] as const) {
+        yield* h.startTurn("Count again.");
+        yield* h.claude.emitAll([
+          F.init(),
+          F.taskStarted({ taskId: model, toolUseId: model, description: "Count" }),
+          F.rateLimit({
+            status: "rejected",
+            rateLimitType: "seven_day_sonnet",
+            resetsAt: 7_200,
+          }),
+          F.taskNotification({
+            taskId: model,
+            toolUseId: model,
+            status: "failed",
+            summary: `Agent terminated early due to an API error: Limited (error type rate_limit, HTTP 429, model sent to the API: ${model})`,
+          }),
+          F.result(),
+        ]);
+        const turns = expected === undefined ? 5 : 4;
+        assert.equal((yield* resetOf(h, turns)) ?? undefined, expected);
+      }
+
       // A reset counts if it was ahead when the agent failed, however long the parent then works.
       for (const [beforeFailure, expected] of [
         ["1 hour", reset],
