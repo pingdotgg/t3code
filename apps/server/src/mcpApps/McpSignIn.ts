@@ -257,7 +257,10 @@ const make = Effect.gen(function* () {
         const records = yield* projections.getThreadRecords(
           input.threadId,
           ["runtimeRequests", "providerThreads"],
-          { runtimeRequestStatuses: ["pending"] },
+          {
+            runtimeRequestStatuses: ["pending"],
+            providerThreadSessionId: providerSessionId,
+          },
         );
         return (
           records.runtimeRequests.some(
