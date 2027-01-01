@@ -74,7 +74,10 @@ export function useVoiceInputController(input: {
       !session.getSnapshot().focusedOwners.has(ownerKey)
     )
       return;
-    if (!captured.recordingHandler && disconnectedDestination !== null) {
+    const last = session.getSnapshot();
+    // A kept recording is retried; choosing another place, as the alert suggests, would discard it.
+    const retries = last.ownerKey === ownerKey && last.state.errorCode === "transcription-failed";
+    if (!captured.recordingHandler && disconnectedDestination !== null && !retries) {
       // Never another machine or this device: the person chose where their audio goes.
       const openVoice = () => navigation.navigate("SettingsVoice");
       Dialog.alert(

@@ -219,6 +219,42 @@ describe("environment voice input", () => {
     ]);
   });
 
+  it("sends the recorded audio when its stream drops, and keeps it while the connection is gone", async () => {
+    const finishing = deferred<string>();
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      // A stalled host never answers; only the connection says it is gone.
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValueOnce("kept text");
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({
+        prepare: async () => ({
+          ...preparedTranscription(transcribe),
+          streaming: {
+            finish: () => finishing.promise,
+            cancel: () => finishing.reject(new Error("cancelled")),
+          },
+        }),
+      }),
+    });
+    await harness.controller.start();
+    harness.controller.connectionChanged();
+    expect(harness.controller.currentState.phase).toBe("recording");
+    const stopping = harness.controller.stop();
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledOnce());
+    harness.controller.connectionChanged();
+    await stopping;
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      errorCode: "transcription-failed",
+    });
+    expect(harness.deleted).toEqual([]);
+    await harness.controller.start();
+    expect(harness.commits[0]?.text).toBe("hello kept text");
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+  });
+
   it("commits the raw transcript once when cleanup is skipped", async () => {
     const started = deferred<void>();
     const processed = deferred<string>();

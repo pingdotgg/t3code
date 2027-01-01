@@ -1,5 +1,5 @@
 import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
-import { VoiceInputController } from "@t3tools/client-runtime/voice-input";
+import { VoiceInputController, voiceConnectionLost } from "@t3tools/client-runtime/voice-input";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -129,7 +129,7 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   });
   const onError = vi.fn();
   const platform = createBrowserVoiceInputPlatform({
-    prepared,
+    getPrepared: () => prepared,
     hasAudioConsent: () => true,
     getStreamingEnabled: () => streaming,
     getTranscriptionOptions: () => options,
@@ -200,6 +200,60 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   expect(platform.recorder.uri).toBeNull();
 });
 
+it.each(["fails", "hangs", "has no connection", "answers as it is cancelled"])(
+  "sends the recording later when the first host check %s",
+  async (how) => {
+    using microphone = capture();
+    const onError = vi.fn();
+    const abort = new AbortController();
+    const answer = Promise.withResolvers<Response>();
+    let reconnected = false;
+    const fetch = globalThis.fetch;
+    using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const { url } = new Request(input, init);
+      if (url.endsWith("/api/voice/status")) {
+        if (how === "fails") throw new TypeError("network lost");
+        if (how === "answers as it is cancelled") return answer.promise;
+        return new Promise<Response>((_, reject) =>
+          init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)),
+        );
+      }
+      if (url.endsWith("/api/voice/transcribe")) return Response.json({ text: "hello" });
+      return fetch(input, init);
+    });
+    const platform = createBrowserVoiceInputPlatform({
+      getPrepared: () => {
+        if (how === "has no connection" && !reconnected) throw voiceConnectionLost();
+        return prepared;
+      },
+      getStatusListener: () => () => abort.abort(),
+      hasAudioConsent: () => true,
+      getStreamingEnabled: () => true,
+      getTranscriptionOptions: () => DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      getMicrophoneId: () => "",
+      onLevel() {},
+      onText() {},
+      onError,
+    });
+    const transcription = await platform.transcriber.prepare({ signal: abort.signal });
+    await platform.recorder.prepareToRecordAsync();
+    platform.recorder.record();
+    microphone.feed(new Float32Array([0.1]));
+    await platform.recorder.stop();
+    const uri = platform.recorder.uri!;
+    // Retry comes after the failed attempt was cleaned up, which aborts its requests.
+    if (how === "answers as it is cancelled") {
+      answer.resolve(Response.json(status));
+      await vi.waitFor(() => expect(abort.signal.aborted).toBe(true));
+    } else abort.abort();
+    reconnected = true;
+    const retry = { signal: new AbortController().signal };
+    await expect(transcription.transcribe(uri, retry)).resolves.toBe("hello");
+    expect(onError).not.toHaveBeenCalled();
+    platform.deleteRecording(uri);
+  },
+);
+
 it("streams the opening audio in order when the destination becomes ready during capture", async () => {
   using microphone = capture();
   const feed = vi.fn();
@@ -235,7 +289,10 @@ it("streams the opening audio in order when the destination becomes ready during
   microphone.feed(continuing);
   await platform.recorder.stop();
   expect(feed.mock.calls).toEqual([[opening], [continuing]]);
-  expect(platform.recorder.uri).toBeNull();
+  // All of it is kept, in case the stream drops before it finishes.
+  const kept = await (await fetch(platform.recorder.uri!)).arrayBuffer();
+  expect(new Float32Array(kept)).toEqual(new Float32Array([0.1, 0.2]));
+  platform.deleteRecording(platform.recorder.uri!);
   await expect(transcription.streaming?.finish({ signal: abort.signal })).resolves.toBe("hello");
 });
 
@@ -276,7 +333,7 @@ it.each([
     });
     const abort = new AbortController();
     const platform = createBrowserVoiceInputPlatform({
-      prepared,
+      getPrepared: () => prepared,
       hasAudioConsent: () => true,
       getStatusListener: () => onStatus,
       getStreamingEnabled: () => enabled,
