@@ -14,6 +14,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import {
   openRemoteEditorUrl,
   remoteFallbackEditors,
+  useRefreshRemoteCapableEditors,
   useRemoteCapableEditors,
   useRemoteOpenHint,
   useRemoteOpenState,
@@ -94,6 +95,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
   const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
   const remoteCapableEditors = useRemoteCapableEditors();
+  const refreshRemoteEditors = useRefreshRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useAtomValue(
     environmentCatalog.catalogValueAtom,
@@ -271,7 +273,20 @@ export const OpenInPicker = memo(function OpenInPicker({
       ) : (
         <GroupSeparator {...(!compact ? { className: "hidden @3xl/header-actions:block" } : {})} />
       )}
-      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+      <Menu
+        open={menuOpen}
+        onOpenChange={(open) => {
+          setMenuOpen(open);
+          if (
+            open &&
+            remote.mode === "remote-links" &&
+            remoteCapableEditors.length === 0 &&
+            window.desktopBridge
+          ) {
+            refreshRemoteEditors();
+          }
+        }}
+      >
         <SharedTooltipTrigger
           render={
             <MenuTrigger

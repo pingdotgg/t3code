@@ -1,3 +1,4 @@
+import { RegistryProvider } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
@@ -6,7 +7,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render as renderUi } from "../../../test/render";
+import { act, render as renderUi, stubGlobal } from "../../../test/render";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import type { RemoteOpenState } from "../../remoteOpen";
 
@@ -73,7 +74,6 @@ vi.mock(import("../../editorPreferences"), async (importOriginal) => {
 vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
   ...(await importOriginal()),
   useRemoteOpenState: () => state.remote,
-  useRemoteCapableEditors: () => editors,
   useRemoteOpenHint: () => [false, state.markHintSeen] as const,
   openRemoteEditorUrl: state.openUrl,
 }));
@@ -126,7 +126,7 @@ async function setup() {
           compact={!panel}
         />
       );
-      await screen.rerender(node);
+      await screen.rerender(<RegistryProvider>{node}</RegistryProvider>);
     });
   }
 
@@ -179,6 +179,24 @@ async function setup() {
     [Symbol.asyncDispose]: () => environment.disposeAsync(),
   };
 }
+
+it("recovers when a remote editor becomes available after an empty desktop probe", async () => {
+  const retry = Promise.withResolvers<readonly EditorId[]>();
+  const probeRemoteEditors = vi.fn().mockResolvedValueOnce([]).mockReturnValue(retry.promise);
+  using _bridge = stubGlobal("desktopBridge", { probeRemoteEditors });
+  await using fixture = await setup();
+  state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } };
+  await fixture.renderPicker();
+  expect(fixture.primaryButton().disabled).toBe(true);
+
+  await fixture.click(fixture.byLabel("Choose editor"));
+  expect(probeRemoteEditors).toHaveBeenCalledTimes(2);
+  expect(fixture.primaryButton().disabled).toBe(true);
+  await act(async () => retry.resolve(["zed"]));
+  expect(fixture.primaryButton().disabled).toBe(false);
+  await fixture.click(fixture.primaryButton());
+  expect(state.openUrl).toHaveBeenCalledWith("zed://ssh/sol/work/project");
+});
 
 describe("host editor access", () => {
   it("uses the selected grant for both the button and a retained shortcut", async () => {
