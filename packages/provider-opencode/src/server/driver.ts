@@ -207,9 +207,10 @@ function selectOpenCodeRuntimeAdapter(input: {
     }),
     planSelectionTransition: (transition) =>
       Effect.flatMap(hot, (adapter) => adapter.planSelectionTransition(transition)),
+    // Restart recovery asks this unprompted, so it must not let mise install OpenCode.
     readSteers: (steers) =>
       Effect.flatMap(
-        pick(input.resolve),
+        pick(input.probe.get),
         (adapter) => adapter.readSteers?.(steers) ?? Effect.succeed([]),
       ),
     openSession: (session) =>

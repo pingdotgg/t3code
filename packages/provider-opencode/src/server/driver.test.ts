@@ -186,6 +186,41 @@ const makeOpenCode2ProjectInstance = (
       });
   });
 
+const readCutSteers = Effect.fn("readCutSteers")(function* (
+  instance: Effect.Success<ReturnType<typeof create>>,
+  messageIds: ReadonlyArray<MessageId>,
+) {
+  const now = yield* DateTime.now;
+  return yield* instance.orchestrationAdapter.readSteers!({
+    cwd: null,
+    providerThread: {
+      id: ProviderThreadId.make("provider-thread:cut"),
+      driver: OpenCodeDriver.driverKind,
+      providerInstanceId: instance.instanceId,
+      providerSessionId: null,
+      appThreadId: ThreadId.make("thread:cut"),
+      ownerNodeId: null,
+      nativeThreadRef: {
+        driver: OpenCodeDriver.driverKind,
+        nativeId: "ses_cut",
+        strength: "strong",
+      },
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: null,
+      lastRunOrdinal: null,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+    steers: messageIds.map((messageId) => ({
+      providerTurnId: ProviderTurnId.make("turn:cut"),
+      messageId,
+    })),
+  });
+});
+
 it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
   it.effect("never starts a 1.x server for an OpenCode 2 instance", () =>
     Effect.gen(function* () {
@@ -237,37 +272,39 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         { serverUrl: "http://127.0.0.1:4096", serverPassword: "secret" },
         http,
       );
-      const now = yield* DateTime.now;
-      const providerTurnId = ProviderTurnId.make("turn:cut");
-      const read = yield* instance.orchestrationAdapter.readSteers!({
-        cwd: null,
-        providerThread: {
-          id: ProviderThreadId.make("provider-thread:cut"),
-          driver: OpenCodeDriver.driverKind,
-          providerInstanceId: instance.instanceId,
-          providerSessionId: null,
-          appThreadId: ThreadId.make("thread:cut"),
-          ownerNodeId: null,
-          nativeThreadRef: {
-            driver: OpenCodeDriver.driverKind,
-            nativeId: "ses_cut",
-            strength: "strong",
-          },
-          nativeConversationHeadRef: null,
-          status: "idle",
-          firstRunOrdinal: null,
-          lastRunOrdinal: null,
-          handoffIds: [],
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-        },
-        steers: [
-          { providerTurnId, messageId: unreadId },
-          { providerTurnId, messageId: readId },
-        ],
-      });
+      const read = yield* readCutSteers(instance, [unreadId, readId]);
       assert.deepStrictEqual(read, [readId]);
+    }),
+  );
+
+  it.effect("never lets mise install OpenCode to ask which steers it read", () =>
+    Effect.gen(function* () {
+      const offline: Array<string | undefined> = [];
+      const instance = yield* create({}, noHttp).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+          ...openCode2Runtime,
+          // A mise shim whose pinned version is not installed.
+          runOpenCodeCommand: ({ environment }) => {
+            offline.push(environment?.MISE_OFFLINE);
+            return environment?.MISE_OFFLINE === "1"
+              ? Effect.fail(
+                  new OpenCodeRuntime.OpenCodeRuntimeError({
+                    operation: "runOpenCodeCommand",
+                    detail: "opencode is not installed",
+                  }),
+                )
+              : Effect.succeed({ stdout: "opencode v2.7.0\n", stderr: "", code: 0 });
+          },
+        }),
+      );
+      yield* Effect.yieldNow;
+      yield* instance.snapshot.refresh;
+      offline.length = 0;
+
+      const read = yield* readCutSteers(instance, [MessageId.make("message:cut")]);
+
+      assert.deepStrictEqual(read, []);
+      assert.deepStrictEqual(offline, ["1"]);
     }),
   );
 
