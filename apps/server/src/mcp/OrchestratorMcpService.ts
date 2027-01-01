@@ -160,6 +160,7 @@ import type {
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  continuedDelegatedTaskId,
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
@@ -3475,7 +3476,17 @@ const make = Effect.gen(function* () {
     if (
       selection === "batch" &&
       isTerminalTaskStatus(cancel.current.status) &&
-      !(yield* resumesAtReset(cancel.current.status, cancel.childThreadId))
+      !(yield* resumesAtReset(cancel.current.status, cancel.childThreadId)) &&
+      // After the reset the worker runs as a new task, which the stop finds from this one.
+      !(
+        cancel.current.status === "failed" &&
+        continuedDelegatedTaskId(
+          yield* loadThreadRecords(cancel.childThreadId, ["runs", "messages"], {
+            messageRoles: ["user"],
+          }),
+          cancel.taskId,
+        ) !== cancel.taskId
+      )
     ) {
       if (yield* cancelOrphanTask(cancel, threadManagement.dispatch)) {
         return { done: { taskId: cancel.taskId, status: "cancelled" } };

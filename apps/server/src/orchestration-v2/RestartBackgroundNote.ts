@@ -547,6 +547,29 @@ export function delegatedTaskRuns(
   return projection.runs.filter((run) => owned.has(run.id));
 }
 
+/** The task a usage limit's resumes now run `taskId` as, or `taskId` itself when none did. */
+export function continuedDelegatedTaskId(
+  child: Parameters<typeof delegatedTaskRuns>[0] & {
+    readonly thread: Pick<OrchestrationV2AppThread, "forkedFrom">;
+  },
+  taskId: NodeId,
+): NodeId {
+  const { forkedFrom } = child.thread;
+  const original = forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined;
+  let current = taskId;
+  for (const run of child.runs.toSorted((a, b) => a.ordinal - b.ordinal)) {
+    const sourceRunId = run.usageLimitContinuationOfRunId;
+    if (sourceRunId === undefined || run.delegatedTaskId === undefined) continue;
+    const followup = child.runs.find(
+      ({ delegatedTaskId }) =>
+        delegatedTaskId !== undefined &&
+        delegatedTaskRuns(child, delegatedTaskId).some((owned) => owned.id === sourceRunId),
+    );
+    if ((followup?.delegatedTaskId ?? original) === current) current = run.delegatedTaskId;
+  }
+  return current;
+}
+
 /**
  * A follow-up task's runs still owe a subagent they started its result, or still await
  * background work they started, as the original task waits on both.

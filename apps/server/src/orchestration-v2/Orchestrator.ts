@@ -222,6 +222,7 @@ import {
   carriesAwaitedWorkOf,
   continuationFailedBeforePrompt,
   continuationStartRetryDelayMs,
+  continuedDelegatedTaskId,
   delegatedDeliveryStartRetry,
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
@@ -22594,7 +22595,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "taskId" | "command" | "stopDescendants" | "disposeCompletionDelivery"
     >,
     selection: "thread" | "batch",
-    task: OrchestrationV2Subagent | undefined,
+    subagents: ReadonlyArray<OrchestrationV2Subagent>,
   ) {
     const { command } = input;
     const readChild = projectionStore
@@ -22615,12 +22616,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.threadId,
       Effect.gen(function* () {
         const before = yield* readChild;
-        const owned = delegatedTaskRuns(before, input.taskId);
+        // Resolved under both locks, so a reset during a bulk stop cannot slip between.
+        const taskId =
+          selection === "batch" ? continuedDelegatedTaskId(before, input.taskId) : input.taskId;
+        const task = subagents.find(
+          (candidate) =>
+            candidate.id === taskId &&
+            candidate.origin === "app_owned" &&
+            candidate.childThreadId === command.threadId &&
+            (isOrchestrationV2WorkActive(candidate.status) ||
+              (selection === "batch" && candidate.result === null)),
+        );
+        const owned = delegatedTaskRuns(before, taskId);
         // A queued run that a usage limit blocks is still work to cancel.
         const selected = delegatedTaskResultRun(owned, before.messages, new Set());
         const original =
-          before.thread.forkedFrom?.type === "node" &&
-          before.thread.forkedFrom.nodeId === input.taskId;
+          before.thread.forkedFrom?.type === "node" && before.thread.forkedFrom.nodeId === taskId;
         const awaitsWork = delegatedTaskAwaitsWork(owned, before);
         const progress = selected === undefined ? progressAfterTurn(before) : undefined;
         const awaitingRun = selected ?? (original ? progress?.resultRun : undefined);
@@ -22709,7 +22720,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (run.status !== "queued" || !owns(run)) continue;
             const message = before.messages.find((row) => row.id === run.userMessageId);
             if (
-              run.delegatedTaskId === input.taskId ||
+              run.delegatedTaskId === taskId ||
               message?.senderThreadId === before.thread.lineage.parentThreadId ||
               message?.senderThreadId === command.threadId ||
               run.userMessageId.startsWith("async-answer:")
@@ -22734,18 +22745,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const latestRun =
           child === before
             ? selected
-            : delegatedTaskResultRun(
-                delegatedTaskRuns(child, input.taskId),
-                child.messages,
-                new Set(),
-              );
+            : delegatedTaskResultRun(delegatedTaskRuns(child, taskId), child.messages, new Set());
         const activeRun = child.runs.filter(isLiveRun).toSorted((a, b) => b.ordinal - a.ordinal)[0];
         const cancelledRun = latestRun ?? activeRun ?? progressAfterTurn(child).resultRun;
         const now = yield* DateTime.now;
         // A delivery that no wake carries yet is dropped in the marker's own write.
         const disposesDelivery =
           input.disposeCompletionDelivery === true &&
-          task !== undefined &&
+          task?.id === input.taskId &&
           task.completionDelivery?.state !== "claimed";
         const cancelledTask =
           task !== undefined && unsettled && cancelledRun !== undefined
@@ -22803,7 +22810,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const rows = yield* projectionStore
           .getThreadRecords(input.parentThreadId, ["subagents"], {
             // The cancel marker rewrites each whole row, prompt included.
-            subagentIds: input.tasks.map((task) => task.taskId),
+            subagentChildThreadIds: input.tasks.map((task) => task.command.threadId),
           })
           .pipe(
             Effect.mapError(
@@ -22830,18 +22837,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (cancel) =>
                 withLimit(
                   cancel.limit,
-                  stopCancelledTask(
-                    cancel,
-                    input.selection,
-                    rows.value.subagents.find(
-                      (candidate) =>
-                        candidate.id === cancel.taskId &&
-                        candidate.origin === "app_owned" &&
-                        candidate.childThreadId === cancel.command.threadId &&
-                        (isOrchestrationV2WorkActive(candidate.status) ||
-                          (input.selection === "batch" && candidate.result === null)),
-                    ),
-                  ),
+                  stopCancelledTask(cancel, input.selection, rows.value.subagents),
                 ).pipe(Effect.exit),
               { concurrency: CANCEL_STOP_CONCURRENCY },
             );
