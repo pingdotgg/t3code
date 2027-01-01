@@ -302,7 +302,8 @@ export function startThreadNotifications(
   // macOS can focus T3 before Notification Center finishes delivery. Withdrawing then
   // leaves an empty banner with no click target. Let the user open or dismiss it.
   const clearOnFocus = macDesktop ? clearBadge : clearPending;
-  const openNotification = (
+  /** Resolves once the thread is on screen. */
+  const openNotification = async (
     { environmentId, threadId, sideChatParentId }: Omit<DesktopThreadNotificationTarget, "id">,
     focusBrowser: boolean,
   ) => {
@@ -316,10 +317,11 @@ export function startThreadNotifications(
       entry?.previous.get(threadId)?.thread ??
       entry?.restingSideChats.get(threadId) ??
       (sideChatParentId ? { lineage: { sideChat: true, parentThreadId: sideChatParentId } } : null);
-    void router.navigate({
+    await router.navigate({
       to: "/$environmentId/$threadId",
       params: resolveThreadOpenRoute(threadRef, thread, false),
     });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   };
   const presentBrowserNotification = (input: Omit<DesktopThreadNotification, "id">) => {
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
@@ -340,7 +342,7 @@ export function startThreadNotifications(
       notification.addEventListener("click", () => {
         notification.close();
         forgetNotification(tag, notification);
-        openNotification(input, true);
+        void openNotification(input, true);
       });
     } catch {
       // Some browsers expose Notification but reject desktop presentation.
@@ -385,7 +387,8 @@ export function startThreadNotifications(
     const tag = threadNotificationTag(environmentId, threadId);
     const entry = pending.get(tag);
     if (entry?.notification.nativeId === id) forgetNotification(tag, entry.notification);
-    openNotification(event.target, false);
+    // Until it is closed, the desktop app opens the thread again if this renderer crashes.
+    void openNotification(event.target, false).then(nativeHandle(id).close);
   });
 
   const present = (
