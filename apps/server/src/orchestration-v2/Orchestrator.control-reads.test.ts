@@ -3134,6 +3134,13 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
       });
       assert.deepEqual(yield* projections.getThreadShell(threadId), settled);
     }
+    // A kept snooze would let a finished pull request settle the thread again.
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("snooze-before-unsettle"),
+      threadId,
+      snoozedUntil: DateTime.formatIso(snoozedUntil),
+    });
     yield* orchestrator.dispatch({
       type: "thread.unsettle",
       commandId: CommandId.make("unsettle-after-snooze"),
