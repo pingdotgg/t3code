@@ -1491,9 +1491,10 @@ export class BoundedTerminalHistory {
 }
 
 // Pop beyond Ghostty's eight-entry Kitty stacks on both screens before clearing
-// flags. A 1049 round trip preserves the main cursor, text, and scrollback.
+// flags. A 1047 round trip preserves the main cursor, text, and scrollback. 1049 would
+// also save the cursor, and Ghostty keeps every blank row above a saved cursor on shrink.
 const INHERITED_INPUT_RESET =
-  "\u001b[?1049h\u001b[<100u\u001b[=0;1u\u001b[?1049l" +
+  "\u001b[?1047h\u001b[<100u\u001b[=0;1u\u001b[?1047l" +
   "\u001b[?1;9;66;67;1000;1002;1003;1004;1005;1006;1015;2004l" +
   "\u001b[?25;1035;1036h\u001b[<100u\u001b[=0;1u\u001b[>4m";
 

@@ -71,6 +71,12 @@ interface CompactToolOutput {
   homeWidgetId?: string;
 }
 
+/** MCP servers can send empty `structuredContent` beside the real result in `content`. */
+export function nonEmptyStructuredContent(value: unknown): unknown {
+  if (Array.isArray(value)) return value.length === 0 ? undefined : value;
+  return Predicate.isObject(value) && Object.keys(value).length === 0 ? undefined : value;
+}
+
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
   if (depth > MAX_ENVELOPE_DEPTH || budget.remainingNodes-- <= 0) {
     budget.exceeded = true;
@@ -101,7 +107,8 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
     }
     let data: ResultEnvelope["data"];
     let failed = false;
-    for (const block of value) {
+    for (const entry of value) {
+      const block = Predicate.isObject(entry) && entry.type === "content" ? entry.content : entry;
       const text = Predicate.isObject(block) ? block.text : undefined;
       const result = readResult(
         Predicate.isObject(text) ? (text.text ?? text) : text,
@@ -123,7 +130,7 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
   const terminal = typeof value.output === "string" ? value.output : "";
   const marker = terminal.indexOf(TERMINAL_OUTPUT_MARKER);
   const content =
-    value.structuredContent ??
+    nonEmptyStructuredContent(value.structuredContent) ??
     value.content ??
     (marker === -1 ? undefined : terminal.slice(marker + TERMINAL_OUTPUT_MARKER.length));
   if (content !== undefined) {
@@ -400,17 +407,17 @@ export function toolOutputIndicatesFailure(text: string): boolean {
   );
 }
 
-/** Whether a command failed. A reported exit code outranks text in its output. */
+/** A reported exit code or an explicit result outranks text in the output. */
 export function commandIndicatesFailure(command: {
   readonly exitCode?: number | undefined;
   readonly outputIndicatesFailure?: boolean | undefined;
   readonly output?: string | undefined;
 }): boolean {
   if (command.exitCode !== undefined) return command.exitCode !== 0;
+  if (command.outputIndicatesFailure !== undefined) return command.outputIndicatesFailure;
   const output = command.output ?? "";
   // Exit markers print last, so check the tail as well as the head.
   return (
-    command.outputIndicatesFailure === true ||
     toolOutputIndicatesFailure(output.slice(0, 32_768)) ||
     (output.length > 32_768 && toolOutputIndicatesFailure(output.slice(-32_768)))
   );
@@ -465,11 +472,7 @@ export function mcpToolResultOutput(result: {
   readonly content?: unknown;
   readonly structuredContent?: unknown;
 }): unknown {
-  const structuredContent =
-    (Array.isArray(result.structuredContent) || Predicate.isObject(result.structuredContent)) &&
-    Object.keys(result.structuredContent).length === 0
-      ? undefined
-      : result.structuredContent;
+  const structuredContent = nonEmptyStructuredContent(result.structuredContent);
   if (structuredContent != null && toolOutputImages(result.content).length > 0) {
     return { content: result.content, structuredContent };
   }

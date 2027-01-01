@@ -1,5 +1,6 @@
 import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -41,6 +42,22 @@ export function followStreamInEnvironment<A, E, R>(
     ),
   );
 }
+
+/**
+ * Whether the environment is still registered, for a save that can run after it was removed and its
+ * cache cleared. Only a removal counts: an environment the registry never listed still saves.
+ */
+export const environmentRegistration = Effect.fn("EnvironmentStreams.environmentRegistration")(
+  function* (environmentId: EnvironmentIdType) {
+    const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
+    const isRegistered = Option.match(registry, {
+      onNone: () => Effect.succeed(true),
+      onSome: ({ entries }) =>
+        SubscriptionRef.get(entries).pipe(Effect.map((current) => current.has(environmentId))),
+    });
+    return (yield* isRegistered) ? isRegistered : Effect.succeed(true);
+  },
+);
 
 /** Emits each environment ID at the moment it leaves `registry.entries` (explicit removal). */
 export function removedEnvironmentIds(

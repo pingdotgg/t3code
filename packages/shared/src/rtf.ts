@@ -178,15 +178,19 @@ function rtfDecoder(label: string): RtfDecoder {
 function macAsianRtfDecoder(label: string): RtfDecoder {
   const decoder = rtfDecoder(label);
   const startsPair = (byte: number) =>
-    byte > 0x80 && byte < 0xfd && (label === "gbk" || byte < 0xa0 || byte > 0xdf);
+    label === "gbk"
+      ? byte >= 0xa1 && byte <= 0xfc
+      : (byte >= 0x81 && byte <= 0x9f) || (byte >= 0xe0 && byte <= 0xfc);
   return {
     decode: (bytes) => {
       let text = "";
       let start = 0;
       for (let i = 0; i < bytes.length; i++) {
         const byte = bytes[i]!;
-        if (byte === 0xa0) {
-          text += `${decoder.decode(bytes.subarray(start, i))}\u00a0`;
+        // Apple's CHINSIMP.TXT assigns lone FD–FF to symbols. FD and FE can also end a pair.
+        if (byte === 0xa0 || (label === "gbk" && byte >= 0xfd)) {
+          const symbol = byte === 0xa0 ? "\u00a0" : "©™…".charAt(byte - 0xfd);
+          text += decoder.decode(bytes.subarray(start, i)) + symbol;
           start = i + 1;
         } else if (startsPair(byte)) i++;
       }
@@ -206,7 +210,8 @@ export function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
   if (value === 850) return dosMultilingualDecoder;
   const label =
     RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
-  return label ? rtfDecoder(label) : undefined;
+  if (!label) return;
+  return value === 10001 || value === 10008 ? macAsianRtfDecoder(label) : rtfDecoder(label);
 }
 
 export interface RtfCharacterStyle {
