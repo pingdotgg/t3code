@@ -9004,6 +9004,7 @@
   "ccc1e5c173b087a2": "Barra lateral simple (agrupar por proyecto)",
   "2f50aa20dc2b1bf0": "Grupos de hilos",
   "6ee3a6b7543090c4": "Deja que un hilo gestione tus otros hilos por ti.",
+  "cc9296a09ee8046c": ["Inspirado en ", { "t": "a", "i": 1, "c": "Captains de Capy" }, "."],
   "ed0863a7b6d80508": "Oculta correos, direcciones IP y claves API en pantalla.",
   "7614d9646b667b1e": "Mantén T3 Code en la bandeja al cerrar. Se cierra normal si no hay bandeja.",
   "f54113066130dd7e": "Mantén T3 Code en la bandeja del sistema al cerrar para mantener activos los agentes.",

@@ -8479,6 +8479,7 @@
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
   "2f50aa20dc2b1bf0": "Thread groups",
   "6ee3a6b7543090c4": "Let one thread run your other threads for you.",
+  "cc9296a09ee8046c": ["Inspired by", " ", { "t": "a", "i": 1, "c": "Captains in Capy" }, "."],
   "ed0863a7b6d80508": "Mask emails, IP addresses, and API keys on screen.",
   "7614d9646b667b1e": "Keep T3 Code in the system tray when closed. Quits normally if no tray exists.",
   "f54113066130dd7e": "Keep T3 Code in the system tray when closed so agents stay active.",
