@@ -308,12 +308,20 @@ interface Wake {
   readonly ended: Map<string, EndedShell>;
 }
 
+// Bound comparisons under the shared event lock. Larger gaps use terminal history.
+const replayOverlap = (gap: string, pending: string) => {
+  for (let size = Math.min(gap.length, pending.length, 4096); size > 0; size--) {
+    if (gap.endsWith(pending.slice(0, size))) return size;
+  }
+  return 0;
+};
+
 interface OpenBlock {
   readonly block: { readonly assistantMessageID: string; readonly ordinal: number };
   readonly kind: "text" | "reasoning";
   readonly startedAt: DateTime.Utc;
   text: string;
-  replay?: { gap: string; pending: string; matched: number };
+  replay?: { gap: string; pending: string; matched?: number };
   /** Who the block's node was last published for. A new call to a running child can move it. */
   publishedFor?: ThreadState["subagent"];
 }
@@ -3392,8 +3400,43 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       const completedAt = yield* DateTime.now;
+      // Execution can finish without text.ended. Read at most one page for all ambiguous blocks.
+      const history = [...turn.texts.values()].some((open) => open.replay?.pending)
+        ? yield* client.message
+            .list({ sessionID: Session.ID.make(state.sessionId), order: "desc", limit: 50 })
+            .pipe(
+              Effect.timeout("1 second"),
+              Effect.map((page) => page.data),
+              Effect.orElseSucceed(() => []),
+            )
+        : [];
       for (const open of turn.texts.values()) {
-        yield* emitText(state, turn, open.block, open.kind, (text) => text, true);
+        yield* emitText(
+          state,
+          turn,
+          open.block,
+          open.kind,
+          (text) => {
+            const replay = open.replay;
+            if (!replay?.pending) return text;
+            const message = history.find((item) => item.id === open.block.assistantMessageID);
+            if (message?.type === "assistant") {
+              const part = message.content.filter((item) => item.type === open.kind)[
+                open.block.ordinal
+              ];
+              if (
+                (part?.type === "text" || part?.type === "reasoning") &&
+                part.text.startsWith(text)
+              )
+                return part.text;
+            }
+            return (
+              text +
+              replay.pending.slice(replay.matched ?? replayOverlap(replay.gap, replay.pending))
+            );
+          },
+          true,
+        );
       }
       for (const id of turn.tools.keys()) {
         if ([...state.imageJobs.values()].some((job) => job.turn === turn && job.toolId === id))
@@ -4043,20 +4086,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (!("delta" in data)) return "text" in data ? data.text : text;
             const replay = entry.replay;
             if (!replay) return text + data.delta;
-            // A reconnect subscribes before reading history. Its first deltas can start
-            // anywhere in the recovered suffix and cross its end mid-delta.
-            const previous = replay.pending.length;
+            // Deltas have no offsets. Keep ambiguous repetitions until the block ends.
             replay.pending += data.delta;
-            for (
-              let size = previous + 1;
-              size <= Math.min(replay.gap.length, replay.pending.length);
-              size++
-            ) {
-              if (replay.gap.endsWith(replay.pending.slice(0, size))) replay.matched = size;
-            }
+            if (replay.matched !== undefined || replay.gap.length > 4096) return text;
             if (replay.gap.includes(replay.pending)) return text;
+            replay.matched = replayOverlap(replay.gap, replay.pending);
+            if (replay.matched > 0) return text;
             delete entry.replay;
-            return text + replay.pending.slice(replay.matched);
+            return text + replay.pending;
           });
         }
         case "session.tool.input.started":
@@ -5347,7 +5384,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     if (!open) return part.text;
                     if (!part.text.startsWith(text)) return text;
                     const gap = part.text.slice(text.length);
-                    if (gap) entry.replay = { gap, pending: "", matched: 0 };
+                    if (gap) entry.replay = { gap, pending: "" };
                     return part.text;
                   },
                   !open,
