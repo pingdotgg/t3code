@@ -1144,6 +1144,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         branchPullRequest: null,
       });
       assert.equal(child.lineage.parentThreadId, parentId);
+      assert.isTrue(child.lineage.ownProject);
       const grandchild = yield* delegate(child.id, third, "cross-grandchild");
       const deletedAt = (threadId: ThreadId) =>
         Effect.map(orchestrator.getThreadProjection(threadId), ({ thread }) => thread.deletedAt);
@@ -6554,7 +6555,25 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const isolated = subagentOf("isolated", threadId, false);
       const isolatedRunId = RunId.make("move-family-isolated-run");
       const isolatedFolder = `${folder}-isolated`;
-      yield* eventSink.write({ events: [child, grandchild] });
+      // Delegated into a project of its own, so it and its subagents stay there.
+      const awayProjectId = ProjectId.make("move-family-away");
+      const away = subagentOf("away", threadId, false);
+      const awayChild = subagentOf("away-child", away.threadId, false);
+      yield* eventSink.write({
+        events: [
+          child,
+          grandchild,
+          {
+            ...away,
+            payload: {
+              ...away.payload,
+              projectId: awayProjectId,
+              lineage: { ...away.payload.lineage, ownProject: true },
+            },
+          },
+          { ...awayChild, payload: { ...awayChild.payload, projectId: awayProjectId } },
+        ],
+      });
       const { task } = yield* tasks.upsert({
         id: ScheduledTaskId.make("move-family-bound"),
         title: "Bound",
@@ -6624,6 +6643,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const release = yield* tracker.holdWorkspace(grandchild.threadId);
       yield* assertStayed(/"grandchild" is still working/);
       yield* release;
+      const releaseAway = yield* tracker.holdWorkspace(awayChild.threadId);
 
       // The threads commit before their schedules, so a retry has to find the ones that followed.
       const moveTasks = vi
@@ -6640,6 +6660,9 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         assert.equal(shell?.projectId, newProjectId);
         assert.isNull(shell?.worktreePath);
       }
+      yield* releaseAway;
+      for (const id of [away.threadId, awayChild.threadId])
+        assert.equal((yield* shellOf(id))?.projectId, awayProjectId);
       assert.equal((yield* shellOf(grandchild.threadId))?.lineage.parentThreadId, child.threadId);
       const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.projectId, newProjectId);
