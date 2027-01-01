@@ -12717,6 +12717,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     { sinceLimit: "nothing", expected: "failed" },
     // The CLI throttles rate_limit_event, so the blocked response alone can name the window.
     { sinceLimit: "nothing, no event", expected: "failed" },
+    { sinceLimit: "nothing, response disagrees", expected: "failed" },
     { sinceLimit: "repeated rejection", expected: "failed" },
     { sinceLimit: "another window allowed", expected: "failed" },
     { sinceLimit: "allowed", expected: "completed" },
@@ -12737,19 +12738,18 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* h.startTurn("Run the build in the background.");
         yield* h.claude.emitAll([
           wakeTaskStarted,
-          ...(sinceLimit === "nothing, no event"
-            ? [
-                F.assistantError("rate_limit", {
-                  apiErrorParams: {
-                    rate_limit_info: {
-                      status: "rejected",
-                      rateLimitType: "five_hour",
-                      resetsAt,
-                    },
+          ...(sinceLimit === "nothing, no event" ? [] : [rejected]),
+          sinceLimit === "nothing, no event" || sinceLimit === "nothing, response disagrees"
+            ? F.assistantError("rate_limit", {
+                apiErrorParams: {
+                  rate_limit_info: {
+                    status: "rejected",
+                    rateLimitType: "five_hour",
+                    resetsAt: sinceLimit === "nothing, no event" ? resetsAt : resetsAt + 3_600,
                   },
-                }),
-              ]
-            : [rejected, F.assistantError("rate_limit")]),
+                },
+              })
+            : F.assistantError("rate_limit"),
           F.result({
             result: "You've hit your 5-hour limit · resets 1:10am (UTC)",
             isError: true,
@@ -12757,7 +12757,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             terminalReason: "api_error",
           }),
         ]);
-        assert.equal((yield* h.awaitTerminal(1)).status, "failed");
+        const limited = yield* h.awaitTerminal(1);
+        assert(limited.status === "failed");
 
         if (sinceLimit === "repeated rejection") yield* h.claude.emitAndWait(rejected);
         if (sinceLimit === "allowed" || sinceLimit === "another window allowed") {
@@ -12787,6 +12788,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         if (wake.status !== "failed") return;
         assert.equal(wake.failure.class, "usage_limit");
         assert.equal(wake.failure.resetAt, "2026-09-25T01:10:00.000Z");
+        // Recovery matches the user's choice by this reset.
+        assert.equal(wake.failure.resetAt, limited.failure.resetAt);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

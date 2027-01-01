@@ -16275,7 +16275,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   )
                 : [];
             const limitedWake = heldLimits.length > 0;
-            for (const [type, time] of heldLimits) context.rateLimitResetTimes.set(type, time);
+            for (const [type, time] of heldLimits) {
+              // A rejection this wake carries itself is newer.
+              if (!context.rateLimitResetTimes.get(type)) {
+                context.rateLimitResetTimes.set(type, time);
+              }
+            }
             const resultFailure = interrupted
               ? null
               : limitedCompaction !== null
@@ -16335,6 +16340,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : modelResetAt && (!accountResetAt || modelResetAt > accountResetAt)
                 ? modelResetAt
                 : (accountResetAt ?? null);
+            // The user's resume choice names this failure's reset, so a later wake has to report the same one.
+            if (resultFailure?.class === "usage_limit") {
+              const remembered = liveQuery.usageLimitResets;
+              const known = new Set(remembered.keys());
+              // A replayed failure is older than what the live stream cleared or added since.
+              const live = !bufferedWakeSources.has(message);
+              if (live) remembered.clear();
+              if (resetAt !== null && limits.some(([type]) => known.has(type))) {
+                for (const [type, time] of limits) {
+                  if (time && (live || known.has(type))) remembered.set(type, time);
+                }
+              }
+            }
             const terminalFailure =
               resultFailure?.class === "usage_limit"
                 ? { ...resultFailure, resetAt }
