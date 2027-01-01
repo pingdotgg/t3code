@@ -1602,6 +1602,7 @@ export class Launcher {
   readonly #output: number | undefined;
   readonly #writeLog: ((line: string) => void) | undefined;
   readonly #onChildSpawn: ((child: NodeChildProcess.ChildProcess) => void) | undefined;
+  readonly #onReclaimDeclined: (() => void) | undefined;
   readonly #removeBackupStaging: ((stagingDir: string) => Promise<void>) | undefined;
   readonly #lockPath: string | undefined;
   #servingLock: { readonly close: () => void } | undefined;
@@ -1620,6 +1621,8 @@ export class Launcher {
       readonly output?: number;
       readonly writeLog?: (line: string) => void;
       readonly onChildSpawn?: (child: NodeChildProcess.ChildProcess) => void;
+      /** Called after each poll that leaves the service idle. */
+      readonly onReclaimDeclined?: () => void;
       readonly removeBackupStaging?: (stagingDir: string) => Promise<void>;
       /** Makes this the only launcher for its home; a replacement waits for the one stopping. */
       readonly lockPath?: string;
@@ -1636,6 +1639,7 @@ export class Launcher {
     this.#output = options.output;
     this.#writeLog = options.writeLog;
     this.#onChildSpawn = options.onChildSpawn;
+    this.#onReclaimDeclined = options.onReclaimDeclined;
     this.#removeBackupStaging = options.removeBackupStaging;
     this.#lockPath = options.lockPath;
     // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
@@ -2306,13 +2310,20 @@ export class Launcher {
       return;
     }
     if (this.#timer === undefined || this.#child !== null) return;
-    const owned =
-      (await stateDirOwned(this.#baseDir)) || (await desktopUpdateInProgress(this.#baseDir));
+    const owned = await stateDirOwned(this.#baseDir);
     // A stop during the probe clears the timer.
     if (this.#timer === undefined) return;
     // A relaunching desktop app frees the home for a few seconds; leave it that gap.
     this.#stateDirFreeProbes = owned ? 0 : this.#stateDirFreeProbes + 1;
-    if (this.#stateDirFreeProbes < 2) return;
+    if (this.#stateDirFreeProbes >= 2 && (await desktopUpdateInProgress(this.#baseDir))) {
+      this.#stateDirFreeProbes = 0;
+    }
+    // A stop during the marker read clears the timer.
+    if (this.#timer === undefined) return;
+    if (this.#stateDirFreeProbes < 2) {
+      this.#onReclaimDeclined?.();
+      return;
+    }
     this.#clearTimer();
     await this.#claimServing();
     this.#log("[service-launcher] The T3 home is free again. Starting the server.\n");
