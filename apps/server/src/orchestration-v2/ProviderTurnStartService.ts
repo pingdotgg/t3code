@@ -3171,6 +3171,33 @@ export const layer: Layer.Layer<
                     Effect.map(({ messages }) => messages.length > 0),
                     Effect.orElseSucceed(() => true),
                   ),
+                readEarlierTurn: Effect.fn("ProviderTurnStartService.readEarlierTurn")(
+                  function* (turn) {
+                    const { attempts } = yield* projectionStore.getThreadRecords(
+                      nativeForkTransfer.sourceThreadId,
+                      ["attempts"],
+                      { attemptIds: turn.runAttemptId === null ? [] : [turn.runAttemptId] },
+                    );
+                    const earlierRunId = attempts[0]?.runId;
+                    if (earlierRunId === undefined) return { messages: [], previous: undefined };
+                    const { messages, providerTurns } = yield* projectionStore.getThreadRecords(
+                      nativeForkTransfer.sourceThreadId,
+                      ["messages", "providerTurns"],
+                      {
+                        messageRunIds: [earlierRunId],
+                        forkSource: {
+                          point: { type: "run", runId: earlierRunId },
+                          withEarlierTurn: true,
+                        },
+                      },
+                    );
+                    return {
+                      messages,
+                      previous: providerTurns.findLast(({ ordinal }) => ordinal < turn.ordinal),
+                    };
+                  },
+                  Effect.orElseSucceed(() => ({ messages: [], previous: undefined })),
+                ),
                 sourceProviderTurns: sourceProjection.providerTurns,
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,
