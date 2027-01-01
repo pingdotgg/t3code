@@ -62,6 +62,8 @@ afterAll(() => {
 
 const inheritedPath = process.env.PATH ?? "";
 
+const quotedPath = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
+
 const stubEnvironment = (env: Record<string, string>) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -274,7 +276,10 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
       assert.isTrue(Exit.isFailure(exit));
       const rendered = String(Exit.isFailure(exit) && exit.cause);
       assert.include(rendered, `Command sudo exited with code 1: sudo: a password is required`);
-      assert.include(rendered, `Install the update manually: sudo dpkg -i ${deb.installerPath}`);
+      assert.include(
+        rendered,
+        `Install the update manually: sudo dpkg -i ${quotedPath(deb.installerPath)}`,
+      );
       // Only the refused dpkg attempt ran: no pkexec, no apt-get retry, no relaunch.
       assert.deepStrictEqual(ran, [`sudo -n /bin/bash -c dpkg -i ${deb.installerPath}`]);
       assert.strictEqual(relaunches, 0);
@@ -296,7 +301,10 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
       assert.isTrue(Exit.isFailure(exit));
       const rendered = String(Exit.isFailure(exit) && exit.cause);
       assert.include(rendered, `Command sudo exited with code 1: sudo: unable to resolve host t3`);
-      assert.include(rendered, `Install the update manually: sudo dpkg -i ${deb.installerPath}`);
+      assert.include(
+        rendered,
+        `Install the update manually: sudo dpkg -i ${quotedPath(deb.installerPath)}`,
+      );
       assert.deepStrictEqual(ran, [`sudo -n /bin/bash -c dpkg -i ${deb.installerPath}`]);
       assert.strictEqual(relaunches, 0);
     }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
@@ -320,7 +328,10 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
         rendered,
         `Command sudo exited with code 1: sudo: interactive authentication is required`,
       );
-      assert.include(rendered, `Install the update manually: sudo dpkg -i ${deb.installerPath}`);
+      assert.include(
+        rendered,
+        `Install the update manually: sudo dpkg -i ${quotedPath(deb.installerPath)}`,
+      );
       assert.deepStrictEqual(ran, [`sudo -n /bin/bash -c dpkg -i ${deb.installerPath}`]);
       assert.strictEqual(relaunches, 0);
     }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
@@ -344,7 +355,10 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
         rendered,
         `Command pkexec exited with code 127: No authentication agent found.`,
       );
-      assert.include(rendered, `Install the update manually: sudo dpkg -i ${deb.installerPath}`);
+      assert.include(
+        rendered,
+        `Install the update manually: sudo dpkg -i ${quotedPath(deb.installerPath)}`,
+      );
       assert.deepStrictEqual(ran, [
         `pkexec --disable-internal-agent /bin/bash -c dpkg -i ${deb.installerPath}`,
         `sudo -n /bin/bash -c dpkg -i ${deb.installerPath}`,
@@ -353,9 +367,15 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
     }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
   );
 
-  it.live("includes a runnable manual install command when sudo is missing", () =>
+  it.live("quotes the manual install path when sudo is missing", () =>
     Effect.gen(function* () {
-      const deb = yield* makeDebTools({ display: "", waylandDisplay: "" });
+      const base = yield* makeDebTools({ display: "", waylandDisplay: "" });
+      const awkwardDir = base.path.join(base.dir, "updates with 'quote' $HOME");
+      yield* base.fileSystem.makeDirectory(awkwardDir);
+      const deb = {
+        ...base,
+        installerPath: base.path.join(awkwardDir, "t3 code_1.0.1_amd64.deb"),
+      };
       yield* writeDebTools(deb, {
         pkexec: `echo "pkexec $*" >> '${deb.ranPath}'\nexit 1`,
         dpkg: `echo "dpkg $*" >> '${deb.ranPath}'`,
@@ -370,7 +390,7 @@ describe.skipIf(!electronApp.isLinux)("ElectronUpdater .deb install", () => {
       assert.include(rendered, "sudo is not installed");
       assert.include(
         rendered,
-        `Install the downloaded .deb manually as root: dpkg -i ${deb.installerPath}`,
+        `Install the downloaded .deb manually as root: dpkg -i ${quotedPath(deb.installerPath)}`,
       );
       assert.deepStrictEqual(ran, []);
       assert.strictEqual(relaunches, 0);

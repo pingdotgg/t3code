@@ -41,7 +41,10 @@ const relaunchWithoutInheritedDescriptors = (updater: AppImageUpdater) => {
 
 interface DebUpdaterInternals {
   readonly installerPath: string | null;
-  readonly downloadedUpdateHelper: { readonly downloadedFileInfo: unknown } | null;
+  readonly downloadedUpdateHelper: {
+    readonly downloadedFileInfo: unknown;
+    readonly file?: string | null;
+  } | null;
   quitAndInstallCalled: boolean;
   readonly app: { relaunch: () => void };
   readonly _logger: {
@@ -72,6 +75,15 @@ const stderrSummary = (stderr: string): string => {
       .find(Boolean) ?? "";
   return line.slice(0, 300);
 };
+
+// POSIX single-quote escaping for a command shown to the user: inside single quotes nothing is
+// expanded, and a literal single quote is written as '\''.
+const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
+
+// electron-updater's installerPath getter escapes the raw path for its own shell:true spawn.
+// The manual-install hint needs the unescaped path so it can quote it itself.
+const rawInstallerPath = (updater: DebUpdaterInternals): string | null =>
+  updater.downloadedUpdateHelper?.file ?? updater.installerPath;
 
 // sudo's own refusals when -n cannot ask for a password. The spawn below runs with LC_ALL=C, so
 // these messages stay in English regardless of the user's locale. sudo-rs prints the
@@ -110,9 +122,9 @@ const resolveInstallCommand = (
   nonInteractiveSudo: boolean,
 ): ResolvedCommand => {
   if (nonInteractiveSudo && !updater.isRunningAsRoot() && !updater.hasCommand("sudo")) {
-    const installerPath = updater.installerPath;
+    const installerPath = rawInstallerPath(updater);
     const manualInstall = installerPath
-      ? `dpkg -i ${installerPath}`
+      ? `dpkg -i ${shellQuote(installerPath)}`
       : "dpkg -i <path-to-downloaded>.deb";
     throw new Error(
       `Could not authorize the update: sudo is not installed and no graphical password prompt is available. Install the downloaded .deb manually as root: ${manualInstall}`,
@@ -166,10 +178,10 @@ const runInstallCommand = (
       const detail = stderrSummary(stderr);
       const elevationRefused =
         cmd === "sudo" && args[0] === "-n" && isNonInteractiveSudoRefusal(stderr);
-      const installerPath = commandWithArgs[0] === "dpkg" ? commandWithArgs[2] : undefined;
+      const installerPath = commandWithArgs[0] === "dpkg" ? rawInstallerPath(updater) : null;
       const hint =
         elevationRefused && installerPath
-          ? `. Elevation was refused. Install the update manually: sudo dpkg -i ${installerPath}`
+          ? `. Elevation was refused. Install the update manually: sudo dpkg -i ${shellQuote(installerPath)}`
           : "";
       reject(
         new DebInstallCommandError({
