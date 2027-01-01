@@ -1226,8 +1226,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " von ", ["total"], " Agenten arbeitet"], "other": [["live"], " von ", ["total"], " Agenten arbeiten"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " Agent fertig"], "other": [["count"], " Agenten fertig"] }]],
   "7ac271fd763812bc": "Eingereihte Nachricht",
   "45fefda8ed839d5d": "Der Thread konnte nicht synchronisiert werden.",
   "da591440b6b0d949": "Frühere Aktivitäten konnten nicht geladen werden.",
