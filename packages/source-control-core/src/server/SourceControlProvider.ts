@@ -205,8 +205,6 @@ export class SourceControlProvider extends Context.Service<
       readonly cwd: string;
       readonly context: SourceControlProviderContext;
       readonly repository: string | null;
-      /** Compare names only. A renamed repository then reads as another one, without asking the host. */
-      readonly localOnly?: boolean;
     }) => Effect.Effect<boolean>;
     /**
      * Told when T3 records `baseBranch`, a branch name on the host, as the base `branch` was cut

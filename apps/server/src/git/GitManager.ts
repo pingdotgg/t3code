@@ -2138,23 +2138,20 @@ export const make = Effect.gen(function* () {
     cwd: string,
     remoteName: string,
     remote: { readonly remoteUrl: string | null; readonly repositoryNameWithOwner: string | null },
-    localOnly = false,
   ) {
     const provider =
       remote.remoteUrl === null ? null : sourceControlDefinitions.recognizeRemote(remote.remoteUrl);
-    if (localOnly && provider?.kind !== "github") return false;
     if (remote.remoteUrl === null || provider === null) return true;
     const context = { provider, remoteName, remoteUrl: remote.remoteUrl };
     const handle = yield* sourceControlProviders
       .resolveHandle({ cwd, context })
       .pipe(Effect.orElseSucceed(() => null));
     const createsChangeRequestsIn = handle?.provider.createsChangeRequestsIn;
-    if (createsChangeRequestsIn === undefined) return !localOnly;
+    if (createsChangeRequestsIn === undefined) return true;
     return yield* createsChangeRequestsIn({
       cwd,
       context: handle?.context ?? context,
       repository: remote.repositoryNameWithOwner,
-      localOnly,
     });
   });
 
@@ -2957,6 +2954,43 @@ export const make = Effect.gen(function* () {
     return { baseBranch: "main", baseRef: "main" };
   });
 
+  // Whether a change request from a checkout of a fork goes to its `upstream` remote. Creation runs
+  // in origin's context, so a repository of the same name on another host is not the target.
+  const createsInUpstream = Effect.fn("createsInUpstream")(function* (cwd: string) {
+    const resolveRemote = Effect.fnUntraced(function* (remoteName: string) {
+      const { remoteUrl, repositoryNameWithOwner } = yield* resolveRemoteRepositoryContext(
+        cwd,
+        remoteName,
+      );
+      const recognized =
+        remoteUrl === null ? null : sourceControlDefinitions.recognizeRemote(remoteUrl);
+      if (remoteUrl === null || recognized === null) return null;
+      const context = { provider: recognized, remoteName, remoteUrl };
+      const handle = yield* sourceControlProviders.resolveHandle({ cwd, context });
+      return {
+        provider: handle.provider,
+        context: handle.context ?? context,
+        repositoryNameWithOwner,
+      };
+    });
+    const [origin, upstream] = yield* Effect.all(
+      [resolveRemote("origin"), resolveRemote("upstream")],
+      { concurrency: "unbounded" },
+    );
+    if (
+      !origin?.provider.createsChangeRequestsIn ||
+      !upstream?.repositoryNameWithOwner ||
+      origin.context.provider.baseUrl !== upstream.context.provider.baseUrl
+    ) {
+      return false;
+    }
+    return yield* origin.provider.createsChangeRequestsIn({
+      cwd,
+      context: origin.context,
+      repository: upstream.repositoryNameWithOwner,
+    });
+  });
+
   const resolveBaseRangeRef = Effect.fn("resolveBaseRangeRef")(function* (
     cwd: string,
     baseBranch: string,
@@ -2971,13 +3005,24 @@ export const make = Effect.gen(function* () {
         .resolveRemoteTrackingCommit({ cwd, refName: baseBranch, fallbackRemoteName: remoteName })
         .pipe(Effect.orElseSucceed(() => null));
       if (fork && remoteName === "origin" && remote?.remoteRefName === `origin/${baseBranch}`) {
-        const upstream = yield* resolveRemoteRepositoryContext(cwd, "upstream");
-        if (yield* targetsRemote(cwd, "upstream", upstream, true)) {
-          // Either tracking ref may be stale. Only advance the base by fast-forward.
-          const ref = `refs/remotes/upstream/${baseBranch}`;
-          const args = ["merge-base", "--is-ancestor", remote.commitSha, ref];
-          const check = gitCore.execute({ cwd, operation: "GitManager.forkBase", args });
-          if (yield* Effect.isSuccess(check)) return ref;
+        const upstream = yield* gitCore
+          .resolveCommit({ cwd, revision: `refs/remotes/upstream/${baseBranch}` })
+          .pipe(Effect.orElseSucceed(() => null));
+        // Either tracking ref may be stale. Only advance the base by fast-forward, and ask the
+        // host for its target only when that would change the range.
+        if (
+          upstream !== null &&
+          upstream.commitSha !== remote.commitSha &&
+          (yield* gitCore
+            .execute({
+              cwd,
+              operation: "GitManager.forkBase",
+              args: ["merge-base", "--is-ancestor", remote.commitSha, upstream.commitSha],
+            })
+            .pipe(Effect.isSuccess)) &&
+          (yield* createsInUpstream(cwd).pipe(Effect.orElseSucceed(() => false)))
+        ) {
+          return upstream.commitSha;
         }
       }
       if (remote) return remote.commitSha;
@@ -3364,7 +3409,7 @@ export const make = Effect.gen(function* () {
       baseBranch,
       baseRef,
       headBranch: headContext.headBranch,
-      fork: headContext.isCrossRepository && provider.kind === "github",
+      fork: headContext.isCrossRepository,
     });
     const bodyFile = path.join(
       tempDir,

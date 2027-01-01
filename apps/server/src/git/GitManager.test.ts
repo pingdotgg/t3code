@@ -4989,75 +4989,87 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect.each(["origin", "upstream"])("creates a fork PR when %s has the newer main", (newer) =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      const forkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", forkDir]);
-      const upstreamDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "upstream", upstreamDir]);
-      yield* runGit(repoDir, ["push", "origin", "main"]);
-      yield* runGit(repoDir, ["push", "upstream", "main"]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "upstream.txt"), "already merged\n");
-      yield* runGit(repoDir, ["add", "upstream.txt"]);
-      yield* runGit(repoDir, ["commit", "-m", "Upstream change"]);
-      // The server-side merge advances upstream. Only the fetched remote is current locally.
-      yield* runGit(repoDir, ["push", upstreamDir, "main"]);
-      if (newer === "origin") yield* runGit(repoDir, ["push", forkDir, "main"]);
-      yield* runGit(repoDir, ["fetch", newer]);
-      // Git moves a remote's tracking ref even on a push to its path, so put the other one back.
-      const stale = newer === "origin" ? "upstream" : "origin";
-      yield* runGit(repoDir, ["update-ref", `refs/remotes/${stale}/main`, "HEAD~1"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "upstream",
-        "git@github.com:pingdotgg/codething-mvp.git",
-        upstreamDir,
-      );
-      yield* runGit(repoDir, [
-        "checkout",
-        "--no-track",
-        "-b",
-        "feature/fork-only",
-        `${newer}/main`,
-      ]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "fork-only.txt"), "fork only\n");
-      yield* runGit(repoDir, ["add", "fork-only.txt"]);
-      yield* runGit(repoDir, ["commit", "-m", "Fork-only commit"]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/fork-only"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "origin",
-        "git@github.com:octocat/codething-mvp.git",
-        forkDir,
-      );
+  it.effect.each([
+    { newer: "origin", kind: "github", host: "github.com", upstreamHost: "github.com" },
+    { newer: "upstream", kind: "github", host: "github.com", upstreamHost: "github.com" },
+    { newer: "upstream", kind: "gitlab", host: "code.acme.test", upstreamHost: "code.acme.test" },
+    // A mirror of the target on another host can hold commits the target does not.
+    { newer: "upstream", kind: "github", host: "github.com", upstreamHost: "github.acme.test" },
+  ])(
+    "creates a $kind fork PR from $host when $newer on $upstreamHost has the newer main",
+    ({ newer, kind, host, upstreamHost }) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const forkDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", forkDir]);
+        const upstreamDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "upstream", upstreamDir]);
+        yield* runGit(repoDir, ["push", "origin", "main"]);
+        yield* runGit(repoDir, ["push", "upstream", "main"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "upstream.txt"), "already merged\n");
+        yield* runGit(repoDir, ["add", "upstream.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Upstream change"]);
+        // The server-side merge advances upstream. Only the fetched remote is current locally.
+        yield* runGit(repoDir, ["push", upstreamDir, "main"]);
+        if (newer === "origin") yield* runGit(repoDir, ["push", forkDir, "main"]);
+        yield* runGit(repoDir, ["fetch", newer]);
+        // Git moves a remote's tracking ref even on a push to its path, so put the other one back.
+        const stale = newer === "origin" ? "upstream" : "origin";
+        yield* runGit(repoDir, ["update-ref", `refs/remotes/${stale}/main`, "HEAD~1"]);
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "upstream",
+          `git@${upstreamHost}:pingdotgg/codething-mvp.git`,
+          upstreamDir,
+        );
+        yield* runGit(repoDir, [
+          "checkout",
+          "--no-track",
+          "-b",
+          "feature/fork-only",
+          `${newer}/main`,
+        ]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "fork-only.txt"), "fork only\n");
+        yield* runGit(repoDir, ["add", "fork-only.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Fork-only commit"]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "feature/fork-only"]);
+        yield* configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "origin",
+          `git@${host}:octocat/codething-mvp.git`,
+          forkDir,
+        );
 
-      const { service, calls } = createFakeSourceControlProvider({ prListSequence: [[], []] });
-      const generated: TextGeneration.PrContentGenerationInput[] = [];
-      const { manager } = yield* makeManager({
-        textGeneration: {
-          generatePrContent: (input) => {
-            generated.push(input);
-            return Effect.succeed({ title: "Fork PR", body: "Feature body" });
+        const { service, calls } = createFakeSourceControlProvider({
+          kind,
+          prListSequence: [[], []],
+        });
+        const generated: TextGeneration.PrContentGenerationInput[] = [];
+        const { manager } = yield* makeManager({
+          textGeneration: {
+            generatePrContent: (input) => {
+              generated.push(input);
+              return Effect.succeed({ title: "Fork PR", body: "Feature body" });
+            },
           },
-        },
-        sourceControlProvider: {
-          ...service,
-          createsChangeRequestsIn: ({ repository }) =>
-            Effect.succeed(repository === "pingdotgg/codething-mvp"),
-        },
-      });
-      const result = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
+          sourceControlProvider: {
+            ...service,
+            createsChangeRequestsIn: ({ repository }) =>
+              Effect.succeed(repository === "pingdotgg/codething-mvp"),
+          },
+        });
+        const result = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
 
-      expect(result.pr.status).toBe("created");
-      expect(generated[0]?.commitSummary).toContain("Fork-only commit");
-      expect(generated[0]?.commitSummary).not.toContain("Upstream change");
-      expect(generated[0]?.diffPatch).not.toContain("upstream.txt");
-      expect(created(calls)).toEqual([
-        { baseRefName: "main", headSelector: "octocat:feature/fork-only" },
-      ]);
-    }),
+        expect(result.pr.status).toBe("created");
+        expect(generated[0]?.commitSummary).toContain("Fork-only commit");
+        const isMirror = upstreamHost !== host;
+        expect(generated[0]?.commitSummary.includes("Upstream change")).toBe(isMirror);
+        expect(generated[0]?.diffPatch.includes("upstream.txt")).toBe(isMirror);
+        expect(created(calls)).toEqual([
+          { baseRefName: "main", headSelector: "octocat:feature/fork-only" },
+        ]);
+      }),
   );
 
   it.effect("reads a TanStack Source pull request URL with Source in a GitHub checkout", () =>

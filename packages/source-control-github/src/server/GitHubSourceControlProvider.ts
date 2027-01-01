@@ -1186,7 +1186,7 @@ export const make = Effect.gen(function* () {
     // (`gh-resolved`). An HTTPS remote keeps a non-default port in the context's host, and the
     // mark is then ignored.
     createsChangeRequestsIn: Effect.fn("GitHubSourceControlProvider.createsChangeRequestsIn")(
-      function* ({ cwd, context, repository, localOnly }) {
+      function* ({ cwd, context, repository }) {
         const host = URL.canParse(context.provider.baseUrl)
           ? new URL(context.provider.baseUrl).host
           : null;
@@ -1206,7 +1206,6 @@ export const make = Effect.gen(function* () {
             return false;
           }
           const selected = `${owner}/${name}`.toLowerCase();
-          if (localOnly) return selected === target;
           return selected === target || (yield* sameRepository(host, selected, target));
         }
         const remotes = yield* readRemotes(cwd);
