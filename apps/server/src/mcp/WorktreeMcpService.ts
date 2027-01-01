@@ -228,19 +228,26 @@ const make = Effect.gen(function* () {
           .listLocalBranchNames(projectCwd)
           .pipe(asOperationFailed("Unable to list branches"))
       : [];
-    if (localBranchNames.includes(input.branch)) {
+    const blocking = yield* gitWorkflow.findBlockingBranch({
+      cwd: projectCwd,
+      branch: input.branch,
+      localBranchNames,
+      // A task folder picks a free name when only the case differs.
+      exactCase: taskPlan !== null,
+    });
+    if (blocking?.relation === "same") {
       const existingRef = yield* gitWorkflow
-        .listRefs({ cwd: projectCwd, query: input.branch, refKind: "local" })
+        .listRefs({ cwd: projectCwd, query: blocking.name, refKind: "local" })
         .pipe(
           Effect.map((result) =>
-            result.refs.find((ref) => ref.name === input.branch && ref.isRemote !== true),
+            result.refs.find((ref) => ref.name === blocking.name && ref.isRemote !== true),
           ),
           Effect.orElseSucceed(() => undefined),
         );
       const checkoutPath = existingRef?.worktreePath ?? null;
       return yield* failure(
         "invalid_request",
-        `Branch '${input.branch}' already exists${
+        `Branch '${blocking.name}' already exists${
           checkoutPath === null ? "" : ` and is checked out at '${checkoutPath}'`
         }. Choose a different branch name, or delete the existing branch${
           checkoutPath === null ? "" : " and its worktree"
@@ -250,18 +257,13 @@ const make = Effect.gen(function* () {
 
     // Task folders can flatten temporary names or let the project's layout choose the checkout.
     if (
-      taskPlan === null ||
-      (!taskPlan.laysOutFolder && !isTemporaryWorktreeBranch(input.branch))
+      blocking !== undefined &&
+      (taskPlan === null || (!taskPlan.laysOutFolder && !isTemporaryWorktreeBranch(input.branch)))
     ) {
-      const conflict = localBranchNames.find(
-        (name) => name.startsWith(`${input.branch}/`) || input.branch.startsWith(`${name}/`),
+      return yield* failure(
+        "invalid_request",
+        `Branch '${input.branch}' conflicts with existing branch '${blocking.name}'. Choose a different branch name.`,
       );
-      if (conflict !== undefined) {
-        return yield* failure(
-          "invalid_request",
-          `Branch '${input.branch}' conflicts with existing branch '${conflict}'. Choose a different branch name.`,
-        );
-      }
     }
 
     let baseRef = input.baseRef;
