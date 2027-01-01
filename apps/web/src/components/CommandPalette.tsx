@@ -933,9 +933,10 @@ function OpenCommandPaletteDialog(props: {
     primary: primaryEnvironmentId,
     onScreen: currentProjectEnvironmentId,
   });
-  const triageEnvironmentId = triageTarget?.environmentId ?? null;
-  const canTriage =
-    triageEnvironmentId !== null && triageEnvironmentIds.includes(triageEnvironmentId);
+  const triageEnvironmentId =
+    triageTarget !== null && triageEnvironmentIds.includes(triageTarget.environmentId)
+      ? triageTarget.environmentId
+      : null;
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -1623,17 +1624,15 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (canTriage) {
-    actionItems.push({
-      kind: "action",
-      value: "action:triage",
-      searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
-      title: gt`Debug with your agent`,
-      description: gt`An agent investigates a T3 Code problem and helps file an issue`,
-      icon: <BugIcon className={ITEM_ICON_CLASS} />,
-      run: () => startTriage(triageEnvironmentId),
-    });
-  }
+  actionItems.push({
+    kind: "action",
+    value: "action:triage",
+    searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
+    title: gt`Debug with your agent`,
+    description: gt`An agent investigates a T3 Code problem and helps file an issue`,
+    icon: <BugIcon className={ITEM_ICON_CLASS} />,
+    run: () => startTriage(triageEnvironmentId),
+  });
 
   actionItems.push({
     kind: "action",

@@ -53,7 +53,8 @@ export function DesktopHelpMenuCoordinator() {
       timeoutMs: LAUNCH_CONNECT_TIMEOUT_MS,
     });
     toastManager.close(toastId);
-    start();
+    // Pages that open by themselves replace the window's first entry. One the user picked adds to it.
+    if (!router.history.canGoBack()) start();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- takes the request a window was opened for from its address, then subscribes to the desktop menu bar for the life of the app
   useEffect(() => {

@@ -546,17 +546,18 @@ function OpenCommandPaletteContent() {
       run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
     });
 
-    if (triageEnvironmentId !== null) {
-      const label = labelByEnvironmentId.get(triageEnvironmentId);
-      actions.push({
-        key: "triage",
-        kind: "action",
-        title: m(msg("Debug with your agent")),
-        detail: label ? m(msg`On ${{ environment: label }}`) : m(msg("On this machine")),
-        searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
-        run: () => void startTriage(triageEnvironmentId),
-      });
-    }
+    const triageEnvironmentLabel =
+      triageEnvironmentId === null ? undefined : labelByEnvironmentId.get(triageEnvironmentId);
+    actions.push({
+      key: "triage",
+      kind: "action",
+      title: m(msg("Debug with your agent")),
+      ...(triageEnvironmentLabel === undefined
+        ? {}
+        : { detail: m(msg`On ${{ environment: triageEnvironmentLabel }}`) }),
+      searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
+      run: () => void startTriage(triageEnvironmentId),
+    });
 
     const projectByKey = new Map(
       projects.map((project) => [scopedKey(project.environmentId, project.id), project] as const),

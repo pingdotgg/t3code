@@ -450,21 +450,21 @@ export function CommandPalette(props: {
         run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
       });
     }
-    if (triageEnvironmentId !== null) {
-      const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
-      actions.push({
-        key: "triage",
-        kind: "action",
-        title: gt`Debug with your agent`,
-        // Mobile has no triage hero, so name the machine before it starts.
-        detail:
-          triageEnvironmentLabel !== undefined
-            ? gt`On ${{ environment: triageEnvironmentLabel }}`
-            : gt`On this machine`,
-        searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
-        run: () => void startTriage(triageEnvironmentId),
-      });
-    }
+    const triageEnvironmentLabel =
+      triageEnvironmentId === null
+        ? undefined
+        : savedConnectionsById[triageEnvironmentId]?.environmentLabel;
+    actions.push({
+      key: "triage",
+      kind: "action",
+      title: gt`Debug with your agent`,
+      // Mobile has no triage hero, so name the machine before it starts.
+      ...(triageEnvironmentLabel === undefined
+        ? {}
+        : { detail: gt`On ${{ environment: triageEnvironmentLabel }}` }),
+      searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
+      run: () => void startTriage(triageEnvironmentId),
+    });
     const projectByKey = new Map(
       projects.map((project) => [scopedProjectKey(project.environmentId, project.id), project]),
     );
