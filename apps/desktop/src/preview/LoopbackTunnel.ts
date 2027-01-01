@@ -559,10 +559,10 @@ const make = Effect.gen(function* () {
     });
   });
 
-  // `localhost` also names ::1, and a server here on ::1 or :: does not collide with the
-  // forward's 127.0.0.1 bind, so it would keep answering `localhost` in place of the forward.
-  const servedOverIpv6 = (port: number) =>
-    Effect.forEach(["::1", "::"], (host) => net.canListenOnHost(port, host)).pipe(
+  // A server here can share the port with the forward's 127.0.0.1 bind: on ::1 or :: it keeps
+  // answering `localhost`, and macOS and Windows let the forward take 127.0.0.1 from 0.0.0.0.
+  const servedHere = (port: number) =>
+    Effect.forEach(["::1", "::", "0.0.0.0"], (host) => net.canListenOnHost(port, host)).pipe(
       Effect.map((free) => free.includes(false)),
     );
 
@@ -596,7 +596,7 @@ const make = Effect.gen(function* () {
         });
       });
       const server = yield* (
-        (yield* servedOverIpv6(remotePort)) ? bindEphemeral : bind(remotePort)
+        (yield* servedHere(remotePort)) ? bindEphemeral : bind(remotePort)
       ).pipe(
         // Taken here, or privileged: any free port still reaches the environment's.
         Effect.catch(() => bindEphemeral),

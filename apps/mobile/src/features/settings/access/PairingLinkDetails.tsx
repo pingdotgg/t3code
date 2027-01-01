@@ -137,15 +137,8 @@ export function PairingLinkDetails(props: {
               tintColorClassName="accent-icon-muted"
             />
           }
-          actions={[]}
-          onSelect={() => {}}
         />
-        <SettingsSelectRow
-          label={gt`Label`}
-          value={link.label ?? gt`None`}
-          actions={[]}
-          onSelect={() => {}}
-        />
+        <SettingsSelectRow label={gt`Label`} value={link.label ?? gt`None`} />
         <MatrixListRow
           title={gt`Permissions`}
           value={m(grantedPermissionsLabel(link.scopes))}
@@ -162,7 +155,7 @@ export function PairingLinkDetails(props: {
           }
           onPress={() => setShowsPermissions(!showsPermissions)}
         />
-        <SettingsSelectRow label={gt`Expires`} value={m(left)} actions={[]} onSelect={() => {}} />
+        <SettingsSelectRow label={gt`Expires`} value={m(left)} />
         {option !== null && options.length > 1 ? (
           <SettingsSelectRow
             label={gt`Address`}
