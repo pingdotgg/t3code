@@ -98,9 +98,11 @@ const TICKET_ADDRESS_TTL_NANOS = Duration.toNanosUnsafe("1 hour");
 const HEADER_SOCKET_PATIENCE = "1 second";
 // What a slow one gets once its host no longer answers, before the next route has its turn.
 const HEADER_SOCKET_LAST_CHANCE = "5 seconds";
-// How long a check holds for the attempt that made it. No device joins another network sooner, in
-// case it does not say that it left.
+// How long a check holds for the attempt that made it. This is what covers a move between networks
+// of one kind, such as from Wi-Fi to Wi-Fi: a client reports a new kind of network, and going
+// offline and back, but a switch that skips both goes unnoticed.
 const ATTEMPT_CHECK_TTL_MS = 1_000;
+const ATTEMPT_CHECK_TTL_NANOS = Duration.toNanosUnsafe(ATTEMPT_CHECK_TTL_MS);
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -407,10 +409,25 @@ export const make = Effect.gen(function* () {
     Stream.runForEach(leaveNetwork),
     Effect.forkScoped,
   );
-  // Some connects go on while the device is offline, and it can come back on another network.
+  // Some connects go on while the device is offline, and it can come back on another network. Only
+  // the move back counts: mobile repeats "online" on every return to the app, and leaving ends the
+  // header sockets that are still opening.
+  let offline = false;
   yield* connectivity.changes.pipe(
-    Stream.filter((status) => status === "offline"),
+    Stream.filter((status) => {
+      if (status === "unknown") return false;
+      const wasOffline = offline;
+      offline = status === "offline";
+      return offline || wasOffline;
+    }),
     Stream.runForEach(leaveNetwork),
+    Effect.forkScoped,
+  );
+  // The changes do not say that the app started offline.
+  yield* connectivity.status.pipe(
+    Effect.map((status) => {
+      offline ||= status === "offline";
+    }),
     Effect.forkScoped,
   );
 
@@ -423,6 +440,7 @@ export const make = Effect.gen(function* () {
       readonly descriptor: ExecutionEnvironmentDescriptor;
       readonly network: Deferred.Deferred<void>;
       readonly atMs: number;
+      readonly atNanos: bigint;
     }
   >;
 
@@ -442,11 +460,15 @@ export const make = Effect.gen(function* () {
       hedge: false,
     }).pipe(
       Effect.option,
-      Effect.tap((descriptor) =>
-        Effect.map(Clock.currentTimeMillis, (atMs) => {
-          if (Option.isSome(descriptor)) {
-            checks?.set(httpBaseUrl, { descriptor: descriptor.value, network, atMs });
-          }
+      Effect.tap(
+        Effect.fnUntraced(function* (descriptor) {
+          if (checks === undefined || Option.isNone(descriptor)) return;
+          checks.set(httpBaseUrl, {
+            descriptor: descriptor.value,
+            network,
+            atMs: yield* Clock.currentTimeMillis,
+            atNanos: yield* Clock.monotonicTimeNanos,
+          });
         }),
       ),
       // The connect this check leads to skips its own read. Every answer, even a
@@ -466,19 +488,22 @@ export const make = Effect.gen(function* () {
   });
 
   // A check is the proof that the next credential goes to the right machine, so it must not outlive
-  // the network it was made on. The wall clock, unlike the monotonic one, runs while a device sleeps.
+  // the network it was made on. It is timed by both clocks: the monotonic one can stand still while
+  // the device sleeps, and the wall clock can be set back.
   const prepareChecked = (
     entry: ConnectionCatalogEntry,
     route: ConnectionRoute,
     checks: AttemptChecks,
   ) =>
     resolver.prepare(routeEntry(entry, route)).pipe(
-      Effect.provideService(RemoteEnvironmentAuthorization.AttemptDescriptor, (httpBaseUrl) =>
-        Effect.map(Clock.currentTimeMillis, (nowMs) => {
+      Effect.provideService(
+        RemoteEnvironmentAuthorization.AttemptDescriptor,
+        Effect.fnUntraced(function* (httpBaseUrl) {
           const check = checks.get(httpBaseUrl);
           if (check === undefined || check.network !== networkChange) return Option.none();
-          const ageMs = nowMs - check.atMs;
-          return ageMs >= 0 && ageMs <= ATTEMPT_CHECK_TTL_MS
+          const ageMs = (yield* Clock.currentTimeMillis) - check.atMs;
+          const ageNanos = (yield* Clock.monotonicTimeNanos) - check.atNanos;
+          return ageMs >= 0 && ageMs <= ATTEMPT_CHECK_TTL_MS && ageNanos <= ATTEMPT_CHECK_TTL_NANOS
             ? Option.some(check.descriptor)
             : Option.none();
         }),

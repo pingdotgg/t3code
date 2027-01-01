@@ -1,9 +1,11 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
 import { HeaderAddressStore } from "../src/connection/headerAddressStore.ts";
@@ -571,10 +573,14 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   // machine at the same address on another network answers a check too, with its own identity.
   it.effect.each([
     { between: "nothing", reads: 1 },
+    // Mobile reports it again on every return to the app.
+    { between: "a repeated online", reads: 1 },
     { between: "a network change", reads: 2 },
     { between: "a move to another machine", reads: 2 },
     { between: "going offline", reads: 2 },
+    { between: "coming back online", reads: 2 },
     { between: "more than a second", reads: 2 },
+    { between: "a clock set back", reads: 2 },
   ] as const)(
     "with $between before its credential, a checked LAN address is read $reads×",
     (test) => {
@@ -586,6 +592,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       });
       const moves = test.between === "a move to another machine";
       const ticketPath = "/api/auth/websocket-ticket/rpc";
+      const clockSetBack = Deferred.makeUnsafe<void>();
       let other = "";
       return Story.make({ name: `lan-check-${test.between.replaceAll(" ", "-")}`, hosts: [box] })(
         ...addresses.map((httpBaseUrl) =>
@@ -612,11 +619,20 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
                 case "more than a second":
                   yield* Effect.sleep("1100 millis");
                   break;
+                case "a clock set back":
+                  yield* Deferred.await(clockSetBack);
+                  break;
                 case "going offline":
                   yield* state.platform.setNetworkStatus("offline");
                   break;
-                default:
+                case "a repeated online":
+                case "coming back online":
+                  yield* state.platform.setNetworkStatus("online");
+                  break;
+                case "a network change":
+                case "a move to another machine":
                   yield* state.platform.emitWakeup("network-changed");
+                  break;
               }
               yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
               return new Response("unavailable", { status: 503 });
@@ -625,7 +641,22 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         }),
         Story.Host.dropSockets(box, { code: 1012 }),
         Story.Client.awaitPhase(box, "backoff"),
+        // A retry the user asked for goes on while the device is offline.
+        ...(test.between === "coming back online"
+          ? [Story.Network.setStatus("offline"), Story.Client.awaitPhase(box, "offline")]
+          : []),
         Story.Client.retryNow(box),
+        ...(test.between === "a clock set back"
+          ? [
+              Story.advance("1100 millis"),
+              Story.do("the clock goes back by half a second", () =>
+                Effect.gen(function* () {
+                  yield* TestClock.setTime((yield* Clock.currentTimeMillis) - 500);
+                  yield* Deferred.succeed(clockSetBack, undefined);
+                }),
+              ),
+            ]
+          : []),
         Connection.stepUntil(box, {
           step: "100 millis",
           maxSteps: 30,
@@ -639,6 +670,53 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           expect(before.map(({ url }) => url)).toEqual(
             Array.from({ length: test.reads }, () => `${other}/.well-known/t3/environment`),
           );
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "a device that comes back online reads a LAN address once, and keeps its socket",
+    () => {
+      const lan = "http://192.168.1.73:3773";
+      const box = Story.Host.define("env-back-online", {
+        label: "Back Online",
+        httpBaseUrl: lan,
+        aliasOrigins: ["http://192.168.7.73:3773"],
+        dpopEnabled: true,
+      });
+      let sockets = 0;
+      return Story.make({
+        name: "lan-read-after-offline",
+        connection: { directWebSocketHeaders: "dpop" },
+        hosts: [box],
+      })(
+        Story.Client.pair(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+        // With a second route, a connect checks both before it uses one.
+        Connection.setEndpoint(box, { origin: "http://192.168.7.73:3773", httpSilent: true }),
+        Story.Client.registerBearer(box, { httpBaseUrl: "http://192.168.7.73:3773" }),
+        Story.advance("3 seconds"),
+        Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrlContains: lan } }),
+        Story.Network.setStatus("offline"),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "offline"),
+        Story.do("forget the requests so far", (state) => {
+          state.host(box).httpRequests.length = 0;
+          sockets = state.host(box).sockets.length;
+        }),
+        // Coming back must not end the socket of the connect that it starts.
+        Connection.setEndpoint(box, { origin: lan, socketOpenDelay: "50 millis" }),
+        Story.Network.setStatus("online"),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 20, connected: true }),
+        Connection.expectState(box, { phase: "connected" }),
+        Story.do("nothing was asked for twice", (state) => {
+          const host = state.host(box);
+          const sent = host.httpRequests.filter(({ url }) => url.startsWith(lan));
+          expect(sent.map(({ url }) => new URL(url).pathname)).toEqual([
+            "/.well-known/t3/environment",
+          ]);
+          expect(host.sockets).toHaveLength(sockets + 1);
         }),
       );
     },
