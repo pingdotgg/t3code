@@ -17,6 +17,7 @@ import type {
   CursorAgentSdkUpdate,
   CursorContextUsage,
 } from "./CursorAgentSdk.ts";
+import type { CursorClearedGoal, CursorNativeGoal } from "./nativeGoal.ts";
 import { type CursorSdkErrorKind, getCursorSdkErrorKind, tagCursorSdkError } from "./sdk.ts";
 
 export type SerializedBackgroundShellEvent =
@@ -91,6 +92,7 @@ export type CursorWorkerRequest =
       readonly listenBackgroundShells?: boolean;
       /** Hold the prepared prompt until `confirmPrompt` answers `promptReady`. */
       readonly confirmPrompt?: boolean;
+      readonly controlGoal?: boolean;
       readonly toolApproval?: boolean;
     }
   | {
@@ -99,6 +101,17 @@ export type CursorWorkerRequest =
       readonly sendId: number;
       readonly approvalId: number;
       readonly decision: ToolApprovalDecision;
+    }
+  | {
+      readonly id: number;
+      readonly type: "answerGoal";
+      readonly sendId: number;
+      readonly proceed: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly type: "readGoal" | "clearGoal";
+      readonly sessionId: number;
     }
   | {
       readonly id: number;
@@ -172,6 +185,8 @@ export type CursorWorkerResponsePayload =
   | SteerAckOutcome
   | ReadonlyArray<AgentMessage>
   | CursorContextUsage
+  | CursorNativeGoal
+  | CursorClearedGoal
   | SerializedRunResult
   | boolean
   | null;
@@ -199,6 +214,13 @@ export type CursorWorkerMessage =
       readonly sendId: number;
       readonly approvalId: number;
       readonly request: ToolApprovalRequest;
+    }
+  | {
+      readonly type: "goal";
+      readonly sendId: number;
+      readonly goal: CursorNativeGoal | null;
+      /** Waits for `answerGoal`. */
+      readonly continuing: boolean;
     }
   | {
       readonly type: "promptReady";

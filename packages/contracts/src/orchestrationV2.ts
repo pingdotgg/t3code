@@ -831,15 +831,23 @@ export type OrchestrationV2GoalCommand =
   | { readonly type: "resume" }
   | { readonly type: "set"; readonly objective: string };
 
-/** Reads a `/goal` control message. Messages with attachments are ordinary prompts. */
-export function parseGoalCommand(message: {
-  readonly text: string;
-  readonly attachments?: ReadonlyArray<unknown> | undefined;
-}): OrchestrationV2GoalCommand | null {
+/**
+ * Reads a `/goal` control message. Messages with attachments are ordinary prompts.
+ * Pass `driver` to also read that provider's own spellings.
+ */
+export function parseGoalCommand(
+  message: {
+    readonly text: string;
+    readonly attachments?: ReadonlyArray<unknown> | undefined;
+  },
+  driver?: string,
+): OrchestrationV2GoalCommand | null {
   if ((message.attachments?.length ?? 0) > 0) return null;
   const match = /^\/goal(?:\s+([\s\S]*))?$/u.exec(message.text.trim());
   if (match === null) return null;
   const argument = (match[1] ?? "").trim();
+  // Grok Build documents `/goal status` as another way to show the goal.
+  if (driver === "cursor" && argument.toLowerCase() === "status") return { type: "show" };
   switch (argument.toLowerCase()) {
     case "":
     case "edit":

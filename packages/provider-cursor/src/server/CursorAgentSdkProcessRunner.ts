@@ -30,6 +30,7 @@ import {
   deserializeWorkerError,
   encodeWorkerFrame,
 } from "./CursorAgentSdkWorkerProtocol.ts";
+import type { CursorClearedGoal, CursorNativeGoal } from "./nativeGoal.ts";
 import { type CursorWorkerEnvironment, resolveWorkerEnvironment } from "./workerEnvironment.ts";
 
 const WORKER_CLOSE_TIMEOUT = Duration.seconds(3);
@@ -50,6 +51,7 @@ type RunQueueItem =
       readonly approvalId: number;
       readonly request: ToolApprovalRequest;
     }
+  | { readonly _tag: "goal"; readonly goal: CursorNativeGoal | null; readonly continuing: boolean }
   | { readonly _tag: "done"; readonly ok: true; readonly result: RunResult }
   | {
       readonly _tag: "done";
@@ -384,6 +386,17 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                   _tag: "approval",
                   approvalId: parsed.approvalId,
                   request: parsed.request,
+                });
+              }
+              return Effect.void;
+            }
+            case "goal": {
+              const run = activeRuns.get(parsed.sendId);
+              if (run !== undefined && !run.doneEnqueued) {
+                Queue.offerUnsafe(run.queue, {
+                  _tag: "goal",
+                  goal: parsed.goal,
+                  continuing: parsed.continuing,
                 });
               }
               return Effect.void;
@@ -976,6 +989,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                       : { listenBackgroundShells: true }),
                     ...(onPromptReady === undefined ? {} : { confirmPrompt: true }),
                     ...(sendInput.onToolApproval === undefined ? {} : { toolApproval: true }),
+                    ...(sendInput.onGoal === undefined ? {} : { controlGoal: true }),
                   },
                   sendInput.resume === true ? "run.resume" : "run.start",
                   {
@@ -1057,6 +1071,23 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                         Effect.ignore,
                         Effect.forkChild({ startImmediately: true }),
                       );
+                      continue;
+                    }
+                    if (item._tag === "goal") {
+                      const proceed =
+                        callbackFailure === undefined && sendInput.onGoal !== undefined
+                          ? yield* sendInput
+                              .onGoal(item.goal, item.continuing)
+                              .pipe(Effect.catchCause(() => Effect.succeed(false)))
+                          : false;
+                      if (item.continuing) {
+                        yield* worker
+                          .request(
+                            (id) => ({ id, type: "answerGoal", sendId, proceed }),
+                            "run.goal",
+                          )
+                          .pipe(Effect.ignore);
+                      }
                       continue;
                     }
                     if (!item.ok) {
@@ -1201,6 +1232,12 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                   result === null ? undefined : (result as CursorAgentSdk.CursorContextUsage),
                 ),
               ),
+            readGoal: worker
+              .request((id) => ({ id, type: "readGoal", sessionId }), "agent.goal")
+              .pipe(Effect.map((result) => result as CursorNativeGoal | null)),
+            clearGoal: worker
+              .request((id) => ({ id, type: "clearGoal", sessionId }), "agent.goal")
+              .pipe(Effect.map((result) => result as CursorClearedGoal | null)),
             runCheckpointed: (runId) =>
               worker
                 .request(

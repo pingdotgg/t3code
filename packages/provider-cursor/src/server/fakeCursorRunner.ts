@@ -54,6 +54,8 @@ export interface FakeCursorRunnerOptions {
   readonly readContextUsage?: CursorAgentSdk.CursorAgentSdkSession["readContextUsage"];
   readonly runCheckpointed?: CursorAgentSdk.CursorAgentSdkSession["runCheckpointed"];
   readonly rewindAfterRun?: CursorAgentSdk.CursorAgentSdkSession["rewindAfterRun"];
+  readonly readGoal?: CursorAgentSdk.CursorAgentSdkSession["readGoal"];
+  readonly clearGoal?: CursorAgentSdk.CursorAgentSdkSession["clearGoal"];
 }
 
 export const makeCursorRunner = (
@@ -81,6 +83,8 @@ export const makeCursorRunner = (
             ...(options.rewindAfterRun === undefined
               ? {}
               : { rewindAfterRun: options.rewindAfterRun }),
+            ...(options.readGoal === undefined ? {} : { readGoal: options.readGoal }),
+            ...(options.clearGoal === undefined ? {} : { clearGoal: options.clearGoal }),
             send: Effect.fn("CursorFake.send")(function* (sendInput) {
               const sendIndex = ++runCounter;
               const runId = `native-cursor-run-${sendIndex}`;

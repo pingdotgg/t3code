@@ -18,6 +18,7 @@ import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import {
   type CursorWorkerMessage,
   type CursorWorkerRequest,
+  type CursorWorkerResponsePayload,
   type SerializedRunnerFailure,
   decodeWorkerFrame,
   encodeWorkerFrame,
@@ -88,6 +89,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     { readonly sessionId: number; readonly run: CursorAgentSdk.CursorAgentSdkRun }
   >();
   const backgroundShellStops = new Map<string, () => void>();
+  const goalAnswers = new Map<number, Deferred.Deferred<boolean>>();
   const startingSends = new Map<
     number,
     {
@@ -322,6 +324,17 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
                   ).pipe(Effect.andThen(Deferred.await(promptConfirmed))),
                 }
               : {}),
+            ...(req.controlGoal === true
+              ? {
+                  onGoal: (goal, continuing) =>
+                    Effect.suspend(() => {
+                      const answer = Deferred.makeUnsafe<boolean>();
+                      if (continuing) goalAnswers.set(req.id, answer);
+                      writeMessage({ type: "goal", sendId: req.id, goal, continuing });
+                      return continuing ? Deferred.await(answer) : Effect.succeed(false);
+                    }),
+                }
+              : {}),
             ...(req.listenBackgroundShells === true
               ? {
                   onBackgroundShell: (event: CursorAgentSdk.CursorBackgroundShellEvent) =>
@@ -387,6 +400,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           Effect.tap((waitExit) =>
             Effect.sync(() => {
               activeRuns.delete(req.id);
+              goalAnswers.delete(req.id);
               if (Exit.isFailure(waitExit)) {
                 writeMessage({
                   type: "runDone",
@@ -421,6 +435,29 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
         const answer = pendingApprovals.get(`${req.sendId}:${req.approvalId}`);
         if (answer !== undefined) yield* Deferred.succeed(answer, req.decision);
         writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        return;
+      }
+
+      case "answerGoal": {
+        const answer = goalAnswers.get(req.sendId);
+        goalAnswers.delete(req.sendId);
+        if (answer !== undefined) yield* Deferred.succeed(answer, req.proceed);
+        writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        return;
+      }
+
+      case "readGoal":
+      case "clearGoal": {
+        const read: Effect.Effect<
+          CursorWorkerResponsePayload,
+          CursorAgentSdk.CursorAgentSdkRunnerError
+        > = sessions.get(req.sessionId)?.[req.type] ?? Effect.succeed(null);
+        const exit = yield* Effect.exit(read);
+        writeMessage(
+          Exit.isFailure(exit)
+            ? { type: "response", id: req.id, ok: false, error: exitFailure("agent.goal", exit) }
+            : { type: "response", id: req.id, ok: true, result: exit.value },
+        );
         return;
       }
 

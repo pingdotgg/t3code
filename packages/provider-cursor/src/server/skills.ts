@@ -459,6 +459,8 @@ const inspectCursorSkills = Effect.fn("inspectCursorSkills")(function* (
     if (budget.exhausted) break;
     const skills = yield* discoverSkillsInRoot({ ...root, budget, scannedRoots });
     for (const skill of skills) {
+      // `/goal` is T3's own goal command, which replaces the built-in skill of that name.
+      if (skill.name === "goal" && skill.scope === "system") continue;
       if (!skillsByName.has(skill.name)) skillsByName.set(skill.name, skill);
     }
   }
