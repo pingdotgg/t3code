@@ -61,6 +61,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { makeCursorApprovals, T3_MCP_SERVER } from "./approvals.ts";
 import type { CursorEnabledPlugin } from "./enabledPlugins.ts";
+import { isCursorQuestionCall } from "./questions.ts";
 import { CursorDeliveredInstructions, type ToolAccess } from "./deliveredInstructions.ts";
 import {
   applyGoalControl,
@@ -1786,6 +1787,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         }) {
           const { active } = input;
           const toolCall = active.toolCall;
+          if (isCursorQuestionCall(toolCall)) return;
           const now = yield* DateTime.now;
           const failed = input.completed && cursorToolFailed(toolCall);
           const status = !input.completed
@@ -3763,6 +3765,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     return handleInteractionUpdate(context, update);
                   },
                   ...(agent.policy.asksApproval ? { onToolApproval: turnApprovals.decide } : {}),
+                  onQuestion: turnApprovals.askQuestions,
                   onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                   onGoal,
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),

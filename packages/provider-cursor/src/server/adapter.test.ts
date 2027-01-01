@@ -55,6 +55,7 @@ import {
   reopenCursorHarness,
 } from "./fakeCursorRunner.ts";
 import type { CursorNativeGoal } from "./nativeGoal.ts";
+import { CURSOR_QUESTION_UNANSWERED, type CursorQuestionRequest } from "./questions.ts";
 import { loadCursorSdk, loadCursorSqlite } from "./sdk.ts";
 import { cursorWebToolCall, type CursorWebToolUpdate } from "./webTools.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
@@ -1104,6 +1105,12 @@ describe("CursorAdapter", () => {
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.include(durableInstructions, "Use `delegate_task` for subagents");
       assert.include(durableInstructions, "## T3 Code devices");
+      teamBlocksT3 = true;
+      yield* send();
+      assert.isUndefined(sentServers.at(-1));
+      assert.include(durableInstructions, "ask_user_question", "the question tool outlives MCP");
+      assert.notInclude(durableInstructions, "## T3 Code orchestration");
+      teamBlocksT3 = false;
       durable = false;
       yield* reopen();
       assert.deepEqual(
@@ -2773,6 +2780,7 @@ describe("CursorAdapter", () => {
       const send = (token: string) =>
         session.send({
           message: "Hello.",
+          onQuestion: () => Effect.succeed(CURSOR_QUESTION_UNANSWERED),
           options: {
             mcpServers: {
               "t3-code": {
@@ -2802,6 +2810,7 @@ describe("CursorAdapter", () => {
       const second = yield* turn("one");
       assert.deepEqual(second.connections, []);
       assert.include(second.seen, "fixture_tool");
+      assert.include(second.seen, "ask_user_question");
 
       assert.deepEqual((yield* turn("two")).connections, ["/docs", "/t3 Bearer two"]);
       assert.deepEqual((yield* turn("two")).connections, []);
@@ -2821,6 +2830,14 @@ describe("CursorAdapter", () => {
       vi.setSystemTime(openedAt + 33 * 60_000);
       const blocked = yield* Effect.flip(send("two"));
       assert.deepEqual(CursorAgentSdk.blockedInlineMcpServers(blocked), ["t3-code"]);
+      // Every turn offers the question tool, so that policy must not stop turns.
+      const context = (backend.requestContext = yield* Deferred.make<Buffer>());
+      const run = yield* session.send({
+        message: "Hello.",
+        onQuestion: () => Effect.succeed(CURSOR_QUESTION_UNANSWERED),
+      });
+      yield* Deferred.await(context);
+      yield* run.cancel;
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -3168,6 +3185,109 @@ describe("CursorAdapter", () => {
         turn.respond({ requestId: stoppedRequest.id, decision: "accept" }),
       );
       assert.isTrue(Exit.isFailure(late));
+      yield* harness.assertCanonicalInvariants();
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("asks the user the agent's questions and settles them when the turn stops", () =>
+    Effect.gen(function* () {
+      const finished = yield* Deferred.make<void>();
+      let sent: CursorSendContext | undefined;
+      const { harness, thread } = yield* openCursorHarness({
+        onSend: (context) =>
+          Effect.sync(() => {
+            sent = context;
+            const { agentId, runId } = context;
+            return {
+              agentId,
+              runId,
+              wait: Deferred.await(finished).pipe(
+                Effect.as(cursorRunResult("cancelled", { id: runId })),
+              ),
+              cancel: Deferred.succeed(finished, undefined).pipe(Effect.asVoid),
+            };
+          }),
+      });
+      assert.isTrue(harness.capabilities.planning.supportsStructuredQuestions);
+      const turn = yield* thread.startTurn("Go.");
+      const ask = sent!.input.onQuestion!;
+      const request: CursorQuestionRequest = {
+        kind: "question",
+        args: {
+          questions: [
+            {
+              question: "Which database?",
+              header: "Database",
+              options: [
+                { label: "SQLite", description: "One file" },
+                { label: "Postgres", description: "A server" },
+              ],
+            },
+            {
+              question: "Which features?",
+              options: [{ label: "Search" }, "Tags"],
+              multiSelect: true,
+            },
+          ],
+        },
+      };
+      const toolArgs = {
+        providerIdentifier: "custom-user-tools",
+        toolName: "ask_user_question",
+        args: request.args,
+      };
+
+      assert.isTrue((yield* ask({ kind: "question", args: { questions: [] } })).isError);
+      assert.lengthOf(harness.requests(), 0);
+
+      yield* sent!.emitDelta(
+        toolDelta("tool-call-started", "ask-1", { type: "mcp", args: toolArgs }),
+      );
+      const asked = yield* Effect.forkChild(ask(request));
+      const pending = yield* turn.awaitRequest();
+      assert.equal(pending.kind, "user_input");
+      yield* turn.respond({
+        requestId: pending.id,
+        answers: { q1: "Postgres", q2: ["Search", "Tags"] },
+      });
+      assert.equal(
+        (yield* Fiber.join(asked)).text,
+        "The user answered:\n\nWhich database?\nPostgres\n\nWhich features?\nSearch, Tags",
+      );
+      yield* sent!.emitDelta(toolOk("ask-1", "mcp", toolArgs, { content: [], isError: false }));
+
+      // The card is the only row for the call.
+      const items = harness.turnItems(turn);
+      assert.deepEqual(
+        items.map((item) => item.type),
+        ["user_input_request"],
+      );
+      const [card] = items;
+      assert.deepEqual(card?.type === "user_input_request" ? card.questions[1] : undefined, {
+        id: "q2",
+        header: "Question 2",
+        question: "Which features?",
+        options: [
+          { label: "Search", description: "Search" },
+          { label: "Tags", description: "Tags" },
+        ],
+        multiSelect: true,
+      });
+
+      const stopped = yield* Effect.forkChild(ask(request));
+      const stoppedRequest = yield* turn.awaitRequest(({ id }) => id !== pending.id);
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.equal(
+        harness.requests().find(({ id }) => id === stoppedRequest.id)?.status,
+        "cancelled",
+      );
+      // No made-up result for the SDK to replay on resume, and no new card.
+      const late = yield* Effect.forkChild(ask(request), { startImmediately: true });
+      assert.isUndefined(stopped.pollUnsafe());
+      assert.isUndefined(late.pollUnsafe());
+      assert.lengthOf(harness.requests(), 2);
+      yield* Fiber.interruptAll([stopped, late]);
       yield* harness.assertCanonicalInvariants();
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
