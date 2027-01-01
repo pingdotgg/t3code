@@ -108,14 +108,13 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
           detail: "The OpenCode server owner has already shut down.",
         });
       }
-      yield* cancelIdleClose();
       if (state.server !== null) {
         // Read before `retired`, which Force stop can set during this wait.
         const running = yield* state.server.isRunning;
         if (running && state.server !== state.retired) {
-          state.borrowers += 1;
-          return state.server;
+          return yield* borrowServer(state.server);
         }
+        yield* cancelIdleClose();
         if (running && state.serverScope !== null && state.borrowers > 0) {
           state.replaced.set(state.server, {
             scope: state.serverScope,
@@ -158,9 +157,9 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
           const server = started.value;
           state.server = server;
           state.serverScope = serverScope;
-          state.borrowers = 1;
+          state.borrowers = 0;
           yield* watchServerExit(server).pipe(Effect.forkIn(ownerScope));
-          return server;
+          return yield* borrowServer(server);
         }),
       );
     }),
@@ -206,6 +205,17 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
       }),
     );
 
+  const borrowServer = (server: OpenCodeRuntime.OpenCodeServerProcess) =>
+    Effect.acquireRelease(
+      Effect.gen(function* () {
+        // Once the idle timer is gone, only a release can schedule the next one.
+        yield* cancelIdleClose();
+        state.borrowers += 1;
+        return server;
+      }),
+      releaseServer,
+    );
+
   yield* Effect.addFinalizer(() =>
     mutex.withPermit(
       Effect.gen(function* () {
@@ -237,12 +247,8 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
     ),
     isRunning: Effect.sync(() => state.server !== null && state.server !== state.retired),
     withServer: Effect.fn("OpenCodeServerOwner.withServer")(function (use) {
-      return Effect.uninterruptibleMask((restore) =>
-        restore(acquireServer).pipe(
-          Effect.flatMap((server) =>
-            restore(use(server)).pipe(Effect.ensuring(releaseServer(server))),
-          ),
-        ),
+      return Effect.scopedWith((scope) =>
+        acquireServer.pipe(Scope.provide(scope), Effect.flatMap(use)),
       );
     }),
   });

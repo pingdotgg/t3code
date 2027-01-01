@@ -4,6 +4,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
+import * as Scheduler from "effect/Scheduler";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
@@ -112,6 +113,30 @@ it.effect("closeIdle stops an idle server at once but leaves a borrowed one runn
         );
       }),
     ).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, testRuntime.runtime));
+  }),
+);
+
+it.effect("closeIdle stops a server after an interrupted borrow", () =>
+  Effect.gen(function* () {
+    const testRuntime = yield* makeRuntime;
+    const owner = yield* OpenCodeServerOwner.make({
+      binaryPath: "opencode",
+      directory: "/project",
+    }).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, testRuntime.runtime));
+
+    // Move the first automatic yield across acquisition and interrupt before the fiber resumes.
+    for (let budget = 1; budget <= 64; budget++) {
+      yield* owner.withServer(() => Effect.void);
+      const borrower = yield* owner
+        .withServer(() => Effect.never)
+        .pipe(
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, budget),
+          Effect.forkChild({ startImmediately: true }),
+        );
+      yield* Fiber.interrupt(borrower);
+      yield* owner.closeIdle;
+      expect(yield* owner.isRunning, `yield budget ${budget}`).toBe(false);
+    }
   }),
 );
 
