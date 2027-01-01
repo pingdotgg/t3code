@@ -3678,6 +3678,71 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a family read leaves out the issue links a subagent copied from its parent", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const projectId = ProjectId.make("project:family-issues");
+    const rootId = ThreadId.make("thread:family-issues:root");
+    const childId = ThreadId.make("thread:family-issues:child");
+    const link = (key: string, linkedAt: DateTime.Utc) => ({
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "acme/widgets",
+      key,
+      projectId,
+      url: `https://github.com/acme/widgets/issues/${key}`,
+      source: "agent" as const,
+      linkedAt: DateTime.formatIso(linkedAt),
+      displayKey: `#${key}`,
+      title: `Issue ${key}`,
+    });
+    const copied = link("1", DateTime.subtract(now, { minutes: 1 }));
+    const own = link("2", DateTime.add(now, { minutes: 1 }));
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:family-issues:root",
+        makeThread(rootId, DateTime.subtract(now, { minutes: 2 }), { projectId, issues: [copied] }),
+        now,
+      ),
+    );
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:family-issues:child",
+        makeThread(childId, now, {
+          projectId,
+          issues: [copied, own],
+          lineage: {
+            parentThreadId: rootId,
+            relationshipToParent: "subagent",
+            rootThreadId: rootId,
+          },
+        }),
+        now,
+      ),
+    );
+
+    const issueKeys = (options: Parameters<typeof store.getShellSnapshot>[0]) =>
+      store
+        .getShellSnapshot(options)
+        .pipe(
+          Effect.map((snapshot) =>
+            Object.fromEntries(
+              snapshot.threads.map((t) => [t.id, (t.issues ?? []).map((issue) => issue.key)]),
+            ),
+          ),
+        );
+    assert.deepEqual(yield* issueKeys({ location: "active", familyOf: childId }), {
+      [rootId]: ["1"],
+      [childId]: ["2"],
+    });
+    // Every other read still returns the stored links.
+    assert.deepEqual(yield* issueKeys({ location: "active", threadIds: [childId] }), {
+      [childId]: ["1", "2"],
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL shells read a subagent family and a worktree's threads", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
