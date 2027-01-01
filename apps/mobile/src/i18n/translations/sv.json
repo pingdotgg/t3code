@@ -1435,6 +1435,7 @@
   "8ccd49089de176a5": "Listan kunde inte läsas in",
   "2dfb700529bc5ad4": "Lägg till",
   "df0efc81cb7bcfa1": ["Version ", ["version"]],
+  "08ee131f304c3cfa": "Commit",
   "004b2b37fbbf025e": ["Hanteras av ", ["organization"], "."],
   "8970e5abf453eb43": "Skrivbordsappen på den här maskinen stängs och startas om för att uppdateras.",
   "8333c0f3842c63a9": "Startar om T3 Code. Trådar som körs kan avbrytas.",
@@ -3117,6 +3118,8 @@
   "6b5c7ae770d1cd1c": ["Det gick inte att lägga till ", ["provider"]],
   "d9fa5c9ce5143da4": ["T3 Code använder namnet ", ["name"], " för själva leverantören. Välj ett annat för det här kontot."],
   "964bf1f1730cb384": [["provider"], " är inte installerat"],
+  "3ec291a05872d6fc": "Håll tillbaka mobilnotiser medan du är vid datorn",
+  "cfeaffbcbdad649a": "En avslutad tur väntar i upp till två minuter, och läser du den först skickas ingen notis. Godkännanden, frågor och fel meddelas direkt.",
   "a4656c0da1840e7b": [["names"], " kräver ", ["providerName"], " ", ["version"], " eller senare, men Homebrew-casken claude-code har bara ", ["latestVersion"], ". Byt till casken claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -4177,8 +4180,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " av ", ["total"], " agent arbetar"], "other": [["live"], " av ", ["total"], " agenter arbetar"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agent klar"], "other": [["count"], " agenter klara"] }]],
   "45fefda8ed839d5d": "Kunde inte synkronisera tråden.",
   "da591440b6b0d949": "Kunde inte läsa in tidigare aktivitet.",
   "716d2957c562c136": "Arbetshistoriken ändrades. Försök läsa in den igen.",
