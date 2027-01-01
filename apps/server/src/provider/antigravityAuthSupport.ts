@@ -866,7 +866,17 @@ export const verifyAntigravityBrowserSuppression = Effect.fn("verifyAntigravityB
       Effect.timeoutOrElse({
         duration: "30 seconds",
         orElse: () =>
-          Effect.fail(authSupportError("Antigravity browser suppression verification timed out.")),
+          appChangedOnDisk().pipe(
+            Effect.flatMap((changed) =>
+              Effect.fail(
+                authSupportError(
+                  changed
+                    ? ANTIGRAVITY_APP_CHANGED_ON_DISK_MESSAGE
+                    : "Antigravity browser suppression verification timed out.",
+                ),
+              ),
+            ),
+          ),
       }),
       Effect.catchIf(
         (error) => error._tag !== "AcpTransportError",
