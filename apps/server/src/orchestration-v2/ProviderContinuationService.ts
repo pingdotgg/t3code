@@ -200,6 +200,7 @@ export const layer = Layer.effectDiscard(
         (yield* threads.getThreadRecords(agent.childThreadId, ["messages"])).messages.some(
           (message) => message.role === "assistant" && collapseWhitespace(message.text) === result,
         );
+      const job = collapseWhitespace(agent.prompt || (agent.title ?? ""));
       const report = isInThread
         ? `Read its report with t3_thread_read {"threadId":"${agent.childThreadId}"}`
         : `Its report:\n${agent.result}`;
@@ -207,8 +208,9 @@ export const layer = Layer.effectDiscard(
         messageId: MessageId.make(
           `message:unread-report:${subagentId}:${DateTime.toEpochMillis(agent.completedAt)}`,
         ),
+        // The notice names no run, and a newer one can start just before a crash, unseen by T3.
         detail: shortenToFit(
-          `[T3 Code: automated notice, not the user.] Background agent${title ? ` "${title}"` : ""} did finish before the previous session ended. Ignore the notice that it didn't, and do not resume or repeat it. ${report}`,
+          `[T3 Code: automated notice, not the user.] Background agent${title ? ` "${title}"` : ""} finished this job before the previous session ended: "${graphemePrefix(job, 200)}". If you gave it another job after that one, the notice that it didn't finish is about the newer job, and this is not its result. Otherwise ignore that notice, and do not resume or repeat the agent. ${report}`,
         ),
         notification: backgroundWorkNotification([
           {
