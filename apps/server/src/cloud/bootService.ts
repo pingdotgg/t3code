@@ -2049,11 +2049,25 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       : undefined;
     const installedBaseDir = bootServiceBaseDirOf(unit);
     const otherBaseDir = yield* otherBaseDirOf(unit);
-    // Another spelling of this home is current; repairing it would flip the unit between spellings.
-    const thisHomeUnit =
-      installedBaseDir !== undefined && otherBaseDir === undefined
-        ? unit.replaceAll(installedBaseDir, () => input.baseDir)
-        : unit;
+    // Render with the installed spelling: a symlink can change quoting and escaping in the unit.
+    let expectedPlan = planForUnit(unit);
+    if (
+      installedBaseDir !== undefined &&
+      installedBaseDir !== input.baseDir &&
+      otherBaseDir === undefined
+    ) {
+      const atInstalledHome = (file: string) =>
+        path.join(installedBaseDir, path.relative(input.baseDir, file));
+      expectedPlan = {
+        ...expectedPlan,
+        baseDir: installedBaseDir,
+        program: [atInstalledHome(launcherPaths.entryPath), ...expectedPlan.program.slice(1)],
+        logPath:
+          manager.kind !== "launchd" && isInside(input.baseDir, logPath)
+            ? atInstalledHome(logPath)
+            : logPath,
+      };
+    }
     const normalizeUnit = (contents: string) =>
       manager.kind === "launchd"
         ? contents.replace(/(<key>PATH<\/key>\n\s*<string>)[^<]*(<\/string>)/, "$1$2")
@@ -2074,15 +2088,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       problems,
       current:
         problems.length === 0 &&
-        !(manager.kind === "systemd" && systemdUnsafeValue(planForUnit(unit))) &&
-        normalizeUnit(thisHomeUnit) === normalizeUnit(manager.render(planForUnit(unit))) &&
+        !(manager.kind === "systemd" && systemdUnsafeValue(expectedPlan)) &&
+        normalizeUnit(unit) === normalizeUnit(manager.render(expectedPlan)) &&
         runtimeIsCurrent &&
         launcherIsCurrent &&
         state?.activeVersion === input.cliVersion &&
         state?.update?.status !== "pending",
       unitPath,
-      logPath:
-        (yield* legacyBootServiceLogPathOf(fs, path, input.logsDir, thisHomeUnit)) ?? logPath,
+      logPath: (yield* legacyBootServiceLogPathOf(fs, path, input.logsDir, unit)) ?? logPath,
     };
   }).pipe(
     Effect.mapError((cause) => new BootServiceInstallError({ cause })),
