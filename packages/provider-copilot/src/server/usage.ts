@@ -67,16 +67,23 @@ function parseRecord(value: unknown, state: typeof ScanState.Type): readonly Usa
     state.sessionId = entry.data.sessionId;
     return [];
   }
-  // Compaction calls carry their own usage but omit the source session.
-  const { timestamp, id } = entry;
-  const usage =
-    entry.type === "session.usage_record" ? entry.data.usage : entry.data.compactionTokensUsed;
-  const sessionId =
+  // Compactions omit the source session and can sum several requests.
+  const { usage, model, sessionId, calls } =
     entry.type === "session.usage_record"
-      ? entry.data.usage.accounting.sourceSessionId
-      : state.sessionId;
-  if (!sessionId) return [];
-  const timestampMs = parseTimestampMs(timestamp);
+      ? {
+          usage: entry.data.usage,
+          model: entry.data.usage.model,
+          sessionId: entry.data.usage.accounting.sourceSessionId,
+          calls: 1,
+        }
+      : {
+          usage: entry.data.compactionTokensUsed,
+          model: entry.data.compactionTokensUsed.model ?? entry.data.model,
+          sessionId: state.sessionId,
+          calls: tokenCount(entry.data.compactionTokensUsed.requestCount),
+        };
+  if (!sessionId || !model) return [];
+  const timestampMs = parseTimestampMs(entry.timestamp);
   if (timestampMs === null) return [];
 
   // Copilot includes both cache counters in input and reasoning in output.
@@ -95,13 +102,6 @@ function parseRecord(value: unknown, state: typeof ScanState.Type): readonly Usa
     reasoningTokens: Math.min(outputTokens, tokenCount(usage.reasoningTokens)),
   };
   if (totalTokens(totals) === 0) return [];
-  const model =
-    usage.model ?? (entry.type === "session.compaction_complete" ? entry.data.model : undefined);
-  if (!model) return [];
-  const calls =
-    entry.type === "session.compaction_complete"
-      ? entry.data.compactionTokensUsed.requestCount
-      : undefined;
   const rate = rateModel(model);
   return [
     {
@@ -109,16 +109,14 @@ function parseRecord(value: unknown, state: typeof ScanState.Type): readonly Usa
       timestampMs,
       model,
       ...(rate === model ? {} : { rateModel: rate }),
-      ...(typeof calls === "number" && Number.isSafeInteger(calls) && calls > 1
-        ? { modelCalls: calls }
-        : {}),
+      ...(calls > 1 ? { modelCalls: calls } : {}),
       sessionId,
       totals,
       // Copilot's cost is in premium requests. Usage prices the tokens at API rates.
       reportedCostUsd: null,
       speed: "standard",
       // Forks copy events, including subagent calls, with their original IDs.
-      dedupeKey: `githubCopilot:${id}`,
+      dedupeKey: `githubCopilot:${entry.id}`,
     },
   ];
 }
