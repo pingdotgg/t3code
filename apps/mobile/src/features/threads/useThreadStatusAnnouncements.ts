@@ -24,6 +24,7 @@ export function useThreadStatusAnnouncements({
   userInputRequestId,
   shellRequestId,
   shellPendingUserInput,
+  blockedGoal,
   working,
   run,
 }: ThreadActivityInput & {
@@ -61,6 +62,7 @@ export function useThreadStatusAnnouncements({
       userInputRequestId,
       shellRequestId,
       shellPendingUserInput,
+      blockedGoal,
       working,
       run: runId === null || runStatus === null ? null : { runId, status: runStatus },
     });
@@ -82,6 +84,7 @@ export function useThreadStatusAnnouncements({
     userInputRequestId,
     shellRequestId,
     shellPendingUserInput,
+    blockedGoal,
     working,
     runId,
     runStatus,

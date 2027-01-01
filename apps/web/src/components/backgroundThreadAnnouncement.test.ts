@@ -49,6 +49,21 @@ function speak(
 }
 
 describe("nextBackgroundThreadAnnouncement", () => {
+  it("asks for the user once when a run ends with its goal blocked, and never says Done for it", () => {
+    const blocked = { runStatus: "completed" as const, blockedGoal: true };
+    expect(
+      speak([
+        { threads: [login()] },
+        { threads: [login(blocked)] },
+        { threads: [login(blocked)] },
+        // The goal is cleared without another run.
+        { threads: [login({ runStatus: "completed" })] },
+        { threads: [login({ runId: secondRun })] },
+        { threads: [login({ runId: secondRun, ...blocked })] },
+      ]),
+    ).toEqual(["Needs your input: Fix login redirect", "Needs your input: Fix login redirect"]);
+  });
+
   it("names the thread with the same words the open thread uses", () => {
     expect(
       speak([

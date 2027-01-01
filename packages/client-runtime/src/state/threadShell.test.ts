@@ -663,6 +663,14 @@ describe("v2 thread shell lists", () => {
     });
     expect(resolveThreadListStatus(followUp)).toBe("working");
     expect(isThreadWorking(followUp)).toBe(true);
+    // A follow-up that fails or that the user stops keeps its own status.
+    const ended = (status: "failed" | "interrupted", tasks = thread.pendingBackgroundTasks) =>
+      resolveThreadListStatus(
+        presentThreadShell(environmentId, { ...thread, status, pendingBackgroundTasks: tasks }),
+      );
+    expect(ended("failed")).toBe("failed");
+    expect(ended("interrupted", [])).toBe("ready");
+    expect(ended("interrupted")).toBe("waiting");
   });
 
   it("asks for input while the agent waits on work only the user can finish", () => {

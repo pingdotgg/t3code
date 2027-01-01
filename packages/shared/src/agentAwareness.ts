@@ -122,8 +122,9 @@ function buildAgentAwarenessDeepLink(input: {
 }
 
 /**
- * The provider reports the goal blocked and nothing runs, so the agent has stopped until the user
- * steps in. A follow-up can run while the provider still reports the goal it left blocked.
+ * The provider reports the goal blocked and its run ended by itself, so the agent has stopped
+ * until the user steps in. A follow-up can run while the provider still reports the goal it left
+ * blocked, and one that fails or that the user stops keeps its own outcome.
  */
 export function blockedGoalAwaitsUser(thread: {
   readonly goal?: OrchestrationV2ThreadShell["goal"];
@@ -133,13 +134,7 @@ export function blockedGoalAwaitsUser(thread: {
 }): boolean {
   if (thread.goal?.status !== "blocked" || thread.activeRunId != null) return false;
   const status = thread.activityRunStatus ?? thread.status;
-  return (
-    status !== "preparing" &&
-    status !== "queued" &&
-    status !== "starting" &&
-    status !== "running" &&
-    status !== "waiting"
-  );
+  return status === undefined || status === "completed" || status === "idle";
 }
 
 type BlockedGoalAlertThread = Parameters<typeof blockedGoalAwaitsUser>[0] &

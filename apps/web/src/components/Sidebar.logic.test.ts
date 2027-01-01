@@ -240,13 +240,12 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(isSidebarThreadWorking(watching)).toBe(false);
     expect(resolveThreadStatusPill({ thread: watching })).toMatchObject({ label: "Failed" });
-    const goal = {
-      ...watching,
-      runtime: null,
-      goal: { objective: "Ship", status: "blocked" as const },
-    };
-    expect(resolveThreadListStatus(goal)).toBe("action");
-    expect(mSource(resolveThreadStatusPill({ thread: goal })?.label)).toBe("Needs you");
+    // So does a follow-up that failed while the provider still reports a blocked goal.
+    const goal = { ...watching, goal: { objective: "Ship", status: "blocked" as const } };
+    expect(resolveThreadStatusPill({ thread: goal })).toMatchObject({ label: "Failed" });
+    const stopped = { ...goal, runtime: null, latestRun: makeLatestRun() };
+    expect(resolveThreadListStatus(stopped)).toBe("action");
+    expect(mSource(resolveThreadStatusPill({ thread: stopped })?.label)).toBe("Needs you");
     // A run blocked on another thread is still waiting, as its sidebar row says.
     const blocked = {
       ...watching,

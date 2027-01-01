@@ -32,6 +32,7 @@ export type ThreadListStatusInput = Pick<
   | "remoteWorking"
 > & {
   readonly goal?: EnvironmentThreadShell["goal"] | undefined;
+  readonly latestRun?: Pick<NonNullable<EnvironmentThreadShell["latestRun"]>, "status"> | null;
   readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
 };

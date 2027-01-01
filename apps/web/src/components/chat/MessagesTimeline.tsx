@@ -321,6 +321,8 @@ interface MessagesTimelineProps {
   latestRun: TimelineLatestRun | null;
   /** The run the screen reader announcer follows; see announcedRun. */
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
+  /** The run ended with its goal blocked, which the announcer says in place of Done. */
+  goalBlocked?: boolean;
   /** See isDetailBehindShell. */
   detailBehindShell?: boolean;
   runningRunId?: RunId | null;
@@ -467,6 +469,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   turnNavigationRef,
   latestRun,
   announcedRun = null,
+  goalBlocked = false,
   detailBehindShell = false,
   runningRunId = null,
   turnDiffSummaries,
@@ -1636,6 +1639,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       requestId={awaitingRequestId}
       runId={announcedRun?.runId ?? null}
       runStatus={announcedRun?.status ?? null}
+      blockedGoal={goalBlocked}
       detailBehind={detailBehindShell}
       level={screenReaderAnnouncements}
       entries={screenReaderAnnouncements === "status" ? EMPTY_TIMELINE_ENTRIES : timelineEntries}

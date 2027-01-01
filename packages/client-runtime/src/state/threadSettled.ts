@@ -15,10 +15,14 @@ import type { M } from "gt-i18n";
 export interface BlockedGoalThread {
   readonly goal?: EnvironmentThreadShell["goal"] | undefined;
   readonly runtime?: { readonly status: string; readonly activeRunId?: RunId | null } | null;
+  readonly latestRun?: { readonly status?: string } | null | undefined;
 }
 
-/** The goal is blocked and nothing runs, so the thread waits on the user. */
+/** The goal is blocked and its run ended by itself, so the thread waits on the user. */
 export function threadHasBlockedGoal(thread: BlockedGoalThread): boolean {
+  // Parked background work reads as idle whatever the run ended as.
+  const ended = thread.latestRun?.status;
+  if (ended !== undefined && ended !== "completed") return false;
   return blockedGoalAwaitsUser({ goal: thread.goal, ...thread.runtime });
 }
 
@@ -138,7 +142,7 @@ function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
 // When a goal blocked after the snooze, as the end of its run; null when that run has no end time.
 // Snoozing a goal that is already blocked means "later".
 function blockedGoalAt(shell: ThreadSnoozeShell): string | null | undefined {
-  if (!threadHasBlockedGoal({ goal: shell.goal, runtime: shell.runtime ?? null })) return undefined;
+  if (!threadHasBlockedGoal(shell)) return undefined;
   const endedAt = shell.latestRun?.completedAt ?? null;
   return shell.snoozedAt != null &&
     endedAt !== null &&

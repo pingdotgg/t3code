@@ -26,6 +26,8 @@ export interface BackgroundThreadSnapshot {
   readonly activeRunId: RunId | null;
   /** A snoozed thread stays hidden until its timer, so it stays quiet too. */
   readonly snoozed: boolean;
+  /** The run ended with its goal blocked; see `threadHasBlockedGoal`. */
+  readonly blockedGoal?: boolean;
 }
 
 /** The request and its id come from the same source, so a subagent's request never takes the parent's id. */
@@ -93,21 +95,23 @@ export function nextBackgroundThreadAnnouncement(
   const announcements: string[] = [];
   for (const thread of threads) {
     const before = previous.get(thread.key);
-    const outcome = runOutcomeText(thread.runStatus, resolve);
-    const settled = outcome !== null || thread.runStatus === "rolled_back";
+    // A goal left blocked is how its run ended: it asks for the user in place of Done, once per
+    // run, and the run counts as settled so clearing the goal later says nothing.
+    const blockedGoal = thread.blockedGoal === true && thread.request === null;
+    const request = blockedGoal ? "input" : thread.request;
+    const requestId = blockedGoal ? thread.runId : thread.requestId;
+    const outcome = blockedGoal ? null : runOutcomeText(thread.runStatus, resolve);
+    const settled = blockedGoal || outcome !== null || thread.runStatus === "rolled_back";
     memory.set(thread.key, {
-      request: thread.request,
-      requestId: thread.requestId,
+      request,
+      requestId,
       settledRunId: settled ? thread.runId : (before?.settledRunId ?? null),
     });
     if (before === undefined || thread.key === openThreadKey || thread.snoozed) continue;
-    if (
-      thread.request !== null &&
-      (thread.request !== before.request || thread.requestId !== before.requestId)
-    ) {
+    if (request !== null && (request !== before.request || requestId !== before.requestId)) {
       announcements.push(
         resolve(
-          msg`${{ status: resolve(THREAD_STATUS_TEXT[thread.request]) }}: ${{ title: thread.title }}`,
+          msg`${{ status: resolve(THREAD_STATUS_TEXT[request]) }}: ${{ title: thread.title }}`,
         ),
       );
     }

@@ -8,6 +8,8 @@ export interface ThreadActivityInput {
   /** The thread shell's pending request, which secret and link cards have only there. */
   readonly shellRequestId: string | null;
   readonly shellPendingUserInput: boolean;
+  /** The run ended with its goal blocked; see `threadHasBlockedGoal`. */
+  readonly blockedGoal: boolean;
   readonly working: boolean;
   readonly run: { readonly runId: RunId; readonly status: OrchestrationV2RunStatus } | null;
 }
@@ -47,6 +49,7 @@ export function nextThreadActivitySnapshot(
       requestId,
       runId: input.run?.runId ?? null,
       runStatus: input.run?.status ?? null,
+      blockedGoal: input.blockedGoal,
     },
     cardRequestIds:
       cardRequestId === null || seen.has(cardRequestId) ? seen : new Set([...seen, cardRequestId]),

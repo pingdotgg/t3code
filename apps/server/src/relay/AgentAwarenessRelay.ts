@@ -427,9 +427,10 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   // A blocked goal has no request, so its run tells one block from the next.
   const goalRunId =
     state?.phase === "waiting_for_input" &&
+    ownRequest === null &&
     input.pendingSubagentRequest === null &&
-    !backgroundWorkNeedsUserAction(input.thread.value.pendingBackgroundTasks ?? []) &&
-    blockedGoalAlerts(input.thread.value)
+    blockedGoalAlerts(input.thread.value) &&
+    !backgroundWorkNeedsUserAction(input.thread.value.pendingBackgroundTasks ?? [])
       ? input.thread.value.latestRunId
       : null;
   return {

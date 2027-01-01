@@ -73,6 +73,9 @@ describe("projectThreadAwarenessV2", () => {
     expect(phase({})).toBe("waiting_for_input");
     // A follow-up runs while the provider still reports the goal it left blocked.
     expect(phase({ activityRunStatus: "running" })).toBe("running");
+    // A follow-up that fails or that the user stops keeps its own outcome.
+    expect(phase({ status: "failed" })).toBe("failed");
+    expect(phase({ status: "interrupted" })).toBeUndefined();
     expect(phase({ settledOverride: "settled" })).toBe("running");
     // Moving a dismissed thread back does not alert again for the same run.
     expect(phase({ unsettledAt: updatedAt })).toBe("running");

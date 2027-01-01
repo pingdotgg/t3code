@@ -42,6 +42,29 @@ describe("nextThreadAnnouncement", () => {
     ).toEqual(["Working", "Done"]);
   });
 
+  it("asks for the user once when a run ends with its goal blocked, and never says Done for it", () => {
+    const blocked = (runId: RunId) => ({ ...idle(runId, "completed"), blockedGoal: true });
+    expect(
+      speak([
+        idle(firstRun, "completed"),
+        busy(),
+        blocked(secondRun),
+        blocked(secondRun),
+        // The goal is cleared without another run.
+        idle(secondRun, "completed"),
+      ]),
+    ).toEqual(["Working", "Needs your input"]);
+    // The goal update can land after the run's own ending.
+    expect(
+      speak([
+        idle(firstRun, "completed"),
+        busy(),
+        idle(secondRun, "completed"),
+        blocked(secondRun),
+      ]),
+    ).toEqual(["Working", "Done", "Needs your input"]);
+  });
+
   it("stays silent when a thread opens mid-turn or after one", () => {
     expect(speak([idle(firstRun, "completed"), idle(firstRun, "completed")])).toEqual([]);
     expect(speak([busy(), busy()])).toEqual([]);

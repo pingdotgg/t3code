@@ -25,6 +25,8 @@ export interface ThreadActivitySnapshot {
   readonly requestId: string | null;
   readonly runId: RunId | null;
   readonly runStatus: OrchestrationV2RunStatus | null;
+  /** The run ended with its goal blocked; see `threadHasBlockedGoal`. */
+  readonly blockedGoal?: boolean;
 }
 
 export interface ThreadAnnouncementMemory {
@@ -160,6 +162,15 @@ export function nextThreadAnnouncement(
     return { memory: { ...memory, turnRunId: nextTurnRunId }, announcement };
   }
 
+  // A goal left blocked is how its run ended: said once in place of Done, and the run counts as
+  // settled so clearing the goal later says nothing.
+  if (next.blockedGoal === true) {
+    const said = previous.snapshot.blockedGoal === true && next.runId === previous.settledRunId;
+    return {
+      memory: { ...memory, turnRunId: null, settledRunId: next.runId },
+      announcement: said ? null : resolve(THREAD_STATUS_TEXT.input),
+    };
+  }
   // Work can stop a moment before the run settles; the ending waits for the run.
   const outcome = runOutcomeText(next.runStatus, resolve);
   if (turnRunId === null) {
