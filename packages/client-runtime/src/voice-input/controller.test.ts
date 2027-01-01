@@ -258,8 +258,12 @@ describe("environment voice input", () => {
   });
 
   it("reuses a retained cleaned transcript when retrying a stale draft", async () => {
+    const cleanupStarted = deferred<void>();
     const draftReady = deferred<void>();
-    const postProcess = vi.fn(async () => "cleaned text");
+    const postProcess = vi.fn(async () => {
+      cleanupStarted.resolve();
+      return "cleaned text";
+    });
     const harness = createHarness({
       postProcess,
       waitForDraft: () => draftReady.promise,
@@ -267,7 +271,7 @@ describe("environment voice input", () => {
 
     await harness.controller.start();
     const stopping = harness.controller.stop();
-    await vi.waitFor(() => expect(postProcess).toHaveBeenCalledOnce());
+    await cleanupStarted.promise;
     harness.setDraft(draft({ ownerKey: "environment:other" }));
     draftReady.resolve();
     await stopping;
