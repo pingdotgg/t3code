@@ -1041,6 +1041,58 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
+  it.effect.each(["confirmed", "refused"] as const)(
+    "[#70637] a background command the provider stopped ends when the interrupt is %s",
+    (interrupt) => {
+      const t1 = Thread.ref(`closed-session-stopped-shell-${interrupt}`);
+      return Story.make({
+        name: `closed-session-stopped-shell-${interrupt}`,
+        // The provider removed the shell before it answered the interrupt, or never answered.
+        providers: { codex: { backgroundTaskProbeAfterStop: () => Effect.succeed(() => false) } },
+      })(
+        Story.runningTurn(t1, "serve and build"),
+        Story.emit(
+          Provider.commandItem(t1, { id: "serve", command: "sleep 900", nativeId: "shell-1" }),
+        ),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "build",
+            type: "command_execution",
+            input: "make",
+            status: "running",
+          }),
+        ),
+        Story.emit(Provider.backgroundTasks(t1, [{ taskId: "shell-1", kind: "command" }])),
+        Story.closeSession(t1),
+        ...(interrupt === "confirmed"
+          ? [
+              Story.call(Provider.interruptTurn, { threadId: t1 }),
+              Story.succeed(Provider.interruptTurn),
+            ]
+          : [Story.advance("30 seconds")]),
+        Story.runs(t1, ["failed"]),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.turnItems.flatMap((item) =>
+              item.type === "command_execution" ? [[item.id, item.status]] : [],
+            ),
+            [
+              ["serve", "interrupted"],
+              // Only a confirmed interrupt says the turn's own command stopped.
+              ["build", interrupt === "confirmed" ? "interrupted" : "running"],
+            ],
+          );
+        }),
+        Story.shell(t1, (shell) => {
+          assert.deepEqual(
+            shell.pendingBackgroundTasks?.map((task) => task.taskId),
+            interrupt === "confirmed" ? [] : ["build"],
+          );
+        }),
+      );
+    },
+  );
+
   it.effect("[#70637] a shell the provider still runs after the close stays running", () => {
     const t1 = Thread.ref("closed-session-surviving-shell");
     return Story.make({

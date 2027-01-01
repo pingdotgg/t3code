@@ -3044,11 +3044,6 @@ export const layer: Layer.Layer<
                           ),
                         )
                       : false;
-                  // A process that may go on keeps the work of a turn it never confirmed stopping.
-                  const toolCallsLost =
-                    runtimeLost ||
-                    (streamError === undefined && openRootTurnId !== null) ||
-                    (releasedWithOpenToolCalls && (processExited || !interruptUnconfirmed));
                   // An interrupt ends the turn, not the native tasks the provider still reports running.
                   const survivesRelease =
                     releasedWithOpenToolCalls &&
@@ -3061,18 +3056,39 @@ export const layer: Layer.Layer<
                             .pipe(Effect.catchCause(() => Effect.succeed(() => true)))
                         )
                       : undefined;
+                  const rosteredTaskIds = new Set(
+                    (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
+                  );
+                  // A process that may go on keeps the work of a turn it never confirmed stopping.
+                  // The provider stops its listed tasks apart from the turn, so one it no longer
+                  // reports has ended either way.
+                  const endedWithRelease = (item: OrchestrationV2TurnItem) => {
+                    if (processExited) return true;
+                    const nativeId = item.nativeItemRef?.nativeId;
+                    if (!interruptUnconfirmed) {
+                      return nativeId == null || survivesRelease?.(nativeId) !== true;
+                    }
+                    return (
+                      nativeId != null &&
+                      rosteredTaskIds.has(nativeId) &&
+                      survivesRelease?.(nativeId) === false
+                    );
+                  };
+                  const toolCallsLost =
+                    runtimeLost ||
+                    (streamError === undefined && openRootTurnId !== null) ||
+                    (releasedWithOpenToolCalls &&
+                      (processExited ||
+                        !interruptUnconfirmed ||
+                        (survivesRelease !== undefined && rosteredTaskIds.size > 0)));
                   let toolCallsReadFailureLogged = false;
                   // Read again on each write retry: the database that failed the run may fail this too.
                   const loadLostToolCalls = toolCallsLost
                     ? loadLostRootToolCalls.pipe(
                         Effect.map((toolCalls) =>
-                          survivesRelease === undefined
-                            ? toolCalls
-                            : toolCalls.filter(
-                                (item) =>
-                                  item.nativeItemRef?.nativeId == null ||
-                                  !survivesRelease(item.nativeItemRef.nativeId),
-                              ),
+                          releasedWithOpenToolCalls
+                            ? toolCalls.filter(endedWithRelease)
+                            : toolCalls,
                         ),
                         Effect.catchCauseIf(
                           (loadCause) => !Cause.hasInterruptsOnly(loadCause),
@@ -3130,11 +3146,11 @@ export const layer: Layer.Layer<
                       checkpointScope: input.checkpointScope,
                       // Work the provider never confirmed stopping stays listed, so Stop can reach it
                       // again. Unlike the ended items, the provider's next roster replaces the list.
-                      // An exited process reports no roster again, so its ended work leaves the list.
+                      // A released session reports no roster again, so its ended work leaves the list.
                       providerThread:
                         lostToolCalls.length === 0
                           ? providerThread
-                          : processExited
+                          : releasedWithOpenToolCalls
                             ? {
                                 ...providerThread,
                                 pendingBackgroundTasks: (
