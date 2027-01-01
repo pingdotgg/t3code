@@ -282,6 +282,7 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
+  readonly retryEmptyCatalog?: Effect.Effect<void>;
   readonly probeUsage?: Effect.Effect<AntigravityUsageResult>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
@@ -402,6 +403,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
   const usageRead = yield* FiberHandle.make();
+  const catalogRetry = yield* FiberHandle.make();
+  const needsCatalog = SubscriptionRef.get(metadata).pipe(
+    Effect.map(({ draft }) => draft.status === "ready" && draft.models.length === 0),
+  );
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
@@ -743,6 +748,24 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         )
       : storeSession;
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    // ACP can authenticate before the network is ready and return no models. Health checks
+    // never open a session. Keep the handle occupied during each retry so an empty result
+    // from the fresh process cannot start another retry loop.
+    const retry = options.retryEmptyCatalog;
+    if (retry && session === undefined && cwd === undefined && (yield* needsCatalog)) {
+      yield* FiberHandle.run(
+        catalogRetry,
+        Effect.gen(function* () {
+          for (const delay of ["30 seconds", "2 minutes"] as const) {
+            yield* Effect.sleep(delay);
+            if (!(yield* needsCatalog)) return;
+            yield* retry;
+            if (!(yield* needsCatalog)) return;
+          }
+        }),
+        { onlyIfMissing: true },
+      );
+    }
     if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
       yield* refreshUsage();
     }

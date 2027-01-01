@@ -1276,6 +1276,9 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
+      retryEmptyCatalog: Effect.suspend((): Effect.Effect<void> =>
+        refreshModels().pipe(Effect.ignore({ log: true })),
+      ),
       probeUsage: usage.probe,
       usageAccess,
       clearUsage: usage.clear,

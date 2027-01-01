@@ -103,6 +103,11 @@ const started = {
   modelConfigId: "model",
 } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult;
 
+const emptyCatalog = {
+  ...started,
+  sessionSetupResult: { sessionId: "session-1", configOptions: [] },
+};
+
 const commands = [
   { name: "plan", description: "Create a plan", input: { type: "text", hint: "What to plan" } },
   { name: "logout", description: "Sign out of Google" },
@@ -150,6 +155,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   options: {
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
+    readonly retryEmptyCatalog?: Effect.Effect<void>;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
@@ -169,6 +175,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
+      ...(options.retryEmptyCatalog ? { retryEmptyCatalog: options.retryEmptyCatalog } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
@@ -452,6 +459,55 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         "Connect with Gemini API key to use Antigravity and load models.",
       );
       expect(refreshed.supportsTextGeneration).toBe(false);
+    }),
+  );
+
+  it.effect(
+    "coalesces empty catalog probes and stops retrying even if the network stays offline",
+    () =>
+      Effect.gen(function* () {
+        let retries = 0;
+        const harness = yield* makeHarness({
+          retryEmptyCatalog: Effect.suspend((): Effect.Effect<void> => {
+            retries++;
+            return harness.provider.onSessionStarted(emptyCatalog);
+          }),
+        });
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(emptyCatalog);
+        yield* harness.provider.onSessionStarted(emptyCatalog);
+        expect(retries).toBe(0);
+        yield* TestClock.adjust("30 seconds");
+        expect(retries).toBe(1);
+        yield* TestClock.adjust("10 minutes");
+        expect(retries).toBe(2);
+      }),
+  );
+
+  it.effect("recovers an empty catalog and skips pending retries after recovery or sign-out", () =>
+    Effect.gen(function* () {
+      let retries = 0;
+      const harness = yield* makeHarness({
+        retryEmptyCatalog: Effect.suspend((): Effect.Effect<void> => {
+          retries++;
+          return harness.provider.onSessionStarted(started);
+        }),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* TestClock.adjust("3 minutes");
+      expect((yield* harness.provider.snapshot.getSnapshot).models.length).toBeGreaterThan(0);
+      expect(retries).toBe(1);
+
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
+      yield* TestClock.adjust("30 seconds");
+      expect(retries).toBe(1);
+
+      yield* harness.provider.onSessionStarted(emptyCatalog);
+      yield* harness.provider.onSignedOut;
+      yield* TestClock.adjust("3 minutes");
+      expect(retries).toBe(1);
     }),
   );
 
