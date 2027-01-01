@@ -76,6 +76,7 @@ import {
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -1562,7 +1563,7 @@ const make = Effect.gen(function* () {
     if (!local) {
       const link = yield* links.get(environmentId);
       if (Option.isNone(link) || link.value.access === "read-only") return false;
-      // Asking the descriptor first neither renews an unused link nor calls a missing tool.
+      // An older peer has neither the tool nor a way to answer it without renewing the link.
       const peer = yield* links.resolve(environmentId);
       if (peer.capabilities.delegationClaims !== true) return false;
     }
@@ -1573,7 +1574,10 @@ const make = Effect.gen(function* () {
       };
       return local
         ? claimsHere(input)
-        : forwarding.call(recoveryScope, RemoteDelegationClaimsTool, environmentId, input);
+        : forwarding
+            .call(recoveryScope, RemoteDelegationClaimsTool, environmentId, input)
+            // Nobody used the link for this, so an idle one still expires on time.
+            .pipe(Effect.provideService(PeerMcpClient.KeepLinkExpiry, true));
     };
     // Listed before the records are read, so a task recorded meanwhile keeps its thread.
     const { claims, recentClaims } = yield* call();

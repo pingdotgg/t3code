@@ -14503,32 +14503,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
       );
 
-    const hasRecoveredDelegationClaims: ProjectionStoreV2Shape["hasRecoveredDelegationClaims"] = (
-      environmentId,
-    ) =>
-      sql`
-        SELECT 1 FROM orchestration_v2_projection_metadata
-        WHERE projection_name = ${delegationRecoveryMark(environmentId)}
-      `.pipe(
-        Effect.map((rows) => rows.length > 0),
+    const hasRecoveredDelegationClaims: ProjectionStoreV2Shape["hasRecoveredDelegationClaims"] =
+      Effect.fn("ProjectionStore.hasRecoveredDelegationClaims")(
+        function* (environmentId) {
+          const rows = yield* sql`
+            SELECT 1 FROM orchestration_v2_projection_metadata
+            WHERE projection_name = ${delegationRecoveryMark(environmentId)}
+          `;
+          return rows.length > 0;
+        },
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 
-    const markDelegationClaimsRecovered: ProjectionStoreV2Shape["markDelegationClaimsRecovered"] = (
-      environmentId,
-    ) =>
-      DateTime.now.pipe(
-        Effect.flatMap(
-          (now) => sql`
-              INSERT OR IGNORE INTO orchestration_v2_projection_metadata (
-                projection_name, schema_version, last_sequence, updated_at
-              ) VALUES (
-                ${delegationRecoveryMark(environmentId)},
-                ${ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION}, 0, ${DateTime.formatIso(now)}
-              )
-            `,
-        ),
-        Effect.asVoid,
+    const markDelegationClaimsRecovered: ProjectionStoreV2Shape["markDelegationClaimsRecovered"] =
+      Effect.fn("ProjectionStore.markDelegationClaimsRecovered")(
+        function* (environmentId) {
+          const now = yield* DateTime.now;
+          yield* sql`
+            INSERT OR IGNORE INTO orchestration_v2_projection_metadata (
+              projection_name, schema_version, last_sequence, updated_at
+            ) VALUES (
+              ${delegationRecoveryMark(environmentId)},
+              ${ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION}, 0, ${DateTime.formatIso(now)}
+            )
+          `;
+        },
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 

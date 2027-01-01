@@ -77,6 +77,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -3113,12 +3114,8 @@ it.effect("releases only the claims on the box that a readable parent here has n
       const a = yield* makeLaptop(database, offers).pipe(
         Effect.provideService(RemoteDelegation.ClaimRecoveryRetrySchedule, retries.schedule),
       );
-      yield* linkTo(a.links, b, "full-access");
+      const link = yield* linkTo(a.links, b, "full-access");
       yield* seedParent(a);
-      const delegated = yield* delegateToBox(a);
-      yield* Ref.set(thread.status, "completed");
-      yield* Deferred.succeed(thread.finished, undefined);
-      const task = (yield* taskResult(a, delegated.taskId))!;
 
       const create = (
         orchestrator: Orchestrator.OrchestratorV2["Service"],
@@ -3149,6 +3146,24 @@ it.effect("releases only the claims on the box that a readable parent here has n
                 },
               }),
         });
+      const there = (yield* Ref.get(core))!;
+      const claimed = ThreadId.make("thread:claimed");
+      const linkExpiry = b.linkedSessions.pipe(
+        Effect.map((sessions) => sessions[0]?.expiresAt.epochMilliseconds),
+      );
+      // Recovery opens the idle link's session and leaves its expiry alone. Delegating over
+      // that session renews it.
+      yield* TestClock.adjust("20 days");
+      yield* create(there, claimed, parentThreadId);
+      yield* a.remote.start().pipe(Effect.provideService(ServerActivation, undefined));
+      yield* Queue.take(retries.failed);
+      expect(yield* linkExpiry).toBe(link.expiresAt.epochMilliseconds);
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      const task = (yield* taskResult(a, delegated.taskId))!;
+      expect(yield* linkExpiry).toBe(DateTime.add(link.expiresAt, { days: 20 }).epochMilliseconds);
+
       const deletedParent = ThreadId.make("thread:deleted-parent");
       const damagedParent = ThreadId.make("thread:damaged-parent");
       yield* create(a.orchestrator, deletedParent);
@@ -3173,14 +3188,11 @@ it.effect("releases only the claims on the box that a readable parent here has n
       yield* sql`UPDATE orchestration_v2_projection_subagents SET payload_json = '{}'
         WHERE subagent_id = ${damagedTask}`;
 
-      const there = (yield* Ref.get(core))!;
       const genuine = delegated.remoteChild.threadId;
-      const claimed = ThreadId.make("thread:claimed");
       const orphaned = ThreadId.make("thread:orphaned");
       const unknown = ThreadId.make("thread:unknown");
       const recent = ThreadId.make("thread:recent");
       yield* create(there, genuine, parentThreadId);
-      yield* create(there, claimed, parentThreadId);
       yield* create(there, orphaned, deletedParent);
       yield* create(there, unknown, damagedParent);
       yield* TestClock.adjust("2 hours");
@@ -3189,7 +3201,7 @@ it.effect("releases only the claims on the box that a readable parent here has n
         there.getThreadShell(id).pipe(Effect.map((shell) => shell?.delegatedFrom !== undefined)),
       );
 
-      yield* a.remote.start();
+      yield* Queue.offer(retries.retry, undefined);
       yield* Queue.take(retries.failed);
       expect(yield* stillClaimed).toEqual([genuine, orphaned, unknown, recent]);
       // The recent claim may still get its record, so the box is looked at again.
@@ -3206,5 +3218,9 @@ it.effect("releases only the claims on the box that a readable parent here has n
         .pipe(Stream.runHead);
       expect(yield* stillClaimed).toEqual([genuine, orphaned, unknown]);
     }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  ).pipe(
+    Effect.provide(NodeHttpServer.layerTest),
+    // Other background work stays parked, so days pass without stepping its timers.
+    Effect.provideService(ServerActivation, Effect.never),
+  ),
 );
