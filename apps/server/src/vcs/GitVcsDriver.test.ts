@@ -957,6 +957,23 @@ it.effect.each([
     change: removeIgnoredAttributes,
   },
   {
+    name: "an untracked two-level workspace lost ignored attributes",
+    workspace: "apps/web",
+    reuses: false,
+    setup: (context: CaptureIndexChange) =>
+      Effect.gen(function* () {
+        const { fs, path, cwd, git, write } = context;
+        yield* git(["config", "core.autocrlf", "false"]);
+        yield* write(".gitignore", ".gitattributes\n");
+        yield* fs.makeDirectory(path.join(cwd, "apps/web/child"), { recursive: true });
+        yield* write("apps/web/child/.gitattributes", "*.txt text eol=crlf\n");
+        yield* write("apps/web/child/notes.txt", "line\r\n");
+        yield* backdate(context, "apps/web/child/notes.txt");
+      }),
+    change: ({ fs, path, cwd }: CaptureIndexChange) =>
+      fs.remove(path.join(cwd, "apps/web/child/.gitattributes")),
+  },
+  {
     name: "ignored rules normalized every file in a directory back to HEAD",
     reuses: false,
     setup: (context: CaptureIndexChange) =>

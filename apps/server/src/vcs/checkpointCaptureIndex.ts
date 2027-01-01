@@ -216,8 +216,8 @@ export const make = (
     names: ReadonlyArray<string>,
   ) {
     const parts: string[] = [];
-    for (const name of names.toSorted()) {
-      if (!/(?:^|\/)\.gitattributes$/i.test(name)) continue;
+    const attributes = names.filter((name) => /(?:^|\/)\.gitattributes$/i.test(name));
+    for (const name of attributes.sort()) {
       if (name.includes("\uFFFD")) return undefined;
       const file = path.join(cwd, name);
       const info = yield* fileSystem.lstat(file);
@@ -228,7 +228,7 @@ export const make = (
   });
 
   // Ignored rules never reach the tree, even when they normalize a changed file back to HEAD.
-  // Ask Git with the scratch index so it descends into ignored folders with tracked files only.
+  // Scope to "." and filter above. A glob can miss a whole untracked workspace several levels down.
   const ignoredAttributes = Effect.fn("GitVcsDriver.checkpoints.ignoredAttributes")(
     function* (cwd: string, indexFile: string) {
       const listing = yield* execute({
@@ -242,7 +242,7 @@ export const make = (
           "--directory",
           "-z",
           "--",
-          ":(glob,icase)**/.gitattributes",
+          ".",
         ],
         env: { GIT_INDEX_FILE: indexFile, GIT_OPTIONAL_LOCKS: "0" },
         maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
