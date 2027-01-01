@@ -209,14 +209,6 @@ export const Bot = Schema.Struct({
 })
 export interface Bot extends Schema.Struct.Type<typeof Bot.fields> {}
 
-/** An account on GitHub, with one or more owners, that has repositories, members and teams. */
-export const Organization = Schema.Struct({
-  __typename: Schema.Literal("Organization"),
-  /** The organization's login name. */
-  login: Schema.String
-})
-export interface Organization extends Schema.Struct.Type<typeof Organization.fields> {}
-
 /** A placeholder user for attribution of imported data on GitHub. */
 export const Mannequin = Schema.Struct({
   __typename: Schema.Literal("Mannequin"),
@@ -227,7 +219,7 @@ export interface Mannequin extends Schema.Struct.Type<typeof Mannequin.fields> {
 
 /** Types that can be assigned to reactions. */
 export const ReactorOther = Schema.Struct({
-  __typename: GraphQL.otherTypename<Shared.Typename.Reactor>()(["User", "Bot", "Organization", "Mannequin"])
+  __typename: GraphQL.otherTypename<Shared.Typename.Reactor>()(["User", "Bot", "Mannequin"])
 })
 export interface ReactorOther extends Schema.Struct.Type<typeof ReactorOther.fields> {}
 
@@ -237,7 +229,6 @@ export const NamedReactorConnection = Schema.Struct({
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
     NamedNodesUser,
     Bot,
-    Organization,
     Mannequin,
     ReactorOther
   ]))))
@@ -706,7 +697,7 @@ export const IssueDetail = GraphQL.query("IssueDetail", {
     fragments: [
       { name: "IssueDetailFields", body: ["on Issue{...IssueRow assignees(first:100){pageInfo{hasNextPage endCursor}nodes{login name avatarUrl}}labels(first:100){pageInfo{hasNextPage endCursor}nodes{name color}}body viewerCanUpdate@include(if:$", "page", ")viewerCanClose@include(if:$", "page", ")viewerCanReopen@include(if:$", "page", ")reactionGroups@include(if:$", "page", "){...PageReactionGroup}comments(last:100){totalCount pageInfo{hasPreviousPage startCursor}nodes{id author{__typename login avatarUrl}body createdAt url isMinimized reactionGroups@include(if:$", "page", "){...PageReactionGroup}}}closedByPullRequestsReferences(first:20 includeClosedPrs:true){pageInfo{hasNextPage endCursor}nodes{number title url state isDraft repository{nameWithOwner}}}timelineItems(last:100 itemTypes:[CLOSED_EVENT REOPENED_EVENT LABELED_EVENT UNLABELED_EVENT ASSIGNED_EVENT UNASSIGNED_EVENT RENAMED_TITLE_EVENT CROSS_REFERENCED_EVENT])@include(if:$", "page", "){nodes{__typename...on ClosedEvent{id createdAt actor{__typename login avatarUrl}}...on ReopenedEvent{id createdAt actor{__typename login avatarUrl}}...on LabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on UnlabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on AssignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on UnassignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on RenamedTitleEvent{id createdAt actor{__typename login avatarUrl}currentTitle}...IssueCrossReference}}}"] },
       { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] },
-      { name: "PageReactionGroup", body: ["on ReactionGroup{content viewerHasReacted reactors{totalCount}named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}"] },
+      { name: "PageReactionGroup", body: ["on ReactionGroup{content viewerHasReacted reactors{totalCount}named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Mannequin{login}}}}"] },
       { name: "IssueCrossReference", body: ["on CrossReferencedEvent{id createdAt actor{__typename login avatarUrl}source{__typename...on PullRequest{number title url state isDraft repository{nameWithOwner}}...on Issue{number url repository{nameWithOwner}}}}"] }
     ]
   },
@@ -858,7 +849,7 @@ export const IssueComments = GraphQL.query("IssueComments", {
     ],
     fragments: [
       { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] },
-      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] }
+      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Mannequin{login}}}}}"] }
     ]
   },
   variables: {
@@ -1470,7 +1461,7 @@ export const IssueDetailWithStatus = GraphQL.query("IssueDetailWithStatus", {
       { name: "PlanningStatusFields", body: ["on PlanningStatus{id name category{key state stateReason}}"] },
       { name: "IssueDetailFields", body: ["on Issue{...IssueRow assignees(first:100){pageInfo{hasNextPage endCursor}nodes{login name avatarUrl}}labels(first:100){pageInfo{hasNextPage endCursor}nodes{name color}}body viewerCanUpdate@include(if:$", "page", ")viewerCanClose@include(if:$", "page", ")viewerCanReopen@include(if:$", "page", ")reactionGroups@include(if:$", "page", "){...PageReactionGroup}comments(last:100){totalCount pageInfo{hasPreviousPage startCursor}nodes{id author{__typename login avatarUrl}body createdAt url isMinimized reactionGroups@include(if:$", "page", "){...PageReactionGroup}}}closedByPullRequestsReferences(first:20 includeClosedPrs:true){pageInfo{hasNextPage endCursor}nodes{number title url state isDraft repository{nameWithOwner}}}timelineItems(last:100 itemTypes:[CLOSED_EVENT REOPENED_EVENT LABELED_EVENT UNLABELED_EVENT ASSIGNED_EVENT UNASSIGNED_EVENT RENAMED_TITLE_EVENT CROSS_REFERENCED_EVENT])@include(if:$", "page", "){nodes{__typename...on ClosedEvent{id createdAt actor{__typename login avatarUrl}}...on ReopenedEvent{id createdAt actor{__typename login avatarUrl}}...on LabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on UnlabeledEvent{id createdAt actor{__typename login avatarUrl}label{name}}...on AssignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on UnassignedEvent{id createdAt actor{__typename login avatarUrl}assignee{__typename...on User{login name}...on Bot{login}}}...on RenamedTitleEvent{id createdAt actor{__typename login avatarUrl}currentTitle}...IssueCrossReference}}}"] },
       { name: "IssueRow", body: ["on Issue{number title url state stateReason createdAt updatedAt closedAt author{__typename login avatarUrl...on User{name}}}"] },
-      { name: "PageReactionGroup", body: ["on ReactionGroup{content viewerHasReacted reactors{totalCount}named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}"] },
+      { name: "PageReactionGroup", body: ["on ReactionGroup{content viewerHasReacted reactors{totalCount}named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Mannequin{login}}}}"] },
       { name: "IssueCrossReference", body: ["on CrossReferencedEvent{id createdAt actor{__typename login avatarUrl}source{__typename...on PullRequest{number title url state isDraft repository{nameWithOwner}}...on Issue{number url repository{nameWithOwner}}}}"] }
     ]
   },

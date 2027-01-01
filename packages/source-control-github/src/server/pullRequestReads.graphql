@@ -169,7 +169,7 @@ fragment PullRequestCoreFieldsBase on PullRequest {
         }
         # A team's name and avatar are nullable differently from a person's, so they travel
         # under their own aliases. `combinedSlug` is the `org/slug` a reviewer row shows.
-        ... on Team {
+        ... on Team @include(if: $teamDetails) {
           slug
           combinedSlug
           teamName: name
@@ -244,6 +244,7 @@ query PullRequestCore(
   $headRef: String!
   $required: Boolean!
   $requestedReviewers: Int!
+  $teamDetails: Boolean!
   $detailedChecks: Boolean!
   $mergeQueue: Boolean!
   $branchRules: Boolean!
@@ -287,6 +288,7 @@ query PullRequestOverview(
   $number: Int!
   $headRef: String!
   $requestedReviewers: Int!
+  $teamDetails: Boolean!
   $mergeQueue: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
@@ -338,6 +340,7 @@ query PullRequestCoreEnterprise(
   $headRef: String!
   $required: Boolean!
   $requestedReviewers: Int!
+  $teamDetails: Boolean!
   $detailedChecks: Boolean!
   $mergeQueue: Boolean!
 ) {
@@ -361,6 +364,7 @@ query PullRequestCoreLegacy(
   $name: String!
   $number: Int!
   $requestedReviewers: Int!
+  $teamDetails: Boolean!
   $detailedChecks: Boolean!
 ) {
   repository(owner: $owner, name: $name) {

@@ -283,18 +283,18 @@ export const RequestedReviewerUser = Schema.Struct({
 export interface RequestedReviewerUser extends Schema.Struct.Type<typeof RequestedReviewerUser.fields> {}
 
 /** A team of users in an organization. */
-export const Team = Schema.Struct({
+export const PullRequestCoreFieldsBaseReviewRequestsNodesRequestedReviewerTeam = Schema.Struct({
   __typename: Schema.Literal("Team"),
   /** The slug corresponding to the team. */
-  slug: Schema.String,
+  slug: Schema.optionalKey(Schema.String),
   /** The slug corresponding to the organization and team. */
-  combinedSlug: Schema.String,
+  combinedSlug: Schema.optionalKey(Schema.String),
   /** The name of the team. */
-  teamName: Schema.String,
+  teamName: Schema.optionalKey(Schema.String),
   /** A URL pointing to the team's avatar. */
-  teamAvatarUrl: Schema.NullOr(Shared.URI)
+  teamAvatarUrl: Schema.optionalKey(Schema.NullOr(Shared.URI))
 })
-export interface Team extends Schema.Struct.Type<typeof Team.fields> {}
+export interface PullRequestCoreFieldsBaseReviewRequestsNodesRequestedReviewerTeam extends Schema.Struct.Type<typeof PullRequestCoreFieldsBaseReviewRequestsNodesRequestedReviewerTeam.fields> {}
 
 /** Types that can be requested reviewers. */
 export const PullRequestCoreFieldsBaseReviewRequestsNodesRequestedReviewerRequestedReviewerOther = Schema.Struct({
@@ -307,7 +307,7 @@ export const PullRequestCoreFieldsBaseReviewRequestsNodesReviewRequest = Schema.
   /** The reviewer that is requested. */
   requestedReviewer: Schema.NullOr(Schema.Union([
     RequestedReviewerUser,
-    Team,
+    PullRequestCoreFieldsBaseReviewRequestsNodesRequestedReviewerTeam,
     PullRequestCoreFieldsBaseReviewRequestsNodesRequestedReviewerRequestedReviewerOther
   ]))
 })
@@ -434,7 +434,7 @@ export const PullRequestOverviewFieldsReviewRequestsNodesReviewRequest = Schema.
   /** The reviewer that is requested. */
   requestedReviewer: Schema.NullOr(Schema.Union([
     RequestedReviewerUser,
-    Team,
+    PullRequestCoreFieldsBaseReviewRequestsNodesRequestedReviewerTeam,
     RequestedReviewerBot,
     PullRequestOverviewFieldsReviewRequestsNodesRequestedReviewerRequestedReviewerOther
   ]))
@@ -1039,12 +1039,26 @@ export const Actor = Schema.Struct({
 })
 export interface Actor extends Schema.Struct.Type<typeof Actor.fields> {}
 
+/** A team of users in an organization. */
+export const PullRequestReviewRequestsNodesRequestedReviewerTeam = Schema.Struct({
+  __typename: Schema.Literal("Team"),
+  /** The slug corresponding to the team. */
+  slug: Schema.String,
+  /** The slug corresponding to the organization and team. */
+  combinedSlug: Schema.String,
+  /** The name of the team. */
+  teamName: Schema.String,
+  /** A URL pointing to the team's avatar. */
+  teamAvatarUrl: Schema.NullOr(Shared.URI)
+})
+export interface PullRequestReviewRequestsNodesRequestedReviewerTeam extends Schema.Struct.Type<typeof PullRequestReviewRequestsNodesRequestedReviewerTeam.fields> {}
+
 /** A request for a user to review a pull request. */
 export const ReviewerCandidatesFieldsReviewRequestsNodesReviewRequest = Schema.Struct({
   /** The reviewer that is requested. */
   requestedReviewer: Schema.NullOr(Schema.Union([
     MergedByUser,
-    Team,
+    PullRequestReviewRequestsNodesRequestedReviewerTeam,
     PullRequestCoreFieldsBaseReviewRequestsNodesRequestedReviewerRequestedReviewerOther
   ]))
 })
@@ -1360,6 +1374,7 @@ export const PullRequestCore = GraphQL.query("PullRequestCore", {
       { name: "headRef", body: "String!" },
       { name: "required", body: "Boolean!" },
       { name: "requestedReviewers", body: "Int!" },
+      { name: "teamDetails", body: "Boolean!" },
       { name: "detailedChecks", body: "Boolean!" },
       { name: "mergeQueue", body: "Boolean!" },
       { name: "branchRules", body: "Boolean!" }
@@ -1375,7 +1390,7 @@ export const PullRequestCore = GraphQL.query("PullRequestCore", {
       { name: "PullRequestRefUpdateRule", body: ["on Ref{refUpdateRule{requiresLinearHistory requiredStatusCheckContexts}}"] },
       { name: "PullRequestOverviewFields", body: ["on PullRequest{...", "PullRequestCoreFieldsBase", " mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$", "mergeQueue", "){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}isInMergeQueue mergeQueueEntry{state position}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on Bot{login}}}}}"] },
       { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...CheckContextBase...on StatusContext{isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{pendingDeploymentRequest@include(if:$", "required", "){...DeploymentReviewers}isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}}"] },
-      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
+      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team@include(if:$", "teamDetails", "){slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
       { name: "CheckContextBase", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description}...on CheckRun{id name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] },
       { name: "DeploymentReviewers", body: ["on DeploymentRequest{reviewers{totalCount}}"] }
     ]
@@ -1387,6 +1402,7 @@ export const PullRequestCore = GraphQL.query("PullRequestCore", {
     headRef: Schema.String,
     required: Schema.Boolean,
     requestedReviewers: Shared.Int,
+    teamDetails: Schema.Boolean,
     detailedChecks: Schema.Boolean,
     mergeQueue: Schema.Boolean,
     branchRules: Schema.Boolean
@@ -1454,6 +1470,7 @@ export const PullRequestOverview = GraphQL.query("PullRequestOverview", {
       { name: "number", body: "Int!" },
       { name: "headRef", body: "String!" },
       { name: "requestedReviewers", body: "Int!" },
+      { name: "teamDetails", body: "Boolean!" },
       { name: "mergeQueue", body: "Boolean!" }
     ],
     selections: [
@@ -1464,7 +1481,7 @@ export const PullRequestOverview = GraphQL.query("PullRequestOverview", {
       { name: "PullRequestMergeRules", body: ["on RepositoryRuleConnection{nodes{type parameters{__typename...on PullRequestParameters{allowedMergeMethods}...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}pageInfo{hasNextPage endCursor}}"] },
       { name: "PullRequestRefUpdateRule", body: ["on Ref{refUpdateRule{requiresLinearHistory requiredStatusCheckContexts}}"] },
       { name: "PullRequestOverviewFields", body: ["on PullRequest{...", "PullRequestCoreFieldsBase", " mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$", "mergeQueue", "){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}isInMergeQueue mergeQueueEntry{state position}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on Bot{login}}}}}"] },
-      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] }
+      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team@include(if:$", "teamDetails", "){slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] }
     ]
   },
   variables: {
@@ -1473,6 +1490,7 @@ export const PullRequestOverview = GraphQL.query("PullRequestOverview", {
     number: Shared.Int,
     headRef: Schema.String,
     requestedReviewers: Shared.Int,
+    teamDetails: Schema.Boolean,
     mergeQueue: Schema.Boolean
   },
   result: Schema.Struct({
@@ -1573,6 +1591,7 @@ export const PullRequestCoreEnterprise = GraphQL.query("PullRequestCoreEnterpris
       { name: "headRef", body: "String!" },
       { name: "required", body: "Boolean!" },
       { name: "requestedReviewers", body: "Int!" },
+      { name: "teamDetails", body: "Boolean!" },
       { name: "detailedChecks", body: "Boolean!" },
       { name: "mergeQueue", body: "Boolean!" }
     ],
@@ -1584,7 +1603,7 @@ export const PullRequestCoreEnterprise = GraphQL.query("PullRequestCoreEnterpris
       { name: "PullRequestCoreFields", body: ["on PullRequest{...", "PullRequestOverviewFields", " mergeStateStatus viewerCanUpdateBranch commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:100)@include(if:$", "detailedChecks", "){...", "CheckContextPage", "}}}}}}"] },
       { name: "PullRequestOverviewFields", body: ["on PullRequest{...", "PullRequestCoreFieldsBase", " mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$", "mergeQueue", "){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}isInMergeQueue mergeQueueEntry{state position}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on Bot{login}}}}}"] },
       { name: "CheckContextPage", body: ["on StatusCheckRollupContextConnection{nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}"] },
-      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
+      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team@include(if:$", "teamDetails", "){slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
       { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...CheckContextBase...on StatusContext{isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{pendingDeploymentRequest@include(if:$", "required", "){...DeploymentReviewers}isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}}"] },
       { name: "CheckContextBase", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description}...on CheckRun{id name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] },
       { name: "DeploymentReviewers", body: ["on DeploymentRequest{reviewers{totalCount}}"] }
@@ -1597,6 +1616,7 @@ export const PullRequestCoreEnterprise = GraphQL.query("PullRequestCoreEnterpris
     headRef: Schema.String,
     required: Schema.Boolean,
     requestedReviewers: Shared.Int,
+    teamDetails: Schema.Boolean,
     detailedChecks: Schema.Boolean,
     mergeQueue: Schema.Boolean
   },
@@ -1694,6 +1714,7 @@ export const PullRequestCoreLegacy = GraphQL.query("PullRequestCoreLegacy", {
       { name: "name", body: "String!" },
       { name: "number", body: "Int!" },
       { name: "requestedReviewers", body: "Int!" },
+      { name: "teamDetails", body: "Boolean!" },
       { name: "detailedChecks", body: "Boolean!" }
     ],
     selections: [
@@ -1701,7 +1722,7 @@ export const PullRequestCoreLegacy = GraphQL.query("PullRequestCoreLegacy", {
     ],
     fragments: [
       { name: "RepositoryMergeMethods", body: ["on Repository{mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed}"] },
-      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
+      { name: "PullRequestCoreFieldsBase", body: ["on PullRequest{number title url body state isDraft mergeable reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}viewerCanUpdate viewerDidAuthor reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name}...on Team@include(if:$", "teamDetails", "){slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}}"] },
       { name: "CheckContextBase", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description}...on CheckRun{id name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] }
     ]
   },
@@ -1710,6 +1731,7 @@ export const PullRequestCoreLegacy = GraphQL.query("PullRequestCoreLegacy", {
     name: Schema.String,
     number: Shared.Int,
     requestedReviewers: Shared.Int,
+    teamDetails: Schema.Boolean,
     detailedChecks: Schema.Boolean
   },
   result: Schema.Struct({
@@ -2497,7 +2519,7 @@ export const PullRequestReviewRequestsNodesReviewRequest = Schema.Struct({
   /** The reviewer that is requested. */
   requestedReviewer: Schema.NullOr(Schema.Union([
     MergedByUser,
-    Team,
+    PullRequestReviewRequestsNodesRequestedReviewerTeam,
     NodesBot,
     PullRequestOverviewFieldsReviewRequestsNodesRequestedReviewerRequestedReviewerOther
   ]))

@@ -25,9 +25,6 @@ fragment Reactors on Reactable {
         ... on Bot {
           login
         }
-        ... on Organization {
-          login
-        }
         ... on Mannequin {
           login
         }
@@ -122,7 +119,13 @@ fragment ReviewThreadPage on PullRequestReviewThreadConnection {
 #
 # `viewerCanUpdate` and `viewerDidAuthor` belong to the pull request this query is already
 # standing on, so what the reader may do with it arrives with the conversation.
-query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedReviewers: Int!) {
+query ReviewThreads(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $requestedReviewers: Int!
+  $teamDetails: Boolean!
+) {
   viewer {
     login
   }
@@ -153,6 +156,7 @@ query ReviewThreadsLegacy(
   $name: String!
   $number: Int!
   $requestedReviewers: Int!
+  $teamDetails: Boolean!
 ) {
   viewer {
     login
@@ -213,7 +217,7 @@ fragment ReviewThreadsFields on PullRequest {
           name
           avatarUrl
         }
-        ... on Team {
+        ... on Team @include(if: $teamDetails) {
           combinedSlug
           teamName: name
           teamAvatarUrl: avatarUrl

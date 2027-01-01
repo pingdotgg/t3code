@@ -449,6 +449,18 @@ const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
     (graphQlError) => isMissingPullRef(graphQlError) || isRefusedRequestedReviewer(graphQlError),
   );
 
+// GitHub validates Team field scopes against the query text before execution, so tokens without
+// `read:org` or `read:discussion` fail the whole query even when no team is requested.
+const isInsufficientTeamScopeError = ({ type, message }: GraphQLClientError.GraphQLError) =>
+  type === "INSUFFICIENT_SCOPES" && /'(?:read:org|read:discussion)'/.test(message);
+
+const isInsufficientTeamScopesOnly = (error: unknown): boolean =>
+  isGraphQlClientError(error) &&
+  error.reason._tag === "ResponseError" &&
+  error.reason.status === 200 &&
+  error.reason.errors.length > 0 &&
+  error.reason.errors.every(isInsufficientTeamScopeError);
+
 // Check suites need access to checks, which a pull request with only commit statuses does not.
 const isRefusedCheckSuites = ({ path, type }: GraphQLClientError.GraphQLError) =>
   type === "FORBIDDEN" &&
@@ -2055,24 +2067,56 @@ export const make = Effect.gen(function* () {
     timeToLive: "10 minutes",
     lookup: (_key: string) => Effect.void,
   });
+  // Cache team-field scope refusals per credential and host for 10 minutes so later reads skip the
+  // doomed query, while a token that gains `read:org` reads team details again once the entry expires.
+  const refusedTeamDetails = yield* Cache.make({
+    capacity: 128,
+    timeToLive: "10 minutes",
+    lookup: (_key: string) => Effect.void,
+  });
+  const credentialHostKey = Effect.fn("GitHubPullRequestApi.credentialHostKey")(function* (
+    host: string,
+  ) {
+    const normalized = normalizeHost(host);
+    const { fingerprint } = yield* api.credential(normalized);
+    return `${fingerprint}\0${normalized}`;
+  });
   const refusalKey = Effect.fn("GitHubPullRequestApi.refusalKey")(function* (input: {
     readonly host: string;
     readonly repository: string;
   }) {
-    const host = normalizeHost(input.host);
-    const { fingerprint } = yield* api.credential(host);
-    return `${fingerprint}\0${host}\0${input.repository.toLowerCase()}`;
+    return `${yield* credentialHostKey(input.host)}\0${input.repository.toLowerCase()}`;
   });
   const readRequestedReviewers = Effect.fn("GitHubPullRequestApi.readRequestedReviewers")(
     function* <A, E, R>(
       key: string,
+      hostKey: string,
       wanted: number,
-      read: (requestedReviewers: number) => Effect.Effect<A, E, R>,
+      read: (options: {
+        readonly requestedReviewers: number;
+        readonly teamDetails: boolean;
+      }) => Effect.Effect<A, E, R>,
     ) {
-      if (yield* Cache.has(refusedReviewers, key)) return yield* read(0);
-      return yield* read(wanted).pipe(
+      const readWithScopeFallback = Effect.fn(
+        "GitHubPullRequestApi.readRequestedReviewers.withScopeFallback",
+      )(function* (requestedReviewers: number) {
+        const teamDetails = !(yield* Cache.has(refusedTeamDetails, hostKey));
+        return yield* read({ requestedReviewers, teamDetails }).pipe(
+          Effect.catchIf(
+            (error) => teamDetails && isInsufficientTeamScopesOnly(error),
+            () =>
+              Cache.set(refusedTeamDetails, hostKey, undefined).pipe(
+                Effect.andThen(read({ requestedReviewers, teamDetails: false })),
+              ),
+          ),
+        );
+      });
+      if (yield* Cache.has(refusedReviewers, key)) return yield* readWithScopeFallback(0);
+      return yield* readWithScopeFallback(wanted).pipe(
         Effect.catchIf(isRefusedRequestedReviewersOnly, () =>
-          Cache.set(refusedReviewers, key, undefined).pipe(Effect.andThen(read(0))),
+          Cache.set(refusedReviewers, key, undefined).pipe(
+            Effect.andThen(readWithScopeFallback(0)),
+          ),
         ),
       );
     },
@@ -2219,13 +2263,22 @@ export const make = Effect.gen(function* () {
     };
     const githubDotCom = input.host.toLowerCase() === "github.com";
     const legacy = yield* isLegacy(input.host);
-    const key = yield* refusalKey(input);
+    const hostKey = yield* credentialHostKey(input.host);
+    const key = `${hostKey}\0${input.repository.toLowerCase()}`;
     const reviewerKey = `${key}\0${input.number}`;
     const readCore = Effect.fn("GitHubPullRequestApi.readCore")(function* (
       detailedChecks: boolean,
       requestedReviewers: number,
+      teamDetails: boolean,
     ) {
-      const common = { owner, name, number: input.number, requestedReviewers, detailedChecks };
+      const common = {
+        owner,
+        name,
+        number: input.number,
+        requestedReviewers,
+        teamDetails,
+        detailedChecks,
+      };
       if (legacy) return yield* client.PullRequestCoreLegacy(common);
       const cloud = isCloud(input.host);
       const variables = {
@@ -2247,12 +2300,13 @@ export const make = Effect.gen(function* () {
       const subject = { owner, name, number: input.number };
       const [overview, mergeState, checks] = yield* Effect.all(
         [
-          readRequestedReviewers(reviewerKey, 100, (requestedReviewers) =>
+          readRequestedReviewers(reviewerKey, hostKey, 100, ({ requestedReviewers, teamDetails }) =>
             client
               .PullRequestOverview({
                 ...subject,
                 headRef: `refs/pull/${input.number}/head`,
                 requestedReviewers,
+                teamDetails,
                 mergeQueue: true,
               })
               .pipe(toleratingMissingPullRef(decodePullRequestOverview)),
@@ -2292,8 +2346,12 @@ export const make = Effect.gen(function* () {
       const parts = githubDotCom && detailedChecks ? yield* readCoreParts() : null;
       let result: PullRequestCore.Result | PullRequestCoreLegacy.Result =
         parts?.result ??
-        (yield* readRequestedReviewers(reviewerKey, 100, (requestedReviewers) =>
-          readCore(detailedChecks, requestedReviewers),
+        (yield* readRequestedReviewers(
+          reviewerKey,
+          hostKey,
+          100,
+          ({ requestedReviewers, teamDetails }) =>
+            readCore(detailedChecks, requestedReviewers, teamDetails),
         ));
       const repository = result.repository;
       const pr = repository?.pullRequest;
@@ -3453,12 +3511,20 @@ export const make = Effect.gen(function* () {
         const { owner, name } = parseRepositorySelector(input.repository);
         const target = { ...input, operation: "listReviewThreadComments" };
         const legacy = yield* isLegacy(input.host);
+        const hostKey = yield* credentialHostKey(input.host);
         const first: GitHubReviewThreadPage = yield* readRequestedReviewers(
-          `${yield* refusalKey(input)}\0${input.number}`,
+          `${hostKey}\0${input.repository.toLowerCase()}\0${input.number}`,
+          hostKey,
           50,
-          (requestedReviewers) =>
+          ({ requestedReviewers, teamDetails }) =>
             Effect.gen(function* () {
-              const variables = { owner, name, number: input.number, requestedReviewers };
+              const variables = {
+                owner,
+                name,
+                number: input.number,
+                requestedReviewers,
+                teamDetails,
+              };
               return yield* legacy
                 ? client.ReviewThreadsLegacy(variables)
                 : client.ReviewThreads(variables);

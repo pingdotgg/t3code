@@ -117,9 +117,6 @@ fragment PageReactionGroup on ReactionGroup {
       ... on Bot {
         login
       }
-      ... on Organization {
-        login
-      }
       ... on Mannequin {
         login
       }

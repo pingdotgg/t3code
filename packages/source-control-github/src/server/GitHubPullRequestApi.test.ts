@@ -3983,6 +3983,131 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+  it.effect(
+    "retries without team details on read:org INSUFFICIENT_SCOPES and remembers per host credential",
+    () =>
+      Effect.gen(function* () {
+        const insufficientOrgScope = {
+          errors: [
+            {
+              type: "INSUFFICIENT_SCOPES",
+              message:
+                "Your token has not been granted the required scopes to execute this query. The 'slug' field requires one of the following scopes: ['read:org', 'read:discussion'], but your token has only been granted the: ['repo', 'workflow'] scopes.",
+            },
+          ],
+        };
+        const detailAnswer = coreResponse({
+          reviewRequests: {
+            nodes: [
+              { requestedReviewer: { __typename: "User", login: "alice", name: "Alice" } },
+              { requestedReviewer: { __typename: "Team" } },
+            ],
+          },
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  statusCheckRollup: {
+                    state: "SUCCESS",
+                    contexts: {
+                      nodes: [checkRun({ name: "ci", conclusion: "SUCCESS" })],
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        });
+        mockedExecute.mockImplementation((call) => {
+          if (call.kind !== "graphql") return Effect.succeed(output(encodeJson([])));
+          if (
+            (call.query.includes("PullRequestOverview") || call.query.includes("ReviewThreads")) &&
+            call.variables?.["teamDetails"] !== false
+          ) {
+            return Effect.succeed(output(encodeJson(insufficientOrgScope)));
+          }
+          if (call.query.includes("ReviewThreads")) {
+            return Effect.succeed(output(reviewThreadsPage([], null)));
+          }
+          return Effect.succeed(output(encodeJson(detailAnswer)));
+        });
+
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const detail = yield* cli.getPullRequestDetail({
+          ...pullRequestInput,
+          repository: "acme/org-scope-a",
+        });
+        expect(detail.reviewRequestLogins).toEqual(["alice"]);
+        expect(detail.hasTeamReviewRequest).toBe(true);
+        expect(detail.checksState).toBe("passing");
+        expect(variablesOf("PullRequestOverview").map((v) => v["teamDetails"])).toEqual([
+          true,
+          false,
+        ]);
+
+        // A later review-thread read on another repo with the same host credential skips straight to teamDetails: false.
+        yield* cli.listReviewThreadComments({
+          ...pullRequestInput,
+          repository: "acme/org-scope-b",
+          number: 9,
+        });
+        expect(variablesOf("ReviewThreads").map((v) => v["teamDetails"])).toEqual([false]);
+        const reviewCall = mockedExecute.mock.calls
+          .map((args) => args[0])
+          .find((call) => call.kind === "graphql" && call.query.includes("ReviewThreads"));
+        assert(reviewCall?.kind === "graphql");
+        expect(reviewCall.query).not.toContain("...on Organization");
+
+        // After the 10-minute TTL, reads try teamDetails: true again so a re-scoped token recovers.
+        yield* TestClock.adjust("11 minutes");
+        mockedExecute.mockClear();
+        mockedExecute.mockImplementation((call) =>
+          Effect.succeed(
+            output(
+              call.kind === "graphql" && call.query.includes("ReviewThreads")
+                ? reviewThreadsPage([], null)
+                : encodeJson(detailAnswer),
+            ),
+          ),
+        );
+        yield* cli.getPullRequestDetail({
+          ...pullRequestInput,
+          repository: "acme/org-scope-c",
+        });
+        expect(variablesOf("PullRequestOverview").map((v) => v["teamDetails"])).toEqual([true]);
+
+        // A missing `repo` scope is not retried.
+        mockedExecute.mockClear();
+        mockedExecute.mockImplementation(() =>
+          Effect.succeed(
+            output(
+              encodeJson({
+                errors: [
+                  {
+                    type: "INSUFFICIENT_SCOPES",
+                    message:
+                      "Your token has not been granted the required scopes to execute this query. The 'repository' field requires one of the following scopes: ['repo'].",
+                  },
+                ],
+              }),
+            ),
+          ),
+        );
+        const failed = yield* cli
+          .getPullRequestDetail({
+            ...pullRequestInput,
+            host: "repo-scope.example.test",
+            repository: "acme/private",
+          })
+          .pipe(Effect.flip);
+        expect(failed._tag).toBe("GitHubApiResponseError");
+        expect(variablesOf("PullRequestCoreEnterprise").map((v) => v["teamDetails"])).toEqual([
+          true,
+        ]);
+      }),
+  );
+
   const refusedChecks = (suffix: ReadonlyArray<string | number> = [], message?: string) => ({
     type: "FORBIDDEN",
     message: message ?? "Resource not accessible by personal access token",

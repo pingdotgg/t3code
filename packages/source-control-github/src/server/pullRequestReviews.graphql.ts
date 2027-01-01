@@ -49,14 +49,6 @@ export const NodesBot = Schema.Struct({
 })
 export interface NodesBot extends Schema.Struct.Type<typeof NodesBot.fields> {}
 
-/** An account on GitHub, with one or more owners, that has repositories, members and teams. */
-export const Organization = Schema.Struct({
-  __typename: Schema.Literal("Organization"),
-  /** The organization's login name. */
-  login: Schema.String
-})
-export interface Organization extends Schema.Struct.Type<typeof Organization.fields> {}
-
 /** A placeholder user for attribution of imported data on GitHub. */
 export const Mannequin = Schema.Struct({
   __typename: Schema.Literal("Mannequin"),
@@ -67,7 +59,7 @@ export interface Mannequin extends Schema.Struct.Type<typeof Mannequin.fields> {
 
 /** Types that can be assigned to reactions. */
 export const ReactorOther = Schema.Struct({
-  __typename: GraphQL.otherTypename<Shared.Typename.Reactor>()(["User", "Bot", "Organization", "Mannequin"])
+  __typename: GraphQL.otherTypename<Shared.Typename.Reactor>()(["User", "Bot", "Mannequin"])
 })
 export interface ReactorOther extends Schema.Struct.Type<typeof ReactorOther.fields> {}
 
@@ -77,7 +69,6 @@ export const NamedReactorConnection = Schema.Struct({
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
     NodesUser,
     NodesBot,
-    Organization,
     Mannequin,
     ReactorOther
   ]))))
@@ -270,11 +261,11 @@ export interface RequestedReviewerUser extends Schema.Struct.Type<typeof Request
 export const Team = Schema.Struct({
   __typename: Schema.Literal("Team"),
   /** The slug corresponding to the organization and team. */
-  combinedSlug: Schema.String,
+  combinedSlug: Schema.optionalKey(Schema.String),
   /** The name of the team. */
-  teamName: Schema.String,
+  teamName: Schema.optionalKey(Schema.String),
   /** A URL pointing to the team's avatar. */
-  teamAvatarUrl: Schema.NullOr(Shared.URI)
+  teamAvatarUrl: Schema.optionalKey(Schema.NullOr(Shared.URI))
 })
 export interface Team extends Schema.Struct.Type<typeof Team.fields> {}
 
@@ -554,7 +545,7 @@ export const ReactorNames = GraphQL.query("ReactorNames", {
     ],
     fragments: [
       { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] },
-      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] }
+      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Mannequin{login}}}}}"] }
     ]
   },
   variables: {
@@ -669,16 +660,17 @@ export const ReviewThreads = GraphQL.query("ReviewThreads", {
       { name: "owner", body: "String!" },
       { name: "name", body: "String!" },
       { name: "number", body: "Int!" },
-      { name: "requestedReviewers", body: "Int!" }
+      { name: "requestedReviewers", body: "Int!" },
+      { name: "teamDetails", body: "Boolean!" }
     ],
     selections: [
       { name: "viewer", body: ["{login}"] },
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "ReviewThreadsFields", " reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on Bot{login avatarUrl}}}}latestReviews(first:50){nodes{isMinimized}}}}"] }
     ],
     fragments: [
-      { name: "ReviewThreadsFields", body: ["on PullRequest{reviewThreads(first:100){...ReviewThreadPage}viewerCanUpdate viewerDidAuthor...Reactors author{__typename login avatarUrl}...Reactions comments(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviews(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name avatarUrl}...on Team{combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}latestReviews(first:50){nodes{state author{__typename login avatarUrl}}}reviewDismissals:timelineItems(itemTypes:[REVIEW_DISMISSED_EVENT]first:100){pageInfo{hasNextPage endCursor}nodes{__typename...on ReviewDismissedEvent{dismissalMessage review{id}}}}}"] },
+      { name: "ReviewThreadsFields", body: ["on PullRequest{reviewThreads(first:100){...ReviewThreadPage}viewerCanUpdate viewerDidAuthor...Reactors author{__typename login avatarUrl}...Reactions comments(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviews(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name avatarUrl}...on Team@include(if:$", "teamDetails", "){combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}latestReviews(first:50){nodes{state author{__typename login avatarUrl}}}reviewDismissals:timelineItems(itemTypes:[REVIEW_DISMISSED_EVENT]first:100){pageInfo{hasNextPage endCursor}nodes{__typename...on ReviewDismissedEvent{dismissalMessage review{id}}}}}"] },
       { name: "ReviewThreadPage", body: ["on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] },
-      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] },
+      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Mannequin{login}}}}}"] },
       { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] },
       { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] }
     ]
@@ -687,7 +679,8 @@ export const ReviewThreads = GraphQL.query("ReviewThreads", {
     owner: Schema.String,
     name: Schema.String,
     number: Shared.Int,
-    requestedReviewers: Shared.Int
+    requestedReviewers: Shared.Int,
+    teamDetails: Schema.Boolean
   },
   result: Schema.Struct({
     /** The currently authenticated user. */
@@ -715,16 +708,17 @@ export const ReviewThreadsLegacy = GraphQL.query("ReviewThreadsLegacy", {
       { name: "owner", body: "String!" },
       { name: "name", body: "String!" },
       { name: "number", body: "Int!" },
-      { name: "requestedReviewers", body: "Int!" }
+      { name: "requestedReviewers", body: "Int!" },
+      { name: "teamDetails", body: "Boolean!" }
     ],
     selections: [
       { name: "viewer", body: ["{login}"] },
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "ReviewThreadsFields", "}}"] }
     ],
     fragments: [
-      { name: "ReviewThreadsFields", body: ["on PullRequest{reviewThreads(first:100){...ReviewThreadPage}viewerCanUpdate viewerDidAuthor...Reactors author{__typename login avatarUrl}...Reactions comments(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviews(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name avatarUrl}...on Team{combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}latestReviews(first:50){nodes{state author{__typename login avatarUrl}}}reviewDismissals:timelineItems(itemTypes:[REVIEW_DISMISSED_EVENT]first:100){pageInfo{hasNextPage endCursor}nodes{__typename...on ReviewDismissedEvent{dismissalMessage review{id}}}}}"] },
+      { name: "ReviewThreadsFields", body: ["on PullRequest{reviewThreads(first:100){...ReviewThreadPage}viewerCanUpdate viewerDidAuthor...Reactors author{__typename login avatarUrl}...Reactions comments(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviews(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviewRequests(first:$", "requestedReviewers", "){nodes{requestedReviewer{__typename...on User{login name avatarUrl}...on Team@include(if:$", "teamDetails", "){combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}latestReviews(first:50){nodes{state author{__typename login avatarUrl}}}reviewDismissals:timelineItems(itemTypes:[REVIEW_DISMISSED_EVENT]first:100){pageInfo{hasNextPage endCursor}nodes{__typename...on ReviewDismissedEvent{dismissalMessage review{id}}}}}"] },
       { name: "ReviewThreadPage", body: ["on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}"] },
-      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] },
+      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Mannequin{login}}}}}"] },
       { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] },
       { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] }
     ]
@@ -733,7 +727,8 @@ export const ReviewThreadsLegacy = GraphQL.query("ReviewThreadsLegacy", {
     owner: Schema.String,
     name: Schema.String,
     number: Shared.Int,
-    requestedReviewers: Shared.Int
+    requestedReviewers: Shared.Int,
+    teamDetails: Schema.Boolean
   },
   result: Schema.Struct({
     /** The currently authenticated user. */
@@ -877,7 +872,7 @@ export const ReviewThreadComments = GraphQL.query("ReviewThreadComments", {
     ],
     fragments: [
       { name: "ThreadComment", body: ["on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}"] },
-      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}"] },
+      { name: "Reactors", body: ["on Reactable{__typename reactionGroups{named:reactors(first:10){nodes{__typename...on User{login}...on Bot{login}...on Mannequin{login}}}}}"] },
       { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] }
     ]
   },
