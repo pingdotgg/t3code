@@ -1167,7 +1167,15 @@ const make = Effect.gen(function* () {
     const { topLevel, tip, indexPath } = input;
     const forceAddedPathsFile = `${indexPath}-force-added`;
     return yield* Effect.gen(function* () {
-      const env = { ...input.env, GIT_INDEX_FILE: indexPath, ...IDENTITY };
+      // Split-index writes to the private index can expire the shared index the real one still needs.
+      const env = withGitConfigs(
+        { ...input.env, GIT_INDEX_FILE: indexPath, ...IDENTITY },
+        [
+          ["core.splitIndex", "false"],
+          ["splitIndex.sharedIndexExpire", "never"],
+        ],
+        hostPlatform,
+      );
       const tipTree = yield* out(topLevel, ["rev-parse", `${tip}^{tree}`]);
       const userIndex = yield* outPath(topLevel, [
         "rev-parse",
