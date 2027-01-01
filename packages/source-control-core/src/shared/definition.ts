@@ -137,7 +137,7 @@ export interface SourceControlMediaUrl {
   /** Set when the bytes behind `fetchUrl` can never change, so a client may cache them by it. */
   readonly immutable?: true;
   /** The host serves this file as source text. Save it without rendering it on the app origin. */
-  readonly download?: true;
+  readonly download?: { readonly repository: string; readonly mimeType: string };
 }
 
 export interface ReferenceAutolink {

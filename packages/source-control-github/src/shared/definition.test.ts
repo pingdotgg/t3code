@@ -159,8 +159,10 @@ describe("GitHub media URLs", () => {
   it("downloads raw HTML but leaves repository pages and other files alone", () => {
     expect(
       media("https://raw.githubusercontent.com/o/r/main/guide.HTML?token=test")?.download,
-    ).toBe(true);
-    expect(media("https://github.com/o/r/blob/main/guide.htm?raw=true")?.download).toBe(true);
+    ).toEqual({ repository: "o/r", mimeType: "text/html" });
+    expect(media("https://github.com/o/r/blob/main/guide.htm?raw=true")?.download?.repository).toBe(
+      "o/r",
+    );
     expect(media("https://github.com/o/r/blob/main/guide.html")?.download).toBeUndefined();
     expect(media("https://github.com/o/r/raw/main/guide.html.txt")?.download).toBeUndefined();
   });

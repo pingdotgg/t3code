@@ -348,6 +348,7 @@ it("downloads raw GitHub HTML on an ordinary click and leaves modified clicks al
     resource: {
       _tag: "github-media",
       cwd: "/work",
+      repository: "o/r",
       url: "https://raw.githubusercontent.com/o/r/main/Team%20Guide.html",
     },
     name: "Team Guide.html",

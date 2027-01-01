@@ -43,9 +43,10 @@ function media(
 
 /** A branch or tag can move; a raw file is fixed only when read at a full commit SHA. */
 function rawFile(fetchUrl: string, isRawLink = true): SourceControlMediaUrl {
-  const ref = new URL(fetchUrl).pathname.split("/")[3] ?? "";
+  const [, owner, repository, ref = ""] = new URL(fetchUrl).pathname.split("/");
   const file = media(fetchUrl, COMMIT_SHA_PATTERN.test(ref) ? { immutable: true } : {});
-  return isRawLink && /\.html?$/iu.test(file.fileName) ? { ...file, download: true } : file;
+  if (!isRawLink || !owner || !repository || !ref || !/\.html?$/iu.test(file.fileName)) return file;
+  return { ...file, download: { repository: `${owner}/${repository}`, mimeType: "text/html" } };
 }
 
 /** Where GitHub serves a Git LFS object; a raw read of an LFS-tracked file returns its pointer. */

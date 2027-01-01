@@ -1,3 +1,4 @@
+import { readBoundedResponseBytes } from "../../lib/readBoundedResponseBytes.ts";
 import { sourceControlDownload } from "@t3tools/client-runtime/source-control-clients";
 import { mayContainNativeAppLink } from "@t3tools/client-runtime/app-links";
 import { useAtomValue } from "@effect/atom-react";
@@ -766,15 +767,19 @@ function shareMessageFile(environmentId: EnvironmentId, resource: AssetResource,
         download.abort();
         throw new Error(m(msg("Try again.")));
       }
-      // The share sheet takes the file through memory, so a large one, or one whose size the
-      // server does not say, goes as its link, and its download stops here.
       const size = Number(response.headers.get("content-length") ?? Number.NaN);
-      if (!(size <= MAX_SHARED_FILE_BYTES)) {
+      const workspaceFile = resource._tag === "media-file";
+      if (size > MAX_SHARED_FILE_BYTES || (workspaceFile && !Number.isFinite(size))) {
         download.abort();
+        if (!workspaceFile) throw new Error(m(msg("Could not share file")));
         shareUrl(url);
         return;
       }
-      await shareFile(new Uint8Array(await response.arrayBuffer()), name);
+      const bytes = await readBoundedResponseBytes(response, MAX_SHARED_FILE_BYTES, () =>
+        download.abort(),
+      );
+      if (bytes === null) throw new Error(m(msg("Could not share file")));
+      await shareFile(bytes, name);
     })
     .catch(() => showAlert(m(msg("Could not share file")), m(msg("Try again."))));
 }

@@ -48,8 +48,13 @@ export function sourceControlDownload(href: string, cwd: string | null | undefin
   if (!media?.download) return null;
   return {
     name: media.fileName,
-    mimeType: "text/html",
-    resource: { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd, url: media.fetchUrl },
+    mimeType: media.download.mimeType,
+    resource: {
+      _tag: SOURCE_CONTROL_MEDIA_ASSET,
+      cwd,
+      url: media.fetchUrl,
+      repository: media.download.repository,
+    },
   } as const;
 }
 
