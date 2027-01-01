@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/work-log/embedded-scripts";
 
 import { useDiffThemeName } from "../../lib/diffRendering";
-import { getSyntaxHighlighterPromise, useSyntaxHighlighter } from "../../lib/syntaxHighlighting";
+import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 
 const NO_EMBEDDED_SCRIPTS: ReadonlyArray<EmbeddedScript> = [];
 
@@ -38,12 +38,8 @@ export function HighlightedTokens({
   wordClassName?: string;
 }) {
   const themeName = useDiffThemeName(theme);
-  const highlighter = useSyntaxHighlighter(language);
-  for (const script of embedded) {
-    if (!highlighter.hasLoadedLanguages([script.language])) {
-      use(getSyntaxHighlighterPromise(script.language));
-    }
-  }
+  const highlighter = use(getSyntaxHighlighterPromise(language));
+  for (const script of embedded) use(getSyntaxHighlighterPromise(script.language));
   const tokenize = (text: string, lang: string) =>
     highlighter.codeToTokens(text, { lang, theme: themeName }).tokens;
   const lines = keyedLines(
