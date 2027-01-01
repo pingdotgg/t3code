@@ -110,15 +110,25 @@ const MAX_FILE_LINK_LABEL_LENGTH = 512;
 // Full-width punctuation bounds the link without a space, as CJK text writes `（[a.md](a.md)）。谢谢`.
 const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
 const FILE_LINK_TRAILING_CHARS = `*~)"'«“‘‹${MENTION_TRAILING_CHARS}`;
+const FILE_LINK_WRAPPERS = `[(*~"'“‘«»„‚‹›]*`;
+const FILE_LINK_OPEN_SOURCE = `${FILE_LINK_WRAPPERS})\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`;
 const FILE_LINK_OPEN_REGEX = new RegExp(
-  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})[(*~"'“‘«»„‚‹›]*)\\[((?:\\\\.|&#9[13];|&(?!#9[13];)|[^[\\]\\\\&]){0,${MAX_FILE_LINK_LABEL_LENGTH}})\\]\\(`,
+  `((?:^|\\s|${SCRIPT_PUNCTUATION.source})${FILE_LINK_OPEN_SOURCE}`,
   "gu",
 );
+// A link that opens inside another's destination, where an ASCII comma separates them too.
+const NESTED_FILE_LINK_OPEN_REGEX = new RegExp(
+  `((?:,|${SCRIPT_PUNCTUATION.source})${FILE_LINK_OPEN_SOURCE}`,
+  "gu",
+);
+// The second group is set only when the destination holds a `](`, which may open a nested link.
 const FILE_LINK_DESTINATION_REGEX = new RegExp(
-  `([^)\\s]+)\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
+  `(?=[^)\\s])((?:[^)\\s\\]]|\\](?!\\())*)(\\]\\([^)\\s]*)?\\)(?=[${FILE_LINK_TRAILING_CHARS}]*(?:\\s|${SCRIPT_PUNCTUATION.source}))`,
   "uy",
 );
-const FILE_LINK_DESTINATION_RUN_REGEX = /[^)\s]*/y;
+// Stops at the end of an unfinished destination, or before a comma in it that may open a link.
+const UNFINISHED_DESTINATION_REGEX = new RegExp(`(?:[^)\\s,]|,(?!${FILE_LINK_WRAPPERS}\\[))*`, "y");
+const COMMA_FILE_LINK_OPEN_REGEX = new RegExp(`(,${FILE_LINK_OPEN_SOURCE}`, "uy");
 // One class, disjoint from SCRIPT_PUNCTUATION, so the repetition cannot backtrack exponentially.
 const TRAILING_TOKEN_DELIMITER_REGEX = new RegExp(
   `^(?:[${FILE_LINK_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source})*$`,
@@ -153,6 +163,14 @@ function stripTrailingMentionPunctuation(path: string): string {
   return path.slice(0, end);
 }
 
+interface FileLinkMatch {
+  readonly index: number;
+  readonly prefix: string;
+  readonly label: string;
+  readonly encodedPath: string;
+  readonly end: number;
+}
+
 // Full-width punctuation starts a link without a space, so unclosed links in CJK text would rescan
 // to the same `)` or whitespace from every mark. A destination that failed there fails the same
 // way for each later link whose destination starts before it, so those are skipped.
@@ -160,64 +178,93 @@ function* fileLinkMatches(text: string) {
   if (!text.includes("](")) return;
   const open = new RegExp(FILE_LINK_OPEN_REGEX);
   let failedThrough = -1;
-  for (let match = open.exec(text); match; match = open.exec(text)) {
+  let match = open.exec(text);
+  while (match) {
     const destinationStart = match.index + match[0].length;
     FILE_LINK_DESTINATION_REGEX.lastIndex = destinationStart;
     const destination =
       destinationStart > failedThrough ? FILE_LINK_DESTINATION_REGEX.exec(text) : null;
     if (!destination) {
+      // After a comma in the unfinished destination, a link whose label runs past its end (it has a
+      // space or `)`) is still open. Every other link in there fails where this one did.
+      let afterComma: RegExpExecArray | null = null;
       if (destinationStart > failedThrough) {
-        FILE_LINK_DESTINATION_RUN_REGEX.lastIndex = destinationStart;
-        FILE_LINK_DESTINATION_RUN_REGEX.exec(text);
-        failedThrough = FILE_LINK_DESTINATION_RUN_REGEX.lastIndex;
+        failedThrough = destinationStart;
+        for (;;) {
+          UNFINISHED_DESTINATION_REGEX.lastIndex = failedThrough;
+          UNFINISHED_DESTINATION_REGEX.exec(text);
+          failedThrough = UNFINISHED_DESTINATION_REGEX.lastIndex;
+          if (text[failedThrough] !== ",") break;
+          COMMA_FILE_LINK_OPEN_REGEX.lastIndex = failedThrough;
+          afterComma = COMMA_FILE_LINK_OPEN_REGEX.exec(text) ?? afterComma;
+          failedThrough += 1;
+        }
+        if (afterComma && afterComma.index + afterComma[0].length <= failedThrough) {
+          afterComma = null;
+        }
       }
       open.lastIndex = match.index + 1;
+      match = afterComma ?? open.exec(text);
       continue;
     }
     open.lastIndex = FILE_LINK_DESTINATION_REGEX.lastIndex;
-    yield {
+    const link: FileLinkMatch = {
       index: match.index,
       prefix: match[1] ?? "",
       label: match[2] ?? "",
-      encodedPath: destination[1] ?? "",
+      encodedPath: (destination[1] ?? "") + (destination[2] ?? ""),
       end: open.lastIndex,
     };
+    yield { link, nested: destination[2] ? innermostFileLink(link, destinationStart) : null };
+    match = open.exec(text);
   }
+}
+
+// `（[note](一）[b.md](src/b.md)）` closes the unfinished `[note](` with the `)` of `[b.md](`.
+// The last link opening inside the destination closes there too, and is the one that was meant.
+function innermostFileLink(outer: FileLinkMatch, destinationStart: number): FileLinkMatch | null {
+  const open = new RegExp(NESTED_FILE_LINK_OPEN_REGEX);
+  let innermost: FileLinkMatch | null = null;
+  for (let match = open.exec(outer.encodedPath); match; match = open.exec(outer.encodedPath)) {
+    if (open.lastIndex === outer.encodedPath.length) break;
+    innermost = {
+      index: destinationStart + match.index,
+      prefix: match[1] ?? "",
+      label: match[2] ?? "",
+      encodedPath: outer.encodedPath.slice(open.lastIndex),
+      end: outer.end,
+    };
+  }
+  return innermost;
+}
+
+function fileLinkMention(text: string, match: FileLinkMatch): ComposerInlineToken | null {
+  const { prefix, encodedPath, end } = match;
+  const label = match.label.replace(
+    /\\(.)|&#9(1|3);/g,
+    (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
+  );
+  if (encodedPath.startsWith("//")) return null;
+  let path = encodedPath;
+  try {
+    path = decodeURIComponent(encodedPath);
+  } catch {}
+  const hasExternalScheme = URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path);
+  path = composerFileLinkPath(encodedPath, path);
+  const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const basename = separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
+  if (!path || hasExternalScheme || label !== basename) return null;
+  const start = match.index + prefix.length;
+  return { type: "mention", value: path, source: text.slice(start, end), start, end };
 }
 
 function collectMentionTokens(text: string): ComposerInlineToken[] {
   const matches: ComposerInlineToken[] = [];
 
-  for (const match of fileLinkMatches(text)) {
-    const { prefix } = match;
-    const label = match.label.replace(
-      /\\(.)|&#9(1|3);/g,
-      (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
-    );
-    const { encodedPath } = match;
-    if (encodedPath.startsWith("//")) {
-      continue;
-    }
-    let path = encodedPath;
-    try {
-      path = decodeURIComponent(encodedPath);
-    } catch {}
-    const hasExternalScheme = URI_SCHEME_REGEX.test(path) && !WINDOWS_DRIVE_PATH_REGEX.test(path);
-    path = composerFileLinkPath(encodedPath, path);
-    const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-    const basename = separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
-    if (!path || hasExternalScheme || label !== basename) {
-      continue;
-    }
-    const start = match.index + prefix.length;
-    const { end } = match;
-    matches.push({
-      type: "mention",
-      value: path,
-      source: text.slice(start, end),
-      start,
-      end,
-    });
+  for (const { link, nested } of fileLinkMatches(text)) {
+    // A path may hold a literal `](`, so the whole link stands when the nested one is no file link.
+    const mention = (nested && fileLinkMention(text, nested)) ?? fileLinkMention(text, link);
+    if (mention) matches.push(mention);
   }
 
   if (text.includes("@")) {

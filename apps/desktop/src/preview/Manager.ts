@@ -2577,7 +2577,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ...payload.strokes.map((target) => target.bounds),
           ];
           runFork(
-            capturePageWithRetry(
+            captureStillImage(
               { operation: "captureAnnotationScreenshot", tabId, webContentsId: wc.id },
               tabId,
               wc,
