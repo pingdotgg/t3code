@@ -92,7 +92,7 @@ export function keepHeldRowsAbovePage(
 ): {
   readonly data: OrchestrationV2ThreadProjection;
   readonly history: ThreadHistoryMeta;
-  /** IDs of the rows, messages and subagents that are still as old as the held timeline. */
+  /** IDs of the rows, messages, plans and subagents that are still as old as the held timeline. */
   readonly heldIds: ReadonlySet<string>;
 } {
   const inPage = new Set<string>([
@@ -116,6 +116,10 @@ export function keepHeldRowsAbovePage(
     ),
     above,
   );
+  const pagePlanIds = new Set(page.data.plans.map((plan) => plan.id));
+  const heldPlans = held.data.plans.filter(
+    (plan) => heldIds.has(plan.id) && !pagePlanIds.has(plan.id),
+  );
   const { topSeam: _topSeam, gaps: pageGaps = [], ...pageHistory } = page.history;
   const { historyCursor, hasMoreHistory, topSeam } = held.history;
   // A gap belongs to the timeline that holds the row it follows. Rows held inside a page's gap
@@ -127,7 +131,7 @@ export function keepHeldRowsAbovePage(
     ...pageGaps.filter((gap) => !above.some(({ item }) => item.ordinal > gap.afterOrdinal)),
   ];
   return {
-    data,
+    data: { ...data, plans: [...heldPlans, ...data.plans] },
     history: {
       ...pageHistory,
       // The cache can encode only one gap, immediately after the first visible row.

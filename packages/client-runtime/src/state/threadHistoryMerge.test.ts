@@ -1,5 +1,6 @@
 import type {
   OrchestrationV2ConversationMessage,
+  OrchestrationV2PlanArtifact,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
@@ -292,6 +293,33 @@ describe("threadHistoryMerge", () => {
       },
     );
     expect(joined.history).toMatchObject({ expanded: true, gaps });
+  });
+
+  it("keeps the plans of the rows above a page, which a page can omit", () => {
+    const plan = (id: string, status: string) =>
+      ({ id, kind: "proposed_plan", status }) as unknown as OrchestrationV2PlanArtifact;
+    const above = ["plan-old", "plan-shared"].map((planId, index) => {
+      const { item, ...rest } = row(index);
+      return { ...rest, item: { ...item, type: "proposed_plan", planId } };
+    }) as unknown as ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+    const { data } = keepHeldRowsAbovePage(
+      {
+        data: {
+          ...v2Projection,
+          plans: [plan("plan-old", "completed"), plan("plan-shared", "draft")],
+        },
+        history: EMPTY_THREAD_HISTORY_META,
+      },
+      above,
+      {
+        data: { ...v2Projection, plans: [plan("plan-shared", "active")] },
+        history: EMPTY_THREAD_HISTORY_META,
+      },
+    );
+    expect(data.plans.map(({ id, status }) => [id, status])).toEqual([
+      ["plan-old", "completed"],
+      ["plan-shared", "active"],
+    ]);
   });
 
   it("prepends older rows and dedupes by source identity", () => {
