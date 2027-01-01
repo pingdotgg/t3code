@@ -434,6 +434,19 @@ function isConnected({ connection }: { readonly connection?: { readonly phase: s
   return connection === undefined || connection.phase === "connected";
 }
 
+// A partial update re-stamps the whole snapshot, so the newer report can still hold a window that
+// had already reset while the older one has its replacement.
+function mergeWindows(newer: ServerProviderUsageLimits, older: ServerProviderUsageLimits) {
+  return newer.windows.map((window) => {
+    const resetAt = resetMillis(window);
+    if (resetAt === null || resetAt > Date.parse(newer.checkedAt)) return window;
+    const replacement = older.windows.find(
+      (candidate) => candidate.id === window.id && candidate.kind === window.kind,
+    );
+    return replacement && (resetMillis(replacement) ?? 0) > resetAt ? replacement : window;
+  });
+}
+
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
@@ -479,6 +492,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       ),
     ];
     const winner = fresher ? next : previous;
+    const older = fresher ? previous : next;
     const creditSource = creditSources.get(key);
     // A hub e-mail names the account better than the driver's default instance name.
     const hubEmail = [previous, next].some(
@@ -503,6 +517,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
       limits: {
         ...winner.limits,
+        windows: mergeWindows(winner.limits, older.limits),
         ...(creditSource?.limits.resetCredits
           ? { resetCredits: creditSource.limits.resetCredits }
           : { resetCredits: undefined }),

@@ -827,6 +827,39 @@ describe("pools", () => {
     expect(remaining(lapsed("offline"))).toBe(100);
   });
 
+  it("keeps a live session when a fresher report of the account still holds the expired one", () => {
+    const codex = (sessionUsed: number, resetsAt: string, checkedAt: string) => ({
+      ...laptop,
+      serverConfig: {
+        providers: [
+          provider({
+            auth: { status: "authenticated", email: "me@example.com" },
+            usageLimits: {
+              checkedAt,
+              windows: [
+                { ...window, id: "primary", usedPercent: sessionUsed, resetsAt },
+                { ...weekly, id: "secondary", usedPercent: 30 },
+              ],
+            },
+          }),
+        ],
+      },
+    });
+    const live = codex(100, "2026-09-03T16:55:00.000Z", "2026-09-03T11:58:00.000Z");
+    // Only its weekly window changed, which re-stamped the session that reset at 11:55.
+    const restamped = codex(80, "2026-09-03T11:55:00.000Z", "2026-09-03T11:59:00.000Z");
+    for (const order of [
+      [live, restamped],
+      [restamped, live],
+    ]) {
+      const accounts = collectLimitAccounts(
+        new Map(order.map((env, index) => [EnvironmentId.make(`env-${index}`), env])),
+      );
+      expect(accounts).toHaveLength(1);
+      expect(collectLimitPools(accounts, now)[0]?.windows[0]?.remainingPercent).toBe(0);
+    }
+  });
+
   it("keeps Codex monthly subscription usage separate from individual credit caps", () => {
     const monthly = {
       id: "primary",
