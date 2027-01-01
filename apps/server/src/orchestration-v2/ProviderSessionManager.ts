@@ -1504,11 +1504,11 @@ export const layerWithOptions = (
           const providerSessionId = input.entry.runtime.providerSessionId;
           const released = [];
           for (const threadId of releasedThreadIds(input)) {
-            const projection = yield* projectionStore.getThreadRecords(threadId, [
-              "providerThreads",
-            ]);
-            const sessionThreads = projection.providerThreads.filter(
-              (providerThread) => providerThread.providerSessionId === providerSessionId,
+            // Without the filter this also reads the provider thread of every subagent the thread ever had.
+            const { providerThreads: sessionThreads } = yield* projectionStore.getThreadRecords(
+              threadId,
+              ["providerThreads"],
+              { providerThreadSessionId: providerSessionId },
             );
             // Read before subscribers fail: a run's consumer may end this work first.
             const openItems =
@@ -1567,7 +1567,11 @@ export const layerWithOptions = (
       }: ReleasedProviderThread) {
         if (taskIds.size === 0) return;
         for (let attempt = 0; attempt < 3; attempt++) {
-          const projection = yield* projectionStore.getThreadRecords(threadId, ["providerThreads"]);
+          const projection = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["providerThreads"],
+            { providerThreadIds: [providerThreadId] },
+          );
           const providerThread = projection.providerThreads.find(
             (candidate) => candidate.id === providerThreadId,
           );
@@ -2556,11 +2560,12 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerThreadKey: string;
+        readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
       }) =>
         Ref.update(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
-          if (entry === undefined) {
+          if (entry?.runtime !== input.runtime || !entry.attachedThreadIds.has(input.threadId)) {
             return current;
           }
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
@@ -2925,10 +2930,11 @@ export const layerWithOptions = (
               ) {
                 return;
               }
+              // An archived native thread is already unloaded; checking its delivery would only
+              // repeat projection reads on every parent detach.
+              if (entry.runtime.isThreadArchived?.(providerThread) === true) return;
               // An unattached child has no idle unload of its own, so archive a delivered one here.
               const archive = (yield* delegatedChildArchive(ownerThreadId)) === "ready";
-              // Every parent detach walks every child it ever had; an archived one is done.
-              if (archive && entry.runtime.isThreadArchived?.(providerThread) === true) return;
               const unload = (archiveThread: boolean) =>
                 unloadThread({ providerThread, archive: archiveThread }).pipe(
                   Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
@@ -3111,7 +3117,9 @@ export const layerWithOptions = (
           if (outcome === "unloaded" && input.archiveOnly !== true) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
             const projection = yield* Effect.option(
-              projectionStore.getThreadRecords(input.threadId, ["providerThreads"]),
+              projectionStore.getThreadRecords(input.threadId, ["providerThreads"], {
+                providerThreadSessionId: input.providerSessionId,
+              }),
             );
             if (entry?.supportsMultipleProviderThreads === true && Option.isSome(projection)) {
               yield* unloadUnattachedProviderThreads({
@@ -3121,7 +3129,6 @@ export const layerWithOptions = (
                 unloadThread: entry.exposedRuntime.unloadThread,
                 providerThreads: projection.value.providerThreads.filter(
                   (providerThread) =>
-                    providerThread.providerSessionId === input.providerSessionId &&
                     (providerThread.appThreadId ?? input.threadId) !== input.threadId,
                 ),
                 keepWithPendingWork: true,
@@ -3324,6 +3331,7 @@ export const layerWithOptions = (
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId: input.threadId,
+                  runtime,
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,
@@ -3384,6 +3392,7 @@ export const layerWithOptions = (
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId,
+                  runtime,
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,
@@ -3412,6 +3421,7 @@ export const layerWithOptions = (
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId: input.targetThreadId,
+                  runtime,
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,
@@ -4643,14 +4653,15 @@ export const layerWithOptions = (
                 projectionStore.getThreadRecords(
                   input.threadId,
                   ["providerThreads", "providerTurns"],
-                  { runningProviderTurnsOnly: true },
+                  {
+                    runningProviderTurnsOnly: true,
+                    providerThreadSessionId: input.providerSessionId,
+                  },
                 ),
               );
               if (Option.isSome(projection)) {
                 const providerThreads = new Map(
-                  projection.value.providerThreads
-                    .filter((thread) => thread.providerSessionId === input.providerSessionId)
-                    .map((thread) => [thread.id, thread] as const),
+                  projection.value.providerThreads.map((thread) => [thread.id, thread] as const),
                 );
                 detachedProviderThreads = [...providerThreads.values()];
                 const activeTurns = projection.value.providerTurns.filter(

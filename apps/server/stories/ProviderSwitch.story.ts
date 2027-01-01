@@ -1,7 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderSessionId, ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -37,8 +38,8 @@ describe("Spec: Provider Switch & Context Handoff", () => {
 
   const daily = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") };
 
-  const askToDelete = (t: ThreadId): ProviderEventBuilder => {
-    const request = Provider.userInputRequest(t, { id: "ask", responseMode: "message" });
+  const askToDelete = (t: ThreadId, id = "ask"): ProviderEventBuilder => {
+    const request = Provider.userInputRequest(t, { id, responseMode: "message" });
     const questions = [{ id: "q", header: "Clean up", question: "Delete these?", options: [] }];
     return {
       ...request,
@@ -159,6 +160,36 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect(
+    "[#63779] the answer to the chat's own question quotes a scheduled report only beside a typed reply",
+    () => {
+      const t = Thread.ref("chat-ask");
+      const refused = Provider.startError("rate limit exceeded", { refusedBeforePrompt: true });
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.emit(askToDelete(t, "first")),
+        Story.emit(askToDelete(t, "second")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "check the branches", daily)),
+        Story.turnStarts(t, /check the branches/),
+        Story.emit(Provider.assistantMessage(t, "REPORT_1")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.respond(t, "first", { answers: { q: "Yes" } })),
+        Story.call(codex.startTurn, {
+          threadId: t,
+          text: /^(?![\s\S]*REPORT_1)[\s\S]*Delete these\?\nYes$/,
+        }),
+        Story.fail(codex.startTurn, refused),
+        Story.when(Thread.send(t, "yes")),
+        Story.call(codex.startTurn, { threadId: t, text: /REPORT_1[\s\S]*yes$/ }),
+        Story.fail(codex.startTurn, refused),
+        // The unsent "yes" goes along with this answer and may be about the report.
+        Story.when(Thread.respond(t, "second", { answers: { q: "Yes" } })),
+        Story.turnStarts(t, /REPORT_1[\s\S]*Delete these\?\nYes$/),
+      );
+    },
+  );
+
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
     return story(
@@ -235,6 +266,57 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       }),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "completed", "completed"]),
+    );
+  });
+
+  it.effect("returning to a provider whose only turn was rewound shows one handoff", () => {
+    const thread = Thread.ref("return-to-rewound-provider");
+    return Story.make({
+      name: "return-to-rewound-provider",
+      defaultModel: claudeModel,
+      providers: {
+        claude: { driver: "claudeAgent", scriptResumeThread: true },
+        codex: { driver: "codex" },
+      },
+    })(
+      Story.runningTurn(thread, "refused prompt"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.emit(Provider.streamEnded(thread)),
+      Story.when(Thread.rollback(thread, 0, { restoreFiles: false })),
+      Story.call(claude.rollbackThread, { threadId: thread }),
+      Story.succeed(claude.rollbackThread),
+
+      Story.when(Thread.send(thread, "build the app", { modelSelection: codexModel })),
+      Story.call(claude.unloadThread, { threadId: thread }),
+      Story.succeed(claude.unloadThread),
+      Story.turnStarts(thread, "build the app", { provider: codex }),
+      Story.emit(Provider.assistantMessage(thread, "App built")),
+      Story.emit(Provider.turnCompleted(thread)),
+
+      Story.when(Thread.send(thread, "explain it", { modelSelection: claudeModel })),
+      Story.call(codex.unloadThread, { threadId: thread }),
+      Story.succeed(codex.unloadThread),
+      Story.call(claude.resumeThread, { threadId: thread }),
+      Story.fail(
+        claude.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerSessionId: ProviderSessionId.make("story-session"),
+            providerThreadId,
+          }),
+      ),
+      Story.turnStarts(thread, /build the app[\s\S]*App built[\s\S]*explain it$/, {
+        provider: claude,
+      }),
+      Story.projection(thread, ({ turnItems }) => {
+        assert.deepEqual(
+          turnItems.flatMap((item) =>
+            item.type === "handoff" ? [item.fromProviderInstanceIds] : [],
+          ),
+          [[codexModel.instanceId]],
+        );
+      }),
     );
   });
 
