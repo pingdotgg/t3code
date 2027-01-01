@@ -93,7 +93,10 @@ export const toKeyboardInputEvents = (
   params: Record<string, unknown>,
 ): Array<Electron.KeyboardInputEvent> => {
   const bits = typeof params["modifiers"] === "number" ? params["modifiers"] : 0;
-  const modifiers = MODIFIER_BITS.flatMap(([bit, name]) => (bits & bit ? [name] : []));
+  const modifiers: NonNullable<Electron.KeyboardInputEvent["modifiers"]> = MODIFIER_BITS.flatMap(
+    ([bit, name]) => (bits & bit ? [name] : []),
+  );
+  if (params["autoRepeat"] === true) modifiers.push("isautorepeat");
   const text = typeof params["text"] === "string" ? params["text"] : "";
   const chars = [...text].map((char) => ({ type: "char" as const, keyCode: char, modifiers }));
   const keyCode = keyCodeFor(typeof params["key"] === "string" ? params["key"] : "");

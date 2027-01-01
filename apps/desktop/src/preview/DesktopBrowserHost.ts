@@ -177,6 +177,8 @@ interface AttachedTab {
    * but over some cross-site frames, such as a rounded one, only after the send has returned.
    */
   relayedPresses: number;
+  /** How many of those the agent sent; the rest are a viewer's. */
+  agentPresses: number;
   /** The guest's last press was made at this window, not relayed for the agent or a viewer. */
   pressedLocally: boolean;
   readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
@@ -261,6 +263,8 @@ export class DesktopBrowserHost extends Context.Service<
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     /** Whether a person at this window made the page's last press; true for a page nothing relays to. */
     readonly pressedLocally: (source: Electron.WebContents) => boolean;
+    /** Whose relayed press is reaching the page right now; null when a press is made at this window. */
+    readonly relayedPress: (source: Electron.WebContents) => "agent" | "viewer" | null;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -707,12 +711,14 @@ export const make = Effect.gen(function* () {
         }
       };
       let pressSent = false;
+      const agentPress = fromAgent(owner) ? 1 : 0;
       const beforeDispatch = () => {
         checkInput();
         if (fromAgent(owner) && claimsPage(method, params)) tab.agentOwnsPage = true;
         if (pressSent || !method.startsWith("Input.") || !RELAYED_PRESS.has(params["type"])) return;
         pressSent = true;
         tab.relayedPresses += 1;
+        tab.agentPresses += agentPress;
       };
       // Input can wait its turn or be refused, and a person's press until then is still theirs.
       checkInput();
@@ -749,7 +755,9 @@ export const make = Effect.gen(function* () {
             beforeDispatch,
             routeKeys,
           ).finally(() => {
-            if (pressSent) tab.relayedPresses -= 1;
+            if (!pressSent) return;
+            tab.relayedPresses -= 1;
+            tab.agentPresses -= agentPress;
           }));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
@@ -966,6 +974,7 @@ export const make = Effect.gen(function* () {
       agentLedAt: Number.NEGATIVE_INFINITY,
       agentOwnsPage: false,
       relayedPresses: 0,
+      agentPresses: 0,
       pressedLocally: false,
       onLocalInput: (_event, input) => {
         if (!LOCAL_PRESS.has(input.type)) return;
@@ -1198,6 +1207,12 @@ export const make = Effect.gen(function* () {
     return tab === undefined || tab.pressedLocally;
   };
 
+  const relayedPress = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    if (tab === undefined || tab.relayedPresses === 0) return null;
+    return tab.agentPresses > 0 ? "agent" : "viewer";
+  };
+
   let latestSubscription = 0;
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
@@ -1249,6 +1264,7 @@ export const make = Effect.gen(function* () {
     personTookPage,
     agentLedPage,
     pressedLocally,
+    relayedPress,
   });
 });
 

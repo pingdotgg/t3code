@@ -656,6 +656,165 @@ describe("PreviewManager", () => {
       ),
   );
 
+  effectIt.effect("refreshes only a preview that holds the keyboard, once per held chord", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        yield* manager.createTab("tab_refresh_focus");
+        yield* manager.registerWebview("tab_refresh_focus", 42);
+        const preventDefault = vi.fn();
+        const press = (isAutoRepeat: boolean) =>
+          preview.listeners.get("before-input-event")!(
+            { preventDefault } as never,
+            { type: "keyDown", key: "r", code: "KeyR", meta: true, isAutoRepeat } as never,
+          );
+
+        // As for a key an agent sends to a guest nobody clicked into.
+        Object.assign(preview.webContents, { focusedFrame: null });
+        press(false);
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(preview.reload).not.toHaveBeenCalled();
+
+        Object.assign(preview.webContents, { focusedFrame: {} });
+        press(false);
+        press(true);
+        // The held key stays out of the page without reloading again.
+        expect(preventDefault).toHaveBeenCalledTimes(2);
+        expect(preview.reload).toHaveBeenCalledOnce();
+      }),
+    ),
+  );
+
+  effectIt.effect.each([
+    ["agent", 0],
+    ["viewer", 1],
+  ] as const)(
+    "a refresh chord relayed for the %s reloads a focused preview %s times",
+    ([sender, reloads]) =>
+      Effect.gen(function* () {
+        const manager = yield* PreviewManager.PreviewManager;
+        const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+        const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
+        const preview = makeFaviconWebContents();
+        // The host and the manager both listen for input, as on a real guest.
+        const beforeInput: Array<(event: never, input: never) => void> = [];
+        const preventDefault = vi.fn();
+        const press = (isAutoRepeat: boolean) => {
+          for (const listener of beforeInput) {
+            listener(
+              { preventDefault } as never,
+              { type: "keyDown", key: "r", code: "KeyR", meta: true, isAutoRepeat } as never,
+            );
+          }
+        };
+        const previewDebugger = {
+          isAttached: () => false,
+          attach: vi.fn(),
+          on: vi.fn(),
+          off: vi.fn(),
+          sendCommand: vi.fn(async (method: string, params?: { autoRepeat?: boolean }) => {
+            if (method === "Target.getTargetInfo") return { targetInfo: { targetId: "GUEST" } };
+            // Electron reports a dispatched key before the command answers.
+            if (method === "Input.dispatchKeyEvent") press(params?.autoRepeat === true);
+            return {};
+          }),
+        };
+        Object.assign(preview.webContents, {
+          getUserAgent: () => "Electron",
+          debugger: previewDebugger,
+          on: (event: string, listener: (event: never, input: never) => void) => {
+            if (event === "before-input-event") beforeInput.push(listener);
+          },
+        });
+        fromId.mockReturnValue(preview.webContents);
+        const lines = yield* Queue.unbounded<string>();
+        yield* host.events.pipe(
+          Stream.runForEach((line) => Queue.offer(lines, new TextDecoder().decode(line))),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        const nextLine = (text: string) =>
+          Queue.take(lines).pipe(Effect.repeat({ until: (line) => line.includes(text) }));
+        const send = (message: { readonly id: number } & Record<string, unknown>) =>
+          host
+            .handleCommandLine(
+              JSON.stringify({ type: "cdp", ...serverTab, message: JSON.stringify(message) }),
+            )
+            .pipe(Effect.andThen(nextLine(`\\"id\\":${message.id}`)));
+        yield* manager.createTab("tab_relayed", { serverTab });
+        yield* manager.registerWebview("tab_relayed", 42);
+        yield* nextLine('"type":"attached"');
+        let sessionId = "t3-preview-page";
+        if (sender === "viewer") {
+          // A viewer's session streams the page; the agent's never does.
+          yield* send({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
+          sessionId = "t3-preview-page-1";
+          yield* send({ id: 2, method: "Page.startScreencast", sessionId });
+        }
+        const key = { type: "rawKeyDown", key: "r", code: "KeyR", modifiers: 4 };
+        yield* send({ id: 3, method: "Input.dispatchKeyEvent", sessionId, params: key });
+        // The key is still held.
+        yield* send({
+          id: 4,
+          method: "Input.dispatchKeyEvent",
+          sessionId,
+          params: { ...key, autoRepeat: true },
+        });
+        yield* Effect.yieldNow;
+
+        expect(preventDefault).toHaveBeenCalledTimes(reloads * 2);
+        expect(preview.reload).toHaveBeenCalledTimes(reloads);
+      }).pipe(Effect.provide(managerLayer()), Effect.scoped),
+  );
+
+  effectIt.effect("does not reload a guest replaced while the refresh chord probed its page", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const replaced = makeFaviconWebContents({ id: 42 });
+        const replacement = makeFaviconWebContents({ id: 43 });
+        const probed = yield* Deferred.make<void>();
+        const stopped = yield* Deferred.make<void>();
+        Object.assign(replaced.webContents, {
+          debugger: {
+            isAttached: () => false,
+            attach: vi.fn(),
+            on: vi.fn(),
+            off: vi.fn(),
+            sendCommand: async (method: string) => {
+              if (method === "Runtime.evaluate") {
+                Deferred.doneUnsafe(probed, Effect.void);
+                await new Promise(() => {});
+              }
+              if (method === "Runtime.terminateExecution") {
+                Deferred.doneUnsafe(stopped, Effect.void);
+              }
+            },
+          },
+        });
+        fromId.mockReturnValue(replaced.webContents);
+        yield* manager.createTab("tab_replaced");
+        yield* manager.registerWebview("tab_replaced", 42);
+        // The control session that probes the page attaches after the guest registers.
+        yield* Effect.yieldNow;
+
+        replaced.listeners.get("before-input-event")!(
+          { preventDefault() {} } as never,
+          { type: "keyDown", key: "r", code: "KeyR", meta: true } as never,
+        );
+        yield* Deferred.await(probed);
+        // As when the webview remounts: the tab gets a new guest while the old page is still busy.
+        fromId.mockReturnValue(replacement.webContents);
+        yield* manager.registerWebview("tab_replaced", 43);
+        yield* TestClock.adjust(1_000);
+        yield* Deferred.await(stopped);
+        yield* Effect.yieldNow;
+
+        expect(replaced.reload).not.toHaveBeenCalled();
+        expect(replacement.reload).not.toHaveBeenCalled();
+      }),
+    ),
+  );
+
   effectIt.effect.each([
     "navigate",
     "reload",

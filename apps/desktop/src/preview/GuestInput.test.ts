@@ -417,5 +417,8 @@ describe("CDP key events as Electron input", () => {
       { type: "rawKeyDown", keyCode: "F12", modifiers: [] },
     ]);
     expect(toKeyboardInputEvents({ type: "rawKeyDown", key: "AudioVolumeUp" })).toEqual([]);
+    expect(
+      toKeyboardInputEvents({ type: "rawKeyDown", key: "r", modifiers: 2, autoRepeat: true }),
+    ).toEqual([{ type: "rawKeyDown", keyCode: "r", modifiers: ["control", "isautorepeat"] }]);
   });
 });

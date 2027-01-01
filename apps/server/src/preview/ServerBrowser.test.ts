@@ -2196,6 +2196,16 @@ it.effect(
         expect(contexts[0]!.page.viewportSize()).toEqual({ width: 1000, height: 700 });
 
         yield* viewer.input({ type: "key", action: "down", key: "Control", code: "ControlLeft" });
+        // A held key sends further downs; the page and the desktop's shortcuts need to tell.
+        yield* viewer.input({ type: "key", action: "down", key: "Control", code: "ControlLeft" });
+        expect(
+          session.send.mock.calls.flatMap(([method, input]) => {
+            const sent = input as { key?: string; autoRepeat?: boolean } | undefined;
+            return method === "Input.dispatchKeyEvent" && sent?.key === "Control"
+              ? [sent.autoRepeat]
+              : [];
+          }),
+        ).toEqual([undefined, true]);
         yield* viewer.input({ type: "key", action: "up", key: "Control", code: "ControlLeft" });
         yield* viewer.input({
           type: "mouse",

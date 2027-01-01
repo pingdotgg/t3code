@@ -1733,11 +1733,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         return;
       }
       if (isPreviewRefreshShortcut(input, hostPlatform)) {
+        const relayed = browserHost.relayedPress(wc);
+        // An agent's key is the page's. A viewer on another device types without this window's focus.
+        if (relayed === "agent" || (relayed === null && !holdsKeyboardFocus(wc))) return;
         event.preventDefault();
+        if (input.isAutoRepeat) return;
         runFork(
           leaveBusyPage(wc).pipe(
-            Effect.andThen(
+            Effect.andThen(Ref.get(attachedRef)),
+            Effect.andThen((attached) =>
               attempt({ operation: "shortcut.refresh", tabId, webContentsId: wc.id }, () => {
+                // The probe can outlast the guest: a replaced one no longer shows this tab.
+                if (attached.get(wc.id)?.attachmentId !== attachmentId || wc.isDestroyed()) return;
                 leavingGuests.add(wc.id);
                 wc.reload();
               }),

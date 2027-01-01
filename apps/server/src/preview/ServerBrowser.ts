@@ -3893,6 +3893,8 @@ const make = Effect.gen(function* () {
           key,
           code,
           modifiers,
+          // A held key arrives as further downs; pages and the desktop's shortcuts tell them apart.
+          ...(viewer.pressedKeys.has(code || key) ? { autoRepeat: true } : {}),
           ...(text ? { text, unmodifiedText: text } : {}),
           ...command,
           windowsVirtualKeyCode: num(
