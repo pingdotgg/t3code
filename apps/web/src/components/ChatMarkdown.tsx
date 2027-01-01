@@ -2311,18 +2311,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
 
     const language = extractFenceLanguage(codeBlock.className);
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node, text));
+    const plainCode = <pre {...props}>{children}</pre>;
     const highlightedCode = (
       <RenderErrorBoundary
         resetKeys={[codeBlock.code, language, diffThemeName, isStreaming]}
-        fallback={<pre {...props}>{children}</pre>}
+        fallback={plainCode}
       >
-        <Suspense
-          fallback={
-            <pre {...props} className="invisible" aria-hidden>
-              {children}
-            </pre>
-          }
-        >
+        <Suspense fallback={plainCode}>
           <SuspenseShikiCodeBlock
             className={codeBlock.className}
             code={codeBlock.code}

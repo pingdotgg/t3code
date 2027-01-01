@@ -2,7 +2,7 @@ import { INLINE_CODE_POSITION_PATTERN } from "@t3tools/shared/markdownLinks";
 import { useGT } from "gt-react";
 import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
-import React, { use, useEffect, useState, type ReactNode } from "react";
+import React, { useEffect, useState, type ReactNode } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -12,7 +12,7 @@ import {
   highlightCodeToHast,
 } from "../../lib/incrementalHighlighting";
 import { LRUCache } from "../../lib/lruCache";
-import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
+import { useSyntaxHighlighter } from "../../lib/syntaxHighlighting";
 import { cn } from "../../lib/utils";
 import {
   hasSpecificPierreIconForFileName,
@@ -346,7 +346,7 @@ function UncachedShikiCodeBlock({
   isStreaming,
   preserveLines,
 }: UncachedShikiCodeBlockProps) {
-  const highlighter = use(getSyntaxHighlighterPromise(language));
+  const highlighter = useSyntaxHighlighter(language);
   const incrementalHighlight = preserveLines
     ? createIncrementalHighlightedDocument(highlighter, language, themeName)
     : null;

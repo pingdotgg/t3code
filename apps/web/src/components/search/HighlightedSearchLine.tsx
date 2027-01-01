@@ -1,10 +1,10 @@
 import { getFiletypeFromFileName } from "@pierre/diffs";
 import type { ProjectContentMatch } from "@t3tools/contracts/project";
 import { splitMatchedLine } from "@t3tools/client-runtime/project-content-search";
-import { memo, Suspense, use, type CSSProperties } from "react";
+import { memo, Suspense, type CSSProperties } from "react";
 
 import { useDiffThemeName, type DiffThemeName } from "~/lib/diffRendering";
-import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
+import { useSyntaxHighlighter } from "~/lib/syntaxHighlighting";
 
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 
@@ -59,7 +59,7 @@ function HighlightedTokens(props: {
 }
 
 function firstLineTokens(
-  highlighter: Awaited<ReturnType<typeof getSyntaxHighlighterPromise>>,
+  highlighter: ReturnType<typeof useSyntaxHighlighter>,
   line: string,
   language: string,
   theme: DiffThemeName,
@@ -78,7 +78,7 @@ function SyntaxHighlightedTokens(props: {
   readonly theme: "light" | "dark";
 }) {
   const theme = useDiffThemeName(props.theme);
-  const highlighter = use(getSyntaxHighlighterPromise(props.language));
+  const highlighter = useSyntaxHighlighter(props.language);
   const tokens = firstLineTokens(highlighter, props.line, props.language, theme);
 
   return tokens ? (

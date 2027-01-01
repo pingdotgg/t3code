@@ -5,7 +5,31 @@ import { render } from "../../../test/render";
 import "../../index.css";
 
 import { ensureClientSettingsHydrated } from "../../hooks/useSettings";
+import { DIFF_THEME_NAMES } from "../../lib/diffRendering";
+import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./MarkdownCodeBlock";
+
+it("highlights a new language without mounting a fallback once the engine is ready", async () => {
+  await getSyntaxHighlighterPromise("typescript");
+  const fallback = vi.fn();
+  const language = "python";
+  await using screen = await render(
+    <Suspense fallback={<pre ref={fallback} />}>
+      <SuspenseShikiCodeBlock
+        className={`language-${language}`}
+        code="print(42)"
+        themeName={DIFF_THEME_NAMES.light}
+        isStreaming={false}
+      />
+    </Suspense>,
+    { router: false },
+  );
+
+  expect(fallback).not.toHaveBeenCalled();
+  expect(screen.container.querySelector(".chat-markdown-shiki code")?.textContent).toBe(
+    "print(42)",
+  );
+});
 
 it("copies a fenced command without the fence's closing newline", async () => {
   await ensureClientSettingsHydrated();
