@@ -68,6 +68,7 @@ import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
+import type { EnvironmentPullRequestEntry } from "../pullRequestListMerge.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
@@ -735,7 +736,7 @@ export function editHeldPullRequestListEntries<Entry extends PullRequestListEntr
   return changed ? shown : entries;
 }
 
-export function heldPullRequestListEntriesAtom<Entry extends PullRequestListEntry>(
+function heldPullRequestListEntriesAtom<Entry extends PullRequestListEntry>(
   environmentId: EnvironmentId,
   input: PullRequestListInput,
   entries: ReadonlyArray<Entry>,
@@ -747,6 +748,88 @@ export function heldPullRequestListEntriesAtom<Entry extends PullRequestListEntr
     edit: editPullRequestListEntries<Entry>,
     patch: patchPullRequestListEntries<Entry>,
   })({ environmentId, input });
+}
+
+type HeldRows = ReadonlyMap<string, EnvironmentPullRequestEntry>;
+
+const heldRowReaders = new WeakMap<
+  EnvironmentPullRequestEntry,
+  { readonly rows: Atom.Atom<HeldRows>; readonly key: string }
+>();
+
+/** Equal for the references `samePullRequest` matches. */
+function heldRowKey(entry: PullRequestRef): string {
+  return JSON.stringify([
+    entry.projectId,
+    entry.host?.toLowerCase(),
+    entry.repository.toLowerCase(),
+    entry.number,
+    entry.expectedAccountId,
+  ]);
+}
+
+function heldRowsAtom(environmentId: EnvironmentId, held: HeldRows): Atom.Atom<HeldRows> {
+  const reader = heldPullRequestListEntriesAtom(
+    environmentId,
+    // Every state, so a row that leaves one listing still takes the reply that brings it back.
+    { state: "all" },
+    Array.from(held.values()),
+  );
+  return Atom.make((get) => {
+    const previous = Option.getOrElse(get.self<HeldRows>(), () => held);
+    const rows = AsyncResult.getOrElse(get(reader), () => []);
+    return new Map(
+      rows.map((row) => {
+        const key = heldRowKey(row);
+        const before = previous.get(key);
+        // A reply that moves rows can copy the unchanged ones; lists compare them by identity.
+        return [key, before !== undefined && sameData(before, row) ? before : row];
+      }),
+    );
+  });
+}
+
+/**
+ * Held rows with edits in flight, accepted edits and action replies applied, without the rows that
+ * left the listing. Rows first read together share a reader, and each row object keeps its reader
+ * across filters, refreshes and appended pages.
+ */
+export function readHeldPullRequestListEntries(
+  get: <A>(atom: Atom.Atom<A>) => A,
+  input: PullRequestListInput,
+  entries: ReadonlyArray<EnvironmentPullRequestEntry>,
+): ReadonlyArray<EnvironmentPullRequestEntry> {
+  const batches: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly rows: Map<string, EnvironmentPullRequestEntry>;
+  }> = [];
+  for (const entry of new Set(entries)) {
+    if (heldRowReaders.has(entry)) continue;
+    const { environmentId } = entry;
+    const key = heldRowKey(entry);
+    // A second copy of a pull request reads apart.
+    let batch = batches.find(
+      (candidate) => candidate.environmentId === environmentId && !candidate.rows.has(key),
+    );
+    if (batch === undefined) {
+      batch = { environmentId, rows: new Map() };
+      batches.push(batch);
+    }
+    batch.rows.set(key, entry);
+  }
+  for (const batch of batches) {
+    const rows = heldRowsAtom(batch.environmentId, batch.rows);
+    for (const [key, entry] of batch.rows) heldRowReaders.set(entry, { rows, key });
+  }
+  const read = new Map<Atom.Atom<HeldRows>, HeldRows>();
+  const rows = entries.flatMap((entry) => {
+    const reader = heldRowReaders.get(entry);
+    if (reader === undefined) return [];
+    const held = read.get(reader.rows) ?? get(reader.rows);
+    read.set(reader.rows, held);
+    return held.get(reader.key) ?? [];
+  });
+  return editHeldPullRequestListEntries(input, rows, () => []);
 }
 
 function patchListWithReply(

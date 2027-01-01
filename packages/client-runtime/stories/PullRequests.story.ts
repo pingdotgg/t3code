@@ -1240,6 +1240,91 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       },
     );
 
+    it.effect("keeps each held row apart through refused, accepted and reversed actions", () => {
+      const act = (number: number, action: "close" | "reopen" | "ready", fork?: string) =>
+        PullRequests.mutate(
+          ORIGIN_HOST,
+          "runAction",
+          { ...ACTION_REFERENCE, number, action },
+          fork === undefined ? undefined : { fork },
+        );
+      const reply = (number: number, state: "open" | "closed", updatedAt: string) =>
+        PullRequests.configureHost(ORIGIN_HOST, {
+          actionReply: {
+            ...ACTION_REPLY,
+            number,
+            title: `Row ${number}`,
+            state,
+            isDraft: false,
+            updatedAt,
+          },
+        });
+      const shown = (...titles: ReadonlyArray<string>) =>
+        PullRequests.expectEntries(
+          "shown",
+          titles.map((title) => ({ title })),
+        );
+      const input = { state: "open", filters: { draft: "hide" } } as const;
+
+      return Story.make({
+        name: "pr-held-rows-share-a-reader",
+        hosts: [ORIGIN_HOST],
+      })(
+        ...connectOrigin({ refreshStream: "silent", runActionReply: "summary-reply" }),
+        PullRequests.openClient({
+          clearCache: true,
+          trackHeld: {
+            listInput: { state: "open" },
+            initialEntries: [1, 2, 3, 4].map((number) =>
+              makeListEntry({
+                number,
+                title: `Row ${number}`,
+                state: "open",
+                isDraft: number === 4,
+                updatedAt: "2026-07-01T00:00:00Z",
+              }),
+            ),
+          },
+        }),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "retainedList", as: "shown", input }]),
+        shown("Row 1", "Row 2", "Row 3"),
+        PullRequests.mutate(ORIGIN_HOST, "update", {
+          ...ACTION_REFERENCE,
+          number: 2,
+          title: "Edited",
+        }),
+        shown("Row 1", "Edited", "Row 3"),
+
+        PullRequests.configureHost(ORIGIN_HOST, {
+          gate: "mutations",
+          failMutation: new PullRequestOperationError({
+            operation: "runAction",
+            detail: "Close refused.",
+          }),
+        }),
+        act(1, "close", "closing"),
+        PullRequests.awaitHostGate(ORIGIN_HOST, "mutation"),
+        shown("Edited", "Row 3"),
+        PullRequests.releaseHostGate(ORIGIN_HOST, "mutation"),
+        PullRequests.joinFork("closing"),
+        shown("Row 1", "Edited", "Row 3"),
+
+        PullRequests.configureHost(ORIGIN_HOST, { gate: null, failMutation: null }),
+        reply(1, "closed", "2026-07-03T00:00:00Z"),
+        act(1, "close"),
+        shown("Edited", "Row 3"),
+        // The filter hid this row while its siblings changed.
+        reply(4, "open", "2026-07-03T00:00:00Z"),
+        act(4, "ready"),
+        shown("Edited", "Row 3", "Row 4"),
+        // The closed row takes the reply that reopens it, even with the list off screen.
+        PullRequests.unmount("shown"),
+        reply(1, "open", "2026-07-04T00:00:00Z"),
+        act(1, "reopen"),
+        shown("Row 1", "Edited", "Row 3", "Row 4"),
+      );
+    });
+
     it.effect("keeps optimistic closed state in checks panel while re-read remains pending", () =>
       Story.make({
         name: "pr-optimistic-checks-panel",
