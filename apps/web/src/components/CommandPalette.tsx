@@ -1221,9 +1221,7 @@ function OpenCommandPaletteDialog(props: {
       !currentView?.initialQuery &&
       currentView?.groups[0]?.value.startsWith("sources:") !== true
     ) {
-      viewGeneration.current += 1;
-      addProjectSubmission.current = null;
-      latestProjectOpen.delete(addProjectDraftId);
+      if (addProjectEnvironmentId !== defaultAddProjectEnvironmentId) leaveBrowseEnvironment();
       setAddProjectEnvironmentId(null);
     }
     setQuery(resolvedQuery);
@@ -2325,6 +2323,14 @@ function OpenCommandPaletteDialog(props: {
   // would fail on the claimed folder and supersede the add that succeeds.
   const addProjectSubmission = useRef<AddProjectSubmission | null>(null);
   const pendingAddProjects = useRef(new Map<string, AddProjectSubmission>());
+  /** An add still pending on the machine being left finishes without opening its project. */
+  function leaveBrowseEnvironment(): void {
+    viewGeneration.current += 1;
+    // Without an add from this palette, the claim belongs to a clone or an earlier palette.
+    if (addProjectSubmission.current === null) return;
+    addProjectSubmission.current = null;
+    latestProjectOpen.delete(addProjectDraftId);
+  }
   const handleAddProjectForEnvironment = async (
     input: AddProjectInput,
     closeProjectView = captureProjectViewClose(),
@@ -3026,9 +3032,7 @@ function OpenCommandPaletteDialog(props: {
       targetInitialQuery: getAddProjectInitialQueryForEnvironment(nextEnvironmentId),
       targetCwd: getBrowseCwdForEnvironment(nextEnvironmentId),
     });
-    viewGeneration.current += 1;
-    addProjectSubmission.current = null;
-    latestProjectOpen.delete(addProjectDraftId);
+    leaveBrowseEnvironment();
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
     setHighlightedItemValue(null);

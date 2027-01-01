@@ -193,7 +193,6 @@ export function RemoteRepositorySummary(props: {
   );
 }
 
-/** Switches the active environment while browsing folders outside the folder listbox. */
 export function BrowseEnvironmentSwitcher(props: {
   readonly options: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -226,7 +225,7 @@ export function BrowseEnvironmentSwitcher(props: {
             onClick={() => props.onSelect(option.environmentId)}
           >
             <EnvironmentMachineIcon kind={option.machine} aria-hidden />
-            <span className="truncate">{option.label}</span>
+            <bdi>{option.label}</bdi>
           </Button>
         );
       })}

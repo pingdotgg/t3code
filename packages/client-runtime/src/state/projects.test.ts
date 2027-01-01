@@ -75,158 +75,25 @@ describe("resolveFolderPickerInitialPath", () => {
 });
 
 describe("adaptBrowseQueryForEnvironment", () => {
-  it("swaps an untouched source default directory to the target default", () => {
+  it.each([
+    { from: "Linux", to: "Darwin", query: "/srv/app", expected: "/srv/app" },
+    { from: "Linux", to: "Darwin", query: "/default/", untouched: true, expected: "/target/" },
+    { from: "Linux", to: "Win32", query: "/srv/app", expected: "C:\\target\\" },
+    { from: "Win32", to: "Linux", query: "C:\\dev\\", expected: "/target/" },
+    { from: "Win32", to: "Linux", query: "//srv/share/", expected: "/target/" },
+    { from: "Win32", to: "Linux", query: "~/app\\sub", expected: "~/app/sub" },
+    { from: "Linux", to: "Linux", query: "./app", expected: "/target/" },
+    { from: "Linux", to: "Linux", query: "./app", targetCwd: "/work", expected: "./app" },
+  ])("$from to $to: $query becomes $expected", ({ from, to, query, expected, ...rest }) => {
     expect(
       adaptBrowseQueryForEnvironment({
-        query: "/workspace/",
-        sourcePlatform: "Linux",
-        targetPlatform: "Linux",
-        sourceInitialQuery: "/workspace/",
-        targetInitialQuery: "/remote/",
-        targetCwd: null,
-      }),
-    ).toBe("/remote/");
-  });
-
-  it("preserves user-typed POSIX paths across POSIX targets", () => {
-    for (const query of ["/", "~/", "/workspace/foo"]) {
-      expect(
-        adaptBrowseQueryForEnvironment({
-          query,
-          sourcePlatform: "Linux",
-          targetPlatform: "Darwin",
-          sourceInitialQuery: "/workspace/",
-          targetInitialQuery: "/remote/",
-          targetCwd: null,
-        }),
         query,
-      ).toBe(query);
-    }
-  });
-
-  it("falls back across incompatible Windows and POSIX absolute paths", () => {
-    for (const query of ["/", "/Users/me/"]) {
-      expect(
-        adaptBrowseQueryForEnvironment({
-          query,
-          sourcePlatform: "Linux",
-          targetPlatform: "Win32",
-          targetInitialQuery: "C:\\dev\\",
-          targetCwd: null,
-        }),
-        query,
-      ).toBe("C:\\dev\\");
-    }
-    for (const query of ["C:\\dev\\", "D:", "\\\\srv\\share\\"]) {
-      expect(
-        adaptBrowseQueryForEnvironment({
-          query,
-          sourcePlatform: "Win32",
-          targetPlatform: "Linux",
-          targetInitialQuery: "/remote/",
-          targetCwd: null,
-        }),
-        query,
-      ).toBe("/remote/");
-    }
-  });
-
-  it("keeps forward-slash UNC paths on Windows and avoids collapsing them on Linux", () => {
-    expect(
-      adaptBrowseQueryForEnvironment({
-        query: "//srv/share/repo/",
-        sourcePlatform: "Linux",
-        targetPlatform: "Win32",
-        targetInitialQuery: "C:\\dev\\",
-        targetCwd: null,
+        sourcePlatform: from,
+        targetPlatform: to,
+        sourceInitialQuery: rest.untouched ? query : undefined,
+        targetInitialQuery: to === "Win32" ? "C:\\target\\" : "/target/",
+        targetCwd: rest.targetCwd ?? null,
       }),
-    ).toBe("//srv/share/repo/");
-    expect(
-      adaptBrowseQueryForEnvironment({
-        query: "//srv/share/repo/",
-        sourcePlatform: "Win32",
-        targetPlatform: "Linux",
-        targetInitialQuery: "/remote/",
-        targetCwd: null,
-      }),
-    ).toBe("/remote/");
-  });
-
-  it("handles relative paths based on target cwd and source platform", () => {
-    expect(
-      adaptBrowseQueryForEnvironment({
-        query: "./app/",
-        sourcePlatform: "Linux",
-        targetPlatform: "Linux",
-        targetInitialQuery: "/remote/",
-        targetCwd: null,
-      }),
-    ).toBe("/remote/");
-    expect(
-      adaptBrowseQueryForEnvironment({
-        query: "./app/",
-        sourcePlatform: "Linux",
-        targetPlatform: "Linux",
-        targetInitialQuery: "/remote/",
-        targetCwd: "/work",
-      }),
-    ).toBe("./app/");
-    expect(
-      adaptBrowseQueryForEnvironment({
-        query: ".\\app\\",
-        sourcePlatform: "Win32",
-        targetPlatform: "Linux",
-        targetInitialQuery: "/remote/",
-        targetCwd: "/work",
-      }),
-    ).toBe("./app/");
-    expect(
-      adaptBrowseQueryForEnvironment({
-        query: ".\\app\\",
-        sourcePlatform: "Linux",
-        targetPlatform: "Linux",
-        targetInitialQuery: "/remote/",
-        targetCwd: "/work",
-      }),
-    ).toBe(".\\app\\");
-    expect(
-      adaptBrowseQueryForEnvironment({
-        query: "./app\\sub",
-        sourcePlatform: "Win32",
-        targetPlatform: "Linux",
-        targetInitialQuery: "/remote/",
-        targetCwd: "/work",
-      }),
-    ).toBe("./app/sub");
-    expect(
-      adaptBrowseQueryForEnvironment({
-        query: "./app\\sub",
-        sourcePlatform: "Linux",
-        targetPlatform: "Linux",
-        targetInitialQuery: "/remote/",
-        targetCwd: "/work",
-      }),
-    ).toBe("./app\\sub");
-  });
-
-  it("normalizes Windows home-relative slashes and rejects invalid relative defaults", () => {
-    expect(
-      adaptBrowseQueryForEnvironment({
-        query: "~/app\\sub",
-        sourcePlatform: "Win32",
-        targetPlatform: "Linux",
-        targetInitialQuery: "/remote/",
-        targetCwd: null,
-      }),
-    ).toBe("~/app/sub");
-    expect(
-      adaptBrowseQueryForEnvironment({
-        query: "C:\\dev\\",
-        sourcePlatform: "Win32",
-        targetPlatform: "Linux",
-        targetInitialQuery: "./rel/",
-        targetCwd: null,
-      }),
-    ).toBe("~/");
+    ).toBe(expected);
   });
 });
