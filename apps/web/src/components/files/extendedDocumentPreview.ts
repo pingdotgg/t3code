@@ -1162,7 +1162,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     else run += escape(decoder.decode(encoded.subarray(0, encodedLength)));
     encodedLength = 0;
   };
-  const flush = (preserveCase = false) => {
+  // Whether the open run holds Symbol glyphs that \caps must leave alone.
+  let preserveCase = false;
+  const flush = () => {
     decodeBytes();
     checkLength();
     if (!run) return;
@@ -1179,8 +1181,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (state.script) span = `<${state.script}>${span}</${state.script}>`;
     html += span;
     run = "";
+    preserveCase = false;
   };
-  const emit = (value: string, skip = hidden()) => {
+  const setPreserveCase = (preserve: boolean) => {
+    if (preserve === preserveCase) return;
+    flush();
+    preserveCase = preserve;
+  };
+  const emit = (value: string, skip = hidden(), preserve = false) => {
     if (fallback > 0) {
       fallback--;
       return;
@@ -1192,6 +1200,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       holdLine(value);
       return;
     }
+    setPreserveCase(preserve);
     decodeBytes();
     run += escape(value);
     checkLength();
@@ -1211,6 +1220,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     else if (fallback > 0) fallback--;
     else if (!hidden()) {
       startParagraph();
+      setPreserveCase(false);
       encoded[encodedLength++] = value;
     }
   };
@@ -1487,11 +1497,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         if (code !== 0x2028 && code !== 0x2029) {
           const bullet = state.listText && RTF_LIST_BULLETS.get(code);
           const symbol = bullet ? undefined : symbolCharacter(code);
-          if (symbol && state.caps && !isSymbolFont()) {
-            flush();
-            emit(symbol);
-            flush(true);
-          } else emit(bullet || symbol || String.fromCharCode(code));
+          emit(
+            bullet || symbol || String.fromCharCode(code),
+            hidden(),
+            symbol !== undefined && state.caps && !isSymbolFont(),
+          );
         } else if (!hidden()) {
           flush();
           startParagraph();
@@ -1554,6 +1564,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       textRun.test(source);
       if (!hidden()) {
         startParagraph();
+        setPreserveCase(false);
         encoded.set(input.subarray(i - 1, textRun.lastIndex), encodedLength);
         encodedLength += textRun.lastIndex - i + 1;
       }
