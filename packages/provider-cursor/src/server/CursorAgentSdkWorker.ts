@@ -1,3 +1,4 @@
+import type { ToolApprovalDecision, ToolApprovalRequest } from "@cursor/sdk";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -17,6 +18,7 @@ import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import {
   type CursorWorkerMessage,
   type CursorWorkerRequest,
+  type CursorWorkerResponsePayload,
   type SerializedRunnerFailure,
   decodeWorkerFrame,
   encodeWorkerFrame,
@@ -25,6 +27,7 @@ import {
 } from "./CursorAgentSdkWorkerProtocol.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { runCursorTextGenerationInProcess } from "./textGeneration.ts";
+import { CURSOR_STORE_HOME_ENV } from "./workerEnvironment.ts";
 
 const CLOSE_GRACE = Duration.seconds(3);
 
@@ -52,6 +55,7 @@ function exitFailure(
 /** Runs the Cursor SDK worker loop over Effect's `Stdio` service until `close` or stdin EOF. */
 const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(function* (options?: {
   readonly shutdownSignal?: Deferred.Deferred<void>;
+  readonly storeHome?: string | undefined;
 }) {
   const stdio = yield* Stdio.Stdio;
   const cursorSdk = yield* CursorSdk.CursorSdk;
@@ -73,6 +77,11 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
   const sessions = new Map<number, CursorAgentSdk.CursorAgentSdkSession>();
   const openingSessionIds = new Set<number>();
   const pendingClosedSessionIds = new Set<number>();
+  // Closing a fork that is still opening stops its copy and removes it.
+  const openingForks = new Map<
+    number,
+    Fiber.Fiber<CursorAgentSdk.CursorAgentSdkSession, CursorAgentSdk.CursorAgentSdkRunnerError>
+  >();
   // Other sessions keep the worker alive, so an abandoned generation must be interrupted here.
   const textGenerations = new Map<number, Fiber.Fiber<unknown, unknown>>();
   const activeRuns = new Map<
@@ -80,6 +89,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     { readonly sessionId: number; readonly run: CursorAgentSdk.CursorAgentSdkRun }
   >();
   const backgroundShellStops = new Map<string, () => void>();
+  const goalAnswers = new Map<number, Deferred.Deferred<boolean>>();
   const startingSends = new Map<
     number,
     {
@@ -88,6 +98,9 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
       readonly promptConfirmed: Deferred.Deferred<void>;
     }
   >();
+  // Keyed by send and approval, so an answer reaches only the run that asked.
+  const pendingApprovals = new Map<string, Deferred.Deferred<ToolApprovalDecision>>();
+  let nextApprovalId = 0;
   const sessionIdByOptions = new WeakMap<object, number>();
   let shuttingDown = false;
 
@@ -104,11 +117,12 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           });
         }
       });
-  });
+  }, options?.storeHome);
 
   // Untraced: called from closeSession/close/shutdown handlers that already carry spans.
   const closeSession = Effect.fnUntraced(function* (
     sessionId: number,
+    discard = false,
   ): Effect.fn.Return<Exit.Exit<void, CursorAgentSdk.CursorAgentSdkRunnerError>> {
     const shellPrefix = `${sessionId}:`;
     for (const key of backgroundShellStops.keys()) {
@@ -116,6 +130,20 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     }
     if (openingSessionIds.has(sessionId)) {
       pendingClosedSessionIds.add(sessionId);
+    }
+    const fork = openingForks.get(sessionId);
+    if (fork !== undefined) {
+      openingForks.delete(sessionId);
+      // Waited for, so the worker does not exit before the copy is gone.
+      yield* Fiber.interrupt(fork).pipe(
+        Effect.andThen(Fiber.await(fork)),
+        Effect.flatMap((exit) =>
+          Exit.isSuccess(exit) ? (exit.value.discard ?? exit.value.close) : Effect.void,
+        ),
+        Effect.timeoutOption(CLOSE_GRACE),
+        Effect.ignore,
+      );
+      return Exit.void;
     }
     const current = sessions.get(sessionId);
     sessions.delete(sessionId);
@@ -131,7 +159,8 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     if (current === undefined) {
       return Exit.void;
     }
-    const closeExit = yield* Effect.exit(current.close.pipe(Effect.timeoutOption(CLOSE_GRACE)));
+    const close = discard ? (current.discard ?? current.close) : current.close;
+    const closeExit = yield* Effect.exit(close.pipe(Effect.timeoutOption(CLOSE_GRACE)));
     return Exit.isFailure(closeExit) ? closeExit : Exit.void;
   });
 
@@ -141,6 +170,19 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     return yield* Effect.forEach(ids, (sessionId) => closeSession(sessionId), {
       concurrency: "unbounded",
     });
+  });
+
+  // Untraced: the open it wraps carries the span.
+  const openSession = Effect.fnUntraced(function* (
+    req: { readonly id: number; readonly forkFrom?: unknown },
+    open: ReturnType<typeof runner.open>,
+  ) {
+    if (req.forkFrom === undefined) return yield* Effect.exit(open);
+    const fiber = yield* Effect.forkIn(open, workerScope);
+    openingForks.set(req.id, fiber);
+    const exit = yield* Fiber.await(fiber);
+    // closeSession took the fork over and discards it even if it finished first.
+    return openingForks.delete(req.id) || Exit.isFailure(exit) ? exit : Exit.interrupt();
   });
 
   // Untraced: dispatches one decoded worker request; inner runner operations carry spans.
@@ -161,11 +203,13 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
       case "open": {
         openingSessionIds.add(req.id);
         sessionIdByOptions.set(req.options, req.id);
-        const exit = yield* Effect.exit(
+        const exit = yield* openSession(
+          req,
           runner.open({
             operation: req.operation,
             ...(req.agentId === undefined ? {} : { agentId: req.agentId }),
             ...(req.storeCwd === undefined ? {} : { storeCwd: req.storeCwd }),
+            ...(req.forkFrom === undefined ? {} : { forkFrom: req.forkFrom }),
             options: req.options,
             threadId: req.threadId,
             providerSessionId: req.providerSessionId,
@@ -188,7 +232,10 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           return;
         }
         if (pendingClosedSessionIds.delete(req.id)) {
-          yield* exit.value.close.pipe(Effect.timeoutOption(CLOSE_GRACE), Effect.ignore);
+          yield* (exit.value.discard ?? exit.value.close).pipe(
+            Effect.timeoutOption(CLOSE_GRACE),
+            Effect.ignore,
+          );
           const aborted = Object.assign(new Error("Cursor session was closed while opening."), {
             name: "AbortError",
           });
@@ -205,7 +252,10 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           type: "response",
           id: req.id,
           ok: true,
-          result: { agentId: exit.value.agentId },
+          result: {
+            agentId: exit.value.agentId,
+            editsRequestContext: exit.value.editsRequestContext === true,
+          },
         });
         return;
       }
@@ -236,12 +286,31 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
             ...(req.options === undefined ? {} : { options: req.options }),
             ...(req.summarize === undefined ? {} : { summarize: req.summarize }),
             ...(req.resume === undefined ? {} : { resume: req.resume }),
+            ...(req.requestContext === undefined ? {} : { requestContext: req.requestContext }),
             onDelta: (update) =>
               Effect.sync(() => {
                 if (sessions.has(req.sessionId) && !start.signal.aborted) {
                   writeMessage({ type: "delta", sendId: req.id, update });
                 }
               }),
+            ...(req.toolApproval === true
+              ? {
+                  onToolApproval: (request: ToolApprovalRequest) =>
+                    Effect.suspend(() => {
+                      if (!sessions.has(req.sessionId) || start.signal.aborted) {
+                        return Effect.succeed(CursorAgentSdk.CURSOR_TOOL_APPROVAL_UNAVAILABLE);
+                      }
+                      const approvalId = ++nextApprovalId;
+                      const key = `${req.id}:${approvalId}`;
+                      const answer = Deferred.makeUnsafe<ToolApprovalDecision>();
+                      pendingApprovals.set(key, answer);
+                      writeMessage({ type: "toolApproval", sendId: req.id, approvalId, request });
+                      return Deferred.await(answer).pipe(
+                        Effect.ensuring(Effect.sync(() => pendingApprovals.delete(key))),
+                      );
+                    }),
+                }
+              : {}),
             onStartupPhase: (phase) =>
               Effect.sync(() => {
                 if (startingSends.has(req.id) && !start.signal.aborted) {
@@ -253,6 +322,17 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
                   onPromptReady: Effect.sync(() =>
                     writeMessage({ type: "promptReady", sendId: req.id }),
                   ).pipe(Effect.andThen(Deferred.await(promptConfirmed))),
+                }
+              : {}),
+            ...(req.controlGoal === true
+              ? {
+                  onGoal: (goal, continuing) =>
+                    Effect.suspend(() => {
+                      const answer = Deferred.makeUnsafe<boolean>();
+                      if (continuing) goalAnswers.set(req.id, answer);
+                      writeMessage({ type: "goal", sendId: req.id, goal, continuing });
+                      return continuing ? Deferred.await(answer) : Effect.succeed(false);
+                    }),
                 }
               : {}),
             ...(req.listenBackgroundShells === true
@@ -320,6 +400,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           Effect.tap((waitExit) =>
             Effect.sync(() => {
               activeRuns.delete(req.id);
+              goalAnswers.delete(req.id);
               if (Exit.isFailure(waitExit)) {
                 writeMessage({
                   type: "runDone",
@@ -347,6 +428,36 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
         const starting = startingSends.get(req.sendId);
         if (starting !== undefined) yield* Deferred.succeed(starting.promptConfirmed, undefined);
         writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        return;
+      }
+
+      case "answerToolApproval": {
+        const answer = pendingApprovals.get(`${req.sendId}:${req.approvalId}`);
+        if (answer !== undefined) yield* Deferred.succeed(answer, req.decision);
+        writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        return;
+      }
+
+      case "answerGoal": {
+        const answer = goalAnswers.get(req.sendId);
+        goalAnswers.delete(req.sendId);
+        if (answer !== undefined) yield* Deferred.succeed(answer, req.proceed);
+        writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        return;
+      }
+
+      case "readGoal":
+      case "clearGoal": {
+        const read: Effect.Effect<
+          CursorWorkerResponsePayload,
+          CursorAgentSdk.CursorAgentSdkRunnerError
+        > = sessions.get(req.sessionId)?.[req.type] ?? Effect.succeed(null);
+        const exit = yield* Effect.exit(read);
+        writeMessage(
+          Exit.isFailure(exit)
+            ? { type: "response", id: req.id, ok: false, error: exitFailure("agent.goal", exit) }
+            : { type: "response", id: req.id, ok: true, result: exit.value },
+        );
         return;
       }
 
@@ -489,7 +600,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           });
           return;
         }
-        writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        writeMessage({ type: "response", id: req.id, ok: true, result: exit.value });
         return;
       }
 
@@ -536,7 +647,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
       }
 
       case "closeSession": {
-        const exit = yield* closeSession(req.sessionId);
+        const exit = yield* closeSession(req.sessionId, req.discard);
         writeMessage(
           Exit.isFailure(exit)
             ? { type: "response", id: req.id, ok: false, error: exitFailure("agent.close", exit) }
@@ -621,6 +732,8 @@ export async function runCursorSdkWorker(
   platformLayer: Layer.Layer<FileSystem.FileSystem | Path.Path | Stdio.Stdio>,
 ): Promise<void> {
   scrubCursorWorkerEnvironment(process.env);
+  const storeHome = process.env[CURSOR_STORE_HOME_ENV];
+  delete process.env[CURSOR_STORE_HOME_ENV];
 
   // Reserve fd 1 exclusively for NDJSON frames; redirect stray SDK logs to stderr.
   const rawStdoutWrite = process.stdout.write.bind(process.stdout);
@@ -669,7 +782,7 @@ export async function runCursorSdkWorker(
             process.off("SIGINT", onSignal);
           }),
       );
-      yield* runCursorSdkWorkerWithStdio({ shutdownSignal });
+      yield* runCursorSdkWorkerWithStdio({ shutdownSignal, storeHome });
     }),
   ).pipe(
     Effect.provide(

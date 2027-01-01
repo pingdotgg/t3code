@@ -1,6 +1,8 @@
 import type { RunResult } from "@cursor/sdk";
+import { ChatAttachmentId, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { CursorSettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -11,7 +13,7 @@ import * as Schema from "effect/Schema";
 import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, vi } from "vite-plus/test";
 
-import { makeCursorTextGeneration } from "./textGeneration.ts";
+import { makeCursorTextGeneration, runCursorTextGenerationInProcess } from "./textGeneration.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 
 const cursorSdkMock = vi.hoisted(() => ({
@@ -33,22 +35,32 @@ vi.mock("./sdk.ts", () => ({
   loadCursorSdk: () => ({
     Agent: { create: cursorSdkMock.create },
     createAgentPlatform: vi.fn(),
+    emptyFs: () => ({}),
   }),
   loadCursorSqlite: () => ({ SqliteLocalAgentStore: { open: cursorSdkMock.storeOpen } }),
 }));
 
+const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 let hasCustomPolicy = false;
+let customPolicyPaths: ReadonlySet<string> | undefined;
 const layerFs = FileSystem.layerNoop({
-  exists: () => Effect.succeed(hasCustomPolicy),
+  exists: (filePath) =>
+    Effect.succeed(customPolicyPaths ? customPolicyPaths.has(filePath) : hasCustomPolicy),
   makeTempDirectoryScoped: () => Effect.succeed("/isolated-text-generation"),
+  makeDirectory: () => Effect.void,
+  readFile: (path) =>
+    path.endsWith("screenshot") ? Effect.succeed(pngBytes) : FileSystem.makeNoop({}).readFile(path),
 });
-const layerTest = CursorSdk.layer.pipe(Layer.provideMerge(Layer.merge(layerFs, Path.layer)));
+const layerTest = Layer.merge(CursorSdk.layer, TestProviderHost.layer()).pipe(
+  Layer.provideMerge(Layer.merge(layerFs, Path.layer)),
+);
 
 const decodeCursorSettings = Schema.decodeSync(CursorSettings);
 const cursorSettings = decodeCursorSettings({ enabled: true });
 
 beforeEach(() => {
   hasCustomPolicy = false;
+  customPolicyPaths = undefined;
   cursorSdkMock.create.mockReset();
   cursorSdkMock.send.mockReset();
   cursorSdkMock.create.mockImplementation(async (options) => {
@@ -296,6 +308,58 @@ describe("CursorTextGeneration", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("sends readable image attachments to the SDK", () =>
+    Effect.gen(function* () {
+      cursorSdkMock.prompt.mockResolvedValueOnce({
+        id: "run-image-title",
+        status: "finished",
+        result: JSON.stringify({ title: "Image title" }),
+      });
+      const sdk = yield* CursorSdk.CursorSdk;
+      const generation = yield* makeCursorTextGeneration(
+        cursorSettings,
+        { CURSOR_API_KEY: "test-cursor-key" },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          open: () => Effect.die("unused"),
+          assertComplete: Effect.void,
+          textGenerate: (input) =>
+            runCursorTextGenerationInProcess(input).pipe(
+              Effect.provideService(CursorSdk.CursorSdk, sdk),
+            ),
+        },
+      );
+      const image = (id: string, mimeType: string) =>
+        ChatImageAttachment.make({
+          type: "image",
+          id: ChatAttachmentId.make(id),
+          name: id,
+          mimeType,
+          sizeBytes: pngBytes.length,
+        });
+      yield* generation.generateThreadTitle({
+        cwd: process.cwd(),
+        message: "",
+        attachments: [
+          image("missing", "image/png"),
+          image("screenshot", "image/svg+xml"),
+          image("screenshot", "image/jpeg"),
+        ],
+        modelSelection: createModelSelection(ProviderInstanceId.make("cursor"), "composer-2"),
+      });
+      expect(cursorSdkMock.send.mock.calls[0]?.[0]).toEqual({
+        text: expect.any(String),
+        images: [{ data: pngBytes.toString("base64"), mimeType: "image/png" }],
+      });
+      expect(cursorSdkMock.create).toHaveBeenCalledWith(
+        expect.objectContaining({ local: expect.objectContaining({ fs: {} }) }),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("delegates to sdkRunner.textGenerate without loading the in-process SDK", () =>
     Effect.gen(function* () {
       const textGenerate = vi.fn(() =>
@@ -331,5 +395,43 @@ describe("CursorTextGeneration", () => {
       expect(cursorSdkMock.create).not.toHaveBeenCalled();
       expect(cursorSdkMock.storeOpen).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "checks the worker instance home for custom sandbox.json before running in worker",
+    () =>
+      Effect.gen(function* () {
+        const workerHome = "/instance-home";
+        customPolicyPaths = new Set([`${workerHome}/.cursor/sandbox.json`]);
+        const textGenerate = vi.fn(() =>
+          Effect.succeed({
+            id: "run-worker-title",
+            status: "finished",
+            result: JSON.stringify({ title: "Should not run" }),
+          } satisfies RunResult),
+        );
+        const generation = yield* makeCursorTextGeneration(
+          cursorSettings,
+          { CURSOR_API_KEY: "test-cursor-key", HOME: workerHome, USERPROFILE: workerHome },
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          {
+            open: () => Effect.die("unused"),
+            assertComplete: Effect.void,
+            textGenerate,
+          },
+        );
+        const failure = yield* Effect.flip(
+          generation.generateThreadTitle({
+            cwd: "/real-workspace",
+            message: "Title",
+            modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2" },
+          }),
+        );
+        expect(failure.detail).toContain("custom ~/.cursor/sandbox.json");
+        expect(textGenerate).not.toHaveBeenCalled();
+      }).pipe(Effect.provide(layerTest)),
   );
 });

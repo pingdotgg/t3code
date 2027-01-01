@@ -293,8 +293,6 @@ const Preferences = Schema.Struct({
   foldBackgroundUpdates: Schema.Boolean,
   /** Set once the Labs page's experimental-features notice is dismissed. */
   labsWarningAccepted: Schema.Boolean,
-  /** Shows the hidden Labs section. Typing its phrase into settings search sets this. */
-  hiddenSettingsUnlocked: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
   /** The model and options last picked for a new chat, which the next one starts on. */
@@ -377,7 +375,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadWidgets: {},
   foldBackgroundUpdates: false,
   labsWarningAccepted: false,
-  hiddenSettingsUnlocked: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
   lastModelSelection: null,
@@ -585,10 +582,6 @@ export function decodePreferences(raw: string | undefined): Preferences {
     labsWarningAccepted: boolOr(
       record.labsWarningAccepted,
       DEFAULT_PREFERENCES.labsWarningAccepted,
-    ),
-    hiddenSettingsUnlocked: boolOr(
-      record.hiddenSettingsUnlocked,
-      DEFAULT_PREFERENCES.hiddenSettingsUnlocked,
     ),
     useLastProjectForNewThreads: boolOr(
       record.useLastProjectForNewThreads,
