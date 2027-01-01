@@ -614,6 +614,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       yield* TestClock.adjust("5 seconds");
       const [snapshot] = Array.from(yield* Fiber.join(initial));
       assert.strictEqual(snapshot?.status, "ready");
+      assert.strictEqual(snapshot?.auth.status, "unknown");
       assert.strictEqual(snapshot?.usageLimits?.needsUsageAccess, true);
       assert.strictEqual(goUsageReads, 0);
 

@@ -29,7 +29,7 @@ import {
   makeOpenCode2ModelLoader,
   openCode2ProviderModels,
   withOpenCode2Catalog,
-  withOpenCodeGoKeyRejection,
+  withOpenCodeGoKeyStanding,
   type OpenCode2Model,
 } from "./status.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
@@ -926,7 +926,7 @@ it("marks a default OpenCode 2 model so clients do not take the alphabetically f
   NodeAssert.ok(models.some((model) => model.isDefault));
 });
 
-it("keeps a rejected OpenCode Go key's warning when a later catalog arrives", () => {
+it("keeps what is known about the OpenCode Go key when a later catalog arrives", () => {
   const listed: OpenCode2Model = {
     providerID: "opencode-go",
     id: "model",
@@ -948,8 +948,8 @@ it("keeps a rejected OpenCode Go key's warning when a later catalog arrives", ()
     skills: [],
   };
   const published = withOpenCode2Catalog(
-    withOpenCodeGoKeyRejection(checked),
-    { customModels: [] },
+    withOpenCodeGoKeyStanding(checked, "rejected"),
+    { customModels: [], serverUrl: "" },
     [listed],
   );
   NodeAssert.equal(published.status, "warning");
@@ -962,6 +962,20 @@ it("keeps a rejected OpenCode Go key's warning when a later catalog arrives", ()
   // Without this, pickers hide every OpenCode model, including other providers' ones.
   NodeAssert.equal(published.modelsRetained, true);
 
-  const recovered = withOpenCode2Catalog(checked, { customModels: [] }, [listed]);
+  const recovered = withOpenCode2Catalog(checked, { customModels: [], serverUrl: "" }, [listed]);
   NodeAssert.equal(recovered.status, "ready");
+  NodeAssert.equal(recovered.auth.status, "authenticated");
+
+  const usageLimits = {
+    checkedAt: checked.checkedAt,
+    windows: [],
+    needsUsageAccess: true as const,
+  };
+  const unchecked = withOpenCode2Catalog(
+    { ...checked, usageLimits },
+    { customModels: [], serverUrl: "" },
+    [listed],
+  );
+  NodeAssert.equal(unchecked.status, "ready");
+  NodeAssert.equal(unchecked.auth.status, "unknown");
 });

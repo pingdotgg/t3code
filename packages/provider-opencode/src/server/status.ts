@@ -9,7 +9,8 @@ import type {
 } from "@t3tools/contracts/server";
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { OpenCodeSettings } from "../settings.ts";
-import { OPENCODE_GO_KEY_REJECTED_MESSAGE } from "./usageLimits.ts";
+import type { CredentialStanding } from "@t3tools/provider-core/server/managedProvider";
+import { OPENCODE_GO_KEY_REJECTED_MESSAGE, openCodeGoKeyStanding } from "./usageLimits.ts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
@@ -798,21 +799,29 @@ const openCode2ReadyMessage = (version: string, count: number) =>
   `OpenCode ${version} lists ${count} model${count === 1 ? "" : "s"}.`;
 
 /**
- * OpenCode lists models without validating the Go key. Its other providers still run, so a
- * completed listing stays selectable and authoritative.
+ * OpenCode lists models without validating the Go key, so only the usage read can confirm it. Other
+ * providers still run with a rejected key, so a completed listing stays selectable and authoritative.
  */
-export const withOpenCodeGoKeyRejection = <T extends ServerProviderDraft>(snapshot: T) => ({
-  ...snapshot,
-  status: "warning" as const,
-  auth: { ...snapshot.auth, status: "unknown" as const },
-  message: OPENCODE_GO_KEY_REJECTED_MESSAGE,
-  ...(snapshot.status === "ready" ? { modelsRetained: true } : {}),
-});
+export const withOpenCodeGoKeyStanding = <T extends ServerProviderDraft>(
+  snapshot: T,
+  standing: CredentialStanding,
+): T => {
+  if (standing === "accepted" || snapshot.status === "error") return snapshot;
+  const unconfirmed = { ...snapshot, auth: { ...snapshot.auth, status: "unknown" as const } };
+  return standing === "unchecked"
+    ? unconfirmed
+    : {
+        ...unconfirmed,
+        status: "warning" as const,
+        message: OPENCODE_GO_KEY_REJECTED_MESSAGE,
+        ...(snapshot.status === "ready" ? { modelsRetained: true } : {}),
+      };
+};
 
 /** A catalog read after the check reports the same health the check would have. */
 export const withOpenCode2Catalog = (
   snapshot: ServerProvider,
-  settings: Pick<OpenCodeSettings, "customModels">,
+  settings: Pick<OpenCodeSettings, "customModels" | "serverUrl">,
   catalog: ReadonlyArray<OpenCode2Model>,
 ): ServerProvider => {
   if (snapshot.version === null || snapshot.status === "error" || snapshot.status === "disabled")
@@ -824,10 +833,13 @@ export const withOpenCode2Catalog = (
     message: openCode2ReadyMessage(snapshot.version, catalog.length),
     models: openCode2ProviderModels(settings, catalog),
   };
-  // Usage limits keep the last good reading after a failed one, so only the message tells.
-  return snapshot.message === OPENCODE_GO_KEY_REJECTED_MESSAGE
-    ? withOpenCodeGoKeyRejection(listed)
-    : listed;
+  return withOpenCodeGoKeyStanding(
+    listed,
+    // Usage limits keep the last good reading after a failed one, so only the message tells.
+    snapshot.message === OPENCODE_GO_KEY_REJECTED_MESSAGE
+      ? "rejected"
+      : openCodeGoKeyStanding(settings, snapshot.usageLimits),
+  );
 };
 
 export interface OpenCode2Workspace {

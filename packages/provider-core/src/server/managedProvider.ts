@@ -30,14 +30,17 @@ import {
 } from "./usageLimits.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 
+/** `unchecked` when the user has not allowed the read that would tell. */
+export type CredentialStanding = "accepted" | "rejected" | "unchecked";
+
 interface ProviderSnapshotState {
   readonly snapshot: ServerProvider;
   readonly enrichmentGeneration: number;
   // null preserves an explicitly cleared plan across probes and enrichment.
   readonly usageAuthLabel: string | null | undefined;
   readonly checked: boolean;
-  // Whether the last check's own usage read had its credential rejected.
-  readonly credentialRejected: boolean;
+  // What the last full check's own usage read said about the credential.
+  readonly credentialStanding: CredentialStanding | undefined;
   // False while an explicit refresh holds publication for its one-shot enrichment.
   readonly published: boolean;
 }
@@ -138,12 +141,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   /** Rereads shown usage windows on the interval; an undefined result keeps the current reading. */
   readonly refreshUsageOnInterval?: Effect.Effect<UsageLimitsProbeResult>;
   /**
-   * For a provider whose check turns a rejected usage read into a warning. A later usage-only read
-   * that disagrees with the last check runs one full check. Until then the interval runs only
-   * `recheck`, so a rejected credential needs no recurring server starts.
+   * For a provider whose check derives its sign-in from the usage read. A later usage-only read
+   * that disagrees with the last check runs one full check. While the credential is rejected the
+   * interval runs only `recheck`, so it needs no recurring server starts.
    */
   readonly credential?: {
-    readonly isRejected: (usageLimits: ServerProvider["usageLimits"]) => boolean;
+    readonly standing: (usageLimits: ServerProvider["usageLimits"]) => CredentialStanding;
     readonly recheck: Effect.Effect<UsageLimitsProbeResult>;
   };
   readonly invalidateUsageCache?: Effect.Effect<void>;
@@ -190,7 +193,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     enrichmentGeneration: 0,
     usageAuthLabel: undefined,
     checked: false,
-    credentialRejected: false,
+    credentialStanding: undefined,
     published: true,
   });
   const settingsRef = yield* Ref.make(initialSettings);
@@ -430,7 +433,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               enrichmentGeneration: nextGeneration,
               usageAuthLabel,
               checked: true,
-              credentialRejected: input.credential?.isRejected(probedSnapshot.usageLimits) ?? false,
+              credentialStanding: input.credential?.standing(probedSnapshot.usageLimits),
               published: !deferPublish,
             },
           ] as const;
@@ -624,10 +627,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       yield* PubSub.publish(changesPubSub, next);
     }
     if (input.credential === undefined) return false;
-    const rejected = input.credential.isRejected(probed);
+    const standing = input.credential.standing(probed);
     // A read that failed for another reason says nothing about the credential.
-    if (!rejected && probed.unavailable?.reason === "probeFailed") return false;
-    return rejected !== (yield* Ref.get(snapshotStateRef)).credentialRejected;
+    if (standing !== "rejected" && probed.unavailable?.reason === "probeFailed") return false;
+    return standing !== (yield* Ref.get(snapshotStateRef)).credentialStanding;
   });
 
   // Callers hold `refreshSemaphore` and have released `usageRefreshSemaphore`.
@@ -675,10 +678,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     );
   });
 
-  const intervalUsageRead = ({ snapshot, credentialRejected }: ProviderSnapshotState) => {
+  const intervalUsageRead = ({ snapshot, credentialStanding }: ProviderSnapshotState) => {
     if (!snapshot.installed) return undefined;
     // Without a listed catalog the full check still has to recover that.
-    if (credentialRejected && snapshot.modelsRetained) return input.credential?.recheck;
+    if (credentialStanding === "rejected" && snapshot.modelsRetained)
+      return input.credential?.recheck;
     if (snapshot.status !== "ready") return undefined;
     if (snapshot.auth.status !== "authenticated") return undefined;
     if (input.recoverUsageOnInterval && snapshot.usageLimits?.unavailable?.reason === "probeFailed")
