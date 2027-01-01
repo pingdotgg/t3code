@@ -143,6 +143,20 @@ const OptionInput = Schema.Union([
   }),
   TrimmedNonEmptyString,
 ]);
+
+function cursorOption(option: typeof OptionInput.Type) {
+  const { label, description } =
+    typeof option === "string" ? { label: option, description: undefined } : option;
+  return { label, description: description?.trim() || label };
+}
+
+// The answer is the chosen label, so two choices with one label cannot be told apart.
+const distinctLabels = Schema.makeFilter(
+  (options: ReadonlyArray<typeof OptionInput.Type>) =>
+    new Set(options.map((option) => cursorOption(option).label)).size === options.length ||
+    "Each option needs a different label.",
+);
+
 const QuestionInput = Schema.Struct({
   questions: Schema.Array(
     Schema.Struct({
@@ -151,6 +165,7 @@ const QuestionInput = Schema.Struct({
       options: Schema.Array(OptionInput).check(
         Schema.isMinLength(MIN_OPTIONS),
         Schema.isMaxLength(MAX_OPTIONS),
+        distinctLabels,
       ),
       multiSelect: Schema.optional(Schema.Boolean),
     }),
@@ -165,11 +180,7 @@ function cursorQuestions({
     id: `q${index + 1}`,
     header: header?.trim() || `Question ${index + 1}`,
     question,
-    options: options.map((option) =>
-      typeof option === "string"
-        ? { label: option, description: option }
-        : { label: option.label, description: option.description?.trim() || option.label },
-    ),
+    options: options.map(cursorOption),
     multiSelect: multiSelect === true,
   }));
 }
