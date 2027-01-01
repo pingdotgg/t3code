@@ -19,6 +19,7 @@ import {
   SYNTHETIC_CLAUDE_STANDARD_MODEL,
 } from "../provider/ClaudeModelCatalog.testFixtures.ts";
 import * as TextGeneration from "./TextGeneration.ts";
+import { RequireExactModel } from "@t3tools/provider-core/server/textGenerationOperations";
 import { sanitizeThreadTitle } from "@t3tools/provider-core/server/textGenerationUtils";
 import { makeClaudeTextGeneration } from "./ClaudeTextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "./TranscriptionPostProcessing.ts";
@@ -316,6 +317,43 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           }),
       );
     }),
+  );
+
+  it.effect.each([
+    { sources: "user", model: "haiku", pin: true },
+    { sources: "project,local", model: SYNTHETIC_CLAUDE_STANDARD_MODEL, pin: false },
+    { sources: "", model: SYNTHETIC_CLAUDE_STANDARD_MODEL, pin: false },
+  ])(
+    "keeps the naming backup on the run's Claude settings ($sources) and model $model",
+    ({ sources, model, pin }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fs.makeTempDirectoryScoped();
+        const settingsLog = path.join(cwd, "sent.json");
+        yield* withFakeClaudeEnv(
+          {
+            output: JSON.stringify({ structured_output: { title: "Login", branch: "fix-login" } }),
+            argsMustContain: `--setting-sources ${sources} --disable-slash-commands`,
+            settingsLog,
+            claudeConfig: { launchArgs: `--setting-sources="${sources}"`, customModels: ["haiku"] },
+          },
+          (service) =>
+            Effect.gen(function* () {
+              const input = {
+                cwd,
+                message: "Login",
+                modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model },
+              };
+              yield* service.generateThreadTitle(input);
+              expect(
+                JSON.parse(yield* fs.readFileString(settingsLog)).env
+                  ?.ANTHROPIC_DEFAULT_HAIKU_MODEL,
+              ).toBe(pin ? "haiku" : undefined);
+              yield* service.generateBranchName(input);
+            }),
+        ).pipe(Effect.provideService(RequireExactModel, true));
+      }),
   );
 
   it.effect("passes --settings from the instance launch args to Claude text generation", () =>

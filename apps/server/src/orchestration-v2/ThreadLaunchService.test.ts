@@ -918,8 +918,14 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
         cwd: repo,
         args: ["branch", "generated-branch"],
       });
+      let backupCwd: string | undefined;
       const fixture = makeLaunchFixture({
         workspaceRoot: repo,
+        generateBranchName: (input) =>
+          Effect.gen(function* () {
+            backupCwd = input.backupCwd ? yield* input.backupCwd : input.cwd;
+            return { branch: "generated-branch" };
+          }),
         serverSettings: { branchNamingMode: "custom" },
       });
       yield* Effect.gen(function* () {
@@ -933,6 +939,7 @@ it.live("a custom generated branch name that is taken gets a free suffix", () =>
         );
         const settled = yield* preparationSettled(launched.threadId);
         assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(backupCwd, settled.thread.worktreePath);
         assert.equal(settled.thread.branch, "generated-branch-1");
       }).pipe(Effect.provide(fixture.layer));
     }),

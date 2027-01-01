@@ -183,11 +183,18 @@ const make = Effect.gen(function* () {
 
   // The thread may have switched providers since its first message, so the run decides.
   const initialRunModel = Effect.fn("ThreadTitleRegenerationService.initialRunModel")(
-    function* (threadId: ThreadId, messageId: MessageId) {
-      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+    function* (threadId: ThreadId, messageId: MessageId, worktree: string | null) {
+      const { thread, runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
         runForMessageId: messageId,
       });
-      return runs.find((run) => run.userMessageId === messageId)?.modelSelection;
+      const run = runs.find((candidate) => candidate.userMessageId === messageId);
+      // A pending or missing checkout can select a different account from the project root.
+      if (
+        thread.worktreePath !== worktree ||
+        (worktree === null && run?.workspacePreparation?.type === "worktree")
+      )
+        return undefined;
+      return run?.modelSelection;
     },
     Effect.orElseSucceed(() => undefined),
   );
@@ -281,7 +288,11 @@ const make = Effect.gen(function* () {
           ? {
               resolveNamingBackup: (failure: TextGenerationError) => {
                 refusal = failure;
-                return initialRunModel(input.threadId, kind.messageId);
+                return initialRunModel(
+                  input.threadId,
+                  kind.messageId,
+                  worktreeExists ? worktreePath : null,
+                );
               },
             }
           : {}),

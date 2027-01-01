@@ -48,6 +48,8 @@ export interface PrContentGenerationResult {
 }
 
 export interface BranchNameGenerationInput {
+  /** Early branch naming starts in the project. The run's model needs the new checkout. */
+  readonly backupCwd?: Effect.Effect<string>;
   /** The first run's model, read only when the naming model reports a usage limit. */
   readonly resolveNamingBackup?: (
     failure: TextGenerationError,

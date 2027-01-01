@@ -291,21 +291,18 @@ export const make = Effect.gen(function* () {
         input.modelSelection,
         input.projectId,
         (service, modelSelection, backupMessage) =>
-          Deferred.succeed(admitted, undefined).pipe(
-            Effect.andThen(
-              service.generateBranchName(
-                backupMessage
-                  ? {
-                      cwd: input.cwd,
-                      message: backupMessage,
-                      modelSelection,
-                      naming: input.naming,
-                      responseTimeout: input.responseTimeout,
-                    }
-                  : { ...input, modelSelection },
-              ),
-            ),
-          ),
+          Effect.gen(function* () {
+            yield* Deferred.succeed(admitted, undefined);
+            if (!backupMessage)
+              return yield* service.generateBranchName({ ...input, modelSelection });
+            return yield* service.generateBranchName({
+              cwd: input.backupCwd ? yield* input.backupCwd : input.cwd,
+              message: backupMessage,
+              modelSelection,
+              naming: input.naming,
+              responseTimeout: input.responseTimeout,
+            });
+          }),
         input.naming?.mode === "custom"
           ? { ...input, instructions: input.naming.instructions }
           : input,
