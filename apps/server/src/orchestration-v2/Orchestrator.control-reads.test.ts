@@ -583,6 +583,68 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a domain event reader resumes after its last event when a stored read fails", () => {
+  const failed = Deferred.makeUnsafe<void>();
+  const logger = Logger.make(({ message }) => {
+    if (String(message).includes("domain event stream failed")) {
+      Deferred.doneUnsafe(failed, Exit.void);
+    }
+  });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:stream-restart");
+    const created = yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-stream-restart"),
+      threadId,
+      projectId: ProjectId.make("project:stream-restart"),
+      title: "Stream restart",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const thread = yield* projections.getThread(threadId);
+    const occurredAt = yield* DateTime.now;
+    const write = (ids: ReadonlyArray<string>) =>
+      eventSink.write({
+        events: ids.map((id) => ({
+          id: EventId.make(id),
+          type: "thread.metadata-updated" as const,
+          threadId,
+          occurredAt,
+          payload: thread,
+        })),
+      });
+    // The replay reads 256 events at a time, so its first page is delivered before the second fails.
+    const ids = Array.from({ length: 300 }, (_, index) => `event:stream-restart:${index}`);
+    const unreadable = (yield* write(ids))[280]!.sequence;
+    yield* sql`UPDATE orchestration_events SET event_type = 'unreadable' WHERE sequence = ${unreadable}`;
+    const reader = yield* orchestrator.streamDomainEventsFrom(created.sequence).pipe(
+      Stream.take(ids.length + 1),
+      Stream.map((event) => event.id),
+      Stream.runCollect,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(failed);
+    yield* sql`UPDATE orchestration_events SET event_type = 'thread.metadata-updated' WHERE sequence = ${unreadable}`;
+    yield* write(["event:stream-restart:during-wait"]);
+    yield* TestClock.adjust("1 second");
+    assert.deepEqual(Array.from(yield* Fiber.join(reader)), [
+      ...ids.map((id) => EventId.make(id)),
+      EventId.make("event:stream-restart:during-wait"),
+    ]);
+  }).pipe(
+    Effect.provide(Layer.merge(layerTest, Logger.layer([logger], { mergeWithExisting: false }))),
+  );
+});
+
 it.effect("marks a never-visited thread's first completion unread", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

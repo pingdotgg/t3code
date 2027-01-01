@@ -166,6 +166,7 @@ import {
   isPullRequestWatchTask,
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1404,6 +1405,12 @@ function delegatedCompletionWakeDetail(
     .join("\n\n");
   return openQuestionsText(tasks.filter((task) => taskIds.includes(task.id))) + results;
 }
+
+const domainEventRestart = Schedule.exponential("1 second").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.minutes(1))),
+  ),
+);
 
 // Startup recovery settles whatever is still missed after this window.
 const parentTaskSyncRetry = Schedule.exponential("1 second").pipe(
@@ -22892,21 +22899,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const shellProjectionError = (cause: unknown) =>
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
-  const domainEventsFrom = (afterSequence: number, reactor?: ReactorEventStream) =>
-    eventSink.stream(reactor === undefined ? { afterSequence } : { afterSequence, reactor }).pipe(
-      Stream.map((stored) => stored.event),
-      Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
-    );
-  const streamDomainEventsFrom: OrchestratorV2Shape["streamDomainEventsFrom"] = (afterSequence) =>
-    domainEventsFrom(afterSequence);
-  // Start at the latest sequence; reactors need no historical replay.
-  const domainEventsFromLatest = (reactor?: ReactorEventStream) =>
-    Stream.unwrap(
-      eventSink.latestSequence().pipe(
-        Effect.map((afterSequence) => domainEventsFrom(afterSequence, reactor)),
-        Effect.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
-      ),
-    );
+  // Without `from`, starts at the latest sequence; reactors need no historical replay.
+  const domainEvents = (from?: number, reactor?: ReactorEventStream) =>
+    Stream.suspend(() => {
+      let cursor = from;
+      return Stream.unwrap(
+        Effect.gen(function* () {
+          const afterSequence = (cursor ??= yield* eventSink.latestSequence());
+          return eventSink.stream(
+            reactor === undefined ? { afterSequence } : { afterSequence, reactor },
+          );
+        }),
+      ).pipe(
+        Stream.mapArray((batch) => {
+          cursor = batch.at(-1)!.sequence;
+          return Arr.map(batch, (stored) => stored.event);
+        }),
+        Stream.tapCause((cause) =>
+          Effect.logWarning("domain event stream failed", { afterSequence: cursor, cause }),
+        ),
+        // Readers run until the server stops, so a failed read resumes after the last event.
+        Stream.retry(domainEventRestart),
+        Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
+      );
+    });
 
   return OrchestratorV2.of({
     resumeQueuedRuns,
@@ -23326,12 +23342,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       ),
-    streamDomainEvents: domainEventsFromLatest(),
-    streamDomainEventsFrom,
-    streamReactorEvents: (reactor, afterSequence) =>
-      afterSequence === undefined
-        ? domainEventsFromLatest(reactor)
-        : domainEventsFrom(afterSequence, reactor),
+    streamDomainEvents: domainEvents(),
+    streamDomainEventsFrom: (afterSequence) => domainEvents(afterSequence),
+    streamReactorEvents: (reactor, afterSequence) => domainEvents(afterSequence, reactor),
   });
 });
 
