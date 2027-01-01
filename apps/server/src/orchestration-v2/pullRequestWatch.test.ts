@@ -1,5 +1,6 @@
 import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type PullRequestCheck, PullRequestComment } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import { assert, describe, it } from "@effect/vitest";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
@@ -53,6 +54,7 @@ const capabilities = (checksAlwaysReport: boolean): Detail["capabilities"] => ({
 });
 
 const detail = (overrides: Partial<Detail> = {}): Detail => ({
+  provider: SourceControlProviderKind.make("github"),
   capabilities: capabilities(true),
   headSha: "aaaaaaaaaa",
   checks: [check("lint", "success"), check("test", "pending")],
@@ -905,6 +907,19 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [comments[1]!] }]);
     assert.equal(report.next.remarksThrough, "2026-10-02T12:06:00Z");
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
+
+    // GitLab adds a note by whoever withdrew an approval.
+    const withdrawal = (login: string): PullRequestComment => ({
+      ...remark(login, "2026-10-02T12:07:00Z", ""),
+      kind: "review",
+      reviewState: "DISMISSED",
+    });
+    const withdrawn = evaluatePullRequestWatch(
+      { ...report.next, dismissedReviewIds: [] },
+      detail({ provider: SourceControlProviderKind.make("gitlab") }),
+      [withdrawal("agent-user"), withdrawal("reviewer")],
+    );
+    assert.deepEqual(withdrawn.changes, [{ kind: "remarks", remarks: [withdrawal("reviewer")] }]);
   });
 
   it("skips routine Vercel deployments but reports actionable edits to the same table", () => {

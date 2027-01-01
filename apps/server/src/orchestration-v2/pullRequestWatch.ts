@@ -240,6 +240,7 @@ export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
     PullRequestDetail,
+    | "provider"
     | "capabilities"
     | "headSha"
     | "checks"
@@ -475,17 +476,19 @@ export function evaluatePullRequestWatch(
   }
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   let dismissedReviewIds = watch.dismissedReviewIds;
-  if (remarks !== null) {
-    const known = new Set(watch.dismissedReviewIds);
+  // GitLab keeps the review and adds a note by whoever withdrew it, which the remarks above cover.
+  if (remarks !== null && detail.provider !== "gitlab") {
+    const known = watch.dismissedReviewIds ?? [];
     const dismissed = remarks.filter(
-      (remark) => isDismissedPullRequestReview(remark) && !known.has(remark.id),
+      (remark) => isDismissedPullRequestReview(remark) && !known.includes(remark.id),
     );
     // A review first seen already dismissed is told once, as a remark.
     const untold = dismissed.filter((review) => !actionable.includes(review));
     if (watch.dismissedReviewIds !== undefined && untold.length > 0) {
       changes.push({ kind: "reviews-dismissed", reviews: untold });
     }
-    dismissedReviewIds = [...known, ...dismissed.map((review) => review.id)];
+    dismissedReviewIds =
+      dismissed.length > 0 ? [...known, ...dismissed.map((review) => review.id)] : known;
   }
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
