@@ -2,6 +2,8 @@ import { PreviewAutomationControlReason } from "@t3tools/contracts/previewAutoma
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { ownerThread } from "../mcp/PreviewAutomationBroker.ts";
+
 export class BrowserControlInterrupted extends Schema.TaggedError<BrowserControlInterrupted>()(
   "BrowserControlInterrupted",
   {
@@ -133,8 +135,17 @@ export class SessionControl {
     );
   }
 
+  /** True for every session of the thread whose agent opened the tab. */
+  isOwnedBy(agentId: string | undefined) {
+    return (
+      this.agentId !== null &&
+      agentId !== undefined &&
+      ownerThread(this.agentId) === ownerThread(agentId)
+    );
+  }
+
   agentMayAct(agentId: string) {
-    return this.agentId === null || this.agentId === agentId;
+    return this.agentId === null || this.isOwnedBy(agentId);
   }
 
   /** `leavesPage` says the work navigates away, so it needs nothing from the page shown now. */
