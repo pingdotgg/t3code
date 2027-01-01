@@ -70,8 +70,8 @@ export const deviceMicrophoneOrder = (saved?: ReadonlyArray<MicrophoneEntry>) =>
   microphoneOrder(saved, Platform.OS === "android" ? "android" : "ios");
 
 /**
- * "checking" until the first availability probe settles; re-probed on foreground. The Android
- * probe binds Google's speech service, so it waits until the launch splash is gone.
+ * "checking" until the first availability probe settles; re-probed on foreground. The probe asks
+ * the system's speech service, so it waits until the launch splash is gone.
  */
 export const localVoiceTranscriberAtom = makePermissionStatusAtom<
   VoiceTranscriber | null | "checking"
@@ -79,7 +79,7 @@ export const localVoiceTranscriberAtom = makePermissionStatusAtom<
   label: "mobile:voice-input:transcriber",
   initial: "checking",
   read: async () => {
-    if (Platform.OS === "android") await whenLaunchSettled();
+    await whenLaunchSettled();
     return getLocalVoiceTranscriber().catch(() => null);
   },
 }).pipe(Atom.keepAlive);

@@ -133,6 +133,25 @@ describe("resolveQueuedEditPayload", () => {
 });
 
 describe("beginQueuedRunEdit", () => {
+  it("keeps a changed edit when another queued message asks to be edited", () => {
+    const threadKey = "env-switch:thread-changed";
+    const first = edit([]);
+    const second = { ...edit([]), runId: RunId.make("run-2"), originalText: "second" };
+    const runs = Atom.make([
+      { id: first.runId, status: "queued" },
+      { id: second.runId, status: "queued" },
+    ]);
+    beginQueuedRunEdit(threadKey, first, runs);
+    setComposerDraftText(queuedEditDraftKey(threadKey, first.runId), "changed");
+
+    beginQueuedRunEdit(threadKey, second, runs);
+
+    expect(getQueuedRunEdit(threadKey)?.runId).toBe(first.runId);
+    expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, first.runId)).text).toBe(
+      "changed",
+    );
+  });
+
   it("silently drops an untouched edit when its run starts", () => {
     const threadKey = "env-exit:thread-untouched";
     const runId = RunId.make("run-1");
