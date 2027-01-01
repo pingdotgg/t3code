@@ -97,10 +97,10 @@ export const make = Effect.gen(function* () {
     let reread = limitRereads.get(instance.instanceId);
     // A failed read keeps the old checkedAt, so the last attempt limits retries too.
     if (!reread || now - reread.startedAt >= interval) {
-      const fiber = yield* refreshUsage().pipe(
-        Effect.ignoreCause({ log: true }),
-        Effect.forkIn(scope),
-      );
+      // The read can launch the CLI, which must not happen while an update replaces it.
+      const fiber = yield* installationGate
+        .execute(instance.instanceId, refreshUsage())
+        .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
       reread = { startedAt: now, fiber };
       limitRereads.set(instance.instanceId, reread);
     }
@@ -137,16 +137,15 @@ export const make = Effect.gen(function* () {
       (provider) => provider.instanceId === selection.instanceId,
     );
     let selected = snapshots[selectedIndex];
-    const selectedDisabled = selected?.enabled === false;
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
     const cannotInvestigate =
       operation === "generateReviewGuide" &&
       (textGenerator !== undefined ||
         (selected !== undefined && !investigates(selected.instanceId)));
     // Only a failed probe counts: a pending one is also not installed yet.
-    const unusable =
+    const isUnusable = () =>
       cannotInvestigate ||
-      selectedDisabled ||
+      selected?.enabled === false ||
       (selected?.enabled === true &&
         (!isProviderTextGenerationCapable(selected) ||
           selected.models.find((model) => model.slug === selection.model)
@@ -155,7 +154,7 @@ export const make = Effect.gen(function* () {
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     const selectedInstance = instances[selectedIndex];
     if (
-      !unusable &&
+      !isUnusable() &&
       selectedInstance &&
       selected?.usageLimits &&
       exhaustedUsageWindow(selected, now, selection.model) &&
@@ -166,7 +165,7 @@ export const make = Effect.gen(function* () {
       selected = yield* selectedInstance.snapshot.getSnapshot;
       snapshots[selectedIndex] = selected;
     }
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    if (isUnusable() || exhaustedUsageWindow(selected, now, selection.model)) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -210,7 +209,7 @@ export const make = Effect.gen(function* () {
           "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex, Claude or Grok Build as the review guide model in Settings → Source control & issues.",
       });
     }
-    if (selectedDisabled && selection.instanceId === rejectedId) {
+    if (selected?.enabled === false && selection.instanceId === rejectedId) {
       return yield* new TextGenerationError({
         operation,
         detail:

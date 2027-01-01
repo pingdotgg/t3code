@@ -428,119 +428,134 @@ it.effect("a provider update does not hold a branch name past its timeout", () =
   }),
 );
 
-it.effect.each(["reset early", "still exhausted", "unresponsive", "recent"] as const)(
-  "text generation rereads a stale exhausted limit before falling back: %s",
-  (scenario) =>
-    Effect.gen(function* () {
-      const primary = ProviderInstanceId.make("codex");
-      const fallback = ProviderInstanceId.make("claude_work");
-      const selection = { instanceId: primary, model: "chat-model" };
-      const threadDefault = { instanceId: fallback, model: "claude-model" };
-      const calls: ModelSelection[] = [];
-      const reading = (usedPercent: number): ServerProvider["usageLimits"] => ({
+it.effect.each([
+  "reset early",
+  "still exhausted",
+  "unresponsive",
+  "recent",
+  "signed out meanwhile",
+  "CLI updating",
+] as const)("text generation rereads a stale exhausted limit before falling back: %s", (scenario) =>
+  Effect.gen(function* () {
+    const primary = ProviderInstanceId.make("codex");
+    const fallback = ProviderInstanceId.make("claude_work");
+    const selection = { instanceId: primary, model: "chat-model" };
+    const threadDefault = { instanceId: fallback, model: "claude-model" };
+    const calls: ModelSelection[] = [];
+    const reading = (usedPercent: number): ServerProvider["usageLimits"] => ({
+      checkedAt: "1970-01-01T00:00:00Z",
+      windows: [
+        {
+          id: "secondary",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent,
+          resetsAt: "1970-01-06T00:00:00Z",
+        },
+      ],
+    });
+    let primaryState: Partial<ServerProvider> = { usageLimits: reading(100) };
+    let rereads = 0;
+    const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
+      const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
+      const snapshot: ServerProvider = {
+        instanceId,
+        driver,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        version: null,
         checkedAt: "1970-01-01T00:00:00Z",
-        windows: [
-          {
-            id: "secondary",
-            kind: "weekly",
-            label: "Weekly",
-            usedPercent,
-            resetsAt: "1970-01-06T00:00:00Z",
-          },
-        ],
-      });
-      let primaryLimits = reading(100);
-      let rereads = 0;
-      const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
-        const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
-        const snapshot: ServerProvider = {
-          instanceId,
-          driver,
-          enabled: true,
-          installed: true,
-          status: "ready",
-          auth: { status: "authenticated" },
-          version: null,
-          checkedAt: "1970-01-01T00:00:00Z",
-          models: [],
-          slashCommands: [],
-          skills: [],
-        };
-        return {
-          instanceId,
-          driverKind: driver,
-          continuationIdentity: { driverKind: driver, continuationKey: instanceId },
-          displayName: undefined,
-          enabled: true,
-          snapshot:
-            instanceId === primary
-              ? {
-                  ...makeStaticSnapshot(snapshot),
-                  getSnapshot: Effect.sync(() => ({ ...snapshot, usageLimits: primaryLimits })),
-                  refreshUsage: () =>
-                    Effect.gen(function* () {
-                      rereads += 1;
-                      if (scenario === "unresponsive") return yield* Effect.never;
-                      yield* Effect.sleep("1 second");
-                      // A failed read also leaves the old reading and its time in place.
-                      if (scenario === "reset early") primaryLimits = reading(23);
-                    }),
-                }
-              : makeStaticSnapshot(snapshot),
-          orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
-          textGeneration: makeRecordingTextGeneration(
-            calls,
-            JSON.stringify({ title: "Generated title" }),
-          ),
-        };
-      });
-      const service = yield* TextGeneration.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            layerProviderInstanceRegistry(instances),
-            TextGenerators.layer.pipe(
-              Layer.provide(
-                Layer.succeed(
-                  HttpClient.HttpClient,
-                  HttpClient.make(() => Effect.die("unexpected http request")),
-                ),
+        models: [],
+        slashCommands: [],
+        skills: [],
+      };
+      return {
+        instanceId,
+        driverKind: driver,
+        continuationIdentity: { driverKind: driver, continuationKey: instanceId },
+        displayName: undefined,
+        enabled: true,
+        snapshot:
+          instanceId === primary
+            ? {
+                ...makeStaticSnapshot(snapshot),
+                getSnapshot: Effect.sync(() => ({ ...snapshot, ...primaryState })),
+                refreshUsage: () =>
+                  Effect.gen(function* () {
+                    rereads += 1;
+                    if (scenario === "unresponsive") return yield* Effect.never;
+                    yield* Effect.sleep("1 second");
+                    // A failed read also leaves the old reading and its time in place.
+                    if (scenario === "reset early") primaryState = { usageLimits: reading(23) };
+                    if (scenario === "signed out meanwhile")
+                      primaryState = { status: "error", auth: { status: "unauthenticated" } };
+                  }),
+              }
+            : makeStaticSnapshot(snapshot),
+        orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
+        textGeneration: makeRecordingTextGeneration(
+          calls,
+          JSON.stringify({ title: "Generated title" }),
+        ),
+      };
+    });
+    const installationGate = ProviderInstallationGate.make({
+      isInstalling: () => Effect.succeed(false),
+      hold: () => Effect.void,
+    });
+    const service = yield* TextGeneration.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerProviderInstanceRegistry(instances),
+          TextGenerators.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected http request")),
               ),
-              Layer.provide(NodeServices.layer),
-              Layer.provide(NodeCrypto.layer),
             ),
-            layerEmptySourceControlRegistry,
-            ProviderInstallationGate.layer,
-          ).pipe(
-            Layer.provideMerge(
-              ServerSettings.layerTest({
-                providerInstances: {
-                  [fallback]: {
-                    driver: ProviderDriverKind.make("claudeAgent"),
-                    config: { customModels: [threadDefault.model] },
-                  },
+            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+          layerEmptySourceControlRegistry,
+          Layer.succeed(ProviderInstallationGate.ProviderInstallationGate, installationGate),
+        ).pipe(
+          Layer.provideMerge(
+            ServerSettings.layerTest({
+              providerInstances: {
+                [fallback]: {
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  config: { customModels: [threadDefault.model] },
                 },
-                defaultModelSelection: threadDefault,
-              }),
-            ),
+              },
+              defaultModelSelection: threadDefault,
+            }),
           ),
         ),
-      );
-      const title = service.generateThreadTitle({
-        cwd: "/tmp",
-        message: "hello",
-        linkedContext: "",
-        modelSelection: selection,
-      });
-      yield* TestClock.adjust(scenario === "recent" ? "1 minute" : "10 minutes");
+      ),
+    );
+    const title = service.generateThreadTitle({
+      cwd: "/tmp",
+      message: "hello",
+      linkedContext: "",
+      modelSelection: selection,
+    });
+    yield* TestClock.adjust(scenario === "recent" ? "1 minute" : "10 minutes");
 
-      // Threads started together share one read.
-      const together = yield* Effect.all([title, title], { concurrency: 2 }).pipe(Effect.forkChild);
-      yield* TestClock.adjust("5 seconds");
-      yield* Fiber.join(together);
-      yield* title;
+    if (scenario === "CLI updating") {
+      yield* installationGate.update([primary], Effect.never).pipe(Effect.forkChild);
+    }
 
-      const used = scenario === "reset early" ? selection : threadDefault;
-      expect(calls).toEqual([used, used, used]);
-      expect(rereads).toBe(scenario === "recent" ? 0 : 1);
-    }),
+    // Threads started together share one read.
+    const together = yield* Effect.all([title, title], { concurrency: 2 }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("5 seconds");
+    yield* Fiber.join(together);
+    yield* title;
+
+    const used = scenario === "reset early" ? selection : threadDefault;
+    expect(calls).toEqual([used, used, used]);
+    expect(rereads).toBe(scenario === "recent" || scenario === "CLI updating" ? 0 : 1);
+  }),
 );
