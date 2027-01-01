@@ -111,20 +111,36 @@ export function isLineReferenceQuery(query: string): boolean {
   return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
 }
 
-// Pull request chips also start right after full-width punctuation, as in `请看，#123`.
-const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
-  "u",
+// A full-width currency sign like ￥ starts a skill even in `￥#123`.
+const MENTION_BOUNDARY = new RegExp(
+  String.raw`${SCRIPT_PUNCTUATION.source}(?<!\p{Sc})|(?<=\p{Ps})#`,
+  "gu",
 );
+const PATH_OR_SKILL_PREFIX = /^(?:\(?@|\p{Sc}|:(?=[\p{L}\p{N}_-]|$))/u;
+
+// Keep punctuation in file names like `@说明，草稿`, but never fall back to an earlier
+// mention once another starts, even after the new one ends (`@src，#123。`).
+function composerTokenStart(word: string): number {
+  let start = 0;
+  let segment = word;
+  for (const match of word.matchAll(MENTION_BOUNDARY)) {
+    if (match[0] === "#") {
+      // A bracket can introduce a PR in prose, but can also belong to `@src/(#123`.
+      if (!segment.startsWith("/") && !PATH_OR_SKILL_PREFIX.test(segment)) start = match.index;
+      continue;
+    }
+    const next = match.index + match[0].length;
+    segment = word.slice(next);
+    if (segment.startsWith("#") || PATH_OR_SKILL_PREFIX.test(segment)) start = next;
+  }
+  return start;
+}
+
+const PULL_REQUEST_TRIGGER_PATTERN = /^#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u;
 
 function detectComposerPullRequestTrigger(token: string, cursor: number) {
   const match = PULL_REQUEST_TRIGGER_PATTERN.exec(token);
   if (!match) return null;
-  // A bracket can belong to a path or skill (`@src/(#123`). Only script punctuation
-  // starts a separate PR mention inside those words, as in `@src，#123`.
-  if (/^[/@\p{Sc}]/u.test(token) && !SCRIPT_PUNCTUATION.test(token.charAt(match.index))) {
-    return null;
-  }
   const query = match[1] ?? "";
   return {
     kind: "pull-request" as const,
@@ -136,13 +152,13 @@ function detectComposerPullRequestTrigger(token: string, cursor: number) {
 
 // Skill chips also start right after full-width punctuation, as in `请用，$review`.
 const SKILL_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
+  String.raw`^\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
   "u",
 );
 
 // `:skill-name` expands a local skill into prompt text; `:` alone or before a letter, digit, `_` or `-`.
 const COLON_SKILL_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source})):(?=[\p{L}\p{N}_-]|$)((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
+  String.raw`^:(?=[\p{L}\p{N}_-]|$)((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
   "u",
 );
 
@@ -161,17 +177,11 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
   };
 }
 
-// File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
-// so a later `，@` begins the next mention while full-width marks inside a file name stay in the query.
-const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
-  "u",
-);
+const PATH_TRIGGER_PATTERN = /(?:^|(?<=^\())@(\S*)$/u;
 
-/** A completed reference closes the menu (`null`). Only a missing path (`undefined`) allows a slash command. */
 function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
   const match = PATH_TRIGGER_PATTERN.exec(token);
-  if (!match) return undefined;
+  if (!match) return null;
   const query = match[1] ?? "";
   if (isLineReferenceQuery(query)) return null;
   // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
@@ -208,24 +218,24 @@ export function detectComposerTrigger(
   while (tokenIdx >= 0 && !wsCheck(text[tokenIdx] ?? "")) {
     tokenIdx -= 1;
   }
-  const tokenStart = tokenIdx + 1;
+  const wordStart = tokenIdx + 1;
+  const tokenStart = wordStart + composerTokenStart(text.slice(wordStart, cursor));
 
   const token = text.slice(tokenStart, cursor);
-  // A word beginning with a slash can still end in a separate mention, as in `/tmp/log，@src`.
+  if (token.startsWith("/")) {
+    if (isPathWord(text, tokenStart, cursor, wsCheck)) return null;
+    return {
+      kind: "slash-command",
+      query: token.slice(1),
+      rangeStart: tokenStart,
+      rangeEnd: cursor,
+    };
+  }
   const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
-  const pathTrigger = detectComposerPathTrigger(token, tokenStart, cursor);
-  if (pathTrigger !== undefined) return pathTrigger;
-
-  if (!token.startsWith("/") || isPathWord(text, tokenStart, cursor, wsCheck)) return null;
-  return {
-    kind: "slash-command",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
 /** Sending trims the message, so a trigger after only whitespace still starts it. */
