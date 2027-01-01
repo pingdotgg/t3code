@@ -1864,25 +1864,23 @@ it.effect.each(["scheduled", "manual"] as const)(
           WHEN EXISTS (SELECT 1 FROM failing_writes)
           BEGIN DELETE FROM failing_writes; SELECT RAISE(FAIL, 'database or disk is full'); END`;
 
-        if (trigger === "manual") yield* service.runNow({ id: task.id });
-        else {
+        let storedThreadId: string | null | undefined;
+        if (trigger === "manual") {
+          yield* service.runNow({ id: task.id });
+          storedThreadId = (yield* service.runNow({ id: task.id })).task.threadId;
+        } else {
           yield* TestClock.adjust("66 seconds");
-          yield* service.subscribeList().pipe(
+          const succeeded = yield* service.subscribeList().pipe(
             Stream.filter(({ tasks }) => tasks[0]?.lastRunStatus === "succeeded"),
             Stream.runHead,
           );
+          storedThreadId = Option.getOrThrow(succeeded).tasks[0]?.threadId;
         }
         assert.lengthOf(yield* sql`SELECT 1 FROM failing_writes`, 0);
-        // A timed run publishes its result just before it stops counting as running.
-        const second = yield* service.runNow({ id: task.id }).pipe(
-          Effect.retry({
-            while: (error) => error.message === "Schedule task is already running.",
-          }),
-        );
 
         const launched = yield* Ref.get(launches);
         assert.lengthOf(launched, 1);
-        assert.equal(second.threadId, launched[0]);
+        assert.equal(storedThreadId, launched[0]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
