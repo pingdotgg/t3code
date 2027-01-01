@@ -119,6 +119,8 @@ const DRIVER = ProviderDriverKind.make("antigravity");
 // agy acp in Agent Platform ADC mode fails OAuth refresh with context canceled at 60 minutes;
 // recycling between turns at 45 minutes keeps sessions on a fresh token without hitting the cliff.
 const ANTIGRAVITY_ADC_MAX_RUNTIME_AGE = "45 minutes" as const;
+// A delegated task can wait past the 60-minute cliff, so from 55 minutes a new turn recycles anyway.
+const ANTIGRAVITY_ADC_DELEGATED_TASK_HOLDS_RECYCLE_UNTIL = "55 minutes" as const;
 
 export function antigravityMaxRuntimeAgeBeforeTurn(
   auth: Pick<AntigravityAuthConfig, "authMethod" | "apiKey">,
@@ -1373,7 +1375,12 @@ export const AntigravityDriver: ProviderDriver<
           models,
           supportsNativeGoals,
           profileDirectory,
-          ...(maxRuntimeAgeBeforeTurn === undefined ? {} : { maxRuntimeAgeBeforeTurn }),
+          ...(maxRuntimeAgeBeforeTurn === undefined
+            ? {}
+            : {
+                maxRuntimeAgeBeforeTurn,
+                delegatedTaskHoldsRecycleUntil: ANTIGRAVITY_ADC_DELEGATED_TASK_HOLDS_RECYCLE_UNTIL,
+              }),
           onSessionStarted: (started, cwd, session) =>
             provider
               .onSessionStarted(started, cwd, session)

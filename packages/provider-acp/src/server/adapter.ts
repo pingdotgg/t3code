@@ -893,6 +893,8 @@ export interface AcpAdapterFlavor {
    * provided the agent can resume sessions and no background work or wake traffic is pending.
    */
   readonly maxRuntimeAgeBeforeTurn?: Duration.Input;
+  /** Past this runtime age, a delegated task that will still wake the thread no longer holds off the recycle. */
+  readonly delegatedTaskHoldsRecycleUntil?: Duration.Input;
   /**
    * After `usage_update` closes a reply while `session/prompt` stays silent, verify the native
    * outcome once this grace elapses and complete and recycle the runtime if the turn finished.
@@ -4193,6 +4195,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           flavor.maxRuntimeAgeBeforeTurn === undefined
             ? undefined
             : Duration.toMillis(flavor.maxRuntimeAgeBeforeTurn);
+        const delegatedTaskHoldsRecycleUntilMillis =
+          flavor.delegatedTaskHoldsRecycleUntil === undefined
+            ? undefined
+            : Duration.toMillis(flavor.delegatedTaskHoldsRecycleUntil);
         const unsettledReplyVerifyGraceMillis =
           flavor.unsettledReplyVerifyGrace === undefined
             ? undefined
@@ -13092,10 +13098,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               !(yield* Ref.get(runtimeRestartRequired)) &&
               !acpIsProviderContinuationMessage(turnInput.message)
             ) {
-              if (
-                (yield* Clock.currentTimeMillis) - runtimeStartedAt >=
-                maxRuntimeAgeBeforeTurnMillis
-              ) {
+              const runtimeAge = (yield* Clock.currentTimeMillis) - runtimeStartedAt;
+              if (runtimeAge >= maxRuntimeAgeBeforeTurnMillis) {
                 const probeSessionId = yield* Ref.get(activeSessionId);
                 const hasPendingReply =
                   probeSessionId !== null && flavor.hasPendingReply !== undefined
@@ -13104,11 +13108,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         turnPromptSentAt.get(probeSessionId),
                       )
                     : false;
-                const delegatedTaskWillWake =
-                  !hasPendingReply && turnInput.delegatedTaskWillWake !== undefined
+                const delegatedTaskHolds =
+                  !hasPendingReply &&
+                  turnInput.delegatedTaskWillWake !== undefined &&
+                  (delegatedTaskHoldsRecycleUntilMillis === undefined ||
+                    runtimeAge < delegatedTaskHoldsRecycleUntilMillis)
                     ? yield* turnInput.delegatedTaskWillWake
                     : false;
-                if (!hasPendingReply && !delegatedTaskWillWake) {
+                if (!hasPendingReply && !delegatedTaskHolds) {
                   yield* runtimeCallbackPermit.withPermit(
                     continuationPermit.withPermit(
                       Effect.gen(function* () {

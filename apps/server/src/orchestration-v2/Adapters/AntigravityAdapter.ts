@@ -172,6 +172,7 @@ export interface AntigravityAdapterOptions {
   readonly profileDirectory?: string;
   /** Recycles long-lived ACP runtimes before a new turn (used for ADC's 60m token cliff). */
   readonly maxRuntimeAgeBeforeTurn?: Duration.Input;
+  readonly delegatedTaskHoldsRecycleUntil?: Duration.Input;
 }
 
 /**
@@ -552,6 +553,9 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(options.maxRuntimeAgeBeforeTurn === undefined
       ? {}
       : { maxRuntimeAgeBeforeTurn: options.maxRuntimeAgeBeforeTurn }),
+    ...(options.delegatedTaskHoldsRecycleUntil === undefined
+      ? {}
+      : { delegatedTaskHoldsRecycleUntil: options.delegatedTaskHoldsRecycleUntil }),
     geminiPromptUsage: true,
     ...(profileDirectory === undefined
       ? {}

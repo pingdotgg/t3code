@@ -5999,7 +5999,10 @@ describe("AcpAdapter", () => {
       const promptRuntimes: Array<number> = [];
       let runningTasks = 2;
       const acp = yield* openAcpHarness({
-        flavor: { maxRuntimeAgeBeforeTurn: "45 minutes" },
+        flavor: {
+          maxRuntimeAgeBeforeTurn: "45 minutes",
+          delegatedTaskHoldsRecycleUntil: "55 minutes",
+        },
         runtime: (index) => ({
           onPrompt: () =>
             Effect.sync(() => void promptRuntimes.push(index)).pipe(Effect.as(END_TURN)),
@@ -6026,6 +6029,51 @@ describe("AcpAdapter", () => {
       runningTasks = 0;
       assert.equal(yield* turn(3), "completed");
       assert.deepEqual(promptRuntimes, [0, 0, 1]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("recycles at the delegated-task limit while a task still runs", () =>
+    Effect.gen(function* () {
+      const promptRuntimes: Array<number> = [];
+      let runningTasks = 2;
+      const acp = yield* openAcpHarness({
+        flavor: {
+          maxRuntimeAgeBeforeTurn: "45 minutes",
+          delegatedTaskHoldsRecycleUntil: "55 minutes",
+        },
+        runtime: (index) => ({
+          onPrompt: () =>
+            Effect.sync(() => void promptRuntimes.push(index)).pipe(Effect.as(END_TURN)),
+        }),
+      });
+      const turn = Effect.fnUntraced(function* (ordinal: number, wake: boolean) {
+        const input = yield* acp.turnInputFor(
+          acp.thread.currentProviderThread(),
+          `turn ${ordinal}`,
+          ordinal,
+        );
+        yield* acp.harness.session.startTurn({
+          ...input,
+          message: wake
+            ? { ...input.message, createdBy: "agent", creationSource: "server" }
+            : input.message,
+          delegatedTaskWillWake: Effect.sync(() => runningTasks > 0),
+        });
+        return (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === ordinal))
+          .status;
+      });
+
+      assert.equal(yield* turn(1, false), "completed");
+      yield* TestClock.adjust("50 minutes");
+      runningTasks = 1;
+      assert.equal(yield* turn(2, true), "completed");
+      assert.deepEqual(promptRuntimes, [0, 0]);
+      yield* TestClock.adjust("5 minutes");
+      assert.equal(yield* turn(3, false), "completed");
+      assert.deepEqual(promptRuntimes, [0, 0, 1]);
+      runningTasks = 0;
+      assert.equal(yield* turn(4, true), "completed");
+      assert.deepEqual(promptRuntimes, [0, 0, 1, 1]);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -6092,6 +6140,7 @@ describe("AcpAdapter", () => {
         },
         flavor: {
           maxRuntimeAgeBeforeTurn: "45 minutes",
+          delegatedTaskHoldsRecycleUntil: "55 minutes",
           deferFinalizeForBackgroundWork: true,
           toolOutlivesPrompt: () => true,
         },
@@ -6120,7 +6169,7 @@ describe("AcpAdapter", () => {
       yield* TestClock.adjust("5 seconds");
       assert.equal((yield* t1.awaitTerminal()).status, "completed");
 
-      yield* TestClock.adjust("50 minutes");
+      yield* TestClock.adjust("56 minutes");
       assert.equal((yield* acp.thread.turn("turn 2")).terminal.status, "completed");
       assert.deepEqual(promptRuntimes, [0, 0]);
       assert.equal((yield* acp.thread.turn("turn 3")).terminal.status, "completed");
