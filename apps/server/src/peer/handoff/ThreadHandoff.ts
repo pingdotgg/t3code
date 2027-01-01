@@ -1529,7 +1529,9 @@ const make = Effect.gen(function* () {
   const start: ThreadHandoff["Service"]["start"] = Effect.fn("ThreadHandoff.start")(
     function* (input) {
       const records = yield* threads
-        .getThreadRecords(input.threadId, ["runs"])
+        .getThreadRecords(input.threadId, ["runs"], {
+          runStatuses: ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
+        })
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
       if (thread.archivedAt !== null) {
@@ -1585,9 +1587,7 @@ const make = Effect.gen(function* () {
         projectHint,
       );
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
-      const busy = records.runs.some((run) =>
-        ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
-      );
+      const busy = records.runs.length > 0;
       const base = {
         handoffId,
         environmentId: input.environmentId,
