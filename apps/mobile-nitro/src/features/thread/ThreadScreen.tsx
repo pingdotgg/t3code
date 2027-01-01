@@ -261,10 +261,41 @@ interface JumpAnchor {
   readonly lastUserMessageKey: string | undefined;
 }
 
-/** The live group whose thought was opened. Released, it still keeps older anchors from moving the list. */
+/**
+ * The thought opened from a live group's preview. Once its group closes `rowId` is null, which
+ * still keeps an older anchor from moving the list back.
+ */
 interface ThoughtAnchor {
   readonly groupId: string;
-  readonly released: boolean;
+  readonly rowId: string | null;
+}
+
+const thoughtCellKey = (groupId: string) => `${workGroupDetailsId(groupId)}:thought`;
+
+/** The list can only hold whole cells in view, so an opened thought starts a cell of its own. */
+function splitAtThought(
+  entry: ThreadFeedEntry,
+  anchor: ThoughtAnchor | null,
+): ReadonlyArray<ThreadFeedEntry> {
+  if (
+    anchor === null ||
+    entry.type !== "activity-group" ||
+    entry.id !== workGroupDetailsId(anchor.groupId)
+  ) {
+    return [entry];
+  }
+  const index = entry.activities.findIndex((activity) => activity.id === anchor.rowId);
+  if (index < 0) return [entry];
+  const thought = {
+    ...entry,
+    id: thoughtCellKey(anchor.groupId),
+    activities: entry.activities.slice(index),
+  };
+  if (index === 0) return [thought];
+  return [
+    { ...entry, activities: entry.activities.slice(0, index), continuesWorkLog: true },
+    thought,
+  ];
 }
 
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
@@ -1860,9 +1891,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     const listed: Array<ListItem<Rows>> = [];
     for (let index = 0; index < presented.length; index += 1) {
       // The worktree setup card sits between two messages, so the second starts a group of its own.
-      listed.push(
-        toRow(presented[index]!, index - 1 === setupAnchorIndex ? undefined : presented[index - 1]),
-      );
+      const previous = index - 1 === setupAnchorIndex ? undefined : presented[index - 1];
+      for (const entry of splitAtThought(presented[index]!, thoughtAnchor)) {
+        listed.push(toRow(entry, previous));
+      }
       if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparingWorktree)) {
         listed.push({
           type: "worktreeSetup",
@@ -1949,17 +1981,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       // A message sent after opening takes the anchor, so its turn comes into view.
       setOpenAnchorKey(lastUserMessage.key);
       setThoughtAnchor(null);
-    }
-    if (
-      thoughtAnchor !== null &&
-      !thoughtAnchor.released &&
-      !presented.findLast(
-        (entry) =>
-          entry.type === "work-toggle" && entry.live && entry.groupId === thoughtAnchor.groupId,
-      )
-    ) {
-      // The reply that follows the group is new content a list resting at its end should follow.
-      setThoughtAnchor({ ...thoughtAnchor, released: true });
     }
     if (jumpId !== null) {
       const step = threadMessageJumpStep({
@@ -2235,12 +2256,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         setExpandedGroups((current) => toggled(current, groupId));
         if (thoughtRowId === undefined) {
           setThoughtAnchor((current) =>
-            current?.groupId === groupId ? { groupId, released: true } : current,
+            current?.groupId === groupId ? { groupId, rowId: null } : current,
           );
           return;
         }
         setExpandedRows((current) => new Set(current).add(thoughtRowId));
-        setThoughtAnchor({ groupId, released: false });
+        setThoughtAnchor({ groupId, rowId: thoughtRowId });
       },
       openAgents,
       toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
@@ -2270,14 +2291,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         renderers={renderers}
         estimatedItemSize={140}
         {...(thoughtAnchor
-          ? thoughtAnchor.released
+          ? thoughtAnchor.rowId === null
             ? {}
             : {
-                // The group is one cell, and its live thought is at or near the end of it.
                 anchorItem: {
                   type: "activity-group" as const,
-                  key: workGroupDetailsId(thoughtAnchor.groupId),
-                  alignment: 1,
+                  key: thoughtCellKey(thoughtAnchor.groupId),
                 },
               }
           : jumpAnchor
