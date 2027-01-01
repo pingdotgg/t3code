@@ -13326,7 +13326,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Settling and refreshSettledGoal drop a goal nothing can continue, so a cached one is live.
             const goal =
               goalCommand?.type === "set"
-                ? { objective: goalCommand.objective, status: "active" as const }
+                ? {
+                    objective: goalCommand.objective,
+                    status: "active" as const,
+                    startedAt: DateTime.formatIso(startedAt),
+                  }
                 : previousProviderThread !== undefined
                   ? previousProviderThread.goal
                   : isContinuationTurn || turnInput.restartContinuationOfRunId !== undefined
