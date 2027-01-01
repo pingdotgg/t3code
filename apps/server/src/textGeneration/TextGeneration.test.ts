@@ -113,6 +113,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const checkedAt = "1970-01-01T00:00:00Z";
     let hubUsedPercent = 100;
     const primary = ProviderInstanceId.make("codex");
+    let workspaceLogin = false;
     const fallback = ProviderInstanceId.make("claude_work");
     const projectId = ProjectId.make("project-a");
     const selection = {
@@ -195,6 +196,10 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         continuationIdentity: { driverKind: driver, continuationKey: instanceId },
         displayName: undefined,
         enabled: true,
+        usageLimitKeyForCwd: (cwd) =>
+          Effect.succeed(
+            workspaceLogin && cwd === "/tmp" ? { key: "work", usageLimits: undefined } : undefined,
+          ),
         snapshot: makeStaticSnapshot(snapshot),
         orchestrationAdapter: makeTestOrchestrationAdapter(instanceId, driver),
         textGeneration: makeRecordingTextGeneration(
@@ -312,9 +317,22 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         .pipe(Effect.exit);
       expect(Exit.isFailure(chips)).toBe(true);
       expect(calls).toEqual([threadModelSelection]);
+      workspaceLogin = true;
+      expect((yield* Effect.flip(generate)).detail).toContain("usage limit");
+      expect(calls).toEqual([threadModelSelection]);
+      workspaceLogin = false;
+      // A manual retry may know about a refill before the usage poll does.
+      yield* service.generateThreadTitle({
+        cwd: "/tmp",
+        message: "try again",
+        linkedContext: "",
+        modelSelection: selection,
+        projectId,
+      });
+      expect(calls).toEqual([threadModelSelection, selection]);
       hubUsedPercent = 35;
       yield* generate;
-      expect(calls).toEqual([threadModelSelection, selection]);
+      expect(calls).toEqual([threadModelSelection, selection, selection]);
       return;
     }
     expect(calls).toEqual([
