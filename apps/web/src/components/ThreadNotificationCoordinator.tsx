@@ -59,7 +59,10 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
-import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  hasUnseenPermissionDenial,
+  threadHasBlockedGoal,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectSnapshots,
@@ -568,7 +571,8 @@ export function startThreadNotifications(
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
       // A waiting guest must not hide a side chat's result, or answering them announces it again.
       let status = resolveThreadListStatus(
-        sideChat ? { ...thread, pendingGuestMessageCount: 0 } : thread,
+        // Nor a goal it left blocked: a side chat announces its result alone.
+        sideChat ? { ...thread, pendingGuestMessageCount: 0, goal: null } : thread,
       );
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       // A side chat's requests notify through its parent.
@@ -601,7 +605,9 @@ export function startThreadNotifications(
         attention,
         requestId,
         settled,
-        completedAt: settled ? completedAt : null,
+        // A blocked goal is the run's own outcome, so its alert stands for that completion.
+        completedAt:
+          settled || (status === "action" && threadHasBlockedGoal(thread)) ? completedAt : null,
         backgroundWake: rawThread.latestRunBackgroundWake === true,
       };
       next.set(thread.id, state);

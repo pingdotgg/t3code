@@ -96,6 +96,20 @@ function persistedLink(
 }
 
 describe("isAutoSettlementCandidate", () => {
+  it("keeps a blocked goal out of auto-settlement and respects a later snooze", () => {
+    const blocked = shell({
+      goal: { objective: "Ship", status: "blocked" },
+      status: "completed",
+      latestRunCompletedAt: at(-1000),
+    });
+    expect(ThreadSettlementService.isAutoSettlementCandidate(blocked, NOW_MS)).toBe(false);
+    const snoozed = { ...blocked, snoozedAt: at(-2000), snoozedUntil: at(DAY_MS) };
+    expect(ThreadSettlementService.isSnoozed(snoozed, NOW_MS)).toBe(false);
+    expect(ThreadSettlementService.isSnoozed({ ...snoozed, snoozedAt: at(-500) }, NOW_MS)).toBe(
+      true,
+    );
+  });
+
   it("settles a thread whose only background work is a command left running", () => {
     expect(
       ThreadSettlementService.isAutoSettlementCandidate(

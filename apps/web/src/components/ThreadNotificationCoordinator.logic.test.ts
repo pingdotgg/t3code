@@ -56,6 +56,26 @@ describe("createThreadNotificationGate", () => {
     expect(notify.mock.calls).toEqual([["thread", "input"]]);
   });
 
+  it("alerts a blocked goal once per run, through dismissal, reopening and unblocking", () => {
+    using _timers = fakeTimers();
+    const { notify, observe } = harness();
+    const blocked = { ...working, attention: "run-1:action", completedAt: 1 };
+    observe(waking);
+    observe(woke(1));
+    // The goal update lands inside the wake's grace and replaces its completion alert.
+    observe(blocked);
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    // Settling and reopening re-observe the same row.
+    observe({ ...blocked });
+    observe({ ...blocked });
+    // The goal is cleared without another run.
+    observe(completed(1));
+    expect(notify.mock.calls).toEqual([["thread", "input"]]);
+    observe(working);
+    observe({ ...blocked, attention: "run-2:action", completedAt: 2 });
+    expect(notify).toHaveBeenCalledTimes(2);
+  });
+
   it("notifies a completion immediately and only once", () => {
     const { notify, observe } = harness();
     observe(working);

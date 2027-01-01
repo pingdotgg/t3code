@@ -23,7 +23,7 @@ import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
-import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
+import { canSnooze, effectiveSnoozed, threadWokeAt } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
 import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
@@ -634,6 +634,35 @@ describe("v2 thread shell lists", () => {
         expect(isThreadWorking(row)).toBe(status !== "action");
       }
     }
+  });
+
+  it("wakes a snooze when a goal blocks afterwards and keeps a follow-up working", () => {
+    const now = "2026-12-07T12:00:00.000Z";
+    const thread = {
+      ...v2ThreadShell,
+      goal: { objective: "Ship", status: "blocked" as const },
+      latestRunId: RunId.make("goal"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-12-07T11:00:00.000Z"),
+      status: "completed" as const,
+      pendingBackgroundTasks: [{ taskId: "job", kind: "command" as const, awaited: true as const }],
+      snoozedAt: DateTime.makeUnsafe("2026-12-07T10:00:00.000Z"),
+      snoozedUntil: DateTime.makeUnsafe("2026-12-08T12:00:00.000Z"),
+    };
+    const row = presentThreadShell(environmentId, thread);
+    expect(resolveThreadListRowStatus(row)).toBe("action");
+    expect(isThreadWorking(row)).toBe(false);
+    expect(effectiveSnoozed(row, { now })).toBe(false);
+    expect(threadWokeAt(row, { now })).toBe("2026-12-07T11:00:00.000Z");
+    // Snoozing a goal that is already blocked means "later".
+    expect(effectiveSnoozed({ ...row, snoozedAt: now }, { now })).toBe(true);
+    const followUp = presentThreadShell(environmentId, {
+      ...thread,
+      pendingBackgroundTasks: [],
+      activeRunId: RunId.make("follow-up"),
+      activityRunStatus: "running",
+    });
+    expect(resolveThreadListStatus(followUp)).toBe("working");
+    expect(isThreadWorking(followUp)).toBe(true);
   });
 
   it("asks for input while the agent waits on work only the user can finish", () => {

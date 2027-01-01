@@ -6,9 +6,21 @@ import {
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
 
+import { blockedGoalAwaitsUser } from "@t3tools/shared/agentAwareness";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentThreadShell, PendingSubagentRequest, ThreadRunSummary } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+export interface BlockedGoalThread {
+  readonly goal?: EnvironmentThreadShell["goal"] | undefined;
+  readonly runtime?: { readonly status: string; readonly activeRunId?: RunId | null } | null;
+}
+
+/** The goal is blocked and nothing runs, so the thread waits on the user. */
+export function threadHasBlockedGoal(thread: BlockedGoalThread): boolean {
+  return blockedGoalAwaitsUser({ goal: thread.goal, ...thread.runtime });
+}
 
 interface SettlementRunLike {
   readonly turnId?: unknown;
@@ -74,6 +86,7 @@ export function hasQueuedTurnStart(
 }
 
 export interface ThreadSnoozeShell extends QueuedThreadShell {
+  readonly goal?: EnvironmentThreadShell["goal"] | undefined;
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
   readonly snoozedUntil?: string | null;
   readonly snoozedAt?: string | null;
@@ -113,12 +126,25 @@ function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
   }
   if (shell.pendingSubagentRequest != null) return true;
   if ((shell.pendingGuestMessageCount ?? 0) > 0) return true;
+  if (blockedGoalAt(shell) !== undefined) return true;
   const failedAt = failureEdgeAt(shell);
   return (
     failedAt !== undefined &&
     (shell.snoozedAt == null ||
       (failedAt != null && Date.parse(failedAt) > Date.parse(shell.snoozedAt)))
   );
+}
+
+// When a goal blocked after the snooze, as the end of its run; null when that run has no end time.
+// Snoozing a goal that is already blocked means "later".
+function blockedGoalAt(shell: ThreadSnoozeShell): string | null | undefined {
+  if (!threadHasBlockedGoal({ goal: shell.goal, runtime: shell.runtime ?? null })) return undefined;
+  const endedAt = shell.latestRun?.completedAt ?? null;
+  return shell.snoozedAt != null &&
+    endedAt !== null &&
+    Date.parse(endedAt) <= Date.parse(shell.snoozedAt)
+    ? undefined
+    : endedAt;
 }
 
 // V2 runtime.updatedAt includes metadata writes, not just failures.
@@ -195,6 +221,8 @@ export function threadWokeAt(
       return failedAt;
     }
     if (freshQuestion) return questionAt;
+    const blockedAt = blockedGoalAt(shell);
+    if (blockedAt != null) return blockedAt;
     const runtime = shell.runtime ?? shell.session ?? null;
     return runtime?.updatedAt ?? shell.snoozedAt ?? null;
   }

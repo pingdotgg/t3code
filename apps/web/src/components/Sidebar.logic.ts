@@ -31,6 +31,7 @@ import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   effectiveSnoozed,
   hasUnseenPermissionDenial,
+  threadHasBlockedGoal,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -895,6 +896,7 @@ type ThreadStatusInput = Pick<
   | "connectionPhase"
   | "remoteWorking"
 > & {
+  goal?: SidebarThreadSummary["goal"] | undefined;
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?:
@@ -1300,6 +1302,8 @@ export function resolveThreadStatusPill(input: {
       pulse: false,
     };
   }
+
+  if (threadHasBlockedGoal(thread)) return needsYou;
 
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) {

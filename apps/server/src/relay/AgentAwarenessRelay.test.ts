@@ -662,6 +662,32 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("alerts once per blocked run when the relay misses the intervening running phase", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      const blocked = shell({
+        status: "completed",
+        goal: { objective: "Ship", status: "blocked" },
+        latestRunId: RunId.make("first"),
+      });
+      yield* Ref.set(currentShell, blocked);
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications[0]?.state?.phase, "waiting_for_input");
+      const later = DateTime.add(blocked.updatedAt, { seconds: 30 });
+      yield* Ref.set(currentShell, { ...blocked, updatedAt: later });
+      yield* relay.publishThread(THREAD_ID);
+      assert.lengthOf(publications, 1);
+      yield* Ref.set(currentShell, {
+        ...blocked,
+        latestRunId: RunId.make("second"),
+        updatedAt: later,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.lengthOf(publications, 2);
+      assert.equal(publications[1]?.state?.updatedAt, DateTime.formatIso(later));
+    }),
+  );
+
   it.effect("deduplicates state and republishes title changes", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();

@@ -89,7 +89,7 @@ export function createThreadNotificationGate<Key>(
       // The grace survives updates that keep the wake's completion; anything else cancels it.
       const pending = releases.get(key);
       const silenced = options.archived || options.quiet || options.snoozed;
-      if (pending?.at === next.completedAt && !silenced) {
+      if (pending?.at === next.completedAt && !silenced && next.attention === null) {
         if (pending.timer === undefined) release(key, pending.at);
         return;
       }
@@ -99,6 +99,8 @@ export function createThreadNotificationGate<Key>(
       const fresh = attend(key, prior, next);
       if (!prior || options.archived) return;
       if (fresh) {
+        // An alert that carries its run's end stands for it, so that end never announces again.
+        skip(key, next.completedAt);
         notify(key, "input");
         return;
       }

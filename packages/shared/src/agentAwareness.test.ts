@@ -10,7 +10,11 @@ import type { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
-import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";
+import {
+  type ProjectThreadAwarenessV2Input,
+  projectThreadAwarenessV2,
+  subagentUserWait,
+} from "./agentAwareness.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
 
@@ -48,6 +52,33 @@ describe("projectThreadAwarenessV2", () => {
     settledOverride: null,
     updatedAt,
     ...overrides,
+  });
+
+  it("asks for input on a blocked goal once nothing runs, until the thread is dismissed", () => {
+    const completedAt = DateTime.makeUnsafe("2026-05-22T11:59:00.000Z");
+    const thread = {
+      ...v2Thread({
+        status: "completed",
+        pendingBackgroundTasks: [{ taskId: "job", kind: "command", awaited: true }],
+      }),
+      goal: { objective: "Ship", status: "blocked" as const },
+      latestRunCompletedAt: completedAt,
+    };
+    const phase = (overrides: Partial<ProjectThreadAwarenessV2Input["thread"]>) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: { ...thread, ...overrides },
+      })?.phase;
+    expect(phase({})).toBe("waiting_for_input");
+    // A follow-up runs while the provider still reports the goal it left blocked.
+    expect(phase({ activityRunStatus: "running" })).toBe("running");
+    expect(phase({ settledOverride: "settled" })).toBe("running");
+    // Moving a dismissed thread back does not alert again for the same run.
+    expect(phase({ unsettledAt: updatedAt })).toBe("running");
+    expect(phase({ unsettledAt: updatedAt, latestRunCompletedAt: updatedAt })).toBe(
+      "waiting_for_input",
+    );
   });
 
   it.each([

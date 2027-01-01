@@ -1,3 +1,4 @@
+import { blockedGoalAwaitsUser } from "@t3tools/shared/agentAwareness";
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
@@ -265,7 +266,7 @@ export function isAutoSettlementCandidate(
     return false;
   }
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
-  if (thread.pendingRuntimeRequest !== null) return false;
+  if (thread.pendingRuntimeRequest !== null || blockedGoalAwaitsUser(thread)) return false;
   // Blocked tool calls wait until the user has seen them. A delegated thread's outcome goes to
   // its parent instead.
   if (thread.hasUnseenPermissionDenial === true && !isDelegatedAppThread(thread)) return false;

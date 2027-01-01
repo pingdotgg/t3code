@@ -16,12 +16,14 @@ import {
 } from "@t3tools/contracts/relay";
 import {
   type SubagentRequestAwareness,
+  blockedGoalAlerts,
   projectThreadAwarenessV2,
   subagentUserWait,
   turnItemCanChangeUserWait,
 } from "@t3tools/shared/agentAwareness";
 import {
   backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
   monitorHoldsWakeCompletion,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -422,6 +424,14 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
   const ownRequest = input.thread.value.pendingRuntimeRequest;
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
+  // A blocked goal has no request, so its run tells one block from the next.
+  const goalRunId =
+    state?.phase === "waiting_for_input" &&
+    input.pendingSubagentRequest === null &&
+    !backgroundWorkNeedsUserAction(input.thread.value.pendingBackgroundTasks ?? []) &&
+    blockedGoalAlerts(input.thread.value)
+      ? input.thread.value.latestRunId
+      : null;
   return {
     projectId: input.thread.value.projectId,
     state: snoozedCompletion(input.thread.value, state)
@@ -430,7 +440,11 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     subagentWait,
     waitRequestId:
       subagentWait?.requestId ??
-      (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null),
+      (ownRequest !== null && ownRequest.kind !== "auth_refresh"
+        ? ownRequest.id
+        : goalRunId === null
+          ? null
+          : `goal:${goalRunId}`),
     reason: "snapshot",
   };
 }

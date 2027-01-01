@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
@@ -121,6 +121,45 @@ function buildAgentAwarenessDeepLink(input: {
   return `/threads/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(input.threadId)}`;
 }
 
+/**
+ * The provider reports the goal blocked and nothing runs, so the agent has stopped until the user
+ * steps in. A follow-up can run while the provider still reports the goal it left blocked.
+ */
+export function blockedGoalAwaitsUser(thread: {
+  readonly goal?: OrchestrationV2ThreadShell["goal"];
+  readonly activeRunId?: RunId | null;
+  readonly activityRunStatus?: OrchestrationV2ThreadShell["activityRunStatus"];
+  readonly status?: string;
+}): boolean {
+  if (thread.goal?.status !== "blocked" || thread.activeRunId != null) return false;
+  const status = thread.activityRunStatus ?? thread.status;
+  return (
+    status !== "preparing" &&
+    status !== "queued" &&
+    status !== "starting" &&
+    status !== "running" &&
+    status !== "waiting"
+  );
+}
+
+type BlockedGoalAlertThread = Parameters<typeof blockedGoalAwaitsUser>[0] &
+  Pick<OrchestrationV2ThreadShell, "lineage" | "settledOverride"> &
+  Partial<Pick<OrchestrationV2ThreadShell, "unsettledAt" | "latestRunCompletedAt">>;
+
+/**
+ * Whether a blocked goal still alerts. Settling it dismisses the alert for that run, and moving
+ * the thread back must not raise it again. A side chat only announces its result.
+ */
+export function blockedGoalAlerts(thread: BlockedGoalAlertThread): boolean {
+  if (thread.lineage.sideChat === true || thread.settledOverride === "settled") return false;
+  if (!blockedGoalAwaitsUser(thread)) return false;
+  return (
+    thread.unsettledAt == null ||
+    thread.latestRunCompletedAt == null ||
+    !DateTime.isGreaterThan(thread.unsettledAt, thread.latestRunCompletedAt)
+  );
+}
+
 export interface ProjectThreadAwarenessV2Input {
   readonly environmentId: EnvironmentId;
   readonly project: Pick<Project, "title">;
@@ -140,7 +179,13 @@ export interface ProjectThreadAwarenessV2Input {
     | "status"
     | "title"
     | "updatedAt"
-  >;
+  > &
+    Partial<
+      Pick<
+        OrchestrationV2ThreadShell,
+        "goal" | "activeRunId" | "unsettledAt" | "latestRunCompletedAt"
+      >
+    >;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
 }
@@ -225,6 +270,7 @@ function resolveThreadAwarenessPhaseV2(
   if (subagentRequest !== null) {
     return subagentRequest.waitsForInput === true ? "waiting_for_input" : "waiting_for_approval";
   }
+  if (blockedGoalAlerts(thread)) return "waiting_for_input";
   switch (thread.activityRunStatus ?? thread.status) {
     case "preparing":
     case "starting":
