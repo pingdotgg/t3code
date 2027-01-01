@@ -32,7 +32,7 @@ import { resolveRelayClerkTokenOptions } from "./publicConfig";
 
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const m = useMessages();
-  const { getToken, isSignedIn } = useAuth();
+  const { getToken, isSignedIn, userId } = useAuth();
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
@@ -93,8 +93,12 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
 
   const reconcileCloudState = async (
     desired: CloudLinkDesiredState,
-    /** This client is connected through the tunnel that `desired` removes. */
-    throughTunnel = false,
+    options: {
+      /** This client is connected through the tunnel that `desired` removes. */
+      readonly throughTunnel?: boolean;
+      /** Turning T3 Connect on for the signed-in account, so another account's link is refused. */
+      readonly setUp?: boolean;
+    } = {},
   ): Promise<boolean> => {
     setOperationError(null);
     setTunnelLimit(null);
@@ -104,7 +108,13 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       return false;
     }
     const change = await reconcileCloudLink(
-      { environmentId: target.environmentId, desired, relayProviderKind, throughTunnel },
+      {
+        environmentId: target.environmentId,
+        desired,
+        relayProviderKind,
+        throughTunnel: options.throughTunnel === true,
+        setUpFor: options.setUp === true ? userId : null,
+      },
       {
         resolve: m,
         hasScope: (scope) => readEnvironmentScope(target.environmentId, scope),

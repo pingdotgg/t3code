@@ -8353,6 +8353,8 @@
   "9ad09de728f6ef95": "Désactiver le tunnel géré ?",
   "0aba2562528266bd": ["Cet appareil perd sa connexion à ", ["environments"], "."],
   "7a51c7bdce99ab47": ["Vous ne pourrez pas le réactiver d’ici pour ", ["environments"], "."],
+  "6b92fbd92de81783": "Lié à un autre compte T3 Connect",
+  "4847013a5039ddc3": "Sur l’hôte, désactivez d’abord l’activité des agents, puis T3 Connect, ou exécutez `t3 connect unlink`. Réactivez les options souhaitées avec ce compte.",
   "a9698336bd4db2c3": ["Correctif : ", ["fix"]],
   "5bc460c4c96a778f": "Attendez que les paramètres T3 Connect actuels puissent être lus.",
   "5517dfe58a4742e8": "Filtrer les environnements des paramètres",

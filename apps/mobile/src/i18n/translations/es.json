@@ -8333,6 +8333,8 @@
   "9ad09de728f6ef95": "¿Desactivar el túnel gestionado?",
   "0aba2562528266bd": ["Este dispositivo pierde la conexión con ", ["environments"], "."],
   "7a51c7bdce99ab47": ["No puedes volver a activarlo desde aquí en ", ["environments"], "."],
+  "6b92fbd92de81783": "Vinculado a otra cuenta de T3 Connect",
+  "4847013a5039ddc3": "En el equipo anfitrión, desactiva primero la actividad de los agentes y luego T3 Connect, o ejecuta `t3 connect unlink`. Vuelve a activar las opciones que necesites con esta cuenta.",
   "a9698336bd4db2c3": ["Solución: ", ["fix"]],
   "5bc460c4c96a778f": "Espera hasta que se puedan leer los ajustes actuales de T3 Connect.",
   "5517dfe58a4742e8": "Filtrar los entornos de los ajustes",

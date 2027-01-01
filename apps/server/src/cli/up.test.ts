@@ -6,6 +6,7 @@ import * as NetService from "@t3tools/shared/Net";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -17,8 +18,11 @@ import * as Command from "effect/cli/Command";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
+import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
+import { CLOUD_LINKED_USER_ID } from "../cloud/config.ts";
+import { hostShellWord } from "./invocation.ts";
 import { upsertServiceEnv } from "./service.ts";
-import { connectEnabled, planRoutes, statusCommand, upCommand } from "./up.ts";
+import { connectEnabled, planRoutes, statusCommand, upCommand, UpConnectHooks } from "./up.ts";
 
 const none = Option.none<boolean>();
 
@@ -150,7 +154,8 @@ it.layer(
     readonly reportStatus?: boolean;
     /** Runs as if in a terminal, answering each question with this text. */
     readonly answer?: string;
-    /** Lines the run prints, with `<baseDir>` standing for the test's home. */
+    readonly mismatchedLink?: boolean;
+    /** Lines the run prints, with `<baseDir>` standing for the CLI arguments for this home. */
     readonly prints?: ReadonlyArray<string>;
     readonly omits?: string;
     readonly json?: object;
@@ -171,7 +176,7 @@ it.layer(
     },
     {
       label: "the local network opens",
-      prints: ["Run `t3 pair --base-dir <baseDir>`."],
+      prints: ["Run `t3 pair <baseDir>`."],
       installed: true,
       env: "T3CODE_LAN=false\n",
       args: ["--lan"],
@@ -201,7 +206,7 @@ it.layer(
     {
       label: "a failed update keeps service.env matching the old service",
       // The old service still runs, so no foreground server is offered.
-      prints: ["Fix that, then run `t3 up --base-dir <baseDir>` again."],
+      prints: ["Fix that, then run `t3 up <baseDir>` again."],
       installed: true,
       status: { current: false },
       installFails: true,
@@ -243,6 +248,30 @@ it.layer(
       envAfter: "T3CODE_LAN=true\n",
     },
     {
+      label: "an enabled CLI link to another account blocks --connect before service changes",
+      installed: true,
+      mismatchedLink: true,
+      fails: true,
+      env: "T3CODE_LAN=false\n",
+      args: ["--connect", "--lan"],
+      installs: 0,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=false\n",
+    },
+    {
+      label: "status names a link to another account",
+      installed: true,
+      mismatchedLink: true,
+      reportStatus: true,
+      prints: ["on · linked to a different T3 account. Run `t3 connect status <baseDir>`."],
+      omits: "your T3 account",
+      env: "T3CODE_LAN=false\n",
+      args: [],
+      installs: 0,
+      restarts: 0,
+      envAfter: "T3CODE_LAN=false\n",
+    },
+    {
       label: "the old default is kept",
       installed: true,
       env: "",
@@ -256,6 +285,21 @@ it.layer(
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-test-" });
       yield* fs.writeFileString(`${baseDir}/service.env`, input.env);
+      if (input.mismatchedLink) {
+        const secrets = `${baseDir}/userdata/secrets`;
+        yield* fs.makeDirectory(secrets, { recursive: true });
+        yield* fs.writeFileString(`${secrets}/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`, "managed");
+        yield* fs.writeFileString(`${secrets}/${CLOUD_LINKED_USER_ID}.bin`, "user_old");
+        yield* fs.writeFileString(
+          `${secrets}/cloud-cli-oauth-token.bin`,
+          JSON.stringify({
+            accessToken: "opaque",
+            refreshToken: "refresh",
+            expiresAtEpochMs: 0,
+            cloudUserId: "user_new",
+          }),
+        );
+      }
       let installs = 0;
       let restarts = 0;
       const status = {
@@ -304,6 +348,10 @@ it.layer(
         : Command.runWith(upCommand, { version: packageJson.version });
       const { exit, lines } = yield* run(["--base-dir", baseDir, ...input.args]).pipe(
         Effect.provideService(BootService.BootService, bootService),
+        Effect.updateService(UpConnectHooks, (hooks) => ({
+          ...hooks,
+          hasCloudPublicConfig: input.mismatchedLink === true,
+        })),
         Effect.provideService(HostProcess.Environment, {}),
         input.answer === undefined
           ? (effect) => effect
@@ -320,8 +368,13 @@ it.layer(
           ),
         ),
       );
+      const platform = yield* HostProcess.Platform;
+      const homeArgs = ["--base-dir", baseDir].map((arg) => hostShellWord(platform, arg)).join(" ");
+      if (input.mismatchedLink && Exit.isFailure(exit)) {
+        expect(String(exit.cause)).toContain(`connect unlink ${homeArgs}`);
+      }
       for (const line of input.prints ?? []) {
-        expect(lines.join("\n")).toContain(line.replace("<baseDir>", baseDir));
+        expect(lines.join("\n")).toContain(line.replace("<baseDir>", homeArgs));
       }
       if (input.omits !== undefined) {
         expect(lines.join("\n")).not.toContain(input.omits);

@@ -38,7 +38,12 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "./state/runtime.ts";
-import { cloudChangeReplacesLink } from "./t3ConnectState.ts";
+import {
+  cloudChangeReplacesLink,
+  CONNECT_ACCOUNT_MISMATCH,
+  CONNECT_ACCOUNT_RECOVERY,
+  isLinkedToOtherAccount,
+} from "./t3ConnectState.ts";
 
 export class CloudEnvironmentLinkError extends Schema.TaggedError<CloudEnvironmentLinkError>()(
   "CloudEnvironmentLinkError",
@@ -556,6 +561,11 @@ export async function reconcileCloudLink(
     readonly desired: CloudLinkDesiredState;
     readonly relayProviderKind: RelayManagedEndpointProviderKind | undefined;
     readonly throughTunnel?: boolean;
+    /**
+     * The account this sets T3 Connect up for. A link that already matches `desired` is kept, so
+     * the server's own account check never runs.
+     */
+    readonly setUpFor?: string | null | undefined;
   },
   client: {
     readonly resolve: M;
@@ -575,9 +585,10 @@ export async function reconcileCloudLink(
 ): Promise<CloudLinkChange> {
   const { environmentId, desired, relayProviderKind } = input;
   const target = { environmentId };
-  const refused = (message: string | Msg): CloudLinkChange => ({
+  const refused = (message: string | Msg, reason?: string | Msg): CloudLinkChange => ({
     kind: "failed",
     cause: new Error(client.resolve(message)),
+    ...(reason === undefined ? {} : { reason }),
   });
   const failure = (
     result: AtomCommandResult<unknown, unknown>,
@@ -625,6 +636,11 @@ export async function reconcileCloudLink(
   } else {
     const state = client.readState();
     if (state === null) return refused(unread);
+    if (isLinkedToOtherAccount(state, input.setUpFor)) {
+      // Unlinking happens on the host, so a retry needs a fresh read.
+      client.refreshState();
+      return refused(CONNECT_ACCOUNT_MISMATCH, CONNECT_ACCOUNT_RECOVERY);
+    }
     if (token._tag === "Failure") return failure(token);
     if (!token.value) return refused(msg("Sign in to T3 Connect before enabling this."));
     if (cloudChangeReplacesLink(state, relayProviderKind, desired)) {

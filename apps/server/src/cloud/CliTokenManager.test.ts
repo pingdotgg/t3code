@@ -32,14 +32,17 @@ interface RecordedTokenRequest {
 }
 
 const TestIdTokenHeaderJson = Schema.fromJsonString(Schema.Struct({ alg: Schema.Literal("none") }));
-const TestIdTokenPayloadJson = Schema.fromJsonString(Schema.Struct({ email: Schema.String }));
+const TestIdTokenPayloadJson = Schema.fromJsonString(
+  Schema.Struct({
+    email: Schema.optional(Schema.String),
+    sub: Schema.optional(Schema.String),
+  }),
+);
 const encodeTestIdTokenHeader = Schema.encodeSync(TestIdTokenHeaderJson);
 const encodeTestIdTokenPayload = Schema.encodeSync(TestIdTokenPayloadJson);
-const idTokenWithEmail = (() => {
-  const header = Base64Url.encode(encodeTestIdTokenHeader({ alg: "none" }));
-  const payload = Base64Url.encode(encodeTestIdTokenPayload({ email: "theo@example.test" }));
-  return `${header}.${payload}.`;
-})();
+const makeTestJwt = (payload: { readonly email?: string; readonly sub?: string }) =>
+  `${Base64Url.encode(encodeTestIdTokenHeader({ alg: "none" }))}.${Base64Url.encode(encodeTestIdTokenPayload(payload))}.`;
+const idTokenWithEmail = makeTestJwt({ email: "theo@example.test", sub: "user_123" });
 
 const TestTokenResponseJson = Schema.fromJsonString(
   Schema.Struct({
@@ -136,12 +139,12 @@ const provideRefreshManager = (
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(HttpClient.HttpClient, httpClient),
-          secrets,
           ExternalLauncher.layer.pipe(Layer.provide(NodeServices.layer)),
           NodeServices.layer,
           NodeCrypto.layer,
         ),
       ),
+      Layer.provideMerge(secrets),
       Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env: TEST_ENV }))),
     ),
   );
@@ -309,6 +312,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.equal(token.accessToken, "access-token-1");
         assert.equal(token.refreshToken, "refresh-token-1");
         assert.equal(token.identity, "theo@example.test");
+        assert.equal(token.cloudUserId, "user_123");
         assert.equal(identity, "theo@example.test");
 
         const authorization = server.requests[0]!;
@@ -328,6 +332,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           assert.equal(poll.params.get("client_id"), "oauth_client_test");
         }
       }),
+    );
+  },
+);
+
+it.effect(
+  "readStoredToken skips refresh and falls back to access_token sub; refresh preserves cloudUserId",
+  () => {
+    let httpCalls = 0;
+    return Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      const accessToken = makeTestJwt({ sub: "user_legacy" });
+      yield* manager.store({
+        accessToken,
+        refreshToken: "refresh-token-1",
+        expiresAtEpochMs: 0,
+      });
+      const stored = yield* CliTokenManager.readStoredToken();
+      if (Option.isNone(stored)) return assert.fail("Expected stored token");
+      assert.equal(stored.value.cloudUserId, "user_legacy");
+      assert.equal(httpCalls, 0);
+
+      const refreshed = yield* manager.getExisting;
+      if (Option.isNone(refreshed)) return assert.fail("Expected refreshed token");
+      assert.equal(refreshed.value.cloudUserId, "user_legacy");
+      assert.equal(httpCalls, 1);
+    }).pipe(
+      provideRefreshManager(
+        HttpClient.make((request) => {
+          httpCalls += 1;
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                access_token: "opaque-refreshed",
+                refresh_token: "refresh-token-2",
+                expires_in: 3600,
+                token_type: "bearer",
+              }),
+            ),
+          );
+        }),
+      ),
     );
   },
 );
