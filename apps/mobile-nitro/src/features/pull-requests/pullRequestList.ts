@@ -16,8 +16,12 @@ import type {
   PullRequestListResult,
   PullRequestListStatsInput,
 } from "@t3tools/contracts/pullRequest";
+import * as Atom from "effect/reactivity/Atom";
 
 export { pullRequestListKey };
+
+/** Shared by PullRequestsScreen and PullRequestFilterSearchScreen while the list is open. */
+export const pullRequestListQueryAtom = Atom.make("");
 
 export const PR_LIST_PAGE_SIZE = 30;
 const PR_LIST_MAX_LIMIT = 500;

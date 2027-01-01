@@ -36,6 +36,7 @@ import * as Schema from "effect/Schema";
 import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { makeUserSteer, turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -67,6 +68,8 @@ const box = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
 const boxThread = ThreadId.make("thread:box-auto");
 const boxRun = RunId.make("run:box-auto");
+const endlessRun = RunId.make("run:box-endless");
+const steeredThread = ThreadId.make("thread:laptop-steered");
 
 /** What B's thread service was asked to do. */
 interface Seen {
@@ -281,10 +284,14 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
           })),
         waitForThread: (input) =>
           Ref.update(seen, (current) => ({ ...current, waits: [...current.waits, input] })).pipe(
+            // A run that never ends, named by the tests that need one.
+            Effect.andThen(
+              input.runId === endlessRun && input.timeoutMs > 1 ? Effect.never : Effect.void,
+            ),
             Effect.as({
               threadId: input.threadId,
-              run: makeRun(input.threadId, "completed"),
-              timedOut: false,
+              run: makeRun(input.threadId, input.runId === endlessRun ? "running" : "completed"),
+              timedOut: input.runId === endlessRun,
             }),
           ),
       });
@@ -305,18 +312,29 @@ const wrapBoxLaunches = (seen: Ref.Ref<Seen>) =>
           })).pipe(
             Effect.as({
               threadId: input.threadId!,
-              projection: idleThreadProjection({
-                ...liveThreadShell(input.threadId!, {
-                  runtimeMode: input.runtimeMode,
-                  interactionMode: input.interactionMode,
+              projection: {
+                ...idleThreadProjection({
+                  ...liveThreadShell(input.threadId!, {
+                    runtimeMode: input.runtimeMode,
+                    interactionMode: input.interactionMode,
+                  }),
+                  projectId: input.projectId,
+                  title: input.title,
+                  modelSelection: input.modelSelection ?? {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    model: "gpt-5.4",
+                  },
                 }),
-                projectId: input.projectId,
-                title: input.title,
-                modelSelection: input.modelSelection ?? {
-                  instanceId: ProviderInstanceId.make("codex"),
-                  model: "gpt-5.4",
-                },
-              }),
+                runs:
+                  input.initialMessage === undefined
+                    ? []
+                    : [
+                        {
+                          ...makeRun(input.threadId!, "running"),
+                          userMessageId: input.initialMessage.messageId!,
+                        },
+                      ],
+              },
               resumed: false,
             }),
           ),
@@ -500,6 +518,7 @@ const seedLaptopThreads = Layer.effectDiscard(
     const shells = [
       liveThreadShell(ThreadId.make("thread:laptop-full"), { runtimeMode: "full-access" }),
       liveThreadShell(ThreadId.make("thread:laptop-other"), { runtimeMode: "full-access" }),
+      liveThreadShell(steeredThread, { runtimeMode: "full-access" }),
       liveThreadShell(ThreadId.make("thread:laptop-plan"), {
         runtimeMode: "full-access",
         interactionMode: "plan",
@@ -531,6 +550,14 @@ const seedLaptopThreads = Layer.effectDiscard(
             occurredAt: DateTime.makeUnsafe(0),
             payload: { ...makeRun(shell.id, "running"), id: runId },
           },
+          ...(shell.id === steeredThread
+            ? [
+                turnItemUpdatedEvent(
+                  "laptop-steer",
+                  makeUserSteer(shell.id, runId, DateTime.makeUnsafe(0)),
+                ),
+              ]
+            : []),
         ];
       }),
     });
@@ -599,13 +626,17 @@ const makeLaptop = Effect.gen(function* () {
         ),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
-  const callAsClient = (name: string, args: Record<string, unknown>) =>
+  const callAsClient = (
+    name: string,
+    args: Record<string, unknown>,
+    access: AuthMcpClientAccess = "read-only",
+  ) =>
     server.callTool({ name, arguments: args }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         ...scopeOf("outside-client"),
         requestNamespace: "client:session-1",
         thread: undefined,
-        client: { sessionId: "session-1", label: "claude.ai", access: "read-only" },
+        client: { sessionId: "session-1", label: "claude.ai", access },
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
@@ -672,7 +703,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
           {
             threadId: boxThread,
             runtimeMode: "auto",
-            link: expect.any(String),
+            link: `t3-thread://v2/${box.environmentId}/${boxThread}`,
             settledAt: null,
             snoozedUntil: null,
           },
@@ -853,6 +884,16 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
       });
       expect((yield* Ref.get(seen)).waits.map(({ timeoutMs }) => timeoutMs)).toEqual([45_000]);
 
+      // The box cannot see that the user steered the caller here, so the wait there is cut short.
+      const steered = yield* a.call("thread:laptop-steered", "t3_thread_wait", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        runId: endlessRun,
+        timeoutMs: 45_000,
+      });
+      expect(steered.structuredContent).toMatchObject({ status: "running", timedOut: true });
+      expect((yield* Ref.get(seen)).waits.at(-1)?.timeoutMs).toBe(1);
+
       const send = (caller: string, clientRequestId: string) =>
         a.call(caller, "t3_thread_send", {
           environmentId: box.environmentId,
@@ -890,7 +931,20 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
           ...args,
         });
 
-      const first = yield* launch("thread:laptop-plan");
+      // Only this server's own services may name a parent or a workflow run there.
+      const first = yield* launch("thread:laptop-plan", {
+        delegatedFrom: {
+          environmentId: laptop.environmentId,
+          threadId: "thread:laptop-plan",
+          title: "Laptop thread",
+        },
+        workflowRun: {
+          environmentId: laptop.environmentId,
+          runId: "run",
+          workflow: "fix",
+          step: "write",
+        },
+      });
       expect(first.isError).toBe(false);
       expect(first.structuredContent).toMatchObject({
         projectId: boxProject,
@@ -901,8 +955,11 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // The thread there runs with the caller's own modes here, below the
       // link's full access, and a retry asks for the same thread.
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
+      expect(launched?.delegatedFrom).toBeUndefined();
+      expect(launched?.workflowRun).toBeUndefined();
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
+      expect(first.structuredContent).not.toHaveProperty("next");
 
       // An escalation past the caller's own modes is refused here.
       const escalated = yield* launch("thread:laptop-plan", { interactionMode: "default" });
@@ -918,6 +975,28 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+
+      // An outside client here has no thread to wake, so it is told how to follow the run there.
+      const outside = yield* a.callAsClient(
+        "t3_thread_launch",
+        {
+          environmentId: box.environmentId,
+          projectId: boxProject,
+          title: "Run the suite there",
+          modelSelection: codex,
+          message: "Run the suite.",
+        },
+        "full-access",
+      );
+      const { threadId, runId, next } = outside.structuredContent as Record<string, string>;
+      expect(next).toContain(
+        JSON.stringify({
+          environmentId: box.environmentId,
+          threadId,
+          runId,
+          untilDelegatedWorkSettled: true,
+        }),
+      );
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

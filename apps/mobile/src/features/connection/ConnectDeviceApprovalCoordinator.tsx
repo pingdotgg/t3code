@@ -193,7 +193,7 @@ function NewConnectDeviceWatcher(props: {
   readonly announce: boolean;
 }) {
   const access = useEnvironmentQuery(
-    authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
+    authEnvironment.watchedAccessChanges({ environmentId: props.environmentId, input: null }),
   );
   // Older servers omit the list.
   const devices = access.data?.type === "snapshot" ? access.data.payload.connectDevices : undefined;
@@ -346,7 +346,7 @@ function EnvironmentApprovalWatcher(props: {
 }) {
   const m = useMessages();
   const access = useEnvironmentQuery(
-    authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
+    authEnvironment.watchedAccessChanges({ environmentId: props.environmentId, input: null }),
   );
   const pairingLinks =
     access.data?.type === "snapshot" ? access.data.payload.pairingLinks : undefined;

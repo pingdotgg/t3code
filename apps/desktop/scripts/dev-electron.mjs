@@ -3,6 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { unwrapBracketedIpv6Host } from "@t3tools/shared/Net";
+
 import {
   desktopDir,
   resolveDevProtocolClient,
@@ -76,11 +78,16 @@ NodeChildProcess.execFileSync(
   [NodePath.join(desktopDir, "scripts/build-apple-speech.mjs")],
   { stdio: "inherit" },
 );
+NodeChildProcess.execFileSync(
+  process.execPath,
+  [NodePath.join(desktopDir, "scripts/build-mac-modifier-pair.ts")],
+  { stdio: "inherit" },
+);
 
 await waitForResources({
   baseDir: desktopDir,
   files: requiredFiles,
-  tcpHost: devServer.hostname,
+  tcpHost: unwrapBracketedIpv6Host(devServer.hostname),
   tcpPort: port,
 });
 
