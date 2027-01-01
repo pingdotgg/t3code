@@ -4077,7 +4077,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         });
         expect(variablesOf("PullRequestOverview").map((v) => v["teamDetails"])).toEqual([true]);
 
-        // A missing `repo` scope is not retried.
+        // A missing `repo` scope is not retried, even when granted scopes include `read:org`.
         mockedExecute.mockClear();
         mockedExecute.mockImplementation(() =>
           Effect.succeed(
@@ -4087,7 +4087,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   {
                     type: "INSUFFICIENT_SCOPES",
                     message:
-                      "Your token has not been granted the required scopes to execute this query. The 'repository' field requires one of the following scopes: ['repo'].",
+                      "Your token has not been granted the required scopes to execute this query. The 'repository' field requires one of the following scopes: ['repo'], but your token has only been granted the: ['read:org', 'workflow'] scopes.",
                   },
                 ],
               }),

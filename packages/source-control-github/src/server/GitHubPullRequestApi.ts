@@ -449,10 +449,17 @@ const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
     (graphQlError) => isMissingPullRef(graphQlError) || isRefusedRequestedReviewer(graphQlError),
   );
 
+const TEAM_DETAIL_SCOPES = new Set(["read:org", "read:discussion"]);
+
 // GitHub validates Team field scopes against the query text before execution, so tokens without
 // `read:org` or `read:discussion` fail the whole query even when no team is requested.
-const isInsufficientTeamScopeError = ({ type, message }: GraphQLClientError.GraphQLError) =>
-  type === "INSUFFICIENT_SCOPES" && /'(?:read:org|read:discussion)'/.test(message);
+const isInsufficientTeamScopeError = ({ type, message }: GraphQLClientError.GraphQLError) => {
+  if (type !== "INSUFFICIENT_SCOPES") return false;
+  const required = /requires one of the following scopes:\s*\[([^\]]*)\]/i.exec(message)?.[1];
+  if (required === undefined) return false;
+  const scopes = [...required.matchAll(/['"]([^'"]+)['"]/g)].map((match) => match[1]!);
+  return scopes.length > 0 && scopes.every((scope) => TEAM_DETAIL_SCOPES.has(scope));
+};
 
 const isInsufficientTeamScopesOnly = (error: unknown): boolean =>
   isGraphQlClientError(error) &&
