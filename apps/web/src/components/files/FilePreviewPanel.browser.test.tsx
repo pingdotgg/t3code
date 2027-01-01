@@ -1625,16 +1625,22 @@ describe("source file highlight quoting", () => {
 
     await screen.rerender(view(queuedDraftId, "/workspace-a", repoAContents));
     await vi.waitFor(() => {
-      expect(
-        screen.container.querySelector("[data-diff-comment-annotation]")?.textContent,
-      ).toContain("Queued follow-up note");
-      expect(screen.container.querySelector("[data-diff-comment-annotation] textarea")).toBeNull();
+      const texts = Array.from(
+        screen.container.querySelectorAll("[data-diff-comment-annotation]"),
+      ).map((node) => node.textContent ?? "");
+      expect(texts.some((text) => text.includes("Queued follow-up note"))).toBe(true);
     });
+    await expect
+      .element(screen.getByRole("textbox", { name: "Comment on lines L2" }))
+      .toHaveValue("Main draft");
 
     await screen.rerender(view(switchThread, "/workspace-a", repoAContents));
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull(),
-    );
+    await vi.waitFor(() => {
+      expect(screen.container.textContent).not.toContain("Queued follow-up note");
+    });
+    await expect
+      .element(screen.getByRole("textbox", { name: "Comment on lines L2" }))
+      .toHaveValue("Main draft");
 
     useComposerDraftStore.getState().addReviewComment(
       switchThread,
@@ -1650,9 +1656,48 @@ describe("source file highlight quoting", () => {
     await screen.rerender(view(switchThread, "/workspace-b", repoBContents));
     await vi.waitFor(() =>
       expect(
-        screen.container.querySelector("[data-diff-comment-annotation]")?.textContent,
-      ).toContain("Repo B note"),
+        Array.from(screen.container.querySelectorAll("[data-diff-comment-annotation]"))
+          .map((node) => node.textContent ?? "")
+          .some((text) => text.includes("Repo B note")),
+      ).toBe(true),
     );
+  });
+
+  it("keeps an open file comment draft when a draft target is promoted to its thread", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const promotedThread = { environmentId, threadId: ThreadId.make("comment-promotion-thread") };
+    const draftId = DraftId.make("promotion-draft");
+    const contents = "const one = 1;\nconst two = 2;\n";
+    state.file = {
+      relativePath: "src/promotion.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+
+    const view = (target: typeof promotedThread | DraftId) => (
+      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+        {filePreview("src/promotion.ts", null, null, promotedThread, target)}
+      </div>
+    );
+
+    await using screen = await render(view(draftId));
+    const lineTwo = await vi.waitFor(() => {
+      const cell = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-column-number="2"]');
+      expect(cell).toBeTruthy();
+      return cell!;
+    });
+    await userEvent.click(lineTwo);
+    await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Still typing");
+
+    await screen.rerender(view(promotedThread));
+
+    await expect
+      .element(screen.getByRole("textbox", { name: "Comment on lines L2" }))
+      .toHaveValue("Still typing");
   });
 
   it("keeps a file comment's full range through an edit inside it, undo and redo", async () => {

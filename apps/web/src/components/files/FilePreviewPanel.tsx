@@ -1282,10 +1282,21 @@ function EditableFileSurface({
   );
   const [editedContents, setEditedContents] = useState<string | null>(null);
   const [syncedReviewComments, setSyncedReviewComments] = useState(reviewComments);
+  const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
+  const [syncedComposerDraftTargetKey, setSyncedComposerDraftTargetKey] =
+    useState(composerDraftTargetKey);
+  const composerDraftTargetChanged = syncedComposerDraftTargetKey !== composerDraftTargetKey;
   const contentsChanged = contents !== (editedContents ?? externalFile.contents);
   const reviewCommentsChanged = syncedReviewComments !== reviewComments;
-  if (contentsChanged || reviewCommentsChanged) {
+  if (contentsChanged || reviewCommentsChanged || composerDraftTargetChanged) {
     let nextAnnotations = lineAnnotations;
+    if (composerDraftTargetChanged) {
+      setSyncedComposerDraftTargetKey(composerDraftTargetKey);
+      nextAnnotations = nextAnnotations.flatMap((annotation) => {
+        const entries = annotation.metadata.entries.filter((entry) => entry.kind === "draft");
+        return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
+      });
+    }
     if (contentsChanged) {
       setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
       setEditedContents(null);
@@ -2654,7 +2665,7 @@ function FilePreviewPanelContent({
             ) : (
               <DiffWorkerPoolProvider>
                 <EditableFileSurface
-                  key={`${environmentId}:${cwd}:${composerTargetKey(composerDraftTarget)}:${relativePath}`}
+                  key={`${threadRef.threadId}:${relativePath}`}
                   environmentId={environmentId}
                   projectId={projectId}
                   cwd={cwd}
