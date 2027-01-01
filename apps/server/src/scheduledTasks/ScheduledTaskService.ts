@@ -64,7 +64,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import type * as Statement from "effect/sql/Statement";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -2173,22 +2172,16 @@ export const layer = Layer.effect(
     // Unset until the first poll, which also covers a zone change while the server was off.
     const slotsZone = yield* Ref.make<string | null>(null);
 
-    const pendingStartupRecoveries = new Set<{
-      taskId: string;
-      write: Statement.Statement<unknown>;
-    }>();
+    const pendingStartupRecoveries = new Set<Effect.Effect<boolean>>();
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
-        // Running rows are invisible to the due hint. Retry each write once before the idle check.
+        // Running rows are invisible to the due hint. Retry each task before the idle check.
         for (const recovery of pendingStartupRecoveries) {
-          // A clock step back can give a new Run now the interrupted run's timestamp.
-          const active: ReadonlySet<string> = yield* Ref.get(activeRuns);
-          if (active.has(recovery.taskId)) continue;
-          const result = yield* Effect.result(recovery.write);
-          if (Result.isFailure(result)) continue;
+          if (!(yield* recovery)) continue;
           pendingStartupRecoveries.delete(recovery);
-          if (result.success.length > 0) yield* notifyChanged;
+          // A previous attempt may have committed even if its result was lost.
+          yield* notifyChanged;
         }
         const nowMs = yield* Clock.currentTimeMillis;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
@@ -2272,26 +2265,16 @@ export const layer = Layer.effect(
       const rows = yield* selectAllRows();
       const stuck = rows.filter((row) => row.last_run_status === "running");
       if (stuck.length === 0) return;
-      const now = yield* localNow;
-      yield* Effect.forEach(
-        stuck,
-        (row) =>
-          Effect.gen(function* () {
-            // A delayed recovery must not release a newer run or undo a schedule edit.
-            const interrupted = sql`task_id IS ${row.task_id} AND last_run_status = 'running'
-              AND created_at = ${row.created_at} AND last_run_at IS ${row.last_run_at}
+      const startupTime = yield* localNow;
+      for (const original of stuck) {
+        const taskId = original.task_id;
+        const interrupted = sql`task_id IS ${taskId} AND last_run_status = 'running'
+          AND created_at = ${original.created_at} AND last_run_at IS ${original.last_run_at}`;
+        const prepareRecoveryWrite = Effect.fn("ScheduledTaskService.prepareRecoveryWrite")(
+          function* (row: ScheduledTaskRow, now: DateTime.Zoned) {
+            const unchanged = sql`${interrupted}
               AND updated_at = ${row.updated_at} AND next_run_at IS ${row.next_run_at}
               AND enabled = ${row.enabled} AND schedule_json = ${row.schedule_json}`;
-            const save = (write: Statement.Statement<unknown>) =>
-              write.pipe(
-                Effect.catch((cause) => {
-                  pendingStartupRecoveries.add({ taskId: row.task_id, write });
-                  return Effect.logWarning("Could not recover interrupted schedule task run", {
-                    taskId: row.task_id,
-                    cause,
-                  });
-                }),
-              );
             const decoded = yield* Effect.result(decodeRow(row));
             if (Result.isSuccess(decoded)) {
               const task = decoded.success;
@@ -2361,7 +2344,7 @@ export const layer = Layer.effect(
               // A dispatched scheduled run keeps the cadence of its slot, as when it finishes.
               const keepCadence =
                 accepted !== false && accepted.some((id) => id.endsWith(":scheduled"));
-              yield* save(sql`
+              return sql`
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
                     last_run_error = 'Run was interrupted by a server restart.',
@@ -2373,15 +2356,14 @@ export const layer = Layer.effect(
                       WHERE task_id IS ${row.task_id} AND state = 'running'
                         AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
                     ) THEN 0 ELSE 1 END
-                WHERE ${interrupted} RETURNING task_id
-              `);
-              return;
+                WHERE ${unchanged} RETURNING task_id
+              `;
             }
             yield* Effect.logWarning(
               "Recovering undecodable schedule task row without rescheduling",
               { taskId: row.task_id, cause: decoded.failure },
             );
-            yield* save(sql`
+            return sql`
               UPDATE scheduled_tasks
               SET last_run_status = 'failed',
                   last_run_error = 'Run was interrupted by a server restart.',
@@ -2391,11 +2373,39 @@ export const layer = Layer.effect(
                     WHERE task_id IS ${row.task_id} AND state = 'running'
                         AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
                   ) THEN 0 ELSE 1 END
-              WHERE ${interrupted} RETURNING task_id
-            `);
-          }),
-        { concurrency: 1, discard: true },
-      );
+              WHERE ${unchanged} RETURNING task_id
+            `;
+          },
+        );
+
+        const write = yield* prepareRecoveryWrite(original, startupTime);
+        const result = yield* Effect.result(write);
+        if (Result.isSuccess(result) && result.success.length > 0) continue;
+        if (Result.isFailure(result)) {
+          yield* Effect.logWarning("Could not recover interrupted schedule task run", {
+            taskId,
+            cause: result.failure,
+          });
+        }
+
+        // A clock step back can give a new Run now the interrupted run's timestamp.
+        const isActive = Ref.get(activeRuns).pipe(
+          Effect.map((active: ReadonlySet<string>) => active.has(taskId)),
+        );
+        const retry = Effect.gen(function* () {
+          if (yield* isActive) return false;
+          if ((yield* write).length > 0) return true;
+          // An edit can invalidate the snapshot without ending the interrupted run.
+          const [current] = yield* sql<ScheduledTaskRow>`
+            SELECT * FROM scheduled_tasks WHERE ${interrupted}
+          `.pipe(NodeSqliteClient.readOnly);
+          if (current === undefined) return true;
+          const refreshed = yield* prepareRecoveryWrite(current, yield* localNow);
+          if (yield* isActive) return false;
+          return (yield* refreshed).length > 0;
+        });
+        pendingStartupRecoveries.add(retry.pipe(Effect.orElseSucceed(() => false)));
+      }
       yield* notifyChanged;
     }).pipe(
       Effect.catch((cause) =>

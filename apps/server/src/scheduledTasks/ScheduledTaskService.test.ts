@@ -396,6 +396,81 @@ it.effect("retries a refused startup write without holding up other interrupted 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+const refuseStartupRecovery = (sql: SqlClient.SqlClient, ids: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const now = "2026-09-09T12:00:00.000Z";
+    yield* TestClock.setTime(Date.parse(now) + 1_000);
+    for (const id of ids) {
+      yield* insertRow(sql, { id, next: now, enabled: 1, status: "running" }, now);
+    }
+    yield* sql`UPDATE scheduled_tasks SET last_run_at = created_at`;
+    yield* sql`CREATE TRIGGER refuse_recovery BEFORE UPDATE OF last_run_status ON scheduled_tasks
+      WHEN NEW.last_run_status = 'failed'
+      BEGIN SELECT RAISE(ABORT, 'write refused'); END`;
+  });
+
+it.effect("retries edited and paused interrupted tasks without releasing a newer run", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* refuseStartupRecovery(sql, ["edited", "new-run", "paused"]);
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const [task] = (yield* service.list()).tasks;
+      assert.isDefined(task);
+      const runAt = "2026-09-09T13:00:00.000Z";
+      yield* service.upsert({ ...task, schedule: { type: "once", runAt } });
+      yield* service.setEnabled({ id: ScheduledTaskId.make("paused"), enabled: false });
+      yield* sql`UPDATE scheduled_tasks SET last_run_at = '2026-09-09T12:00:01.000Z'
+        WHERE task_id = 'new-run'`;
+
+      // Even the write based on the edited row can fail before the next poll.
+      yield* TestClock.adjust("5 seconds");
+      yield* sql`DROP TRIGGER refuse_recovery`;
+      yield* TestClock.adjust("5 seconds");
+      const [edited, newer, paused] = (yield* service.list()).tasks;
+      assert.equal(edited?.lastRunStatus, "failed");
+      assert.equal(edited?.nextRunAt, runAt);
+      assert.equal(paused?.lastRunStatus, "failed");
+      assert.isNull(paused?.nextRunAt);
+      assert.equal(newer?.lastRunStatus, "running");
+      assert.equal(newer?.runCount, 0);
+    }).pipe(Effect.provide(makeScheduledTaskServiceLayer({ sql })));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("wakes an idle scheduler when a recovery write landed but reported failure", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* refuseStartupRecovery(sql, ["due"]);
+    const launches: string[] = [];
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: (input) =>
+          Effect.sync(() => {
+            launches.push(input.initialMessage?.text ?? "");
+            return makeStubLaunchResult(ThreadId.make("thread:due"), input);
+          }),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* TestClock.adjust("5 seconds"); // Cache an idle hint while the task is running.
+      yield* sql`DROP TRIGGER refuse_recovery`;
+      // SQLite FAIL preserves the change made before the AFTER trigger raised the error.
+      yield* sql`CREATE TRIGGER lose_reply AFTER UPDATE OF last_run_status ON scheduled_tasks
+        BEGIN SELECT RAISE(FAIL, 'reply lost'); END`;
+      yield* TestClock.adjust("5 seconds");
+      assert.equal((yield* service.list()).tasks[0]?.lastRunStatus, "failed");
+      assert.deepEqual(launches, []);
+      yield* sql`DROP TRIGGER lose_reply`;
+      yield* TestClock.adjust("5 seconds");
+      assert.deepEqual(launches, ["Run task"]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 const restartAfterInterruptedRun = (
   accepted: boolean,
   schedule: "once" | "interval" = "once",
