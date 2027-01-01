@@ -1391,13 +1391,4 @@ describe("decodeSupplementalWorkflowRunsJson", () => {
       [4, "pending", undefined],
     ]);
   });
-
-  it("drops a dispatched outcome while GitHub runs the workflow again by itself", () => {
-    expect(
-      decode([
-        listed(1, "workflow_dispatch", "completed", "failure"),
-        listed(2, "pull_request", "queued", null),
-      ]),
-    ).toEqual([[2, "pending", undefined]]);
-  });
 });

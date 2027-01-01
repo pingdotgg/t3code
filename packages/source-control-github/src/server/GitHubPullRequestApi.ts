@@ -779,7 +779,7 @@ export class GitHubPullRequestApi extends Context.Service<
 
     /**
      * Head runs the rollup may lack: `runs` when already read, or from the latest 100. A finished
-     * dispatched run counts only on `headBranch`.
+     * dispatched run counts only on `headBranch`; beside `runs`, naming it asks for those outcomes.
      */
     readonly listSupplementalWorkflowRuns: (input: {
       readonly cwd: string;
@@ -3066,20 +3066,33 @@ export const make = Effect.gen(function* () {
         const { owner, name } = parseRepositorySelector(input.repository);
         const operation = "listSupplementalWorkflowRuns";
         // Hosts whose checks do not bring the runs ask with every detail, so revalidate.
-        const listed =
-          input.runs ??
-          (yield* revalidatedRestRead({
-            cwd: input.cwd,
-            host: input.host,
-            operation,
-            path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
-            decode: decodeSupplementalWorkflowRunsJson,
-          }));
-        // The listing is cached by commit, which two pull requests can share, so filter it here.
-        const elsewhere = (run: SupplementalWorkflowRunRead) =>
-          run.dispatchedOn !== undefined &&
-          (input.headBranch == null || run.dispatchedOn !== input.headBranch);
-        const runs = listed.some(elsewhere) ? listed.filter((run) => !elsewhere(run)) : listed;
+        const listing = revalidatedRestRead({
+          cwd: input.cwd,
+          host: input.host,
+          operation,
+          path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
+          decode: decodeSupplementalWorkflowRunsJson,
+        });
+        const { runs: known, headBranch } = input;
+        let runs: ReadonlyArray<SupplementalWorkflowRunRead>;
+        if (known === undefined) {
+          // The listing is cached by commit, which two pull requests can share, so filter it here.
+          const here = (run: SupplementalWorkflowRunRead) =>
+            run.dispatchedOn === undefined ||
+            (headBranch != null && run.dispatchedOn === headBranch);
+          const listed = yield* listing;
+          runs = listed.every(here) ? listed : listed.filter(here);
+        } else if (headBranch == null) {
+          runs = known;
+        } else {
+          // The unfinished runs are known in full and the listing can lag behind them, so it only
+          // adds outcomes, and failing to read it loses nothing else.
+          const listed = yield* listing.pipe(Effect.orElseSucceed(() => []));
+          const outcomes = listed.filter(
+            (run) => run.dispatchedOn === headBranch && !known.some(({ id }) => id === run.id),
+          );
+          runs = outcomes.length === 0 ? known : [...known, ...outcomes];
+        }
         const ids = runs.flatMap((run) => run.waitingNodeId ?? []);
         if (ids.length === 0) return runs;
         const heldJobs = isCloud(input.host)

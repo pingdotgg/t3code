@@ -550,13 +550,26 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
 );
 
 describe("dispatched workflow outcomes", () => {
-  const run = (id: number, status: "failure" | "success") => ({
+  const run = (id: number, status: "failure" | "success" | "pending", name = "CI") => ({
     pullRequestNumbers: [],
     id,
-    name: "CI",
+    name,
     url: `https://github.com/acme/web/actions/runs/${id}`,
     status,
   });
+  const shown = (id: number, status: "failure" | "success") => ({
+    name: "CI",
+    status,
+    ...(status === "failure" && { attemptId: String(id) }),
+    description: null,
+    url: run(id, status).url,
+  });
+  const queued = {
+    name: "Deploy",
+    status: "pending",
+    description: "This workflow run has not finished.",
+    url: run(40, "pending").url,
+  };
   const review = { name: "CodeRabbit", status: "success" as const, description: null, url: null };
   const job = {
     name: "test",
@@ -564,11 +577,16 @@ describe("dispatched workflow outcomes", () => {
     description: null,
     url: "https://github.com/acme/web/actions/runs/30/job/1",
   };
+  // The suites know run 40 is queued. The listing adds what `listed` holds when it is asked for.
   const read = (
     checks: ReadonlyArray<typeof job | typeof review>,
-    options: { readonly finished?: boolean; readonly fork?: boolean } = {},
+    options: {
+      readonly finished?: boolean;
+      readonly fork?: boolean;
+      readonly listed?: ReadonlyArray<ReturnType<typeof run>>;
+    } = {},
   ) => {
-    const asked: Array<{ headBranch?: string | null | undefined; listed: boolean }> = [];
+    const asked: Array<string | null | undefined> = [];
     return Effect.gen(function* () {
       const provider = yield* make;
       const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
@@ -584,42 +602,48 @@ describe("dispatched workflow outcomes", () => {
               checks,
               workflowRuns: {
                 awaitingApproval: false,
-                supplemental: [],
+                supplemental: [run(40, "pending", "Deploy")],
                 finished: options.finished !== false,
               },
             }),
           listSupplementalWorkflowRuns: ({ headBranch, runs }) => {
-            asked.push({ headBranch, listed: runs === undefined });
-            return Effect.succeed(runs ?? [run(10, "failure"), run(20, "success")]);
+            asked.push(headBranch);
+            const outcomes = options.listed ?? [run(10, "failure"), run(20, "success")];
+            return Effect.succeed([...(runs ?? []), ...(headBranch == null ? [] : outcomes)]);
           },
         }),
       ),
     );
   };
 
-  it.effect("stand in for the Actions jobs the rollup lacks", () =>
+  it.effect("stand in for the Actions jobs the rollup lacks, beside the runs still known", () =>
     Effect.gen(function* () {
       const { checks, asked } = yield* read([review]);
-      expect(checks).toEqual([
+      expect(checks).toEqual([review, queued, shown(10, "failure"), shown(20, "success")]);
+      expect(asked).toEqual(["feat/page"]);
+    }),
+  );
+
+  it.effect("wait while the same workflow is still running", () =>
+    Effect.gen(function* () {
+      const listed = [run(10, "failure"), run(50, "pending")];
+      expect((yield* read([review], { listed })).checks).toEqual([
         review,
-        { name: "CI", status: "failure", description: null, url: run(10, "failure").url },
-        { name: "CI", status: "success", description: null, url: run(20, "success").url },
-      ]);
-      expect(asked).toEqual([{ headBranch: "feat/page", listed: true }]);
-      // No branch of this repository is a fork's head.
-      expect((yield* read([review], { fork: true })).asked).toEqual([
-        { headBranch: null, listed: true },
+        queued,
+        { ...queued, name: "CI", url: run(50, "pending").url },
       ]);
     }),
   );
 
-  // The job may belong to a later run of the workflow that replaced the dispatched one.
-  it.effect("are not asked for beside an Actions job, or when no run finished", () =>
+  // A job may belong to a later run that replaced the dispatched one; a fork's branch has no runs
+  // in this repository. Neither is worth the request.
+  it.effect("are not asked for beside an Actions job, on a fork, or when no run finished", () =>
     Effect.gen(function* () {
       const beside = yield* read([review, job]);
-      expect(beside.checks).toEqual([review, job]);
-      expect(beside.asked).toMatchObject([{ listed: false }]);
-      expect((yield* read([review], { finished: false })).asked).toMatchObject([{ listed: false }]);
+      expect(beside.checks).toEqual([review, job, queued]);
+      expect(beside.asked).toEqual([null]);
+      expect((yield* read([review], { fork: true })).asked).toEqual([null]);
+      expect((yield* read([review], { finished: false })).asked).toEqual([null]);
     }),
   );
 });

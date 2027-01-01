@@ -222,22 +222,36 @@ function withSupplementalWorkflowRuns(
     const id = workflowRunIdOf(check.url);
     if (id !== null) runningRunIds.add(Number(id));
   }
-  const outcomesStandIn = runs.some((run) => !unfinished(run.status)) && !listsActionsJob(checks);
+  let outcomes: ReadonlyArray<GitHubSupplementalWorkflowRun> = [];
+  if (runs.some((run) => !unfinished(run.status)) && !listsActionsJob(checks)) {
+    // Dispatch inputs can run one commit in different scopes, so each finished run keeps its
+    // outcome. They wait for the workflow's unfinished runs, whose settling wakes a watch.
+    const running = new Set(runs.filter((run) => unfinished(run.status)).map((run) => run.name));
+    outcomes = runs.filter((run) => !unfinished(run.status) && !running.has(run.name));
+  }
   return [
     ...checks,
     ...runs
-      .filter((run) => (unfinished(run.status) ? !runningRunIds.has(run.id) : outcomesStandIn))
+      .filter((run) => unfinished(run.status) && !runningRunIds.has(run.id))
       .map((run): PullRequestCheck => ({
         name: run.name,
         status: run.status,
         description:
           run.status === "action-required"
             ? "This job is waiting for its environment's reviewers."
-            : run.status === "pending"
-              ? "This workflow run has not finished."
-              : null,
+            : "This workflow run has not finished.",
         url: run.url,
       })),
+    ...outcomes.map((run): PullRequestCheck => ({
+      name: run.name,
+      status: run.status,
+      // Runs of one workflow share its name, so a watch tells a new failure by its run.
+      ...((run.status === "failure" || run.status === "cancelled") && {
+        attemptId: String(run.id),
+      }),
+      description: null,
+      url: run.url,
+    })),
   ];
 }
 
@@ -425,19 +439,21 @@ export const make = Effect.gen(function* () {
     const known = pullRequest.workflowRuns;
     // The suites do not say which finished run was dispatched, or on which ref. A rollup without
     // an Actions job beside a finished run is the one case where the listing is worth a request.
-    const listed = known?.finished === true && !listsActionsJob(pullRequest.checks);
+    const outcomes =
+      known === undefined || (known.finished && !listsActionsJob(pullRequest.checks));
     return cli
       .listSupplementalWorkflowRuns({
         ...input,
         headSha: pullRequest.headSha,
         // A fork's branch has no runs here; a branch of this repository can share its name.
-        headBranch: pullRequest.isCrossRepository === true ? null : pullRequest.headBranch,
-        runs: listed ? undefined : known?.supplemental,
+        headBranch:
+          outcomes && pullRequest.isCrossRepository !== true ? pullRequest.headBranch : null,
+        runs: known?.supplemental,
       })
       .pipe(
         Effect.catchIf(
           (error) => !isRateLimited(error),
-          () => Effect.succeed(listed ? (known?.supplemental ?? []) : []),
+          () => Effect.succeed([]),
         ),
       );
   };

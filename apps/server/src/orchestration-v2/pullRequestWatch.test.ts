@@ -306,6 +306,37 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(baseline.next, green, comments).changes, []);
   });
 
+  // GitHub's adapter lists one check per dispatched run of a workflow, all under its name.
+  it.each([
+    { result: "failure" as const, kinds: ["checks-failed"] },
+    { result: "success" as const, kinds: ["checks-failed", "checks-finished"] },
+  ])(
+    "wakes when a workflow dispatched again after a failure ends in $result",
+    ({ result, kinds }) => {
+      const run = (id: number, status: PullRequestCheck["status"]): PullRequestCheck => ({
+        ...check("CI", status),
+        url: `https://github.com/acme/web/actions/runs/${id}`,
+        ...(status === "failure" && { attemptId: String(id) }),
+      });
+      const read = (state: ThreadPullRequestWatch, checks: ReadonlyArray<PullRequestCheck>) =>
+        evaluatePullRequestWatch(state, detail({ checks }), noRemarks);
+      const failed = read(watch({ headSha: "aaaaaaaaaa" }), [run(1, "failure")]);
+      assert.deepEqual(
+        failed.changes.map((change) => change.kind),
+        ["checks-failed"],
+      );
+      // The first outcome waits while the workflow runs again.
+      const running = read(failed.next, [run(2, "pending")]);
+      assert.deepEqual(running.changes, []);
+      const done = read(running.next, [run(2, result), run(1, "failure")]);
+      assert.deepEqual(
+        done.changes.map((change) => change.kind),
+        kinds,
+      );
+      assert.deepEqual(read(done.next, [run(2, result), run(1, "failure")]).changes, []);
+    },
+  );
+
   it("reports success on checks that appear after a first read without any", () => {
     const empty = evaluatePullRequestWatch(
       watch({ awaitingBaseline: "all" }),

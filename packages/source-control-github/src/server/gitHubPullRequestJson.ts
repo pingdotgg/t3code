@@ -1496,49 +1496,38 @@ export const workflowRunIdOf = (url: string | null) =>
 
 /**
  * Head workflow runs the rollup may lack. An unfinished run can have no check runs yet, and GitHub
- * can leave a dispatched run out of the rollup for good, so each keeps its outcome: dispatch inputs
- * can run one commit in different scopes. A run GitHub started itself reaches the rollup, so while
- * one is unfinished it speaks for its workflow.
+ * can leave a dispatched run out of the rollup for good, so that one keeps its outcome.
  */
 export function decodeSupplementalWorkflowRunsJson(
   raw: string,
 ): Result.Result<ReadonlyArray<SupplementalWorkflowRunRead>, DecodeFailure> {
   const decoded = decodeWorkflowRuns(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
-  const listed = decoded.success.workflow_runs;
-  const unfinished = (run: (typeof listed)[number]) =>
-    UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? "");
-  let rerunning: Set<string | null | undefined> | undefined;
   return Result.succeed(
-    listed.flatMap((run): ReadonlyArray<SupplementalWorkflowRunRead> => {
-      const base = {
-        pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
-        id: run.id,
-        name: trimmed(run.name) ?? `Workflow run ${run.id}`,
-        url: trimmed(run.html_url),
-      };
-      if (unfinished(run)) {
-        return [
-          {
-            ...base,
-            status: "pending",
-            ...(run.status === "waiting" && run.node_id ? { waitingNodeId: run.node_id } : {}),
-          },
-        ];
-      }
-      if (run.event !== "workflow_dispatch" || run.status !== "completed" || run.conclusion == null)
+    decoded.success.workflow_runs.flatMap((run): ReadonlyArray<SupplementalWorkflowRunRead> => {
+      const unfinished = UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? "");
+      if (
+        !unfinished &&
+        (run.event !== "workflow_dispatch" || run.status !== "completed" || run.conclusion == null)
+      )
         return [];
-      const status = toCheckStatus({ conclusion: run.conclusion });
+      const status = unfinished ? "pending" : toCheckStatus({ conclusion: run.conclusion });
       // An approval hold is read separately.
-      if (status === "pending" || status === "action-required") return [];
-      rerunning ??= new Set(
-        listed
-          .filter((other) => unfinished(other) && other.event !== "workflow_dispatch")
-          .map((other) => other.name),
-      );
-      return rerunning.has(run.name)
-        ? []
-        : [{ ...base, status, dispatchedOn: run.head_branch ?? null }];
+      if (!unfinished && (status === "pending" || status === "action-required")) return [];
+      return [
+        {
+          pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
+          id: run.id,
+          name: trimmed(run.name) ?? `Workflow run ${run.id}`,
+          url: trimmed(run.html_url),
+          status,
+          ...(unfinished
+            ? run.status === "waiting" && run.node_id
+              ? { waitingNodeId: run.node_id }
+              : {}
+            : { dispatchedOn: run.head_branch ?? null }),
+        },
+      ];
     }),
   );
 }

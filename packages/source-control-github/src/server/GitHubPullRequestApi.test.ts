@@ -1551,6 +1551,70 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("adds dispatched outcomes to known runs without losing one the listing lacks", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const known = [
+        {
+          pullRequestNumbers: [],
+          id: 9,
+          name: "CI",
+          url: "https://github.com/acme/web/actions/runs/9",
+          status: "pending" as const,
+        },
+      ];
+      const read = (headBranch: string | null) =>
+        cli
+          .listSupplementalWorkflowRuns({
+            cwd: "/w",
+            repository: "acme/web",
+            host: "github.com",
+            headSha: "c".repeat(40),
+            headBranch,
+            runs: known,
+          })
+          .pipe(Effect.map((runs) => runs.map(({ id, status }) => [id, status])));
+      const listed = (id: number, event: string, status: string, conclusion: string | null) => ({
+        id,
+        name: "CI",
+        event,
+        status,
+        conclusion,
+        head_branch: "feature",
+      });
+      // The listing lags: it lacks queued run 9, and still reports it as finished in another read.
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson({
+              workflow_runs: [
+                listed(1, "push", "completed", "success"),
+                listed(2, "workflow_dispatch", "completed", "failure"),
+                listed(9, "workflow_dispatch", "completed", "success"),
+              ],
+            }),
+          ),
+        ),
+      );
+      expect(yield* read("feature")).toEqual([
+        [9, "pending"],
+        [2, "failure"],
+      ]);
+      mockedExecute.mockReturnValueOnce(
+        Effect.fail(
+          new GitHubRequestPolicy.GitHubApiRateLimitError({
+            host: "github.com",
+            operation: "listSupplementalWorkflowRuns",
+          }),
+        ),
+      );
+      expect(yield* read("feature")).toEqual([[9, "pending"]]);
+      const calls = mockedExecute.mock.calls.length;
+      expect(yield* read(null)).toEqual([[9, "pending"]]);
+      expect(mockedExecute.mock.calls.length).toBe(calls);
+    }),
+  );
+
   it.effect("answers a 304 with the value it already decoded instead of decoding again", () =>
     Effect.gen(function* () {
       const runs = encodeJson({
