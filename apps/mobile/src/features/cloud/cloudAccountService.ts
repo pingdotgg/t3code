@@ -102,7 +102,12 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
     releaseAgentAwarenessRelayTokenProvider();
     setManagedRelaySession(appAtomRegistry, null);
   },
-  onAccountObserved: relaySessionRestore.observe,
+  // Restoring drafts must not hold up machines whose token expired while the app was closed.
+  onAccountObserved: (accountId, clerk) =>
+    relaySessionRestore.observe(accountId, {
+      readClerkToken: clerkTokenReader(clerk),
+      readSignIn: signInReader(clerk),
+    }),
   // A not-yet-presented onboarding request belongs to the account that left.
   onSignOutTransition: clearConnectOnboardingRequest,
   cleanUp: ({ source, accountId, wasActive }) => cleanUpCloudAccount(source, accountId, wasActive),

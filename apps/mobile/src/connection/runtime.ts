@@ -62,6 +62,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
       // Android stops the timers that a route race needs while the app is closed.
       routeOrder: Platform.OS === "android" ? "responsive-in-foreground" : "responsive",
       ...serverConfigOptions,
+      skipConnectedStatusChecks: true,
       // Bearer pairings keep tickets: they connect today through proxies that drop upgrade headers.
       ...(NativeWebSocket.supportsHeaders ? { directWebSocketHeaders: "dpop" as const } : {}),
       // Halves idle pings.
