@@ -199,8 +199,9 @@ export interface EventSinkV2Shape {
   >;
   /**
    * Commits only if the expected attempt and ordinal still own the provider thread, protecting newer attempts.
-   * Until a newer run that claimed the thread has a provider turn, only the older run hears about
-   * background work, so its roster still commits, onto the newer run's row.
+   * Before a newer run that claimed the thread has a provider turn, and after that turn ends, the
+   * older run can be the only one hearing about background work, so its roster still commits, onto
+   * the newer run's row.
    */
   readonly writeIfProviderThreadOwner: (input: {
     readonly guardPendingRequestCancellations?: boolean;
@@ -1441,10 +1442,16 @@ const layerBase: Layer.Layer<
     );
 
     // The enclosing write span already traces this ownership check.
-    const rosterBeforeNewerTurn = Effect.fnUntraced(function* (
+    const rosterOutsideNewerTurn = Effect.fnUntraced(function* (
       input: Parameters<EventSinkV2Shape["writeIfProviderThreadOwner"]>[0],
     ): Effect.fn.Return<ReadonlyArray<OrchestrationV2DomainEvent>, unknown> {
-      const waiting = yield* sql`
+      const roster = input.events.find(
+        (event) =>
+          event.type === "provider-thread.updated" && event.payload.id === input.providerThreadId,
+      );
+      if (roster?.type !== "provider-thread.updated") return [];
+      // A roster from before the newer turn ended can be stale: that turn stored its own.
+      const outside = yield* sql`
         SELECT 1
         FROM orchestration_v2_projection_provider_threads p
         JOIN orchestration_v2_projection_runs r
@@ -1456,26 +1463,26 @@ const layerBase: Layer.Layer<
             SELECT 1
             FROM orchestration_v2_projection_provider_turns t
             WHERE t.run_attempt_id = json_extract(r.payload_json, '$.activeAttemptId')
+              AND (
+                t.completed_at IS NULL
+                OR t.completed_at > ${DateTime.formatIso(roster.payload.updatedAt)}
+              )
           )
         LIMIT 1
       `;
-      if (waiting.length === 0) return [];
+      if (outside.length === 0) return [];
       const stored = yield* readStoredProviderThread(input.providerThreadId);
       if (stored === undefined) return [];
-      return input.events.flatMap((event) =>
-        event.type === "provider-thread.updated" && event.payload.id === stored.id
-          ? [
-              {
-                ...event,
-                payload: {
-                  ...stored,
-                  pendingBackgroundTasks: event.payload.pendingBackgroundTasks,
-                  updatedAt: event.payload.updatedAt,
-                },
-              },
-            ]
-          : [],
-      );
+      return [
+        {
+          ...roster,
+          payload: {
+            ...stored,
+            pendingBackgroundTasks: roster.payload.pendingBackgroundTasks,
+            updatedAt: roster.payload.updatedAt,
+          },
+        },
+      ];
     });
 
     const writeIfProviderThreadOwnerEffect = Effect.fn(
@@ -1514,7 +1521,7 @@ const layerBase: Layer.Layer<
             ? []
             : current.last_run_ordinal === input.expectedLastRunOrdinal
               ? input.events
-              : yield* rosterBeforeNewerTurn(input);
+              : yield* rosterOutsideNewerTurn(input);
           if (events.length === 0) {
             return {
               committed: false as const,

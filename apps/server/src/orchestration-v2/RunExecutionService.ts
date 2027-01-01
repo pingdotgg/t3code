@@ -2498,8 +2498,9 @@ export const layer: Layer.Layer<
               }
             }
           }
-          if (isRootProviderThreadUpdate && rootTerminalAlreadySeen && storedEvents.length === 0) {
-            yield* Ref.set(providerThreadOwnerLost, true);
+          if (isRootProviderThreadUpdate && rootTerminalAlreadySeen) {
+            // A roster stored between newer turns makes this run the one to hear it change again.
+            yield* Ref.set(providerThreadOwnerLost, storedEvents.length === 0);
           }
           return storedEvents.length;
         });

@@ -2085,8 +2085,8 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
   );
 });
 
-describe("EventSinkV2 background roster before a newer turn", () => {
-  it.effect("stores only the older run's roster, and only until the newer turn exists", () =>
+describe("EventSinkV2 background roster around a newer turn", () => {
+  it.effect("stores only the older run's roster, and only while no newer turn runs", () =>
     Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -2124,6 +2124,7 @@ describe("EventSinkV2 background roster before a newer turn", () => {
       const writeFromOldRun = (
         suffix: string,
         pendingBackgroundTasks: ReadonlyArray<typeof task>,
+        updatedAt = now,
       ) =>
         eventSink.writeIfProviderThreadOwner({
           providerThreadId,
@@ -2136,6 +2137,7 @@ describe("EventSinkV2 background roster before a newer turn", () => {
               status: "idle",
               lastRunOrdinal: 1,
               pendingBackgroundTasks,
+              updatedAt,
             }),
           ],
         });
@@ -2149,30 +2151,40 @@ describe("EventSinkV2 background roster before a newer turn", () => {
       assert.equal(cleared?.lastRunOrdinal, 2);
       assert.equal(cleared?.status, "active");
 
-      yield* eventSink.write({
-        events: [
-          {
-            id: EventId.make("event:roster-before-turn:turn"),
-            type: "provider-turn.updated",
-            threadId,
-            runId: newRun.id,
-            occurredAt: now,
-            payload: {
-              id: ProviderTurnId.make("provider-turn:roster-before-turn"),
-              providerThreadId,
-              nodeId: rootNodeId,
-              runAttemptId: newAttemptId,
-              nativeTurnRef: null,
-              ordinal: 1,
-              status: "running",
-              startedAt: now,
-              completedAt: null,
+      const writeNewTurn = (status: "running" | "completed", completedAt: DateTime.Utc | null) =>
+        eventSink.write({
+          events: [
+            {
+              id: EventId.make(`event:roster-before-turn:turn-${status}`),
+              type: "provider-turn.updated",
+              threadId,
+              runId: newRun.id,
+              occurredAt: now,
+              payload: {
+                id: ProviderTurnId.make("provider-turn:roster-before-turn"),
+                providerThreadId,
+                nodeId: rootNodeId,
+                runAttemptId: newAttemptId,
+                nativeTurnRef: null,
+                ordinal: 1,
+                status,
+                startedAt: now,
+                completedAt,
+              },
             },
-          },
-        ],
-      });
+          ],
+        });
+      yield* writeNewTurn("running", null);
       assert.isFalse((yield* writeFromOldRun("late", [task])).committed);
       assert.deepEqual((yield* stored)?.pendingBackgroundTasks, []);
+
+      const ended = DateTime.add(now, { seconds: 1 });
+      yield* writeNewTurn("completed", ended);
+      assert.isFalse((yield* writeFromOldRun("stale", [task])).committed);
+      assert.isTrue((yield* writeFromOldRun("after", [task], ended)).committed);
+      const reported = yield* stored;
+      assert.deepEqual(reported?.pendingBackgroundTasks, [task]);
+      assert.equal(reported?.lastRunOrdinal, 2);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 });
