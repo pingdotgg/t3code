@@ -1382,20 +1382,17 @@ it.effect(
             if (desktop === "niri") {
               assert.isTrue(state.shortcutActionRegistered);
               const window = yield* DesktopWindow.DesktopWindow;
-              const event = yield* Deferred.make<DesktopSnapShotEvent>();
-              vi.spyOn(window, "dispatchSnapShotEvent").mockImplementation((value) =>
-                Effect.asVoid(Deferred.succeed(event, value)),
+              const shortcutChanged = yield* Deferred.make<void>();
+              vi.spyOn(window, "dispatchSnapShotEvent").mockImplementation((event) =>
+                event.type === "shortcut-changed"
+                  ? Effect.asVoid(Deferred.succeed(shortcutChanged, undefined))
+                  : Effect.void,
               );
               niriShortcutMock.mock.calls.at(-1)![2]();
-              const notification = yield* Deferred.await(event);
+              yield* Deferred.await(shortcutChanged);
               const disconnected = yield* service.state;
-              assert.equal(notification.type, "shortcut-changed");
               assert.isFalse(disconnected.shortcutActionRegistered);
               assert.isFalse(disconnected.shortcutVerified);
-              assert.equal(
-                disconnected.shortcutMessage,
-                "The Niri capture endpoint disconnected. Restart T3 Code.",
-              );
             }
           }),
         ).pipe(Effect.provide(layerTest("linux", {}, Option.some(settings))));

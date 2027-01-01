@@ -1255,13 +1255,13 @@ export const make = Effect.gen(function* () {
           const { startNiriCaptureShortcut } = await import("./NiriCaptureShortcut.ts");
           return startNiriCaptureShortcut(linuxAppId, onCurrentShortcut, () => {
             if (generation !== shortcutGeneration) return;
-            shortcutVerified = false;
             void runPromise(
-              Ref.update(stateRef, (state) => ({
-                ...state,
-                shortcutActionRegistered: false,
-                shortcutMessage: "The Niri capture endpoint disconnected. Restart T3 Code.",
-              })).pipe(Effect.andThen(emit({ type: "shortcut-changed" }))),
+              Ref.update(stateRef, (state) => ({ ...state, shortcutActionRegistered: false })).pipe(
+                Effect.andThen(
+                  setShortcutFailure("The Niri capture endpoint disconnected. Restart T3 Code."),
+                ),
+                Effect.andThen(emit({ type: "shortcut-changed" })),
+              ),
             ).catch(() => undefined);
           });
         },
