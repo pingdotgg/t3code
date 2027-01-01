@@ -56,6 +56,21 @@ export function focusSnapShotComposer(target: DraftId | ScopedThreadRef): void {
   }
 }
 
+/** Where each undelivered capture is going, by capture id. The draft there does not show it yet. */
+const snapShotDestinations = new Map<string, string>();
+
+export function setSnapShotDestination(id: string, target: DraftId | ScopedThreadRef): void {
+  snapShotDestinations.set(id, composerTargetKey(target));
+}
+
+export function clearSnapShotDestination(id: string): void {
+  snapShotDestinations.delete(id);
+}
+
+export function hasIncomingSnapShot(threadRef: ScopedThreadRef): boolean {
+  return [...snapShotDestinations.values()].includes(scopedThreadKey(threadRef));
+}
+
 export function getDesktopSnapShotBridge(): DesktopBridge | undefined {
   return typeof window === "undefined" ? undefined : window.desktopBridge;
 }

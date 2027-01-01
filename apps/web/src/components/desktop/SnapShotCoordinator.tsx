@@ -51,10 +51,12 @@ import {
 import { resizeSnapShotSource } from "../../lib/snapShotSource";
 import { playSnapShotSound } from "../../lib/snapShotSound";
 import {
+  clearSnapShotDestination,
   focusedSideChatTarget,
   focusSnapShotComposer,
   getDesktopSnapShotBridge,
   isSnapShotComposerMounted,
+  setSnapShotDestination,
 } from "../../lib/desktopSnapShot";
 import {
   countQuestionRequestAttachments,
@@ -387,6 +389,16 @@ function Active({
     return target && resolveExistingSnapShotTarget(target, routeThreadRef);
   };
 
+  const pinDestination = (id: string, target: CaptureTarget) => {
+    setSnapShotDestination(id, target);
+    return resolveSnapShotAttachmentTarget(questionPinsRef.current, id, target);
+  };
+  const forgetDestination = (id: string) => {
+    clearSnapShotDestination(id);
+    captureTargetsRef.current.delete(id);
+    questionPinsRef.current.delete(id);
+  };
+
   const playCaptureSound = (id: string) => {
     if (!captureSound || soundedCaptureIdsRef.current.has(id)) return;
     soundedCaptureIdsRef.current.add(id);
@@ -449,7 +461,7 @@ function Active({
           let deliveredTarget = target;
           try {
             // Pending captures may have arrived without a requested event; pin before reading.
-            resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, target);
+            pinDestination(item.id, target);
             // The draft may be sent while the capture is read, so resolve its target again.
             await deliverSnapShot(bridge, item, () => {
               const lastTarget = readLastRouteTarget();
@@ -460,11 +472,10 @@ function Active({
               deliveredTarget = liveTarget;
               // A failed save is retried in the draft that already holds the image.
               captureTargetsRef.current.set(item.id, Promise.resolve(liveTarget));
-              return resolveSnapShotAttachmentTarget(questionPinsRef.current, item.id, liveTarget);
+              return pinDestination(item.id, liveTarget);
             });
             focusSnapShotComposer(deliveredTarget);
-            captureTargetsRef.current.delete(item.id);
-            questionPinsRef.current.delete(item.id);
+            forgetDestination(item.id);
             soundedCaptureIdsRef.current.delete(item.id);
             reportedCaptureFailuresRef.current.delete(item.id);
           } catch (error) {
@@ -514,7 +525,7 @@ function Active({
           const target = current ? resolveExistingSnapShotTarget(current, routeThreadRef) : null;
           // Creating a new draft would navigate the renderer before a self-capture finishes.
           if (target) {
-            resolveSnapShotAttachmentTarget(questionPinsRef.current, event.id, target);
+            pinDestination(event.id, target);
             void resolveSnapShotDeliveryTarget(captureTargetsRef.current, event.id, () =>
               Promise.resolve(target),
             );
@@ -529,10 +540,7 @@ function Active({
             captureTargetsRef.current,
             event.id,
             resolveCaptureTarget,
-          ).then(
-            (target) =>
-              target && resolveSnapShotAttachmentTarget(questionPinsRef.current, event.id, target),
-          );
+          ).then((target) => target && pinDestination(event.id, target));
           if (animateCaptures && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
             void beginSnapShotAnimationWhenReady(
               event.id,
@@ -546,10 +554,7 @@ function Active({
           void drain();
           return;
         case "failed": {
-          if (event.id) {
-            captureTargetsRef.current.delete(event.id);
-            questionPinsRef.current.delete(event.id);
-          }
+          if (event.id) forgetDestination(event.id);
           dismissFailedSnapShot(
             event.id,
             soundedCaptureIdsRef.current,

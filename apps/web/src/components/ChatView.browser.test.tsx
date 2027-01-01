@@ -2164,7 +2164,7 @@ it("attaches a desktop SnapShot to the chat in use, beside or over the main one"
   await page.viewport(1400, 900);
   using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
   const parent = threadWithHistory("parent-snapshot", 1);
-  const sideChat = { ...threadWithHistory("side-snapshot", 1), sideChatOf: parent.id };
+  const sideChat = { ...threadWithHistory("side-snapshot", 0), sideChatOf: parent.id };
   const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
   const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
   using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
@@ -2172,6 +2172,7 @@ it("attaches a desktop SnapShot to the chat in use, beside or over the main one"
   await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
 
   let pending: DesktopSnapShot[] = [];
+  let reading: Promise<void> | undefined;
   let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
   const acknowledgeSnapShot = vi.fn(async (_id: string) => {
     pending = [];
@@ -2187,7 +2188,10 @@ it("attaches a desktop SnapShot to the chat in use, beside or over the main one"
       return () => {};
     },
     listPendingSnapShots: async () => pending,
-    readSnapShot: async () => pending[0],
+    readSnapShot: async () => {
+      await reading;
+      return pending[0];
+    },
     acknowledgeSnapShot,
     dismissSnapShotAnimation: async () => undefined,
   });
@@ -2199,7 +2203,7 @@ it("attaches a desktop SnapShot to the chat in use, beside or over the main one"
     }),
   );
   await vi.waitFor(() => expect(receive).toBeDefined());
-  const takeSnapShot = async (name: string, id: string) => {
+  const startSnapShot = async (name: string, id: string) => {
     await act(async () => receive?.({ type: "requested", id }));
     pending = [
       {
@@ -2218,6 +2222,9 @@ it("attaches a desktop SnapShot to the chat in use, beside or over the main one"
       },
     ];
     await act(async () => receive?.({ type: "ready", id }));
+  };
+  const takeSnapShot = async (name: string, id: string) => {
+    await startSnapShot(name, id);
     await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledWith(id));
   };
   const imageNames = (threadRef: typeof parentRef) =>
@@ -2229,6 +2236,18 @@ it("attaches a desktop SnapShot to the chat in use, beside or over the main one"
   act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
   const sideEditor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
   const mainEditor = page.getByTestId("composer-editor").first();
+
+  // Closing the tab of an unused side chat deletes it, unless a SnapShot is on its way there.
+  const read = Promise.withResolvers<void>();
+  reading = read.promise;
+  await userEvent.click(sideEditor);
+  await startSnapShot("closed.png", "12345678-1234-1234-1234-123456789ad0");
+  await userEvent.click(page.getByRole("button", { name: `Close ${sideChat.title}`, exact: true }));
+  await expect.element(sideEditor).not.toBeInTheDocument();
+  read.resolve();
+  await vi.waitFor(() => expect(acknowledgeSnapShot).toHaveBeenCalledOnce());
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
 
   await userEvent.click(sideEditor);
   await takeSnapShot("side.png", "12345678-1234-1234-1234-123456789ad1");
@@ -2242,6 +2261,6 @@ it("attaches a desktop SnapShot to the chat in use, beside or over the main one"
   await takeSnapShot("maximized.png", "12345678-1234-1234-1234-123456789ad3");
   await expect.element(sideEditor).toHaveFocus();
 
-  expect(imageNames(sideChatRef)).toEqual(["side.png", "maximized.png"]);
+  expect(imageNames(sideChatRef)).toEqual(["closed.png", "side.png", "maximized.png"]);
   expect(imageNames(parentRef)).toEqual(["main.png"]);
 });
