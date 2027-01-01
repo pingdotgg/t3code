@@ -1834,30 +1834,43 @@ const make = Effect.gen(function* () {
         // Save the choice even when the host queued the merge or its read-back fails.
         // A local error after acceptance must never invite another merge.
         const { settleThread } = input;
-        const saved = yield* commandId("merge-settlement", thread.id).pipe(
-          Effect.flatMap((id) =>
-            engine.dispatch({
-              type: "thread.pull-request.merge-settlement",
-              commandId: id,
-              threadId: thread.id,
-              pullRequests: layers.map(({ number }) => ({
-                host: target.host,
-                repository: target.repository,
-                number,
-              })),
-              settleThread: settleThread ?? null,
-            }),
-          ),
-          Effect.as(true),
-          Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "Failed to save the thread preference after the host accepted the merge request",
-              { threadId: thread.id, ...identityOf(target), settleThread },
-              cause,
-            ).pipe(Effect.as(settleThread === undefined)),
-          ),
-        );
-        const identity = {
+        const saveChoice = (
+          repositories: ReadonlyArray<Pick<ResolvedTarget, "host" | "repository">>,
+        ) =>
+          commandId("merge-settlement", thread.id).pipe(
+            Effect.flatMap((id) =>
+              engine.dispatch({
+                type: "thread.pull-request.merge-settlement",
+                commandId: id,
+                threadId: thread.id,
+                pullRequests: repositories.flatMap(({ host, repository }) =>
+                  layers.map(({ number }) => ({ host, repository, number })),
+                ),
+                settleThread: settleThread ?? null,
+              }),
+            ),
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                "Failed to save the thread preference after the host accepted the merge request",
+                { threadId: thread.id, ...identityOf(target), settleThread },
+                cause,
+              ).pipe(Effect.as(settleThread === undefined)),
+            ),
+          );
+        // After a rename the checkout keeps the old repository name while links made from the
+        // host's URL have the new one, and settlement looks the choice up by the link's.
+        const renamedTo = (url: string) => {
+          const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
+          if (parsed === undefined || parsed.number !== target.number) return [];
+          const key = normalizeThreadPullRequestKey(parsed);
+          return threadPullRequestKeysEqual(key, target) ? [] : [key];
+        };
+        const saved = yield* saveChoice([
+          target,
+          ...(summary === undefined ? [] : renamedTo(summary.url)),
+        ]);
+        const identityWhen = (saved: boolean) => ({
           ...identityOf(target),
           ...(!saved
             ? {
@@ -1868,25 +1881,33 @@ const make = Effect.gen(function* () {
                     : "This thread may stay open."),
               }
             : {}),
-        };
-        const mergeResult = (state: PullRequestState) => ({
-          ...identity,
+        });
+        const mergeResult = (state: PullRequestState, saved: boolean) => ({
+          ...identityWhen(saved),
           state,
           ...(saved && settleThread !== false && state === "merged"
             ? { next: PULL_REQUEST_ENDED_CLOSING }
             : {}),
         });
-        if (summary?.state === "merged") return mergeResult(summary.state);
+        if (summary?.state === "merged") return mergeResult(summary.state, saved);
         // The host has acted by now, so a failed read is not a failed merge: an error here
         // would invite a second merge.
         return yield* pullRequests.summary({ ...ref, allowStale: false }).pipe(
-          Effect.match({
-            onSuccess: ({ state }) => mergeResult(state),
-            onFailure: (error) => ({
-              ...identity,
-              state: null,
-              note: `${input.auto === true ? "Auto-merge is on" : "The host accepted the merge"}, but reading the PR afterwards failed: ${error.message} Do not ${input.auto === true ? "enable it" : "merge"} again. pull_request_read shows its state.`,
-            }),
+          Effect.matchEffect({
+            onSuccess: ({ state, url }) => {
+              const renamed = summary === undefined ? renamedTo(url) : [];
+              return renamed.length === 0
+                ? Effect.succeed(mergeResult(state, saved))
+                : saveChoice(renamed).pipe(
+                    Effect.map((savedRenamed) => mergeResult(state, saved && savedRenamed)),
+                  );
+            },
+            onFailure: (error) =>
+              Effect.succeed({
+                ...identityWhen(saved),
+                state: null,
+                note: `${input.auto === true ? "Auto-merge is on" : "The host accepted the merge"}, but reading the PR afterwards failed: ${error.message} Do not ${input.auto === true ? "enable it" : "merge"} again. pull_request_read shows its state.`,
+              }),
           }),
         );
       }),

@@ -1476,21 +1476,28 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             url: "https://github.com/t3tools/renamed/pull/42",
             source: "created",
           });
-          const harness = yield* makeHarness({
-            thread: makeThread([link]),
-            pullRequests: {
-              runAction: () => Effect.succeed(makeSummary({ state: "merged", url: link.url })),
-            },
-          });
-          yield* harness.call("pull_request_merge", {
-            number: 42,
-            expectedHeadSha: "abc123",
-            settleThread: false,
-          });
-          const saved = (yield* Ref.get(harness.commands)).flatMap((command) =>
-            command.type === "thread.pull-request.merge-settlement" ? command.pullRequests : [],
-          );
-          expect(saved.map(threadPullRequestKeyOf)).toContain(threadPullRequestKeyOf(link));
+          // Auto-merge and a merge queue reply without a summary, so the name comes from the read after.
+          for (const replies of [true, false]) {
+            const harness = yield* makeHarness({
+              thread: makeThread([link]),
+              pullRequests: {
+                runAction: () =>
+                  Effect.succeed(
+                    replies ? makeSummary({ state: "merged", url: link.url }) : undefined,
+                  ),
+                summary: () => Effect.succeed(makeSummary({ state: "open", url: link.url })),
+              },
+            });
+            yield* harness.call("pull_request_merge", {
+              number: 42,
+              expectedHeadSha: "abc123",
+              settleThread: false,
+            });
+            const saved = (yield* Ref.get(harness.commands)).flatMap((command) =>
+              command.type === "thread.pull-request.merge-settlement" ? command.pullRequests : [],
+            );
+            expect(saved.map(threadPullRequestKeyOf)).toContain(threadPullRequestKeyOf(link));
+          }
         }),
     );
 
