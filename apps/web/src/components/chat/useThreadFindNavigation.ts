@@ -8,10 +8,8 @@ import {
 } from "./threadFindHighlights";
 
 const FIND_MATCH_VIEW_MARGIN = 96;
-const FIND_HORIZONTAL_MARGIN = 16;
-const TRUNCATED_TEXT_SELECTOR =
-  "[data-thread-find-text].truncate, [data-thread-find-text] .truncate";
-const FIND_SCROLL_VIEWPORT_SELECTOR = `pre, .chat-markdown-table-container [data-slot="scroll-area-viewport"], ${TRUNCATED_TEXT_SELECTOR}`;
+const TRUNCATED_TEXT = "[data-thread-find-text].truncate, [data-thread-find-text] .truncate";
+const FIND_SCROLL_VIEWPORT_SELECTOR = `pre, .chat-markdown-table-container [data-slot="scroll-area-viewport"], ${TRUNCATED_TEXT}`;
 
 type FindEntries = readonly { readonly id: string }[];
 
@@ -31,64 +29,31 @@ interface RevealState {
   positioning: { key: string; rowIndex: number; entries: FindEntries } | null;
   settledMatch: string | null;
   activeRange: Range | null;
-  truncatedElement: HTMLElement | null;
-  horizontalViewport: HTMLElement | null;
+  truncated?: HTMLElement | null;
+  horizontal?: Element | null;
   pagingPosition: { key: string; entries: FindEntries; top: number } | null;
   revealedMatch: string | null;
   positionedEntries: FindEntries | null;
 }
 
-/** How far to scroll a viewport spanning `viewStart` to `viewEnd` to show a match with some margin. */
-function revealDelta(
-  start: number,
-  end: number,
-  viewStart: number,
-  viewEnd: number,
-  maxMargin = FIND_MATCH_VIEW_MARGIN,
-): number {
-  const margin = Math.min(maxMargin, Math.max(0, (viewEnd - viewStart - (end - start)) / 2));
-  const before = start - (viewStart + margin);
-  const after = end - (viewEnd - margin);
-  // A match larger than the viewport aligns its start; aligning its end would push the start out
-  // and the next pass would scroll back, so the viewport would oscillate.
-  return before < 0 ? before : after > 0 ? Math.min(after, before) : 0;
-}
-
-function resetTruncatedElement(state: RevealState): void {
-  const previous = state.truncatedElement;
-  if (!previous) return;
-  previous.scrollLeft = 0;
-  previous.style.textOverflow = "";
-  state.truncatedElement = null;
-}
-
-function revealHorizontally(range: Range): boolean {
-  let revealed = true;
-  for (
-    let horizontalViewport = rangeElement(range.startContainer)?.closest<HTMLElement>(
-      FIND_SCROLL_VIEWPORT_SELECTOR,
-    );
-    horizontalViewport;
-    horizontalViewport = horizontalViewport.parentElement?.closest<HTMLElement>(
-      FIND_SCROLL_VIEWPORT_SELECTOR,
-    )
-  ) {
-    const rect = range.getBoundingClientRect();
-    const viewport = horizontalViewport.getBoundingClientRect();
-    if (rect.height === 0 || viewport.width === 0) {
-      revealed = false;
-      continue;
-    }
-    const delta = revealDelta(
-      rect.left,
-      rect.right,
-      viewport.left,
-      viewport.right,
-      FIND_HORIZONTAL_MARGIN,
-    );
-    if (delta !== 0) horizontalViewport.scrollLeft += delta;
+function setTruncated(state: RevealState, next: HTMLElement | null = null) {
+  if (state.truncated === next) return;
+  if (state.truncated) {
+    state.truncated.scrollLeft = 0;
+    state.truncated.style.textOverflow = "";
   }
-  return revealed;
+  if (next) next.style.textOverflow = "clip";
+  state.truncated = next;
+}
+
+/** How far to scroll a viewport spanning `top` to `bottom` to show a match with some margin. */
+function revealDelta(rect: DOMRect, top: number, bottom: number): number {
+  const margin = Math.min(FIND_MATCH_VIEW_MARGIN, Math.max(0, (bottom - top - rect.height) / 2));
+  const above = rect.top - (top + margin);
+  const below = rect.bottom - (bottom - margin);
+  // A match taller than the viewport aligns its top; aligning its bottom would push the top out
+  // and the next pass would scroll back, so the timeline would oscillate.
+  return above < 0 ? above : below > 0 ? Math.min(below, above) : 0;
 }
 
 /**
@@ -117,20 +82,11 @@ function revealThreadFindMatch(
     contentInsetEndAdjustment,
     container,
   } = inputs;
-  const activeRange = matchKey ? range : null;
-  const startElement = activeRange ? rangeElement(activeRange.startContainer) : null;
-  const currentTruncated = startElement?.closest<HTMLElement>(TRUNCATED_TEXT_SELECTOR) ?? null;
-  if (state.truncatedElement !== currentTruncated) {
-    resetTruncatedElement(state);
-    // An ellipsis can still hide text even after its range scrolls into view.
-    if (currentTruncated) currentTruncated.style.textOverflow = "clip";
-    state.truncatedElement = currentTruncated;
-  }
-  const currentHorizontal =
-    startElement?.closest<HTMLElement>(FIND_SCROLL_VIEWPORT_SELECTOR) ?? null;
-  const horizontalChanged = state.horizontalViewport !== currentHorizontal;
-  if (!currentHorizontal) state.horizontalViewport = null;
-  state.activeRange = activeRange;
+  state.activeRange = matchKey ? range : null;
+  const start = state.activeRange && rangeElement(state.activeRange.startContainer);
+  setTruncated(state, start?.closest<HTMLElement>(TRUNCATED_TEXT));
+  const horizontal = start?.closest(FIND_SCROLL_VIEWPORT_SELECTOR);
+  if (!horizontal) state.horizontal = null;
   if (!matchKey) {
     state.positioning = null;
     state.settledMatch = null;
@@ -170,13 +126,9 @@ function revealThreadFindMatch(
     );
   }
   if (historyError) state.pagingPosition = null;
-  if (state.revealedMatch === matchKey) {
-    if (activeRange && currentHorizontal && horizontalChanged) {
-      if (revealHorizontally(activeRange)) state.horizontalViewport = currentHorizontal;
-    }
-    return;
-  }
-  if (!listReady || rowIndex < 0) return;
+  const revealed = state.revealedMatch === matchKey;
+  if (revealed && (!horizontal || horizontal === state.horizontal)) return;
+  if (!revealed && (!listReady || rowIndex < 0)) return;
   const materialize = () => {
     const previous = state.positioning;
     if (
@@ -203,27 +155,42 @@ function revealThreadFindMatch(
         revealAgain();
       });
   };
-  if (!activeRange) {
+  if (!range) {
     if (container) materialize();
     return;
   }
 
-  if (revealHorizontally(activeRange)) state.horizontalViewport = currentHorizontal;
-  let rect = activeRange.getBoundingClientRect();
+  state.horizontal = horizontal ?? null;
+  for (
+    let horizontalViewport = horizontal;
+    horizontalViewport;
+    horizontalViewport = horizontalViewport.parentElement?.closest<HTMLElement>(
+      FIND_SCROLL_VIEWPORT_SELECTOR,
+    )
+  ) {
+    const rect = range.getBoundingClientRect();
+    const viewport = horizontalViewport.getBoundingClientRect();
+    if (!rect.height || !viewport.width) {
+      state.horizontal = null;
+      continue;
+    }
+    const margin = Math.min(16, Math.max(0, (viewport.width - rect.width) / 2));
+    const left = rect.left - viewport.left - margin;
+    const right = rect.right - viewport.right + margin;
+    const delta = Math.min(left, Math.max(0, right));
+    if (delta) horizontalViewport.scrollLeft += delta;
+  }
+  if (revealed) return;
+  let rect = range.getBoundingClientRect();
   const viewport = container?.getBoundingClientRect();
   if (!viewport || rect.height === 0) return;
-  const body = rangeElement(activeRange.startContainer)?.closest(THREAD_FIND_SCROLL_SELECTOR);
+  const body = rangeElement(range.startContainer)?.closest(THREAD_FIND_SCROLL_SELECTOR);
   if (body) {
     const bodyRect = body.getBoundingClientRect();
-    body.scrollTop += revealDelta(rect.top, rect.bottom, bodyRect.top, bodyRect.bottom);
-    rect = activeRange.getBoundingClientRect();
+    body.scrollTop += revealDelta(rect, bodyRect.top, bodyRect.bottom);
+    rect = range.getBoundingClientRect();
   }
-  const delta = revealDelta(
-    rect.top,
-    rect.bottom,
-    viewport.top,
-    viewport.bottom - contentInsetEndAdjustment,
-  );
+  const delta = revealDelta(rect, viewport.top, viewport.bottom - contentInsetEndAdjustment);
   // DOM text can precede settled row sizes; wait before measuring offscreen matches.
   if (
     Math.abs(delta) >= 1 &&
@@ -245,7 +212,7 @@ function revealThreadFindMatch(
       if (!stillCurrent()) return;
       if (
         listRef.current?.getState?.().scroll === scroll &&
-        activeRange.getBoundingClientRect().top === rect.top
+        range.getBoundingClientRect().top === rect.top
       )
         return;
       state.revealedMatch = null;
@@ -296,8 +263,6 @@ export function useThreadFindNavigation({
     positioning: null,
     settledMatch: null,
     activeRange: null,
-    truncatedElement: null,
-    horizontalViewport: null,
     pagingPosition: null,
     revealedMatch: null,
     positionedEntries: null,
@@ -337,8 +302,8 @@ export function useThreadFindNavigation({
     container.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       container.removeEventListener("scroll", onScroll);
-      resetTruncatedElement(stateRef.current);
-      stateRef.current.horizontalViewport = null;
+      setTruncated(stateRef.current);
+      stateRef.current.horizontal = null;
     };
   }, [container]);
   const requestedPagesRef = useRef<{ key: string | null; pages: Set<string> }>({

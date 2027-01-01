@@ -253,195 +253,124 @@ function Navigation(props: Parameters<typeof useThreadFindNavigation>[0]) {
 const TRUNCATE_STYLE =
   "overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 140px; margin: 0;";
 
+function navigation(container: HTMLElement, query: string) {
+  const entries = [{ id: "row" }];
+  const onJump = vi.fn();
+  const scrollToIndex = vi.fn().mockResolvedValue(undefined);
+  const scrollToOffset = vi.fn();
+  const listRef = {
+    current: {
+      getState: () => ({ scroll: 0 }),
+      scrollToIndex,
+      scrollToOffset,
+    } as unknown as LegendListRef,
+  };
+  let navigationId = 0;
+  const select = (occurrence: number | null) => (
+    <Navigation
+      container={container}
+      query={occurrence === null ? "" : query}
+      match={occurrence === null ? null : { entryId: "row", runId: null, occurrence }}
+      navigationId={++navigationId}
+      rowIndex={0}
+      entries={entries}
+      listRef={listRef}
+      contentInsetEndAdjustment={0}
+      listReady
+      onJump={onJump}
+    />
+  );
+  return { select, onJump, scrollToIndex, scrollToOffset };
+}
+
+function expectVisibleIn(element: HTMLElement, tolerance = 1) {
+  const [match] = [...(CSS.highlights.get("t3-thread-find-active") ?? [])];
+  if (!(match instanceof Range)) throw new Error("Missing active match");
+  const rect = match.getBoundingClientRect();
+  const box = element.getBoundingClientRect();
+  expect(element.contains(match.startContainer)).toBe(true);
+  expect(element.scrollLeft).toBeGreaterThan(0);
+  expect(element.style.textOverflow).toBe("clip");
+  expect(rect.left).toBeGreaterThanOrEqual(box.left - tolerance);
+  expect(rect.right).toBeLessThanOrEqual(box.right + tolerance);
+}
+
+function expectRestored(element: HTMLElement) {
+  expect(element.scrollLeft).toBe(0);
+  expect(element.style.textOverflow).toBe("");
+}
+
 describe("useThreadFindNavigation truncated matches", () => {
-  it("reveals clipped matches across truncated headings and restores ellipsis when leaving", async () => {
+  it("reveals headings and nested labels and restores ellipsis when leaving", async () => {
     using timeline = mountTimeline(
-      `<div data-timeline-row-id="workflow">
-         <h3 data-thread-find-text="true" class="truncate" style="${TRUNCATE_STYLE}">Long workflow heading leading up to workflow-tail</h3>
+      `<div data-timeline-row-id="row">
+         <h3 data-thread-find-text class="truncate" style="${TRUNCATE_STYLE}">Long workflow heading leading up to workflow-tail</h3>
          <h4 style="display: flex; width: 140px; margin: 0;">
-           <span data-thread-find-text="true" class="truncate" style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Long phase heading leading up to phase-tail</span>
+           <span data-thread-find-text class="truncate" style="min-width: 0; ${TRUNCATE_STYLE}">Long phase heading leading up to phase-tail</span>
          </h4>
-         <div data-thread-find-text="true">
+         <div data-thread-find-text>
            <div class="truncate" style="${TRUNCATE_STYLE}">Long template label leading up to template-tail</div>
            <p>plain tail body</p>
          </div>
        </div>`,
     );
-    const entries = [{ id: "workflow" }];
-    const listRef = {
-      current: {
-        getState: () => ({ scroll: 0 }),
-        scrollToIndex: vi.fn().mockResolvedValue(undefined),
-        scrollToOffset: vi.fn(),
-      } as unknown as LegendListRef,
-    };
-    const [workflowTitle, phaseTitle, templateLabel] = [
-      ...timeline.container.querySelectorAll<HTMLElement>(".truncate"),
-    ];
-    const renderNav = (query: string, occurrence: number, navigationId: number) => (
-      <Navigation
-        container={timeline.container}
-        query={query}
-        match={query ? { entryId: "workflow", runId: null, occurrence } : null}
-        navigationId={navigationId}
-        rowIndex={0}
-        entries={entries}
-        listRef={listRef}
-        contentInsetEndAdjustment={0}
-        listReady
-        onJump={() => {}}
-      />
-    );
-
-    const expectVisibleIn = (element: HTMLElement, occurrence: number) => {
-      const range = collectThreadFindRanges(timeline.container, "tail")[occurrence]!.range;
-      const rect = range.getBoundingClientRect();
-      const box = element.getBoundingClientRect();
-      expect(element.scrollLeft).toBeGreaterThan(0);
-      expect(element.style.textOverflow).toBe("clip");
-      expect(rect.left).toBeGreaterThanOrEqual(box.left - 1);
-      expect(rect.right).toBeLessThanOrEqual(box.right + 1);
-    };
-
-    await using screen = await render(renderNav("tail", 0, 1));
-    expectVisibleIn(workflowTitle!, 0);
-
-    await screen.rerender(renderNav("tail", 1, 2));
-    expect(workflowTitle!.scrollLeft).toBe(0);
-    expect(workflowTitle!.style.textOverflow).toBe("");
-    expectVisibleIn(phaseTitle!, 1);
-
-    await screen.rerender(renderNav("tail", 2, 3));
-    expect(phaseTitle!.scrollLeft).toBe(0);
-    expect(phaseTitle!.style.textOverflow).toBe("");
-    expectVisibleIn(templateLabel!, 2);
-
-    await screen.rerender(renderNav("tail", 3, 4));
-    expect(templateLabel!.scrollLeft).toBe(0);
-    expect(templateLabel!.style.textOverflow).toBe("");
-
-    await screen.rerender(renderNav("tail", 0, 5));
-    expectVisibleIn(workflowTitle!, 0);
-
-    await screen.rerender(renderNav("", 0, 6));
-    expect(workflowTitle!.scrollLeft).toBe(0);
-    expect(workflowTitle!.style.textOverflow).toBe("");
+    const { select } = navigation(timeline.container, "tail");
+    const titles = timeline.container.querySelectorAll<HTMLElement>(".truncate");
+    await using screen = await render(select(0));
+    for (const [index, title] of titles.entries()) {
+      expectVisibleIn(title);
+      await screen.rerender(select(index + 1));
+      expectRestored(title);
+    }
+    await screen.rerender(select(0));
+    expectVisibleIn(titles[0]!);
+    await screen.rerender(select(null));
+    expectRestored(titles[0]!);
   });
 
-  it("reapplies horizontal reveal when an active truncated title remounts without jumping vertically", async () => {
-    using timeline = mountTimeline(
-      `<div style="height: 90px"></div>
-       <div data-timeline-row-id="plan">
-         <h3 data-thread-find-text="true" class="truncate" style="${TRUNCATE_STYLE}">Very long proposed plan title ending in omega</h3>
-       </div>`,
-    );
-    const entries = [{ id: "plan" }];
-    const scrollToIndex = vi.fn().mockResolvedValue(undefined);
-    const scrollToOffset = vi.fn();
-    const onJump = vi.fn();
-    const listRef = {
-      current: {
-        getState: () => ({ scroll: 0 }),
-        scrollToIndex,
-        scrollToOffset,
-      } as unknown as LegendListRef,
-    };
-
-    await using _screen = await render(
-      <Navigation
-        container={timeline.container}
-        query="omega"
-        match={{ entryId: "plan", runId: null, occurrence: 0 }}
-        navigationId={1}
-        rowIndex={0}
-        entries={entries}
-        listRef={listRef}
-        contentInsetEndAdjustment={0}
-        listReady
-        onJump={onJump}
-      />,
-    );
-    const originalTitle = timeline.container.querySelector<HTMLElement>("h3")!;
-    expect(originalTitle.scrollLeft).toBeGreaterThan(0);
-    expect(onJump).not.toHaveBeenCalled();
-
-    // Simulate virtualization unmounting the row while Find stays open on the same match.
-    timeline.container.innerHTML = "";
-    await vi.waitFor(() => {
-      expect(originalTitle.scrollLeft).toBe(0);
-      expect(originalTitle.style.textOverflow).toBe("");
-    });
-
-    // Scrolling back remounts a fresh title at scrollLeft 0 near the top edge (where a vertical
-    // reveal would jump) while keeping the same matchKey.
-    timeline.container.innerHTML = `<div data-timeline-row-id="plan">
-      <h3 data-thread-find-text="true" class="truncate" style="${TRUNCATE_STYLE}">Very long proposed plan title ending in omega</h3>
+  it("reveals a remounted title without jumping vertically", async () => {
+    const row = `<div data-timeline-row-id="row">
+      <h3 data-thread-find-text class="truncate" style="${TRUNCATE_STYLE}">Very long proposed plan title ending in omega</h3>
     </div>`;
-    const remountedTitle = timeline.container.querySelector<HTMLElement>("h3")!;
-    await vi.waitFor(() => {
-      const range = collectThreadFindRanges(timeline.container, "omega")[0]!.range;
-      const rect = range.getBoundingClientRect();
-      const box = remountedTitle.getBoundingClientRect();
-      expect(remountedTitle.scrollLeft).toBeGreaterThan(0);
-      expect(remountedTitle.style.textOverflow).toBe("clip");
-      expect(rect.left).toBeGreaterThanOrEqual(box.left - 1);
-      expect(rect.right).toBeLessThanOrEqual(box.right + 1);
-    });
+    using timeline = mountTimeline(`<div style="height: 90px"></div>${row}`);
+    const { select, onJump, scrollToIndex, scrollToOffset } = navigation(
+      timeline.container,
+      "omega",
+    );
+    const original = timeline.container.querySelector("h3")!;
+    await using screen = await render(select(0));
+    expectVisibleIn(original);
+
+    timeline.container.innerHTML = "";
+    await vi.waitFor(() => expectRestored(original));
+    // Remount near the top edge where a second vertical reveal would jump.
+    timeline.container.innerHTML = row;
+    const remounted = timeline.container.querySelector("h3")!;
+    await vi.waitFor(() => expectVisibleIn(remounted));
     expect(onJump).not.toHaveBeenCalled();
     expect(scrollToIndex).not.toHaveBeenCalled();
     expect(scrollToOffset).not.toHaveBeenCalled();
+    await screen.unmount();
+    expectRestored(remounted);
   });
 
-  it("caps horizontal margin to available space so tight viewports keep the whole phrase in view", async () => {
+  it("keeps the whole phrase visible in a narrow title in both directions", async () => {
     using timeline = mountTimeline(
-      `<div data-timeline-row-id="plan">
-         <h3 data-thread-find-text="true" class="truncate" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0;">prefix padding text target phrase middle padding text target phrase suffix padding text</h3>
+      `<div data-timeline-row-id="row">
+         <h3 data-thread-find-text class="truncate" style="${TRUNCATE_STYLE}">prefix padding text target phrase middle padding text target phrase suffix padding text</h3>
        </div>`,
     );
-    const heading = timeline.container.querySelector<HTMLElement>("h3")!;
-    const phraseWidth = collectThreadFindRanges(
-      timeline.container,
-      "target phrase",
-    )[0]!.range.getBoundingClientRect().width;
-    // Size the heading only 8px wider than the phrase so a fixed 16px margin would clip one end.
-    heading.style.width = `${Math.ceil(phraseWidth) + 8}px`;
+    const heading = timeline.container.querySelector("h3")!;
+    const query = "target phrase";
+    const [first] = collectThreadFindRanges(timeline.container, query);
+    heading.style.width = `${Math.ceil(first!.range.getBoundingClientRect().width) + 8}px`;
 
-    const entries = [{ id: "plan" }];
-    const listRef = {
-      current: {
-        getState: () => ({ scroll: 0 }),
-        scrollToIndex: vi.fn().mockResolvedValue(undefined),
-        scrollToOffset: vi.fn(),
-      } as unknown as LegendListRef,
-    };
-    const renderNav = (occurrence: number, navigationId: number) => (
-      <Navigation
-        container={timeline.container}
-        query="target phrase"
-        match={{ entryId: "plan", runId: null, occurrence }}
-        navigationId={navigationId}
-        rowIndex={0}
-        entries={entries}
-        listRef={listRef}
-        contentInsetEndAdjustment={0}
-        listReady
-        onJump={() => {}}
-      />
-    );
-
-    const expectEntirePhraseVisible = (occurrence: number) => {
-      const range = collectThreadFindRanges(timeline.container, "target phrase")[occurrence]!.range;
-      const rect = range.getBoundingClientRect();
-      const box = heading.getBoundingClientRect();
-      expect(rect.left).toBeGreaterThanOrEqual(box.left);
-      expect(rect.right).toBeLessThanOrEqual(box.right);
-    };
-
-    // Jump right to the second occurrence, then reverse jump back to the first.
-    await using screen = await render(renderNav(1, 1));
-    expectEntirePhraseVisible(1);
-
-    await screen.rerender(renderNav(0, 2));
-    expectEntirePhraseVisible(0);
+    const { select } = navigation(timeline.container, query);
+    await using screen = await render(select(1));
+    expectVisibleIn(heading, 0);
+    const second = heading.scrollLeft;
+    await screen.rerender(select(0));
+    expectVisibleIn(heading, 0);
+    expect(heading.scrollLeft).toBeLessThan(second);
   });
 });
