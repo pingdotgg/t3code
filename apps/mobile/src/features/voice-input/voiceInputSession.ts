@@ -260,7 +260,13 @@ export class VoiceInputSession {
     return true;
   }
 
-  start(target: VoiceInputTarget): Promise<void> {
+  start(requested: VoiceInputTarget): Promise<void> {
+    // Recording raw audio instead would discard the dictation kept for this draft.
+    const retriesDictation =
+      this.snapshot.state.hasRetainedRetry === true &&
+      this.ownerKey === requested.ownerKey &&
+      this.dependencies.canStart(false);
+    const target = retriesDictation ? { ...requested, recordingHandler: null } : requested;
     const rawAudio = Boolean(target.recordingHandler);
     if (!this.dependencies.canStart(rawAudio)) return Promise.resolve();
     if (voiceInputBlocksSubmission(this.controller.currentState)) return Promise.resolve();

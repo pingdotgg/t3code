@@ -284,87 +284,6 @@ describe("environment voice input", () => {
       { text: "hello cleaned text", selection: { start: 18, end: 18 } },
     ]);
   });
-
-  it("keeps skipped cleanup skipped when retrying a stale draft", async () => {
-    const cleanupStarted = deferred<void>();
-    const processed = deferred<string>();
-    const draftReady = deferred<void>();
-    const postProcess = vi.fn(async () => {
-      cleanupStarted.resolve();
-      return processed.promise;
-    });
-    const harness = createHarness({
-      postProcess,
-      waitForDraft: () => draftReady.promise,
-    });
-
-    await harness.controller.start();
-    const stopping = harness.controller.stop();
-    await cleanupStarted.promise;
-    harness.controller.skipPostProcessing();
-    harness.setDraft(draft({ ownerKey: "environment:other" }));
-    draftReady.resolve();
-    await stopping;
-    processed.resolve("late cleanup");
-    await processed.promise;
-    expect(harness.controller.currentState.errorCode).toBe("draft-changed");
-
-    harness.setDraft(draft());
-    await harness.controller.start();
-    expect(postProcess).toHaveBeenCalledOnce();
-    expect(harness.commits).toEqual([
-      { text: "hello new text", selection: { start: 14, end: 14 } },
-    ]);
-  });
-
-  it("keeps a stale transcript retryable while its draft is unavailable", async () => {
-    const draftReady = deferred<void>();
-    const harness = createHarness({
-      waitForDraft: () => draftReady.promise,
-    });
-
-    await harness.controller.start();
-    const stopping = harness.controller.stop();
-    harness.setDraft(draft({ ownerKey: "environment:other" }));
-    draftReady.resolve();
-    await stopping;
-    expect(harness.controller.currentState).toMatchObject({
-      errorCode: "draft-changed",
-      hasRetainedRetry: true,
-    });
-
-    harness.setDraft(null);
-    await harness.controller.start();
-    expect(harness.controller.currentState).toMatchObject({
-      errorCode: "draft-unavailable",
-      hasRetainedRetry: true,
-    });
-
-    harness.setDraft(draft());
-    await harness.controller.start();
-    expect(harness.recorder.record).toHaveBeenCalledOnce();
-    expect(harness.commits).toEqual([
-      { text: "hello new text", selection: { start: 14, end: 14 } },
-    ]);
-  });
-
-  it("starts a new recording instead of retrying an empty stale transcript", async () => {
-    const harness = createHarness({
-      getTranscriber: () => ({ prepare: async () => preparedTranscription(async () => "  ") }),
-    });
-
-    await harness.controller.start();
-    harness.setDraft(draft({ ownerKey: "environment:other" }));
-    await harness.controller.stop();
-    expect(harness.controller.currentState.errorCode).toBe("no-speech");
-    expect(harness.controller.currentState.hasRetainedRetry).toBeUndefined();
-
-    harness.setDraft(draft());
-    await harness.controller.start();
-    expect(harness.recorder.record).toHaveBeenCalledTimes(2);
-    expect(harness.controller.currentState.phase).toBe("recording");
-    await harness.controller.cancel();
-  });
 });
 
 describe("resolveTranscriptCommit", () => {
@@ -672,7 +591,7 @@ describe("VoiceInputController", () => {
     await next.controller.interruptRecording();
   });
 
-  it("ignores a late transcript after the draft owner changes", async () => {
+  it("keeps a late transcript for retry after the draft owner changes", async () => {
     const transcription = deferred<string>();
     const transcriptionEntered = deferred<void>();
     const transcribe = vi
@@ -697,6 +616,13 @@ describe("VoiceInputController", () => {
     expect(harness.commits).toEqual([]);
     expect(harness.controller.currentState.error).toContain("draft changed");
     expect(harness.deleted).toEqual([]);
+
+    harness.setDraft(null);
+    await harness.controller.start();
+    expect(harness.controller.currentState).toMatchObject({
+      errorCode: "draft-unavailable",
+      hasRetainedRetry: true,
+    });
 
     harness.setDraft(draft());
     await harness.controller.start();

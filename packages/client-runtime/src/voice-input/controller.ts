@@ -201,13 +201,12 @@ export function resolveTranscriptCommit(
   locale: string,
   edit?: "paste",
 ): TranscriptCommitResult {
-  if (!current || current.ownerKey !== captured.ownerKey) {
-    return { kind: "stale" };
-  }
-
   const replacement = transcript.trim();
   if (replacement.length === 0) {
     return { kind: "empty" };
+  }
+  if (!current || current.ownerKey !== captured.ownerKey) {
+    return { kind: "stale" };
   }
 
   const { text } = current;
@@ -424,7 +423,7 @@ export class VoiceInputController {
     uri: string | null;
     ownerKey: string;
     transcription: PreparedVoiceTranscription;
-    /** The transcript already produced before the draft became stale. */
+    /** Already produced, cleanup included, when only the draft was unavailable. */
     transcript?: string;
   } | null = null;
 
@@ -478,12 +477,12 @@ export class VoiceInputController {
         this.deleteOwnedRecordings();
       }
       if (this.retryRecording) {
-        const retryRecording = this.retryRecording;
-        this.recordingUri = retryRecording.uri;
+        const { uri, transcription, transcript } = this.retryRecording;
+        this.recordingUri = uri;
         this.capturedDraft = initiatingDraft;
-        this.transcription = retryRecording.transcription;
+        this.transcription = transcription;
         this.retryRecording = null;
-        await this.finishRecording(true, this.recordingUri, retryRecording.transcript);
+        await this.finishRecording(true, uri, transcript);
         return;
       }
       const transcriber = this.recordingHandler ? null : this.dependencies.getTranscriber();
@@ -803,10 +802,6 @@ export class VoiceInputController {
         transcription.locale,
       );
       if (result.kind === "stale") {
-        if (transcript.trim().length === 0) {
-          this.setError(msg("No speech was detected."), "retry", "no-speech");
-          return;
-        }
         this.retryRecording = {
           uri: recordingUri,
           ownerKey: capturedDraft.ownerKey,
@@ -929,6 +924,7 @@ export class VoiceInputController {
       error: failure.message,
       errorAction,
       ...(failure.code === undefined ? {} : { errorCode: failure.code }),
+      ...(this.retryRecording ? { hasRetainedRetry: true } : {}),
       ...(failure.i18nMessage === undefined ? {} : { i18nMessage: failure.i18nMessage }),
     });
   }
@@ -937,10 +933,8 @@ export class VoiceInputController {
     if ((state.phase === "idle" || state.phase === "error") && this.sessionToken) {
       this.sessionToken.abandoned = true;
     }
-    const { hasRetainedRetry: _ignored, ...nextState } = state;
-    this.state =
-      this.retryRecording === null ? nextState : { ...nextState, hasRetainedRetry: true };
-    this.dependencies.onStateChange(this.state);
+    this.state = state;
+    this.dependencies.onStateChange(state);
   }
 }
 
