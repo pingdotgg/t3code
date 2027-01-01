@@ -551,7 +551,7 @@ export const make = Effect.gen(function* () {
                   relativePath: directoryPath,
                 })
                 .pipe(Effect.mapError(toError));
-        const { entries, throughSymlink, nestedGitRoots } = yield* Effect.tryPromise({
+        const { entries, throughSymlink, nestedGitRoots, gitDirectory } = yield* Effect.tryPromise({
           try: async () => {
             const root = await NodeFSP.realpath(normalizedCwd);
             const isSameOrInside = (parent: string, child: string) => {
@@ -619,7 +619,11 @@ export const make = Effect.gen(function* () {
               );
             }
             const nestedGitRoots: Array<string> = [];
-            const segments = target.relativePath.split("/").filter(Boolean);
+            // Git rejects paths beyond a symlink. Classify in-workspace targets by their real path.
+            const gitDirectory = isSameOrInside(root, directory)
+              ? relative.split(path.sep).join("/")
+              : target.relativePath;
+            const segments = gitDirectory.split("/").filter(Boolean);
             for (let index = 1; index <= segments.length; index += 1) {
               const candidate = segments.slice(0, index).join("/");
               const dotGit = await NodeFSP.lstat(path.join(normalizedCwd, candidate, ".git")).catch(
@@ -629,6 +633,7 @@ export const make = Effect.gen(function* () {
             }
             return {
               nestedGitRoots,
+              gitDirectory,
               entries: children.flatMap((child, index): ProjectEntry[] => {
                 const kind = kinds[index];
                 if (kind === undefined) return [];
@@ -668,7 +673,7 @@ export const make = Effect.gen(function* () {
           gitRoot = nestedGitRoot;
           gitPrefix = `${gitRoot}/`;
         }
-        const directoryGitPath = target.relativePath.slice(gitPrefix.length);
+        const directoryGitPath = gitDirectory.slice(gitPrefix.length);
         // Check ignored folders once to avoid child index lookups; exit 0 guarantees no tracked descendants.
         // Symlinks and glob characters still need per-child checks.
         if (
@@ -685,13 +690,18 @@ export const make = Effect.gen(function* () {
         }
         // check-ignore reads each path as a glob pathspec when it looks for tracked files, so
         // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
+        const gitEntryPath = (entry: ProjectEntry) =>
+          gitDirectory === target.relativePath
+            ? entry.path
+            : gitDirectory + entry.path.slice(target.relativePath.length);
         const isGlobPath = (entryPath: string) => /[*?[\\]/.test(entryPath);
         const ignored = new Set<string>();
         let plainPaths: string[] = [];
         let plainFileCount = 0;
         for (const entry of entries) {
-          if (isGlobPath(entry.path)) continue;
-          plainPaths.push(entry.path);
+          const entryPath = gitEntryPath(entry);
+          if (isGlobPath(entryPath)) continue;
+          plainPaths.push(entryPath);
           if (entry.kind === "file") plainFileCount++;
         }
         // check-ignore scans the index per path. A single glob lists only direct tracked files,
@@ -728,8 +738,9 @@ export const make = Effect.gen(function* () {
         const globBatches: Array<Array<string>> = [];
         let batchLength = Infinity;
         for (const entry of entries) {
-          if (!isGlobPath(entry.path)) continue;
-          const gitPath = entry.path.slice(gitPrefix.length);
+          const entryPath = gitEntryPath(entry);
+          if (!isGlobPath(entryPath)) continue;
+          const gitPath = entryPath.slice(gitPrefix.length);
           if (batchLength + gitPath.length > 16_000) {
             globBatches.push([]);
             batchLength = 0;
@@ -809,7 +820,7 @@ export const make = Effect.gen(function* () {
         }
         return {
           entries: entries.map((entry) =>
-            ignored.has(entry.path) ? { ...entry, ignored: true } : entry,
+            ignored.has(gitEntryPath(entry)) ? { ...entry, ignored: true } : entry,
           ),
           truncated: false,
         };

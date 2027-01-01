@@ -174,6 +174,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           entries: [{ path: "linkdir/nested.txt", kind: "file" }],
           truncated: false,
         });
+        yield* writeTextFile(cwd, ".gitignore", "realdir/nested.txt\n");
+        expect(yield* workspaceEntries.list({ cwd, directoryPath: "linkdir" })).toEqual({
+          entries: [{ path: "linkdir/nested.txt", kind: "file", ignored: true }],
+          truncated: false,
+        });
         expect(yield* workspaceEntries.list({ cwd, directoryPath: "outside-link" })).toEqual({
           entries: [{ path: "outside-link/outside.txt", kind: "file" }],
           truncated: false,
