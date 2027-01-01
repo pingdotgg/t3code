@@ -3041,7 +3041,11 @@ const make = Effect.gen(function* () {
     }
     // Saving a missing "main" would make each run follow whichever branch is checked out then.
     if (remoteName === null) {
-      const local = yield* gitDriver.listLocalBranchNames(cwd).pipe(Effect.orElseSucceed(() => []));
+      const listed = yield* gitDriver
+        .listLocalBranchNames(cwd)
+        .pipe(Effect.orElseSucceed(() => []));
+      // Git also lists a detached HEAD, as `(HEAD detached at …)`. Branch names hold no spaces.
+      const local = listed.filter((name) => !name.includes(" "));
       if (local.length === 1) return local[0]!;
     }
     return "main";

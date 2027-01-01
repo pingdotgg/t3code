@@ -4501,9 +4501,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     ? Effect.fail(gitFailure(cwd, "No git remote is configured."))
                     : Effect.succeed(remote),
                 listLocalBranchNames: () =>
-                  Effect.succeed(
-                    refs.filter((ref) => ref.startsWith("refs/heads/")).map((ref) => ref.slice(11)),
-                  ),
+                  Effect.succeed([
+                    "(HEAD detached at 1234567)",
+                    ...refs
+                      .filter((ref) => ref.startsWith("refs/heads/"))
+                      .map((ref) => ref.slice(11)),
+                  ]),
                 resolveDefaultBranchName: () => Effect.succeed(remoteDefault),
                 resolveCommit: ({ cwd, revision }) =>
                   refs.includes(revision)
