@@ -4,6 +4,8 @@ import { quietOrLeft } from "./launchQuiet";
 
 // Machines connect and their live rows arrive in the second after the first frame.
 const LAUNCH_QUIET_MS = 2_000;
+/** Most machines have answered by the first frame, and their live rows follow it within this. */
+const LAUNCH_FRESH_MS = 500;
 
 interface LaunchSettledState {
   readonly settled: Promise<void>;
@@ -27,6 +29,14 @@ function createState(): LaunchSettledState {
 
 const globalState = globalThis as { [stateKey]?: LaunchSettledState };
 const state = (globalState[stateKey] ??= createState());
+
+const appState = {
+  current: () => AppState.currentState,
+  onChange: (listener: (state: string) => void) => {
+    const subscription = AppState.addEventListener("change", listener);
+    return () => subscription.remove();
+  },
+};
 
 /**
  * Resolves after the launch splash screen hides and the first frame behind it has drawn. Startup
@@ -52,13 +62,16 @@ export function markLaunchSettled(): void {
  * out in the background, until its first screen attaches.
  */
 export function whenLaunchQuiet(): Promise<void> {
-  return quietOrLeft(state.quiet, {
-    current: () => AppState.currentState,
-    onChange: (listener) => {
-      const subscription = AppState.addEventListener("change", listener);
-      return () => subscription.remove();
-    },
-  });
+  return quietOrLeft(state.quiet, appState);
+}
+
+/**
+ * Resolves once the first live rows had their time on the thread, for what the list shows too but
+ * can do without at first. An app that is left sooner, after its first frame, does not wait.
+ */
+export async function whenLaunchFresh(): Promise<void> {
+  await state.settled;
+  await quietOrLeft(new Promise((end) => setTimeout(end, LAUNCH_FRESH_MS)), appState);
 }
 
 /** The same for work that only matters on screen, which goes on waiting in the background. */

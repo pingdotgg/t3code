@@ -2,7 +2,7 @@ import * as Layer from "effect/Layer";
 
 import * as PullRequestCacheStore from "../connection/pull-request-cache-store";
 import * as EnvironmentCacheStore from "../connection/environment-cache-store";
-import { whenLaunchSettled } from "../lib/launchSettled";
+import { whenLaunchFresh } from "../lib/launchSettled";
 import * as MobileDatabase from "./mobile-database";
 import * as MobilePreferences from "./mobile-preferences";
 import * as MobileSecureStorage from "./mobile-secure-storage";
@@ -12,7 +12,7 @@ const layerBase = Layer.merge(MobileDatabase.layer, MobileSecureStorage.layer);
 const layerDependent = Layer.mergeAll(
   MobilePreferences.layer,
   MobileStorage.layer,
-  EnvironmentCacheStore.layer(whenLaunchSettled),
+  EnvironmentCacheStore.layer(whenLaunchFresh),
   PullRequestCacheStore.layer,
 ).pipe(Layer.provide(layerBase));
 

@@ -28,7 +28,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import { compressText } from "../native/textCompression";
 import * as MobileDatabase from "../persistence/mobile-database";
-import { whenLaunchPainted } from "../lib/launchPaintGate";
+import { whenLaunchRowsCommitted } from "../lib/launchPaintGate";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
 import {
   attachProjectFaviconDatabase,
@@ -217,8 +217,8 @@ function loadDecodedCache<A, B, E>(input: {
 }
 
 export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
-  /** Resolves when a launch has drawn its first frame, for reads that it must not wait for. */
-  launchDrawn: () => Promise<void>,
+  /** Resolves when a launch has shown its live rows, for reads that those must not wait for. */
+  launchFresh: () => Promise<void>,
   compress: (text: string) => Promise<string | Uint8Array> = compressText,
 ) {
   const database = yield* MobileDatabase.MobileDatabase;
@@ -257,8 +257,9 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
   });
   // One machine at a time, so that the list can be scrolled and tapped in between.
   const fullShellReads = yield* Semaphore.make(1);
+  const configTurns = yield* Semaphore.make(1);
   const loadFullShell = (environmentId: EnvironmentId) =>
-    Effect.promise(launchDrawn).pipe(
+    Effect.promise(launchFresh).pipe(
       Effect.andThen(
         Effect.gen(function* () {
           yield* yieldToScrollIdle;
@@ -454,11 +455,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
     loadServerConfig: Effect.fn("MobileEnvironmentCache.loadServerConfig")(
       function* (environmentId) {
         yield* Effect.promise(() => startupRead);
-        // The home row has the settings that the first frame needs, and the connection its digest.
-        if (startupConfigDigest(environmentId) !== undefined) {
-          yield* Effect.promise(whenLaunchPainted);
-        }
-        return yield* serverConfigs.load(
+        const load = serverConfigs.load(
           environmentId,
           loadDecodedCache({
             database,
@@ -470,6 +467,11 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
             select: (config) => config,
           }),
         );
+        if (startupConfigDigest(environmentId) === undefined) return yield* load;
+        // The home row has the settings that the first frame needs, and the connection its digest.
+        // One config per turn, so that the native views can say in between that the rows are there.
+        yield* Effect.promise(whenLaunchRowsCommitted);
+        return yield* yieldToHostTimer.pipe(Effect.andThen(load), configTurns.withPermit);
       },
     ),
     knownServerConfig: Effect.fn("MobileEnvironmentCache.knownServerConfig")(
@@ -564,5 +566,5 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
   return store;
 });
 
-export const layer = (launchDrawn: () => Promise<void>) =>
-  Layer.effect(Persistence.EnvironmentCacheStore, make(launchDrawn));
+export const layer = (launchFresh: () => Promise<void>) =>
+  Layer.effect(Persistence.EnvironmentCacheStore, make(launchFresh));

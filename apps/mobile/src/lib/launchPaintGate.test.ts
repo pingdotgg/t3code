@@ -1,3 +1,5 @@
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -7,7 +9,8 @@ import {
   openLaunchPaintGate,
   openLaunchPaintGateInBackground,
   shutLaunchPaintGate,
-  whenLaunchPainted,
+  markLaunchRowsCommitted,
+  whenLaunchRowsCommitted,
 } from "./launchPaintGate";
 
 beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] }));
@@ -25,19 +28,15 @@ it("passes messages straight on when no launch holds them", async () => {
   const { receive, delivered } = socket();
   receive(1);
   expect(delivered).toEqual([1]);
-  await whenLaunchPainted();
+  await whenLaunchRowsCommitted();
 });
 
-it("holds each socket's messages in order until the first frame, then no more", async () => {
+it("holds each socket's messages in order until the first frame, then no more", () => {
   shutLaunchPaintGate();
   const [a, b] = [socket(), socket()];
-  const painted = vi.fn();
-  void whenLaunchPainted().then(painted);
   for (const message of [1, 2, 3]) a.receive(message);
   b.receive(4);
-  await Promise.resolve();
   expect([a.delivered, b.delivered]).toEqual([[], []]);
-  expect(painted).not.toHaveBeenCalled();
 
   // A socket that closes gives up its own messages only.
   b.flush();
@@ -46,8 +45,6 @@ it("holds each socket's messages in order until the first frame, then no more", 
   openLaunchPaintGate();
   a.receive(5);
   expect([a.delivered, b.delivered]).toEqual([[1, 2, 3, 5], [4]]);
-  await Promise.resolve();
-  expect(painted).toHaveBeenCalled();
 });
 
 it("ends at its limit, also when the timers of a left app do not run", () => {
@@ -125,4 +122,39 @@ it("delivers the rest when one message's handler throws", () => {
   openLaunchPaintGate();
   expect([delivered, other.delivered]).toEqual([[2], [3]]);
   expect(() => vi.runAllTimers()).toThrow("unreadable");
+});
+
+it("lets other work start once the rows are committed, or when there are none", async () => {
+  for (const begin of [markLaunchRowsCommitted, openLaunchPaintGate]) {
+    shutLaunchPaintGate();
+    const a = socket();
+    a.receive(1);
+    const started = vi.fn();
+    void whenLaunchRowsCommitted().then(started);
+    await Promise.resolve();
+    expect(started).not.toHaveBeenCalled();
+    begin();
+    await whenLaunchRowsCommitted();
+    expect(started).toHaveBeenCalledOnce();
+    expect(a.delivered).toEqual(begin === markLaunchRowsCommitted ? [] : [1]);
+  }
+});
+
+it("rebuilds what reads every machine once for all held messages", () => {
+  const registry = AtomRegistry.make();
+  const machines = [1, 2, 3].map(() => Atom.make(0));
+  const builds = vi.fn();
+  const all = Atom.make((get) => {
+    builds();
+    return machines.map((machine) => get(machine));
+  });
+  registry.mount(all);
+  shutLaunchPaintGate();
+  for (const machine of machines) {
+    holdMessagesForLaunch((value: number) => registry.set(machine, value)).receive(7);
+  }
+  builds.mockClear();
+  openLaunchPaintGate();
+  expect(registry.get(all)).toEqual([7, 7, 7]);
+  expect(builds).toHaveBeenCalledOnce();
 });

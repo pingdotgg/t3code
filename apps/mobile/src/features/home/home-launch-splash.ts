@@ -1,5 +1,7 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
 
+import { markLaunchRowsCommitted } from "../../lib/launchPaintGate";
+
 type LaunchList = "home" | "sidebar";
 
 /**
@@ -70,10 +72,11 @@ export const launchSplashHomeRowsPending = homeRows.pending;
  */
 export function useLaunchSplashHold(hasRowsToLayOut: boolean, list: LaunchList = "home"): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit
-  useLayoutEffect(
-    () => (hasRowsToLayOut ? holdLaunchSplashForHomeRows(list) : undefined),
-    [hasRowsToLayOut, list],
-  );
+  useLayoutEffect(() => {
+    if (!hasRowsToLayOut) return undefined;
+    markLaunchRowsCommitted();
+    return holdLaunchSplashForHomeRows(list);
+  }, [hasRowsToLayOut, list]);
 }
 
 export function useLaunchSplashHomeRowsPending(): boolean {

@@ -37,14 +37,18 @@ import { vi } from "vite-plus/test";
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { makeSqliteTestDatabase } from "../persistence/mobile-database.testkit";
-import { openLaunchPaintGate, shutLaunchPaintGate } from "../lib/launchPaintGate";
+import {
+  markLaunchRowsCommitted,
+  openLaunchPaintGate,
+  shutLaunchPaintGate,
+} from "../lib/launchPaintGate";
 import { setListScrolling } from "../lib/list-scroll-activity";
 import * as EnvironmentCacheStore from "./environment-cache-store";
 import { expectHomeShells, readHomeShells } from "./environment-cache-store";
 import { HOME_SHELL_VERSION, writeHomeShell } from "./home-shell-row";
 
-const make = (launchDrawn = () => Promise.resolve()) =>
-  EnvironmentCacheStore.make(launchDrawn, async (text) => text);
+const make = (launchFresh = () => Promise.resolve()) =>
+  EnvironmentCacheStore.make(launchFresh, async (text) => text);
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -664,37 +668,40 @@ describe("mobile SQLite environment cache store", () => {
       }),
     );
 
-    it.effect("names the stored config by its digest and reads it after the first frame", () =>
-      Effect.gen(function* () {
-        const { environmentId, memory, store } = yield* setup("digest");
-        const configId = cacheId(environmentId, "server-config", "config");
-        expectHomeShells()(memory.readHome(environmentId));
-        shutLaunchPaintGate();
-        const known = yield* store.knownServerConfig!(environmentId);
-        expect(known?.digest).toBe("stored-digest");
-        const load = yield* known!.load.pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Effect.yieldNow;
-        expect(memory.reads).not.toContain(configId);
-        openLaunchPaintGate();
-        const stored = Option.getOrThrow(yield* Fiber.join(load));
-        expect(stored.cwd).toBe("/repo");
+    it.effect(
+      "names the stored config by its digest and reads it once the rows are committed",
+      () =>
+        Effect.gen(function* () {
+          const { environmentId, memory, store } = yield* setup("digest");
+          const configId = cacheId(environmentId, "server-config", "config");
+          expectHomeShells()(memory.readHome(environmentId));
+          shutLaunchPaintGate();
+          const known = yield* store.knownServerConfig!(environmentId);
+          expect(known?.digest).toBe("stored-digest");
+          const load = yield* known!.load.pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.yieldNow;
+          expect(memory.reads).not.toContain(configId);
+          markLaunchRowsCommitted();
+          const stored = Option.getOrThrow(yield* Fiber.join(load));
+          openLaunchPaintGate();
+          expect(stored.cwd).toBe("/repo");
 
-        // What the host sends replaces it at once. The save comes seconds later.
-        const keep = store.keepServerConfigs!(environmentId);
-        const sent = { ...stored, cwd: "/moved" };
-        keep(sent);
-        const live = yield* store.knownServerConfig!(environmentId);
-        expect(live?.digest).toBe(serverConfigSnapshotDigest(sent));
-        expect(yield* live!.load).toEqual(Option.some(sent));
-        const asked = live!;
+          // What the host sends replaces it at once. The save comes seconds later.
+          const keep = store.keepServerConfigs!(environmentId);
+          const sent = { ...stored, cwd: "/moved" };
+          keep(sent);
+          const live = yield* store.knownServerConfig!(environmentId);
+          expect(live?.digest).toBe(serverConfigSnapshotDigest(sent));
+          expect(yield* live!.load).toEqual(Option.some(sent));
+          const asked = live!;
 
-        // Signed out: neither comes back, not even from a session that is still closing.
-        yield* store.clear(environmentId);
-        keep(sent);
-        expect(yield* store.knownServerConfig!(environmentId)).toBeUndefined();
-        // Nor for a host that answers only now.
-        expect(yield* asked.load).toEqual(Option.none());
-      }),
+          // Signed out: neither comes back, not even from a session that is still closing.
+          yield* store.clear(environmentId);
+          keep(sent);
+          expect(yield* store.knownServerConfig!(environmentId)).toBeUndefined();
+          // Nor for a host that answers only now.
+          expect(yield* asked.load).toEqual(Option.none());
+        }),
     );
 
     it.effect("never names a config by a damaged digest, which would fail the request", () =>
