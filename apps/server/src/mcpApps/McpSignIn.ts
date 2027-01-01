@@ -427,12 +427,13 @@ const make = Effect.gen(function* () {
    * best effort: one that can't still picks the sign-in up when it next opens.
    */
   const connectOthersSignedIn = Effect.fn("McpSignIn.connectOthersSignedIn")(function* (
-    server: McpServerName,
+    server: ResolvedMcpServer,
     client: McpClientOAuth.McpClientOAuth["Service"],
     connected?: ProviderMcpSignInStartInput,
   ) {
-    if (Option.isNone(gateway)) return;
-    const threads = yield* gateway.value.threadsOffering(server);
+    if (Option.isNone(gateway) || server.transport.type !== "http") return;
+    const { url } = server.transport;
+    const threads = yield* gateway.value.threadsOffering(server.name);
     yield* Effect.forEach(
       threads,
       (threadId) =>
@@ -448,14 +449,20 @@ const make = Effect.gen(function* () {
               (thread) =>
                 Effect.gen(function* () {
                   // Only a session whose server this grant serves: a project's same-named
-                  // server at another address or client is left alone.
+                  // server at another address or client is left alone. `holdsToken` alone would
+                  // accept another address by a sign-in of its own.
                   const candidate = yield* gateway.value.signInTarget(
                     threadId,
                     thread.providerInstanceId,
-                    server,
+                    server.name,
                   );
-                  if (candidate === undefined || !(yield* client.holdsToken(candidate))) return;
-                  yield* connectSignedIn({ threadId, providerThreadId: thread.id, server });
+                  if (candidate?.transport.url !== url) return;
+                  if (!(yield* client.holdsToken(candidate))) return;
+                  yield* connectSignedIn({
+                    threadId,
+                    providerThreadId: thread.id,
+                    server: server.name,
+                  });
                 }).pipe(Effect.ignoreCause),
               { discard: true },
             ),
@@ -493,7 +500,7 @@ const make = Effect.gen(function* () {
         // They connect after this thread, even if it can't, and the sign-in doesn't wait for them.
         yield* connectSignedIn(input).pipe(
           Effect.ensuring(
-            connectOthersSignedIn(input.server, target.oauth, input).pipe(Effect.forkIn(scope)),
+            connectOthersSignedIn(target.server, target.oauth, input).pipe(Effect.forkIn(scope)),
           ),
         );
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
@@ -705,7 +712,7 @@ const make = Effect.gen(function* () {
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
     yield* signedIn(input.server, input);
-    yield* connectOthersSignedIn(input.server, client);
+    yield* connectOthersSignedIn(server, client);
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });
 

@@ -361,7 +361,8 @@ const withHarness = <A, E>(
       holdsToken: (server) =>
         Effect.sync(() => {
           if (server.transport.type !== "http") return false;
-          return holdsToken && server.transport.url === "https://logs.example/mcp";
+          // A server at any other address has a sign-in of its own.
+          return holdsToken || server.transport.url !== "https://logs.example/mcp";
         }),
       signOut: () => Effect.void,
     }),
@@ -535,7 +536,8 @@ it.effect("reopens other threads' idle sessions the T3 sign-in also serves", () 
   withHarness(
     {
       enabled: true,
-      // The first has the same name at another address: this sign-in isn't for that server.
+      noReconnect: true,
+      // The first has the same name at another address, signed in on its own.
       otherSessionsAt: ["https://project.example/mcp", "https://logs.example/mcp"],
     },
     ({ service, calls }) =>
