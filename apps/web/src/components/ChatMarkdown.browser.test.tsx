@@ -821,11 +821,11 @@ describe("ChatMarkdown streaming", () => {
     );
     await using screen = await render(message("```bash\necho hello\n```", true));
     const { container, rerender } = screen;
-    const runButtons = () => buttonsLabelled(container, "Run in terminal");
+    const runButtons = () => buttonsLabelled(container, "Run and send output");
     expect(runButtons()).toHaveLength(0);
 
     await rerender(message("```bash\necho hello\n```"));
-    await act(async () => runButtons()[0]!.click());
+    await userEvent.dblClick(runButtons()[0]!);
     expect(onRunShellCommand).toHaveBeenCalledExactlyOnceWith("echo hello");
 
     for (const text of [

@@ -531,14 +531,33 @@ export function restoreTrailingTokenSpace(
 }
 
 /** Shows each `@`-file link by its file name, as its composer chip does, for one-line previews. */
-export function composerFileLinksToPlainText(text: string): string {
+export function composerFileLinksToPlainText(text: string, show = fileBasename): string {
   let result = "";
   let cursor = 0;
   // The composer reads a link as a mention only before whitespace, so one may end the text.
   for (const token of collectMentionTokens(`${text} `)) {
     if (!token.source.startsWith("[")) continue;
-    result += text.slice(cursor, token.start) + fileBasename(token.value);
+    result += text.slice(cursor, token.start) + show(token.value);
     cursor = token.end;
   }
   return result + text.slice(cursor);
+}
+
+/** The command in `!command`, its `@`-file links as paths; empty for a bare `!`. `![` is an image. */
+export function parseShellCommand(text: string): string | null {
+  const command = /^\s*!(?!\[)([\s\S]*)$/.exec(text)?.[1]?.trim();
+  if (command === undefined) return null;
+  // Shells disagree on what ends or escapes a quote. Single quotes keep a file name literal in all
+  // of them, but only with no other quote in the name or the command, and outside a heredoc.
+  const quotes = /["'`\\\u2018-\u201f]|<</;
+  const canQuote = !quotes.test(composerFileLinksToPlainText(command, () => ""));
+  let safe = true;
+  const expanded = composerFileLinksToPlainText(command, (link) => {
+    const path = link.startsWith("-") ? `./${link}` : link;
+    if (/^[\w+=:./-]+$/.test(path)) return path;
+    // A line break in the name would end a comment and run the rest of the name.
+    safe &&= canQuote && !quotes.test(path) && !/\p{Cc}/u.test(path);
+    return `'${path}'`;
+  });
+  return safe ? expanded : null;
 }

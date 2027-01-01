@@ -53,6 +53,7 @@ interface ComposerPrimaryActionsProps {
   canOperateThread: boolean;
   pendingAction: PendingActionState | null;
   isRunning: boolean;
+  runsCommand?: boolean;
   canInterrupt: boolean;
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
@@ -305,6 +306,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   canOperateThread,
   pendingAction,
   isRunning,
+  runsCommand = false,
   canInterrupt,
   runId = null,
   followUpBehavior = "steer",
@@ -489,7 +491,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const showResume = canResume && !hasSendableContent && !isEditingQueuedMessage;
 
   const compactTokens =
-    compactBeforeSendTokens !== null && !showResume && !isEditingQueuedMessage
+    compactBeforeSendTokens !== null && !showResume && !isEditingQueuedMessage && !runsCommand
       ? formatContextWindowTokens(compactBeforeSendTokens, formattingLocale)
       : null;
   const compactsBeforeSend = compactTokens !== null && !keepFullHistory;
@@ -500,11 +502,13 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       ? gt`Update queued message`
       : compactsBeforeSend
         ? gt`Compact and send`
-        : isQueuing
-          ? gt`Queue message`
-          : isRunning
-            ? gt`Steer message`
-            : gt`Submit message`;
+        : runsCommand
+          ? gt`Run command`
+          : isQueuing
+            ? gt`Queue message`
+            : isRunning
+              ? gt`Steer message`
+              : gt`Submit message`;
   const submitStatus = isEnvironmentUnavailable
     ? gt`Environment disconnected`
     : isSendHeld
@@ -530,7 +534,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     submitStatus ??
     (compactsBeforeSend
       ? gt`Summarize ${{ tokens: compactTokens }} tokens of history, then send`
-      : isRunning && !isEditingQueuedMessage && canSteer
+      : isRunning && !isEditingQueuedMessage && !runsCommand && canSteer
         ? dispatchTooltip
         : submitLabel);
 
@@ -579,6 +583,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <PlayIcon className="size-4 fill-current" aria-hidden="true" />
       ) : isEditingQueuedMessage ? (
         <CheckIcon className="size-4" aria-hidden="true" />
+      ) : runsCommand ? (
+        <PlayIcon className="size-4" aria-hidden="true" />
       ) : isRunning && isQueuing ? (
         <ListPlusIcon className="size-4" aria-hidden="true" />
       ) : isRunning ? (

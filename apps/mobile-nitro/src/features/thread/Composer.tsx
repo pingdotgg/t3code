@@ -21,6 +21,7 @@ import {
 } from "@t3tools/client-runtime/composer-editor/selection";
 import {
   atomCommandFailureMessage,
+  isAtomCommandOutcomeUnknown,
   executeAtomQuery,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
@@ -28,6 +29,7 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
+  shellCommandUnconfirmed,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -68,6 +70,7 @@ import {
   collectComposerInlineTokens,
   resolveComposerChipRange,
   type ComposerInlineToken,
+  parseShellCommand,
 } from "@t3tools/shared/composerInlineTokens";
 import {
   type ComposerTrigger,
@@ -170,6 +173,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
+import { terminalEnvironment } from "../../state/terminal.ts";
 import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
@@ -1287,9 +1291,19 @@ export const Composer = memo(function Composer(props: {
     fork: local.handlesFork,
     freshSession: local.offersFreshSession && !redirectsApproval,
   });
+  const draftShellCommand =
+    local.runsShellCommands &&
+    queuedEdit === null &&
+    !redirectsApproval &&
+    attachments.length === 0 &&
+    reviewCommentCount === 0 &&
+    composerDraftContext(draftKey, draft).length === 0
+      ? parseShellCommand(draft)
+      : null;
   const presentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
+      runsCommand: Boolean(draftShellCommand),
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
@@ -1419,6 +1433,37 @@ export const Composer = memo(function Composer(props: {
       if (failure !== null) setError(failure);
       return;
     }
+    const shellCommand =
+      threadCommand &&
+      local.runsShellCommands &&
+      sending.length === 0 &&
+      records.length === 0 &&
+      sendingReviewCommentIds.size === 0
+        ? parseShellCommand(text)
+        : null;
+    if (shellCommand === "") return;
+    if (shellCommand !== null) {
+      // Cleared before the wait, so a reopened thread cannot run it again.
+      clearDraft();
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        terminalEnvironment.run,
+        { environmentId, input: { threadId: props.threadRef.threadId, command: shellCommand } },
+        { reportFailure: false },
+      );
+      if (result._tag === "Failure") {
+        if (isAtomCommandOutcomeUnknown(result)) {
+          // An alert, because this composer may be closed by now and nothing else shows the command.
+          void showAlert(m(shellCommandUnconfirmed(shellCommand)), "");
+          return;
+        }
+        // In front of newer text, the command would run that text too.
+        if (readComposerDraft(draftKey).text === "") restoreDraft(text, records);
+        setError(atomCommandFailureMessage(result, m));
+        return;
+      }
+      text = result.value;
+    }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
@@ -1499,7 +1544,7 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
-    if (readComposerDraft(draftKey).text === typed) clearDraft();
+    if (shellCommand === null && readComposerDraft(draftKey).text === typed) clearDraft();
     editor.current?.blur();
     if (sideChat) {
       const reviewComments = takeReviewComments(
@@ -1562,7 +1607,12 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
-    const freshContext = freshSession && local.offersFreshSession && approvals.length === 0;
+    // It can be dismissed while a command runs.
+    const freshContext =
+      freshSession &&
+      appAtomRegistry.get(freshSessionAtom(composerKey)) &&
+      local.offersFreshSession &&
+      approvals.length === 0;
     const keptFullHistory = compaction.readKeepFullHistory();
     // A fresh session drops what a compaction would summarize; a picked follow-up mode sends as is.
     const compactFirst =
@@ -2122,6 +2172,12 @@ export const Composer = memo(function Composer(props: {
             {m(msg("Model unavailable. Open model settings."))}
           </Text>
         </Pressable>
+      ) : null}
+      {draftShellCommand !== null ? (
+        <ComposerNotice
+          icon="terminal"
+          text={m(msg("Shell command. Send runs it and shares the output with the agent."))}
+        />
       ) : null}
       {freshSession && local.offersFreshSession && queuedEdit === null && !redirectsApproval ? (
         <ComposerNotice

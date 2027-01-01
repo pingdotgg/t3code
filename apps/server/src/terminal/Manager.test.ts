@@ -175,6 +175,18 @@ class FakePtyAdapter {
   }
 }
 
+/** Subscribes now; the returned effect waits for the first event of `type`. */
+const nextEvent = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  type: TerminalEvent["type"],
+) {
+  const seen = yield* Deferred.make<TerminalEvent>();
+  const unsubscribe = yield* manager.subscribe((event) =>
+    event.type === type ? Effect.asVoid(Deferred.succeed(seen, event)) : Effect.void,
+  );
+  return Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(unsubscribe)));
+});
+
 // Publishes 9 MiB of output, past a stream's 8 MiB budget, while nothing pulls.
 const publishPastOutputBudget = (
   manager: TerminalManager.TerminalManager["Service"],
@@ -1745,6 +1757,64 @@ it.layer(
 
       expect((yield* getEvents).map((event) => event.type)).toContain("cleared");
     }),
+  );
+
+  const startCommand = Effect.fnUntraced(function* () {
+    const context = yield* createManager(5, { shellResolver: () => "/bin/bash" });
+    const started = yield* nextEvent(context.manager, "started");
+    const running = yield* Effect.forkChild(
+      context.manager.run({ threadId: "thread-1", cwd: process.cwd(), command: "npm test" }),
+    );
+    const { terminalId } = yield* started;
+    return { ...context, running, terminalId, pty: context.ptyAdapter.processes[0]! };
+  });
+
+  it.effect("returns a finished command's transcript and leaves no terminal behind", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter, logsDir, running, pty } = yield* startCommand();
+      const fs = yield* FileSystem.FileSystem;
+      expect(ptyAdapter.spawnInputs[0]?.args?.slice(-2)).toEqual(["-c", "npm test"]);
+      pty.emitData("\u001b[31m1 failed\u001b[0m\r\n");
+      pty.emitExit({ exitCode: 3, signal: 0 });
+
+      expect(yield* Fiber.join(running)).toBe("```console\n$ npm test\n1 failed\n[exit 3]\n```");
+      expect(yield* manager.listMetadata).toEqual([]);
+      expect(yield* fs.readDirectory(logsDir)).toEqual([]);
+    }),
+  );
+
+  it.effect("closes a command's terminal when its request is dropped during startup", () =>
+    Effect.gen(function* () {
+      const { manager, running, pty } = yield* startCommand();
+      const closed = yield* nextEvent(manager, "closed");
+      yield* Fiber.interrupt(running);
+      expect(pty.killSignals).toEqual([]);
+      pty.emitExit({ exitCode: 0, signal: 0 });
+      yield* closed;
+      expect(yield* manager.listMetadata).toEqual([]);
+    }),
+  );
+
+  it.effect("hands a slow command over with a log that outlives its terminal", () =>
+    Effect.gen(function* () {
+      const { manager, running, terminalId, pty } = yield* startCommand();
+      const fs = yield* FileSystem.FileSystem;
+      const output = yield* nextEvent(manager, "output");
+      pty.emitData("still going\r\n");
+      yield* output;
+      yield* TestClock.adjust("10 seconds");
+
+      const message = yield* Fiber.join(running);
+      expect(message).toContain(`still going\n\`\`\`\n\nStill running as process ${pty.pid},`);
+      expect(pty.killSignals).toEqual([]);
+
+      const closed = yield* nextEvent(manager, "closed");
+      pty.emitExit({ exitCode: 0, signal: 0 });
+      yield* closed;
+      yield* manager.close({ threadId: "thread-1", terminalId, deleteHistory: true });
+      const log = /`([^`]+\.log)`/.exec(message)![1]!;
+      expect(yield* fs.readFileString(log)).toBe("still going\r\n\n[exit 0]\n");
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("persists small terminal updates without rewriting the retained history", () =>

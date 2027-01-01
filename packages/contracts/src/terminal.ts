@@ -249,7 +249,7 @@ export const TerminalThreadInput = Schema.Struct({
 });
 export type TerminalThreadInput = typeof TerminalThreadInput.Type;
 
-// Terminal ids are client-chosen; the server never allocates them.
+// Terminal ids are client-chosen, except for the ones `terminal.run` allocates.
 const TerminalSessionInput = Schema.Struct({
   ...TerminalThreadInput.fields,
   terminalId: TerminalIdSchema,
@@ -297,6 +297,11 @@ export type TerminalAttachInput = typeof TerminalAttachInput.Type;
 
 /** Longest `data` one `terminal.write` carries, in UTF-16 code units. */
 export const TERMINAL_WRITE_MAX_LENGTH = 65_536;
+
+export const TerminalRunInput = Schema.Struct({
+  ...TerminalThreadInput.fields,
+  command: NonBlankString.check(Schema.isMaxLength(TERMINAL_WRITE_MAX_LENGTH)),
+});
 
 export const TERMINAL_BRACKETED_PASTE_START = "\x1b[200~";
 export const TERMINAL_BRACKETED_PASTE_END = "\x1b[201~";
@@ -653,7 +658,17 @@ export class TerminalProcessChangedError extends Schema.TaggedError<TerminalProc
   {},
 ) {}
 
+export class TerminalWorktreeMissingError extends Schema.TaggedError<TerminalWorktreeMissingError>()(
+  "TerminalWorktreeMissingError",
+  { threadId: Schema.String },
+) {
+  override get message() {
+    return "The command did not run because this thread's worktree was not created.";
+  }
+}
+
 export const TerminalError = Schema.Union([
+  TerminalWorktreeMissingError,
   TerminalCwdError,
   TerminalHistoryError,
   TerminalSessionLookupError,

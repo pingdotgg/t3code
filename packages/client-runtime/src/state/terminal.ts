@@ -297,6 +297,10 @@ export function createTerminalEnvironmentAtoms<R, E>(
     metadata: (target: { readonly environmentId: EnvironmentId; readonly input: null }) =>
       terminalMetadataSummaries(metadataFeed(target)),
     open,
+    run: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:terminal:run",
+      tag: WS_METHODS.terminalRun,
+    }),
     write: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:terminal:write",
       tag: WS_METHODS.terminalWrite,

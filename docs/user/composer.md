@@ -41,6 +41,14 @@ Type `/` for commands or `$` for [skills](./tools.md). Use `:skill-name` to inse
 - `/fork` starts another thread through the last completed reply. Use [side chats](./thread-sidebar.md#side-chats) for a quick question.
 - If a tool change hasn't applied, run **Restart agent session** from the command palette.
 
+## Shell commands
+
+Start a message with `!` to run it as a shell command in the thread's folder, such as `!git status`. The command and its output are sent as your message, so the agent answers what you saw. On web and desktop, the play button on a shell code block does the same.
+
+- A command still running after 10 seconds moves to the background. The agent gets the output so far and can check on the command or stop it.
+- Open the terminal to watch the command or answer a prompt, such as a `sudo` password.
+- In a new chat, or without permission to use the terminal, the text goes to the agent as written.
+
 ## Goals
 
 With Codex, Claude, Grok Build, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working across turns until the goal is met.

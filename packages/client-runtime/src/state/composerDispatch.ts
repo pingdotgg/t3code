@@ -10,6 +10,10 @@ import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
 
 export const FORK_UNAVAILABLE = msg("Cannot fork from the last response.");
 
+/** Shown instead of putting the command back in the draft, where Send would run it again. */
+export const shellCommandUnconfirmed = (command: string) =>
+  msg`The connection dropped, so this command may have run: ${{ command }}`;
+
 /** History can load after navigation or another edit. Only consume the original command. */
 export type ForkLatest = (consumeCommand: () => boolean) => Promise<void>;
 

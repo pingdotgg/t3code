@@ -234,6 +234,8 @@ export function MarkdownCodeBlock({
               "sticky top-0 z-10 border-inherit bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)",
               "before:absolute before:-inset-x-px before:-top-(--workspace-titlebar-scroll-fade-height) before:bottom-0 before:-z-1 before:hidden before:bg-(--code-block-backdrop,var(--background)) in-[.messages-timeline-scroll.topbar-scroll-fade]:before:block",
               "after:absolute after:-inset-x-px after:-top-px after:bottom-0 after:-z-1 after:hidden after:rounded-t-lg after:border after:border-b-0 after:border-inherit after:bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:after:block",
+              // A collapsed message clips its content, so the offset would push the header over the code.
+              "in-data-[user-message-collapsed=true]:top-0!",
             )
           : undefined,
       }}
@@ -262,14 +264,15 @@ export function MarkdownCodeBlock({
           ) : null}
           {canRun ? (
             <SharedTooltipTrigger
-              label={gt`Run in terminal`}
+              label={gt`Run and send output`}
               render={
                 <Button
                   type="button"
                   variant="ghost-muted"
                   size="icon-xs"
-                  onClick={() => onRunShellCommand(command)}
-                  aria-label={gt`Run in terminal`}
+                  // A quick command can end before the second click of a double click.
+                  onClick={({ detail }) => detail < 2 && onRunShellCommand(command)}
+                  aria-label={gt`Run and send output`}
                 />
               }
             >

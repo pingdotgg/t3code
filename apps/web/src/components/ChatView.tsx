@@ -3,7 +3,6 @@ import {
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { resolveThreadOrigin } from "@t3tools/client-runtime/thread-origin";
 import { useThreadTitle } from "../state/threadTitles";
@@ -15,6 +14,7 @@ import {
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { serializeCodeBlockToMarkdown } from "@t3tools/shared/markdownClipboard";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
@@ -88,7 +88,12 @@ import {
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
 } from "@t3tools/contracts/auth";
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type EnvironmentId,
+  type MessageId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   ResponseContextRecord,
@@ -109,7 +114,12 @@ import { resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
-import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
+import {
+  armFreshSession,
+  disarmFreshSession,
+  readFreshSessionArm,
+  useFreshSessionArmed,
+} from "./chat/freshSessionArms";
 import {
   cancelHeldComposerSend,
   countPreparingComposerImages,
@@ -206,7 +216,9 @@ import { useStore } from "zustand";
 import { shallow } from "zustand/vanilla/shallow";
 import { useShallow } from "zustand/react/shallow";
 import {
+  atomCommandFailureMessage,
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   mapAtomCommandResult,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -276,7 +288,7 @@ import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
-import { newMessageId } from "~/lib/utils";
+import { newMessageId, randomUUID } from "~/lib/utils";
 import { isInSideChatPane, type SideChatParentPanel } from "~/lib/sideChatPane";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
@@ -325,6 +337,7 @@ import {
 import { type TerminalContextDraft } from "../lib/terminalContext";
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
+import { terminalEnvironment } from "../state/terminal";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
@@ -336,7 +349,12 @@ import {
 } from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  FORK_UNAVAILABLE,
+  resolveComposerDispatchMode,
+  shellCommandUnconfirmed,
+  type ComposerDispatchMode,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import {
   resolveProviderMentionSkillsForCwd,
@@ -368,7 +386,6 @@ import {
   useWorkflowAgentCounts,
   useExcludedSubagentIds,
   useQuietThreadShell,
-  useQuietThreadShellSelector,
   useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
 } from "../state/entities";
@@ -619,9 +636,6 @@ function createPromptHistoryReader(input: {
   };
 }
 
-const selectShellWorktreePath = (shell: EnvironmentThreadShell | null) =>
-  shell?.worktreePath ?? null;
-
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -639,10 +653,6 @@ export default function ChatView(props: ChatViewProps) {
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
   const poppedOut = !embedded && view !== window;
-  const panelHostWorktreePath = useQuietThreadShellSelector(
-    parentPanel?.hostRef ?? null,
-    selectShellWorktreePath,
-  );
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
@@ -2341,7 +2351,6 @@ export default function ChatView(props: ChatViewProps) {
     closePanelTerminalStable,
     lastInvokedScriptByProjectId,
     runProjectScriptStable,
-    runShellCommandStable,
     setTerminalOpenStable,
     splitPanelTerminalStable,
     splitPanelTerminalVerticalStable,
@@ -3574,9 +3583,6 @@ export default function ChatView(props: ChatViewProps) {
       if (activeThread) setThreadError(activeThread.id, message);
     },
   });
-  // An embedded thread's commands run in its host's terminal, which is the host's checkout.
-  const runsOutsideHostCheckout =
-    embedded && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
   // Main-thread surfaces show this reason; `/side` sent anyway gets it as a toast.
   const sideChatDisabledReason =
     activeThread?.lineage.sideChat === true
@@ -3703,6 +3709,115 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const canRunShellCommand =
+    isServerThread &&
+    !isProviderSubagent &&
+    canOperateThread &&
+    canOperateTerminal &&
+    serverConfig?.environment.capabilities.terminalRun === true;
+  const runTerminalCommand = useAtomCommand(terminalEnvironment.run, { reportFailure: false });
+  /** Resolves false when the command did not run, so the caller can put it back. */
+  const runShellCommand = async (command: string, dispatchMode: ComposerDispatchMode) => {
+    const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
+    const freshArm = readFreshSessionArm(routeThreadKey);
+    const messageId = newMessageId();
+    const createdAt = new Date().toISOString();
+    if (dispatchMode !== "queue") anchorNewTurn(routeThreadKey, messageId);
+    setThreadError(threadId, null);
+    setOptimisticUserMessages((existing) => [
+      ...existing,
+      {
+        id: messageId,
+        role: "user",
+        text: serializeCodeBlockToMarkdown(`$ ${command}\n${gt`Running…`}`, "console"),
+        runId: null,
+        createdAt,
+        updatedAt: createdAt,
+        streaming: false,
+        ...(dispatchMode === "queue" ? { inputIntent: "queued_turn" } : {}),
+        ...(dispatchMode === "steer" ? { inputIntent: "steer" } : {}),
+      },
+    ]);
+    const settings = await persistThreadSettingsForNextTurn({
+      threadId,
+      createdAt,
+      runtimeMode,
+      interactionMode: DEFAULT_INTERACTION_MODE,
+    });
+    const result =
+      settings._tag === "Failure"
+        ? settings
+        : await runTerminalCommand({ environmentId, input: { threadId, command } });
+    if (result._tag === "Failure") {
+      setOptimisticUserMessages((existing) => existing.filter(({ id }) => id !== messageId));
+      const mayHaveRun = settings._tag === "Success" && isAtomCommandOutcomeUnknown(result);
+      setThreadError(
+        threadId,
+        mayHaveRun
+          ? messages(shellCommandUnconfirmed(command))
+          : atomCommandFailureMessage(result, messages),
+      );
+      return mayHaveRun;
+    }
+    const text = result.value;
+    setOptimisticUserMessages((existing) =>
+      existing.map((message) => (message.id === messageId ? { ...message, text } : message)),
+    );
+    let commandId = CommandId.make(randomUUID());
+    const send = async (): Promise<void> => {
+      // Another message may have used the armed session while the command ran.
+      const freshContext =
+        freshArm !== undefined && readFreshSessionArm(routeThreadKey) === freshArm;
+      const sent = await startThreadTurn({
+        environmentId,
+        input: {
+          commandId,
+          threadId,
+          message: { messageId, role: "user", text, attachments: [] },
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          dispatchMode,
+          ...(modelSelection ? { modelSelection } : {}),
+          freshContext,
+        },
+      });
+      if (sent._tag === "Success") {
+        if (freshContext) disarmFreshSession(routeThreadKey, freshArm);
+        return;
+      }
+      // The same id cannot start a second run if only the reply was lost, but stays rejected once
+      // the server has refused it.
+      if (!isAtomCommandOutcomeUnknown(sent)) commandId = CommandId.make(randomUUID());
+      const failed = toastManager.add({
+        type: "error",
+        title: gt`The command ran, but its output was not sent.`,
+        timeout: 0,
+        actionProps: {
+          children: gt`Send again`,
+          onClick: () => {
+            toastManager.close(failed);
+            void send();
+          },
+        },
+      });
+    };
+    await send();
+    return true;
+  };
+  const runButtonCommandsRef = useRef(new Set<string>());
+  const runShellCommandStable = useStableCallback(async (command: string) => {
+    const key = `${routeThreadKey} ${command}`;
+    if (runButtonCommandsRef.current.has(key)) return;
+    runButtonCommandsRef.current.add(key);
+    const dispatchMode = resolveComposerDispatchMode({
+      running: phase === "running" || phase === "connecting",
+      alternateModifier: false,
+      canSteer,
+      activeTurnDefault: settings.followUpBehavior,
+    });
+    await runShellCommand(command, dispatchMode);
+    runButtonCommandsRef.current.delete(key);
+  });
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
     workspaceMissing: missingWorkspace !== null,
@@ -3748,6 +3863,7 @@ export default function ChatView(props: ChatViewProps) {
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
     onForkLatest,
+    onShellCommand: canRunShellCommand ? runShellCommand : undefined,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -4114,7 +4230,6 @@ export default function ChatView(props: ChatViewProps) {
   const sideChatParentPanel = {
     hostRef: scopeThreadRef(environmentId, threadId),
     openToolDiff: onOpenToolDiffStable,
-    runShellCommand: runShellCommandStable,
   };
 
   if (!activeThread) {
@@ -4383,9 +4498,7 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }
                     : {})}
                   onReplyToResponse={replyToResponseStable}
-                  {...(activeProject && !runsOutsideHostCheckout
-                    ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
-                    : {})}
+                  {...(canRunShellCommand ? { onRunShellCommand: runShellCommandStable } : {})}
                   isWorking={isWorking}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
@@ -4660,6 +4773,7 @@ export default function ChatView(props: ChatViewProps) {
                                 sideChatAvailable={sideChat.available}
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onForkLatest={onForkLatest}
+                                runsShellCommands={canRunShellCommand}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? armFreshSessionStable : undefined
                                 }

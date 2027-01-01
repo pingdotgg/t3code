@@ -41,6 +41,7 @@ export const FOLLOW_UP_ACTION_SUBTITLE: Record<ActiveTurnComposerAction, string>
 export function resolveComposerSendPresentation(
   input: {
     readonly editingQueuedMessage: boolean;
+    readonly runsCommand?: boolean;
     readonly running: boolean;
     readonly canSteer: boolean;
     readonly followUpBehavior: ActiveTurnComposerAction;
@@ -49,10 +50,10 @@ export function resolveComposerSendPresentation(
   },
   resolve: MessageResolver = mNow,
 ): ComposerSendPresentation {
-  if (input.editingQueuedMessage) {
+  if (input.editingQueuedMessage || input.runsCommand) {
     return {
-      label: resolve(msg("Update queued message")),
-      icon: "checkmark",
+      label: resolve(input.runsCommand ? msg("Run command") : msg("Update queued message")),
+      icon: input.runsCommand ? "play" : "checkmark",
       action: null,
       alternate: null,
     };

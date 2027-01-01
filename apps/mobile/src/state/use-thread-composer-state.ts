@@ -2,7 +2,7 @@ import { useComposerAttachmentActions } from "./use-composer-attachment-actions"
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import {
   CommandId,
   MessageId,
@@ -56,6 +56,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
+import { parseShellCommand } from "@t3tools/shared/composerInlineTokens";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
 import {
@@ -115,11 +116,17 @@ import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2T
 import {
   compactionBlocksSteering,
   resolveComposerDispatchMode,
+  shellCommandUnconfirmed,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  atomCommandFailureMessage,
+  isAtomCommandOutcomeUnknown,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
@@ -150,6 +157,7 @@ import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
+import { terminalEnvironment } from "./terminal";
 import { useAtomCommand } from "./use-atom-command";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
@@ -306,6 +314,7 @@ export function useThreadComposerState(input: {
     label: "edit queued message",
     reportFailure: false,
   });
+  const runTerminalCommand = useAtomCommand(terminalEnvironment.run, { reportFailure: false });
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
   const savingQueuedEditRef = useRef(false);
   const startingSideChatRef = useRef(false);
@@ -716,7 +725,7 @@ export function useThreadComposerState(input: {
     const draft = getComposerDraftSnapshot(threadKey);
     if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
     const thread = selectedThreadShell;
-    const text = trimMessageText(draft.text);
+    let text = trimMessageText(draft.text);
     const attachments = draft.attachments;
     if (
       composerAttachmentUploadBlockReason(
@@ -918,6 +927,41 @@ export function useThreadComposerState(input: {
       return null;
     }
 
+    const shellCommand =
+      beforeDispatch === undefined &&
+      attachments.length === 0 &&
+      draft.context === undefined &&
+      serverConfig?.environment.capabilities.terminalRun === true &&
+      readEnvironmentScope(thread.environmentId, AuthTerminalOperateScope)
+        ? parseShellCommand(text)
+        : null;
+    if (shellCommand === "") return null;
+    // A redirect belongs to the approval it answers; the armed session waits for the next message.
+    const freshArmed = beforeDispatch === undefined && isFreshSessionPending(threadKey);
+    if (shellCommand !== null) {
+      // Cleared before the wait, so a reopened thread cannot run it again.
+      clearComposerDraftContent(threadKey);
+      const result = await runTerminalCommand({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.id, command: shellCommand },
+      });
+      if (result._tag === "Failure") {
+        const mayHaveRun = isAtomCommandOutcomeUnknown(result);
+        // In front of newer text, the command would run that text too.
+        if (!mayHaveRun && getComposerDraftSnapshot(threadKey).text === "") {
+          void mergeComposerDraftContent(threadKey, { text, attachments: [] });
+        }
+        setThreadComposerError(
+          threadKey,
+          mayHaveRun
+            ? resolve(shellCommandUnconfirmed(shellCommand))
+            : atomCommandFailureMessage(result, resolve),
+        );
+        return null;
+      }
+      text = result.value;
+    }
+
     if (beforeDispatch !== undefined) {
       const response = await beforeDispatch(
         text,
@@ -962,8 +1006,8 @@ export function useThreadComposerState(input: {
         ? null
         : followUpAction;
 
-    // A redirect belongs to the approval it answers; the armed session waits for the next message.
-    const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
+    // It can be dismissed while a command runs.
+    const freshContext = freshArmed && isFreshSessionPending(threadKey);
     const metadata = makeQueuedMessageMetadata();
     // A fresh session drops the context a compaction would summarize. Only a send the notice
     // announced compacts, since the notice's minute clock can trail the exact deadline.
@@ -996,7 +1040,9 @@ export function useThreadComposerState(input: {
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });
-    clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
+    if (shellCommand === null) {
+      clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
+    }
     if (freshContext) setFreshSessionPending(threadKey, false);
     enqueuePromise.then(
       () => {
