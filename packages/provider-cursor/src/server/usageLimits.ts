@@ -111,7 +111,11 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
       token = yield* exchangeCursorApiKey(apiKey);
     }
     if (!token) return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
-    credentialFingerprint = yield* cursorAccountFingerprint(token);
+    // With both set, the email comes from the API key's account and usage from the token's, which
+    // can differ, so a fingerprint here could merge two accounts.
+    if (!apiKey || !environment.CURSOR_AUTH_TOKEN?.trim()) {
+      credentialFingerprint = yield* cursorAccountFingerprint(token);
+    }
     const client = yield* HttpClient.HttpClient;
     const response = yield* client.execute(
       HttpClientRequest.post(`${endpoint}/aiserver.v1.DashboardService/GetCurrentPeriodUsage`).pipe(

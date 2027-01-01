@@ -109,8 +109,8 @@ describe("Cursor usage limits", () => {
         "miniplex-key": "auth0|user_shared",
         "other-key": "auth0|user_other",
       };
-      const read = (apiKey: string) =>
-        readCursorUsageLimits({ apiEndpoint: "" }, { CURSOR_API_KEY: apiKey }).pipe(
+      const read = (apiKey: string, environment: Record<string, string> = {}) =>
+        readCursorUsageLimits({ apiEndpoint: "" }, { CURSOR_API_KEY: apiKey, ...environment }).pipe(
           Effect.provideService(
             HttpClient.HttpClient,
             HttpClient.make((request) => {
@@ -137,6 +137,9 @@ describe("Cursor usage limits", () => {
         read("other-key"),
       ]);
       expect(duke.credentialFingerprint).toMatch(/^account:[0-9a-f]{64}$/);
+      const otherToken = `header.${Buffer.from(JSON.stringify({ sub: users["other-key"] })).toString("base64url")}.signature`;
+      const mixed = yield* read("duke-key", { CURSOR_AUTH_TOKEN: otherToken });
+      expect(mixed.credentialFingerprint).toBeUndefined();
       expect(JSON.stringify([duke, other])).not.toContain("user_");
 
       const provider = (usageLimits: ServerProviderUsageLimits, email?: string) => ({
