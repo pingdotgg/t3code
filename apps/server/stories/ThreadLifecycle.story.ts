@@ -6,7 +6,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { threadShellFromProjection } from "../src/orchestration-v2/ProjectionStore.ts";
+import { limitRecoveryCommand } from "../src/orchestration-v2/usageLimitRecovery.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { projectionOf } from "../testkit/story/ThreadCommands.ts";
 
 describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
   it.effect("rejects settling and expectedEmpty metadata claims while a run is active", () => {
@@ -251,6 +253,38 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       lastResultIs(null),
       Story.when(Thread.markUnread(t1)),
       Story.rejected("OrchestratorDispatchError", /has no completed run to mark unread/),
+    );
+  });
+
+  it.effect("a scheduled run with no reply keeps an unseen failure of the run before it", () => {
+    const story = Story.make({ name: "lifecycle-quiet-run-keeps-failure" });
+    const t1 = Thread.ref("quiet-run-keeps-failure");
+    const scheduled = { scheduledTaskId: ScheduledTaskId.make("schedule:hosts") };
+    return story(
+      Story.runningTurn(t1, "hello"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.visit(t1)),
+      Story.advance("1 minute"),
+      Story.when(Thread.send(t1, "check 1", scheduled)),
+      Story.turnStarts(t1, /check 1/),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Provider failed",
+          class: "provider_error",
+          code: "provider_failed",
+        }),
+      ),
+      Story.advance("1 minute"),
+      Story.when(Thread.send(t1, "check 2", scheduled)),
+      Story.turnStarts(t1, /check 2/),
+      Story.advance("1 minute"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, (p) => {
+        const shell = threadShellFromProjection(p);
+        assert.isTrue(shell.latestRunQuiet);
+        assert.equal(p.runs[1]?.status, "failed");
+        assert.deepEqual(shell.lastResultAt, p.runs[1]?.completedAt);
+      }),
     );
   });
 
@@ -596,4 +630,60 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       );
     },
   );
+
+  it.effect.each([
+    { away: "24 hours", name: "within a day of the reset", resumes: true },
+    { away: "3 days", name: "days after the reset", resumes: false },
+  ] as const)("a thread unarchived $name keeps its armed auto-resume: $resumes", (row) => {
+    const story = Story.make({ name: `lifecycle-unarchive-limited-${row.away}` });
+    const t1 = Thread.ref(`unarchive-limited-${row.away.replace(" ", "-")}`);
+    // The recovery worker's own command: it arms the resume, then sends it after the reset.
+    const recover = Story.when({
+      _tag: "CommandBuilder",
+      label: "usage-limit recovery",
+      threadId: t1,
+      build: Effect.fn("Story.limitRecovery")(function* (ctx, threadId) {
+        const shell = threadShellFromProjection(yield* projectionOf(ctx.orchestrator, threadId));
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const command = limitRecoveryCommand(shell, true, now);
+        assert.isNotNull(command);
+        return command.type === "thread.metadata.update"
+          ? { ...command, automaticLimitRecovery: true as const }
+          : command;
+      }),
+    });
+    return story(
+      Story.runningTurn(t1, "hit the limit"),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Plan limit reached.",
+          class: "usage_limit",
+          resetInMs: 60 * 60_000,
+        }),
+      ),
+      recover,
+      Story.when(Thread.archive(t1)),
+      Story.advance(row.away),
+      Story.when(Thread.unarchive(t1)),
+      Story.projection(t1, (p) => {
+        assert.isNull(p.thread.archivedAt);
+        assert.equal(p.thread.limitRecovery?.autoResume, row.resumes);
+      }),
+      ...(row.resumes
+        ? [
+            Story.advance("1 hour"),
+            recover,
+            ...Story.turnStarts(t1, /Continue where you left off/),
+            Story.emit(Provider.turnCompleted(t1)),
+          ]
+        : [
+            // The default stays on, and still must not arm the old limit again.
+            Story.projection(t1, (p) => {
+              const now = DateTime.toEpochMillis(p.thread.updatedAt);
+              assert.isNull(limitRecoveryCommand(threadShellFromProjection(p), true, now));
+            }),
+            Story.runs(t1, ["failed"]),
+          ]),
+    );
+  });
 });
