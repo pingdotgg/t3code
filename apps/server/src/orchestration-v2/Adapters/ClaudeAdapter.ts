@@ -19691,7 +19691,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               return null;
             }
-            if (yield* sourceBusy(source, providerThread)) return null;
+            if (yield* sourceBusy(source, providerThread)) return providerThread;
             const copyTranscript = yield* readTranscript(prepared.nativeThreadId, { digest: true });
             const copyEntries = copyTranscript?.entries;
             if (
@@ -19722,7 +19722,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             // Claude can still be writing the turn's last entries; only an exited process is done.
             const sourceProcess = yield* Ref.get(queryContext);
-            if (yield* preparedCompactionBlocked(providerThread)) return null;
+            if (yield* preparedCompactionBlocked(providerThread)) return providerThread;
             yield* closeLiveQueryForNativeThread(source);
             if (
               sourceProcess?.nativeThreadId === source &&

@@ -1163,6 +1163,7 @@ export const layer: Layer.Layer<
       if (reason === "compaction_due" && (yield* input.blocked)) return "unused" as const;
       // Keep the copy visible to invalidation until the write. The taker owns all cleanup.
       let committed = false;
+      let blocked = false;
       const applyTaken = Effect.gen(function* () {
         if (reason === null || reason === "does_not_fit") return "unused" as const;
         const applied = yield* input
@@ -1182,6 +1183,10 @@ export const layer: Layer.Layer<
             ),
           );
         if (applied?.nativeThreadRef?.nativeId == null) return "unused" as const;
+        if (applied.nativeThreadRef.nativeId === sourceNativeId) {
+          blocked = true;
+          return "unused" as const;
+        }
         const now = yield* DateTime.now;
         // Usage measured before the switch counts what the compaction removed.
         const switched: OrchestrationV2ProviderThread = {
@@ -1259,12 +1264,12 @@ export const layer: Layer.Layer<
       return yield* Effect.acquireUseRelease(
         backgroundCompactions.take(compaction),
         (taken) => (taken ? applyTaken : Effect.succeed("unused" as const)),
-        (taken) =>
-          !taken || committed
-            ? Effect.void
-            : backgroundCompactions
-                .release(compaction)
-                .pipe(Effect.andThen(input.discard?.(compaction.prepared) ?? Effect.void)),
+        Effect.fnUntraced(function* (taken) {
+          if (!taken || committed) return;
+          if (blocked && (yield* backgroundCompactions.restore(compaction))) return;
+          yield* backgroundCompactions.release(compaction);
+          yield* input.discard?.(compaction.prepared) ?? Effect.void;
+        }),
       );
     });
 
