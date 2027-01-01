@@ -20,6 +20,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -748,21 +749,15 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("clears the initial title marker within a minute when the provider hangs", () =>
+  it.effect("keeps a pending title through checkout and clears it when generation hangs", () =>
     Effect.gen(function* () {
-      // Text generation runners give up on their own only after 180 seconds.
+      const started = yield* Deferred.make<Effect.Effect<boolean>>();
       const harness = makeHarness({
         generateTitle: () =>
-          Effect.sleep("180 seconds").pipe(
-            Effect.andThen(
-              Effect.fail(
-                new TextGenerationError({
-                  operation: "generateThreadTitle",
-                  detail: "Codex CLI request timed out.",
-                }),
-              ),
-            ),
-          ),
+          Effect.gen(function* () {
+            yield* Deferred.succeed(started, yield* TextGeneration.NamingRequestIsCurrent);
+            return yield* Effect.never;
+          }),
       });
       yield* Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
@@ -782,11 +777,20 @@ describe("ThreadTitleRegenerationService", () => {
         const fiber = yield* Effect.forkChild(
           service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
         );
+        const isCurrent = yield* Deferred.await(started);
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:title:hang:workspace"),
+          threadId,
+          worktreePath: "/repo/new-checkout",
+        });
+        assert.isTrue(yield* isCurrent);
         yield* TestClock.adjust("1 minute");
         const projection = yield* threads.getThreadProjection(threadId);
         yield* Fiber.interrupt(fiber);
 
         assert.isNotOk(projection.thread.titleRegeneration);
+        assert.isFalse(yield* isCurrent);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

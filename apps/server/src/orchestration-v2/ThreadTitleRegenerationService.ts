@@ -259,7 +259,7 @@ const make = Effect.gen(function* () {
           ({ thread }) =>
             thread.titleRegeneration?.requestId === input.requestId &&
             thread.projectId === projection.thread.projectId &&
-            thread.worktreePath === worktreePath,
+            (worktreePath === null || thread.worktreePath === worktreePath),
         ),
         Effect.orElseSucceed(() => false),
       );
