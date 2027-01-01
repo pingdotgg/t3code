@@ -55,7 +55,8 @@ function resolveLooseCommit(cwd, ref) {
   const object = zlib.inflateSync(read(`${commonDir}/objects/${oid.slice(0, 2)}/${oid.slice(2)}`), {
     maxOutputLength: MAX_FILE_BYTES,
   });
-  if (!/^commit \d+\0tree [0-9a-f]{40}\n/.test(object.toString("latin1", 0, 80))) return null;
+  const isCommit = /^commit \d+\0tree [0-9a-f]{40}\n(parent [0-9a-f]{40}\n)*author /;
+  if (!isCommit.test(object.toString("latin1"))) return null;
   return crypto.createHash("sha1").update(object).digest("hex") === oid ? oid : null;
 }
 
