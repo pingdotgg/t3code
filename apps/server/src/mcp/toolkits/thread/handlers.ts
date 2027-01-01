@@ -33,6 +33,7 @@ import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedT
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import { withVisibleDel } from "../../../orchestration-v2/ContextHandoffDelivery.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
@@ -235,10 +236,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError(unavailable));
       return {
         currentThreadId: scope.thread?.threadId ?? null,
-        matches: matches.map((match) => ({
-          ...match,
-          link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
-        })),
+        matches: matches.map((match) => {
+          const title = withVisibleDel(match.title);
+          return {
+            ...match,
+            title,
+            link: McpInvocationContext.threadLinkFor(scope, match.threadId, title),
+            ...(match.snippet === undefined ? {} : { snippet: withVisibleDel(match.snippet) }),
+          };
+        }),
       };
     }),
   ),
@@ -449,6 +455,21 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           ),
         );
     }),
+  ),
+  t3_thread_delegation_claims: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (scope.client?.linked !== true)
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Only a linked environment can review the threads that claim its parents.",
+          });
+        const remote = yield* RemoteDelegation.RemoteDelegation;
+        return yield* remote.delegationClaims(scope, input);
+      }),
+    // The service keeps a fenced link to the threads it started.
+    { linkedCallers: "allowed" },
   ),
   t3_queue: McpToolAccess.either(
     (input) => input.action === "list" || input.action === "read",
