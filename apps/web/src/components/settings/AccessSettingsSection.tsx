@@ -31,7 +31,7 @@ import { useState } from "react";
 import { cloudLinkCommands } from "../../cloud/linkEnvironmentAtoms";
 import { cloudLinkStateAtom } from "../../cloud/cloudLinkState";
 import { refreshManagedTunnelUsage } from "../../cloud/managedRelayState";
-import { hasCloudDeploymentConfig, hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
@@ -58,7 +58,7 @@ import { useDelayedStatus } from "../../hooks/useDelayedStatus";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { T3ConnectHostGuidanceRow } from "./T3ConnectHostGuidanceRow";
+import { T3ConnectHostGuidance } from "./T3ConnectHostGuidanceRow";
 
 export const ACCESS_SETTINGS_SECTION_ID = "access-settings";
 
@@ -107,8 +107,6 @@ export function AccessSettingsSection() {
   const setting = useSearchableSetting();
   const settings = useAtomValue(settingsAtom);
   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;
-  // Locally hosted web UI origins cannot load production Clerk; point at linking on the host.
-  const showsT3ConnectHostGuidance = hasCloudDeploymentConfig() && !hasCloudPublicConfig();
   const [showsPermissions, setShowsPermissions] = useState(false);
   useLiveRefresh(refreshLinks, { key: "access-settings", intervalMs: null, refreshOnShow: true });
   const environments = settings.map(({ environment }) => environment);
@@ -197,7 +195,7 @@ export function AccessSettingsSection() {
               />
             ),
           )}
-          {showsT3ConnectHostGuidance ? <T3ConnectHostGuidanceRow /> : null}
+          <T3ConnectHostGuidance environmentId={null} />
           <SettingsRow
             title={gt`Your permissions`}
             description={summary === null ? gt`Checking…` : m(summary)}

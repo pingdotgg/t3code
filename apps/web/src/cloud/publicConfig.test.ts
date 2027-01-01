@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  hasCloudDeploymentConfig,
   hasCloudPublicConfig,
+  isCloudSignInBlockedByOrigin,
   resolveCloudPublicConfig,
 } from "./publicConfig.ts";
 
@@ -47,15 +47,7 @@ describe("hasCloudPublicConfig", () => {
     vi.stubEnv("VITE_T3CODE_RELAY_URL", "http://relay.example.test");
 
     expect(hasCloudPublicConfig()).toBe(false);
-    expect(hasCloudDeploymentConfig()).toBe(false);
-  });
-
-  it("reports no deployment config when the public keys are missing", () => {
-    vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", "");
-    vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "");
-    vi.stubEnv("VITE_T3CODE_RELAY_URL", "");
-
-    expect(hasCloudDeploymentConfig()).toBe(false);
+    expect(isCloudSignInBlockedByOrigin()).toBe(false);
   });
 
   describe("browser origins", () => {
@@ -71,6 +63,7 @@ describe("hasCloudPublicConfig", () => {
         vi.stubGlobal("window", { location: new URL(origin) });
 
         expect(hasCloudPublicConfig()).toBe(true);
+        expect(isCloudSignInBlockedByOrigin()).toBe(false);
       },
     );
 
@@ -80,16 +73,7 @@ describe("hasCloudPublicConfig", () => {
         vi.stubGlobal("window", { location: new URL(origin) });
 
         expect(hasCloudPublicConfig()).toBe(false);
-      },
-    );
-
-    it.each(["http://127.0.0.1:3773", "https://machine.example.ts.net"])(
-      "keeps the deployment config on origins where production Clerk cannot run: %s",
-      (origin) => {
-        vi.stubGlobal("window", { location: new URL(origin) });
-
-        expect(hasCloudDeploymentConfig()).toBe(true);
-        expect(hasCloudPublicConfig()).toBe(false);
+        expect(isCloudSignInBlockedByOrigin()).toBe(true);
       },
     );
 

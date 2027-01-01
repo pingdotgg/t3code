@@ -101,7 +101,7 @@ import {
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
-import { hasCloudDeploymentConfig, hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
@@ -160,7 +160,7 @@ import {
   LocalEnvironmentMcpUrlRow,
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
-import { T3ConnectHostGuidanceRow } from "./T3ConnectHostGuidanceRow";
+import { T3ConnectHostGuidance } from "./T3ConnectHostGuidanceRow";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
@@ -478,8 +478,6 @@ function ConnectionsSettingsContent({
   const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
   const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
   const showsAccess = view === "access";
-  // Locally hosted web UI origins cannot load production Clerk; point at linking on the host.
-  const showsT3ConnectHostGuidance = hasCloudDeploymentConfig() && !hasCloudPublicConfig();
   const connectedAccessEnvironmentId = isPrimaryAccess ? null : accessEnvironmentId;
   const accessPreparedConnection = Option.getOrNull(
     usePreparedConnection(connectedAccessEnvironmentId),
@@ -1783,7 +1781,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             />
           </>
         )}
-        {showsT3ConnectHostGuidance ? <T3ConnectHostGuidanceRow /> : null}
+        <T3ConnectHostGuidance environmentId={primaryEnvironmentId} />
       </SettingsSection>
       {hasCloudPublicConfig() ? (
         <RemoveT3ConnectEnvironmentDialog
