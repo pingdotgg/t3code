@@ -135,6 +135,7 @@ export type CursorWorkerRequest =
       readonly type: "steer";
       readonly sendId: number;
       readonly text: string;
+      readonly images?: SDKUserMessage["images"] | undefined;
     }
   | {
       readonly id: number;
