@@ -11,14 +11,17 @@ import {
   type AuthPairingLink,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { Fragment, useEffect, useEffectEvent } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { afterQuiet } from "../../lib/launchQuiet";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { loadPreferences, updatePreferences } from "../../persistence/imperative";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { authEnvironment } from "../../state/auth";
 import { useEnvironments } from "../../state/environments";
+import { launchQuietAtom } from "../../state/launch-quiet";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { openSettings } from "../settings/settings-navigation";
@@ -28,6 +31,14 @@ import {
   createApprovalPromptQueue,
   describeConnectDevice,
 } from "./connectDeviceApproval";
+
+// A launch connects to every host at once, and each answers with its whole list of sessions. Only
+// the lists wait: the hosts register below at once, so Settings can already review a request.
+const watchedAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+  afterQuiet(launchQuietAtom, authEnvironment.accessChanges({ environmentId, input: null })).pipe(
+    Atom.withLabel(`mobile:watched-access:${environmentId}`),
+  ),
+);
 
 /**
  * Asks to approve T3 Connect devices waiting on hosts that require it and this phone manages,
@@ -192,9 +203,7 @@ function NewConnectDeviceWatcher(props: {
   readonly environmentLabel: string;
   readonly announce: boolean;
 }) {
-  const access = useEnvironmentQuery(
-    authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
-  );
+  const access = useEnvironmentQuery(watchedAccessAtom(props.environmentId));
   // Older servers omit the list.
   const devices = access.data?.type === "snapshot" ? access.data.payload.connectDevices : undefined;
 
@@ -345,9 +354,7 @@ function EnvironmentApprovalWatcher(props: {
   readonly environmentLabel: string;
 }) {
   const m = useMessages();
-  const access = useEnvironmentQuery(
-    authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
-  );
+  const access = useEnvironmentQuery(watchedAccessAtom(props.environmentId));
   const pairingLinks =
     access.data?.type === "snapshot" ? access.data.payload.pairingLinks : undefined;
 
