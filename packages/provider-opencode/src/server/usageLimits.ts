@@ -86,6 +86,10 @@ const readStoredApiKey = (databasePath: string, integrationId: "opencode" | "ope
     catch: (cause) => new OpenCodeCredentialReadError({ databasePath, cause }),
   }).pipe(Effect.orElseSucceed(() => ""));
 
+/** Reported when OpenCode Go rejected every key; the provider check compares against it. */
+export const OPENCODE_GO_KEY_REJECTED_MESSAGE =
+  "OpenCode Go usage request failed (HTTP 401). Check the OpenCode Go API key.";
+
 /** External OpenCode servers own their credentials; never read the host's account for them. */
 export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(function* (input: {
   readonly enabled: boolean;
@@ -148,23 +152,19 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
         ),
       );
     let response = yield* readUsage(apiKey);
-    // A 403 proves a valid key without a Go subscription; a later stale
-    // key's 401 must not turn that into a rejection of every key.
-    let sawForbidden = response.status === 403;
+    let acceptedWithoutGo = response.status === 403;
     for (const key of keys.slice(1)) {
       if (response.status !== 401 && response.status !== 403) break;
       apiKey = key;
       response = yield* readUsage(apiKey);
-      sawForbidden ||= response.status === 403;
+      acceptedWithoutGo ||= response.status === 403;
     }
-    // A valid Zen key can exist without a Go subscription.
-    if (response.status === 403 || (response.status === 401 && sawForbidden)) return unsupported;
+    // A valid Zen key can exist without a Go subscription, even next to a stale Go key.
+    if (response.status === 403 || (response.status === 401 && acceptedWithoutGo))
+      return unsupported;
+    if (response.status === 401) return failed(OPENCODE_GO_KEY_REJECTED_MESSAGE);
     if (response.status < 200 || response.status >= 300)
-      return failed(
-        `OpenCode Go usage request failed (HTTP ${response.status}).${
-          response.status === 401 ? " Check the OpenCode Go API key." : ""
-        }`,
-      );
+      return failed(`OpenCode Go usage request failed (HTTP ${response.status}).`);
     const decoded = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(response).pipe(
       Effect.option,
     );

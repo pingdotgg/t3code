@@ -15,13 +15,14 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { beforeEach } from "vite-plus/test";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 
 import { OpenCodeSettings } from "../settings.ts";
 import type { ProviderCompatibilityLookup } from "@t3tools/provider-core/server/compatibility";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
-import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   checkOpenCodeProviderStatus,
   makeOpenCode2CatalogWatch,
@@ -146,8 +147,6 @@ it.effect(
         },
         { consoleStatus: 401, requested: ["console-key", "go-key"] },
         { consoleStatus: 403, requested: ["console-key", "go-key"] },
-        // A valid Console key (403: no Go subscription) must not be overridden
-        // by a stale Go key's 401 into a probeFailed rejection.
         { consoleStatus: 403, goStatus: 401, requested: ["console-key", "go-key"] },
         { consoleStatus: 500, requested: ["console-key"] },
         { active: 0, requested: ["go-key"] },
@@ -927,101 +926,42 @@ it("marks a default OpenCode 2 model so clients do not take the alphabetically f
   NodeAssert.ok(models.some((model) => model.isDefault));
 });
 
-it("does not report authenticated when every OpenCode Go key is rejected", () => {
-  const ready = {
-    status: "ready" as const,
-    auth: { status: "authenticated" as const },
-    message: "OpenCode 2.7.0 lists 134 models.",
-    models: [{ slug: "opencode-go/model" }],
+it("keeps a rejected OpenCode Go key's warning when a later catalog arrives", () => {
+  const listed: OpenCode2Model = {
+    providerID: "opencode-go",
+    id: "model",
+    name: "Model",
+    variants: [],
   };
-  const rejected = {
-    checkedAt: "2027-01-01T00:00:00.000Z",
-    windows: [],
-    unavailable: {
-      reason: "probeFailed" as const,
-      message: "OpenCode Go usage request failed (HTTP 401). Check the OpenCode Go API key.",
-    },
-  };
-
-  const degraded = withOpenCodeGoKeyRejection(ready, rejected);
-  NodeAssert.equal(degraded.status, "warning");
-  NodeAssert.equal(degraded.auth.status, "unknown");
-  NodeAssert.match(degraded.message ?? "", /HTTP 401/);
-  NodeAssert.deepEqual(degraded.models, ready.models);
-
-  // A valid Zen key without a Go subscription (403/unsupported) and a usage
-  // network failure must not degrade a ready provider.
-  for (const usageLimits of [
-    { ...rejected, unavailable: { reason: "unsupported" as const } },
-    {
-      ...rejected,
-      unavailable: {
-        reason: "probeFailed" as const,
-        message: "OpenCode could not read workspace usage.",
-      },
-    },
-  ]) {
-    NodeAssert.deepEqual(withOpenCodeGoKeyRejection(ready, usageLimits), ready);
-  }
-
-  // A catalog published after the check must not raise the degraded snapshot
-  // back to ready/authenticated, but its models still update.
-  const snapshot = {
-    ...degraded,
+  const checked: ServerProvider = {
+    instanceId: ProviderInstanceId.make("opencode"),
+    driver: ProviderDriverKind.make("opencode"),
+    enabled: true,
+    installed: true,
     version: "2.7.0",
-    usageLimits: rejected,
-  } as unknown as ServerProvider;
-  const published = withOpenCode2Catalog(snapshot, { customModels: [], serverUrl: "" }, [
-    { providerID: "opencode-go", id: "model", name: "Model", variants: [] },
-  ]);
-  NodeAssert.equal(published.status, "warning");
-  NodeAssert.equal(published.auth.status, "unknown");
-  NodeAssert.equal(published.models.length, 1);
-
-  // resolveUsageLimitsAfterProbe retains the previous successful limits when
-  // a probe fails, dropping the 401 marker from usageLimits; the degraded
-  // snapshot itself must still not be raised by a catalog publish.
-  const retained = {
-    ...snapshot,
-    usageLimits: { checkedAt: rejected.checkedAt, windows: [] },
-  } as unknown as ServerProvider;
-  const republished = withOpenCode2Catalog(retained, { customModels: [], serverUrl: "" }, [
-    { providerID: "opencode-go", id: "model", name: "Model", variants: [] },
-  ]);
-  NodeAssert.equal(republished.status, "warning");
-  NodeAssert.equal(republished.auth.status, "unknown");
-  NodeAssert.equal(republished.models.length, 1);
-
-  // An empty-catalog warning carrying a current 401 rejection must show the
-  // rejection once models arrive, not keep saying none were listed.
-  const emptyCatalog = {
-    status: "warning" as const,
-    auth: { status: "unknown" as const },
+    status: "warning",
+    auth: { status: "unknown" },
+    checkedAt: "2027-01-01T00:00:00.000Z",
     message: "OpenCode 2 is running, but it did not list any models yet.",
     models: [],
-    version: "2.7.0",
-    usageLimits: rejected,
-  } as unknown as ServerProvider;
-  const emptyPublished = withOpenCode2Catalog(emptyCatalog, { customModels: [], serverUrl: "" }, [
-    { providerID: "opencode-go", id: "model", name: "Model", variants: [] },
-  ]);
-  NodeAssert.equal(emptyPublished.status, "warning");
-  NodeAssert.equal(emptyPublished.auth.status, "unknown");
-  NodeAssert.match(emptyPublished.message ?? "", /HTTP 401/);
-  NodeAssert.equal(emptyPublished.models.length, 1);
-
-  // An external server owns its credentials: its usage read can surface an
-  // upstream "(HTTP 401)" message, but that must not degrade the snapshot.
-  const external = {
-    ...ready,
-    version: "2.7.0",
-    usageLimits: rejected,
-  } as unknown as ServerProvider;
-  const externalPublished = withOpenCode2Catalog(
-    external,
-    { customModels: [], serverUrl: "https://opencode.example.com" },
-    [{ providerID: "opencode-go", id: "model", name: "Model", variants: [] }],
+    slashCommands: [],
+    skills: [],
+  };
+  const published = withOpenCode2Catalog(
+    withOpenCodeGoKeyRejection(checked),
+    { customModels: [] },
+    [listed],
   );
-  NodeAssert.equal(externalPublished.status, "ready");
-  NodeAssert.equal(externalPublished.auth.status, "authenticated");
+  NodeAssert.equal(published.status, "warning");
+  NodeAssert.equal(published.auth.status, "unknown");
+  NodeAssert.match(published.message ?? "", /Check the OpenCode Go API key/);
+  NodeAssert.deepEqual(
+    published.models.map((model) => model.slug),
+    ["opencode-go/model"],
+  );
+  // Without this, pickers hide every OpenCode model, including other providers' ones.
+  NodeAssert.equal(published.modelsRetained, true);
+
+  const recovered = withOpenCode2Catalog(checked, { customModels: [] }, [listed]);
+  NodeAssert.equal(recovered.status, "ready");
 });

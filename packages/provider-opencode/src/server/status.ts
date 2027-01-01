@@ -1,7 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import type { ModelCapabilities, ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import type {
   ServerProvider,
   ServerProviderModel,
@@ -10,6 +9,7 @@ import type {
 } from "@t3tools/contracts/server";
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { OpenCodeSettings } from "../settings.ts";
+import { OPENCODE_GO_KEY_REJECTED_MESSAGE } from "./usageLimits.ts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
@@ -797,78 +797,37 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
 const openCode2ReadyMessage = (version: string, count: number) =>
   `OpenCode ${version} lists ${count} model${count === 1 ? "" : "s"}.`;
 
-// Listing models does not validate the Go key; only the usage probe exercises
-// every candidate key, and it signals rejection solely via its "(HTTP 401)"
-// message. A 403 ("unsupported") or status-less probe failure must not degrade.
-const openCodeGoKeyRejected = (usageLimits: ServerProviderUsageLimits | undefined): boolean =>
-  usageLimits?.unavailable?.reason === "probeFailed" &&
-  (usageLimits.unavailable.message?.includes("(HTTP 401)") ?? false);
-
 /**
- * Downgrades a ready snapshot whose Go keys were all rejected. Warning plus
- * unknown auth keeps the models listed and re-runs the full check on the
- * refresh interval, so a repaired key recovers without a manual refresh.
+ * OpenCode lists models without validating the Go key. Its other providers still run, so pickers
+ * keep the models, and unknown auth rechecks on the interval until the key works.
  */
-export const withOpenCodeGoKeyRejection = <
-  T extends {
-    readonly status: ServerProvider["status"];
-    readonly auth: ServerProvider["auth"];
-    readonly message?: string | undefined;
-  },
->(
-  snapshot: T,
-  usageLimits: ServerProviderUsageLimits | undefined,
-): T =>
-  snapshot.status === "ready" && openCodeGoKeyRejected(usageLimits)
-    ? {
-        ...snapshot,
-        status: "warning" as const,
-        auth: { ...snapshot.auth, status: "unknown" as const },
-        message: usageLimits?.unavailable?.message,
-      }
-    : snapshot;
+export const withOpenCodeGoKeyRejection = <T extends ServerProviderDraft>(snapshot: T) => ({
+  ...snapshot,
+  status: "warning" as const,
+  auth: { ...snapshot.auth, status: "unknown" as const },
+  message: OPENCODE_GO_KEY_REJECTED_MESSAGE,
+  ...(snapshot.models.length > 0 ? { modelsRetained: true } : {}),
+});
 
 /** A catalog read after the check reports the same health the check would have. */
 export const withOpenCode2Catalog = (
   snapshot: ServerProvider,
-  settings: Pick<OpenCodeSettings, "customModels" | "serverUrl">,
+  settings: Pick<OpenCodeSettings, "customModels">,
   catalog: ReadonlyArray<OpenCode2Model>,
 ): ServerProvider => {
   if (snapshot.version === null || snapshot.status === "error" || snapshot.status === "disabled")
     return snapshot;
-  const models = openCode2ProviderModels(settings, catalog);
-  // Only models update on a key-rejected snapshot; the retained-limits merge
-  // can drop the 401 marker, so the degraded state counts too. A configured
-  // server owns its credentials, so its upstream 401 never counts here.
-  const currentRejection =
-    !settings.serverUrl.trim() && openCodeGoKeyRejected(snapshot.usageLimits);
-  const keyRejected =
-    currentRejection ||
-    (!settings.serverUrl.trim() &&
-      snapshot.status === "warning" &&
-      snapshot.auth.status === "unknown" &&
-      (snapshot.message?.includes("(HTTP 401)") ?? false));
-  if (keyRejected)
-    return {
-      ...withOpenCodeGoKeyRejection(snapshot, snapshot.usageLimits),
-      // A current rejection also replaces an empty-catalog warning's message;
-      // the helper only rewrites ready snapshots.
-      ...(currentRejection
-        ? {
-            status: "warning" as const,
-            auth: { ...snapshot.auth, status: "unknown" as const },
-            message: snapshot.usageLimits?.unavailable?.message,
-          }
-        : {}),
-      models,
-    };
-  return {
+  const listed: ServerProvider = {
     ...snapshot,
     status: "ready",
     auth: { ...snapshot.auth, status: "authenticated" },
     message: openCode2ReadyMessage(snapshot.version, catalog.length),
-    models,
+    models: openCode2ProviderModels(settings, catalog),
   };
+  // Usage limits keep the last good reading after a failed one, so only the message tells.
+  return snapshot.message === OPENCODE_GO_KEY_REJECTED_MESSAGE
+    ? withOpenCodeGoKeyRejection(listed)
+    : listed;
 };
 
 export interface OpenCode2Workspace {

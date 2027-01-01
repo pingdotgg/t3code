@@ -42,7 +42,7 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
 import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
-import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
+import { OPENCODE_GO_KEY_REJECTED_MESSAGE, readOpenCodeGoUsageLimits } from "./usageLimits.ts";
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
 import {
   checkOpenCodeProviderStatus,
@@ -679,11 +679,10 @@ export const OpenCodeDriver: ProviderDriver<
       { concurrency: "unbounded" },
     ).pipe(
       Effect.map(({ provider, usageLimits, installedVersion }) => ({
-        // A configured server owns its credentials, so its usage error must
-        // not degrade the snapshot as a local Go key rejection.
-        ...(effectiveConfig.serverUrl.trim()
-          ? provider
-          : withOpenCodeGoKeyRejection(provider, usageLimits)),
+        ...(provider.status !== "error" &&
+        usageLimits.unavailable?.message === OPENCODE_GO_KEY_REJECTED_MESSAGE
+          ? withOpenCodeGoKeyRejection(provider)
+          : provider),
         usageLimits,
         ...(installedVersion === undefined ? {} : { installedVersion }),
       })),
