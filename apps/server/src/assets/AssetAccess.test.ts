@@ -411,12 +411,30 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       expect(yield* resolveAsset(token, "index.html")).toBeNull();
       expect(yield* resolveAsset(token, "style.css")).toBeNull();
 
-      // Even the original page moved back into a replacement folder cannot grant its files.
-      const oldSite = path.join(root, "old");
-      yield* fs.rename(site, oldSite);
-      yield* fs.makeDirectory(site);
-      yield* fs.rename(path.join(oldSite, "old.html"), entry);
-      yield* fs.writeFileString(path.join(site, "style.css"), "unrelated");
+      // Replace the folder just after its first identity check, preserving the signed page.
+      const directory = yield* fs.realPath(site);
+      let replaced = false;
+      const swappingFs = FileSystem.FileSystem.of({
+        ...fs,
+        stat: Effect.fn(function* (target: string) {
+          const info = yield* fs.stat(target);
+          if (!replaced && target === directory) {
+            replaced = true;
+            const oldSite = path.join(root, "old");
+            yield* fs.rename(site, oldSite);
+            yield* fs.makeDirectory(site);
+            yield* fs.rename(path.join(oldSite, "old.html"), entry);
+            yield* fs.writeFileString(path.join(site, "style.css"), "unrelated");
+          }
+          return info;
+        }),
+      });
+      const duringSwap = yield* resolveAsset(token, "style.css").pipe(
+        Effect.provideService(FileSystem.FileSystem, swappingFs),
+        Effect.scoped,
+      );
+      expect(replaced).toBe(true);
+      expect(duringSwap).toBeNull();
       expect(yield* resolveAsset(token, "style.css")).toBeNull();
     }).pipe(Effect.provide(layerTest)),
   );
@@ -1218,7 +1236,8 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("moves an HTML preview's revision only for the page and the files it requested", () =>
+  const htmlKinds = ["workspace-file", "media-file"] as const;
+  it.effect.each(htmlKinds)("tracks only requested files for %s HTML previews", (tag) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1240,17 +1259,17 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const mint = (name: string) =>
         issueAssetUrl({
           resource: {
-            _tag: "workspace-file",
+            _tag: tag,
             threadId: ThreadId.make("thread-1"),
             path: path.join(pages, name),
           },
-          workspaceRoot: root,
+          ...(tag === "workspace-file" ? { workspaceRoot: root } : {}),
         });
       const load = Effect.fn(function* (name: string, requests: ReadonlyArray<string>) {
         const { relativeUrl } = yield* mint(name);
         const suffix = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
         for (const request of requests) {
-          yield* resolveAsset(suffix.slice(0, suffix.indexOf("/")), request);
+          yield* Effect.scoped(resolveAsset(suffix.slice(0, suffix.indexOf("/")), request));
         }
       });
       const revisions = Effect.fn(function* () {

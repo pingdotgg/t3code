@@ -456,6 +456,11 @@ const htmlPreviewDirectoryId = Effect.fn("AssetAccess.htmlPreviewDirectoryId")(f
   }
 });
 
+const externalPreviewDocument = (filePath: string, path: Path.Path) => ({
+  workspaceRoot: path.dirname(filePath),
+  entryRelativePath: path.basename(filePath),
+});
+
 const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMediaFileAsset")(
   function* (input: {
     readonly requestedPath: string;
@@ -536,6 +541,11 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
             Effect.orElseSucceed(() => undefined),
           )
         : undefined;
+    let fileRevision: string | undefined = opened.fileRevision;
+    if (previewDirectoryId !== undefined) {
+      const revisions = yield* WorkspacePreviewRevisions.WorkspacePreviewRevisions;
+      fileRevision = yield* revisions.revision(externalPreviewDocument(canonicalFile, path));
+    }
     return {
       claims: {
         version: 1 as const,
@@ -547,7 +557,7 @@ const finalizeAbsoluteMediaFileAsset = Effect.fn("AssetAccess.finalizeAbsoluteMe
         expiresAt: input.expiresAt,
       },
       fileName: path.basename(canonicalFile),
-      fileRevision: opened.fileRevision,
+      fileRevision,
       imageDimensions: opened.dimensions,
     };
   },
@@ -1190,14 +1200,15 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   if (decodedPath === null) return null;
   const path = yield* Path.Path;
   if (claims.kind === "media-file-html" && decodedPath !== path.basename(claims.filePath)) {
-    if (!isPreviewDependencyPath(decodedPath, path)) return null;
-    const directory = path.dirname(claims.filePath);
+    if (!isPreviewDependencyPath(decodedPath, path) || path.isAbsolute(decodedPath)) return null;
+    const document = externalPreviewDocument(claims.filePath, path);
+    const directory = document.workspaceRoot;
     const fs = yield* FileSystem.FileSystem;
-    const currentId = yield* fs.stat(directory).pipe(
-      Effect.map(directoryId),
-      Effect.orElseSucceed(() => undefined),
+    const matchesDirectory = fs.stat(directory).pipe(
+      Effect.map((info) => directoryId(info) === claims.directoryId),
+      Effect.orElseSucceed(() => false),
     );
-    if (currentId !== claims.directoryId) return null;
+    if (!(yield* matchesDirectory)) return null;
     // Only serve dependencies while the signed page still names the same file.
     const valid = yield* openMediaFile(claims.filePath, claims).pipe(
       Effect.map((file) => file !== null),
@@ -1205,6 +1216,9 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => false),
     );
     if (!valid) return null;
+    // Observe before reading, including assets that may appear after the first request.
+    const revisions = yield* WorkspacePreviewRevisions.WorkspacePreviewRevisions;
+    yield* revisions.observe(document, decodedPath);
     const dependency = yield* resolveCanonicalWorkspaceFileForRequest({
       workspaceRoot: directory,
       relativePath: decodedPath,
@@ -1212,7 +1226,10 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     });
     if (!dependency || !isWithinRoot(path, dependency, directory)) return null;
     const file = yield* openMediaFile(dependency).pipe(Effect.orElseSucceed(() => null));
-    return file ? ({ kind: "file", path: dependency, file } satisfies ResolvedAsset) : null;
+    // A replacement folder can contain the original page. Recheck after opening the
+    // dependency. The request scope releases the descriptor even when we reject it.
+    if (!file || !(yield* matchesDirectory)) return null;
+    return { kind: "file", path: dependency, file } satisfies ResolvedAsset;
   }
   if (claims.kind === "media-file-exact" || claims.kind === "media-file-html") {
     if (decodedPath !== path.basename(claims.filePath)) return null;
