@@ -1268,21 +1268,17 @@ export function inlineImageLinks(
   markdown: string,
   signedByHref: ReadonlyMap<string, string>,
   inlineHrefs: ReadonlySet<string>,
+  galleryIndex: ReadonlyMap<string, number>,
 ) {
   const replacements = new Map<string, string>();
   const hrefs = new Map<string, string>();
   for (const href of inlineHrefs) {
-    const signed = signedByHref.get(href);
-    const url = mediaDestination(signed ?? href);
+    const url = mediaDestination(signedByHref.get(href) ?? href);
     if (url === href) continue;
     let destination = url;
     let suffix = hrefs.size;
-    // An escaped URL can also be a standalone image in the same reply.
-    while (
-      inlineHrefs.has(destination) ||
-      hrefs.has(destination) ||
-      (signed === undefined && markdown.includes(destination))
-    ) {
+    // Standalone images also use the reverse map, and HTML entities can hide their URLs in source.
+    while (galleryIndex.has(destination) || hrefs.has(destination)) {
       destination = `${url}#t3-image-${suffix++}`;
     }
     replacements.set(href, destination);

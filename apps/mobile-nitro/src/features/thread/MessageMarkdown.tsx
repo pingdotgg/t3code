@@ -842,6 +842,7 @@ function InlineResolvedMarkdown(props: {
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
   readonly inlineHrefs: ReadonlySet<string>;
+  readonly galleryIndex: MessageImageGallery["indexByUrl"];
   readonly onLinkPress: (url: string) => void;
   readonly onCite?: MessageMarkdownProps["onCite"];
   readonly linkMenusJson: string;
@@ -870,8 +871,8 @@ function InlineResolvedMarkdown(props: {
   }, []);
 
   const { text: rewrittenText, originalHref } = useMemo(
-    () => inlineImageLinks(props.text, signedByHref, props.inlineHrefs),
-    [props.text, signedByHref, props.inlineHrefs],
+    () => inlineImageLinks(props.text, signedByHref, props.inlineHrefs, props.galleryIndex),
+    [props.text, signedByHref, props.inlineHrefs, props.galleryIndex],
   );
 
   const { onImagePress } = props;
@@ -1238,6 +1239,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         environmentId={threadRef.environmentId}
         inlineAssets={inlineAssets}
         inlineHrefs={inlineHrefs}
+        galleryIndex={gallery.indexByUrl}
         onLinkPress={openInlineLink}
         linkMenusJson={linkMenusJson}
         onCite={props.onCite}
