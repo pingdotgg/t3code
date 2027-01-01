@@ -10722,14 +10722,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* driver.pruneWorktrees({ cwd, path: livePath, branch: "feature/stale" });
 
         // Windows cannot delete a folder an agent has open, so an emptied one is used as it is.
-        for (const entry of NodeFS.readdirSync(emptiedPath)) {
-          yield* fileSystem.remove(pathService.join(emptiedPath, entry), { recursive: true });
+        for (const reason of [null, `t3-forget ${emptiedPath}`]) {
+          for (const entry of NodeFS.readdirSync(emptiedPath)) {
+            yield* fileSystem.remove(pathService.join(emptiedPath, entry), { recursive: true });
+          }
+          if (reason) yield* git(cwd, ["worktree", "lock", "--reason", reason, "--", emptiedPath]);
+          const { ino } = NodeFS.statSync(emptiedPath);
+          yield* driver.pruneWorktrees({ cwd, path: emptiedPath, branch: "feature/emptied" });
+          yield* driver.createWorktree({ cwd, path: emptiedPath, refName: "feature/emptied" });
+          assert.equal(NodeFS.statSync(emptiedPath).ino, ino);
+          assert.equal(yield* git(emptiedPath, ["status", "--porcelain"]), "");
         }
-        const { ino } = NodeFS.statSync(emptiedPath);
-        yield* driver.pruneWorktrees({ cwd, path: emptiedPath, branch: "feature/emptied" });
-        yield* driver.createWorktree({ cwd, path: emptiedPath, refName: "feature/emptied" });
-        assert.equal(NodeFS.statSync(emptiedPath).ino, ino);
-        assert.equal(yield* git(emptiedPath, ["status", "--porcelain"]), "");
 
         const registered = yield* git(cwd, ["worktree", "list", "--porcelain"]);
         assert.notInclude(registered, "feature/stale");

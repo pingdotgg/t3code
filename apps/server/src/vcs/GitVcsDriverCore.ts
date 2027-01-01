@@ -12784,28 +12784,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // the one with that reason is deleted. The folder is never written to, and an attempt that was
   // stopped halfway leaves a reason that the next one finishes.
   const forgetEmptied = Effect.fnUntraced(
-    function* (cwd: string, target: string, reason: string) {
+    function* (
+      cwd: string,
+      target: string,
+      adminDir: string,
+      reason: string,
+      legacyReason: string,
+    ) {
       if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) return;
       if (yield* fileSystem.exists(target)) {
         const { dev } = yield* fileSystem.stat(target);
         if (dev !== (yield* fileSystem.stat(path.dirname(target))).dev) return;
       }
-      yield* executeGit(
-        "GitVcsDriver.pruneWorktrees",
-        cwd,
-        ["worktree", "lock", "--reason", reason, "--", target],
-        { timeoutMs: 15_000, allowNonZeroExit: true },
-      );
+      const operation = "GitVcsDriver.pruneWorktrees";
+      yield* executeGit(operation, cwd, ["worktree", "lock", "--reason", reason, "--", target], {
+        timeoutMs: 15_000,
+        allowNonZeroExit: true,
+      });
+      const lock = yield* fileSystem.readFileString(path.join(adminDir, "locked"));
+      const locked = lock.replace(/\r?\n$/, "");
+      if (locked !== reason && locked !== legacyReason) return;
       // It holds files, or another restore of it finished before the lock.
       if (
         (yield* fileSystem.exists(target)) &&
         (yield* fileSystem.readDirectory(target)).length > 0
       ) {
-        return yield* releaseWorktreeRegistration(cwd, readGitCommonDir(cwd), reason, false);
+        return yield* runGit(operation, cwd, ["worktree", "unlock", "--", target]);
       }
-      for (const adminDir of yield* findLockedRegistrations(readGitCommonDir(cwd), reason)) {
-        yield* fileSystem.remove(adminDir, { recursive: true });
-      }
+      yield* fileSystem.remove(adminDir, { recursive: true });
     },
     Effect.uninterruptible,
     // `git worktree add` then refuses the folder, which is what the caller reports.
@@ -12855,8 +12861,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       if (target !== requested) return;
       const reason = `t3-forget ${target}`;
-      if (stderr.includes("/.git' does not exist") || stderr.includes(reason)) {
-        yield* withWorktreeCreationLock(reason, forgetEmptied(input.cwd, target, reason));
+      // Older cleanups locked this registration using the caller's symlinked path.
+      const legacyReason = `t3-forget ${worktree}`;
+      const interrupted = stderr.includes(reason) || stderr.includes(legacyReason);
+      if (stderr.includes("/.git' does not exist") || interrupted) {
+        yield* withWorktreeCreationLock(
+          reason,
+          forgetEmptied(input.cwd, target, adminDir, reason, legacyReason),
+        );
       }
     });
     yield* forget(requested);
