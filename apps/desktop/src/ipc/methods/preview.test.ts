@@ -37,6 +37,7 @@ describe("preview IPC methods", () => {
   const invokeCapture = (
     method: typeof PreviewIpc.startRecording | typeof PreviewIpc.captureScreenshot,
     manager: Partial<PreviewManager.PreviewManager["Service"]>,
+    getSettings: DesktopClientSettings.DesktopClientSettings["Service"]["get"] = Effect.succeedNone,
   ) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -62,11 +63,30 @@ describe("preview IPC methods", () => {
           manager as PreviewManager.PreviewManager["Service"],
         ),
         Effect.provideService(DesktopClientSettings.DesktopClientSettings, {
-          get: Effect.succeedNone,
+          get: getSettings,
           set: () => Effect.void,
         }),
       ),
     );
+
+  effectIt.effect("starts recording without input overlays when settings cannot be read", () =>
+    Effect.gen(function* () {
+      const startRecording = vi.fn(() => Effect.void);
+      const result = yield* invokeCapture(
+        PreviewIpc.startRecording,
+        { startRecording },
+        Effect.fail(
+          new DesktopClientSettings.DesktopClientSettingsReadError({
+            operation: "read-file",
+            path: "/private/client-settings.json",
+            cause: new Error("Permission denied"),
+          }),
+        ),
+      );
+      expect(result).toBeUndefined();
+      expect(startRecording).toHaveBeenCalledExactlyOnceWith("capture-tab", undefined);
+    }),
+  );
 
   effectIt.effect.each([
     {
