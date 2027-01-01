@@ -188,9 +188,11 @@ const appLoad = import("./platform/intlPolyfills.ts")
         await (await import("./state/preferences.ts")).loadPreferences();
         const drafts = (await import("./state/composerDrafts.ts")).waitForComposerDraftsLoaded();
         const { App } = await import("./App.tsx");
-        // An edit made before the drafts are read would replace them. A read that hangs still opens.
-        const limit = new Promise((resolve) => setTimeout(resolve, 3000));
-        await Promise.race([drafts, limit]).catch(() => undefined);
+        // Text typed before the drafts are read would replace them. A read that hangs still opens.
+        await new Promise<void>((resolve) => {
+          const limit = setTimeout(resolve, 3000);
+          void drafts.finally(() => clearTimeout(limit)).then(resolve, resolve);
+        });
         markStartupPhase("App module evaluated");
         return { App, stopPrewarming };
       } catch (error) {

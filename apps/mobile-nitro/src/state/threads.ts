@@ -372,7 +372,7 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
 
 // A successful answer may have steered a running turn instead of consuming the pick.
 // Wait for its commit in the live shell, even if the user has left the thread. A restored pick has
-// no answer: with sequence 0 it waits until the thread runs on it.
+// no answer: with sequence 0 it waits until a listed thread runs on it.
 export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence: number) {
   const outcome = Atom.make((get) => {
     if (get(composerSettingsAtom(ref)).modelSelection !== pick) return "superseded";
@@ -387,7 +387,7 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
       return "pending";
     const saved = snapshot.threads.find((thread) => thread.id === ref.threadId)?.modelSelection;
     if (saved && draftModelPickMatchesThread(pick, saved)) return "saved";
-    return sequence === 0 ? "pending" : "unused";
+    return saved && sequence === 0 ? "pending" : "unused";
   });
   const reconcile = () => {
     const state = appAtomRegistry.get(outcome);
