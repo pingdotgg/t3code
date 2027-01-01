@@ -82,6 +82,8 @@ vi.mock("../../state/session", async () => {
             : Option.some({
                 environmentId,
                 httpBaseUrl: `https://${environmentId}.test`,
+                // Only connection 1 decodes M4A.
+                descriptor: { capabilities: connection === 1 ? { voiceM4a: "decode" } : {} },
                 httpAuthorization: { _tag: "Bearer", token: `fixture-${connection}` },
               });
         }),
@@ -261,6 +263,7 @@ it.each(["before", "after"])(
     const options = { signal: new AbortController().signal };
     mocks.fetch.mockReset();
     try {
+      appAtomRegistry.set(link(host), 1);
       chooseVoiceDestination(host);
       if (when === "before") mocks.fetch.mockRejectedValueOnce(new Error("network lost"));
       else mocks.fetch.mockResolvedValueOnce(readyStatus());
@@ -271,11 +274,11 @@ it.each(["before", "after"])(
         code: "transcription-failed",
         message: expect.stringContaining("Your recording is saved"),
       });
-      appAtomRegistry.set(link(host), 1);
+      appAtomRegistry.set(link(host), 2);
       mocks.fetch.mockResolvedValueOnce(Response.json({ text: "kept" }));
       await expect(recording.transcribe("file:///voice.m4a", options)).resolves.toBe("kept");
       expect(new Headers(mocks.fetch.mock.lastCall![1]?.headers).get("authorization")).toBe(
-        "Bearer fixture-1",
+        "Bearer fixture-2",
       );
     } finally {
       unmount();
