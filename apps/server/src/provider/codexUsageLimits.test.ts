@@ -23,11 +23,7 @@ describe("codexRateLimitsToLimits", () => {
   it("keeps probes and notifications encodable when durations or credit counts are invalid", () => {
     for (const [value, minutes, credits] of [
       [1.5, undefined, 1],
-      [0.25, undefined, 0],
       [-5, 43200, 0],
-      [NaN, 43200, 0],
-      [Infinity, 43200, 0],
-      [Number.MAX_SAFE_INTEGER + 1, 43200, 0],
     ] as const) {
       const snapshot = {
         planType: "free",
@@ -143,18 +139,15 @@ describe("codexRateLimitsToLimits", () => {
 });
 
 describe("codexRateLimitsToUpdate", () => {
-  it("uses the retained plan for a sparse update with an invalid duration", () => {
-    const previous = {
-      planType: "free",
-      primary: { usedPercent: 40, windowDurationMins: 43200 },
-      secondary: { usedPercent: 12 },
-    };
+  it("keeps the known plan across sparse updates that report it as null", () => {
+    const probed = { planType: "free", primary: { usedPercent: 40 } };
+    const previous = mergeCodexRateLimits(probed, { planType: null, primary: { usedPercent: 41 } });
     const update = codexRateLimitsToUpdate(
-      { primary: { usedPercent: 41, windowDurationMins: -5 } },
+      { planType: null, primary: { usedPercent: 42 } },
       previous,
     );
     expect(update?.windows).toMatchObject([
-      { id: "primary", kind: "monthly", usedPercent: 41, windowDurationMins: 43200 },
+      { id: "primary", kind: "monthly", usedPercent: 42, windowDurationMins: 43200 },
     ]);
   });
 

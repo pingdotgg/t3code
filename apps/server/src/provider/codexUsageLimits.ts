@@ -64,7 +64,7 @@ function codexRateLimitsToWindows(
 ): ReadonlyArray<ServerProviderUsageWindow> {
   // Keep model-specific limits out of main allowance rows; older CLIs omit limit IDs.
   if (snapshot.limitId && snapshot.limitId !== "codex") return [];
-  const { planType = previousPlanType } = snapshot;
+  const planType = snapshot.planType ?? previousPlanType;
   const isMonthlyPlan = planType === "free" || planType === "go";
   const positions = [
     ["primary", snapshot.primary, isMonthlyPlan ? MONTH_MINS : SESSION_MINS],
@@ -171,7 +171,7 @@ export function codexRateLimitsFailureMessage(error: CodexErrors.CodexAppServerE
   }
 }
 
-/** Rate-limit notifications are partial: omitted fields preserve earlier session values. */
+/** Rate-limit notifications are partial: omitted fields and a null plan preserve earlier session values. */
 export function mergeCodexRateLimits(
   previous: CodexRateLimitSnapshot | undefined,
   update: CodexRateLimitSnapshot,
@@ -182,7 +182,7 @@ export function mergeCodexRateLimits(
   return {
     ...previous,
     ...(update.limitId !== undefined ? { limitId: update.limitId } : {}),
-    ...(update.planType !== undefined ? { planType: update.planType } : {}),
+    ...(update.planType ? { planType: update.planType } : {}),
     ...(update.rateLimitReachedType !== undefined
       ? { rateLimitReachedType: update.rateLimitReachedType }
       : {}),
