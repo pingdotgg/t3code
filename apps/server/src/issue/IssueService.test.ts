@@ -327,6 +327,58 @@ describe("IssueService", () => {
       });
       expect(writes).toEqual(["acme/web#1"]);
 
+      // An SSH checkout's issues have its remote's name, which lacks the path its server is below.
+      const GITLAB = IssueTrackerKind.make("gitlab");
+      const mountedService = (repository: string, reads: string[] = []) => {
+        const app = project({ id: "app", repository, provider: "gitlab", host: "gitlab.test" });
+        const record = ({ scope, key }: { readonly scope: string; readonly key: string }) =>
+          Effect.sync(() => {
+            reads.push(scope);
+            return issue(key);
+          });
+        return makeService({
+          projects: [
+            {
+              ...app,
+              repositoryIdentity: {
+                ...app.repositoryIdentity!,
+                locator: {
+                  source: "git-remote",
+                  remoteName: "origin",
+                  remoteUrl: `git@gitlab.test:${repository}.git`,
+                },
+                displayName: `gitlab/${repository}`,
+                serverPath: "gitlab",
+                webUrl: `https://gitlab.test/gitlab/${repository}`,
+              },
+            },
+          ],
+          trackers: [fakeTracker({ kind: GITLAB, getIssue: record, getIssueLink: record })],
+        });
+      };
+      const mounted = yield* mountedService("team/app");
+      expect(
+        yield* mounted.resolveUrl("https://gitlab.test/gitlab/team/app/-/issues/7"),
+      ).toMatchObject({ projectId: "app", scope: "team/app", key: "7", writable: true });
+
+      // An agent's link saved `gitlab/team/app` with the address it built from the remote. Below
+      // /gitlab both name `team/app`, so nothing tells which project's issue it is.
+      const reads: string[] = [];
+      const sameGroup = yield* mountedService("gitlab/team/app", reads);
+      const saved = {
+        projectId: "app" as ProjectId,
+        tracker: GITLAB,
+        host: "gitlab.test",
+        scope: "gitlab/team/app",
+        key: "7",
+      };
+      for (const read of [sameGroup.detail(saved), sameGroup.linkMetadata(saved)]) {
+        expect((yield* Effect.flip(read)).message).toContain("can mean two projects");
+      }
+      expect(reads).toEqual([]);
+      yield* sameGroup.detail({ ...saved, scope: "gitlab/gitlab/team/app" });
+      expect(reads).toEqual(["gitlab/gitlab/team/app"]);
+
       // A link's port picks the server: the project bound with it, not a default-port namesake.
       const ported = yield* makeService({
         projects: [

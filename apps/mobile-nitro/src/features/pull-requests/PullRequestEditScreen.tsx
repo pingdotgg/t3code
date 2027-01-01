@@ -10,6 +10,7 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -30,6 +31,7 @@ export function PullRequestEditScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestEdit"];
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
@@ -134,7 +136,10 @@ export function PullRequestEditScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
-        title={{ text: title, subtitle: `#${params.number} · ${params.repository}` }}
+        title={{
+          text: title,
+          subtitle: `#${params.number} · ${repositoryLabel(params.host, params.repository)}`,
+        }}
       />
       <ScrollPage
         lazy

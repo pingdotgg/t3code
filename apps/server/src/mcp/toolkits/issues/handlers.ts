@@ -244,7 +244,7 @@ const make = Effect.gen(function* () {
         const detail = yield* readIssue(target);
         return {
           ...identityOf(target),
-          url: target.url ?? detail.url,
+          url: detail.url,
           displayKey: detail.displayKey,
           title: detail.title,
           state: detail.state,
@@ -329,11 +329,14 @@ const make = Effect.gen(function* () {
         // The linked row already has its name, and linking again changes nothing.
         const linked = thread.issues?.find((link) => threadIssueKeysEqual(link, target));
         if (linked !== undefined) {
-          return { ...identityOf(target), url: target.url ?? linked.url, alreadyLinked: true };
+          return { ...identityOf(target), url: linked.url, alreadyLinked: true };
         }
         // Reading the issue proves it exists and names it for the thread's row.
         const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
-        const url = target.url ?? issue.url;
+        // The tracker's own address: one an agent built from a remote can lack the server's path.
+        // What follows the path stays, because it can name a comment.
+        const given = target.url === null ? null : new URL(target.url);
+        const url = given === null ? issue.url : `${issue.url}${given.search}${given.hash}`;
         const { alreadyLinked } = yield* threadIssues
           .link({
             threadId: thread.id,
@@ -354,12 +357,15 @@ const make = Effect.gen(function* () {
           ...input,
           projectId: input.projectId ?? thread.projectId,
         });
-        const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
+        // A link saved under another name of its repository is still found by its address.
+        const existing =
+          thread.issues?.find((link) => threadIssueKeysEqual(link, target)) ??
+          thread.issues?.find((link) => link.url === target.url);
         if (existing === undefined) return { ...identityOf(target), wasLinked: false };
         const { wasLinked } = yield* threadIssues
-          .unlink({ threadId: thread.id, key: target })
+          .unlink({ threadId: thread.id, key: existing })
           .pipe(Effect.catchCause(linkFailure));
-        return { ...identityOf(target), url: existing.url, wasLinked };
+        return { ...identityOf({ ...target, ...existing }), wasLinked };
       }),
     ),
     list_thread_issues: McpToolAccess.reads((input) =>

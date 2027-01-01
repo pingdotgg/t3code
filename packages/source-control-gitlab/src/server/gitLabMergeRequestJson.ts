@@ -480,6 +480,10 @@ const RawPipelineStagesSchema = Schema.Struct({
 
 const decodePipelineStages = decodeJsonResult(RawPipelineStagesSchema);
 
+function projectIdOf(gid: string | null | undefined): string | undefined {
+  return /^gid:\/\/gitlab\/Project\/([1-9]\d*)$/.exec(gid ?? "")?.[1];
+}
+
 /**
  * The head pipeline as one check per job, named after its stage. A stage whose jobs GitLab did
  * not list whole stays one check with GitLab's stage status. Null where there are no stages to
@@ -509,7 +513,7 @@ export function decodePipelineStageChecksJson(
     if (path.startsWith("https://") || path.startsWith("http://")) return path;
     return path.startsWith("/") ? `${origin}${path}` : null;
   };
-  const projectId = /^gid:\/\/gitlab\/Project\/([1-9]\d*)$/.exec(pipeline?.project?.id ?? "")?.[1];
+  const projectId = projectIdOf(pipeline?.project?.id);
   const checks: Array<ProviderCheck> = [];
   for (const stage of pipeline?.stages?.nodes ?? []) {
     const name = trimmed(stage?.name);
@@ -1629,7 +1633,7 @@ export const SOURCE_BRANCH_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!)
   project(fullPath: $fullPath) {
     mergeRequest(iid: $iid) {
       state sourceBranch diffHeadSha
-      sourceProject { fullPath }
+      sourceProject { id }
       userPermissions { removeSourceBranch }
     }
   }
@@ -1644,9 +1648,7 @@ const RawSourceBranchSchema = Schema.Struct({
             state: Schema.String,
             sourceBranch: Schema.String,
             diffHeadSha: Schema.optional(Schema.NullOr(Schema.String)),
-            sourceProject: Schema.optional(
-              Schema.NullOr(Schema.Struct({ fullPath: Schema.String })),
-            ),
+            sourceProject: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.String }))),
             userPermissions: Schema.optional(
               Schema.NullOr(
                 Schema.Struct({
@@ -1668,7 +1670,7 @@ export interface GitLabSourceBranch {
   readonly branch: string;
   readonly headSha: string | null;
   /** Null when the source project is gone or hidden from the viewer, as a deleted fork is. */
-  readonly sourceProject: string | null;
+  readonly sourceProjectId: string | null;
   /** GitLab's own answer: false once the branch is gone, protected, or out of the viewer's reach. */
   readonly canDelete: boolean;
 }
@@ -1684,7 +1686,7 @@ export function decodeSourceBranchJson(
       open: mergeRequest.state !== "merged" && mergeRequest.state !== "closed",
       branch: mergeRequest.sourceBranch,
       headSha: trimmed(mergeRequest.diffHeadSha),
-      sourceProject: mergeRequest.sourceProject?.fullPath ?? null,
+      sourceProjectId: projectIdOf(mergeRequest.sourceProject?.id) ?? null,
       canDelete: mergeRequest.userPermissions?.removeSourceBranch === true,
     };
   });

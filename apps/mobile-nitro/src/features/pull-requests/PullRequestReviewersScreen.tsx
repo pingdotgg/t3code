@@ -26,6 +26,7 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
@@ -67,6 +68,7 @@ export function PullRequestReviewersScreen() {
   const theme = useTheme();
   const m = useMessages();
   const params = useRoute().params as DetailRoutes["PullRequestReviewers"];
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const target = pullRequestTarget(params);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
@@ -168,7 +170,7 @@ export function PullRequestReviewersScreen() {
       <NavigationBar
         title={{
           text: m(msg("Request review")),
-          subtitle: `#${params.number} · ${params.repository}`,
+          subtitle: `#${params.number} · ${repositoryLabel(params.host, params.repository)}`,
         }}
         {...(listCandidates
           ? {

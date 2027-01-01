@@ -27,9 +27,11 @@ function projectIssueBindings(project: LinkProject) {
   if (identity == null) return [];
   const cached = issueBindingsByRepository.get(identity);
   if (cached !== undefined) return cached;
-  const bindings = sourceControlClients
-    .issueBindings(identity)
-    .map((binding) => ({ ...binding, scope: binding.scope.toLowerCase() }));
+  const bindings = sourceControlClients.issueBindings(identity).map((binding) => ({
+    ...binding,
+    scope: binding.scope.toLowerCase(),
+    webScope: binding.webScope?.toLowerCase(),
+  }));
   issueBindingsByRepository.set(identity, bindings);
   return bindings;
 }
@@ -177,8 +179,11 @@ export function resolveIssueLinkTarget<Project extends LinkProject>(input: {
     candidates.find((candidate) => candidate.project.id === input.preferredProjectId) ??
     candidates[0];
   const own =
-    preferFirst(bound.filter((candidate) => candidate.binding.scope === link.scope)) ??
-    preferFirst(bound.filter((candidate) => candidate.binding.scope === link.scopeAlias));
+    preferFirst(
+      bound.filter(
+        ({ binding }) => binding.scope === link.scope || binding.webScope === link.scope,
+      ),
+    ) ?? preferFirst(bound.filter((candidate) => candidate.binding.scope === link.scopeAlias));
   const lender = own ?? preferFirst(bound);
   if (lender === undefined) return null;
   return {

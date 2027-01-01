@@ -3,11 +3,13 @@ import {
   SourceControlProviderError,
   type ChangeRequest,
 } from "@t3tools/contracts/sourceControl";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import {
   parseGitRemoteHost,
+  projectChangeRequestHost,
   unknownRemoteProvider as unknownHostProvider,
 } from "@t3tools/source-control-core/shared/definition";
 
@@ -130,9 +132,9 @@ function unknownRemoteProvider(remoteUrl: string) {
 }
 
 // A glab login confirms a self-hosted GitLab whose hostname does not identify its provider.
-const refineRepositoryIdentity: NonNullable<
+const confirmGitLabIdentity: NonNullable<
   SourceControlProvider.SourceControlProvider["Service"]["refineRepositoryIdentity"]
-> = Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(function* ({
+> = Effect.fn("GitLabSourceControlProvider.confirmGitLabIdentity")(function* ({
   identity,
   resolveContext,
 }) {
@@ -198,6 +200,8 @@ export const discovery = {
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
   const { git, process } = yield* SourceControlHost.SourceControlHost;
+  const serverPathOf = (input: Parameters<typeof gitlab.serverPath>[0]) =>
+    gitlab.serverPath(input).pipe(Effect.orElseSucceed(() => ""));
 
   const publishHost = Effect.fn("GitLabSourceControlProvider.publishHost")(
     function* ({ cwd }: { readonly cwd: string }) {
@@ -298,7 +302,29 @@ export const make = Effect.gen(function* () {
         return GitLabChangeRequestTemplate.detect(cwd, treeish, git.execute);
       },
     ),
-    refineRepositoryIdentity,
+    // Links name the project by its web address. An SSH remote does not contain the path its server
+    // is mounted below, so the project gets the name it has there.
+    refineRepositoryIdentity: Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(
+      function* (input) {
+        const identity = yield* confirmGitLabIdentity(input);
+        const { displayName: path, locator, provider = "unknown", rootPath: cwd } = identity;
+        if (!path) return identity;
+        const isSsh = isSshRemoteUrl(locator.remoteUrl);
+        // Only a name of three parts can contain a path or read like one below it. A shorter one
+        // needs the path only to get its web name, so glab is not asked for it on any other host.
+        if ((!isSsh || provider === "unknown") && path.split("/").length < 3) return identity;
+        const host = projectChangeRequestHost(identity, "gitlab.com");
+        const serverPath = yield* serverPathOf({ cwd, host });
+        if (!serverPath) return identity;
+        // glab has a path for the host, so it is a GitLab even while its login can't be checked. One
+        // saved without a host is returned for every host and does not tell.
+        if (provider === "unknown" && (yield* serverPathOf({ cwd, host: "" }))) return identity;
+        const confirmed = { ...identity, provider: discovery.kind, serverPath };
+        if (!isSsh) return confirmed;
+        const displayName = `${serverPath}/${path}`;
+        return { ...confirmed, displayName, webUrl: `https://${host}/${displayName}` };
+      },
+    ),
     resolveLink: (input) => {
       // Automatic enrichment must not send ambient CLI credentials to a host from message text.
       if (input.url.host !== "gitlab.com") return undefined;

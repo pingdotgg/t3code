@@ -1,9 +1,11 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueListEntry } from "@t3tools/contracts/issue";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
 import type { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
+import { useRepositoryLabel } from "~/state/entities";
 import { textDirection } from "~/textDirection";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 
@@ -19,14 +21,17 @@ import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
 
 /** The issue panel while its detail loads, showing what the list row already knows. */
 export function IssueDetailGhost({
+  environmentId,
   seed,
   openLink,
 }: {
+  environmentId: EnvironmentId;
   seed?: IssueListEntry | null;
   openLink: ReturnType<typeof useOpenLink>;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const repositoryLabel = useRepositoryLabel(environmentId);
   const tracker = seed ? issueTrackerPresentation(seed.tracker) : null;
   return (
     <div
@@ -46,7 +51,7 @@ export function IssueDetailGhost({
             </span>
             <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
               <tracker.Icon aria-hidden className="mr-1 inline size-3 align-[-2px]" />
-              {seed.scope}
+              {repositoryLabel(seed.host, seed.scope)}
             </span>
             <Button
               size="icon-xs"

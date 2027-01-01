@@ -51,6 +51,7 @@ import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import {
@@ -418,6 +419,7 @@ function WorkRow(props: {
 }
 
 const WatchRow = memo(function WatchRow(props: {
+  readonly environmentId: EnvironmentId;
   readonly link: ThreadPullRequestLink;
   readonly showRepository: boolean;
   readonly onOpen: (link: ThreadPullRequestLink) => void;
@@ -425,6 +427,7 @@ const WatchRow = memo(function WatchRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const { link } = props;
+  const repository = useRepositoryLabel(props.environmentId)(link.host, link.repository);
   const pr = link.snapshot;
   const status = pr === null ? null : pullRequestStatus(pr);
   const open = pr?.state === "open";
@@ -452,13 +455,13 @@ const WatchRow = memo(function WatchRow(props: {
       )}
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
-          {pr?.title ?? `${link.repository} #${link.number}`}
+          {pr?.title ?? `${repository} #${link.number}`}
         </Text>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <DiffStats additions={pr?.additions ?? 0} deletions={pr?.deletions ?? 0} />
           {props.showRepository && pr !== null ? (
             <Text fontSize={11} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
-              {link.repository}
+              {repository}
             </Text>
           ) : null}
           {note === null ? null : (
@@ -481,6 +484,7 @@ const WatchRow = memo(function WatchRow(props: {
 });
 
 function WatchedPullRequests(props: {
+  readonly environmentId: EnvironmentId;
   readonly watches: Sections["watches"];
   readonly showRepository: boolean;
   readonly divided: boolean;
@@ -535,6 +539,7 @@ function WatchedPullRequests(props: {
           ) : (
             <WatchRow
               key={item.taskId}
+              environmentId={props.environmentId}
               link={link}
               showRepository={props.showRepository}
               onOpen={props.onOpen}
@@ -680,6 +685,7 @@ export function ThreadBackgroundWorkScreen() {
         {watches.length > 0 ? (
           <WatchedPullRequests
             key="watches"
+            environmentId={environmentId}
             watches={watches}
             showRepository={showRepository}
             divided={agents.length + work.length > 0}

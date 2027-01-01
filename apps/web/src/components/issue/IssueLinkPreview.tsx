@@ -12,6 +12,7 @@ import { textDirection } from "~/textDirection";
 import { PullRequestActorAvatar } from "../pullRequest/pullRequestPresentation";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useRepositoryLabel } from "~/state/entities";
 import { issueStatePresentation } from "./issuePresentation";
 
 export interface IssueLinkPreviewTarget {
@@ -52,7 +53,7 @@ export function IssueLinkPreview({
       {detail === null ? null : (
         <PreviewCardPopup align="center" className="w-80 max-w-[calc(100vw-2rem)]">
           <div className="p-3">
-            <IssuePreviewCardBody detail={detail} />
+            <IssuePreviewCardBody environmentId={target.environmentId} detail={detail} />
           </div>
         </PreviewCardPopup>
       )}
@@ -72,11 +73,18 @@ export function IssueLinkPreviewFallback({
   return detail === null ? (
     <p className="break-all text-xs text-muted-foreground">{originalUrl}</p>
   ) : (
-    <IssuePreviewCardBody detail={detail} />
+    <IssuePreviewCardBody environmentId={target.environmentId} detail={detail} />
   );
 }
 
-function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
+function IssuePreviewCardBody({
+  environmentId,
+  detail,
+}: {
+  environmentId: EnvironmentId;
+  detail: IssueDetail;
+}) {
+  const repositoryLabel = useRepositoryLabel(environmentId);
   const state = issueStatePresentation(detail.state);
   const createdAt = <RelativeTime timestamp={detail.createdAt} />;
   const author = detail.author;
@@ -89,7 +97,7 @@ function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
   return (
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-        <span className="min-w-0 truncate">{detail.scope}</span>
+        <span className="min-w-0 truncate">{repositoryLabel(detail.host, detail.scope)}</span>
         <span className="shrink-0">{detail.displayKey}</span>
         <span aria-hidden>·</span>
         <span className="inline-flex shrink-0 items-center gap-1">

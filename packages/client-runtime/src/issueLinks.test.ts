@@ -38,6 +38,30 @@ describe("resolveIssueLinkTarget", () => {
     expect(target?.ref).toMatchObject({ tracker: "github", host: "github.com", ...expected });
   });
 
+  it("files a link below its server's path under the name the project's issues have", () => {
+    const mounted = {
+      id: ProjectId.make("p3"),
+      environmentId: EnvironmentId.make("env"),
+      repositoryIdentity: {
+        canonicalKey: "gitlab.example.com/team/app",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: "git@gitlab.example.com:team/app.git",
+        },
+        provider: SourceControlProviderKind.make("gitlab"),
+        displayName: "gitlab/team/app",
+        serverPath: "gitlab",
+        webUrl: "https://gitlab.example.com/gitlab/team/app",
+      },
+    };
+    const target = resolveIssueLinkTarget({
+      url: "https://gitlab.example.com/gitlab/team/app/-/issues/7",
+      projects: [mounted],
+    });
+    expect(target?.ref).toMatchObject({ projectId: "p3", scope: "team/app", key: "7" });
+  });
+
   it("reads a Linear link through the project bound to its team, else any bound to Linear", () => {
     const trackers = {
       trackers: [

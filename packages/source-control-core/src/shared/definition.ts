@@ -82,7 +82,7 @@ export interface ChangeRequestUrlInput {
 
 export type ChangeRequestProjectIdentity = Pick<
   RepositoryIdentity,
-  "canonicalKey" | "locator" | "webUrl" | "displayName" | "owner" | "name"
+  "canonicalKey" | "locator" | "webUrl" | "displayName" | "owner" | "name" | "serverPath"
 >;
 
 export type ChangeRequestHostIdentity =
@@ -100,13 +100,20 @@ export type RepositorySelectorIdentity = Pick<
 >;
 
 export type IssueScopeIdentity = RepositorySelectorIdentity &
-  Partial<Pick<RepositoryIdentity, "canonicalKey">>;
+  Partial<Pick<RepositoryIdentity, "canonicalKey" | "serverPath">>;
 
 /** A git-host tracker a project's issues are read from and filed in. */
 export interface IssueBinding {
   readonly tracker: SourceControlProviderKind;
   readonly host: string;
   readonly scope: string;
+  /** The repository's name in web addresses, which can start with a path its scope lacks. */
+  readonly webScope?: string | undefined;
+  /**
+   * The repository's scope in links saved before its server's path was known, in lower case, where
+   * another repository on the host has that web name. Nothing may be read or changed by it.
+   */
+  readonly ambiguousScope?: string | undefined;
 }
 
 /** A git remote's host, as `recognizeRemote` reads it. */
@@ -419,6 +426,14 @@ export interface SourceControlDefinition {
   readonly isChangeRequestInRepository: (
     identity: ChangeRequestProjectIdentity,
     link: ChangeRequestLink | CommitLink,
+  ) => boolean;
+  /**
+   * Whether `repository` can name either the project's own repository, as links saved it before, or
+   * another one on its host. Nothing may be read or changed by such a name.
+   */
+  readonly isAmbiguousRepository?: (
+    identity: ChangeRequestProjectIdentity,
+    repository: string,
   ) => boolean;
   readonly canReadChangeRequestOnHost: (
     identity: ChangeRequestProjectIdentity,
@@ -907,7 +922,12 @@ export function makeSourceControlDefinitionRegistry(
     const scope = issueScope(identity);
     if (scope === null) return [];
     const host = changeRequestHost(identity, tracker);
-    const primary = { tracker, host, scope };
+    const webScope = identity.serverPath ? identity.displayName : undefined;
+    const ambiguousScope = (named: ChangeRequestProjectIdentity) => {
+      const name = named.canonicalKey.slice(named.canonicalKey.indexOf("/") + 1).toLowerCase();
+      return byKind.get(tracker)?.isAmbiguousRepository?.(named, name) ? name : undefined;
+    };
+    const primary = { tracker, host, scope, webScope, ambiguousScope: ambiguousScope(identity) };
     const origin = identity.origin;
     // The origin keeps no provider or web URL, so it is read only on the primary's server. Keys
     // drop schemes and ports, so an HTTP origin must match the primary's remote, its web address
@@ -924,13 +944,33 @@ export function makeSourceControlDefinitionRegistry(
         (primaryUrl === null ? originUrl.host !== host : originUrl.origin !== primaryUrl.origin))
     )
       return [primary];
+    const originName = origin.displayName ?? origin.canonicalKey.split("/").slice(1).join("/");
+    // An SSH remote does not contain the path its server is mounted below.
+    const originWebScope =
+      originUrl === null && identity.serverPath
+        ? `${identity.serverPath}/${originName}`
+        : originName;
     const originScope = issueScope({
       provider: tracker,
       canonicalKey: origin.canonicalKey,
-      displayName: origin.displayName ?? origin.canonicalKey.split("/").slice(1).join("/"),
+      displayName: originWebScope,
+      ...(identity.serverPath && { serverPath: identity.serverPath }),
     });
     if (originScope === null || originScope.toLowerCase() === scope.toLowerCase()) return [primary];
-    return [primary, { tracker, host, scope: originScope }];
+    return [
+      primary,
+      {
+        tracker,
+        host,
+        scope: originScope,
+        webScope: originWebScope,
+        ambiguousScope: ambiguousScope({
+          ...identity,
+          canonicalKey: origin.canonicalKey,
+          displayName: originWebScope,
+        }),
+      },
+    ];
   };
   return {
     definitions,

@@ -436,6 +436,8 @@ export type PullRequestListInput = typeof PullRequestListInput.Type;
 
 export const PullRequestProviderSummary = Schema.Struct({
   host: TrimmedNonEmptyString,
+  /** The path the host is mounted below, which starts its repositories' names. */
+  serverPath: Schema.optional(TrimmedNonEmptyString),
   kind: SourceControlProviderKind,
   searchesOnHost: Schema.Boolean,
   actions: Schema.optional(ForwardCompatibleArray(PullRequestAction)),
@@ -557,6 +559,8 @@ export type PullRequestLinkedThreadsResult = typeof PullRequestLinkedThreadsResu
 export const PullRequestPreview = Schema.Struct({
   projectId: ProjectId,
   repository: TrimmedNonEmptyString,
+  /** The path the host is mounted below, which starts `repository`; see `RepositoryIdentity`. */
+  serverPath: Schema.optional(TrimmedNonEmptyString),
   number: PositiveInt,
   title: TrimmedNonEmptyString,
   url: TrimmedNonEmptyString,
@@ -579,6 +583,8 @@ export const PullRequestSummary = Schema.Struct({
   provider: SourceControlProviderKind,
   projectId: ProjectId,
   repository: TrimmedNonEmptyString,
+  /** The path the host is mounted below, which starts `repository`; see `RepositoryIdentity`. */
+  serverPath: Schema.optional(TrimmedNonEmptyString),
   number: PositiveInt,
   title: TrimmedNonEmptyString,
   url: TrimmedNonEmptyString,
@@ -716,6 +722,8 @@ export const PullRequestDetail = Schema.Struct({
   projectTitle: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
   repository: TrimmedNonEmptyString,
+  /** The path the host is mounted below, which starts `repository`; see `RepositoryIdentity`. */
+  serverPath: Schema.optional(TrimmedNonEmptyString),
   number: PositiveInt,
   title: TrimmedNonEmptyString,
   body: Schema.String,

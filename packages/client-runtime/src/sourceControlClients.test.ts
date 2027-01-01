@@ -1,3 +1,4 @@
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -229,6 +230,36 @@ describe("sourceControlClients project hosts", () => {
       );
     },
   );
+
+  // regression: #20226
+  it.each([
+    ["me/app", "me/app", undefined],
+    // `gitlab/me/app` alone is the web name of `me/app` there.
+    ["gitlab/me/app", "gitlab/gitlab/me/app", "gitlab/me/app"],
+  ])("files the issues of an SSH fork %s below /gitlab under %s", (fork, scope, ambiguousScope) => {
+    const identity: RepositoryIdentity = {
+      canonicalKey: "code.example.com/team/app",
+      locator: {
+        source: "git-remote",
+        remoteName: "upstream",
+        remoteUrl: "git@code.example.com:team/app.git",
+      },
+      provider: SourceControlProviderKind.make("gitlab"),
+      displayName: "gitlab/team/app",
+      serverPath: "gitlab",
+      webUrl: "https://code.example.com/gitlab/team/app",
+      origin: {
+        canonicalKey: `code.example.com/${fork}`,
+        remoteUrl: `git@code.example.com:${fork}.git`,
+        displayName: fork,
+      },
+    };
+    expect(sourceControlClients.issueBindings(identity).at(-1)).toMatchObject({
+      scope,
+      webScope: `gitlab/${fork}`,
+      ambiguousScope,
+    });
+  });
 });
 
 describe("appSignInTargetForRemote", () => {

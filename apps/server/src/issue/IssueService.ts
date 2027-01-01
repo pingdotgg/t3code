@@ -11,6 +11,7 @@ import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { repositoryLabel } from "@t3tools/contracts/environment";
 import {
   IssueOperationError,
   IssueTrackerKind,
@@ -120,6 +121,8 @@ interface ProjectTrackerBinding {
   /** The host[:port] sent to the tracker driver; differs from `host` when an HTTP remote names a port. */
   readonly requestHost: string;
   readonly scope: string;
+  readonly webScope?: string | undefined;
+  readonly ambiguousScope?: string | undefined;
   /** The standalone tracker account the scope is read with; null for git hosts and first accounts. */
   readonly accountId: IssueTrackerAccountId | null;
 }
@@ -341,10 +344,13 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(project.repositoryIdentity)
       : repositoryIdentities.resolve(project.workspaceRoot).pipe(Effect.orElseSucceed(() => null))
     ).pipe(
-      Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => [
-        ...standalone,
-        ...resolveGitHostBindings({ ...project, repositoryIdentity }),
-      ]),
+      Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => {
+        const resolved = { ...project, repositoryIdentity };
+        return [...standalone, ...resolveGitHostBindings(resolved)].map((candidate) => ({
+          project: resolved,
+          ...candidate,
+        }));
+      }),
     );
 
   const listProjects = (filter: {
@@ -386,12 +392,7 @@ const make = Effect.gen(function* () {
           );
           return yield* Effect.forEach(
             shells,
-            (project) =>
-              resolveProjectTracker(project, bound.get(project.id)).pipe(
-                Effect.map((candidates) =>
-                  candidates.map((candidate) => ({ project, ...candidate })),
-                ),
-              ),
+            (project) => resolveProjectTracker(project, bound.get(project.id)),
             { concurrency: SCOPE_CONCURRENCY },
           );
         }),
@@ -496,6 +497,15 @@ const make = Effect.gen(function* () {
           const own = onHost.find(
             (candidate) => candidate.scope.toLowerCase() === scope.toLowerCase(),
           );
+          if (
+            own === undefined &&
+            onHost.some((candidate) => candidate.ambiguousScope === scope.toLowerCase())
+          ) {
+            return yield* new IssueOperationError({
+              operation: "scope",
+              detail: `${scope} can mean two projects on this server. To use this project's issue, have an agent unlink it by its address and link it again by its number.`,
+            });
+          }
           const served = own ?? onHost[0];
           if (served === undefined) {
             return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
@@ -636,7 +646,7 @@ const make = Effect.gen(function* () {
             errors.push({
               projectId: project.project.id,
               projectTitle: forked
-                ? `${project.project.title} (${project.scope})`
+                ? `${project.project.title} (${repositoryLabel(project.scope, project.project.repositoryIdentity?.serverPath)})`
                 : project.project.title,
               message: trackerDetail(page.failure),
             });
@@ -1041,7 +1051,12 @@ const make = Effect.gen(function* () {
       const scope = link.scope.toLowerCase();
       const serve = (candidates: ReadonlyArray<SupportedProject>) => {
         const own =
-          preferFirst(candidates.filter((project) => project.scope.toLowerCase() === scope)) ??
+          preferFirst(
+            candidates.filter(
+              (project) =>
+                project.scope.toLowerCase() === scope || project.webScope?.toLowerCase() === scope,
+            ),
+          ) ??
           preferFirst(
             candidates.filter(
               (project) => project.scope.toLowerCase() === gitHost?.link.scopeAlias,

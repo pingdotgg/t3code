@@ -4,11 +4,12 @@ import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connect
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { pullRequestFallbackEnvironment } from "./pullRequestEnvironmentFallback";
 
-const project = (environmentId: string, id: string, canonicalKey: string) =>
+// Without provider metadata, which the wire schema leaves optional.
+const project = (environmentId: string, id: string, canonicalKey: string, identity = {}) =>
   ({
     environmentId,
     id,
-    repositoryIdentity: { canonicalKey },
+    repositoryIdentity: { canonicalKey, ...identity },
   }) as unknown as EnvironmentProject;
 
 const projects = [
@@ -36,6 +37,25 @@ describe("pullRequestFallbackEnvironment", () => {
         environment("server"),
       ]),
     ).toEqual({ environmentId: "server", projectId: "t3-copy" });
+  });
+
+  // The remote of another project below /gitlab can read like the web name of `team/app`, and a
+  // list saved before SSH checkouts had web names calls it `team/app`.
+  it.each(["gitlab/team/app", "team/app"])("finds an SSH copy below a path by %s", (repository) => {
+    const app = (environmentId: string, id = "app", remote = "team/app") =>
+      project(environmentId, id, `code.example.com/${remote}`, {
+        displayName: `gitlab/${remote}`,
+        serverPath: "gitlab",
+        provider: "gitlab",
+        locator: { remoteUrl: `git@code.example.com:${remote}.git` },
+      });
+    expect(
+      pullRequestFallbackEnvironment(
+        { environmentId: "laptop", projectId: "app", repository, host: "code.example.com" },
+        [app("laptop"), app("desktop", "other", "gitlab/team/app"), app("server")],
+        [environment("desktop"), environment("server")],
+      ),
+    ).toEqual({ environmentId: "server", projectId: "app" });
   });
 
   it("stays put while the original is connected or nothing else holds the repository", () => {

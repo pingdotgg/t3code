@@ -61,6 +61,7 @@ export function ThreadPullRequestsSheet(
         extraData={rowInputs}
         renderItem={({ item, index }) => (
           <LinkedPullRequestRow
+            environmentId={selectedThread?.environmentId ?? null}
             line={item}
             separator={index < lines.length - 1}
             surfaceClassName="text-screen"

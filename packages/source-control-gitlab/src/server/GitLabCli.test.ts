@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -293,15 +294,17 @@ layer("GitLabCli.layer", (it) => {
     },
   ])("looks up $repository by its project path", ({ repository, args, env }) =>
     Effect.gen(function* () {
-      mockedRun.mockReturnValueOnce(
+      mockedRun.mockImplementation((input) =>
         Effect.succeed(
           processOutput(
-            JSON.stringify({
-              path_with_namespace: "group/project",
-              web_url: "https://sourcecontrol.example.com/group/project",
-              http_url_to_repo: "https://sourcecontrol.example.com/group/project.git",
-              ssh_url_to_repo: "git@sourcecontrol.example.com:group/project.git",
-            }),
+            input.args[0] === "config"
+              ? ""
+              : JSON.stringify({
+                  path_with_namespace: "group/project",
+                  web_url: "https://sourcecontrol.example.com/group/project",
+                  http_url_to_repo: "https://sourcecontrol.example.com/group/project.git",
+                  ssh_url_to_repo: "git@sourcecontrol.example.com:group/project.git",
+                }),
           ),
         ),
       );
@@ -416,3 +419,174 @@ layer("GitLabCli.layer", (it) => {
     }),
   );
 });
+
+it.effect.each([
+  // As glab writes it on its first run.
+  { settings: "api_host: gitlab.com\n    # Such as 'gitlab'\n    subfolder:\n", asks: false },
+  { settings: "subfolder: gitlab\n", asks: true },
+  { settings: "api_host: https://code.example.com:8443/gitlab\n", asks: true },
+])("starts glab for a server's path only where its settings can have one: $asks", (row) =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const glab = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: () => {
+                calls++;
+                return Effect.succeed(processOutput(""));
+              },
+            },
+          }),
+          FileSystem.layerNoop({ readFileString: () => Effect.succeed(row.settings) }),
+          Layer.succeed(HostProcess.Environment, {}),
+        ),
+      ),
+    );
+    assert.strictEqual(yield* glab.serverPath({ host: "code.example.com" }), "");
+    assert.strictEqual(calls > 0, row.asks);
+  }),
+);
+
+// regression: #20226
+it.effect.each([
+  { setting: "subfolder", value: "/gitlab/", name: "gitlab/team/app", project: "team/app" },
+  {
+    setting: "api_host",
+    value: "https://code.example.com:8443/gitlab",
+    name: "gitlab/team/app",
+    project: "team/app",
+  },
+  // A group can be called like the path.
+  {
+    setting: "subfolder",
+    value: "gitlab",
+    name: "gitlab/gitlab/team/app",
+    project: "gitlab/team/app",
+  },
+  // Another server's path says nothing about this one, where this is a nested group.
+  {
+    setting: "api_host",
+    value: "api.example.com/gitlab",
+    name: "gitlab/team/app",
+    project: "gitlab/team/app",
+  },
+])("reads $name with $setting $value as $project, also right after an outage", (row) =>
+  Effect.gen(function* () {
+    const calls: Array<string> = [];
+    let isReachable = false;
+    const glab = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        Layer.merge(
+          TestSourceControlHost.layer({
+            process: {
+              run: (input) => {
+                if (input.args[0] === "config") {
+                  calls.push("config");
+                  return Effect.succeed(
+                    processOutput(input.args[2] === row.setting ? `${row.value}\n` : ""),
+                  );
+                }
+                calls.push(input.args.join(" "));
+                return isReachable
+                  ? Effect.succeed(processOutput("{}"))
+                  : Effect.fail(
+                      new VcsProcessExitError({
+                        operation: input.operation,
+                        command: input.command,
+                        cwd: input.cwd,
+                        exitCode: 1,
+                        detail: "GitLab is unreachable.",
+                      }),
+                    );
+              },
+            },
+          }),
+          FileSystem.layerNoop({}),
+        ),
+      ),
+    );
+    const request = glab.execute({
+      cwd: "/repo",
+      host: "code.example.com",
+      args: ["api", `projects/${encodeURIComponent(row.name)}/issues?page=1`],
+    });
+    yield* Effect.flip(request);
+    isReachable = true;
+    yield* request;
+    const sent = `api projects/${encodeURIComponent(row.project)}/issues?page=1`;
+    assert.deepStrictEqual(
+      calls.filter((call) => call !== "config"),
+      [sent, sent],
+    );
+    // glab's settings are read once, not for every request.
+    assert.lengthOf(calls, 4);
+  }),
+);
+
+// regression: #20226. `glab config set subfolder gitlab` saves the path for its checkout only.
+it.effect("reads a path from the settings of the checkout a request runs in", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-gitlab-settings-" });
+    const at = (...parts: ReadonlyArray<string>) => path.join(root, ...parts);
+    const worktreeGit = at("mounted", ".git", "worktrees", "linked");
+    for (const directory of [
+      at("home", ".config", "glab-cli"),
+      at("mounted", ".git", "glab-cli"),
+      at("mounted", "packages"),
+      path.join(worktreeGit, "glab-cli"),
+      at("linked"),
+      at("plain", ".git"),
+    ]) {
+      yield* fileSystem.makeDirectory(directory, { recursive: true });
+    }
+    const settings = "subfolder: gitlab\n";
+    yield* fileSystem.writeFileString(at("home", ".config", "glab-cli", "config.yml"), "hosts:\n");
+    yield* fileSystem.writeFileString(at("mounted", ".git", "glab-cli", "config.yml"), settings);
+    yield* fileSystem.writeFileString(path.join(worktreeGit, "glab-cli", "config.yml"), settings);
+    yield* fileSystem.writeFileString(at("linked", ".git"), `gitdir: ${worktreeGit}\n`);
+
+    const calls: Array<string> = [];
+    const glab = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: ({ args, cwd }) => {
+                calls.push(`${path.relative(root, cwd)}: ${args.slice(0, 3).join(" ")}`);
+                return Effect.succeed(
+                  processOutput(args[2] === "subfolder" && cwd !== at("home") ? "gitlab\n" : ""),
+                );
+              },
+            },
+          }),
+          Layer.succeed(HostProcess.Environment, {}),
+          Layer.succeed(HostProcess.HomeDirectory, at("home")),
+        ),
+      ),
+    );
+    const read = (cwd: string) =>
+      glab.execute({
+        cwd,
+        host: "code.example.com",
+        args: ["api", "projects/gitlab%2Fteam%2Fapp/issues/7"],
+      });
+    const asked = (cwd: string) => [
+      `${cwd}: config get subfolder`,
+      `${cwd}: config get api_host`,
+      `${cwd}: api projects/team%2Fapp/issues/7`,
+    ];
+    yield* read(at("plain"));
+    yield* read(at("mounted", "packages"));
+    yield* read(at("linked"));
+    assert.deepStrictEqual(calls, [
+      // A checkout without settings of its own starts no glab to find that out.
+      "plain: api projects/gitlab%2Fteam%2Fapp/issues/7",
+      ...asked(path.join("mounted", "packages")),
+      ...asked("linked"),
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

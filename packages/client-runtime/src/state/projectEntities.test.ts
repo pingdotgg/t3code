@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import { createEnvironmentProjectAtoms } from "./projectEntities.ts";
+import { repliedServerPathsAtom } from "./repositoryServerPaths.ts";
 import { v2Project, v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 
 const environmentId = EnvironmentId.make("local");
@@ -55,6 +56,53 @@ function makeHarness(withConfig = true) {
   });
   return { registry: AtomRegistry.make(), projects, configAtom, snapshotAtom, catalogValueAtom };
 }
+
+// regression: #20226
+it("names a repository without the path its own server is mounted below", () => {
+  const { registry, projects, snapshotAtom } = makeHarness(false);
+  try {
+    const snapshot = registry.get(snapshotAtom(environmentId));
+    registry.set(snapshotAtom(environmentId), {
+      ...snapshot,
+      projects: [
+        {
+          ...v2Project,
+          repositoryIdentity: {
+            canonicalKey: "code.example.test/team/app",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "git@code.example.test:team/app.git",
+            },
+            serverPath: "gitlab",
+          },
+        },
+      ],
+    });
+    const label = registry.get(projects.repositoryLabelAtom(environmentId));
+    expect(label("code.example.test", "gitlab/team/app")).toBe("team/app");
+    expect(label("code.example.test", "gitlab/gitlab/app")).toBe("gitlab/app");
+    // `gitlab/app` is a group called like the path: no web address there is that short.
+    expect(label("code.example.test", "gitlab/app")).toBe("gitlab/app");
+    expect(label("gitlab.com", "gitlab/team/app")).toBe("gitlab/team/app");
+
+    // A repository tracked in another folder is on a host that no project's identity names.
+    registry.set(
+      repliedServerPathsAtom(environmentId),
+      new Map([["folder.example.test", "gitlab"]]),
+    );
+    const labelWithReplies = registry.get(projects.repositoryLabelAtom(environmentId));
+    expect(labelWithReplies("folder.example.test", "gitlab/team/app")).toBe("team/app");
+    expect(labelWithReplies("code.example.test", "gitlab/team/app")).toBe("team/app");
+
+    // Another network's server can have the same hostname and a group called like the path.
+    const remoteLabel = registry.get(projects.repositoryLabelAtom(remoteEnvironmentId));
+    expect(remoteLabel("code.example.test", "gitlab/team/app")).toBe("gitlab/team/app");
+    expect(remoteLabel("folder.example.test", "gitlab/team/app")).toBe("gitlab/team/app");
+  } finally {
+    registry.dispose();
+  }
+});
 
 describe("project scratch identity", () => {
   it("updates a loaded project when config arrives, preserving unrelated projects and snapshots", () => {

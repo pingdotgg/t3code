@@ -16,6 +16,7 @@ import { reviewPositionLabel } from "./pullRequestDiffComments";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { useRepositoryLabel } from "../../state/entities";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -81,6 +82,7 @@ export function PullRequestReviewSheet({
   const gt = useGT();
   const m = useMessages();
   const target = pullRequestTarget(params);
+  const repositoryLabel = useRepositoryLabel(target.environmentId);
   const result = useEnvironmentQuery(composerPullRequests.detail(target));
   const { refresh: refreshDetail } = result;
   useFocusEffect(refreshDetail);
@@ -160,7 +162,7 @@ export function PullRequestReviewSheet({
       subtitle={`#${params.number} · ${
         reviewing && reviewedHeadSha
           ? gt`reviewing ${{ sha: reviewedHeadSha.slice(0, 7) }}`
-          : params.repository
+          : repositoryLabel(params.host, params.repository)
       }`}
       busy={submission.busy}
       footer={

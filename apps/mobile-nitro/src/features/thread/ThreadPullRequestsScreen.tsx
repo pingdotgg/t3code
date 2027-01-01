@@ -21,6 +21,7 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { msg, select } from "gt-i18n";
@@ -32,6 +33,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
@@ -65,6 +67,7 @@ async function report(title: string, pending: Promise<AtomCommandResult<unknown,
 }
 
 function LinkedPullRequestRow(props: {
+  readonly environmentId: EnvironmentId;
   readonly line: PullRequestListLine;
   readonly menu: ReadonlyArray<MenuEntry>;
   readonly onOpen: (link: ThreadPullRequestLink) => void;
@@ -73,6 +76,7 @@ function LinkedPullRequestRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const { link, depth, stack } = props.line;
+  const repository = useRepositoryLabel(props.environmentId)(link.host, link.repository);
   const snapshot = link.snapshot;
   const status = snapshot === null ? null : pullRequestStatus(snapshot);
   const row = (
@@ -97,7 +101,7 @@ function LinkedPullRequestRow(props: {
             iosRenderer="label"
             layout={{ flexShrink: 1 }}
           >
-            {link.repository}
+            {repository}
           </Text>
           <Text fontSize={12} color={theme.tertiary}>
             {`#${link.number}`}
@@ -124,7 +128,7 @@ function LinkedPullRequestRow(props: {
   );
   return (
     <ContextMenu
-      title={`#${link.number} · ${link.repository}`}
+      title={`#${link.number} · ${repository}`}
       items={props.menu}
       onSelect={(id) => props.onMenu(link, id)}
     >
@@ -355,6 +359,7 @@ export function ThreadPullRequestsScreen() {
             {lines.map((line) => (
               <LinkedPullRequestRow
                 key={threadPullRequestKeyOf(line.link)}
+                environmentId={threadRef.environmentId}
                 line={line}
                 menu={menu(line.link)}
                 onOpen={open}
