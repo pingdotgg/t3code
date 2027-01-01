@@ -180,21 +180,24 @@ async function setup() {
   };
 }
 
-it("recovers when a remote editor becomes available after an empty desktop probe", async () => {
+it("offers no editor after an empty desktop probe and retries when the menu opens", async () => {
   const retry = Promise.withResolvers<readonly EditorId[]>();
   const probeRemoteEditors = vi.fn().mockResolvedValueOnce([]).mockReturnValue(retry.promise);
   using _bridge = stubGlobal("desktopBridge", { probeRemoteEditors });
   await using fixture = await setup();
+  const { renderPicker, byLabel, primaryButton, menuItems, click } = fixture;
   state.remote = { mode: "remote-links", host: { kind: "ssh-alias", host: "sol" } };
-  await fixture.renderPicker();
-  expect(fixture.primaryButton().disabled).toBe(true);
+  await renderPicker();
+  await vi.waitFor(() => expect(primaryButton().disabled).toBe(true));
 
-  await fixture.click(fixture.byLabel("Choose editor"));
-  expect(probeRemoteEditors).toHaveBeenCalledTimes(2);
-  expect(fixture.primaryButton().disabled).toBe(true);
+  await click(byLabel("Choose editor"));
+  await vi.waitFor(() =>
+    expect(menuItems().map((item) => item.textContent)).toEqual(["No installed editors found"]),
+  );
+
   await act(async () => retry.resolve(["zed"]));
-  expect(fixture.primaryButton().disabled).toBe(false);
-  await fixture.click(fixture.primaryButton());
+  await vi.waitFor(() => expect(primaryButton().disabled).toBe(false));
+  await click(primaryButton());
   expect(state.openUrl).toHaveBeenCalledWith("zed://ssh/sol/work/project");
 });
 

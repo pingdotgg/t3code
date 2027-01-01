@@ -169,16 +169,13 @@ export function remoteFallbackEditors(identity: BrowserIdentity): ReadonlyArray<
   return os === "iOS" || os === "Android" ? [] : REMOTE_FALLBACK_EDITORS;
 }
 
-export function filterRemoteCapableEditors(ids: ReadonlyArray<EditorId>): ReadonlyArray<EditorId> {
-  return ids.filter((id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id));
-}
-
-// Shell discovery can finish after the first probe. Keep the last result during a retry.
+// The probe spawns processes, so it runs once per page; the picker refreshes an empty result,
+// which stays in place during the retry so VS Code is not offered meanwhile.
 const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
   const probe = window.desktopBridge?.probeRemoteEditors;
   probe?.().then(
     (ids) => {
-      get.setSelf(filterRemoteCapableEditors(ids));
+      get.setSelf(ids.filter((id) => REMOTE_CAPABLE_EDITOR_IDS.includes(id)));
     },
     () => undefined,
   );
