@@ -138,6 +138,8 @@ import {
   type FileCommentAnnotationEntry,
   type FileCommentAnnotationGroup,
   type FileCommentLineAnnotation,
+  INITIAL_QUEUED_EDIT_SESSION_STATE,
+  type QueuedEditSessionState,
   compactFileCommentAnnotations,
   createRestoredFileCommentResolver,
   filterFileCommentAnnotations,
@@ -148,6 +150,7 @@ import {
   reconcileThreadFileCommentAnnotations,
   remapFileCommentAnnotations,
   restoreThreadFileCommentAnnotations,
+  syncQueuedEditSessions,
 } from "./fileCommentAnnotations";
 import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
@@ -1348,8 +1351,22 @@ function EditableFileSurface({
   );
   const reviewComments = liveReviewCommentsByTarget[activeDraftKey] ?? EMPTY_REVIEW_COMMENTS;
   const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
+  const [queuedEditSessionState, setQueuedEditSessionState] = useState<QueuedEditSessionState>(() =>
+    syncQueuedEditSessions(
+      INITIAL_QUEUED_EDIT_SESSION_STATE,
+      activeDraftKey,
+      liveReviewCommentsByTarget,
+      sendingReviewCommentsByTarget,
+      isQueuedEditTargetKey,
+    ),
+  );
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
-    restoreThreadFileCommentAnnotations(liveReviewCommentsByTarget, relativePath, contents),
+    restoreThreadFileCommentAnnotations(
+      liveReviewCommentsByTarget,
+      relativePath,
+      contents,
+      queuedEditSessionState.activeSessions,
+    ),
   );
   const [sentCommentIds, setSentCommentIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
@@ -1392,6 +1409,16 @@ function EditableFileSurface({
   if (contentsChanged || liveCommentsChanged || sendingCommentsChanged || activeDraftKeyChanged) {
     let nextAnnotations = lineAnnotations;
     let nextSentCommentIds = sentCommentIds;
+    const nextQueuedEditSessionState = syncQueuedEditSessions(
+      queuedEditSessionState,
+      activeDraftKey,
+      liveReviewCommentsByTarget,
+      sendingReviewCommentsByTarget,
+      isQueuedEditTargetKey,
+    );
+    if (nextQueuedEditSessionState !== queuedEditSessionState) {
+      setQueuedEditSessionState(nextQueuedEditSessionState);
+    }
     if (activeDraftKeyChanged) {
       setSyncedActiveDraftKey(activeDraftKey);
     }
@@ -1438,6 +1465,7 @@ function EditableFileSurface({
       liveCommentsByTarget: liveReviewCommentsByTarget,
       sendingCommentsByTarget: sendingReviewCommentsByTarget,
       sentCommentIds: nextSentCommentIds,
+      queuedEditSessions: nextQueuedEditSessionState.activeSessions,
       relativePath,
       contents: contentsChanged ? contents : (editedContents ?? externalFile.contents),
       isQueuedEditTarget: isQueuedEditTargetKey,
@@ -1452,13 +1480,19 @@ function EditableFileSurface({
   const { ready: editable, onPostRender: onEditablePostRender } =
     useEditableAfterHighlight(externalFile);
   const editorRef = useRef<FileEditor | null>(null);
+  const lastDocumentVersionRef = useRef<{ doc: object; version: number } | null>(null);
   const editorOptions: EditorOptions<"file", FileCommentAnnotationGroup, undefined> = {
     onAttach: (editor) => {
       editorRef.current = editor;
+      const doc = editor.getEditState()?.document;
+      if (doc) {
+        lastDocumentVersionRef.current = { doc, version: doc.version };
+      }
       onEditorChange(editor);
     },
     onComplete: () => {
       editorRef.current = null;
+      lastDocumentVersionRef.current = null;
       onEditorChange(null);
     },
   };
@@ -1520,12 +1554,22 @@ function EditableFileSurface({
     editor,
     lineAnnotations: nextLineAnnotations,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
+    const editedText = editor.getEditState()?.document;
+    const previousDocVersion = lastDocumentVersionRef.current;
+    const isUndo =
+      editedText !== undefined &&
+      previousDocVersion !== null &&
+      previousDocVersion.doc === editedText &&
+      editedText.version < previousDocVersion.version;
+    if (editedText) {
+      lastDocumentVersionRef.current = { doc: editedText, version: editedText.version };
+    }
     // The editor uses one line ending throughout. Undoing back to the loaded text must
     // restore the original line endings, including mixed ones.
     const atBaseline = file.contents === editorBaseline;
     if (editedContents === null && atBaseline) {
       // A reload is an undoable edit that would autosave the previous file over it.
-      editor.getEditState()?.document?.clearHistory();
+      editedText?.clearHistory();
       return;
     }
     const nextContents = atBaseline ? externalFile.contents : file.contents;
@@ -1533,7 +1577,6 @@ function EditableFileSurface({
     setEditedContents(nextContents);
     setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, contents);
     changeFileSaveSession(saveTarget, nextContents);
-    const editedText = editor.getEditState()?.document;
     if (!nextLineAnnotations || !editedText) return;
     // The editor hands back the array it was given until an edit moves an annotation.
     const remapped =
@@ -1549,9 +1592,11 @@ function EditableFileSurface({
               liveCommentsByTarget: liveReviewCommentsByTarget,
               sendingCommentsByTarget: sendingReviewCommentsByTarget,
               sentCommentIds,
+              queuedEditSessions: queuedEditSessionState.activeSessions,
               relativePath,
               isQueuedEditTarget: isQueuedEditTargetKey,
             }),
+            { isUndo },
           );
     setLineAnnotations(remapped);
     reconcileTrackedCommentsToStore(remapped, editedText);
@@ -1607,13 +1652,20 @@ function EditableFileSurface({
     const ownerKey =
       resolveComposerDraftKey(useComposerDraftStore.getState(), composerDraftTarget) ??
       activeDraftKey;
+    const ownerSession = queuedEditSessionState.activeSessions.get(ownerKey);
     setLineAnnotations((current) => {
       const updated = current.map((annotation) => ({
         ...annotation,
         metadata: {
           entries: annotation.metadata.entries.map((annotationEntry) =>
             annotationEntry.kind === "draft" && annotationEntry.id === entryId
-              ? { ...annotationEntry, kind: "comment" as const, targetKey: ownerKey, text }
+              ? {
+                  ...annotationEntry,
+                  kind: "comment" as const,
+                  targetKey: ownerKey,
+                  ...(ownerSession !== undefined ? { queuedEditSession: ownerSession } : {}),
+                  text,
+                }
               : annotationEntry,
           ),
         },

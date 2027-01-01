@@ -10,6 +10,7 @@ import { buildFileReviewComment } from "~/reviewCommentContext";
 import {
   type FileCommentAnnotationEntry,
   type FileCommentLineAnnotation,
+  INITIAL_QUEUED_EDIT_SESSION_STATE,
   createRestoredFileCommentResolver,
   filterFileCommentAnnotations,
   promptFileCommentEntries,
@@ -17,6 +18,7 @@ import {
   remapFileCommentAnnotations,
   restoreFileCommentAnnotations,
   syncFileCommentAnnotations,
+  syncQueuedEditSessions,
 } from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
 import {
@@ -540,6 +542,228 @@ describe("file comment annotations", () => {
       group(3, draftEntry("draft", 3)),
       group(2, commentEntry("span", "main", 1, 2, "Span")),
     ]);
+  });
+
+  it("remaps reclaimed and submitted comments accurately across undo, redo, and undo again", () => {
+    const original = "one\ntwo\nthree\nfour\n";
+    const insertedTop = "\none\ntwo\nthree\nfour\n";
+    const insertTopChange = [
+      {
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+        start: 0,
+        end: 0,
+        text: "\n",
+      },
+    ];
+    const removeTopChange = [
+      {
+        range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } },
+        start: 0,
+        end: 1,
+        text: "",
+      },
+    ];
+
+    // Single-line reclaimed comment: Enter at top moved L2 -> L3, reclaimed onto queued-1.
+    const mainBefore = commentEntry("single-c", "main", 2, 2, "Single");
+    const editBefore = [group(2, mainBefore)];
+    const editAfter = [group(3, mainBefore)];
+    const reclaimedAtL3 = [
+      group(3, { ...commentEntry("single-c", "queued-1", 3, 3, "Single"), queuedEditSession: 1 }),
+    ];
+
+    const afterUndo = remapFileCommentAnnotations(
+      editBefore,
+      reclaimedAtL3,
+      removeTopChange,
+      editedDoc(original),
+      undefined,
+      { isUndo: true },
+    );
+    expect(afterUndo).toEqual([
+      group(2, { ...commentEntry("single-c", "queued-1", 2, 2, "Single"), queuedEditSession: 1 }),
+    ]);
+
+    const afterRedo = remapFileCommentAnnotations(
+      editAfter,
+      afterUndo,
+      insertTopChange,
+      editedDoc(insertedTop),
+      undefined,
+      { isUndo: false },
+    );
+    expect(afterRedo).toEqual([
+      group(3, { ...commentEntry("single-c", "queued-1", 3, 3, "Single"), queuedEditSession: 1 }),
+    ]);
+
+    const afterUndoAgain = remapFileCommentAnnotations(
+      editBefore,
+      afterRedo,
+      removeTopChange,
+      editedDoc(original),
+      undefined,
+      { isUndo: true },
+    );
+    expect(afterUndoAgain).toEqual([
+      group(2, { ...commentEntry("single-c", "queued-1", 2, 2, "Single"), queuedEditSession: 1 }),
+    ]);
+
+    // Multi-line reclaimed comment: L2-L3 shrunk by deleting L2, then undo -> redo -> undo.
+    const deletedL2 = "one\nthree\nfour\n";
+    const deleteL2Change = [
+      {
+        range: { start: { line: 1, character: 0 }, end: { line: 2, character: 0 } },
+        start: 4,
+        end: 8,
+        text: "",
+      },
+    ];
+    const restoreL2Change = [
+      {
+        range: { start: { line: 1, character: 0 }, end: { line: 1, character: 0 } },
+        start: 4,
+        end: 4,
+        text: "two\n",
+      },
+    ];
+    const rangeMainBefore = commentEntry("range-c", "main", 2, 3, "Span");
+    const rangeBefore = [group(3, rangeMainBefore)];
+    const rangeAfter = [group(2, rangeMainBefore)];
+    const reclaimedRange = [
+      group(2, { ...commentEntry("range-c", "queued-1", 2, 2, "Span"), queuedEditSession: 1 }),
+    ];
+
+    const rangeUndo = remapFileCommentAnnotations(
+      rangeBefore,
+      reclaimedRange,
+      restoreL2Change,
+      editedDoc(original),
+      undefined,
+      { isUndo: true },
+    );
+    expect(rangeUndo).toEqual([
+      group(3, { ...commentEntry("range-c", "queued-1", 2, 3, "Span"), queuedEditSession: 1 }),
+    ]);
+
+    const rangeRedo = remapFileCommentAnnotations(
+      rangeAfter,
+      rangeUndo,
+      deleteL2Change,
+      editedDoc(deletedL2),
+      undefined,
+      { isUndo: false },
+    );
+    expect(rangeRedo).toEqual([
+      group(2, { ...commentEntry("range-c", "queued-1", 2, 2, "Span"), queuedEditSession: 1 }),
+    ]);
+
+    const rangeUndoAgain = remapFileCommentAnnotations(
+      rangeBefore,
+      rangeRedo,
+      restoreL2Change,
+      editedDoc(original),
+      undefined,
+      { isUndo: true },
+    );
+    expect(rangeUndoAgain).toEqual([
+      group(3, { ...commentEntry("range-c", "queued-1", 2, 3, "Span"), queuedEditSession: 1 }),
+    ]);
+
+    // Submitted draft comment: draft on L2 -> Enter at top -> submit -> undo -> redo -> undo.
+    const draftBefore = draftEntry("submitted-d", 2);
+    const submittedAtL3 = [group(3, commentEntry("submitted-d", "main", 3, 3, "Submitted"))];
+    const submittedUndo = remapFileCommentAnnotations(
+      [group(2, draftBefore)],
+      submittedAtL3,
+      removeTopChange,
+      editedDoc(original),
+      undefined,
+      { isUndo: true },
+    );
+    expect(submittedUndo).toEqual([
+      group(2, commentEntry("submitted-d", "main", 2, 2, "Submitted")),
+    ]);
+
+    const submittedRedo = remapFileCommentAnnotations(
+      [group(3, draftBefore)],
+      submittedUndo,
+      insertTopChange,
+      editedDoc(insertedTop),
+      undefined,
+      { isUndo: false },
+    );
+    expect(submittedRedo).toEqual([
+      group(3, commentEntry("submitted-d", "main", 3, 3, "Submitted")),
+    ]);
+  });
+
+  it("rejects pre-cancel queued-edit undo snapshots after cancel and reopen via session tokens", () => {
+    const original = "one\ntwo\nthree\n";
+    const comment = buildFileReviewComment({
+      id: "queued-c",
+      filePath: "a.ts",
+      startLine: 2,
+      endLine: 2,
+      text: "Check two",
+      contents: original,
+    });
+
+    // Open session 1, cancel, reopen -> session 2.
+    const session1 = syncQueuedEditSessions(
+      INITIAL_QUEUED_EDIT_SESSION_STATE,
+      "queued-1",
+      { "queued-1": [comment] },
+      {},
+      isQueuedTarget,
+    );
+    expect(session1.activeSessions.get("queued-1")).toBe(1);
+
+    const afterCancel = syncQueuedEditSessions(session1, "main", {}, {}, isQueuedTarget);
+    expect(afterCancel.activeSessions.has("queued-1")).toBe(false);
+
+    const session2 = syncQueuedEditSessions(
+      afterCancel,
+      "queued-1",
+      { "queued-1": [comment] },
+      {},
+      isQueuedTarget,
+    );
+    expect(session2.activeSessions.get("queued-1")).toBe(2);
+
+    const snapshotFromSession1: FileCommentAnnotationEntry = {
+      ...commentEntry("queued-c", "queued-1", 2, 2, "Check two"),
+      queuedEditSession: 1,
+    };
+    // Same-session undo accepts the snapshot.
+    const resolveSession1 = createRestoredFileCommentResolver({
+      activeTargetKey: "queued-1",
+      liveCommentsByTarget: { "queued-1": [comment] },
+      sendingCommentsByTarget: {},
+      sentCommentIds: new Set(),
+      queuedEditSessions: session1.activeSessions,
+      relativePath: "a.ts",
+      isQueuedEditTarget: isQueuedTarget,
+    });
+    expect(resolveSession1(snapshotFromSession1)).toEqual(snapshotFromSession1);
+
+    // Reopened session 2 rejects the stale session-1 snapshot.
+    const resolveSession2 = createRestoredFileCommentResolver({
+      activeTargetKey: "queued-1",
+      liveCommentsByTarget: { "queued-1": [comment] },
+      sendingCommentsByTarget: {},
+      sentCommentIds: new Set(),
+      queuedEditSessions: session2.activeSessions,
+      relativePath: "a.ts",
+      isQueuedEditTarget: isQueuedTarget,
+    });
+    expect(resolveSession2(snapshotFromSession1)).toBeNull();
+
+    // Non-queued pre-reclaim sent comment still transfers cleanly and receives the current session.
+    const preReclaimSent = commentEntry("queued-c", "main", 2, 2, "Check two");
+    expect(resolveSession2(preReclaimSent)).toEqual({
+      ...commentEntry("queued-c", "queued-1", 2, 2, "Check two"),
+      queuedEditSession: 2,
+    });
   });
 });
 
