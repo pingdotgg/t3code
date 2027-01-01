@@ -25,7 +25,7 @@ it("keeps the Apple region override and hour cycle in the locale tag", () => {
 it.each([
   ["en", "en_US@rg=czzzzz", "en-CZ"],
   ["en", "cs-CZ-u-hc-h12", "en-CZ-u-hc-h12"],
-  ["pt-BR", "en-PT", "pt-BR"],
+  ["pt-BR", "en-PT-u-hc-h12", "pt-BR-u-hc-h12"],
   ["zh", "en-TW", "zh"],
 ] as const)("%s on a device set to %s formats as %s", (language, regionalLocale, formatting) => {
   expect(withSystemRegion(language, regionalLocale)).toBe(formatting);

@@ -66,12 +66,15 @@ export function withSystemRegion(
   language: string,
   regionalLocale: string | null | undefined,
 ): string {
-  // A Taiwan, Hong Kong or Macau region would switch our Simplified `zh` to Traditional.
-  if (!regionalLocale || language === "zh") return language;
+  if (!regionalLocale) return language;
   try {
     const { region, hourCycle } = new Intl.Locale(toSystemLocaleTag(regionalLocale));
-    if (!region || new Intl.Locale(language).region) return language;
-    return new Intl.Locale(language, { region, ...(hourCycle ? { hourCycle } : {}) }).toString();
+    // A Taiwan, Hong Kong or Macau region would switch our Simplified `zh` to Traditional.
+    const keepsRegion = language === "zh" || new Intl.Locale(language).region !== undefined;
+    return new Intl.Locale(language, {
+      ...(region && !keepsRegion ? { region } : {}),
+      ...(hourCycle ? { hourCycle } : {}),
+    }).toString();
   } catch {
     return language;
   }
