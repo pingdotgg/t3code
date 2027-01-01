@@ -118,6 +118,35 @@ it("starts on pages that require Trusted Types", () => {
   ).not.toBeNull();
 });
 
+it("finishes a region at the preview edge even when released outside", () => {
+  const root = startAnnotation();
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "r" }));
+  window.dispatchEvent(new PointerEvent("pointerdown", { clientX: 50, clientY: 50 }));
+  window.dispatchEvent(new PointerEvent("pointermove", { clientX: -5, clientY: 80, buttons: 1 }));
+  window.dispatchEvent(new PointerEvent("pointerup", { clientX: -10, clientY: 90 }));
+
+  const region = root.querySelector<HTMLElement>("[data-region-id]");
+  expect(region?.style.transform).toBe("translate(0px, 50px)");
+  expect(region?.style.width).toBe("50px");
+});
+
+it("accepts WSLg pen moves during a mouse stroke but isolates a second press", () => {
+  const root = startAnnotation();
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "d" }));
+  const mouse = { pointerId: 1, pointerType: "mouse" };
+  const pen = { pointerId: 2, pointerType: "pen", buttons: 1, clientX: 40, clientY: 50 };
+  window.dispatchEvent(new PointerEvent("pointerdown", mouse));
+  window.dispatchEvent(new PointerEvent("pointermove", pen));
+  const second = { ...pen, pointerId: 3, clientX: 90, bubbles: true, cancelable: true };
+  const down = document.body.dispatchEvent(new PointerEvent("pointerdown", second));
+  window.dispatchEvent(new PointerEvent("pointermove", second));
+  const up = document.body.dispatchEvent(new PointerEvent("pointerup", { ...second, buttons: 0 }));
+  window.dispatchEvent(new PointerEvent("pointerup", mouse));
+
+  expect([down, up]).toEqual([false, false]);
+  expect(root.querySelector("[data-stroke-id] path")?.getAttribute("d")).toBe("M 0 0 L 40 50");
+});
+
 it("keeps the tool while typing a tool key in the comment", () => {
   const shadowRoot = startAnnotation();
   const comment = shadowRoot.querySelector("textarea");

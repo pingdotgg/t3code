@@ -1045,8 +1045,11 @@ function startAnnotation(
     group: SVGGElement;
     path: SVGPathElement;
   };
+  const pressedPens = new Set<number>();
   let drag: {
     pointerId: number;
+    pointerType: string;
+    capture: Element | null;
     start: PreviewAnnotationPoint;
     stroke?: ActiveStroke;
   } | null = null;
@@ -1090,11 +1093,11 @@ function startAnnotation(
 
   const cancelDrag = (): void => {
     if (!drag) return;
-    const { pointerId, stroke } = drag;
+    const { pointerId, capture, stroke } = drag;
     drag = null;
     stroke?.group.remove();
     marqueeBox.style.display = "none";
-    if (host.hasPointerCapture(pointerId)) host.releasePointerCapture(pointerId);
+    if (capture?.hasPointerCapture(pointerId)) capture.releasePointerCapture(pointerId);
   };
 
   const setTool = (next: AnnotationTool): void => {
@@ -1689,39 +1692,33 @@ function startAnnotation(
     return candidates.length;
   };
 
-  // A captured pointer can move beyond the guest without firing pointerout.
-  const outsidePreview = (event: PointerEvent): boolean =>
-    event.clientX < 0 ||
-    event.clientY < 0 ||
-    event.clientX >= window.innerWidth ||
-    event.clientY >= window.innerHeight;
+  const dragPoint = (event: PointerEvent): PreviewAnnotationPoint => ({
+    x: Math.max(0, Math.min(event.clientX, window.innerWidth)),
+    y: Math.max(0, Math.min(event.clientY, window.innerHeight)),
+  });
 
   const onPointerMove = (event: PointerEvent): void => {
-    if (drag) {
-      if (event.pointerId !== drag.pointerId) return;
-      if ((event.buttons & 1) === 0 || outsidePreview(event)) return cancelDrag();
-    } else if (isAnnotationNode(event.target as Element)) {
-      clearHoverOutline();
-      return;
-    }
-    if (tool === "select") {
+    if (tool === "select" && !isAnnotationNode(event.target as Element)) {
       hoverPoint = { x: event.clientX, y: event.clientY };
       paintHoverOutline();
       return;
     }
-    clearHoverOutline();
-    if (!drag) return;
+    if (!drag) return clearHoverOutline();
+    // WSLg reports mouse moves as a pen with a different id and no press of its own.
+    const primaryDown = (event.buttons & 1) !== 0;
+    const wslPenMove =
+      primaryDown &&
+      drag.pointerType === "mouse" &&
+      event.pointerType === "pen" &&
+      !pressedPens.has(event.pointerId);
+    if (event.pointerId !== drag.pointerId && !wslPenMove) return;
+    if (!primaryDown) return cancelDrag();
+    const point = dragPoint(event);
     const { start: dragStart, stroke: activeStroke } = drag;
     if (!activeStroke) {
-      positionBox(
-        marqueeBox,
-        normalizeRect(dragStart.x, dragStart.y, event.clientX, event.clientY),
-      );
+      positionBox(marqueeBox, normalizeRect(dragStart.x, dragStart.y, point.x, point.y));
     } else {
-      const closedPath = addStrokePoint(activeStroke.geometry, {
-        x: event.clientX,
-        y: event.clientY,
-      });
+      const closedPath = addStrokePoint(activeStroke.geometry, point);
       activeStroke.target.bounds = strokeBounds(activeStroke.geometry, activeStroke.target.width);
       if (closedPath !== null) {
         activeStroke.path.setAttribute("d", closedPath);
@@ -1734,11 +1731,14 @@ function startAnnotation(
   };
 
   const onPointerDown = (event: PointerEvent): void => {
+    const { pointerId, pointerType } = event;
+    if (pointerType === "pen") pressedPens.add(pointerId);
     if (event.button !== 0) return;
-    if (drag?.pointerId === event.pointerId) cancelDrag();
-    if (drag || isAnnotationNode(event.target as Element)) return;
+    if (drag?.pointerId === pointerId) cancelDrag();
+    if (isAnnotationNode(event.target as Element)) return;
     event.preventDefault();
     event.stopPropagation();
+    if (drag) return;
     if (tool === "select") {
       const target = pickFromPoint(event.clientX, event.clientY);
       if (target) toggleSelected(target, event.shiftKey);
@@ -1749,8 +1749,10 @@ function startAnnotation(
       return;
     }
     const dragStart = { x: event.clientX, y: event.clientY };
-    if (event.isTrusted) host.setPointerCapture(event.pointerId);
-    drag = { pointerId: event.pointerId, start: dragStart };
+    // Capture retargets the click too. Keep it on the page so onClick suppresses it.
+    const capture = event.isTrusted ? document.documentElement : null;
+    capture?.setPointerCapture(pointerId);
+    drag = { pointerId, pointerType, capture, start: dragStart };
     if (tool === "draw") {
       const geometry = startStroke(dragStart);
       const stroke: PreviewAnnotationStrokeTarget = {
@@ -1777,14 +1779,16 @@ function startAnnotation(
   };
 
   const onPointerUp = (event: PointerEvent): void => {
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    if (outsidePreview(event)) return cancelDrag();
-    const { start: dragStart, stroke } = drag;
-    drag = null;
+    pressedPens.delete(event.pointerId);
+    if (!drag || isAnnotationNode(event.target as Element)) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.pointerId !== drag.pointerId) return;
+    const { start: dragStart, stroke } = drag;
+    drag = null;
     if (!stroke) {
-      const rect = normalizeRect(dragStart.x, dragStart.y, event.clientX, event.clientY);
+      const point = dragPoint(event);
+      const rect = normalizeRect(dragStart.x, dragStart.y, point.x, point.y);
       marqueeBox.style.display = "none";
       if (isUsableRect(rect)) {
         const found = selectElementsInRect(rect);
@@ -1851,18 +1855,18 @@ function startAnnotation(
   });
 
   const onPointerCancel = (event: PointerEvent): void => {
+    if (event.type === "pointercancel") pressedPens.delete(event.pointerId);
     if (drag?.pointerId === event.pointerId) cancelDrag();
   };
   const onPointerOut = (event: PointerEvent): void => {
-    if (event.relatedTarget !== null) return;
-    onPointerCancel(event);
-    clearHoverOutline();
+    if (event.relatedTarget === null) clearHoverOutline();
   };
 
   const onWindowFocus = (): void => {
     if (editor.style.display !== "none") sendVoice("focus");
   };
   const onWindowBlur = (): void => {
+    pressedPens.clear();
     cancelDrag();
     sendVoice("blur");
     clearHoverOutline();
