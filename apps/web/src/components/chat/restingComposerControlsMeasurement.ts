@@ -25,7 +25,7 @@ function providerModelPickerNaturalWidth(picker: HTMLElement): number {
   const style = getComputedStyle(picker);
   let hiddenLabelWidth = 0;
   for (const label of picker.querySelectorAll<HTMLElement>(
-    "[data-chat-provider-model-picker-label], [data-composer-control-label]",
+    "[data-chat-provider-model-picker-label], [data-composer-control-label], [data-composer-effort-suffix]",
   )) {
     // A label with its own max width, such as a long model name, never grows past it.
     const labelMaxWidth = Number.parseFloat(getComputedStyle(label).maxWidth);
