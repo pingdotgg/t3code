@@ -95,11 +95,11 @@ export const make = Effect.gen(function* () {
     invoke: (
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
-      backupMessage?: string,
+      backupInput?: { readonly message: string; readonly cwd: string },
     ) => Effect.Effect<A, TextGenerationError>,
     naming?: Pick<
       BranchNameGenerationInput,
-      "resolveNamingBackup" | "cwd" | "message" | "responseTimeout"
+      "resolveNamingBackup" | "cwd" | "message" | "responseTimeout" | "backupCwd"
     > & { readonly instructions?: string | undefined },
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
@@ -117,22 +117,29 @@ export const make = Effect.gen(function* () {
         (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
       );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const sources = naming?.resolveNamingBackup ? yield* currentUsageSources : [];
-    const spentHub = (choice: ModelSelection) =>
-      UsageLimitSources.hubPoolExhausted(
-        snapshots.find((provider) => provider.instanceId === choice.instanceId),
-        sources,
-        choice.model,
-        now,
+    const spentHub = Effect.fnUntraced(function* (
+      provider: ServerProvider | undefined,
+      model: string,
+    ) {
+      return UsageLimitSources.hubPoolExhausted(
+        provider,
+        yield* currentUsageSources,
+        model,
+        DateTime.toEpochMillis(yield* DateTime.now),
       );
-    const resolveBackup = naming?.resolveNamingBackup;
-    if (naming && resolveBackup && sources.length > 0) {
+    });
+    const lookup = naming?.resolveNamingBackup;
+    if (naming && lookup) {
       naming = {
         ...naming,
-        resolveNamingBackup: (failure) =>
-          resolveBackup(failure).pipe(
-            Effect.map((target) => (target && !spentHub(target) ? target : undefined)),
-          ),
+        resolveNamingBackup: Effect.fnUntraced(function* (failure: TextGenerationError) {
+          const target = yield* lookup(failure);
+          if (!target) return undefined;
+          const instance = yield* registry.getInstance(target.instanceId);
+          if (!instance || (yield* spentHub(yield* instance.snapshot.getSnapshot, target.model)))
+            return undefined;
+          return target;
+        }),
       };
     }
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
@@ -184,43 +191,46 @@ export const make = Effect.gen(function* () {
         naming.instructions?.trim()
       )
         return yield* failure;
-      const target = yield* naming.resolveNamingBackup(failure);
-      // An explicit provider option can route a shared ACP model to another account.
-      if (
-        !target ||
-        target.instanceId === selection.instanceId ||
-        target.options?.some((option) => option.id === "provider")
-      )
-        return yield* failure;
-      // The model slug can select an upstream account within the thread's provider.
-      const backup = Effect.gen(function* () {
-        const settings = yield* settingsForFallback;
-        if (!resolveProjectProviderInstanceEnabled(settings, projectId ?? null, target.instanceId))
-          return yield* failure;
-        const instance = yield* registry.getInstance(target.instanceId);
-        if (!instance) return yield* failure;
-        const provider = yield* instance.snapshot.getSnapshot;
-        if (!eligible(provider, target.model, DateTime.toEpochMillis(yield* DateTime.now)))
-          return yield* failure;
-        // Title helpers can run outside the checkout and use a different login from the run.
+      const resolveBackup = naming.resolveNamingBackup;
+      const attempt = Effect.gen(function* () {
+        // Wait outside the installation gate. Setup may change the provider or disable it.
+        const cwd = naming.backupCwd ? yield* naming.backupCwd : naming.cwd;
+        const target = yield* resolveBackup(failure);
+        // An explicit provider option can route a shared ACP model to another account.
         if (
-          operation === "generateThreadTitle" &&
-          instance.usageLimitKeyForCwd &&
-          (yield* instance.usageLimitKeyForCwd(naming.cwd))
+          !target ||
+          target.instanceId === selection.instanceId ||
+          target.options?.some((option) => option.id === "provider")
         )
           return yield* failure;
-        return yield* invoke(
-          instance.textGeneration,
-          {
-            instanceId: target.instanceId,
-            model: target.model,
-          },
-          text,
-        ).pipe(Effect.provideService(TextGenerationOperations.RequireExactModel, true));
-      });
-      const attempt = installationGate
-        .execute(target.instanceId, backup)
-        .pipe(Effect.mapError(() => failure));
+        return yield* installationGate.execute(
+          target.instanceId,
+          Effect.gen(function* () {
+            const settings = yield* settingsForFallback;
+            if (
+              !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, target.instanceId)
+            )
+              return yield* failure;
+            const instance = yield* registry.getInstance(target.instanceId);
+            if (!instance) return yield* failure;
+            const provider = yield* instance.snapshot.getSnapshot;
+            if (!eligible(provider, target.model, DateTime.toEpochMillis(yield* DateTime.now)))
+              return yield* failure;
+            // The instance snapshot cannot confirm a checkout-specific allowance.
+            if (
+              operation === "generateThreadTitle" &&
+              instance.usageLimitKeyForCwd &&
+              (yield* instance.usageLimitKeyForCwd(cwd))
+            )
+              return yield* failure;
+            return yield* invoke(
+              instance.textGeneration,
+              { instanceId: target.instanceId, model: target.model },
+              { message: text, cwd },
+            ).pipe(Effect.provideService(TextGenerationOperations.RequireExactModel, true));
+          }),
+        );
+      }).pipe(Effect.mapError(() => failure));
       // The initial title worker already bounds the entire job. A branch has its own budget.
       if (!naming.responseTimeout) return yield* attempt;
       const remaining =
@@ -252,7 +262,13 @@ export const make = Effect.gen(function* () {
       // Another instance first; the rejected instance's other models only when none qualifies.
       selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
     }
-    if (naming?.resolveNamingBackup && spentHub(selection)) {
+    if (
+      naming?.resolveNamingBackup &&
+      (yield* spentHub(
+        snapshots.find((provider) => provider.instanceId === selection.instanceId),
+        selection.model,
+      ))
+    ) {
       return yield* tryThreadModel(
         new TextGenerationError({
           operation,
@@ -313,19 +329,21 @@ export const make = Effect.gen(function* () {
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection, backupMessage) =>
-          Effect.gen(function* () {
-            yield* Deferred.succeed(admitted, undefined);
-            if (!backupMessage)
-              return yield* service.generateBranchName({ ...input, modelSelection });
-            return yield* service.generateBranchName({
-              cwd: input.backupCwd ? yield* input.backupCwd : input.cwd,
-              message: backupMessage,
-              modelSelection,
-              naming: input.naming,
-              responseTimeout: input.responseTimeout,
-            });
-          }),
+        (service, modelSelection, backupInput) =>
+          Deferred.succeed(admitted, undefined).pipe(
+            Effect.andThen(
+              service.generateBranchName(
+                backupInput
+                  ? {
+                      ...backupInput,
+                      modelSelection,
+                      naming: input.naming,
+                      responseTimeout: input.responseTimeout,
+                    }
+                  : { ...input, modelSelection },
+              ),
+            ),
+          ),
         input.naming?.mode === "custom"
           ? { ...input, instructions: input.naming.instructions }
           : input,
@@ -355,15 +373,11 @@ export const make = Effect.gen(function* () {
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
-        (textGeneration, modelSelection, backupMessage) =>
+        (textGeneration, modelSelection, backupInput) =>
           Effect.gen(function* () {
             // Fetched issue bodies and other threads’ history can be private to the primary.
-            if (backupMessage)
-              return yield* textGeneration.generateThreadTitle({
-                cwd: input.cwd,
-                message: backupMessage,
-                modelSelection,
-              });
+            if (backupInput)
+              return yield* textGeneration.generateThreadTitle({ ...backupInput, modelSelection });
             const linkedContext =
               input.linkedContext ??
               (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
