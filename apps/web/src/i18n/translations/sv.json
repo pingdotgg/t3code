@@ -10367,7 +10367,7 @@
   "d368f8bcfca38fdd": "Anpassade instruktioner för commits och pull requests",
   "dbfe853f1c951250": "Lägg till fliken Guide i pull requests. En agent förklarar ändringarna och pekar ut beslut som behöver granskas.",
   "1376d0133ea47960": "Granskningsguider",
-  "d5369c73812d6bce": "Måste vara en kodagent: den läser pull requesten i många steg. Av använder skrivmodellen, eller Codex eller Claude om den modellen är en textgenerator.",
+  "3340b7dfee1a3a28": "Måste vara en kodagent: den läser pull requesten i många steg. Av använder skrivmodellen, eller Codex, Claude eller Grok Build om den modellen är en textgenerator.",
   "dec43e2a35a7a286": "Modell för granskningsguider",
   "6250776b73dd2d26": "Modellen för granskningsguider sparades inte",
   "74892f6cb1b355a4": "Använd en separat modell för granskningsguider",
