@@ -18792,10 +18792,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const wakeStart = drained.findLast((entry) => isClaudeRootTurnFrame(entry));
                 const wakeSource =
                   wakeStart === undefined ? undefined : bufferedWakeSources.get(wakeStart);
+                // Claude starts no turn for a workflow the user stopped, unlike for a stopped agent.
+                const onlyStoppedWorkflows = drained.every(
+                  (entry) =>
+                    entry.type === "system" &&
+                    entry.subtype === "task_notification" &&
+                    entry.status === "stopped" &&
+                    workflowStops.has(entry.task_id),
+                );
                 if (
                   wakeAbsorbed ||
                   (!context.nativeWakeStarted &&
-                    (hasOpaqueTaskNotification || (querySession.streamEnded && !turnInput.resume)))
+                    (hasOpaqueTaskNotification ||
+                      ((onlyStoppedWorkflows || querySession.streamEnded) && !turnInput.resume)))
                 ) {
                   const completedAt = yield* DateTime.now;
                   yield* finalizeActiveTurn({ context, status: "completed", completedAt });
