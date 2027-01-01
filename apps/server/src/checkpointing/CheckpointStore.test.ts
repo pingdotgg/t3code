@@ -121,6 +121,17 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
       expect(yield* checkpointStore.isGitRepository(nested)).toBe(true);
     }),
   );
+  it.effect("fails for a repository Git cannot read, which detection shows as none", () =>
+    Effect.gen(function* () {
+      const tmp = yield* makeTmpDir();
+      yield* writeTextFile(NodePath.join(tmp, ".git"), "not a gitfile");
+      const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+      const checkpointStore = yield* CheckpointStore.CheckpointStore;
+      expect(yield* registry.detect({ cwd: tmp })).toBeNull();
+      const error = yield* Effect.flip(checkpointStore.isGitRepository(tmp));
+      expect(error._tag).toBe("VcsProcessExitError");
+    }),
+  );
   describe("diffCheckpoints", () => {
     it.effect("returns full oversized checkpoint diffs without truncation", () =>
       Effect.gen(function* () {
@@ -683,6 +694,11 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         const copy = { cwd: tmp, fromCheckpointRef: captured };
 
         yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: captured });
+        yield* checkpointStore.markCheckpointScope({
+          cwd: tmp,
+          checkpointRef: captured,
+          markRef: ref("mark"),
+        });
         yield* checkpointStore.captureHeadCheckpoint({ cwd: tmp, checkpointRef: ref("2"), head });
         expect(
           yield* checkpointStore.copyCheckpointRef({ ...copy, toCheckpointRef: ref("3") }),
@@ -695,7 +711,7 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
         ).toBe(true);
         yield* checkpointStore.deleteCheckpointRefs({
           cwd: tmp,
-          checkpointRefs: [captured, ref("2")],
+          checkpointRefs: [captured, ref("2"), ref("mark")],
         });
         // An invalid name aborts the batch, so the others are deleted one by one.
         yield* checkpointStore.deleteCheckpointRefs({

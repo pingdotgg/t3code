@@ -140,6 +140,7 @@ interface LastRead {
   readonly pending?: PendingRemarks;
   readonly deferredThrough?: number;
   readonly at: number;
+  readonly detailAt: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
   readonly pendingChecks?: string;
@@ -179,7 +180,6 @@ type WatchEndReason =
   | "comment-limit"
   | "settled"
   | "moved"
-  | "subagent"
   | "stopped";
 
 interface WatchLife {
@@ -213,6 +213,9 @@ const snapshotFingerprint = ({ link }: WatchTarget) => {
         snapshot.isDraft,
       ].join(" ");
 };
+
+const savedAsEnded = ({ snapshot }: ThreadPullRequestLink) =>
+  snapshot !== null && snapshot.state !== "open";
 
 const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
   checks
@@ -254,6 +257,9 @@ function planRead(
       activity ||
       checksDue ||
       last.status !== fingerprint.status ||
+      (fingerprint.checksTruncated === true &&
+        now - last.detailAt >= QUIET_REREAD_MS &&
+        group.targets.some(({ watch }) => watch.failedAttemptIds !== undefined)) ||
       (last.inFlight && fingerprint.coversDetail !== true),
     activity,
   };
@@ -270,6 +276,7 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.startedAt === right.startedAt &&
     left.headSha === right.headSha &&
     left.failedChecks.join("\n") === right.failedChecks.join("\n") &&
+    (left.failedAttemptIds ?? []).join("\n") === (right.failedAttemptIds ?? []).join("\n") &&
     left.passed === right.passed &&
     left.passedChecks.join("\n") === right.passedChecks.join("\n") &&
     (left.owedChecks ?? []).join("\n") === (right.owedChecks ?? []).join("\n") &&
@@ -533,9 +540,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ),
   );
 
-  /** Wakes the current pass found, sent by `sendHeld` once every read of the pass is done. */
-  let held: Array<HeldWake> = [];
-  const hold = (wake: HeldWake) => Effect.sync(() => void held.push(wake));
+  /** Wakes the current pass found, by thread. */
+  const held = new Map<string, Array<HeldWake>>();
+  const hold = (wake: HeldWake) =>
+    Effect.sync(() => {
+      const threadId = wake.target.thread.id;
+      held.set(threadId, [...(held.get(threadId) ?? []), wake]);
+    });
 
   const sendOne = (item: HeldWake) =>
     record(item.target, item.next, item.wake, item.endedWatch).pipe(
@@ -593,28 +604,44 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
   });
 
-  const sendHeld = Effect.suspend(() => {
-    const byThread = new Map<string, Array<HeldWake>>();
-    for (const item of held) {
-      byThread.set(item.target.thread.id, [...(byThread.get(item.target.thread.id) ?? []), item]);
-    }
-    held = [];
-    return Effect.forEach(
-      byThread.values(),
-      ([first, ...rest]) =>
-        rest.length === 0
-          ? sendOne(first!)
-          : // A watch that ended or moved during the pass fails the whole command; each then
-            // goes on its own, as the orchestrator decides for it alone.
-            sendTogether([first!, ...rest]).pipe(
-              Effect.catchCauseIf(
-                (cause) => !Cause.hasInterruptsOnly(cause),
-                () => Effect.forEach([first!, ...rest], sendOne, { discard: true }),
-              ),
+  const sendHeld = (threadId: string) =>
+    Effect.suspend(() => {
+      const [first, ...rest] = held.get(threadId) ?? [];
+      held.delete(threadId);
+      if (first === undefined) return Effect.void;
+      return rest.length === 0
+        ? sendOne(first)
+        : // A watch that ended or moved during the pass fails the whole command; each then
+          // goes on its own, as the orchestrator decides for it alone.
+          sendTogether([first, ...rest]).pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              () => Effect.forEach([first, ...rest], sendOne, { discard: true }),
             ),
-      { discard: true },
-    );
-  });
+          );
+    });
+
+  /** Sends a thread's held wakes once the last group it watches is read, whatever others wait on. */
+  const sendHeldAfterReads = (groups: ReadonlyArray<WatchGroup>) => {
+    const threadIdsOf = (group: WatchGroup) =>
+      new Set(group.targets.map(({ thread }) => thread.id));
+    const unread = new Map<string, number>();
+    for (const group of groups) {
+      for (const threadId of threadIdsOf(group)) {
+        unread.set(threadId, (unread.get(threadId) ?? 0) + 1);
+      }
+    }
+    return (group: WatchGroup) =>
+      Effect.forEach(
+        threadIdsOf(group),
+        (threadId) => {
+          const left = (unread.get(threadId) ?? 0) - 1;
+          unread.set(threadId, left);
+          return left === 0 ? sendHeld(threadId) : Effect.void;
+        },
+        { discard: true },
+      );
+  };
 
   const finished = (
     groupKey: string,
@@ -649,9 +676,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       ? "moved"
       : thread.settledOverride === "settled" || thread.settledAt !== null
         ? "settled"
-        : thread.lineage.relationshipToParent === "subagent"
-          ? "subagent"
-          : undefined;
+        : undefined;
 
   const eachTarget = <E>(
     group: WatchGroup,
@@ -872,6 +897,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     lastReads.set(group.key, {
       ...(pending && { pending }),
       ...(deferredThrough !== undefined && { deferredThrough }),
+      detailAt: now,
       at:
         plan.activity || last === undefined
           ? (threadTails.get(group.key)?.fetchedAt ?? now)
@@ -958,20 +984,23 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     passes.withPermit(inBackgroundVcs(effect));
 
   // Each trigger names its own span.
-  const pass = Effect.fnUntraced(function* (trigger: "sweep" | "checks" | { pullRequest: string }) {
+  const pass = Effect.fnUntraced(function* (
+    trigger: "sweep" | "checks" | "ended" | { pullRequest: string },
+  ) {
     if (
       trigger === "checks" &&
       !lastReads.values().some((read) => read.pendingChecks !== undefined)
     ) {
       return;
     }
-    held = [];
+    held.clear();
     const threads = yield* projections.getThreadsWithPullRequests(undefined, {
       watchCandidatesOnly: true,
     });
     const targets = threads.flatMap((thread) =>
       visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
         link.watch === undefined ||
+        (trigger === "ended" && !savedAsEnded(link)) ||
         (typeof trigger === "object" && threadPullRequestKeyOf(link) !== trigger.pullRequest)
           ? []
           : [{ thread, link, watch: link.watch }],
@@ -1029,18 +1058,19 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         ),
       { discard: true },
     );
+    const groupRead = sendHeldAfterReads(groups);
     if (trigger === "checks") {
-      yield* Effect.forEach(
+      return yield* Effect.forEach(
         groups,
         (group) =>
           pollChecks(group).pipe(
             Effect.catchCause(
               logFailure("pull request watch checks failed", { pullRequest: group.key }),
             ),
+            Effect.andThen(groupRead(group)),
           ),
         { concurrency: GROUP_READS, discard: true },
       );
-      return yield* sendHeld;
     }
     // Every fingerprint is asked for at once so the host can batch them, and each group reads
     // as soon as its own answer lands rather than waiting on the slowest host.
@@ -1077,10 +1107,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
                   ),
                 ),
           ),
+          Effect.andThen(groupRead(group)),
         ),
       { concurrency: "unbounded", discard: true },
     );
-    yield* sendHeld;
   }, runPass);
 
   const sweepPass = pass("sweep").pipe(
@@ -1226,6 +1256,28 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         );
         return Effect.forEach(new Set(unread), readOnChange, { discard: true });
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
+    );
+    // The sidebar shows a merge or close once the sync saves it, so its wake must not wait for a
+    // sweep. The layers of a merged stack are saved moments apart and share one wake.
+    yield* forkParked(
+      engine.streamReactorEvents("lifecycle").pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "thread.pull-request-link-updated" &&
+            event.payload.watch !== undefined &&
+            savedAsEnded(event.payload),
+        ),
+        Stream.debounce("1 second"),
+        Stream.runForEach(() =>
+          pullRequests
+            .withSharedProjectReads(pass("ended"))
+            .pipe(
+              Effect.catchCause(logFailure("pull request watch ended pass failed", {})),
+              Effect.withSpan("PullRequestWatchReactor.ended"),
+            ),
+        ),
+        Effect.catchCause(logFailure("pull request watch ended stream failed", {})),
+      ),
     );
     yield* forkParked(
       pullRequests

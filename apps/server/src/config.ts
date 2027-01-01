@@ -9,6 +9,7 @@ import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import type { OtlpEndpointSource } from "@t3tools/contracts/server";
+import { sweepStaleAtomicWriteDirectories } from "@t3tools/shared/atomicWrite";
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
 import {
@@ -228,6 +229,13 @@ export const ensureServerDirectories = Effect.fn(function* (derivedPaths: Server
   });
   if (swept.deleted > 0) {
     yield* Effect.logInfo("Removed expired attachment uploads.", { deleted: swept.deleted });
+  }
+
+  for (const directory of [derivedPaths.stateDir, derivedPaths.providerStatusCacheDir]) {
+    const { deleted } = yield* sweepStaleAtomicWriteDirectories(directory);
+    if (deleted > 0) {
+      yield* Effect.logInfo("Removed abandoned atomic-write folders.", { directory, deleted });
+    }
   }
 });
 

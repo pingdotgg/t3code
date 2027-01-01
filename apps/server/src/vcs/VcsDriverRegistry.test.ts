@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 
@@ -73,8 +74,10 @@ describe("VcsDriverRegistry", () => {
 
       yield* Effect.gen(function* () {
         const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+        const checkpointStore = yield* CheckpointStore.CheckpointStore;
         assert.equal(yield* registry.detect({ cwd }), null);
         assert.equal(yield* registry.detect({ cwd }), null);
+        assert.equal(yield* checkpointStore.isGitRepository(cwd), false);
         assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 1);
 
         yield* fs.makeDirectory(path.join(repoDir, ".git"));
@@ -92,7 +95,11 @@ describe("VcsDriverRegistry", () => {
         assert.equal(foreground?.repository.rootPath, repoDir);
         assert.equal((yield* registry.resolve({ cwd })).repository.rootPath, repoDir);
         assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 3);
-      }).pipe(Effect.provide(makeDiskBackedLayer(repoDir, calls)));
+      }).pipe(
+        Effect.provide(
+          CheckpointStore.layer.pipe(Layer.provideMerge(makeDiskBackedLayer(repoDir, calls))),
+        ),
+      );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

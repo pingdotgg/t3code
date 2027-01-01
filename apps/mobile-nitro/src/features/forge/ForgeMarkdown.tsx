@@ -38,6 +38,15 @@ import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
+import {
+  InlineResolvedMarkdown,
+  type InlineAssetEntry,
+} from "../markdown/InlineResolvedMarkdown.tsx";
+import {
+  markdownReferenceDefinitions,
+  markdownParts,
+  extractInlineMarkdownImageUrls,
+} from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
@@ -51,28 +60,6 @@ import { openImagePreview } from "../files/openImagePreview.ts";
 
 const WEB_URL = /^(?:https?:)?\/\//i;
 const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
-
-/** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
-function findMarkdownReferenceDefinitions(markdown: string): string[] {
-  if (!markdown.includes("]:")) return [];
-  const definitions: string[] = [];
-  let fence: string | null = null;
-  for (const line of markdown.split(/\r?\n/u)) {
-    const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line);
-    if (fenceMatch !== null) {
-      const marker = fenceMatch[1]!;
-      if (fence === null) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
-      continue;
-    }
-    if (fence !== null) continue;
-    const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
-    if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
-      definitions.push(stripped.trim());
-    }
-  }
-  return definitions;
-}
 
 export const ForgeMediaContext = createContext<ForgeMediaLocation | null>(null);
 
@@ -239,7 +226,7 @@ function ForgeMediaAttachment(props: {
   if (kind === null) {
     return (
       <Pressable onPress={() => openUrl(props.url)} layout={{ paddingTop: 2, paddingBottom: 2 }}>
-        <Text fontSize={14} color={theme.primary} numberOfLines={1} iosRenderer="label">
+        <Text fontSize={14} color={theme.primaryText} numberOfLines={1} iosRenderer="label">
           {name}
         </Text>
       </Pressable>
@@ -340,7 +327,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
 
   const expanded = useMemo(() => expandGithubEmojiAliasesInMarkdown(props.text), [props.text]);
   const segments = useMemo(
-    () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),
+    () => splitPullRequestBody(expanded, markdownReferenceDefinitions, resolveUrl),
     [expanded, resolveUrl],
   );
   const gallery = useMemo(() => collectGalleryItems(segments, location), [segments, location]);
@@ -361,20 +348,46 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     [location, gallery, resolveUrl],
   );
 
-  const renderSegments = (list: ReadonlyArray<PullRequestBodySegment>) =>
-    list.map((segment) => {
-      if (segment.kind === "markdown") {
+  const renderMarkdown = (segment: Extract<PullRequestBodySegment, { kind: "markdown" }>) => {
+    const markdown = {
+      variant: "forge" as const,
+      text: segment.text,
+      onLinkPress,
+      onTaskListItemPress: props.onTaskListItemPress,
+      renderImage,
+    };
+    if (location && segment.text.includes("![")) {
+      const assets = new Map<string, InlineAssetEntry>();
+      for (const part of markdownParts(segment.text)) {
+        if (part.kind !== "markdown") continue;
+        for (const href of extractInlineMarkdownImageUrls(part.text, { includeLinked: true })) {
+          const source = forgeMediaSource(resolveUrl(href), location);
+          if ("resource" in source)
+            assets.set(href, { href, resource: source.resource, srcFragment: "" });
+        }
+      }
+      if (assets.size > 0) {
         return (
-          <Markdown
-            key={segment.id}
-            variant="forge"
-            text={segment.text}
-            onLinkPress={onLinkPress}
-            onTaskListItemPress={props.onTaskListItemPress}
-            renderImage={renderImage}
+          <InlineResolvedMarkdown
+            key={JSON.stringify([
+              location.environmentId,
+              location.cwd,
+              location.repository,
+              segment.id,
+            ])}
+            environmentId={location.environmentId}
+            inlineAssets={Array.from(assets.values())}
+            {...markdown}
           />
         );
       }
+    }
+    return <Markdown key={segment.id} {...markdown} />;
+  };
+
+  const renderSegments = (list: ReadonlyArray<PullRequestBodySegment>) =>
+    list.map((segment) => {
+      if (segment.kind === "markdown") return renderMarkdown(segment);
       if (segment.kind === "attachment") {
         return (
           <ForgeMediaAttachment
@@ -411,15 +424,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     });
 
   if (segments.length === 1 && segments[0]?.kind === "markdown") {
-    return (
-      <Markdown
-        variant="forge"
-        text={segments[0].text}
-        onLinkPress={onLinkPress}
-        onTaskListItemPress={props.onTaskListItemPress}
-        renderImage={renderImage}
-      />
-    );
+    return renderMarkdown(segments[0]);
   }
 
   return <View layout={{ gap: 10 }}>{renderSegments(segments)}</View>;

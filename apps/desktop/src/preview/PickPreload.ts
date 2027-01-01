@@ -43,6 +43,7 @@ import {
   ELEMENT_PICKED_CHANNEL,
   HUMAN_INPUT_CHANNEL,
   POINTER_DOWN_HOST_CHANNEL,
+  REPORT_FOCUS_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
   RECORDING_POINTER_CHANNEL,
@@ -223,6 +224,30 @@ const reportHumanKeyInput = (event: KeyboardEvent): void => {
 
 window.addEventListener("pointerdown", reportHumanPointerInput, true);
 window.addEventListener("keydown", reportHumanKeyInput, true);
+
+/**
+ * Blink reports frame focus only when its focused frame changes, so once Chromium has lost that
+ * report a click cannot send it again. Focus passes through a throwaway frame and back.
+ */
+const reportFrameFocus = (): void => {
+  let focused = document.activeElement;
+  // Focus in a child frame was a change, which Blink has reported.
+  if (focused?.matches("iframe, frame, object, embed")) return;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  // Moving focus would close the list this press opened; the next press elsewhere reports it.
+  if (focused instanceof HTMLSelectElement) return;
+  const host = document.createElement("div");
+  const relay = document.createElement("iframe");
+  host.style.cssText = "position:fixed;width:0;height:0;overflow:hidden";
+  host.attachShadow({ mode: "closed" }).append(relay);
+  // Everything outside an open modal is inert and takes no focus.
+  (document.activeElement?.closest("dialog:modal") ?? document.documentElement).append(host);
+  relay.contentWindow?.focus();
+  window.focus();
+  host.remove();
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+};
+ipcRenderer.on(REPORT_FOCUS_CHANNEL, reportFrameFocus);
 
 // Capture runs before a page can stop the event; the task delay lets every page
 // listener call preventDefault before the host is told the key went unhandled.
@@ -1556,6 +1581,7 @@ function startAnnotation(
   dragHandle.addEventListener("pointermove", onEditorPointerMove);
   dragHandle.addEventListener("pointerup", onEditorPointerUp);
   dragHandle.addEventListener("pointercancel", onEditorPointerUp);
+  dragHandle.addEventListener("lostpointercapture", onEditorPointerUp);
 
   // A scroll moves the page under a still pointer without a pointermove.
   const paintHoverOutline = (): void => {
@@ -1838,6 +1864,7 @@ function startAnnotation(
     dragHandle.removeEventListener("pointermove", onEditorPointerMove);
     dragHandle.removeEventListener("pointerup", onEditorPointerUp);
     dragHandle.removeEventListener("pointercancel", onEditorPointerUp);
+    dragHandle.removeEventListener("lostpointercapture", onEditorPointerUp);
     for (const type of PAGE_ISOLATED_EVENTS) host.removeEventListener(type, stopAtOverlay);
     window.removeEventListener("toggle", onPageToggle, true);
     detachObserver.disconnect();
@@ -1875,14 +1902,17 @@ function startAnnotation(
   const onKeyDown = (event: KeyboardEvent): void => {
     // Some browsers drop isComposing on an Escape the input method still owns.
     if (event.key === "Escape" && composingIn && composingIn === shadowRoot.activeElement) return;
+    const isComposing = event.isComposing || event.keyCode === 229;
     // Only the keyboard drives dictation; a page cannot synthesize the chord or Escape.
-    if (voice && event.isTrusted && !event.isComposing && event.keyCode !== 229) {
+    if (voice && event.isTrusted && !isComposing) {
       if (event.key === "Escape" && voiceBusy) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        voiceKeyCode = null;
-        pendingVoiceSubmission = null;
-        sendVoice("key", event);
+        if (!event.repeat) {
+          voiceKeyCode = null;
+          pendingVoiceSubmission = null;
+          sendVoice("key", event);
+        }
         return;
       }
       if (voiceAvailable && editor.style.display !== "none" && isDictationChord(event)) {
@@ -1893,13 +1923,20 @@ function startAnnotation(
         return;
       }
     }
-    if (event.key === "Escape" && !event.isComposing) {
+    const hasModifier =
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.getModifierState?.("AltGraph") === true;
+    if (event.key === "Escape" && !hasModifier && !isComposing) {
       event.preventDefault();
       event.stopPropagation();
-      teardown(true);
+      if (!event.repeat) teardown(true);
       return;
     }
     if (shadowRoot.activeElement?.matches("input, textarea, select")) return;
+    if (isComposing || hasModifier) return;
     // Only a letter falls back to its physical key; Dvorak's "." on KeyE is not E.
     const keys = /^\p{L}$/u.test(event.key) ? resolveEventKeys(event) : new Set<string>();
     if (keys.has("v")) tool = "select";
@@ -1997,7 +2034,7 @@ function startAnnotation(
       shadowRoot.activeElement === comment ? resolveAnnotationSubmission(event, sendEnabled) : null;
     if (!submission) return;
     event.preventDefault();
-    submitAnnotation(submission);
+    if (!event.repeat) submitAnnotation(submission);
   };
 
   window.addEventListener("pointermove", onPointerMove, { capture: true, passive: false });

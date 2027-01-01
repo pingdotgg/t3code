@@ -17,6 +17,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -30,12 +31,11 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import { observeServerTime } from "../clock.ts";
 import { connectionProjectionPhase, type PreparedConnection } from "../connection/model.ts";
-import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
-import { runCachePersistence } from "./cachePersistence.ts";
+import { runCachePersistence, SAVE_AFTER_LAUNCH } from "./cachePersistence.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import {
   type EnvironmentRpcInput,
@@ -46,12 +46,14 @@ import type { RpcSession } from "../rpc/session.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
+  applyShellStreamEvents,
   applyShellStreamEventsWithStatus,
   type ShellStreamEvent,
   mergeShellSnapshotProjects,
   reuseUnchangedThreadShells,
   sameThreadPullRequests,
 } from "./shellReducer.ts";
+import { environmentRegistration } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 
 export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "live";
@@ -66,6 +68,7 @@ export interface EnvironmentShellState {
    * so they are read again.
    */
   readonly generation: number;
+  readonly resumedFromCache?: boolean;
   readonly commandHistory?: {
     readonly rewind?: {
       readonly generation: number;
@@ -120,6 +123,11 @@ export const EMPTY_SHELL_STATE: EnvironmentShellState = {
   generation: 0,
   removedAt: EMPTY_REMOVALS,
 };
+
+// The atom starts at EMPTY_SHELL_STATE itself; any state after the cache read is a new object.
+export function isEnvironmentShellPending(state: EnvironmentShellState): boolean {
+  return state === EMPTY_SHELL_STATE || state.status === "synchronizing";
+}
 
 function shellStatusForSnapshot(
   snapshot: Option.Option<OrchestrationV2ShellSnapshot>,
@@ -244,13 +252,20 @@ type HttpShellOutcome =
   | { readonly kind: "resumable" }
   | { readonly kind: "failed" };
 
-interface EarlyShellLoad {
+interface ActiveEarlyShellLoad {
   readonly prepared: PreparedConnection;
   readonly identity: ShellOriginIdentity;
   readonly fiber: Fiber.Fiber<HttpShellOutcome>;
+  readonly responseStarted: Deferred.Deferred<void>;
   // One subscription uses a load; a later one on the same connection decides again.
   readonly session: Ref.Ref<RpcSession | undefined>;
 }
+
+// `fiber: null` records that this connection skipped the preload, so a later subscription on it
+// loads without the preload's short deadline.
+type EarlyShellLoad =
+  | ActiveEarlyShellLoad
+  | { readonly prepared: PreparedConnection; readonly fiber: null };
 
 interface LiveShell {
   readonly snapshot: OrchestrationV2ShellSnapshot;
@@ -258,21 +273,16 @@ interface LiveShell {
   readonly origin: Persistence.ShellCacheOrigin | undefined;
 }
 
-export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* () {
+export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* (
+  removedAt = EMPTY_REMOVALS,
+) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
-  const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
   const environmentId = supervisor.target.environmentId;
-  const inRegistry = Option.match(registry, {
-    onNone: () => Effect.succeed(true),
-    onSome: (service) =>
-      SubscriptionRef.get(service.entries).pipe(Effect.map((map) => map.has(environmentId))),
-  });
-  // Only a removal counts: an environment the registry never listed still saves its cache.
-  const isEnvironmentRegistered = (yield* inRegistry) ? inRegistry : Effect.succeed(true);
+  const isEnvironmentRegistered = yield* environmentRegistration(environmentId);
   const cached = yield* cache.loadShell(environmentId).pipe(
     Effect.catch((error) =>
       Effect.logWarning("Could not load cached environment shell.").pipe(
@@ -285,11 +295,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     ),
   );
   const cachedOrigin = Option.isSome(cached) ? cached.value.origin : undefined;
-  const cachedSnapshot = Option.map(cached, ({ origin: _origin, ...rows }) =>
+  const cachedSnapshot = Option.map(cached, ({ origin: _origin, loadFull: _loadFull, ...rows }) =>
     withoutDeferredPullRequests(rows),
   );
   const state = yield* SubscriptionRef.make<EnvironmentShellState>({
     ...EMPTY_SHELL_STATE,
+    removedAt,
     snapshot: cachedSnapshot,
     status: shellStatusForSnapshot(cachedSnapshot),
   });
@@ -315,17 +326,29 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   let lastPersisted: LiveShell | undefined =
     Option.isSome(cachedSnapshot) &&
     Option.isSome(cached) &&
-    cached.value.loadPullRequests === undefined
+    cached.value.loadPullRequests === undefined &&
+    cached.value.loadFull === undefined
       ? { snapshot: cachedSnapshot.value, origin: cachedOrigin }
       : undefined;
+  // While the rows are only the ones a list draws, every event applied to them: applied again to
+  // the full shell, they bring it to the same point. Saving waits for that, or the stored shell
+  // would lose what these rows leave out.
+  let partialRowEvents: Array<ShellStreamEvent> | undefined =
+    Option.isSome(cached) && cached.value.loadFull !== undefined ? [] : undefined;
   // Rows still waiting for their deferred pull request links, which must not be saved:
   // the cache would keep them without links until the next server refresh.
   let pendingLinkRows: ReadonlySet<OrchestrationV2ThreadShell> = new Set();
+  const rowsComplete = Latch.makeUnsafe(partialRowEvents === undefined);
+  /** After each change of what the rows wait for, once `latestLive` has the rows it is about. */
+  const updateRowsComplete = () => {
+    if (partialRowEvents === undefined && pendingLinkRows.size === 0) rowsComplete.openUnsafe();
+    else rowsComplete.closeUnsafe();
+  };
   const persistLatest = Effect.fn("EnvironmentShellState.persistLatest")(function* (
     flush: boolean,
   ) {
     while (true) {
-      if (!(yield* isEnvironmentRegistered)) return;
+      if (partialRowEvents !== undefined || !(yield* isEnvironmentRegistered)) return;
       const latest = yield* Ref.get(latestLive);
       if (Option.isNone(latest) || latest.value === lastPersisted) return;
       const { snapshot, origin } = latest.value;
@@ -358,14 +381,19 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       if (!flush) return;
     }
   }, persistenceLock.withPermit);
-  const persist = () => persistLatest(false);
+  // Waits for complete rows in place of giving up: the next turn comes 10 seconds later, and an app
+  // that was just left may not run that long.
+  const persist = () => rowsComplete.await.pipe(Effect.andThen(persistLatest(false)));
   const flushLiveShellSnapshot = persistLatest(true);
 
   // Register before scoped worker fibers so reverse finalizer order interrupts
   // those fibers first and this flush sees a stable latestLiveSnapshot.
   yield* Effect.addFinalizer(() => flushLiveShellSnapshot);
 
-  yield* runCachePersistence(persistence, persist).pipe(Effect.forkScoped);
+  yield* runCachePersistence(persistence, persist, "10 seconds", {
+    after: SAVE_AFTER_LAUNCH,
+    orOnce: ConnectionWakeups.awaitAppClosed(Option.getOrUndefined(wakeups)?.appState),
+  }).pipe(Effect.forkScoped);
 
   // Server items and deferred link fills both read the snapshot and write it back; one at a
   // time, so neither can overwrite what the other wrote in between.
@@ -595,6 +623,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               continue;
           }
           sequence = delta.sequence;
+          // Not one from before the cursor: nothing says so any more when these apply again.
+          partialRowEvents?.push(delta);
         }
         next = {
           ...next,
@@ -654,6 +684,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             error: Option.none(),
             // A cache resume that caught up is as current as a snapshot for generation readers.
             generation: next.generation === 0 ? ++lastShellGeneration : next.generation,
+            ...(next.generation === 0 ? { resumedFromCache: true } : {}),
             ...(session !== undefined && session !== next.commandHistory?.synchronizedSession
               ? { commandHistory: { ...next.commandHistory, synchronizedSession: session } }
               : {}),
@@ -721,11 +752,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           fromHttp && disconnected ? "cached" : waiting || fromHttp ? "synchronizing" : "live",
         error: Option.none(),
         generation,
-        removedAt: authoritative ? EMPTY_REMOVALS : next.removedAt,
+        ...(authoritative ? { resumedFromCache: false, removedAt: EMPTY_REMOVALS } : {}),
       };
     }
     flushDeltas();
     yield* Ref.set(awaitingCompletion, waiting);
+    if (receivedAuthoritativeSnapshot && partialRowEvents !== undefined) yield* cancelActiveFill;
     let nextOrigin = yield* Ref.get(origin);
     if (snapshotRequired) {
       // The rows stay on screen but reload before the next resume; the cache keeps the old
@@ -752,12 +784,20 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         pendingLinkIds.size === 0
           ? new Set()
           : new Set(next.snapshot.value.threads.filter((thread) => pendingLinkIds.has(thread.id)));
+    } else if (pendingLinkRows.size > 0 && Option.isSome(next.snapshot)) {
+      // A row that was replaced no longer waits for links, so saving does not wait for them either.
+      pendingLinkRows = new Set(
+        next.snapshot.value.threads.filter((thread) => pendingLinkRows.has(thread)),
+      );
     }
     if (Option.isSome(next.snapshot)) {
       yield* Ref.set(
         latestLive,
         Option.some({ snapshot: next.snapshot.value, origin: nextOrigin }),
       );
+      // Only now: a scope that closed earlier would have saved the partial rows still held there.
+      if (receivedAuthoritativeSnapshot) partialRowEvents = undefined;
+      updateRowsComplete();
     }
     yield* SubscriptionRef.set(state, next);
     if (next.snapshot !== initial.snapshot && Option.isSome(next.snapshot)) {
@@ -845,6 +885,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const arrivedRows = new Set(applied.threads);
     const arrivedIds = new Set(source.threads.map((thread) => thread.id));
     pendingLinkRows = new Set(applied.threads.filter((thread) => arrivedIds.has(thread.id)));
+    updateRowsComplete();
     activeFill = yield* source.loadPullRequests.pipe(
       Effect.flatMap((linksByThreadId) =>
         writeFilledLinks(linksByThreadId, arrivedRows, arrivedIds),
@@ -880,17 +921,62 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           return [Option.some(next), { ...current, snapshot: Option.some(next) }];
         },
       );
-      pendingLinkRows = new Set();
       const live = yield* Ref.get(latestLive);
-      if (Option.isNone(live)) return;
-      const latest = Option.isSome(filled) ? filled.value : live.value.snapshot;
-      yield* Ref.set(latestLive, Option.some({ snapshot: latest, origin: live.value.origin }));
-      yield* Queue.offer(persistence, latest);
+      if (Option.isSome(live)) {
+        const snapshot = Option.getOrElse(filled, () => live.value.snapshot);
+        yield* Ref.set(latestLive, Option.some({ snapshot, origin: live.value.origin }));
+        yield* Queue.offer(persistence, snapshot);
+      }
+      pendingLinkRows = new Set();
+      updateRowsComplete();
+    },
+    (effect) => snapshotWriteLock.withPermit(effect),
+  );
+  const fillPartialRows = Effect.fnUntraced(
+    function* (stored: Option.Option<OrchestrationV2ShellSnapshot>) {
+      const current = yield* SubscriptionRef.get(state);
+      if (partialRowEvents === undefined || Option.isNone(current.snapshot)) return;
+      if (Option.isNone(stored)) {
+        // A resume never brings what these rows lack, so the server sends all of it again.
+        yield* Ref.set(origin, undefined);
+        yield* Queue.offer(reloadRequests, undefined);
+        return;
+      }
+      const shown = current.snapshot.value;
+      const full = applyShellStreamEvents(stored.value, partialRowEvents);
+      const { threads } = reuseUnchangedThreadShells(shown, full, { keepPendingLinks: false });
+      const snapshot = { ...shown, threads, archivedThreads: full.archivedThreads };
+      const live = yield* Ref.get(latestLive);
+      if (Option.isSome(live)) {
+        yield* Ref.set(latestLive, Option.some({ snapshot, origin: live.value.origin }));
+      }
+      if (
+        full.threads === stored.value.threads &&
+        full.archivedThreads === stored.value.archivedThreads &&
+        shown.projects === Option.getOrUndefined(cachedSnapshot)?.projects
+      ) {
+        lastPersisted = { snapshot, origin: cachedOrigin };
+      }
+      // Only now: a scope that closed earlier would have saved the partial rows still held there.
+      partialRowEvents = undefined;
+      updateRowsComplete();
+      yield* SubscriptionRef.update(state, (latest) => ({
+        ...latest,
+        snapshot: Option.some(snapshot),
+      }));
+      if (Option.isSome(live)) yield* Queue.offer(persistence, snapshot);
     },
     (effect) => snapshotWriteLock.withPermit(effect),
   );
   if (Option.isSome(cached) && Option.isSome(cachedSnapshot)) {
-    yield* fillDeferredPullRequests(cached.value, cachedSnapshot.value);
+    if (cached.value.loadFull === undefined) {
+      yield* fillDeferredPullRequests(cached.value, cachedSnapshot.value);
+    } else {
+      activeFill = yield* cached.value.loadFull.pipe(
+        Effect.flatMap(fillPartialRows),
+        Effect.forkIn(stateScope),
+      );
+    }
   }
 
   const applyHttpSnapshot = Effect.fnUntraced(function* (
@@ -926,6 +1012,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     prepared: PreparedConnection,
     identity: ShellOriginIdentity | null,
     session: Effect.Effect<RpcSession | undefined>,
+    onResponse?: Effect.Effect<void>,
   ) {
     const held = yield* SubscriptionRef.get(state);
     const resumable =
@@ -939,6 +1026,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       omitOlderSettled: identity?.omitOlderSettled === true,
       ...(resumable === undefined ? {} : { resumeFrom: resumable.snapshotSequence }),
       ...(resumable?.eventLogId === undefined ? {} : { eventLogId: resumable.eventLogId }),
+      ...(onResponse === undefined ? {} : { onResponse }),
     });
     if (Option.isNone(answer)) return { kind: "failed" } satisfies HttpShellOutcome;
     if ("resumable" in answer.value) return { kind: "resumable" } satisfies HttpShellOutcome;
@@ -965,18 +1053,27 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       Effect.fnUntraced(function* (current) {
         // A rotated credential replaces the prepared connection of a session that stays up.
         if (current !== null && prepared !== null && sameConnection(current.prepared, prepared)) {
+          if (current.fiber === null) return [null, { prepared, fiber: null }] as const;
           const claimed = yield* Ref.get(current.session);
           if (claim !== undefined) yield* Ref.set(current.session, claim);
-          const next = { ...current, prepared };
+          const next: ActiveEarlyShellLoad = { ...current, prepared };
           // A claimed load that still runs is handed out again. A second request could
           // answer first, and this one would then replace its rows under a passed cursor.
-          const done = current.fiber.pollUnsafe() !== undefined;
-          return [claimed !== undefined && done ? null : current, next] as const;
+          const done = next.fiber.pollUnsafe() !== undefined;
+          return [claimed !== undefined && done ? null : next, next] as const;
         }
-        if (current !== null) yield* Fiber.interrupt(current.fiber);
+        if (current !== null && current.fiber !== null) yield* Fiber.interrupt(current.fiber);
         const identity = descriptorShellIdentity(prepared?.descriptor);
         if (prepared === null || identity === null || canPipelineDirectSocket(prepared)) {
           return [null, null] as const;
+        }
+        // The opening socket validates a resumable cursor itself, so a request would be wasted.
+        if (
+          supervisor.openingSession !== undefined &&
+          Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
+          canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis)
+        ) {
+          return [null, { prepared, fiber: null }] as const;
         }
         // Items a closed session still has in flight must not land on the rows this loads.
         // Never clear a subscription owned by the live or opening session.
@@ -985,10 +1082,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           yield* replaceActiveSubscription(null);
         }
         const session = yield* Ref.make(claim);
-        const fiber = yield* loadOverHttp(prepared, identity, Ref.get(session)).pipe(
-          Effect.forkIn(stateScope),
-        );
-        const next: EarlyShellLoad = { prepared, identity, fiber, session };
+        const responseStarted = yield* Deferred.make<void>();
+        const fiber = yield* loadOverHttp(
+          prepared,
+          identity,
+          Ref.get(session),
+          Deferred.succeed(responseStarted, undefined).pipe(Effect.asVoid),
+        ).pipe(Effect.forkIn(stateScope));
+        const next: ActiveEarlyShellLoad = { prepared, identity, fiber, responseStarted, session };
         return [next, next] as const;
       }),
     ).pipe(
@@ -997,12 +1098,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       Effect.uninterruptible,
     );
   /**
-   * A ready socket can validate a held cursor itself. When it needs a full snapshot, give the
-   * already-started HTTP load a short head start before falling back to the socket snapshot.
+   * The socket can validate a held cursor itself. When it needs a full snapshot, the HTTP load has
+   * until shortly after the socket opens to return headers. A response that has started is finished,
+   * since the socket would download the same snapshot again.
    */
   const awaitEarlyLoad = Effect.fnUntraced(function* (
-    early: EarlyShellLoad,
+    early: ActiveEarlyShellLoad,
     identity: ShellOriginIdentity | null,
+    session: RpcSession,
   ) {
     const resumable =
       Option.isSome((yield* SubscriptionRef.get(state)).snapshot) &&
@@ -1010,7 +1113,22 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const answered = early.fiber.pollUnsafe();
     if (answered !== undefined) return answered;
     if (!resumable && identity !== null && sameShellIdentity(early.identity, identity)) {
-      const completed = yield* Fiber.await(early.fiber).pipe(Effect.timeoutOption("30 millis"));
+      const grace = session.socketOpened.pipe(
+        Effect.matchEffect({
+          onSuccess: () =>
+            Deferred.await(early.responseStarted).pipe(
+              Effect.timeoutOption("30 millis"),
+              Effect.flatMap((started) =>
+                Option.isSome(started) ? session.closed.pipe(Effect.ignore) : Effect.void,
+              ),
+            ),
+          onFailure: () => Effect.void,
+        }),
+      );
+      const completed = yield* Effect.raceFirst(
+        Fiber.await(early.fiber).pipe(Effect.asSome),
+        grace.pipe(Effect.as(Option.none<Exit.Exit<HttpShellOutcome>>())),
+      );
       if (Option.isSome(completed)) return completed.value;
     }
     // Returns after an answer that is being applied has finished, so the cursor below is read
@@ -1142,7 +1260,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           verifiedConfigIdentity.set(session, identity);
         }
         const early = yield* useEarlyLoad(currentPrepared, session);
-        const earlyExit = early === null ? null : yield* awaitEarlyLoad(early, identity);
+        const earlyExit = early === null ? null : yield* awaitEarlyLoad(early, identity, session);
         if (verification !== undefined) {
           const settled = yield* pollOpeningVerification(verification);
           if (Option.isSome(settled)) {
@@ -1375,14 +1493,32 @@ const make = Effect.gen(function* () {
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentShells.sync")(function* (environmentId: EnvironmentId) {
       const state = yield* SubscriptionRef.make(EMPTY_SHELL_STATE);
-      yield* followStreamInEnvironment(
-        environmentId,
-        Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
-        { onRemoved: Stream.make(EMPTY_SHELL_STATE) },
-      ).pipe(
-        Stream.runForEach((next) => SubscriptionRef.set(state, next)),
-        Effect.forkScoped,
-      );
+      const sync = Effect.gen(function* () {
+        let held = yield* SubscriptionRef.get(state);
+        const shell = yield* makeEnvironmentShellState(held.removedAt);
+        yield* SubscriptionRef.changes(shell).pipe(
+          Stream.runForEach((next) => {
+            // A resume can deliver tag changes and removals before its completion marker.
+            if (
+              next.generation === 0 &&
+              Option.isSome(held.snapshot) &&
+              (shellSnapshotSequence(next) ?? 0) <= held.snapshot.value.snapshotSequence
+            ) {
+              return SubscriptionRef.set(state, {
+                ...next,
+                snapshot: held.snapshot,
+                removedAt: held.removedAt,
+                status: next.status === "empty" ? "cached" : next.status,
+              });
+            }
+            held = EMPTY_SHELL_STATE;
+            return SubscriptionRef.set(state, next);
+          }),
+        );
+      }).pipe(Effect.scoped);
+      yield* followStreamInEnvironment(environmentId, Stream.fromEffect(sync), {
+        onRemoved: Stream.fromEffect(SubscriptionRef.set(state, EMPTY_SHELL_STATE)),
+      }).pipe(Stream.runDrain, Effect.forkScoped);
       return state;
     }),
     idleTimeToLive: IDLE_TIME_TO_LIVE,
