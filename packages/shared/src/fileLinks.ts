@@ -5,7 +5,6 @@ import {
   isNetworkPath,
   isPosixAbsolutePath,
   isWindowsAbsolutePath,
-  stripSlashPrefixedWindowsDrive,
 } from "./path.ts";
 
 // Agents also write a range with an en dash (`:42–64`), the way `fileLinkLabel` shows it.
@@ -13,6 +12,9 @@ const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|[-\u2013](\d+))?$/;
 
 // GitHub's selection anchors may carry columns on both ends: `#L12C5-L14C2`.
 const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+))?(?:[-\u2013]L?(\d+)(?:C\d+)?)?$/i;
+
+// The slash URL parsing puts before a drive. VS Code URIs encode the colon: `file:///c%3A/x`.
+const URL_WINDOWS_DRIVE_SLASH_PATTERN = /^\/(?=[a-z](?::|%3A)(?:[\\/]|%2F|%5C))/i;
 
 /**
  * Keeps paths percent-encoded to avoid double decoding. `localhost` and `localHostname` (the
@@ -44,7 +46,10 @@ export function parseFileUrlHref(
       ? `\\\\${uncHostname}${parsed.pathname.replaceAll("/", "\\")}`
       : parsed.pathname;
     if (path.length === 0) return null;
-    return { path: stripSlashPrefixedWindowsDrive(quoteStrayPercents(path)), hash: parsed.hash };
+    return {
+      path: quoteStrayPercents(path).replace(URL_WINDOWS_DRIVE_SLASH_PATTERN, ""),
+      hash: parsed.hash,
+    };
   } catch {
     return null;
   }
