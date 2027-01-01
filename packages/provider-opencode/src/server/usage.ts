@@ -1012,7 +1012,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
                 refreshing: true as const,
               };
             }
-            const prefix = `${dir}${path.sep}`;
+            const prefix = path.join(dir, path.sep);
             const diskFiles: Array<{
               path: string;
               name: string;
