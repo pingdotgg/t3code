@@ -563,25 +563,45 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
-  it.effect("cancels an active preparation so the next request can run", () => {
+  it.effect.each([
+    request("a regular check"),
+    { ...request("a track switch"), channel: "nightly", targetVersion: "1.2.4-nightly.20261027.1" },
+  ] as const)("keeps a failed install flagged when cancelling $requestId", (pending) => {
     const releaseCheck = Deferred.makeUnsafe<void>();
-    const harness = makeHarness({ checkForUpdates: Deferred.await(releaseCheck) });
+    const targetVersion = pending.targetVersion ?? "1.2.4";
+    const harness = makeHarness({
+      installRecord: JSON.stringify({ fromVersion: "1.2.3", targetVersion, startedAt: 0 }),
+      beforeSetUpdateChannel: Effect.void,
+      checkForUpdates: Deferred.await(releaseCheck),
+    });
 
-    return runRemoteUpdatesTest(harness, ({ requests, cancellations }) =>
+    return runRemoteUpdatesTest(harness, ({ requests, cancellations, takeTerminalReport }) =>
       Effect.gen(function* () {
-        yield* Queue.offer(requests, request("req-cancel"));
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* Queue.offer(requests, pending);
         yield* settle;
+        assert.equal(harness.checkCount(), 1);
+        yield* TestClock.adjust("5 minutes");
+        assert.equal((yield* updates.getState).notAppliedVersion, targetVersion);
         yield* Queue.offer(cancellations, {
           version: 1,
           type: "cancelDesktopUpdate",
-          requestId: "req-cancel",
+          requestId: pending.requestId,
         });
         yield* settle;
+        assert.isFalse(yield* updates.isActionActive);
+        const state = yield* updates.getState;
+        assert.equal(state.channel, pending.channel ?? "latest");
+        assert.equal(state.status, "idle");
+        assert.equal(state.notAppliedVersion, targetVersion);
+
         yield* Deferred.succeed(releaseCheck, undefined);
         yield* Queue.offer(requests, request("req-next"));
         yield* settle;
-
         assert.equal(harness.checkCount(), 2);
+        harness.emit("update-available", { version: targetVersion });
+        assert.equal((yield* takeTerminalReport).outcome, "failed");
+        assert.equal(harness.downloadCount(), 0);
       }),
     );
   });

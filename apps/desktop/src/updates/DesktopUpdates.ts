@@ -727,6 +727,13 @@ export const make = Effect.gen(function* () {
       return false;
     }
 
+    const restoreInterruptedCheck = (current: DesktopUpdateState) => {
+      if (current.status !== "checking") return current;
+      // The install grace period can expire while the feed check is pending.
+      const { notAppliedVersion } = current;
+      return notAppliedVersion === undefined ? state : { ...state, notAppliedVersion };
+    };
+
     const check = Effect.gen(function* () {
       // An offer stays on screen while re-checking, so finding it again changes nothing.
       if (!isOffered(state)) {
@@ -762,14 +769,11 @@ export const make = Effect.gen(function* () {
           }),
         }),
       );
-    });
+    }).pipe(Effect.onInterrupt(() => Effect.asVoid(updateState(restoreInterruptedCheck))));
 
     return yield* actionReservation === "held"
       ? check
-      : check.pipe(
-          Effect.onInterrupt(() => setState(state)),
-          Effect.ensuring(finishUpdateAction("check")),
-        );
+      : check.pipe(Effect.ensuring(finishUpdateAction("check")));
   });
 
   const failDownload = Effect.fn("desktop.updates.failDownload")(function* (message: string) {
