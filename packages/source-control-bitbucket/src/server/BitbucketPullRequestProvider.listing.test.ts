@@ -102,3 +102,75 @@ it.effect("pages through rows that share an update instant by excluding those al
     assert.isFalse(last.truncated);
   }),
 );
+
+it.effect("listed rows carry the review decision and check state the list filters compare", () =>
+  Effect.gen(function* () {
+    const reviewer = { nickname: "rina", display_name: "Rina" };
+    const row = (id: number, approved: boolean) => ({
+      id,
+      title: `Pull request ${id}`,
+      state: "OPEN",
+      created_on: "2026-10-11T00:00:00.000000+00:00",
+      updated_on: "2026-10-11T00:00:00.000000+00:00",
+      source: { branch: { name: `feat/${id}` }, commit: { hash: `head${id}` } },
+      destination: { branch: { name: "main" }, commit: { hash: "base" } },
+      reviewers: [reviewer],
+      participants: [
+        { user: reviewer, role: "REVIEWER", approved, state: approved ? "approved" : null },
+      ],
+      links: { html: { href: `https://bitbucket.org/acme/web/pull-requests/${id}` } },
+    });
+    const rows = [row(1, true), row(2, false)];
+    const provider = yield* BitbucketPullRequestProvider.make.pipe(
+      Effect.provide(
+        BitbucketPullRequestApi.layer.pipe(
+          Layer.provide(
+            Layer.mock(BitbucketApi.BitbucketApi)({
+              request: ({ url }) => {
+                const { pathname, searchParams } = new URL(url, "https://api.bitbucket.org");
+                const checked = /(?:pullrequests\/|commit\/head)(\d+)\/statuses/.exec(pathname);
+                const values =
+                  checked !== null
+                    ? [
+                        {
+                          key: "build",
+                          name: "build",
+                          state: checked[1] === "1" ? "SUCCESSFUL" : "FAILED",
+                          url: "https://ci.example.com/1",
+                        },
+                      ]
+                    : // Bitbucket leaves participants out of a listing unless `fields` asks for them.
+                      searchParams.get("fields")?.includes("participants")
+                      ? rows
+                      : rows.map(({ participants: _, ...rest }) => rest);
+                return Effect.succeed({ body: JSON.stringify({ values }), truncated: false });
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+
+    const { items } = yield* provider.listChangeRequests({
+      cwd: "/w",
+      repository: "acme/web",
+      host: "bitbucket.org",
+      state: "open",
+      involvement: "all",
+      viewer: "bilal",
+      limit: 10,
+    });
+
+    assert.deepStrictEqual(
+      items.map(({ number, reviewDecision, checksState }) => ({
+        number,
+        reviewDecision,
+        checksState,
+      })),
+      [
+        { number: 1, reviewDecision: "approved", checksState: "passing" },
+        { number: 2, reviewDecision: "review-required", checksState: "failing" },
+      ],
+    );
+  }),
+);
