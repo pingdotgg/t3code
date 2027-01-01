@@ -283,6 +283,11 @@ interface EndedShell {
   readonly provisional?: true;
 }
 
+interface StoredShellEnd extends Pick<EndedShell, "status" | "exit"> {
+  /** The agent finished a reply after this report. */
+  readonly answered: boolean;
+}
+
 interface Wake {
   readonly messageId: MessageId | undefined;
   readonly events: Array<OpenCode2Client.OpenCode2StreamEvent>;
@@ -847,6 +852,7 @@ class OpenCode2ServerExitedError extends Schema.TaggedError<OpenCode2ServerExite
 const LOST_BACKGROUND =
   "T3 Code lost its connection to OpenCode while this subagent ran, so its result is not shown.";
 const INVENTORY_TIMEOUT = "5 seconds";
+const STORED_SHELL_END_TIMEOUT = "2 seconds";
 const SHELL_REPORT_TIMEOUT = "10 seconds";
 const MODEL_DISCOVERY_WINDOW_MS = 20_000;
 const MCP_TOOL_RELOAD_SETTLE = "250 millis";
@@ -2637,71 +2643,81 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(shell.state);
     });
 
-    /** How a session's tracked shells ended, by shell ID, from the reports OpenCode stored. */
-    const storedShellEnds = Effect.fn("OpenCode2Adapter.storedShellEnds")(
-      function* (state: ThreadState) {
-        const sessionID = Session.ID.make(state.sessionId);
-        const ends = new Map<
-          string,
-          ReturnType<typeof reportedShellEnd> & { readonly answered: boolean }
-        >();
-        const tracked = new Set<string>();
-        for (const [id, shell] of shells) {
-          if (shell.running && shell.state === state) tracked.add(id);
-        }
-        const add = (
-          metadata: Readonly<Record<string, unknown>> | undefined,
-          answered: boolean,
-        ) => {
-          const id = stringField(metadata, "shellID");
-          if (stringField(metadata, "source") !== "shell" || id === undefined) return;
-          if (tracked.has(id) && !ends.has(id))
-            ends.set(id, { ...reportedShellEnd(metadata), answered });
-        };
-        const unresolved = new Set(tracked);
-        let answered = false;
-        // Newest first: a shell's report, or else its launch, ends the search for it.
-        yield* OpenCode2Client.paginate(
-          { sessionID, order: "desc" as const, limit: 50 },
-          client.message.list,
-        ).pipe(
-          Stream.runForEachWhile((message) =>
-            Effect.sync(() => {
-              if (message.type === "idle") answered ||= message.outcome === "succeeded";
-              else if (message.type === "synthetic") {
-                add(message.metadata, answered);
-                for (const id of ends.keys()) unresolved.delete(id);
-              } else if (message.type === "assistant") {
-                for (const part of message.content) {
-                  if (part.type !== "tool" || part.name !== "shell") continue;
-                  if (part.state.status !== "completed") continue;
-                  const launched = stringField(part.state.metadata, "shellID");
-                  if (launched !== undefined) unresolved.delete(launched);
-                }
+    /** Adds to `ends` how a session's `missing` shells ended, from the reports OpenCode stored. */
+    const readStoredShellEnds = Effect.fn("OpenCode2Adapter.readStoredShellEnds")(function* (
+      state: ThreadState,
+      missing: ReadonlySet<string>,
+      ends: Map<string, StoredShellEnd>,
+    ) {
+      const sessionID = Session.ID.make(state.sessionId);
+      const unresolved = new Set(missing);
+      const add = (metadata: Readonly<Record<string, unknown>> | undefined, answered: boolean) => {
+        const id = stringField(metadata, "shellID");
+        if (stringField(metadata, "source") !== "shell" || id === undefined) return;
+        if (!missing.has(id) || ends.has(id)) return;
+        ends.set(id, { ...reportedShellEnd(metadata), answered });
+        unresolved.delete(id);
+      };
+      let answered = false;
+      // Newest first: a shell's report, or else its launch, ends the search for it.
+      yield* OpenCode2Client.paginate(
+        { sessionID, order: "desc" as const, limit: 50 },
+        client.message.list,
+      ).pipe(
+        Stream.runForEachWhile((message) =>
+          Effect.sync(() => {
+            if (message.type === "idle") answered ||= message.outcome === "succeeded";
+            else if (message.type === "synthetic") add(message.metadata, answered);
+            else if (message.type === "assistant") {
+              for (const part of message.content) {
+                if (part.type !== "tool" || part.name !== "shell") continue;
+                if (part.state.status !== "completed") continue;
+                const launched = stringField(part.state.metadata, "shellID");
+                if (launched !== undefined) unresolved.delete(launched);
               }
-              return unresolved.size > 0;
-            }),
-          ),
-        );
-        if (ends.size < tracked.size) {
-          // A report the agent has yet to read waits in the inbox, which outlives the server.
-          for (const item of yield* client.session.inbox.list({ sessionID })) {
-            if (item.type === "synthetic") add(item.payload.metadata, false);
-          }
-        }
-        return ends;
-      },
-      // Shorter than the recovery around it, so a slow read still settles the shells as lost.
-      Effect.timeout("2 seconds"),
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not read how OpenCode shells ended.", cause).pipe(
-          Effect.as(undefined),
+            }
+            return unresolved.size > 0;
+          }),
         ),
-      ),
-    );
+      );
+      if ([...missing].every((id) => ends.has(id))) return;
+      // A report the agent has yet to read waits in the inbox, which outlives the server.
+      for (const item of yield* client.session.inbox.list({ sessionID })) {
+        if (item.type === "synthetic") add(item.payload.metadata, false);
+      }
+    });
 
-    const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
-      function* (state: ThreadState) {
+    const settleMissingShells = Effect.fnUntraced(function* (missing: Map<string, TrackedShell>) {
+      const exited = new Map<ThreadState, Set<string>>();
+      for (const [id, shell] of missing) {
+        if (shell.serverExited !== true) continue;
+        exited.set(shell.state, (exited.get(shell.state) ?? new Set()).add(id));
+      }
+      const ends = new Map<string, StoredShellEnd>();
+      yield* Effect.forEach(
+        exited,
+        ([state, ids]) => readStoredShellEnds(state, ids, ends).pipe(Effect.ignore({ log: true })),
+        { discard: true },
+      ).pipe(Effect.timeout(STORED_SHELL_END_TIMEOUT), Effect.ignore({ log: true }));
+      for (const [id, shell] of missing) {
+        const ended = ends.get(id);
+        const root = rootOf(shell.state);
+        const lost = backgroundTasks(root).find((task) => task.taskId === id);
+        shellInfo.delete(id);
+        shell.running = false;
+        yield* emitShell(id, ended?.status ?? "interrupted", ended?.exit);
+        shells.delete(id);
+        // OpenCode does not resume an answer its exit cut off, so only the lost path wakes the agent.
+        if (ended?.answered !== true && shell.serverExited === true && lost !== undefined) {
+          // A new session first sees a recovered shell on the turn that resumed it.
+          const runId = shell.recoveredRunId ?? null;
+          root.lostTasks.push(runId === null ? lost : { ...lost, runId });
+        }
+      }
+    });
+
+    const inventoryShells = Effect.fn("OpenCode2Adapter.inventoryShells")(
+      function* (state: ThreadState, missing: Map<string, TrackedShell>) {
         if (compareSemverVersions(connection.version, "2.2.1") < 0) return;
         const jobs =
           compareSemverVersions(connection.version, "2.2.6") >= 0 &&
@@ -2778,10 +2794,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             });
           }
         }
-        const storedEnds = new Map<
-          ThreadState,
-          Effect.Success<ReturnType<typeof storedShellEnds>>
-        >();
         for (const [id, shell] of shells) {
           if (!shell.running || !sessionsOf(state).includes(shell.state)) continue;
           yield* Effect.gen(function* () {
@@ -2789,21 +2801,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
             );
             if (info === undefined) {
-              if (shell.serverExited === true && !storedEnds.has(shell.state))
-                storedEnds.set(shell.state, yield* storedShellEnds(shell.state));
-              const ended = storedEnds.get(shell.state)?.get(id);
-              const root = rootOf(shell.state);
-              const lost = backgroundTasks(root).find((task) => task.taskId === id);
-              shellInfo.delete(id);
-              shell.running = false;
-              yield* emitShell(id, ended?.status ?? "interrupted", ended?.exit);
-              shells.delete(id);
-              // OpenCode does not resume an answer its exit cut off, so only the lost path wakes the agent.
-              if (ended?.answered !== true && shell.serverExited === true && lost !== undefined) {
-                // A new session first sees a recovered shell on the turn that resumed it.
-                const runId = shell.recoveredRunId ?? null;
-                root.lostTasks.push(runId === null ? lost : { ...lost, runId });
-              }
+              missing.set(id, shell);
               return;
             }
             shell.serverExited = false;
@@ -2829,10 +2827,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
       },
+      (effect) => effect.pipe(Effect.timeout(INVENTORY_TIMEOUT)),
+    );
+
+    const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
+      function* (state: ThreadState) {
+        const missing = new Map<string, TrackedShell>();
+        const inventory = yield* Effect.exit(inventoryShells(state, missing));
+        // Nothing asks about these again, so they settle even when the inventory ran out of time.
+        yield* settleMissingShells(missing);
+        yield* inventory;
+      },
       (effect, state) =>
         lock.withPermit(
           effect.pipe(
-            Effect.timeout(INVENTORY_TIMEOUT),
             Effect.ensuring(
               Effect.gen(function* () {
                 for (const [id, shell] of shells) {

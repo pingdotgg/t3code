@@ -4055,6 +4055,81 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("reports a command lost when its history read crosses the recovery deadline", () =>
+    Effect.gen(function* () {
+      const id = "sh_lost";
+      const gate = makeProviderReplayGate(["server-gone"]);
+      const reached = yield* Queue.unbounded<string>();
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-shell",
+            "shell",
+            { command: "sleep 600", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID: id },
+          ),
+          ...shellOut("", 0),
+          execOk(),
+          ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...emptyShells,
+          ...req(
+            "shell.get",
+            { id },
+            { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
+          ),
+          ...shellUnreported(),
+          ...activeSeq(),
+        ],
+        {
+          version: "2.2.1",
+          replayGate: gate,
+          beforeResponse: (path) => {
+            const held = path.endsWith(`/shell/${id}`)
+              ? "3.5 seconds"
+              : path.endsWith("/message")
+                ? "1.8 seconds"
+                : undefined;
+            return held === undefined
+              ? Effect.void
+              : Queue.offer(reached, path).pipe(Effect.andThen(Effect.sleep(held)));
+          },
+        },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      yield* session.awaitBackgroundTasks!({
+        providerThread: thread.currentProviderThread(),
+        taskIds: [id],
+        awaited: true,
+      });
+      gate.release("server-gone");
+      yield* Queue.take(reached);
+      yield* TestClock.adjust("3.5 seconds");
+      yield* Queue.take(reached);
+      yield* TestClock.adjust("1.8 seconds");
+      const lost = yield* harness.awaitEventOf("background_work.lost", () => true);
+      assert.deepEqual(
+        lost.tasks.map((task) => [task.taskId, task.awaited]),
+        [[id, true]],
+      );
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+      );
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      assert.isFalse(
+        yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
+      );
+    }),
+  );
+
   it.effect("keeps a thread loaded until its recovered command is reported lost", () =>
     Effect.gen(function* () {
       const id = "sh_lost";
@@ -6905,14 +6980,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ),
         ...shellOut("", 0),
       ];
-      const shellGone = (id: string, sid: string) => [
-        ...req(
+      const shellGone = (id: string) =>
+        req(
           "shell.get",
           { id },
           { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
-        ),
-        ...shellUnreported(sid),
-      ];
+        );
       const { harness, thread } = yield* openResumed(
         [
           ...promptSeq("<any>", PROMPT_ID),
@@ -6927,8 +7000,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             // One inventory for the thread, then one for its subagent.
             [
               ...emptyShells,
-              ...shellGone("sh_root", SESSION),
-              ...shellGone("sh_child", CHILD),
+              ...shellGone("sh_root"),
+              ...shellGone("sh_child"),
+              ...shellUnreported(SESSION),
+              ...shellUnreported(CHILD),
               ...emptyShells,
             ],
           ),
