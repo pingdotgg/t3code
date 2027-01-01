@@ -481,8 +481,6 @@ function codeBlockSource(
     fence = fence[0]!.repeat(longest + 1);
     if (close) close = `\n${fence}`;
   }
-  // A closer with two line breaks holds a lone empty line, which code added since replaces.
-  if (content && close.startsWith("\n\n")) close = close.slice(1);
   // Close before a following block so rebuilding does not absorb it as code.
   if (!close && followed) close = `\n${fence}`;
   return { open: `${fence}${language}${content || attrs.hasBodyLine ? "\n" : ""}`, content, close };
@@ -1198,7 +1196,7 @@ export function buildTiptapContent(
     while (cursor < sourceLines.length) {
       const candidate = sourceLines[cursor]!;
       if (isClosingFence(candidate, opening.fence)) {
-        close = body.length === 1 && body[0] === "" ? `\n\n${candidate}` : `\n${candidate}`;
+        close = `\n${candidate}`;
         break;
       }
       body.push(restoreSources(candidate));
