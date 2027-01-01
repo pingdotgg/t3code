@@ -417,26 +417,6 @@ interface ThreadState {
   readonly deliveredAppNotes: DeliveredAppNotes;
 }
 
-type McpTarget = { readonly name: string; readonly directory: string };
-type McpOwnershipState = {
-  readonly mcp?: McpTarget | undefined;
-  readonly userMcp: ReadonlyArray<McpTarget>;
-};
-
-const isMcpUsedByAnotherThread = (
-  mcp: McpTarget,
-  state: McpOwnershipState,
-  states: Iterable<McpOwnershipState>,
-) =>
-  [...states].some(
-    (other) =>
-      other !== state &&
-      ((other.mcp?.name === mcp.name && other.mcp.directory === mcp.directory) ||
-        other.userMcp.some(
-          (userMcp) => userMcp.name === mcp.name && userMcp.directory === mcp.directory,
-        )),
-  );
-
 type AskedRequest =
   | { readonly type: "permission"; readonly request: Permission.Request }
   | { readonly type: "form"; readonly form: NativeForm };
@@ -6298,6 +6278,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return images;
     });
 
+    type McpTarget = { readonly name: string; readonly directory: string };
+
+    // Native sessions of one app thread share its servers in a directory, as after a fresh context.
+    const isMcpInUse = (mcp: McpTarget) =>
+      [...threads.values()].some((state) =>
+        [state.mcp, ...state.userMcp].some(
+          (used) => used?.name === mcp.name && used.directory === mcp.directory,
+        ),
+      );
+
     // Gone counts as removed: OpenCode forgets runtime servers when it restarts or evicts a Location.
     const deleteMcp = (mcp: McpTarget, limit: Duration.Input) =>
       client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }).pipe(
@@ -6458,8 +6448,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             const reconnecting = yield* Deferred.make<void>();
             const fiber = yield* addMcp(mcp, config).pipe(
               Effect.andThen(client.mcp.list({ location: { directory } })),
-              // The answer can get lost, and asking again changes nothing.
-              Effect.retry({ times: 2 }),
+              // The answer can get lost, and asking again changes nothing while a session uses the
+              // server. This start can outlive its own session, and then must not add it back.
+              Effect.retry({ times: 2, while: () => isMcpInUse(mcp) }),
               Effect.flatMap(({ data }) => {
                 // Re-adding an unchanged config keeps its connection, or its failure.
                 const status = data.find(({ name }) => name === mcp.name)?.status.status;
@@ -7897,13 +7888,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         // Together: OpenCode can hold back every removal in a directory, and an unload is cut short.
         const [, stranded] = yield* Effect.all(
           [
-            state.mcp === undefined || isMcpUsedByAnotherThread(state.mcp, state, threads.values())
-              ? Effect.void
-              : removeMcp(state.mcp),
+            state.mcp === undefined || isMcpInUse(state.mcp) ? Effect.void : removeMcp(state.mcp),
             Effect.filter(
-              state.userMcp.filter(
-                (mcp) => !isMcpUsedByAnotherThread(mcp, state, threads.values()),
-              ),
+              state.userMcp.filter((mcp) => !isMcpInUse(mcp)),
               (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
               { concurrency: 8 },
             ),

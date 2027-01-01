@@ -5739,74 +5739,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("removes shared T3 MCP only after both native sessions unload", () =>
+  it.effect("keeps MCP servers that sessions of one thread share until the last one unloads", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      yield* setMcpSession(mcp);
-      const target = { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK };
-      const nextSession = "ses_shared_mcp";
-      const sessionRequests = (sid: string) => [
-        ...reqData("session.get", { sessionID: sid }, sessionInfo({ id: sid })),
-        ...openRequests([], [], sid),
-        ...activeSeq(),
-        ...req("rpc.call", "<any>", { output: null }),
-        ...req("job.list", { kind: "shell" }, { data: [] }),
-        ...req("mcp.add", { ...target, config: "<any>" }),
-        ...listMcp(target.server, "connected"),
-        ...req("session.instructions.entry.put", {
-          sessionID: sid,
-          key: "t3-code",
-          value: "<any>",
-        }),
-        ...promptSeq("<any>", undefined, sid),
-        execOk(sid),
-      ];
-      let removals = 0;
-      const harness = yield* openHarness(
-        [
-          ...opening,
-          ...sessionRequests(SESSION),
-          ...sessionRequests(nextSession),
-          ...req("mcp.remove", target),
-        ],
-        {
-          version: "2.2.6",
-          beforeResponse: (path) =>
-            path.endsWith(target.server)
-              ? Effect.sync(() => {
-                  removals += 1;
-                })
-              : Effect.void,
-        },
-      );
-      const now = yield* DateTime.now;
-      const oldThread = yield* harness.ensureThread({
-        threadId,
-        existingProviderThread: baseProviderThread(now),
-      });
-      assert.equal((yield* oldThread.turn("hi")).terminal.status, "completed");
-      const newThread = yield* harness.ensureThread({
-        threadId,
-        existingProviderThread: baseProviderThread(now, {
-          id: ProviderThreadId.make("provider-thread:shared-mcp-new"),
-          nativeThreadRef: { driver: OPENCODE_PROVIDER, nativeId: nextSession, strength: "strong" },
-        }),
-      });
-      assert.equal((yield* newThread.turn("hi")).terminal.status, "completed");
-      const beforeUnload = removals;
-      yield* harness.session.unloadThread!({ providerThread: oldThread.currentProviderThread() });
-      assert.equal(removals, beforeUnload);
-      yield* harness.session.unloadThread!({ providerThread: newThread.currentProviderThread() });
-      assert.equal(removals, beforeUnload + 1);
-    }),
-  );
-
-  it.effect("removes shared user MCP only after both native sessions unload", () =>
-    Effect.gen(function* () {
-      const mcp = yield* McpProviderSessions.McpProviderSessions;
-      yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      const server = "t3u-c26f2f1f-docs";
       yield* setMcpSession(mcp, {
         servers: [
           {
@@ -5817,28 +5753,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         disabledSkills: [],
         fingerprint: "docs",
       });
-      const target = { server, "location[directory]": WORK };
-      const nextSession = "ses_shared_user_mcp";
-      const rules = [
-        ...externalT3Rules,
-        ...[rule(`${server}_*`, "*", "allow")].toSorted(
-          (x, y) => x.action.length - y.action.length,
-        ),
-      ];
-      const sessionRequests = (sid: string) => [
-        ...reqData(
-          "session.get",
-          { sessionID: sid },
-          sessionInfo({ id: sid, permissions: externalT3Rules }),
-        ),
+      const t3 = { server: "t3-code-c26f2f1fb6fbbcc2", "location[directory]": WORK };
+      const docs = { server: "t3u-c26f2f1f-docs", "location[directory]": WORK };
+      const freshSession = "ses_fresh_context";
+      const turnOf = (sid: string) => [
+        ...reqData("session.get", { sessionID: sid }, sessionInfo({ id: sid })),
         ...openRequests([], [], sid),
-        ...req("session.update", { sessionID: sid, permissions: rules }),
-        ...req("mcp.add", {
-          ...target,
-          config: { type: "remote", url: "https://docs.example/mcp", disabled: true },
-        }),
-        ...listMcp(server, "disabled"),
-        ...req("mcp.connect", target),
+        ...activeSeq(),
+        ...req("rpc.call", "<any>", { output: null }),
+        ...req("job.list", { kind: "shell" }, { data: [] }),
+        ...req("session.update", "<any>"),
+        ...req("mcp.add", { ...t3, config: "<any>" }),
+        ...listMcp(t3.server, "connected"),
+        ...req("mcp.add", { ...docs, config: "<any>" }),
+        ...listMcp(docs.server, "connected"),
         ...req("session.instructions.entry.put", {
           sessionID: sid,
           key: "t3-code",
@@ -5847,46 +5775,43 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...promptSeq("<any>", undefined, sid),
         execOk(sid),
       ];
-      let requests = 0;
+      const requested: Array<string> = [];
       const harness = yield* openHarness(
         [
           ...opening,
-          ...sessionRequests(SESSION),
-          ...sessionRequests(nextSession),
-          ...req("mcp.remove", target),
+          ...turnOf(SESSION),
+          ...turnOf(freshSession),
+          ...req("mcp.remove", t3),
+          ...req("mcp.remove", docs),
         ],
         {
-          external: true,
-          beforeResponse: (path) =>
-            path.endsWith(server)
-              ? Effect.sync(() => {
-                  requests += 1;
-                })
-              : Effect.void,
+          version: "2.2.6",
+          beforeResponse: (path) => Effect.sync(() => void requested.push(path)),
         },
       );
       const now = yield* DateTime.now;
-      const oldThread = yield* harness.ensureThread({
+      const old = yield* harness.ensureThread({
+        threadId,
         existingProviderThread: baseProviderThread(now),
       });
-      const oldStarted = yield* oldThread.startTurn("hi").pipe(Effect.forkScoped);
-      yield* TestClock.adjust("250 millis");
-      assert.equal((yield* (yield* Fiber.join(oldStarted)).awaitTerminal()).status, "completed");
-      const newThread = yield* harness.ensureThread({
+      assert.equal((yield* old.turn("hi")).terminal.status, "completed");
+      const fresh = yield* harness.ensureThread({
         threadId,
         existingProviderThread: baseProviderThread(now, {
-          id: ProviderThreadId.make("provider-thread:shared-user-mcp-new"),
-          nativeThreadRef: { driver: OPENCODE_PROVIDER, nativeId: nextSession, strength: "strong" },
+          id: ProviderThreadId.make("provider-thread:fresh-context"),
+          nativeThreadRef: {
+            driver: OPENCODE_PROVIDER,
+            nativeId: freshSession,
+            strength: "strong",
+          },
         }),
       });
-      const newStarted = yield* newThread.startTurn("hi").pipe(Effect.forkScoped);
-      yield* TestClock.adjust("250 millis");
-      assert.equal((yield* (yield* Fiber.join(newStarted)).awaitTerminal()).status, "completed");
-      const beforeUnload = requests;
-      yield* harness.session.unloadThread!({ providerThread: oldThread.currentProviderThread() });
-      assert.equal(requests, beforeUnload);
-      yield* harness.session.unloadThread!({ providerThread: newThread.currentProviderThread() });
-      assert.equal(requests, beforeUnload + 1);
+      assert.equal((yield* fresh.turn("hi")).terminal.status, "completed");
+      requested.length = 0;
+      yield* harness.session.unloadThread!({ providerThread: old.currentProviderThread() });
+      assert.deepEqual(requested, []);
+      yield* harness.session.unloadThread!({ providerThread: fresh.currentProviderThread() });
+      assert.lengthOf(requested, 2);
     }),
   );
 
