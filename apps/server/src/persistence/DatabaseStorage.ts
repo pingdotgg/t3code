@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -28,6 +29,9 @@ import { forkParked } from "../serverActivation.ts";
 
 // Without a backlog, new writes soon reuse free pages, so return only a few each minute.
 const RECLAIM_PAGES_PER_PASS = 1024;
+// Returning a page from the end of the file can walk the whole freelist, and a backlog's list does not fit
+// SQLite's default 2 MB cache, so every batch would read it again. This much holds the list of about 16 GiB free.
+const BACKLOG_CACHE_KIB = 16 * 1024;
 // Every batch is a commit and a rest, and Windows rounds a short rest up to about 15 ms. Freeing a page can
 // take 0.02 ms or over 1 ms, so batches grow only while they hold the writer briefly.
 const RECLAIM_MIN_BATCH_SIZE = 4;
@@ -155,6 +159,31 @@ const make = Effect.gen(function* () {
     let reclaimed = 0;
     let heldMs = 0;
     let batchSize = RECLAIM_MIN_BATCH_SIZE;
+    // Untraced like the rest of the pass, which owns the span.
+    const growWriterCache = Effect.fnUntraced(function* (pageSize: number) {
+      const passScope = yield* Effect.scope;
+      yield* Effect.gen(function* () {
+        const writer = yield* sql.reserve;
+        const [row] = yield* writer.execute("PRAGMA cache_size", [], undefined);
+        const previous = Number(row?.cache_size);
+        if (!Number.isSafeInteger(previous)) return;
+        // SQLite reports KiB as a negative number and pages as a positive one.
+        const bytes = previous < 0 ? -previous * 1024 : previous * pageSize;
+        if (bytes >= BACKLOG_CACHE_KIB * 1024) return;
+        // Added before the change: a writer that dies while applying it hands the setting to its replacement.
+        yield* Scope.addFinalizer(
+          passScope,
+          sql
+            .unsafe(`PRAGMA cache_size = ${previous}`)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not restore the writer cache size", { cause }),
+              ),
+            ),
+        );
+        yield* writer.execute(`PRAGMA cache_size = -${BACKLOG_CACHE_KIB}`, [], undefined);
+      }).pipe(Effect.scoped);
+    });
     // Waiting for the writer is interruptible. Once posted, count the completed write before stopping.
     const reclaimBatch = Effect.fnUntraced(function* (pages: number) {
       const writer = yield* sql.reserve;
@@ -177,6 +206,7 @@ const make = Effect.gen(function* () {
       const pages = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
       const free = pages[0]?.freelist_count ?? 0;
       const backlog = free * pageSize >= DATABASE_COMPACTION_RECOMMENDED_BYTES;
+      if (backlog) yield* growWriterCache(pageSize);
       const limit = backlog ? free : Math.min(free, RECLAIM_PAGES_PER_PASS);
       const startedAt = yield* Clock.monotonicTimeNanos;
       let publishedAt = startedAt;
@@ -210,6 +240,7 @@ const make = Effect.gen(function* () {
       }
       return !backlog && reclaimed >= RECLAIM_PAGES_PER_PASS;
     }).pipe(
+      Effect.scoped,
       Effect.ensuring(
         Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", reclaimed)),
       ),
