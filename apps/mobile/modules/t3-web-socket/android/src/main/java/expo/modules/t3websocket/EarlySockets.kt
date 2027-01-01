@@ -116,6 +116,9 @@ internal class EarlySockets(
   private val ids = AtomicInteger(1)
   private val waiting = mutableListOf<Waiting>()
 
+  /** Guarded by [waiting], so that nothing opens after [stop]. */
+  private var wanted = true
+
   /** A target that fails leaves the others, and its own connect to JavaScript. */
   fun open(targets: List<EarlySocketTarget>, proof: (EarlySocketTarget) -> String) {
     if (targets.isEmpty()) return
@@ -130,9 +133,12 @@ internal class EarlySockets(
       .header("authorization", socket.authorization)
       .header("dpop", proof)
       .build()
-    socket.socket = client.newWebSocket(request, socket)
     val entry = Waiting(socket, network(), now())
-    synchronized(waiting) { waiting += entry }
+    synchronized(waiting) {
+      if (!wanted) return
+      socket.socket = client.newWebSocket(request, socket)
+      waiting += entry
+    }
     executor.schedule(
       { if (synchronized(waiting) { waiting.remove(entry) }) socket.close(1000, "") },
       adoptWithinMs,
@@ -160,8 +166,12 @@ internal class EarlySockets(
     events: SocketEvents
   ) = executor.execute { socket.deliverTo(events) }
 
-  fun closeWaiting() {
-    val unused = synchronized(waiting) { waiting.toList().also { waiting.clear() } }
+  /** Also for a launch that is still reading its credentials. */
+  fun stop() {
+    val unused = synchronized(waiting) {
+      wanted = false
+      waiting.toList().also { waiting.clear() }
+    }
     for (entry in unused) entry.socket.close(1000, "")
   }
 
@@ -223,7 +233,7 @@ internal class EarlySockets(
     /** For an account that leaves. On disk before this returns, as the app can end right after. */
     fun clear(context: Context) {
       preferences(context).edit().clear().commit()
-      launched?.closeWaiting()
+      launched?.stop()
     }
   }
 }

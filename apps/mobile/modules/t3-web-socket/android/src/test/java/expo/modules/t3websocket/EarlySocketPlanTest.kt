@@ -23,7 +23,9 @@ class EarlySocketPlanTest {
     {
       "profiles": [
         {"_tag": "BearerConnectionProfile", "connectionId": "learned:env:https://mac.tail1234.ts.net@paired",
-         "environmentId": "env", "wsBaseUrl": "$base"}
+         "environmentId": "env", "wsBaseUrl": "$base"},
+        {"_tag": "BearerConnectionProfile", "connectionId": "paired",
+         "environmentId": "env", "wsBaseUrl": "ws://192.168.1.20:3773/"}
       ],
       "credentials": [{"connectionId": "paired",
         "credential": {"_tag": "DpopConnectionCredential", "accessToken": "paired-token", "expiresAtEpochMs": $expiresAt}}],
@@ -51,9 +53,10 @@ class EarlySocketPlanTest {
   /** Signing out blanks the saved account first. The catalog still holds its tokens for a while. */
   @Test
   fun leavesTheTokensOfAnAccountThatIsGone() {
-    for (name in listOf("authorization", "pairedOver")) {
+    // The last one is a learned route that borrows the token of a pairing made over T3 Connect.
+    for ((profile, name) in listOf(0 to "authorization", 1 to "pairedOver")) {
       val catalog = catalog()
-      catalog.getJSONArray("profiles").getJSONObject(0).put(name, "t3-connect")
+      catalog.getJSONArray("profiles").getJSONObject(profile).put(name, "t3-connect")
       assertEquals(1, tokens(catalog).size)
       assertEquals(emptyList<String>(), tokens(catalog, account = ""))
       assertEquals(emptyList<String>(), tokens(catalog, account = null))
@@ -61,6 +64,8 @@ class EarlySocketPlanTest {
     val switched = catalog()
     switched.getJSONArray("profiles").getJSONObject(0).put("authorization", "t3-connect")
     assertEquals(emptyList<String>(), tokens(switched, account = "someone-else"))
+    val orphaned = catalog().apply { getJSONArray("profiles").remove(1) }
+    assertEquals(emptyList<String>(), tokens(orphaned))
     // A machine paired directly belongs to no account.
     assertEquals(listOf("paired-token"), tokens(catalog(), account = ""))
   }

@@ -92,6 +92,17 @@ class EarlySocketsTest {
   }
 
   @Test
+  fun opensNothingAfterASignOutDuringTheCredentialRead() {
+    val sockets = EarlySockets(executor, adoptWithinMs = 60_000)
+    sockets.open(listOf(EarlySocketTarget(url, "token"))) {
+      sockets.stop()
+      "proof"
+    }
+    assertNull(server.takeRequest(500, TimeUnit.MILLISECONDS))
+    assertNull(sockets.adopt(url, "DPoP token"))
+  }
+
+  @Test
   fun staysSilentOnceAbandoned() {
     val sockets = EarlySockets(executor, adoptWithinMs = 60_000)
     sockets.start()

@@ -55,13 +55,16 @@ internal object EarlySocketPlan {
           !accountId.isNullOrEmpty() && it.optString("accountId") == accountId
       }
     }
-    // This profile names no account, so a switch is covered by clearing the saved URLs.
-    profile.optString("pairedOver") == "t3-connect" && accountId.isNullOrEmpty() -> null
     else -> {
       val id = credentialId(profile.optString("connectionId"))
+      // A learned route does not say how the pairing it borrows from was made, or that it is gone.
+      val owner = catalog.objects("profiles").find { it.optString("connectionId") == id }
+      // The pairing names no account, so a switch is covered by clearing the saved URLs.
+      val usable = owner != null &&
+        (owner.optString("pairedOver") != "t3-connect" || !accountId.isNullOrEmpty())
       catalog.objects("credentials").find { it.optString("connectionId") == id }
         ?.optJSONObject("credential")
-        ?.takeIf { it.optString("_tag") == "DpopConnectionCredential" }
+        ?.takeIf { usable && it.optString("_tag") == "DpopConnectionCredential" }
     }
   }
 

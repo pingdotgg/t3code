@@ -48,12 +48,15 @@ enum EarlySocketPlan {
         $0["environmentId"] as? String == environmentId
           && !accountId.isEmpty && $0["accountId"] as? String == accountId
       }
-    } else if profile["pairedOver"] as? String == "t3-connect", accountId.isEmpty {
-      // This profile names no account, so a switch is covered by clearing the saved URLs.
-      credential = nil
     } else {
+      let id = credentialId(routeId)
+      // A learned route does not say how the pairing it borrows from was made, or that it is gone.
+      guard let owner = objects(catalog, "profiles").first(where: { $0["connectionId"] as? String == id }),
+        // The pairing names no account, so a switch is covered by clearing the saved URLs.
+        owner["pairedOver"] as? String != "t3-connect" || !accountId.isEmpty
+      else { return nil }
       credential = objects(catalog, "credentials")
-        .first { $0["connectionId"] as? String == credentialId(routeId) }
+        .first { $0["connectionId"] as? String == id }
         .flatMap { $0["credential"] as? [String: Any] }
         .flatMap { $0["_tag"] as? String == "DpopConnectionCredential" ? $0 : nil }
     }
@@ -250,24 +253,24 @@ public final class EarlySocketsSubscriber: ExpoAppDelegateSubscriber {
   ) -> Bool {
     let center = NotificationCenter.default
     center.addObserver(
-      self, selector: #selector(sceneWillEnterForeground),
+      self, selector: #selector(sceneWillEnterForeground(_:)),
       name: UIScene.willEnterForegroundNotification, object: nil
     )
     center.addObserver(
-      self, selector: #selector(sceneDidEnterBackground),
+      self, selector: #selector(sceneDidEnterBackground(_:)),
       name: UIScene.didEnterBackgroundNotification, object: nil
     )
     return true
   }
 
   /// A push or a background task launches the app too, and can connect a scene, but needs no socket.
-  @objc private func sceneWillEnterForeground() {
+  @objc private func sceneWillEnterForeground(_ notification: Notification) {
     guard !started else { return }
     started = true
     EarlySockets.shared.start()
   }
 
-  @objc private func sceneDidEnterBackground() {
+  @objc private func sceneDidEnterBackground(_ notification: Notification) {
     EarlySockets.shared.stop()
   }
 }
