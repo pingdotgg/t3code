@@ -311,6 +311,23 @@ export const supportsSecretReferences = (
   config: Pick<ServerConfig, "featureFlags" | "secretReferences"> | null | undefined,
 ): boolean => config?.featureFlags?.secretProviders === true && config.secretReferences === true;
 
+/** Whether this request's card can be answered from a secret provider on this environment. */
+export const supportsSecretRequestReferences = (
+  config:
+    | Pick<
+        ServerConfig,
+        "featureFlags" | "secretRequestReferences" | "secretRequestFieldReferences"
+      >
+    | null
+    | undefined,
+  item: Pick<SecretRequestItem, "fields">,
+): boolean =>
+  config?.featureFlags?.secretProviders === true &&
+  (item.fields === undefined
+    ? config.secretRequestReferences === true
+    : config.secretRequestFieldReferences === true &&
+      item.fields.some((field) => field.secret !== false));
+
 /** Sources a secret setting can pick; a saved reference whose provider is gone keeps its own entry. */
 export function settingSecretSources(
   config: Pick<ServerConfig, "featureFlags" | "secretReferences" | "settings"> | null | undefined,
@@ -421,39 +438,71 @@ export const secretForUrlOrSaved = (
 export const secretRequestValue = (values: Readonly<Record<string, string>>, key: string) =>
   Object.hasOwn(values, key) ? (values[key] ?? "") : "";
 
+/** What a card holds, by `SecretRequestInput.key`. */
+export interface SecretRequestDraft {
+  /** Without one, every value is typed. */
+  readonly source?: SecretRequestSource | null;
+  readonly values: Readonly<Record<string, string>>;
+  /** Read through `source` for secret inputs. Others, such as an email, stay typed. */
+  readonly references?: Readonly<Record<string, string>>;
+}
+
 export type SecretRequestReply =
-  /** Keyed by `SecretRequestInput.key`. */
-  | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
-  /** Single-value cards only: the server reads it through `source`. */
-  | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
+  | ({ readonly type: "save" } & SecretRequestDraft)
   | { readonly type: "decline" };
 
-/** Null until every required input (and at least one) has a value, or while a reference is not `source`'s syntax. */
+/** The text an input shows and sends. */
+export const secretRequestText = (
+  draft: SecretRequestDraft,
+  input: Pick<SecretRequestInput, "key" | "secret">,
+) =>
+  secretRequestValue(
+    draft.source && input.secret ? (draft.references ?? {}) : draft.values,
+    input.key,
+  );
+
+/** Whether every required input (and at least one) has text; a reference's syntax is not checked. */
+export function isSecretRequestFilled(
+  draft: SecretRequestDraft,
+  inputs: ReadonlyArray<SecretRequestInput>,
+): boolean {
+  const filled = (input: SecretRequestInput) => secretRequestText(draft, input).trim() !== "";
+  return inputs.some(filled) && inputs.every((input) => input.optional || filled(input));
+}
+
+/** Null until the card is filled, or while a reference is not `source`'s syntax. */
 export function secretRequestAnswerInput(
   item: Pick<SecretRequestItem, "id" | "threadId" | "label" | "placeholder" | "fields">,
   answer: SecretRequestReply,
 ): SecretRequestAnswerInput | null {
   const base = { threadId: item.threadId, turnItemId: item.id };
   if (answer.type === "decline") return { ...base, answer: { type: "decline" } };
-  if (answer.type === "reference") {
-    const reference =
-      item.fields === undefined
-        ? secretRequestReference(answer.source, answer.reference)
-        : undefined;
-    return reference === undefined ? null : { ...base, answer: { type: "reference", reference } };
+  const inputs = secretRequestInputs(item);
+  if (!isSecretRequestFilled(answer, inputs)) return null;
+  const typed: Array<readonly [string, string]> = [];
+  const named: Array<readonly [string, SecretReference]> = [];
+  for (const input of inputs) {
+    const text = secretRequestText(answer, input).trim();
+    if (text === "") continue;
+    if (!answer.source || !input.secret) {
+      typed.push([input.key, text]);
+      continue;
+    }
+    const reference = secretRequestReference(answer.source, text);
+    if (reference === undefined) return null;
+    named.push([input.key, reference]);
   }
-  const entries: Array<readonly [string, string]> = [];
-  for (const input of secretRequestInputs(item)) {
-    const value = secretRequestValue(answer.values, input.key).trim();
-    if (value.length > 0) entries.push([input.key, value]);
-    else if (!input.optional) return null;
-  }
-  if (entries.length === 0) return null;
+  const reference = named[0]?.[1];
   if (item.fields === undefined) {
-    return { ...base, answer: { type: "save", secret: entries[0]?.[1] ?? "" } };
+    return reference === undefined
+      ? { ...base, answer: { type: "save", secret: typed[0]?.[1] ?? "" } }
+      : { ...base, answer: { type: "reference", reference } };
   }
-
-  return { ...base, answer: { type: "save", values: Object.fromEntries(entries) } };
+  const values = Object.fromEntries(typed);
+  // Optional secrets can all be left empty, and then there is nothing to read.
+  return reference === undefined
+    ? { ...base, answer: { type: "save", values } }
+    : { ...base, answer: { type: "reference", references: Object.fromEntries(named), values } };
 }
 
 const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuthorizationError"]);

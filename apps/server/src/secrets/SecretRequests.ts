@@ -58,7 +58,7 @@ const fieldNames = (item: SecretRequestItem): ReadonlyArray<FieldName> =>
  */
 function answerValues(
   item: SecretRequestItem,
-  answer: Exclude<SecretRequestAnswerInput["answer"], { readonly type: "decline" }>,
+  answer: Extract<SecretRequestAnswerInput["answer"], { readonly type: "save" }>,
 ): ReadonlyArray<readonly [FieldName, string]> | undefined {
   if (item.fields === undefined)
     return "secret" in answer ? [[undefined, answer.secret]] : undefined;
@@ -141,19 +141,65 @@ const make = Effect.gen(function* () {
       refFor(threadId, item.id, field).pipe(Effect.flatMap((ref) => removeLogged(storeName(ref)))),
     );
 
+  const readable = Effect.fn("SecretRequests.readable")(function* (
+    value: string | undefined,
+    reference: SecretReference,
+    field?: string,
+  ) {
+    if (value !== undefined && value.trim() !== "") return value;
+    return yield* new SecretRequestError({
+      reason: "reference_unreadable",
+      provider: yield* resolver.label(reference.provider),
+      ...(field === undefined ? {} : { field }),
+    });
+  });
+
   const readReference = Effect.fn("SecretRequests.readReference")(function* (
     reference: SecretReference,
   ) {
     // The resolver keeps failed reads for the server's life; a retry after unlocking must re-read.
     yield* resolver.invalidate([reference]);
     const [value] = yield* resolver.read([reference]);
-    if (value === undefined || value.trim() === "") {
-      return yield* new SecretRequestError({
-        reason: "reference_unreadable",
-        provider: yield* resolver.label(reference.provider),
-      });
+    return yield* readable(value, reference);
+  });
+
+  /** The values an answer saves, with its references read. */
+  const resolveAnswer = Effect.fn("SecretRequests.resolveAnswer")(function* (
+    item: SecretRequestItem,
+    reply: Exclude<SecretRequestAnswerInput["answer"], { readonly type: "decline" }>,
+  ): Effect.fn.Return<ReadonlyArray<readonly [FieldName, string]>, SecretRequestError> {
+    const mismatch = new SecretRequestError({ reason: "fields_mismatch" });
+    if (reply.type === "save") return answerValues(item, reply) ?? (yield* mismatch);
+    if ("reference" in reply) {
+      if (item.fields !== undefined) return yield* mismatch;
+      return [[undefined, yield* readReference(reply.reference)]];
     }
-    return value;
+    const typed = Object.entries(reply.values);
+    const named = Object.entries(reply.references);
+    // Checked with each reference standing in for its value, so an answer that can't be saved
+    // never asks for an unlock.
+    const shape = Object.fromEntries([
+      ...typed,
+      ...named.map(([name, { reference }]) => [name, reference] as const),
+    ]);
+    if (
+      Object.keys(shape).length !== typed.length + named.length ||
+      answerValues(item, { type: "save", values: shape }) === undefined
+    ) {
+      return yield* mismatch;
+    }
+    const references = named.map(([, reference]) => reference);
+    yield* resolver.invalidate(references);
+    // One read for every reference, so a provider asks for one unlock.
+    const read = yield* resolver.read(references);
+    const values = yield* Effect.forEach(named, ([name, reference], index) =>
+      readable(
+        read[index],
+        reference,
+        item.fields?.find((field) => field.name === name)?.label,
+      ).pipe(Effect.map((value) => [name, value] as const)),
+    );
+    return [...typed, ...values];
   });
 
   // One answer at a time: fields are stored one by one, so two racing answers could otherwise
@@ -185,12 +231,7 @@ const make = Effect.gen(function* () {
     }
     // Overwrite before recording under answerLock so retries replace stale values from failed attempts.
     const values =
-      input.answer.type === "decline"
-        ? undefined
-        : input.answer.type === "reference" && item.fields === undefined
-          ? [[undefined, yield* readReference(input.answer.reference)] as const]
-          : (answerValues(item, input.answer) ??
-            (yield* new SecretRequestError({ reason: "fields_mismatch" })));
+      input.answer.type === "decline" ? undefined : yield* resolveAnswer(item, input.answer);
     const removeField = (field: FieldName) =>
       refFor(input.threadId, item.id, field).pipe(
         Effect.flatMap((ref) => store.remove(storeName(ref))),

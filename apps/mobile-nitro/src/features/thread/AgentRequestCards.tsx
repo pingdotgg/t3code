@@ -10,6 +10,7 @@ import {
   feedbackTraceSummary,
 } from "@t3tools/client-runtime/feedback-request";
 import {
+  isSecretRequestFilled,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -18,8 +19,9 @@ import {
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReasonLinks,
-  secretRequestReference,
   configuredSecretSources,
+  supportsSecretRequestReferences,
+  type SecretRequestDraft,
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
@@ -29,7 +31,6 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   isFeedbackRequestActivityGroup,
   isHandoffRequestActivityGroup,
@@ -207,10 +208,8 @@ function PendingSecretRequest(props: {
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
   const configAtom = serverEnvironment.configValueAtom(props.environmentId);
-  const supportsReferences = useAtomValue(
-    configAtom,
-    (config) =>
-      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
+  const supportsReferences = useAtomValue(configAtom, (config) =>
+    supportsSecretRequestReferences(config, item),
   );
   const secretProviders = useAtomValue(
     configAtom,
@@ -218,14 +217,16 @@ function PendingSecretRequest(props: {
   );
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
-  // A reference answers one value, so a card with fields is always typed.
   const sources =
-    multiple || !canUseReferences || !supportsReferences
-      ? NO_SOURCES
-      : configuredSecretSources(secretProviders, m);
+    canUseReferences && supportsReferences
+      ? configuredSecretSources(secretProviders, m)
+      : NO_SOURCES;
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
-  const [reference, setReference] = useState("");
+  // Only what is typed beside a reference, such as an email; no secret value comes here.
+  const [values, setValues] = useState<Readonly<Record<string, string>>>({});
+  const [references, setReferences] = useState<Readonly<Record<string, string>>>({});
+  const draft: SecretRequestDraft = { source, values, references };
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.
@@ -235,6 +236,15 @@ function PendingSecretRequest(props: {
   const link = secretRequestLink(item);
   const { url } = item;
   const alertTitle = withTextDirectionMark(item.label);
+
+  // The fields keep their own text and remount empty with the source, so what they held goes too.
+  const pickSource = (id: SecretProviderId | null) => {
+    if (id === sourceId) return;
+    setSourceId(id);
+    setValues({});
+    setReferences({});
+    setError(null);
+  };
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
@@ -250,7 +260,8 @@ function PendingSecretRequest(props: {
     );
     setSubmitting(false);
     if (result._tag === "Success") {
-      setReference("");
+      setValues({});
+      setReferences({});
     } else if (!isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
     }
@@ -317,14 +328,15 @@ function PendingSecretRequest(props: {
         values: Object.fromEntries(inputs.map((input, index) => [input.key, typed[index] ?? ""])),
       });
     });
-  const saveReference = () =>
+  const saveReferences = () =>
     guarded(async () => {
       if (source === null) return;
-      if (secretRequestReference(source, reference) === undefined) {
+      const reply = { type: "save", ...draft } as const;
+      if (secretRequestAnswerInput(item, reply) === null) {
         setError(source.invalidReferenceMessage);
         return;
       }
-      await send({ type: "reference", source, reference });
+      await send(reply);
     });
 
   return (
@@ -362,10 +374,7 @@ function PendingSecretRequest(props: {
             label={m(msg({ context: "noun, enter the secret value directly" })`Value`)}
             selected={source === null}
             disabled={submitting}
-            onPress={() => {
-              setSourceId(null);
-              setError(null);
-            }}
+            onPress={() => pickSource(null)}
           />
           {sources.map((candidate) => (
             <Chip
@@ -373,25 +382,31 @@ function PendingSecretRequest(props: {
               label={candidate.label}
               selected={candidate.id === source?.id}
               disabled={submitting}
-              onPress={() => {
-                setSourceId(candidate.id);
-                setError(null);
-              }}
+              onPress={() => pickSource(candidate.id)}
             />
           ))}
         </View>
       ) : null}
-      {source === null ? null : (
-        <RequestField
-          key={source.id}
-          placeholder={source.referencePlaceholder}
-          editable={!submitting}
-          onChange={(text) => {
-            setReference(text);
-            setError(null);
-          }}
-        />
-      )}
+      {source === null
+        ? null
+        : inputs.map((input) => (
+            <View key={`${source.id}\u0000${input.key}`} layout={{ gap: 6 }}>
+              {multiple ? (
+                <Text fontSize={14} fontWeight="medium" color={theme.muted}>
+                  {withTextDirectionMark(input.label, input.labelDirection)}
+                </Text>
+              ) : null}
+              <RequestField
+                placeholder={input.secret ? source.referencePlaceholder : input.placeholder}
+                editable={!submitting}
+                onChange={(text) => {
+                  const set = input.secret ? setReferences : setValues;
+                  set((current) => ({ ...current, [input.key]: text }));
+                  setError(null);
+                }}
+              />
+            </View>
+          ))}
       <RequestError message={error} />
       {source === null ? (
         <Button
@@ -407,8 +422,8 @@ function PendingSecretRequest(props: {
           label={m(msg("Save securely"))}
           tone="primary"
           fullWidth
-          disabled={submitting || reference.trim().length === 0}
-          onPress={() => void saveReference()}
+          disabled={submitting || !isSecretRequestFilled(draft, inputs)}
+          onPress={() => void saveReferences()}
         />
       )}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

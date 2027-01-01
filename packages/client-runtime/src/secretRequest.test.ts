@@ -224,25 +224,52 @@ describe("configuredSecretSources", () => {
       threadId: ThreadId.make("thread-1"),
       label: "Deploy token",
     };
+    const referenced = (references: Record<string, string>, values: Record<string, string> = {}) =>
+      ({ type: "save", source, values, references }) as const;
     expect(
-      secretRequestAnswerInput(item, {
-        type: "reference",
-        source,
-        reference: " op://vault/item/field ",
-      })?.answer,
+      secretRequestAnswerInput(item, referenced({ "": " op://vault/item/field " }))?.answer,
     ).toEqual({
       type: "reference",
       reference: { provider: onePassword, reference: "op://vault/item/field" },
     });
-    expect(
-      secretRequestAnswerInput(item, { type: "reference", source, reference: "vault/item" }),
-    ).toBeNull();
-    // A reference answers one value, never a card with fields.
-    const fields = [{ name: "password", label: "Password" }];
+    expect(secretRequestAnswerInput(item, referenced({ "": "vault/item" }))).toBeNull();
+
+    // With fields, each secret is a reference and the rest is typed. A secret typed before the
+    // source was picked is never sent in a reference's place.
+    const login = {
+      ...item,
+      fields: [
+        { name: "email", label: "Email", secret: false },
+        { name: "password", label: "Password" },
+        { name: "otp", label: "Code", optional: true },
+      ],
+    };
     expect(
       secretRequestAnswerInput(
-        { ...item, fields },
-        { type: "reference", source, reference: "op://vault/item/field" },
+        login,
+        referenced(
+          { password: "op://vault/item/password" },
+          { email: "a@example.com", otp: "123" },
+        ),
+      )?.answer,
+    ).toEqual({
+      type: "reference",
+      references: { password: { provider: onePassword, reference: "op://vault/item/password" } },
+      values: { email: "a@example.com" },
+    });
+    expect(
+      secretRequestAnswerInput(
+        login,
+        referenced({}, { email: "a@example.com", password: "typed" }),
+      ),
+    ).toBeNull();
+    expect(
+      secretRequestAnswerInput(
+        login,
+        referenced(
+          { password: "op://vault/item/password", otp: "nope" },
+          { email: "a@example.com" },
+        ),
       ),
     ).toBeNull();
   });

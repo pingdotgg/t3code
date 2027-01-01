@@ -1,5 +1,6 @@
 import * as Function from "effect/Function";
 import {
+  isSecretRequestFilled,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -7,9 +8,11 @@ import {
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReasonParts,
-  secretRequestReference,
+  secretRequestText,
   configuredSecretSources,
   secretRequestValue,
+  supportsSecretRequestReferences,
+  type SecretRequestDraft,
   type SecretRequestInput,
   type SecretRequestItem,
   type SecretRequestReply,
@@ -25,7 +28,6 @@ import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orches
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -124,12 +126,10 @@ function HostLink(props: { readonly href: string; readonly host: string }) {
   );
 }
 
-function useSecretRequestSources(environmentId: EnvironmentId) {
+function useSecretRequestSources(environmentId: EnvironmentId, item: SecretRequestItem) {
   const configAtom = serverEnvironment.configValueAtom(environmentId);
-  const supportsReferences = useAtomValue(
-    configAtom,
-    (config) =>
-      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
+  const supportsReferences = useAtomValue(configAtom, (config) =>
+    supportsSecretRequestReferences(config, item),
   );
   const secretProviders = useAtomValue(
     configAtom,
@@ -159,13 +159,12 @@ function PendingSecretRequestForm(props: {
     reportDefect: false,
   });
   const multiple = item.fields !== undefined;
-  // A reference answers one value, so a card with fields is always typed.
-  const configuredSources = useSecretRequestSources(props.environmentId);
-  const sources = multiple ? NO_SOURCES : configuredSources;
+  const sources = useSecretRequestSources(props.environmentId, item);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
-  const [reference, setReference] = useState("");
+  const [references, setReferences] = useState<Readonly<Record<string, string>>>({});
+  const draft: SecretRequestDraft = { source, values, references };
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
@@ -173,10 +172,7 @@ function PendingSecretRequestForm(props: {
   const inputs = secretRequestInputs(item, messages);
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
-  const canSave =
-    source === null
-      ? secretRequestAnswerInput(item, { type: "save", values }) !== null
-      : reference.trim().length > 0;
+  const canSave = isSecretRequestFilled(draft, inputs);
 
   const formRef = useRef<HTMLFormElement>(null);
   const fill = useEffectEvent((value: string) => {
@@ -220,7 +216,7 @@ function PendingSecretRequestForm(props: {
       setSubmitting(false);
     });
     if (result._tag === "Success") {
-      setReference("");
+      setReferences({});
       return;
     }
     setValues(typed);
@@ -235,12 +231,11 @@ function PendingSecretRequestForm(props: {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (source === null) {
-      void send({ type: "save", values });
-    } else if (secretRequestReference(source, reference) === undefined) {
+    const reply = { type: "save", ...draft } as const;
+    if (source !== null && canSave && secretRequestAnswerInput(item, reply) === null) {
       setError(source.invalidReferenceMessage);
     } else {
-      void send({ type: "reference", source, reference });
+      void send(reply);
     }
   };
 
@@ -248,21 +243,33 @@ function PendingSecretRequestForm(props: {
   const labelDirection = textDirection(item.label);
   const privacyNote = secretRequestPrivacyNote(item, messages);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
-  const field = (input: SecretRequestInput, index: number) => (
-    <SecretRequestField
-      key={input.key}
-      id={inputId(index)}
-      input={input}
-      // A single input is labelled by the card title.
-      label={multiple ? input.label : undefined}
-      prefix={prefix}
-      value={secretRequestValue(values, input.key)}
-      disabled={submitting}
-      invalid={error !== null}
-      describedBy={describedBy}
-      onChange={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
-    />
-  );
+  const field = (input: SecretRequestInput, index: number) => {
+    const reference = input.secret ? source : null;
+    return (
+      <SecretRequestField
+        // Remounts with the source, so a value that was shown comes back masked.
+        key={`${input.key}\u0000${reference?.id ?? ""}`}
+        id={inputId(index)}
+        input={input}
+        referencePlaceholder={reference?.referencePlaceholder}
+        // A single input is labelled by the card title.
+        label={multiple ? input.label : undefined}
+        prefix={prefix}
+        value={secretRequestText(draft, input)}
+        disabled={submitting}
+        invalid={error !== null}
+        describedBy={describedBy}
+        onChange={(value) => {
+          if (reference === null) {
+            setValues((current) => ({ ...current, [input.key]: value }));
+          } else {
+            setReferences((current) => ({ ...current, [input.key]: value }));
+            setError(null);
+          }
+        }}
+      />
+    );
+  };
 
   return (
     <form
@@ -280,7 +287,7 @@ function PendingSecretRequestForm(props: {
         if (event.target.closest("input, button, a")) return;
         const ownerDocument = event.currentTarget.ownerDocument;
         if (ownerDocument.defaultView?.getSelection()?.isCollapsed === false) return;
-        const empty = inputs.findIndex((input) => !secretRequestValue(values, input.key).trim());
+        const empty = inputs.findIndex((input) => !secretRequestText(draft, input).trim());
         ownerDocument.getElementById(inputId(Math.max(empty, 0)))?.focus();
       }}
     >
@@ -358,30 +365,7 @@ function PendingSecretRequestForm(props: {
           ) : null}
           {multiple ? null : (
             <div className={prefix ? "min-w-0 grow basis-72" : "min-w-40 flex-1"}>
-              {source === null ? (
-                inputs.map(field)
-              ) : (
-                <InputGroup>
-                  {prefix !== null ? <SecretVariablePrefix prefix={prefix} /> : null}
-                  <InputGroupInput
-                    id={inputId(0)}
-                    font="mono"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    placeholder={source.referencePlaceholder}
-                    value={reference}
-                    disabled={submitting}
-                    aria-invalid={error !== null || undefined}
-                    aria-describedby={describedBy}
-                    onChange={(event) => {
-                      setReference(event.currentTarget.value);
-                      setError(null);
-                    }}
-                  />
-                </InputGroup>
-              )}
+              {inputs.map(field)}
             </div>
           )}
           {/* One group, so a narrow pane wraps both buttons together. */}
@@ -423,6 +407,8 @@ function SecretVariablePrefix(props: { readonly prefix: string }) {
 function SecretRequestField(props: {
   readonly id: string;
   readonly input: SecretRequestInput;
+  /** Set while the field takes a secret provider's reference, which is not secret itself. */
+  readonly referencePlaceholder: string | undefined;
   readonly label: string | undefined;
   readonly prefix: string | null;
   readonly value: string;
@@ -435,7 +421,8 @@ function SecretRequestField(props: {
   const gt = useGT();
   const [revealed, setRevealed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const masked = input.secret && !revealed;
+  const secret = input.secret && props.referencePlaceholder === undefined;
+  const masked = secret && !revealed;
   const toggleRevealed = () => {
     const field = inputRef.current;
     const start = field?.selectionStart ?? null;
@@ -452,6 +439,7 @@ function SecretRequestField(props: {
       <InputGroupInput
         ref={inputRef}
         id={props.id}
+        {...(props.referencePlaceholder === undefined ? {} : { font: "mono" })}
         // A CSS-masked text field still exposes its value to screen readers.
         type={masked ? "password" : "text"}
         autoComplete="off"
@@ -463,14 +451,14 @@ function SecretRequestField(props: {
         data-bwignore
         // Edge adds its own reveal button to password inputs; this field has its own toggle.
         className="[&_input::-ms-reveal]:hidden"
-        placeholder={input.placeholder}
+        placeholder={props.referencePlaceholder ?? input.placeholder}
         value={props.value}
         disabled={props.disabled}
         aria-invalid={props.invalid || undefined}
         aria-describedby={props.describedBy}
         onChange={(event) => props.onChange(event.currentTarget.value)}
       />
-      {input.secret ? (
+      {secret ? (
         <InputGroupAddon align="inline-end">
           <Button
             type="button"
