@@ -158,8 +158,9 @@ function parseField(
   }
 }
 
-// The card has no other place for a multi-select's count limits.
+// The card has no other place for a multi-select's count limits or an integer's type.
 function selectionHint(field: Field | undefined): string {
+  if (field?.kind === "number") return field.integer ? " (whole number)" : "";
   if (field?.kind !== "multiChoice") return "";
   const min = field.minItems > 1 ? field.minItems : undefined;
   const max = field.maxItems < field.values.size ? field.maxItems : undefined;

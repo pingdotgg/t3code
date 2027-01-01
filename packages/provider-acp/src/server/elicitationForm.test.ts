@@ -167,7 +167,7 @@ describe("parseElicitationForm", () => {
     );
     assert.strictEqual(
       form?.questions[0]?.question,
-      "Confirm deleting the staging fixture. Type 713321 to confirm.",
+      "Confirm deleting the staging fixture. Type 713321 to confirm. (whole number)",
     );
   });
 
@@ -193,6 +193,20 @@ describe("parseElicitationForm", () => {
       "Pick toppings.",
     );
     assert.strictEqual(form?.questions[0]?.question, `Pick toppings.${hint}`);
+  });
+
+  it("marks integer questions as whole numbers", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: { count: { type: "integer" }, ratio: { type: "number" } },
+      },
+      "Tune it.",
+    );
+    assert.deepStrictEqual(
+      form?.questions.map((question) => question.question),
+      ["Tune it. (whole number)", "Tune it."],
+    );
   });
 
   it("rejects a form whose required key has no property", () => {
