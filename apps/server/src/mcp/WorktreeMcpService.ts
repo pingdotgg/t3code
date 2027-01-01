@@ -577,19 +577,17 @@ const make = Effect.gen(function* () {
       const defaultStartFromOrigin = yield* readDefaultStartFromOrigin(project.id);
       const { worktreePath, branch: recordedBranch } = projection.thread;
       // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
-      const checkedOutBranch =
-        worktreePath === null
-          ? recordedBranch
-          : yield* gitWorkflow.currentBranch(worktreePath).pipe(
-              Effect.filterOrElse(
-                (branch) => branch !== null || recordedBranch === null,
-                () =>
-                  isOwnCheckout(worktreePath).pipe(
-                    Effect.map((detached) => (detached ? null : recordedBranch)),
-                  ),
-              ),
-              Effect.orElseSucceed(() => recordedBranch),
-            );
+      const checkout = worktreePath ?? project.workspaceRoot;
+      const checkedOutBranch = yield* gitWorkflow.currentBranch(checkout).pipe(
+        Effect.filterOrElse(
+          (branch) => branch !== null || recordedBranch === null,
+          () =>
+            isOwnCheckout(checkout).pipe(
+              Effect.map((detached) => (detached ? null : recordedBranch)),
+            ),
+        ),
+        Effect.orElseSucceed(() => recordedBranch),
+      );
       if (
         worktreePath !== null &&
         checkedOutBranch !== null &&

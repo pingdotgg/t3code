@@ -603,6 +603,38 @@ describe("t3_worktree_handoff", () => {
 });
 
 describe("t3_worktree_status", () => {
+  it.live("follows a branch switch in the project checkout before handoff", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const repo = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-status-" });
+      for (const args of [
+        ["init", "-b", "main"],
+        ["switch", "-c", "feature"],
+      ])
+        yield* git.execute({ operation: "status-test", cwd: repo, args });
+      const harness = makeHarness({
+        realRefs: true,
+        workspaceRoot: repo,
+        thread: { branch: "main" },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* WorktreeMcpService.WorktreeMcpService;
+        const result = yield* service.status(harness.scope);
+        expect(result.attached).toBe(false);
+        expect(result.branch).toBe("feature");
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(
+      Effect.provide(
+        GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "mcp-status-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
+
   it.live(
     "reports no branch for a detached HEAD, and the saved one once the worktree is gone",
     () =>
