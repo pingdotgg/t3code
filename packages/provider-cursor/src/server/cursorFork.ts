@@ -1,4 +1,9 @@
-import type { createAgentPlatform, LocalAgentCheckpointRef, LocalAgentStore } from "@cursor/sdk";
+import type {
+  createAgentPlatform,
+  LocalAgentCheckpointRef,
+  LocalAgentDocument,
+  LocalAgentStore,
+} from "@cursor/sdk";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -8,8 +13,8 @@ export interface CursorForkSource {
   readonly agentId: string;
   /** The workspace whose store holds the source agent. */
   readonly storeCwd: string;
-  /** The last run the copy keeps. */
-  readonly afterRunId: string;
+  /** The last run the copy keeps. `null` keeps only the conversation the source inherited. */
+  readonly afterRunId: string | null;
 }
 
 // Copying costs about 0.2 ms per blob and 10 ms per MiB, so these bound a copy to roughly 10 s.
@@ -41,6 +46,14 @@ async function checkpointAfterRun(
     throw new Error("Grok Build saved nothing from the turn to fork from");
   }
   return saved;
+}
+
+/** The checkpoint a forked agent was copied with, which its first run started from. */
+async function inheritedCheckpoint(store: LocalAgentStore, agent: LocalAgentDocument) {
+  const { items } = await store.runs.list({ filter: { agentIds: [agent.agentId], limit: 1 } });
+  const inherited = items[0] === undefined ? agent.latestCheckpoint : items[0].startCheckpointRef;
+  if (inherited == null) throw new Error("Grok Build saved nothing before the turn to fork from");
+  return inherited;
 }
 
 async function listBlobs(store: LocalAgentStore, agentId: string) {
@@ -121,8 +134,11 @@ export const prepareCursorFork = Effect.fn("prepareCursorFork")(function* <E>(in
     const sourceAgent = yield* step(() => sourceStore.agents.get({ agentId: source.agentId }));
     if (sourceAgent === null)
       return yield* fail("Grok Build no longer has the source conversation");
+    const { afterRunId } = source;
     const checkpoint = yield* step(() =>
-      checkpointAfterRun(sourceStore, source.agentId, source.afterRunId),
+      afterRunId === null
+        ? inheritedCheckpoint(sourceStore, sourceAgent)
+        : checkpointAfterRun(sourceStore, source.agentId, afterRunId),
     );
     const blobIds = yield* step(() => listBlobs(sourceStore, source.agentId));
     const copied = new Set(blobIds);
