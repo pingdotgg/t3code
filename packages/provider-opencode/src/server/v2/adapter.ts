@@ -828,7 +828,7 @@ const goWindowIdOf = (message: string) =>
         : undefined;
 
 /** The reset a usage-limit failure carries when the error names none: the window its message
- * names, else the exhausted window that resets last, else nothing. */
+ * names, else the exhausted Go window that resets last, else nothing. */
 export const usageWindowResetAt = (
   message: string,
   windows: Iterable<ServerProviderUsageWindow>,
@@ -841,6 +841,7 @@ export const usageWindowResetAt = (
   const exhausted =
     matched ??
     readable
+      .filter((window) => window.id.startsWith("go_"))
       .filter((window) => window.usedPercent >= 100)
       .toSorted(
         (left, right) => Date.parse(right.resetsAt ?? "") - Date.parse(left.resetsAt ?? ""),
@@ -1130,7 +1131,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       directory: string | undefined,
       message: string,
     ) {
-      const limits = yield* connection.usageLimits(directory);
+      const limits = yield* connection.usageLimits(directory).pipe(
+        Effect.timeout("2 seconds"),
+        Effect.orElseSucceed(() => undefined),
+      );
       return usageWindowResetAt(message, limits?.windows ?? []);
     });
 
@@ -4337,16 +4341,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         case "session.execution.interrupted":
           return yield* endExecution(state, turn, { status: "interrupted" });
-        case "session.execution.failed":
+        case "session.execution.failed": {
+          const failure = yield* executionFailure(state.directory, event.data.error);
+          // The lookup can suspend; a turn another path already settled has nothing left to fail.
+          if (state.active !== turn) return;
           return yield* endExecution(
             state,
             turn,
-            {
-              status: "failed",
-              failure: yield* executionFailure(state.directory, event.data.error),
-            },
+            { status: "failed", failure },
             { idleID: SessionMessage.ID.fromEvent(event.id), seq: event.durable.seq },
           );
+        }
         default:
           return;
       }

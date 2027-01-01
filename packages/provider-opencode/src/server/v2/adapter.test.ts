@@ -112,4 +112,21 @@ describe("OpenCode2Adapter usage limits", () => {
       );
     }),
   );
+
+  it.effect("keeps console budgets out of the Go window fallback", () =>
+    Effect.sync(() => {
+      assert.equal(
+        usageWindowResetAt("OpenCode Go usage limit reached.", [
+          {
+            id: "budget_1",
+            kind: "other",
+            label: "Shared Console budget for all spend",
+            usedPercent: 100,
+            resetsAt: "2027-01-02T00:00:00.000Z",
+          },
+        ]),
+        null,
+      );
+    }),
+  );
 });
