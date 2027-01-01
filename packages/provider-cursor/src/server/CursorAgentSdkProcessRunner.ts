@@ -1,4 +1,4 @@
-import type { AgentMessage, RunResult, SteerAckOutcome } from "@cursor/sdk";
+import type { AgentMessage, RunResult, SteerAckOutcome, ToolApprovalRequest } from "@cursor/sdk";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -45,6 +45,11 @@ export interface CursorSdkWorkerLaunch {
 
 type RunQueueItem =
   | { readonly _tag: "delta"; readonly update: CursorAgentSdk.CursorAgentSdkUpdate }
+  | {
+      readonly _tag: "approval";
+      readonly approvalId: number;
+      readonly request: ToolApprovalRequest;
+    }
   | { readonly _tag: "done"; readonly ok: true; readonly result: RunResult }
   | {
       readonly _tag: "done";
@@ -369,6 +374,17 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               const run = activeRuns.get(parsed.sendId);
               if (run !== undefined && !run.doneEnqueued) {
                 Queue.offerUnsafe(run.queue, { _tag: "delta", update: parsed.update });
+              }
+              return Effect.void;
+            }
+            case "toolApproval": {
+              const run = activeRuns.get(parsed.sendId);
+              if (run !== undefined && !run.doneEnqueued) {
+                Queue.offerUnsafe(run.queue, {
+                  _tag: "approval",
+                  approvalId: parsed.approvalId,
+                  request: parsed.request,
+                });
               }
               return Effect.void;
             }
@@ -953,6 +969,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                       ? {}
                       : { listenBackgroundShells: true }),
                     ...(onPromptReady === undefined ? {} : { confirmPrompt: true }),
+                    ...(sendInput.onToolApproval === undefined ? {} : { toolApproval: true }),
                   },
                   sendInput.resume === true ? "run.resume" : "run.start",
                   {
@@ -1005,6 +1022,35 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                       if (Exit.isFailure(deltaExit)) {
                         callbackFailure = { cause: Cause.squash(deltaExit.cause) };
                       }
+                      continue;
+                    }
+                    if (item._tag === "approval") {
+                      const decide =
+                        callbackFailure === undefined ? sendInput.onToolApproval : undefined;
+                      // A child of this consumer, so the request ends with the run or its worker.
+                      yield* Effect.suspend(
+                        () =>
+                          decide?.(item.request) ??
+                          Effect.succeed(CursorAgentSdk.CURSOR_TOOL_APPROVAL_UNAVAILABLE),
+                      ).pipe(
+                        Effect.catchCause(() =>
+                          Effect.succeed(CursorAgentSdk.CURSOR_TOOL_APPROVAL_UNAVAILABLE),
+                        ),
+                        Effect.flatMap((decision) =>
+                          worker.request(
+                            (id) => ({
+                              id,
+                              type: "answerToolApproval",
+                              sendId,
+                              approvalId: item.approvalId,
+                              decision,
+                            }),
+                            "run.toolApproval",
+                          ),
+                        ),
+                        Effect.ignore,
+                        Effect.forkChild({ startImmediately: true }),
+                      );
                       continue;
                     }
                     if (!item.ok) {

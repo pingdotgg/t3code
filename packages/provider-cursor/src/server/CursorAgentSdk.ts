@@ -9,6 +9,9 @@ import type {
   SDKUserMessage,
   SendOptions,
   SteerAckOutcome,
+  ToolApprovalDecision,
+  ToolApprovalHandler,
+  ToolApprovalRequest,
 } from "@cursor/sdk";
 import * as NodeAsyncHooks from "node:async_hooks";
 import { NonNegativeInt, type ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -19,6 +22,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -147,11 +151,26 @@ export type CursorAgentSdkUpdate =
   | CursorWebTaskUpdate
   | ({ readonly type: "connection-state" } & SDKConnectionState);
 
+/**
+ * Decides one operation a run asks approval for, once earlier updates are delivered.
+ * Interrupted when the run withdraws the request or ends.
+ */
+export type CursorToolApprovalHandler = (
+  request: ToolApprovalRequest,
+) => Effect.Effect<ToolApprovalDecision>;
+
+/** The answer to a request nobody can decide. */
+export const CURSOR_TOOL_APPROVAL_UNAVAILABLE: ToolApprovalDecision = {
+  kind: "rejected",
+  reason: "This action needs the user's approval, and no answer is available.",
+};
+
 export interface CursorAgentSdkSendInput<Error> {
   readonly message: string | SDKUserMessage;
   readonly options?: Omit<SendOptions, "onDelta" | "signal">;
   readonly startSignal?: AbortSignal;
   readonly onDelta?: (update: CursorAgentSdkUpdate) => Effect.Effect<void, Error>;
+  readonly onToolApproval?: CursorToolApprovalHandler;
   /** Runs `agent.summarize()` instead, which takes no message or options. */
   readonly summarize?: boolean;
   /** Continues the interrupted turn without sending a message. */
@@ -829,6 +848,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
       let shellListener: ((event: CursorBackgroundShellEvent) => void) | undefined;
       const mcpLeases = makeMcpLeaseCache();
       const requestContext = bindCursorRequestContext(agent.agentId);
+      const sessionClosed = Deferred.makeUnsafe<void>();
 
       const runOptions = {
         runtime: "local" as const,
@@ -914,12 +934,44 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             void receiveUpdate({ type: "connection-state", ...state });
           };
 
+          const { onToolApproval } = sendInput;
+          const updatesDelivered = Deferred.makeUnsafe<void>();
+          const runEnded = Deferred.makeUnsafe<void>();
+          const toolApproval: ToolApprovalHandler | undefined =
+            onToolApproval === undefined
+              ? undefined
+              : async (request, { signal }) => {
+                  const exit = await Effect.runPromiseExitWith(context)(
+                    Deferred.await(updatesDelivered).pipe(
+                      Effect.andThen(Effect.promise(() => callbackChain)),
+                      Effect.andThen(
+                        Effect.suspend(() =>
+                          callbackFailure === undefined
+                            ? onToolApproval(request)
+                            : Effect.succeed(CURSOR_TOOL_APPROVAL_UNAVAILABLE),
+                        ),
+                      ),
+                      Effect.raceFirst(
+                        Effect.raceFirst(
+                          Deferred.await(runEnded),
+                          Deferred.await(sessionClosed),
+                        ).pipe(Effect.as(CURSOR_TOOL_APPROVAL_UNAVAILABLE)),
+                      ),
+                    ),
+                    { signal },
+                  );
+                  return Exit.isSuccess(exit) ? exit.value : CURSOR_TOOL_APPROVAL_UNAVAILABLE;
+                };
+
           const startSignalFor = (signal: AbortSignal) =>
             sendInput.startSignal ? AbortSignal.any([signal, sendInput.startSignal]) : signal;
           const startSdkRun = (signal: AbortSignal) => {
             if (sendInput.summarize === true) return agent.summarize();
             const options: SendOptions = {
               ...sendInput.options,
+              ...(toolApproval === undefined
+                ? {}
+                : { local: { ...sendInput.options?.local, onToolApproval: toolApproval } }),
               signal: startSignalFor(signal),
               onDelta: ({ update }) => receiveUpdate(update),
             };
@@ -1029,6 +1081,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             });
           }
           const summariesForwarded = forwardSummaries(run, dispatchUpdate).catch(() => undefined);
+          yield* Deferred.succeed(updatesDelivered, undefined);
 
           return {
             runId: run.id,
@@ -1045,6 +1098,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               },
               catch: (cause) => runnerError(cause, "run.wait"),
             }).pipe(
+              Effect.ensuring(Deferred.succeed(runEnded, undefined)),
               Effect.tap((result) =>
                 log({
                   direction: "incoming",
@@ -1245,6 +1299,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           Effect.andThen(
             Effect.try({
               try: () => {
+                Deferred.doneUnsafe(sessionClosed, Exit.void);
                 // A resumed session may already listen for this agent.
                 if (backgroundShellListeners.get(agent.agentId) === shellListener) {
                   backgroundShellListeners.delete(agent.agentId);

@@ -1,4 +1,11 @@
-import type { AgentMessage, RunResult, SDKUserMessage, SteerAckOutcome } from "@cursor/sdk";
+import type {
+  AgentMessage,
+  RunResult,
+  SDKUserMessage,
+  SteerAckOutcome,
+  ToolApprovalDecision,
+  ToolApprovalRequest,
+} from "@cursor/sdk";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts/orchestrationV2";
 
@@ -83,6 +90,14 @@ export type CursorWorkerRequest =
       readonly listenBackgroundShells?: boolean;
       /** Hold the prepared prompt until `confirmPrompt` answers `promptReady`. */
       readonly confirmPrompt?: boolean;
+      readonly toolApproval?: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly type: "answerToolApproval";
+      readonly sendId: number;
+      readonly approvalId: number;
+      readonly decision: ToolApprovalDecision;
     }
   | {
       readonly id: number;
@@ -175,6 +190,12 @@ export type CursorWorkerMessage =
       readonly type: "delta";
       readonly sendId: number;
       readonly update: CursorAgentSdkUpdate;
+    }
+  | {
+      readonly type: "toolApproval";
+      readonly sendId: number;
+      readonly approvalId: number;
+      readonly request: ToolApprovalRequest;
     }
   | {
       readonly type: "promptReady";

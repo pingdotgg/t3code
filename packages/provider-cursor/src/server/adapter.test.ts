@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A loopback fake of Cursor's backend drives the real SDK.
 import * as NodeHttp from "node:http";
 
-import { Agent, type InteractionUpdate } from "@cursor/sdk";
+import { Agent, type InteractionUpdate, type ToolApprovalRequest } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -33,6 +33,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -47,6 +48,7 @@ import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import {
   CURSOR_TEST_LAYER,
+  type CursorSendContext,
   cursorRunResult,
   makeCursorRunner,
   openCursorHarness,
@@ -2484,17 +2486,17 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it("maps runtime modes to the SDK sandbox and auto-review controls", () => {
+  it("maps runtime modes to the SDK sandbox, auto-review and approval controls", () => {
     const base = { interactionMode: "default" as const, cwd: "/tmp/cursor-adapter" };
     type Policy = Parameters<typeof cursorRuntimeAgentPolicy>[0];
     type Platform = Parameters<typeof cursorRuntimeAgentPolicy>[1];
     const cases: ReadonlyArray<
-      readonly [Partial<Policy> & Pick<Policy, "runtimeMode">, Platform, boolean, boolean]
+      readonly [Partial<Policy> & Pick<Policy, "runtimeMode">, Platform, boolean, boolean, boolean]
     > = [
-      [{ runtimeMode: "full-access" }, "linux", false, false],
-      [{ runtimeMode: "auto-accept-edits" }, "linux", false, true],
-      [{ runtimeMode: "auto" }, "linux", true, true],
-      [{ runtimeMode: "approval-required" }, "linux", true, true],
+      [{ runtimeMode: "full-access" }, "linux", false, false, false],
+      [{ runtimeMode: "auto-accept-edits" }, "linux", false, true, true],
+      [{ runtimeMode: "auto" }, "linux", true, true, true],
+      [{ runtimeMode: "approval-required" }, "linux", true, true, true],
       [
         {
           runtimeMode: "full-access",
@@ -2504,6 +2506,7 @@ describe("CursorAdapter", () => {
         "linux",
         false,
         true,
+        false,
       ],
       [
         {
@@ -2514,20 +2517,165 @@ describe("CursorAdapter", () => {
         "linux",
         false,
         false,
+        false,
       ],
-      [{ runtimeMode: "auto-accept-edits" }, "win32", false, true],
-      [{ runtimeMode: "auto", approvalPolicy: "never" }, "win32", false, true],
+      [{ runtimeMode: "auto-accept-edits" }, "win32", false, true, true],
+      [{ runtimeMode: "auto", approvalPolicy: "never" }, "win32", false, true, false],
       // Auto-review can gate Windows execution without the unsupported SDK sandbox.
-      [{ runtimeMode: "auto" }, "win32", true, false],
-      [{ runtimeMode: "auto", sandboxPolicy: { type: "workspaceWrite" } }, "win32", true, true],
+      [{ runtimeMode: "auto" }, "win32", true, false, true],
+      [{ runtimeMode: "approval-required" }, "win32", true, false, true],
+      [
+        { runtimeMode: "auto", sandboxPolicy: { type: "workspaceWrite" } },
+        "win32",
+        true,
+        true,
+        true,
+      ],
     ];
-    for (const [override, platform, autoReview, sandboxEnabled] of cases) {
+    for (const [override, platform, autoReview, sandboxEnabled, asksApproval] of cases) {
       assert.deepEqual(cursorRuntimeAgentPolicy({ ...base, ...override }, platform), {
         autoReview,
         sandboxEnabled,
+        asksApproval,
       });
     }
   });
+
+  it.effect("asks the user about tool approvals and settles them when the turn stops", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("cursor-approvals");
+      yield* seedMcpSession(threadId);
+      const handlers: Array<CursorAgentSdk.CursorToolApprovalHandler | undefined> = [];
+      const finished = yield* Deferred.make<void>();
+      const onSend = ({ input, agentId, runId }: CursorSendContext) =>
+        Effect.sync(() => {
+          handlers.push(input.onToolApproval);
+          return {
+            agentId,
+            runId,
+            wait: Deferred.await(finished).pipe(
+              Effect.as(cursorRunResult("cancelled", { id: runId })),
+            ),
+            cancel: Deferred.succeed(finished, undefined).pipe(Effect.asVoid),
+          };
+        });
+
+      const full = yield* openCursorHarness({ onSend });
+      yield* full.thread.startTurn("Go.");
+      assert.isUndefined(handlers[0]);
+
+      const mcp = (serverName: string, toolName: string) =>
+        ({ kind: "mcp", serverName, toolName, args: { city: "Oslo" } }) as const;
+
+      // Auto-review flagged this T3 tool call, so the user decides.
+      const reviewed = yield* openCursorHarness({
+        threadId,
+        runtimePolicy: { runtimeMode: "auto" },
+        onSend,
+      });
+      const reviewedTurn = yield* reviewed.thread.startTurn("Go.");
+      const flagged = yield* Effect.forkChild(handlers[1]!(mcp("t3-code", "delegate_task")));
+      const flaggedRequest = yield* reviewedTurn.awaitRequest(() => true);
+      yield* reviewedTurn.respond({ requestId: flaggedRequest.id, decision: "decline" });
+      assert.equal((yield* Fiber.join(flagged)).kind, "rejected");
+
+      const { workspace, harness, thread } = yield* openCursorHarness({
+        threadId,
+        runtimePolicy: { runtimeMode: "auto-accept-edits" },
+        onSend,
+      });
+      const turn = yield* thread.startTurn("Go.");
+      const ask = handlers[2]!;
+      const shell = { kind: "shell", command: "git push", workingDirectory: workspace } as const;
+      const seen = new Set<string>();
+      const nextRequest = turn
+        .awaitRequest((request) => !seen.has(request.id))
+        .pipe(Effect.tap((request) => Effect.sync(() => seen.add(request.id))));
+      const answer = Effect.fnUntraced(function* (
+        request: ToolApprovalRequest,
+        response: Omit<ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput, "requestId">,
+      ) {
+        const asked = yield* Effect.forkChild(ask(request));
+        const pending = yield* nextRequest;
+        yield* turn.respond({ requestId: pending.id, ...response });
+        return yield* Fiber.join(asked);
+      });
+
+      assert.deepEqual(yield* ask(mcp("t3-code", "delegate_task")), { kind: "approved" });
+      assert.equal(
+        (yield* ask({ kind: "teleport" } as unknown as ToolApprovalRequest)).kind,
+        "rejected",
+      );
+      assert.lengthOf(harness.requests(), 0);
+
+      assert.deepEqual(yield* answer(shell, { decision: "accept" }), { kind: "approved" });
+      assert.deepEqual(
+        yield* answer(mcp("weather", "delegate_task"), {
+          decision: "decline",
+          feedback: "Use the staging remote",
+        }),
+        {
+          kind: "rejected",
+          reason: "The user declined this tool call and said:\nUse the staging remote",
+        },
+      );
+      const write = {
+        kind: "write",
+        path: "/repo/.git/config",
+        isNewFile: false,
+        diff: "- bare = false\n+ bare = true",
+        reason: "Protected config file: config",
+      } as const;
+      yield* answer(write, { decision: "decline" });
+      yield* answer(
+        { ...write, diff: `${"- line\n".repeat(5_000)}+ last` },
+        { decision: "decline" },
+      );
+      const cards = harness
+        .turnItems(turn)
+        .flatMap((item) => (item.type === "approval_request" ? [item] : []));
+      assert.deepEqual(
+        cards.map((card) => [card.requestKind, card.appName, card.prompt?.split("\n")[0]]),
+        [
+          ["command", undefined, "git push"],
+          ["permission", "weather", "delegate_task"],
+          ["file-change", undefined, "edit /repo/.git/config"],
+          ["file-change", undefined, "edit /repo/.git/config"],
+        ],
+      );
+      assert.include(cards[2]?.prompt ?? "", write.diff);
+      assert.equal(cards[2]?.reason, write.reason);
+      assert.isBelow(cards[3]?.prompt?.length ?? Number.POSITIVE_INFINITY, 25_000);
+      assert.isTrue(cards[3]?.prompt?.endsWith("+ last"));
+      assert.include(cards[3]?.reason ?? "", "characters in the middle are not shown");
+      assert.notInclude(
+        cards[0]?.options?.map((option) => option.decision) ?? ["acceptForSession"],
+        "acceptForSession",
+      );
+
+      // A request the run withdraws closes its card.
+      const withdrawn = yield* Effect.forkChild(ask(shell));
+      const withdrawnRequest = yield* nextRequest;
+      yield* Fiber.interrupt(withdrawn);
+      yield* harness.awaitEventOf(
+        "runtime_request.updated",
+        ({ runtimeRequest }) =>
+          runtimeRequest.id === withdrawnRequest.id && runtimeRequest.status === "cancelled",
+      );
+
+      const stopped = yield* Effect.forkChild(ask(shell));
+      const stoppedRequest = yield* nextRequest;
+      yield* turn.interrupt();
+      assert.equal((yield* Fiber.join(stopped)).kind, "rejected");
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.equal((yield* ask(shell)).kind, "rejected");
+      const late = yield* Effect.exit(
+        turn.respond({ requestId: stoppedRequest.id, decision: "accept" }),
+      );
+      assert.isTrue(Exit.isFailure(late));
+      yield* harness.assertCanonicalInvariants();
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
 
   it("injects thread-scoped MCP credentials without logging them", () => {
     const threadId = ThreadId.make("thread-cursor-mcp");

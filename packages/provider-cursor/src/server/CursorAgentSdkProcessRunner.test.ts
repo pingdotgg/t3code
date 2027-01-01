@@ -78,6 +78,10 @@ rl.on("line", (line) => {
     if (mode === "cancel") {
       return;
     }
+    if (mode === "approval") {
+      send({ type: "toolApproval", sendId: req.id, approvalId: 1, request: { kind: "delete", path: req.toolApproval ? "/a" : "/unexpected" } });
+      return;
+    }
     send({ type: "delta", sendId: req.id, update: { type: "text-delta", text: "late" } });
     send({
       type: "runDone",
@@ -101,6 +105,12 @@ rl.on("line", (line) => {
     }
     return;
   }
+  if (req.type === "answerToolApproval") {
+    send({ type: "response", id: req.id, ok: true, result: null });
+    send({ type: "delta", sendId: req.sendId, update: { type: "text-delta", text: req.decision.kind } });
+    send({ type: "toolApproval", sendId: req.sendId, approvalId: 2, request: { kind: "delete", path: "/b" } });
+    return;
+  }
   if (req.type === "confirmPrompt") {
     send({ type: "response", id: req.id, ok: true, result: null });
     rl.emit("line", JSON.stringify(heldSend));
@@ -115,6 +125,7 @@ rl.on("line", (line) => {
     return;
   }
   if (req.type === "steer") {
+    if (mode === "approval") process.exit(17);
     send({ type: "response", id: req.id, ok: true, result: "complete_delivered" });
     return;
   }
@@ -375,6 +386,52 @@ describe("CursorAgentSdkProcessRunner", () => {
           assert.include(protocolEvents, "agent.close");
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("carries tool approvals across IPC and withdraws them when the worker exits", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scriptPath = yield* writeFakeWorker;
+        const executable = yield* HostProcess.ExecutablePath;
+        const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+          resolveLaunch: Effect.succeed({
+            command: executable,
+            args: [scriptPath],
+            env: { FAKE_WORKER_MODE: "approval" },
+          }),
+          protocolLoggerFor: () => undefined,
+        });
+        const seen: Array<string> = [];
+        const waiting = yield* Deferred.make<void>();
+        const withdrawn = yield* Deferred.make<void>();
+        const session = yield* runner.open(openInput);
+        const run = yield* session.send({
+          message: "hi",
+          onDelta: (update) =>
+            Effect.sync(() => {
+              if (update.type === "text-delta") seen.push(update.text);
+            }),
+          onToolApproval: (request) =>
+            Effect.suspend(() => {
+              const path = request.kind === "delete" ? request.path : request.kind;
+              seen.push(path);
+              return path === "/a"
+                ? Effect.succeed({ kind: "approved" as const })
+                : Deferred.succeed(waiting, undefined).pipe(
+                    Effect.andThen(Effect.never),
+                    Effect.onInterrupt(() => Deferred.succeed(withdrawn, undefined)),
+                  );
+            }),
+        });
+        yield* Deferred.await(waiting);
+        assert.deepEqual(seen, ["early-", "/a", "approved", "/b"]);
+        // The fake worker exits on a steer in this mode.
+        yield* Effect.exit(run.steer!("exit"));
+        yield* Deferred.await(withdrawn);
+        yield* Effect.flip(run.wait);
+        yield* session.close;
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live("fails run.wait with exit code and stderr when the worker crashes mid-run", () =>

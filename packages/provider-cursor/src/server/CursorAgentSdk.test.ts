@@ -1,4 +1,4 @@
-import type { AgentOptions, ListRunsOptions, SDKAgent } from "@cursor/sdk";
+import type { AgentOptions, ListRunsOptions, SDKAgent, SendOptions } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import { vi } from "vite-plus/test";
 
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -456,6 +457,37 @@ describe("CursorAgentSdkRunner", () => {
           outputPath: "/terminals/20.txt",
         },
       ]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("bridges tool approvals and refuses them once the run ends or aborts", () =>
+    Effect.gen(function* () {
+      const runner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const session = yield* runner.open({
+        operation: "create",
+        options: {},
+        threadId: ThreadId.make("thread-cursor-agent-sdk-approval"),
+        providerSessionId: ProviderSessionId.make("provider-session-cursor-agent-sdk-approval"),
+      });
+      const request = { kind: "delete", path: "/workspace/old.txt" } as const;
+      const live = { signal: yield* Effect.abortSignal };
+      let answers = 0;
+      const run = yield* session.send({
+        message: "go",
+        onToolApproval: () =>
+          ++answers === 1 ? Effect.succeed({ kind: "approved" as const }) : Effect.never,
+      });
+      const ask = (cursorSdkMock.send.mock.lastCall![1] as SendOptions).local!.onToolApproval!;
+      assert.deepEqual(yield* Effect.promise(() => ask(request, live)), { kind: "approved" });
+
+      const scope = yield* Scope.make();
+      const aborted = ask(request, { signal: yield* Scope.provide(Effect.abortSignal, scope) });
+      yield* Scope.close(scope, Exit.void);
+      assert.equal((yield* Effect.promise(() => aborted)).kind, "rejected");
+
+      const outlived = ask(request, live);
+      yield* run.wait;
+      assert.equal((yield* Effect.promise(() => outlived)).kind, "rejected");
     }).pipe(Effect.provide(layerTest)),
   );
 
