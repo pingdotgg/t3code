@@ -9950,36 +9950,57 @@ describe("ClaudeAdapter rollback", () => {
         });
         const turnTokenUsage = { ...boundary.turnTokenUsage!, hasSubagents: true };
         const earlier = { ...boundary, id: ProviderTurnId.make("earlier-wake"), turnTokenUsage };
+        const stopped = { ...boundary, ordinal: 4, turnTokenUsage };
+        const readEarlierTurn = (outcome: "cancelled" | "completed") => () =>
+          Effect.succeed({
+            messages: [
+              {
+                ...notice(outcome),
+                id: wake.message.messageId,
+                threadId: wake.threadId,
+                runId: wake.runId,
+                nodeId: null,
+                streaming: false,
+                createdAt: boundary.startedAt!,
+                updatedAt: boundary.startedAt!,
+              },
+            ],
+            previous,
+          });
         const forkAfterTwoWakes = (outcome: "cancelled" | "completed") =>
           side.runtime.forkThread({
             ...fork,
             message: notice("cancelled"),
-            sourceProviderTurns: [
-              earlier,
-              { ...boundary, ordinal: 4, turnTokenUsage },
-              { ...active, ordinal: 5 },
-            ],
-            readEarlierTurn: () =>
-              Effect.succeed({
-                messages: [
-                  {
-                    ...notice(outcome),
-                    id: wake.message.messageId,
-                    threadId: wake.threadId,
-                    runId: wake.runId,
-                    nodeId: null,
-                    streaming: false,
-                    createdAt: boundary.startedAt!,
-                    updatedAt: boundary.startedAt!,
-                  },
-                ],
-                previous,
-              }),
+            sourceProviderTurns: [earlier, stopped, { ...active, ordinal: 5 }],
+            readEarlierTurn: readEarlierTurn(outcome),
           });
         yield* forkAfterTwoWakes("cancelled");
         assert.equal(side.claude.forkCalls()[1]?.options.upToMessageId, cursor);
         const finishedError = yield* forkAfterTwoWakes("completed").pipe(Effect.flip);
         assert.instanceOf(finishedError, ProviderAdapter.ProviderAdapterForkThreadError);
+
+        const rollBackToStop = (outcome: "cancelled" | "completed") =>
+          side.runtime.rollbackThread({
+            providerThread: h.providerThread,
+            target: {
+              type: "provider_turn",
+              checkpointId: CheckpointId.make("cp-stopped-workflow"),
+              appRunOrdinal: 4,
+              providerTurn: stopped,
+              message: notice("cancelled"),
+            },
+            providerThreadTurns: [
+              previous,
+              earlier,
+              stopped,
+              { ...active, ordinal: 5, status: "completed" },
+            ],
+            readEarlierTurn: readEarlierTurn(outcome),
+          });
+        const { providerThread } = yield* rollBackToStop("cancelled");
+        assert.equal(providerThread.nativeConversationHeadRef?.nativeId, cursor);
+        const rollbackError = yield* rollBackToStop("completed").pipe(Effect.flip);
+        assert.instanceOf(rollbackError, ProviderAdapter.ProviderAdapterRollbackThreadError);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
