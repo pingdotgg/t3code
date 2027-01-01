@@ -217,6 +217,14 @@ describe("limitRecoveryCommand arming", () => {
     assert.equal(arm?.type, "thread.metadata.update");
   });
 
+  it("resumes but never snoozes a completed run whose subagent was limited", () => {
+    const thread = { ...failedThread(HOUR_MS, -HOUR_MS), status: "completed" as const };
+    const arm = limitRecoveryCommand(thread, true, nowMs, true);
+    assert(arm?.type === "thread.metadata.update");
+    assert.include(arm.limitRecovery, { autoResume: true, snooze: false });
+    assert.isNull(limitRecoveryCommand(thread, false, nowMs, true));
+  });
+
   it.effect.each([
     { cancel: "after its limit", cancelStatus: "failed", resumed: false },
     { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
@@ -711,6 +719,51 @@ describe("limitRecoveryCommand arming", () => {
       }),
   );
 });
+
+it.effect("finds completed runs with a limited subagent, except in delegated threads", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const parentId = ThreadId.make("thread:limited-parent");
+    const childId = ThreadId.make("thread:limited-child");
+    for (const threadId of [parentId, childId]) {
+      const thread = makeThread(threadId, now, {
+        lineage: {
+          parentThreadId: threadId === childId ? parentId : null,
+          rootThreadId: parentId,
+          relationshipToParent: threadId === childId ? "subagent" : null,
+        },
+      });
+      const run = makeRun(threadId, RunId.make(`run:${threadId}`), now, {
+        status: "completed",
+        completedAt: now,
+        subagentLimitResetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+      });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent(`event:${threadId}`, thread, now),
+          runEvent(`event:run:${threadId}`, "run.created", run, now),
+        ],
+      });
+    }
+    const find = (activeLimitsOnly: boolean) =>
+      store
+        .getLimitRecoveryCandidates({ now, autoResume: true, snooze: true, activeLimitsOnly })
+        .pipe(Effect.map((rows) => rows.map((row) => [row.id, row.status])));
+    assert.deepEqual(yield* find(false), [[parentId, "completed"]]);
+    // The parent's own model is not limited, so nothing else may be held back.
+    assert.deepEqual(yield* find(true), []);
+  }).pipe(
+    Effect.provide(
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "limited-subagent-candidates" },
+        ProviderAdapterRegistry.layerFromAdapters([]),
+        { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+      ),
+    ),
+  ),
+);
 
 it.effect(
   "continues the thread at the reset after a usage limit stops only its Claude subagent",

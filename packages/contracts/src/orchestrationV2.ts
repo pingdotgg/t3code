@@ -1053,6 +1053,8 @@ export const OrchestrationV2Run = Schema.Struct({
   output: Schema.optional(OrchestrationV2RunOutput),
   /** The run ended on tool calls the provider blocked without asking the user. */
   permissionDenied: Schema.optional(Schema.Literal(true)),
+  /** The run completed, but a usage limit that resets then stopped one of the provider's own subagents. */
+  subagentLimitResetAt: Schema.optional(Schema.String),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 

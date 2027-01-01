@@ -2094,6 +2094,57 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #70809
+  it.effect("reports the reset of a limit that stopped only a subagent", () =>
+    Effect.gen(function* () {
+      const agent = { taskId: "task-agent", toolUseId: "toolu-agent" };
+      const limited = F.assistantError("rate_limit", {
+        parentToolUseId: agent.toolUseId,
+        apiErrorParams: {
+          rate_limit_info: {
+            status: "rejected",
+            rateLimitType: "seven_day_sonnet",
+            resetsAt: 7_200,
+          },
+        },
+      });
+      const launch = [
+        F.init(),
+        F.assistantToolUse({ id: agent.toolUseId, name: "Agent", input: { prompt: "Count." } }),
+        F.taskStarted({ ...agent, description: "Count", taskType: "local_agent" }),
+      ];
+      const failed = F.taskNotification({ ...agent, status: "failed", summary: "Agent stopped." });
+      const completed = F.taskNotification({ ...agent, status: "completed", summary: "12 words." });
+      const resetOf = Effect.fnUntraced(function* (h: ClaudeHarness, terminals: number) {
+        const terminal = yield* h.awaitTerminal(terminals);
+        assert(terminal.status === "completed");
+        return terminal.subagentLimitResetAt;
+      });
+      const reset = "1970-01-01T02:00:00.000Z";
+      for (const [frames, expected] of [
+        [[limited, failed], reset],
+        [[limited, failed, completed], undefined],
+        [[failed], undefined],
+      ] as const) {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const h = yield* makeClaudeHarness();
+            yield* h.startTurn("Count the words.");
+            yield* h.claude.emitAll([...launch, ...frames, F.result()]);
+            assert.equal(yield* resetOf(h, 1), expected);
+            // A wake for other background work keeps the limit; the user's next message ends it.
+            yield* h.startWakeTurn("Background task completed.");
+            yield* h.claude.emitAll([F.init(), F.assistantText("Noted."), F.result()]);
+            assert.equal(yield* resetOf(h, 2), expected);
+            yield* h.startTurn("Never mind.");
+            yield* h.claude.emitAll([F.init(), F.assistantText("OK."), F.result()]);
+            assert.isUndefined(yield* resetOf(h, 3));
+          }),
+        );
+      }
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #18386
   it.effect("asks for the user only while a call Claude Code blocked still stands", () =>
     Effect.gen(function* () {

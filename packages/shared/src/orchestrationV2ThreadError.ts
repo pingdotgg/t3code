@@ -153,6 +153,28 @@ export function usageLimitRecoveryResetAt(
   return refusedContinuationRetryAt(run.completedAt ?? run.requestedAt, refusals);
 }
 
+/** When the limit that stopped a completed run's subagent resets. Commands read the run as waiting until its checkpoint lands. */
+export function subagentLimitResetAt(run: OrchestrationV2Run | null): string | null {
+  return run?.status === "completed" || run?.status === "waiting"
+    ? (run.subagentLimitResetAt ?? null)
+    : null;
+}
+
+/**
+ * The run usage-limit recovery may resume and when: the limited run, or a completed one whose
+ * provider lost a subagent to a limit. The latter is not blocked, so it holds no queue.
+ */
+export function usageLimitRecoveryTarget(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  turnItems: ReadonlyArray<FailureScanTurnItem>,
+): { readonly run: OrchestrationV2Run | null; readonly resetAt: string | null } {
+  const executed = latestExecutedRun(runs);
+  const subagentResetAt = subagentLimitResetAt(executed);
+  if (subagentResetAt !== null) return { run: executed, resetAt: subagentResetAt };
+  const run = usageLimitBlockedRun(runs, turnItems, null);
+  return { run, resetAt: usageLimitRecoveryResetAt(run, runs, turnItems) };
+}
+
 /** When recovery retries a continuation refused `refusals` times in a row; null once it gives up. */
 export function refusedContinuationRetryAt(endedAt: DateTime.Utc, refusals: number): string | null {
   const minutes = REFUSED_CONTINUATION_BACKOFF_MINUTES[refusals - 1];

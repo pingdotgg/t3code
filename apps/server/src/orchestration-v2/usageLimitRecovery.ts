@@ -50,10 +50,12 @@ export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
   nowMs: number,
-  snooze = false,
+  snoozeLimited = false,
 ): OrchestrationV2Command | null {
+  // A completed run lost only a subagent to the limit; snoozing would hide its answer.
+  const snooze = snoozeLimited && thread.status === "failed";
   if (
-    thread.status !== "failed" ||
+    (thread.status !== "failed" && thread.status !== "completed") ||
     thread.lastErrorClass !== "usage_limit" ||
     !thread.latestRunId ||
     !thread.usageLimitResetAt ||
