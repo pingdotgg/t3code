@@ -235,6 +235,8 @@ interface ActiveTurn {
   /** Tools whose permission was still unanswered when Stop was pressed, so they never ran. */
   stoppedAwaitingApproval: Set<string> | undefined;
   unsent: boolean;
+  /** Stop intercepted this turn before `submit` sent its prompt to OpenCode. */
+  abortedBeforeSend: boolean;
   /** `startTurn` is still sending the message, so an idle session may yet run it. */
   submitting: boolean;
   /** T3's own prompt. Messages delivered before it make the turn start earlier in history. */
@@ -2291,6 +2293,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       stoppedJobs: undefined,
       stoppedAwaitingApproval: undefined,
       unsent: false,
+      abortedBeforeSend: false,
       submitting: false,
       promptId: undefined,
       promptQueued: false,
@@ -7046,6 +7049,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return mentions.filter((name) => known.has(name));
     });
 
+    const settleAbortedUnsentLocked = (
+      state: ThreadState,
+      turn: ActiveTurn,
+      allowDuringInterrupt = false,
+    ) => {
+      if (
+        state.active !== turn ||
+        !turn.abortedBeforeSend ||
+        busy.has(state.sessionId) ||
+        turn.interruptConfirmed ||
+        (!allowDuringInterrupt && turn.interruptAttempts > 0)
+      ) {
+        return Effect.void;
+      }
+      if (streamFailure !== undefined || turn.steers.size > 0) markUnsettled(state);
+      return finishTurn(state, { status: "interrupted" });
+    };
+
     const submit = Effect.fnUntraced(function* (
       sessionId: string,
       turnInput: ProviderAdapter.ProviderAdapterTurnInput,
@@ -7059,6 +7080,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         turn.unsent = false;
         return true;
       };
+      const finishUnsent = (markUnsent = false) =>
+        lock.withPermit(
+          Effect.suspend(() => {
+            if (state.active !== turn) return Effect.void;
+            if (markUnsent) turn.unsent = true;
+            turn.abortedBeforeSend = true;
+            turn.interrupted = true;
+            return settleAbortedUnsentLocked(state, turn, markUnsent);
+          }),
+        );
       const finishControl = lock.withPermit(
         Effect.suspend(() =>
           state.active === turn ? finishTurn(state, { status: "completed" }) : Effect.void,
@@ -7077,13 +7108,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         turnInput.bareCommand !== undefined || turnInput.message.attachments.length === 0;
       const goalCommand = supportsNativeGoals() ? parseGoalCommand(turnInput.message) : null;
       if (goalCommand?.type === "show") {
-        if (!sending()) return;
+        if (!sending()) return yield* finishUnsent();
         if (!busy.has(sessionId)) turn.goalShowStarts = state.starts;
         yield* readGoal(state).pipe(cutOff);
         return yield* finishControl;
       }
       if (bare && text === "/compact") {
-        if (!sending()) return;
+        if (!sending()) return yield* finishUnsent();
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid, cutOff);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
@@ -7098,7 +7129,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // session.command neither accepts nor returns our ID; record the preceding history boundary.
           const newest = yield* client.message.list({ sessionID, order: "desc", limit: 1 });
           const before = newest.data[0]?.id ?? null;
-          if (!sending()) return;
+          if (!sending()) return yield* finishUnsent();
           turn.before = before;
           turn.awaitingFirstMessage = false;
           if (turnInput.bareCommand !== undefined) {
@@ -7228,14 +7259,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         images,
         Effect.fnUntraced(function* ({ images, leftOut, refusal }) {
           if ((refusal !== undefined && turn.stopRequests !== stopRequests) || !sending()) {
-            if (refusal === undefined) return;
-            // Stop found the refused prompt in flight, so it may not settle the turn itself.
-            turn.unsent = true;
-            return yield* lock.withPermit(
-              Effect.suspend(() =>
-                state.active === turn ? finishTurn(state, { status: "interrupted" }) : Effect.void,
-              ),
-            );
+            // Stop found a refused prompt in flight or intercepted prompt prep before send.
+            return yield* finishUnsent(refusal !== undefined);
           }
           const appNotes = turnInput.resume
             ? []
@@ -7829,23 +7854,48 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (shownIn !== turn && native.tool.turn !== turn) continue;
             (native.tool.turn.stoppedAwaitingApproval ??= new Set()).add(native.tool.id);
           }
-          const releaseInterruptAttempt = () => {
+          let attemptReleased = false;
+          const releaseInterruptAttempt = (keepInterrupted = false) => {
+            if (attemptReleased) return;
+            attemptReleased = true;
             turn.interruptAttempts -= 1;
-            if (!turn.interruptConfirmed && turn.interruptAttempts === 0) {
-              turn.interrupted = false;
+            if (!keepInterrupted && !turn.interruptConfirmed && turn.interruptAttempts === 0) {
+              if (!turn.abortedBeforeSend) turn.interrupted = false;
               turn.stoppedJobs = undefined;
               turn.stoppedAwaitingApproval = undefined;
             }
           };
+          const settleIfAborted = (keepInterrupted = false) =>
+            lock.withPermit(
+              Effect.gen(function* () {
+                releaseInterruptAttempt(keepInterrupted);
+                const wasActive = state.active === turn;
+                yield* settleAbortedUnsentLocked(state, turn);
+                return wasActive && state.active !== turn;
+              }),
+            );
           const sentOn = currentScope;
           const reply = yield* client.session
             .interrupt({ sessionID: Session.ID.make(sessionId) })
             .pipe(
               Effect.timeoutOption(INTERRUPT_TIMEOUT),
-              Effect.tapError(() => Effect.sync(releaseInterruptAttempt)),
+              Effect.catch((cause) =>
+                settleIfAborted(false).pipe(
+                  Effect.flatMap((settled) =>
+                    settled || (state.active !== turn && turn.abortedBeforeSend)
+                      ? Effect.succeedNone
+                      : Effect.fail(cause),
+                  ),
+                ),
+              ),
+              Effect.onInterrupt(() => settleIfAborted(true).pipe(Effect.asVoid)),
             );
           if (reply._tag === "None") {
-            if (state.active !== turn) return;
+            if (state.active !== turn) {
+              releaseInterruptAttempt(true);
+              return;
+            }
+            if (yield* settleIfAborted(true)) return;
             // The turn stays open: its tools may still run, and the user decides whether to Force stop.
             return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
               driver: OPENCODE_PROVIDER,

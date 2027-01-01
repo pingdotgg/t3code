@@ -8397,4 +8397,224 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.deepEqual(stoppedEdits, [TOOL_STOPPED_AWAITING_APPROVAL, undefined]);
     }),
   );
+
+  it.effect.each(["error", "timeout", "timeout-first"] as const)(
+    "settles a turn stopped during prompt preparation when session.interrupt ends with %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const looking = yield* Deferred.make<void>();
+        const interrupting = yield* Deferred.make<void>();
+        const releasePrep = yield* Deferred.make<void>();
+        const releaseInterrupt = yield* Deferred.make<void>();
+        const prompts: Array<unknown> = [];
+        const prepPath =
+          outcome === "timeout-first" ? `/api/session/${SESSION}/message` : "/api/skill";
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...(outcome === "timeout-first"
+              ? [...req("command.list", "<any>", dirResp([{ name: "review" }])), ...msgList([])]
+              : req(
+                  "skill.list",
+                  "<any>",
+                  dirResp([
+                    { id: "greet", name: "greet", path: "/greet/SKILL.md", content: "Hi." },
+                  ]),
+                )),
+            ...(outcome === "error"
+              ? req(
+                  "session.interrupt",
+                  { sessionID: SESSION },
+                  { status: 500, body: { _tag: "UnknownError", message: "interrupt failed" } },
+                )
+              : interruptSeq(SESSION, false)),
+            ...promptSeq(),
+            execStart(),
+            textEnded("msg_after", "Recovered."),
+            execOk(),
+          ],
+          {
+            onPrompt: (input) => prompts.push(input),
+            beforeResponse: (path) =>
+              path === prepPath
+                ? Deferred.succeed(looking, undefined).pipe(
+                    Effect.andThen(Deferred.await(releasePrep)),
+                  )
+                : path.endsWith("/interrupt")
+                  ? Deferred.succeed(interrupting, undefined).pipe(
+                      Effect.andThen(
+                        outcome === "error" ? Deferred.await(releaseInterrupt) : Effect.never,
+                      ),
+                    )
+                  : Effect.void,
+          },
+        );
+
+        const starting = yield* thread
+          .startTurn(outcome === "timeout-first" ? "/review" : "$greet hi")
+          .pipe(Effect.forkScoped);
+        const { providerTurn } = yield* harness.awaitEventOf("provider_turn.updated");
+        yield* Deferred.await(looking);
+
+        const stop = yield* session
+          .interruptTurn({
+            providerThread: thread.currentProviderThread(),
+            providerTurnId: providerTurn.id,
+          })
+          .pipe(Effect.exit, Effect.forkScoped);
+        yield* Deferred.await(interrupting);
+
+        if (outcome === "timeout-first") {
+          yield* TestClock.adjust("11 seconds");
+          const stopExit = yield* Fiber.join(stop);
+          assert.propertyVal(
+            Exit.isFailure(stopExit) ? Cause.squash(stopExit.cause) : { _tag: "ok" },
+            "_tag",
+            "ProviderAdapterInterruptTimeoutError",
+          );
+          yield* Deferred.succeed(releasePrep, undefined);
+        } else {
+          // Prompt preparation finishes while session.interrupt is still in flight.
+          yield* Deferred.succeed(releasePrep, undefined);
+        }
+        const first = yield* Fiber.join(starting);
+        if (outcome === "error") yield* Deferred.succeed(releaseInterrupt, undefined);
+        if (outcome === "timeout") yield* TestClock.adjust("11 seconds");
+
+        const terminal = yield* first
+          .awaitTerminal()
+          .pipe(Effect.timeoutOption("5 seconds"), Effect.forkScoped);
+        yield* TestClock.adjust("6 seconds");
+        const settled = yield* Fiber.join(terminal);
+        if (Option.isNone(settled)) {
+          return assert.fail("stopped turn should settle instead of hanging");
+        }
+        assert.equal(settled.value.status, "interrupted");
+        if (outcome !== "timeout-first") {
+          assert.isTrue(Exit.isSuccess(yield* Fiber.join(stop)));
+        }
+        assert.lengthOf(prompts, 0);
+
+        const after = yield* thread.turn("after");
+        assert.equal(after.terminal.status, "completed");
+        assert.lengthOf(prompts, 1);
+      }),
+  );
+
+  it.effect(
+    "settles a turn joined to a running autonomous wake when Stop aborts prompt prep and session.interrupt fails",
+    () =>
+      Effect.gen(function* () {
+        const wakeOffered = yield* Deferred.make<void>();
+        const looking = yield* Deferred.make<void>();
+        const interrupting = yield* Deferred.make<void>();
+        const releaseSkill = yield* Deferred.make<void>();
+        const releaseInterrupt = yield* Deferred.make<void>();
+        const gate = makeProviderReplayGate(["wake-start", "wake-end"]);
+        const prompts: Array<unknown> = [];
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            execOk(),
+            ev(
+              "session.inbox.enqueued",
+              {
+                inboxID: "msg_report",
+                sessionID: SESSION,
+                item: {
+                  type: "synthetic",
+                  payload: {
+                    text: '<shell id="sh_1" state="completed">\npassed\n</shell>',
+                    metadata: { source: "shell", shellID: "sh_1", state: "completed" },
+                  },
+                  delivery: "steer",
+                },
+              },
+              "wake-start",
+            ),
+            execStart(),
+            delivered("msg_report"),
+            ...req(
+              "skill.list",
+              "<any>",
+              dirResp([{ id: "greet", name: "greet", path: "/greet/SKILL.md", content: "Hi." }]),
+            ),
+            ...req(
+              "session.interrupt",
+              { sessionID: SESSION },
+              { status: 500, body: { _tag: "UnknownError", message: "interrupt failed" } },
+            ),
+            ev("session.execution.succeeded", { sessionID: SESSION }, "wake-end"),
+            ...promptSeq(),
+            execStart(),
+            textEnded("msg_after", "Recovered."),
+            execOk(),
+          ],
+          {
+            replayGate: gate,
+            onPrompt: (input) => prompts.push(input),
+            beforeResponse: (path) =>
+              path === "/api/skill"
+                ? Deferred.succeed(looking, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseSkill)),
+                  )
+                : path.endsWith("/interrupt")
+                  ? Deferred.succeed(interrupting, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseInterrupt)),
+                    )
+                  : Effect.void,
+          },
+        ).pipe(offerLayer(() => Deferred.succeed(wakeOffered, undefined).pipe(Effect.asVoid)));
+
+        yield* thread.turn("first");
+        gate.release("wake-start");
+        yield* Deferred.await(wakeOffered);
+
+        const starting = yield* thread.startTurn("$greet hi").pipe(Effect.forkScoped);
+        const { providerTurn } = yield* harness.awaitEventOf(
+          "provider_turn.updated",
+          (e) => e.providerTurn.ordinal === 2,
+        );
+        yield* Deferred.await(looking);
+
+        const stop = yield* session
+          .interruptTurn({
+            providerThread: thread.currentProviderThread(),
+            providerTurnId: providerTurn.id,
+          })
+          .pipe(Effect.exit, Effect.forkScoped);
+        yield* Deferred.await(interrupting);
+
+        yield* Deferred.succeed(releaseSkill, undefined);
+        const second = yield* Fiber.join(starting);
+        yield* Deferred.succeed(releaseInterrupt, undefined);
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(stop)));
+        assert.lengthOf(prompts, 1);
+
+        // Must stay open while the autonomous wake is still running, then settle when it ends.
+        assert.isUndefined(
+          harness.eventsOf("turn.terminal").find((e) => e.providerTurnId === providerTurn.id),
+        );
+        gate.release("wake-end");
+
+        const terminal = yield* second
+          .awaitTerminal()
+          .pipe(Effect.timeoutOption("5 seconds"), Effect.forkScoped);
+        yield* TestClock.adjust("6 seconds");
+        const settled = yield* Fiber.join(terminal);
+        if (Option.isNone(settled)) {
+          return assert.fail("turn should settle when the running wake ends");
+        }
+        assert.equal(settled.value.status, "interrupted");
+        assert.isTrue(
+          harness
+            .eventsOf("provider_turn.updated")
+            .some((e) => e.providerTurn.id === providerTurn.id && e.providerTurn.promptDropped),
+        );
+
+        const after = yield* thread.turn("after");
+        assert.equal(after.terminal.status, "completed");
+        assert.lengthOf(prompts, 2);
+      }),
+  );
 });
