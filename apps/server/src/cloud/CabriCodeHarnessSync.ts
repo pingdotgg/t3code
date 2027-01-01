@@ -237,7 +237,11 @@ const resolveHarnessTargets = (
     {
       id: "antigravity",
       detectDir: geminiDir,
-      instructionLinks: [path.join(geminiDir, "AGENTS.md"), path.join(geminiDir, "GEMINI.md")],
+      instructionLinks: [
+        path.join(geminiDir, "AGENTS.md"),
+        path.join(geminiDir, "GEMINI.md"),
+        path.join(geminiDir, "config", "AGENTS.md"),
+      ],
       skillsDir: path.join(geminiDir, "config", "skills"),
       mcpFiles: [
         { path: path.join(geminiDir, "config", "mcp_config.json"), format: "antigravityJson" },
@@ -558,7 +562,7 @@ const make = Effect.gen(function* () {
     }
 
     const localRoot = path.join(harnessDir, "skills");
-    if ((yield* lstatType(localRoot)) === "Directory") {
+    if ((yield* statType(localRoot)) === "Directory") {
       const entries = yield* fs.readDirectory(localRoot).pipe(Effect.orElseSucceed(() => []));
       for (const slug of entries.toSorted()) {
         if (!SAFE_SLUG.test(slug)) continue;
@@ -634,9 +638,15 @@ const make = Effect.gen(function* () {
     const harnessDir = path.join(options.baseDir, "harness");
     const created: Array<string> = [];
 
-    yield* fs
-      .makeDirectory(path.join(harnessDir, "skills"), { recursive: true })
-      .pipe(Effect.mapError(mapFsError("init", harnessDir)));
+    const skillsPath = path.join(harnessDir, "skills");
+    if (
+      (yield* statType(skillsPath).pipe(Effect.mapError(mapFsError("init", skillsPath)))) !==
+      "Directory"
+    ) {
+      yield* fs
+        .makeDirectory(skillsPath, { recursive: true })
+        .pipe(Effect.mapError(mapFsError("init", harnessDir)));
+    }
 
     const agentsPath = path.join(harnessDir, "AGENTS.md");
     if (
@@ -778,22 +788,44 @@ const make = Effect.gen(function* () {
       }
 
       if (target.skillsDir !== null) {
-        for (const [slug, skillTarget] of skills) {
-          const linkPath = path.join(target.skillsDir, slug);
-          const result = yield* ensureSymlink({
-            target: skillTarget,
-            linkPath,
-            force,
-            dryRun,
-          }).pipe(Effect.mapError(mapFsError("linkSkill", linkPath)));
-          if (result.outcome === "linked") {
-            linked.push(linkPath);
-            nextSkillLinks.add(linkPath);
-          } else if (result.outcome === "unchanged") {
-            nextSkillLinks.add(linkPath);
-          } else {
-            skipped.push(linkPath);
-            warnings.push(result.warning);
+        const skillsDirType = yield* lstatType(target.skillsDir).pipe(
+          Effect.mapError(mapFsError("statSkillsDir", target.skillsDir)),
+        );
+        let canLinkSkills = true;
+        if (skillsDirType === "SymbolicLink") {
+          if (!force) {
+            canLinkSkills = false;
+            skipped.push(target.skillsDir);
+            warnings.push(
+              `Existing symlinked skills directory at ${target.skillsDir} was not replaced (pass --force to replace it with per-skill links).`,
+            );
+          } else if (!dryRun) {
+            yield* fs
+              .remove(target.skillsDir)
+              .pipe(Effect.mapError(mapFsError("replaceSkillsDirSymlink", target.skillsDir)));
+            yield* fs
+              .makeDirectory(target.skillsDir, { recursive: true })
+              .pipe(Effect.mapError(mapFsError("replaceSkillsDirSymlink", target.skillsDir)));
+          }
+        }
+        if (canLinkSkills) {
+          for (const [slug, skillTarget] of skills) {
+            const linkPath = path.join(target.skillsDir, slug);
+            const result = yield* ensureSymlink({
+              target: skillTarget,
+              linkPath,
+              force,
+              dryRun,
+            }).pipe(Effect.mapError(mapFsError("linkSkill", linkPath)));
+            if (result.outcome === "linked") {
+              linked.push(linkPath);
+              nextSkillLinks.add(linkPath);
+            } else if (result.outcome === "unchanged") {
+              nextSkillLinks.add(linkPath);
+            } else {
+              skipped.push(linkPath);
+              warnings.push(result.warning);
+            }
           }
         }
       }

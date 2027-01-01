@@ -143,6 +143,9 @@ describe("CabriCodeHarnessSync", () => {
         expect(NodeFS.readlinkSync(NodePath.join(homeDir, ".gemini", "AGENTS.md"))).toBe(
           NodePath.join(harnessDir, "AGENTS.md"),
         );
+        expect(NodeFS.readlinkSync(NodePath.join(homeDir, ".gemini", "config", "AGENTS.md"))).toBe(
+          NodePath.join(harnessDir, "AGENTS.md"),
+        );
         expect(
           NodeFS.readlinkSync(NodePath.join(homeDir, ".config", "opencode", "AGENTS.md")),
         ).toBe(NodePath.join(harnessDir, "AGENTS.md"));
@@ -349,6 +352,54 @@ describe("CabriCodeHarnessSync", () => {
         expect(exclude).toContain("CLAUDE.md");
         expect(exclude).toContain(".mcp.json");
         expect(exclude).toContain(".claude/skills/deploy");
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "follows symlinked canonical skills dir and safely replaces a symlinked harness skills dir only with --force",
+    () =>
+      Effect.gen(function* () {
+        const { root, homeDir, baseDir, stateDir, env } = yield* makeSandbox;
+        const service = yield* CabriCodeHarnessSync.CabriCodeHarnessSync;
+
+        // External git-backed ~/.agents repo symlinked into <baseDir>/harness.
+        const externalSkills = NodePath.join(root, "agents-repo", "skills");
+        NodeFS.mkdirSync(NodePath.join(externalSkills, "shared-skill"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(externalSkills, "shared-skill", "SKILL.md"),
+          "# Shared\n",
+        );
+
+        const harnessDir = NodePath.join(baseDir, "harness");
+        NodeFS.mkdirSync(harnessDir, { recursive: true });
+        NodeFS.symlinkSync(externalSkills, NodePath.join(harnessDir, "skills"));
+        yield* service.init({ baseDir });
+
+        // Harness has a whole-directory symlink pointing directly to externalSkills.
+        NodeFS.mkdirSync(NodePath.join(homeDir, ".gemini", "config"), { recursive: true });
+        const geminiSkills = NodePath.join(homeDir, ".gemini", "config", "skills");
+        NodeFS.symlinkSync(externalSkills, geminiSkills);
+
+        // Without --force: skips instead of writing self-referential links inside externalSkills.
+        const skippedReport = yield* service.sync({ baseDir, stateDir, homeDir, env });
+        expect(skippedReport.skipped).toContain(geminiSkills);
+        expect(NodeFS.lstatSync(geminiSkills).isSymbolicLink()).toBe(true);
+        expect(NodeFS.lstatSync(NodePath.join(externalSkills, "shared-skill")).isDirectory()).toBe(
+          true,
+        );
+
+        // With --force: replaces directory symlink with a real dir containing per-skill links.
+        const forced = yield* service.sync({ baseDir, stateDir, homeDir, env, force: true });
+        expect(forced.warnings).toEqual([]);
+        expect(NodeFS.lstatSync(geminiSkills).isDirectory()).toBe(true);
+        expect(NodeFS.lstatSync(geminiSkills).isSymbolicLink()).toBe(false);
+        expect(NodeFS.readlinkSync(NodePath.join(geminiSkills, "shared-skill"))).toBe(
+          NodePath.join(harnessDir, "skills", "shared-skill"),
+        );
+        // External git repo remains untouched.
+        expect(NodeFS.lstatSync(NodePath.join(externalSkills, "shared-skill")).isDirectory()).toBe(
+          true,
+        );
       }).pipe(Effect.provide(testLayer)),
   );
 });
