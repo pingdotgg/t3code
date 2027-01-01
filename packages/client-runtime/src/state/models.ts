@@ -503,6 +503,8 @@ export function resolveThreadProviderStack(
 /**
  * Both shell and detail timers count from the activity-owning run's work
  * start, never last activity. A wake keeps the start of the work it continues.
+ * An active goal is the exception: its timer counts from when the goal
+ * started, so a follow-up message starting a new run does not reset it.
  */
 export function resolveThreadWorkingStartedAt(input: {
   readonly latestRun: Pick<
@@ -510,9 +512,14 @@ export function resolveThreadWorkingStartedAt(input: {
     "runId" | "startedAt" | "requestedAt" | "completedAt"
   > | null;
   readonly runtime: Pick<ThreadRuntimeSummary, "activeRunId" | "activityStartedAt"> | null;
+  readonly goal?: Pick<OrchestrationV2ProviderGoal, "status" | "startedAt"> | null | undefined;
 }): string | null {
   const valid = (value: string | null | undefined) =>
     value != null && Number.isFinite(Date.parse(value)) ? value : null;
+  if (input.goal?.status === "active") {
+    const goalStartedAt = valid(input.goal.startedAt);
+    if (goalStartedAt !== null) return goalStartedAt;
+  }
   if (input.runtime?.activityStartedAt !== undefined) return valid(input.runtime.activityStartedAt);
   const run = input.latestRun;
   if (run?.completedAt === null && run.runId === input.runtime?.activeRunId) {

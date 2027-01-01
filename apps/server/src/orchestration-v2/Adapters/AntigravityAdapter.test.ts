@@ -792,12 +792,20 @@ describe("AntigravityAdapter compaction", () => {
         );
 
         yield* thread.turn("/goal Count to 3");
-        assert.deepEqual(
-          harness
-            .eventsOf("provider_thread.updated")
-            .flatMap((e) => (e.providerThread.goal !== undefined ? [e.providerThread.goal] : [])),
-          nativeGoals ? [{ objective: "Count to 3", status: "active" }, null] : [],
-        );
+        const goalEvents = harness
+          .eventsOf("provider_thread.updated")
+          .flatMap((e) => (e.providerThread.goal !== undefined ? [e.providerThread.goal] : []));
+        if (nativeGoals) {
+          // The Goal timer counts from goal.startedAt, so setting a goal
+          // must stamp it; settling then clears the goal.
+          assert.equal(goalEvents.length, 2);
+          assert.equal(goalEvents[0]?.objective, "Count to 3");
+          assert.equal(goalEvents[0]?.status, "active");
+          assert.isTrue(Number.isFinite(Date.parse(goalEvents[0]?.startedAt ?? "")));
+          assert.equal(goalEvents[1], null);
+        } else {
+          assert.deepEqual(goalEvents, []);
+        }
       }).pipe(Effect.provide(layerSession)),
   );
 });

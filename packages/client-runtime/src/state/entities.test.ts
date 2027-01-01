@@ -217,6 +217,44 @@ describe("V2 client presentation", () => {
     }
   });
 
+  it("counts an active goal from when the goal started, not the latest run", () => {
+    const goalStartedAt = "2026-06-20T01:00:00.000Z";
+    const followUpStartedAt = "2026-06-20T03:00:00.000Z";
+    const input = {
+      latestRun: null,
+      runtime: { activeRunId: null, activityStartedAt: followUpStartedAt },
+    };
+    // A follow-up user message starts a new run two hours into the goal; the
+    // Goal timer must keep counting from the goal, not reset to the new run.
+    expect(
+      resolveThreadWorkingStartedAt({
+        ...input,
+        goal: { status: "active" as const, startedAt: goalStartedAt },
+      }),
+    ).toBe(goalStartedAt);
+    // No recorded goal start (or an unusable one) falls back to the run timer.
+    expect(
+      resolveThreadWorkingStartedAt({
+        ...input,
+        goal: { status: "active" as const },
+      }),
+    ).toBe(followUpStartedAt);
+    expect(
+      resolveThreadWorkingStartedAt({
+        ...input,
+        goal: { status: "active" as const, startedAt: "not-a-date" },
+      }),
+    ).toBe(followUpStartedAt);
+    // A goal that is no longer active does not move the working timer.
+    expect(
+      resolveThreadWorkingStartedAt({
+        ...input,
+        goal: { status: "paused" as const, startedAt: goalStartedAt },
+      }),
+    ).toBe(followUpStartedAt);
+    expect(resolveThreadWorkingStartedAt({ ...input, goal: null })).toBe(followUpStartedAt);
+  });
+
   it("parks waiting runtime for a post-settlement roster without hiding active running work", () => {
     const runId = RunId.make("run-background-presentation");
     const now = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");

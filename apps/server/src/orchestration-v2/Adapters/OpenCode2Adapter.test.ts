@@ -7515,12 +7515,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const thread = yield* harness.ensureThread({
         existingProviderThread: baseProviderThread(yield* DateTime.now),
       });
-      assert.deepEqual(thread.currentProviderThread().goal, {
-        objective: "Write proof.txt",
-        status: "paused",
-        checks: 2,
-        lastCheck: "Checked proof.txt",
-      });
+      const resumedGoal = thread.currentProviderThread().goal;
+      assert.equal(resumedGoal?.objective, "Write proof.txt");
+      assert.equal(resumedGoal?.status, "paused");
+      assert.equal(resumedGoal?.checks, 2);
+      assert.equal(resumedGoal?.lastCheck, "Checked proof.txt");
+      // OpenCode reports no goal start; the adapter stamps first sight so the
+      // Goal timer has a start to count from.
+      assert.isTrue(Number.isFinite(Date.parse(resumedGoal?.startedAt ?? "")));
       assert.equal((yield* thread.turn("/goal")).terminal.status, "completed");
       assert.equal(
         harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.status,
@@ -7748,22 +7750,23 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const terminalIndex = allEvents.indexOf(terminal);
         assert.isAtLeast(terminalIndex, 0);
         const preTerminal = allEvents.slice(0, terminalIndex);
-        assert.includeDeepMembers(
-          preTerminal.flatMap((e) =>
-            e.type === "provider_thread.updated" && e.providerThread.goal
-              ? [e.providerThread.goal]
-              : [],
-          ),
-          [
-            {
-              objective: "Write proof.txt",
-              status: "active",
-              checks: 2,
-              lastCheck: "Checked proof.txt",
-            },
-            { objective: "Write proof.txt", status, checks: 2, lastCheck: "Checked proof.txt" },
-          ],
+        const goals = preTerminal.flatMap((e) =>
+          e.type === "provider_thread.updated" && e.providerThread.goal
+            ? [e.providerThread.goal]
+            : [],
         );
+        const activeGoal = goals.find((g) => g.status === "active");
+        const settledGoal = goals.find((g) => g.status === status);
+        assert.equal(activeGoal?.objective, "Write proof.txt");
+        assert.equal(activeGoal?.checks, 2);
+        assert.equal(activeGoal?.lastCheck, "Checked proof.txt");
+        assert.equal(settledGoal?.objective, "Write proof.txt");
+        assert.equal(settledGoal?.checks, 2);
+        assert.equal(settledGoal?.lastCheck, "Checked proof.txt");
+        // The Goal timer counts from startedAt, so updates of one goal must
+        // keep the stamp from when it was first seen, not restamp each time.
+        assert.isTrue(Number.isFinite(Date.parse(activeGoal?.startedAt ?? "")));
+        assert.equal(settledGoal?.startedAt, activeGoal?.startedAt);
         if (status === "complete") {
           assert.include(
             preTerminal.flatMap((e) =>

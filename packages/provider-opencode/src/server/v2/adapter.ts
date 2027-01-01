@@ -1469,6 +1469,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.goalRevision += 1;
       state.goalFresh = true;
       state.goalRefreshing = false;
+      const previousGoal = state.providerThread.goal;
+      const now = yield* DateTime.now;
       state.providerThread = {
         ...state.providerThread,
         goal:
@@ -1477,10 +1479,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : {
                 objective: goal.objective,
                 status: goal.status,
+                // The Goal timer counts from goal.startedAt. OpenCode does not
+                // report one, so stamp it when a goal is first seen and keep it
+                // across updates of the same goal; a fresh stamp on every
+                // progress notification would reset the timer each time.
+                startedAt:
+                  previousGoal?.objective === goal.objective &&
+                  previousGoal.status !== "complete" &&
+                  previousGoal.startedAt !== undefined
+                    ? previousGoal.startedAt
+                    : DateTime.formatIso(now),
                 checks: goal.rounds,
                 ...(goal.reason === undefined ? {} : { lastCheck: goal.reason }),
               },
-        updatedAt: yield* DateTime.now,
+        updatedAt: now,
       };
       yield* emitProviderThread(state);
     });
