@@ -3074,6 +3074,23 @@ const make = Effect.gen(function* () {
     );
   };
 
+  // An earlier session's tab is the thread's to act on, but picking one of several for the
+  // agent could navigate away from the page it meant to keep, or stop the wrong recording.
+  const assertNamedIfInherited = (request: PreviewAutomationRequest, tab: ServerTab) => {
+    if (
+      !request.tabIdExplicit &&
+      !READ_OPERATIONS.has(request.operation) &&
+      tab.control.agentId !== null &&
+      tab.control.agentId !== request.agentSessionId &&
+      tabs.values().some((other) => other !== tab && other.threadId === request.threadId)
+    )
+      throw new BrowserControlInterrupted({
+        message:
+          "Several tabs are open in this thread and this session did not open this one. Pass a tabId from preview_status tabs.",
+        reason: "tabRequired",
+      });
+  };
+
   const requireTab = async (request: PreviewAutomationRequest) => {
     if (!request.agentSessionId)
       throw new BrowserControlInterrupted({
@@ -3100,20 +3117,7 @@ const make = Effect.gen(function* () {
         message: "No server preview tab is open for this thread. Call preview_open first.",
       });
     }
-    // An earlier session's tab is the thread's to act on, but picking one of several for the
-    // agent could navigate away from the page it meant to keep.
-    if (
-      !request.tabIdExplicit &&
-      !READ_OPERATIONS.has(request.operation) &&
-      tab.control.agentId !== null &&
-      tab.control.agentId !== request.agentSessionId &&
-      tabs.values().some((other) => other !== tab && other.threadId === request.threadId)
-    )
-      throw new BrowserControlInterrupted({
-        message:
-          "Several tabs are open in this thread and this session opened none of them. Pass a tabId from preview_status tabs.",
-        reason: "tabRequired",
-      });
+    assertNamedIfInherited(request, tab);
     return tab;
   };
 
@@ -3353,6 +3357,7 @@ const make = Effect.gen(function* () {
             message: "No recording is active for this thread.",
           });
         }
+        assertNamedIfInherited(request, tab);
         // A stop cannot act twice (a retry finds no recording);
         // dropping a late one would leave capture running.
         return tab.control.agent(() => stopRecording(tab));

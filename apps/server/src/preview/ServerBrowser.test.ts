@@ -1303,6 +1303,17 @@ it.effect("a thread's later agent session acts on and closes a tab an earlier on
           "http://localhost:5173/unnamed",
           expect.anything(),
         );
+      // Nor is the thread's one recording stopped for it when it runs on an earlier session's tab.
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+      const stop = (target?: PreviewTabId) =>
+        broker.invoke<{ path: string }>({
+          scope: later,
+          ...(target === undefined ? {} : { tabId: target }),
+          operation: "recordingStop",
+          input: {},
+        });
+      expect(yield* stop().pipe(Effect.flip)).toMatchObject({ reason: "tabRequired" });
+      expect((yield* stop(tabId)).path).toEqual(expect.any(String));
       yield* broker.invoke({
         scope: later,
         tabId,
