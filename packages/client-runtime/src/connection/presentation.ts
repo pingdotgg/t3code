@@ -257,7 +257,10 @@ export function unsavedSshHosts(
 ) {
   if (saved.length === 0 || hosts.length === 0) return hosts;
   const configuredPorts = new Map<string, number | null>();
+  // Older discovery results only expose HostName on the matching config row.
+  const configuredNames = new Map<string, string>();
   for (const host of hosts) {
+    if (host.source === "ssh-config") configuredNames.set(host.alias, host.hostname);
     if (host.configuredPort !== undefined) configuredPorts.set(host.alias, host.configuredPort);
   }
   const effectivePort = ({ alias, port }: DesktopSshEnvironmentTarget) => {
@@ -278,11 +281,13 @@ export function unsavedSshHosts(
   }
   return hosts.filter((host) => {
     const port = effectivePort(host);
+    if (aliases.has(key(host.alias, port, host.username))) return false;
     // Different config aliases may share an address but have different SSH options.
-    return (
-      !aliases.has(key(host.alias, port, host.username)) &&
-      (host.source === "ssh-config" ||
-        !addresses.has(key(host.hostname.toLowerCase(), port, host.username)))
-    );
+    if (host.source === "ssh-config") return true;
+    const hostname =
+      host.configuredHostname === undefined
+        ? (configuredNames.get(host.alias) ?? host.hostname)
+        : host.configuredHostname;
+    return hostname === null || !addresses.has(key(hostname.toLowerCase(), port, host.username));
   });
 }

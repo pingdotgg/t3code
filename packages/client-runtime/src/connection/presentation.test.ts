@@ -259,3 +259,29 @@ it("distinguishes SSH aliases and port hints by case but folds hostnames", () =>
   const sibling = { ...lower, configuredPort: 2223 };
   expect(unsavedSshHosts([upper, sibling], [saved])).toEqual([sibling]);
 });
+
+it("compares a known_hosts port against the destination of its SSH alias", () => {
+  const office = {
+    alias: "office",
+    hostname: "common",
+    username: null,
+    port: null,
+    configuredPort: 2222,
+    source: "ssh-config",
+  } as const;
+  const common = { ...office, alias: "common", hostname: "other.example" };
+  const known = { ...office, alias: "common", port: 2223, source: "known-hosts" } as const;
+  const saved = { ...office, username: "dev", port: 2223 };
+  const hosts = [office, common, known];
+  expect(unsavedSshHosts(hosts, [saved])).toEqual(hosts);
+  expect(unsavedSshHosts(hosts, [{ ...saved, hostname: "OTHER.example" }])).toEqual([
+    office,
+    common,
+  ]);
+  expect(unsavedSshHosts([office, known], [saved])).toEqual([office]);
+  const wildcard = { ...known, configuredHostname: "other.example" };
+  expect(unsavedSshHosts([wildcard], [saved])).toEqual([wildcard]);
+  expect(unsavedSshHosts([wildcard], [{ ...saved, hostname: "other.example" }])).toEqual([]);
+  const uncertain = { ...known, configuredHostname: null };
+  expect(unsavedSshHosts([office, uncertain], [saved])).toEqual([office, uncertain]);
+});

@@ -184,6 +184,37 @@ describe("ssh config", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("distinguishes redirected and uncertain known_hosts names from literal addresses", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* makeTempHomeDir();
+      const dir = path.join(homeDir, ".ssh");
+      yield* fs.makeDirectory(dir);
+      const config = path.join(dir, "config");
+      const office = "Host office\n HostName common\n User dev\n Port 2222\n";
+      yield* fs.writeFileString(path.join(dir, "known_hosts"), "[common]:2223 ssh-ed25519 AAAA\n");
+      for (const [rule, expected] of [
+        ["Host common\n HostName other.example\n User dev\n Port 2222", "other.example"],
+        ["Host comm*\n HostName other.example", "other.example"],
+        ["Match final all\n HostName other.example", null],
+        ["Host common\n Include %h.conf", null],
+      ] as const) {
+        yield* fs.writeFileString(config, office + rule);
+        const hosts = yield* discoverSshHosts({ homeDir });
+        const schema = Schema.Array(DesktopDiscoveredSshHostSchema);
+        const decoded = yield* Schema.decodeEffect(schema)(
+          yield* Schema.encodeEffect(schema)(hosts),
+        );
+        const known = decoded.find((h) => h.source === "known-hosts");
+        assert.deepEqual(
+          [known?.alias, known?.hostname, known?.port, known?.configuredHostname],
+          ["common", "common", 2223, expected],
+        );
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("skips unreadable directories when expanding Include globs", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

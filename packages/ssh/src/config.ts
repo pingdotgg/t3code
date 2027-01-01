@@ -215,12 +215,13 @@ function resolveConfiguredValue(
 }
 
 function resolveConfiguredHostname(alias: string, rules: ReadonlyArray<HostRule>) {
-  const hostname = resolveConfiguredValue(alias, "hostname", rules) ?? null;
+  const hostname = resolveConfiguredValue(alias, "hostname", rules);
+  if (hostname === undefined) return alias;
   if (hostname === null || /%(?!h)/u.test(hostname) || hostname.includes("$")) return null;
   return hostname.replaceAll("%h", alias);
 }
 
-// "*" when the port is uncertain, so the alias still covers every known_hosts port.
+// An uncertain port cannot rule out an explicit known_hosts sibling.
 function resolveConfiguredPort(alias: string, rules: ReadonlyArray<HostRule>) {
   const port = resolveConfiguredValue(alias, "port", rules);
   return port === undefined ? "22" : (port ?? "*");
@@ -412,14 +413,13 @@ export const discoverSshHosts = Effect.fnUntraced(
       port === "22" ? {} : { configuredPort: port === "*" ? null : Number(port) };
 
     const portRules = hostNameRules.filter((rule) => rule.directive !== "hostname");
-    const configuredNames = new Set<string>();
+    const hostnameRules = hostNameRules.filter((rule) => rule.directive !== "port");
     const configuredDestinations = new Set<string>();
     for (const alias of configAliases) {
-      const hostname = resolveConfiguredHostname(alias, hostNameRules);
+      const hostname = resolveConfiguredHostname(alias, hostnameRules);
       const port = resolveConfiguredPort(alias, portRules);
-      for (const name of hostname === null ? [alias] : [alias, hostname]) {
-        configuredNames.add(name.toLowerCase());
-        configuredDestinations.add(`${name.toLowerCase()}\u0000${port}`);
+      if (hostname !== null && port !== "*") {
+        configuredDestinations.add(`${hostname.toLowerCase()}\u0000${port}`);
       }
       discovered.set(alias, {
         alias,
@@ -432,13 +432,16 @@ export const discoverSshHosts = Effect.fnUntraced(
     }
 
     for (const { hostname, port } of knownHosts) {
-      const name = hostname.toLowerCase();
-      // A port-less entry connects as `ssh <host>`, so a matching alias's Port applies to it.
-      if (
-        port === null
-          ? configuredNames.has(name)
-          : configuredDestinations.has(`${name}\u0000${port}`) ||
-            configuredDestinations.has(`${name}\u0000*`)
+      const configuredPort = resolveConfiguredPort(hostname, portRules);
+      const configuredHostname = resolveConfiguredHostname(hostname, hostnameRules);
+      // An explicit port overrides the alias's Port, but never its HostName.
+      if (configAliases.has(hostname)) {
+        if (port === null || String(port) === configuredPort) continue;
+      } else if (
+        configuredHostname !== null &&
+        configuredDestinations.has(
+          `${configuredHostname.toLowerCase()}\u0000${port ?? configuredPort}`,
+        )
       ) {
         continue;
       }
@@ -447,7 +450,8 @@ export const discoverSshHosts = Effect.fnUntraced(
         hostname,
         username: null,
         port,
-        ...portHint(resolveConfiguredPort(hostname, portRules)),
+        ...portHint(configuredPort),
+        ...(configuredHostname === hostname ? {} : { configuredHostname }),
         source: "known-hosts",
       });
     }
