@@ -9468,6 +9468,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND CASE WHEN json_valid(payload_json)
                     THEN json_extract(payload_json, '$.parked') = 1
                     ELSE 1 END
+                UNION ALL
+                ${endedInActiveRun(
+                  threadId,
+                  sql`task.origin = 'app_owned'
+                    AND (task.completion_delivery_state IS NULL OR task.completion_delivery_state = 'pending')`,
+                )}
               )
                 AND (
                   subagent.origin = 'provider_native'

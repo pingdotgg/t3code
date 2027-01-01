@@ -1005,6 +1005,46 @@ export const make = Effect.gen(function* () {
           });
         }
       }
+      // Blocking waits whose child finished but whose reply was never acknowledged.
+      const unreadWaits = (projection.subagents ?? []).filter(
+        (task) =>
+          task.origin === "app_owned" &&
+          task.completionWake === "settled_only" &&
+          (task.completionDelivery === undefined || task.completionDelivery.state === "pending") &&
+          !isOrchestrationV2WorkActive(task.status),
+      );
+      const reservedTaskIds = new Set<string>();
+      // No later event plans a wake for a finished task, so it is reserved with the cut. An
+      // outstanding delivery reserves its pending siblings itself once it settles.
+      const reserveUnreadWaits = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+        const cohort = run.delegatedCompletion;
+        const taskIds = unreadWaits.filter((task) => task.runId === run.id).map((task) => task.id);
+        if (
+          taskIds.length === 0 ||
+          (cohort !== undefined && (cohort.disposition !== "open" || cohort.delivery !== null))
+        )
+          return undefined;
+        const generation = cohort?.nextGeneration ?? 1;
+        const messageId = yield* ids.allocate
+          .message({ threadId: projection.thread.id, ordinal: generation })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "reconcile",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          );
+        for (const taskId of taskIds) reservedTaskIds.add(taskId);
+        return {
+          ...cohort,
+          disposition: "open" as const,
+          nextGeneration: generation + 1,
+          delivery: { generation, messageId, taskIds },
+        };
+      });
       for (const run of runs) {
         // A cancelled run is skipped by the next send. Keep an unbound worktree setup
         // retryable like Stop does, or that send would start in the project checkout.
@@ -1017,6 +1057,7 @@ export const make = Effect.gen(function* () {
         const continuesNote = run.status === "running" && (yield* continuesRestartNote(run));
         const restartNoteRead =
           continuesNote && (yield* agentActedInRun(run, projection.turnItems ?? []));
+        const delegatedCompletion = yield* reserveUnreadWaits(run);
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -1030,6 +1071,7 @@ export const make = Effect.gen(function* () {
             queuePosition: null,
             completedAt: now,
             ...(restartNoteRead ? { restartNoteRead } : {}),
+            ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
           },
         });
         for (const attempt of projection.attempts.filter(
@@ -1207,7 +1249,7 @@ export const make = Effect.gen(function* () {
           task.runId === null ||
           !cutRunIds.has(task.runId) ||
           task.completionWake !== "settled_only" ||
-          !isOrchestrationV2WorkActive(task.status)
+          !(isOrchestrationV2WorkActive(task.status) || unreadWaits.includes(task))
         )
           continue;
         events.push({
@@ -1219,7 +1261,19 @@ export const make = Effect.gen(function* () {
           driver: task.driver,
           providerInstanceId: task.providerInstanceId,
           occurredAt: now,
-          payload: { ...task, completionWake: "always", updatedAt: now },
+          payload: {
+            ...task,
+            completionWake: "always",
+            ...(unreadWaits.includes(task)
+              ? {
+                  completionDelivery: {
+                    state: reservedTaskIds.has(task.id) ? "claimed" : "pending",
+                    observedByRunId: null,
+                  },
+                }
+              : {}),
+            updatedAt: now,
+          },
         });
       }
       const recoveredNonterminalRunIds = new Set(

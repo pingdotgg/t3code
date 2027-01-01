@@ -2828,7 +2828,8 @@ const make = Effect.gen(function* () {
 
   /**
    * Blocks for `mode=wait`. A wait that ends without a terminal result, including an
-   * interrupted tools/call, upgrades the wake so a later result still reaches the parent.
+   * interrupted tools/call, or whose reply is never written upgrades the wake, so the
+   * result still reaches the parent.
    */
   const awaitTask = Effect.fn("OrchestratorMcpService.awaitTask")(function* (
     scope: McpThreadInvocationScope,
@@ -2886,7 +2887,9 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(
       Effect.onExit((exit) =>
-        Exit.isSuccess(exit) && delivered(exit.value) ? Effect.void : upgradeWake,
+        Exit.isSuccess(exit) && delivered(exit.value)
+          ? (scope.afterResponseSent?.(Effect.void, upgradeWake) ?? Effect.void)
+          : upgradeWake,
       ),
     );
     if (Option.isSome(waited) && delivered(waited)) return waited.value;
