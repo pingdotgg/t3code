@@ -160,7 +160,7 @@ const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
   String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
   "u",
 );
-const FINISHED_LEADING_MENTION_PATTERN = new RegExp(
+const FINISHED_MENTION_PATTERN = new RegExp(
   String.raw`^(?:@.*${LINE_REFERENCE}|\p{Sc}.*)${MENTION_SEPARATOR}|^@.*${LINE_REFERENCE}$`,
   "u",
 );
@@ -170,11 +170,11 @@ function detectComposerPullRequestTrigger(word: string, mentionStart: number, cu
   if (!match) return null;
   const query = match[1] ?? "";
   const hash = word.length - query.length - 1;
-  // `(#123` belongs to the path or skill a word starts with, as in `@docs/a(#123`, until that ends.
+  // In a word that starts with a mention, `(#123` belongs to the latest one (`@docs/a(#123`) until it ends.
   if (
     hash !== mentionStart &&
     /^[/@\p{Sc}]/u.test(word) &&
-    !FINISHED_LEADING_MENTION_PATTERN.test(word.slice(0, hash))
+    !FINISHED_MENTION_PATTERN.test(word.slice(mentionStart, hash))
   ) {
     return null;
   }

@@ -245,6 +245,7 @@ describe("detectComposerTrigger", () => {
       ["@docs/说明，草稿(#123", "path", "docs/说明，草稿(#123"],
       ["@docs/10:30（会议）.md", "path", "docs/10:30（会议）.md"],
       ["$review(#123", "skill", "review(#123"],
+      ["$review，@docs/a(#123", "path", "docs/a(#123"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
         kind,
