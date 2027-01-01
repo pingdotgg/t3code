@@ -2183,11 +2183,17 @@ export const layer = Layer.effect(
     });
     // Unset until the first poll, which also covers a zone change while the server was off.
     const slotsZone = yield* Ref.make<string | null>(null);
+    const pendingRecovery = new Set<Effect.Effect<boolean>>();
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
         for (const [key, release] of failedReleases) {
           if (yield* release) failedReleases.delete(key);
+        }
+        for (const retry of pendingRecovery) {
+          if (!(yield* retry)) continue;
+          pendingRecovery.delete(retry);
+          yield* notifyChanged;
         }
         const nowMs = yield* Clock.currentTimeMillis;
         const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
@@ -2271,11 +2277,11 @@ export const layer = Layer.effect(
       const rows = yield* selectAllRows();
       const stuck = rows.filter((row) => row.last_run_status === "running");
       if (stuck.length === 0) return;
-      const now = yield* localNow;
       yield* Effect.forEach(
         stuck,
-        (row) =>
-          Effect.gen(function* () {
+        Effect.fnUntraced(function* (initial: ScheduledTaskRow) {
+          const recover = Effect.fnUntraced(function* (row: ScheduledTaskRow) {
+            const now = yield* localNow;
             const decoded = yield* Effect.result(decodeRow(row));
             if (Result.isSuccess(decoded)) {
               const task = decoded.success;
@@ -2377,7 +2383,22 @@ export const layer = Layer.effect(
                   ) THEN 0 ELSE 1 END
               WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
             `;
-          }),
+          });
+          const result = yield* Effect.result(recover(initial));
+          if (Result.isSuccess(result)) return;
+          const { task_id: taskId, last_run_at: startedAt } = initial;
+          yield* Effect.logWarning("Task recovery failed", { taskId, cause: result.failure });
+          // Check active runs inside the transaction. A clock reset can reuse the start time.
+          const retry = Effect.gen(function* () {
+            const [row] = yield* sql<ScheduledTaskRow>`SELECT * FROM scheduled_tasks
+              WHERE task_id IS ${taskId} AND last_run_status = 'running' AND last_run_at IS ${startedAt}`;
+            const active: ReadonlySet<string> = yield* Ref.get(activeRuns);
+            if (active.has(taskId)) return false;
+            if (row) yield* recover(row);
+            return true;
+          });
+          pendingRecovery.add(Effect.orElseSucceed(sql.withTransaction(retry), () => false));
+        }),
         { concurrency: 1, discard: true },
       );
       yield* notifyChanged;
