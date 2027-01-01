@@ -2075,6 +2075,43 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a background tab nobody has viewed stays listed after the idle window", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+      yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+      const open = (providerSessionId: string) =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope: asSession(providerSessionId),
+          operation: "open",
+          input: { url: "http://localhost:1337/", reuseExistingTab: false, open: false },
+        });
+      const listed = manager
+        .list({ threadId: scope.thread.threadId })
+        .pipe(Effect.map(({ sessions }) => sessions.map((session) => session.tabId)));
+      const left = yield* open("agent-left-tab");
+
+      now.mockReturnValue(29 * 60 * 1000);
+      yield* open("agent-other");
+      expect(yield* listed).toContain(left.tabId);
+
+      const events = yield* manager.subscribeEvents;
+      now.mockReturnValue(31 * 60 * 1000 + 1_000);
+      const later = yield* open("agent-later");
+      // The close runs in its own fiber before the new tab is announced.
+      yield* Stream.fromSubscription(events).pipe(
+        Stream.filter((event) => event.type === "opened" && event.tabId === later.tabId),
+        Stream.runHead,
+      );
+      expect(yield* listed).toContain(left.tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a new frame cap restarts the screencast for the same viewer, which keeps control", () =>
   Effect.scoped(
     Effect.gen(function* () {
