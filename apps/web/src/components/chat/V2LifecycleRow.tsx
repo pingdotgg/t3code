@@ -707,7 +707,9 @@ function SubagentTimelineLink(props: {
           <span className="shrink-0 text-xs text-warning-foreground">{attention}</span>
         ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
           <span
-            className={cn("min-w-2/5 flex-1 truncate", failed && "text-destructive-foreground")}
+            className={cn("flex-1 truncate", failed && "text-destructive-foreground")}
+            // A long title leaves room for the result, and a short result takes no more than it needs.
+            style={{ minWidth: `min(40%, ${detail.length + 2}ch)` }}
           >
             {detail.includes("/") && !detail.includes(" ") ? (
               <MiddleTruncate value={detail} showTitle={false} className="flex" />
