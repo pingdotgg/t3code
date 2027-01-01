@@ -61,6 +61,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as P from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
@@ -823,6 +824,8 @@ const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY = "2 seconds";
 const RECONCILE_TIMEOUT = "15 seconds";
 const RECONNECT_WAIT = "30 seconds";
+/** How long a turn whose history cannot be read after a reconnect keeps trying on its own. */
+const LATE_HISTORY_TIMEOUT = "5 minutes";
 const RECOVERY_BACKOFF = Schedule.exponential(RECONNECT_DELAY).pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.seconds(30))),
@@ -5478,6 +5481,116 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
+    type RecoveredEnd = Effect.Success<ReturnType<typeof backfill>>;
+    /** Ends a turn OpenCode no longer runs the way its history says it ended. */
+    const settleRecovered = Effect.fnUntraced(function* (
+      state: ThreadState,
+      turn: ActiveTurn,
+      ended: RecoveredEnd,
+    ) {
+      if (ended?.outcome === "missing") {
+        yield* finishTurn(state, { status: "interrupted" }, "broken");
+        return yield* emitLost(state);
+      }
+      const terminal: TurnTerminal =
+        ended?.outcome === "succeeded" && !ended.cutOff
+          ? { status: turn.interrupted ? "interrupted" : "completed" }
+          : ended?.outcome === "failed"
+            ? {
+                status: "failed",
+                failure:
+                  ended.error === undefined
+                    ? makeProviderFailure({
+                        message:
+                          "OpenCode ended the turn with an error while T3 Code was reconnecting.",
+                        class: "provider_error",
+                      })
+                    : executionFailure(ended.error),
+              }
+            : { status: "interrupted" };
+      if (
+        ended?.outcome === "succeeded" &&
+        ended.cutOff &&
+        !turn.interrupted &&
+        awaitsNewSteer(state, turn)
+      ) {
+        turn.heldEnd = { ...terminal, marker: { idleID: ended.idleID } };
+        return yield* emitLost(state);
+      }
+      yield* endExecution(
+        state,
+        turn,
+        terminal,
+        ended?.idleID === undefined ? undefined : { idleID: ended.idleID },
+      );
+      yield* emitLost(state);
+    });
+
+    /** Reads of a turn's missed history, which can outlast the reconnect. Clear only under the event lock. */
+    const historyReads = yield* FiberMap.make<ActiveTurn>();
+    /**
+     * Reads what a turn missed. `None` means the read failed or is slow: it goes on by itself and
+     * settles the turn later, so one unreadable thread cannot hold the stream every thread shares.
+     */
+    const recoverHistory = Effect.fnUntraced(function* (
+      sessionId: string,
+      state: ThreadState,
+      turn: ActiveTurn,
+      running: boolean,
+      reconciled: Deferred.Deferred<void>,
+      wait: Duration.Input,
+    ) {
+      const { starts } = state;
+      const { heldEnd } = turn;
+      const first = yield* Deferred.make<Option.Option<RecoveredEnd>>();
+      yield* FiberMap.run(
+        historyReads,
+        turn,
+        Effect.gen(function* () {
+          const read = yield* backfill(sessionId, state).pipe(
+            Effect.onExit((exit) => Deferred.succeed(first, Exit.getSuccess(exit))),
+            Effect.retry({
+              schedule: RECOVERY_BACKOFF,
+              while: (error) => state.active === turn && !isPermanentRecoveryError(error),
+            }),
+            Effect.timeout(LATE_HISTORY_TIMEOUT),
+            Effect.tapError((cause) =>
+              Effect.logWarning("Could not read an OpenCode thread's history.", cause),
+            ),
+            Effect.option,
+          );
+          yield* Deferred.await(reconciled);
+          yield* lock.withPermit(
+            Effect.gen(function* () {
+              if (state.active !== turn) return;
+              const ended = Option.getOrUndefined(read);
+              // Events read since the reconnect are newer than what it found and settle the turn.
+              const live = running || state.starts !== starts || turn.heldEnd !== heldEnd;
+              if (live && ended?.outcome !== "missing") return;
+              busy.delete(sessionId);
+              // A stopped turn is interrupted whatever its history would say.
+              if (Option.isSome(read) || turn.interrupted)
+                return yield* settleRecovered(state, turn, ended);
+              yield* finishTurn(state, {
+                status: "failed",
+                failure: makeProviderFailure({
+                  message:
+                    "OpenCode ended the turn while T3 Code was reconnecting, and its history could not be read.",
+                  class: "provider_error",
+                }),
+              });
+            }),
+          );
+        }),
+      );
+      const ended = yield* Deferred.await(first).pipe(
+        Effect.timeoutOption(wait),
+        Effect.map(Option.flatten),
+      );
+      if (Option.isSome(ended)) yield* FiberMap.remove(historyReads, turn);
+      return ended;
+    });
+
     const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* (serverExited: boolean) {
       // Read deepest sessions first; subagent turns end before their waiting parents.
       const running = [...threads]
@@ -5497,6 +5610,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ) {
         return;
       }
+      yield* lock.withPermit(FiberMap.clear(historyReads));
       const active = { ...(yield* client.session.active()) };
       for (const sessionId of busy) if (!(sessionId in active)) busy.delete(sessionId);
       for (const state of threads.values()) {
@@ -5538,11 +5652,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         for (const session of sessions.toReversed()) yield* syncRoster(session);
       });
+      const unread = new Map<ThreadState, ActiveTurn>();
+      const reconciled = yield* Deferred.make<void>();
       for (const [sessionId, state] of running) {
         const turn = state.active;
         if (turn === undefined) continue;
         turn.missedEvents = true;
-        const ended = yield* backfill(sessionId, state);
+        const read = yield* recoverHistory(
+          sessionId,
+          state,
+          turn,
+          sessionId in active,
+          reconciled,
+          // Hung reads add up, so only the first gets the full wait.
+          unread.size === 0 ? INVENTORY_TIMEOUT : "1 second",
+        );
+        if (Option.isNone(read)) {
+          unread.set(state, turn);
+          if (sessionId in active) yield* lock.withPermit(clearHeldEnd(turn));
+          continue;
+        }
+        const ended = read.value;
         yield* placeRemainingShells([state]);
         if (ended?.outcome === "missing") {
           delete active[Session.ID.make(sessionId)];
@@ -5558,42 +5688,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               return yield* clearHeldEnd(turn);
             }
             if (settlesLost) yield* settleLost(state, turn);
-            if (ended?.outcome === "missing") {
-              yield* finishTurn(state, { status: "interrupted" }, "broken");
-              return yield* emitLost(state);
-            }
-            const terminal: TurnTerminal =
-              ended?.outcome === "succeeded" && !ended.cutOff
-                ? { status: turn.interrupted ? "interrupted" : "completed" }
-                : ended?.outcome === "failed"
-                  ? {
-                      status: "failed",
-                      failure:
-                        ended.error === undefined
-                          ? makeProviderFailure({
-                              message:
-                                "OpenCode ended the turn with an error while T3 Code was reconnecting.",
-                              class: "provider_error",
-                            })
-                          : executionFailure(ended.error),
-                    }
-                  : { status: "interrupted" };
-            if (
-              ended?.outcome === "succeeded" &&
-              ended.cutOff &&
-              !turn.interrupted &&
-              awaitsNewSteer(state, turn)
-            ) {
-              turn.heldEnd = { ...terminal, marker: { idleID: ended.idleID } };
-              return yield* emitLost(state);
-            }
-            yield* endExecution(
-              state,
-              turn,
-              terminal,
-              ended?.idleID === undefined ? undefined : { idleID: ended.idleID },
-            );
-            yield* emitLost(state);
+            yield* settleRecovered(state, turn, ended);
           }),
         );
       }
@@ -5601,7 +5696,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* lock.withPermit(
         Effect.gen(function* () {
           for (const state of background) {
-            yield* settleLost(state);
+            yield* settleLost(state, unread.get(state));
             yield* emitLost(state);
           }
           // Stopped off the lock this reconcile holds; one still running waits for a Stop.
@@ -5647,6 +5742,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
         }),
       );
+      yield* Deferred.succeed(reconciled, undefined);
     });
 
     const reconnect = Effect.gen(function* () {
@@ -5761,6 +5857,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.gen(function* () {
             streamFailure = "The OpenCode event stream was lost. Reconnecting.";
             resubscribed = false;
+            yield* lock.withPermit(FiberMap.clear(historyReads));
             yield* lock.withPermit(
               Effect.forEach(
                 threads.values(),
@@ -7729,7 +7826,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           // OpenCode can drop a run without an end event, such as when its disk is full.
           // Before the run's start is seen, an idle session may still be about to run the prompt.
-          if (!reply.value.interrupted && state.active === turn && busy.has(sessionId)) {
+          if (
+            !reply.value.interrupted &&
+            state.active === turn &&
+            (busy.has(sessionId) || FiberMap.hasUnsafe(historyReads, turn))
+          ) {
             const starts = state.starts;
             const active = yield* client.session.active().pipe(
               Effect.timeout(ACTIVE_CHECK_TIMEOUT),

@@ -4576,6 +4576,63 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each([
+    { name: "reads as completed", failures: 3, stop: false, status: "completed" },
+    { name: "never reads", failures: Infinity, stop: false, status: "failed" },
+    { name: "the user stops", failures: Infinity, stop: true, status: "interrupted" },
+  ])("[#70636] settles a turn that ended in a gap once its history $name", (row) =>
+    Effect.gen(function* () {
+      const quiet = Array.from({ length: 12 }, (_, index) => `quiet ${index}`);
+      const gate = makeProviderReplayGate(quiet);
+      let promptId = "";
+      const failed = yield* Deferred.make<void>();
+      let reads = 0;
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          // Heartbeats keep the recovered stream from reconnecting again.
+          ...quiet.map((label) => ev("server.heartbeat", {}, label)),
+        ],
+        {
+          processExit: Effect.never,
+          onPrompt: (input) => {
+            promptId = (input as { id: string }).id;
+          },
+          replayGate: gate,
+          beforeResponse: (path) =>
+            path.endsWith("/message")
+              ? Deferred.succeed(failed, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+          recovery: ({ type }) => {
+            if (type === "session.active") return { data: {} };
+            if (type === "session.interrupt") return { interrupted: false };
+            if (type !== "message.list") return undefined;
+            reads += 1;
+            return reads <= row.failures
+              ? { status: 500, body: { _tag: "UnknownError", message: "failed" } }
+              : {
+                  data: [idleMsg("msg_idle_gap", "succeeded", 3), userMsg(promptId, "hi")],
+                  cursor: {},
+                };
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(failed);
+      yield* Effect.promise(() => gate.waitForReached("quiet 0"));
+      if (row.stop) yield* turn.interrupt();
+      for (const [index, label] of quiet.entries()) {
+        yield* TestClock.adjust("30 seconds");
+        gate.release(label);
+        const next = quiet[index + 1];
+        if (next !== undefined) yield* Effect.promise(() => gate.waitForReached(next));
+      }
+      assert.equal((yield* turn.awaitTerminal()).status, row.status);
+    }),
+  );
+
+  it.effect.each([
     { name: "external 503s", external: true, status: 503, tries: 5 },
     { name: "owned 401", external: false, status: 401, tries: 1 },
   ])("bounds recovery on $name", ({ external, status, tries }) =>
@@ -4654,7 +4711,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             supervised: true,
             replayGate: gate,
             beforeResponse: (p) =>
-              holdReads && p.endsWith(source === "stream" ? "/form" : "/message")
+              holdReads && p.endsWith(source === "stream" ? "/form" : "/permission")
                 ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume)))
                 : Effect.void,
           },
