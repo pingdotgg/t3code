@@ -9,6 +9,7 @@ export function resetLabels(
   window: ServerProviderUsageWindow,
   now: number,
   resolve: MessageResolver,
+  locale?: string,
 ): { readonly full: string; readonly compact: string } | null {
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
@@ -20,7 +21,7 @@ export function resetLabels(
     const momentarily = resolve(msg("Resets momentarily"));
     return { full: momentarily, compact: momentarily };
   }
-  const duration = formatDuration(countdown.ms, resolve);
+  const duration = formatDuration(countdown.ms, resolve, locale);
   return { full: resolve(msg`resets in ${{ duration }}`), compact: duration };
 }
 
@@ -29,6 +30,7 @@ export function refillLabel(
   now: number,
   percent: number,
   resolve: MessageResolver,
+  locale?: string,
 ): string | null {
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
@@ -41,7 +43,7 @@ export function refillLabel(
   return resolve(
     msg({
       context: "usage limit refill",
-    })`+${{ percent }}% in ${{ duration: formatDuration(countdown.ms, resolve) }}`,
+    })`+${{ percent }}% in ${{ duration: formatDuration(countdown.ms, resolve, locale) }}`,
   );
 }
 

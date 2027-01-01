@@ -53,7 +53,7 @@ function Elapsed({
   if (!Number.isFinite(start)) return null;
   if (endedAt) {
     const elapsed = Date.parse(endedAt) - start;
-    return Number.isFinite(elapsed) ? formatDuration(Math.max(0, elapsed), m) : null;
+    return Number.isFinite(elapsed) ? formatDuration(Math.max(0, elapsed), m, locale) : null;
   }
   return live ? <span ref={tickLiveDuration(environmentId, start, m, locale)} /> : null;
 }

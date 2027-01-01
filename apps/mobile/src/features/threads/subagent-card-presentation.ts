@@ -23,5 +23,5 @@ export function subagentCardElapsed(
   );
   const duration = (live ? nowMs : Math.max(...ends)) - Math.min(...starts);
   if (live) return formatLiveDuration(duration, resolve, locale);
-  return duration > 0 ? formatDuration(duration, resolve) : null;
+  return duration > 0 ? formatDuration(duration, resolve, locale) : null;
 }

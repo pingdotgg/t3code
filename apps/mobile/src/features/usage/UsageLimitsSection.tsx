@@ -29,6 +29,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { type MessageResolver } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -71,7 +72,8 @@ function WindowRow(props: {
   const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const pace = paceOf(window, now);
   const m = useMessages();
-  const resetsIn = resetLabels(window, now, m)?.full;
+  const locale = useFormattingLocale();
+  const resetsIn = resetLabels(window, now, m, locale)?.full;
   const [barWidth, setBarWidth] = useState(0);
   const tickX =
     tick === null || barWidth < 6
@@ -272,6 +274,7 @@ export function ResetCredits(props: {
   const [status, setStatus] = useState<string | null>(null);
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   if (dense && credits.availableCount === 0 && status === null) return null;
 
   const redeem = async (choice: ResetCreditChoice) => {
@@ -297,7 +300,7 @@ export function ResetCredits(props: {
 
   return (
     <View className="gap-1">
-      {resetCreditChoices(credits, input, now, false, m).map((choice) => (
+      {resetCreditChoices(credits, input, now, false, m, locale).map((choice) => (
         <View key={choice.key} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
           {choice.availableCount > 0 ? (
@@ -397,6 +400,7 @@ export function resetLabels(
   window: ServerProviderUsageWindow,
   now: number,
   resolve: MessageResolver,
+  locale?: string,
 ): { readonly full: string; readonly compact: string } | null {
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
@@ -408,7 +412,7 @@ export function resetLabels(
     const momentarily = resolve(msg("Resets momentarily"));
     return { full: momentarily, compact: momentarily };
   }
-  const duration = formatDuration(countdown.ms, resolve);
+  const duration = formatDuration(countdown.ms, resolve, locale);
   return { full: resolve(msg`resets in ${{ duration }}`), compact: duration };
 }
 
@@ -417,6 +421,7 @@ export function refillLabel(
   now: number,
   percent: number,
   resolve: MessageResolver,
+  locale?: string,
 ): string | null {
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
@@ -429,6 +434,6 @@ export function refillLabel(
   return resolve(
     msg({
       context: "usage limit refill",
-    })`↻ +${{ percent }}% in ${{ duration: formatDuration(countdown.ms, resolve) }}`,
+    })`↻ +${{ percent }}% in ${{ duration: formatDuration(countdown.ms, resolve, locale) }}`,
   );
 }

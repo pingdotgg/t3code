@@ -1862,6 +1862,7 @@ function deriveThreadFeedRunFolds(
   foldAgents: boolean,
   cutOffRun: CutOffRun | undefined,
   foldBackgroundUpdates: boolean,
+  formattingLocale?: string,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const { groupsByRunId, runlessKey, wakeEntryIds } = groupFeedEntriesByRun(
     feed,
@@ -1970,7 +1971,8 @@ function deriveThreadFeedRunFolds(
             );
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
-    const duration = elapsedMs === null ? null : formatWholeSecondsDuration(elapsedMs, resolve);
+    const duration =
+      elapsedMs === null ? null : formatWholeSecondsDuration(elapsedMs, resolve, formattingLocale);
     const interrupted = stopped || (latestRunMatches && latestRun.status === "interrupted");
     const label = interrupted
       ? duration
@@ -1999,7 +2001,7 @@ function deriveThreadFeedRunFolds(
           label:
             segmentMs !== null
               ? resolve(
-                  msg`Continued for ${{ duration: formatWholeSecondsDuration(segmentMs, resolve) }}`,
+                  msg`Continued for ${{ duration: formatWholeSecondsDuration(segmentMs, resolve, formattingLocale) }}`,
                 )
               : resolve(msg("Continued")),
         };
@@ -2102,6 +2104,7 @@ interface ThreadFeedPresentationBuild {
   readonly runlessWorkActive: boolean;
   readonly display: ThreadFeedDisplay;
   readonly locale: string | undefined;
+  readonly formattingLocale: string | undefined;
   readonly rows: ReadonlyArray<ThreadFeedEntry>;
   /** Feed entry `entry` is a user message whose rows start at `rowsLength`. */
   readonly restarts: ReadonlyArray<{ readonly entry: number; readonly rowsLength: number }>;
@@ -2171,10 +2174,12 @@ function presentationRestart(
   runlessWorkActive: boolean,
   display: ThreadFeedDisplay,
   locale: string | undefined,
+  formattingLocale: string | undefined,
 ): { readonly entry: number; readonly rowsLength: number; readonly index: number } | null {
   if (
     previous === null ||
     previous.locale !== locale ||
+    previous.formattingLocale !== formattingLocale ||
     !latestRunsEqual(previous.latestRun, latestRun) ||
     previous.activeWorkStartedAt !== activeWorkStartedAt ||
     previous.runlessWorkActive !== runlessWorkActive ||
@@ -2555,6 +2560,7 @@ export function deriveThreadFeedPresentation(
   display: ThreadFeedDisplay = DEFAULT_THREAD_FEED_DISPLAY,
   resolve: M = mSource,
   locale?: string,
+  formattingLocale?: string,
 ): ThreadFeedEntry[] {
   const pendingStart =
     feed.findLastIndex((entry) => entry.type !== "message" || !isPendingSteer(entry.message)) + 1;
@@ -2571,6 +2577,7 @@ export function deriveThreadFeedPresentation(
     runlessWorkActive,
     display,
     locale,
+    formattingLocale,
   );
   const start = restart?.entry ?? 0;
   const result: ThreadFeedEntry[] =
@@ -2720,6 +2727,7 @@ export function deriveThreadFeedPresentation(
         display.hasSubagents === true,
         display.cutOffRun,
         foldBackgroundUpdates,
+        formattingLocale,
       );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {
@@ -3054,6 +3062,7 @@ export function deriveThreadFeedPresentation(
       runlessWorkActive,
       display,
       locale,
+      formattingLocale,
       rows: result,
       restarts: cleanRestarts,
       firstEntryByRun,

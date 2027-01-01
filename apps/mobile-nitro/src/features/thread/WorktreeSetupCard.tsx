@@ -108,7 +108,9 @@ function Elapsed({
   if (!Number.isFinite(duration)) return null;
   return (
     <Text font={TABULAR_FONT} fontSize={11} color={theme.secondary}>
-      {running ? formatLiveDuration(duration, m, locale) : formatDuration(Math.max(0, duration), m)}
+      {running
+        ? formatLiveDuration(duration, m, locale)
+        : formatDuration(Math.max(0, duration), m, locale)}
     </Text>
   );
 }

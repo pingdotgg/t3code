@@ -87,7 +87,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -1148,6 +1148,7 @@ const RunFold = memo(function RunFold(props: {
   const { threadRef, toggleFold, openAgents } = useActions();
   const { entry } = props;
   const agentsLink = runFoldAgentsLink(entry, m);
+  const locale = useFormattingLocale();
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
   const nowMs = useSecondClock(working);
@@ -1163,6 +1164,7 @@ const RunFold = memo(function RunFold(props: {
           duration: formatWholeSecondsDuration(
             toServerClock(threadRef.environmentId, nowMs) - Date.parse(workingSince),
             m,
+            locale,
           ),
         }}`,
       )

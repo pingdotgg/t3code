@@ -437,6 +437,7 @@ export function formatProviderSubagentStatus(
   status: ProviderSubagentStatus | null,
   nowMs: number,
   resolve: M = mSource,
+  locale?: string,
 ): string {
   if (status === null) return resolve(msg("Starting"));
   const label = resolve(SUBAGENT_STATUS_LABELS[status.status]);
@@ -452,6 +453,7 @@ export function formatProviderSubagentStatus(
   const elapsed = formatDuration(
     Math.max(1_000, Math.floor((end - start) / 1_000) * 1_000),
     resolve,
+    locale,
   );
   return live
     ? resolve(msg`${{ label }} ${{ elapsed }}`)
@@ -1241,7 +1243,7 @@ export function presentProviderGoal(
     );
   }
   if (goal.timeUsedSeconds !== undefined && goal.timeUsedSeconds >= 60) {
-    usage.push(formatDuration(goal.timeUsedSeconds * 1_000, resolve));
+    usage.push(formatDuration(goal.timeUsedSeconds * 1_000, resolve, locale));
   }
   if (goal.checks !== undefined && goal.checks > 0) {
     usage.push(

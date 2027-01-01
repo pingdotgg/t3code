@@ -2072,6 +2072,7 @@ function RunFoldWorking(props: {
   const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <Text
       key={props.rowSizing.textSizeKey}
@@ -2079,7 +2080,7 @@ function RunFoldWorking(props: {
       className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
     >
       {gt`Working for ${{
-        duration: formatWholeSecondsDuration(nowMs - Date.parse(props.startedAt), messages),
+        duration: formatWholeSecondsDuration(nowMs - Date.parse(props.startedAt), messages, locale),
       }}`}
     </Text>
   );
@@ -3553,6 +3554,7 @@ function useThreadFeedPresentation(
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const presentation = appendPendingThreadMessages(
     deriveThreadFeedPresentation(
       props.feed,
@@ -3580,6 +3582,7 @@ function useThreadFeedPresentation(
       },
       messages,
       locale,
+      formattingLocale,
     ),
     props.feed,
     props.queuedMessages,

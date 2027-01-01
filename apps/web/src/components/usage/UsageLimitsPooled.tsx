@@ -30,6 +30,7 @@ import {
 
 import { ensureLocalApi } from "../../localApi";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import {
   deriveProviderInstanceEntries,
@@ -177,17 +178,18 @@ function SegmentPopover({
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const resetsIn = formatResetsIn(window, now, m, "in");
+  const resetsIn = formatResetsIn(window, now, m, "in", locale);
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
       : account.sourceLabel;
   const choices =
     redeem && account.redeem && account.limits.resetCredits?.availableCount
-      ? resetCreditChoices(account.limits.resetCredits, account.redeem.input, now, true, m)
+      ? resetCreditChoices(account.limits.resetCredits, account.redeem.input, now, true, m, locale)
       : [];
   return (
     <div className="flex w-72 max-w-[calc(100vw-3rem)] flex-col gap-2.5 text-xs">
@@ -417,8 +419,9 @@ function SegmentTriggers({
   const [segmentRef, paceMark] = usePaceMark(pacePercent);
   const fullHeightMarker = !showAccountName && pacePercent !== null;
   const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m);
-  const refillIn = formatResetsIn(window, now, m, "refill");
+  const locale = useFormattingLocale();
+  const resetsIn = formatResetsIn(window, now, m, "full", locale);
+  const refillIn = formatResetsIn(window, now, m, "refill", locale);
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();
   const name =
@@ -585,7 +588,8 @@ function LegendRow({
   const { account, window } = payload;
   const remaining = remainingPercent(window);
   const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m, "refill");
+  const locale = useFormattingLocale();
+  const resetsIn = formatResetsIn(window, now, m, "refill", locale);
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();
   return (
@@ -701,6 +705,7 @@ function PoolWindowCard({
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const m = useMessages();
+  const locale = useFormattingLocale();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   return (
     <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
@@ -729,7 +734,7 @@ function PoolWindowCard({
               <span className="font-medium text-foreground">
                 ↻ +<Var>{nextRefill.restoresPercent}</Var>%
               </span>{" "}
-              in <Var>{formatDuration(nextRefill.at - now, m)}</Var>
+              in <Var>{formatDuration(nextRefill.at - now, m, locale)}</Var>
             </T>
           </span>
         ) : null}
@@ -858,6 +863,7 @@ export function UsageLimitsPooled({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
@@ -910,7 +916,7 @@ export function UsageLimitsPooled({
               <h3 className="text-sm font-medium">{account.label}</h3>
               {account.windows.map((window) => {
                 const remaining = remainingPercent(window);
-                const reset = formatResetsIn(window, now, m);
+                const reset = formatResetsIn(window, now, m, "full", locale);
                 return (
                   <div
                     key={window.id}

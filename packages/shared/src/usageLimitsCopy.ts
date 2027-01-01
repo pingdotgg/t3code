@@ -5,6 +5,7 @@ import type {
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
+import { formatDurationNumber } from "./orchestrationTimingCopy.ts";
 import type { M } from "gt-i18n";
 
 import {
@@ -85,15 +86,16 @@ export function collectLimitNotices(
 }
 
 /** @public */
-export function formatDuration(ms: number, resolve: M = mSource): string {
+export function formatDuration(ms: number, resolve: M = mSource, locale?: string): string {
   const remaining = Math.max(0, ms);
   const days = Math.floor(remaining / DAY);
   const hours = Math.floor((remaining % DAY) / HOUR);
   const minutes = Math.floor((remaining % HOUR) / MINUTE);
-  if (days > 0) return resolve(msg`${{ days }}d ${{ hours }}h`);
-  if (hours > 0) return resolve(msg`${{ hours }}h ${{ minutes }}m`);
+  const n = (value: number) => formatDurationNumber(value, locale);
+  if (days > 0) return resolve(msg`${{ days: n(days) }}d ${{ hours: n(hours) }}h`);
+  if (hours > 0) return resolve(msg`${{ hours: n(hours) }}h ${{ minutes: n(minutes) }}m`);
   // Time still left under a minute counts as a minute, so a countdown never reads "0m" early.
-  return resolve(msg`${{ minutes: remaining > 0 ? Math.max(1, minutes) : 0 }}m`);
+  return resolve(msg`${{ minutes: n(remaining > 0 ? Math.max(1, minutes) : 0) }}m`);
 }
 
 /** @public */
@@ -103,9 +105,10 @@ export function resetCreditChoices(
   now: number,
   compact = false,
   resolve: M = mSource,
+  locale?: string,
 ): ReadonlyArray<ResetCreditChoice> {
   const expiresIn = (at: string | undefined) =>
-    at ? formatDuration(Date.parse(at) - now, resolve) : null;
+    at ? formatDuration(Date.parse(at) - now, resolve, locale) : null;
   if (credits.options && "instanceId" in input) {
     return credits.options.map((option) => {
       const expires = expiresIn(option.expiresAt);
@@ -178,12 +181,13 @@ export function formatResetsIn(
   now: number,
   resolve: M = mSource,
   style: "full" | "in" | "refill" = "full",
+  locale?: string,
 ): string | null {
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
   if (countdown.kind === "now") return resolve(msg("resets now"));
   if (countdown.kind === "momentarily") return resolve(msg("Resets momentarily"));
-  const duration = formatDuration(countdown.ms, resolve);
+  const duration = formatDuration(countdown.ms, resolve, locale);
   if (style === "in") {
     return resolve(msg({ context: "time until a usage window resets" })`in ${{ duration }}`);
   }

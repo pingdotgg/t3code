@@ -9,6 +9,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { ArrowUpLeftIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { tickTextContent } from "~/lib/tickTextContent";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { Button } from "../ui/button";
@@ -32,6 +33,7 @@ export function ProviderSubagentBar(props: {
   const { environmentId, status } = props;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const live = status !== null && isOrchestrationV2WorkActive(status.status);
   const modelDescription =
     props.effortLabel === null ? props.modelLabel : `${props.modelLabel}, ${props.effortLabel}`;
@@ -39,6 +41,7 @@ export function ProviderSubagentBar(props: {
     status === null ? null : { ...status, startedAt: null },
     0,
     messages,
+    locale,
   );
 
   return (
@@ -85,7 +88,12 @@ export function ProviderSubagentBar(props: {
       <ReadOnlyComposerStatus
         ref={tickTextContent(
           (nowMs) =>
-            formatProviderSubagentStatus(status, toServerClock(environmentId, nowMs), messages),
+            formatProviderSubagentStatus(
+              status,
+              toServerClock(environmentId, nowMs),
+              messages,
+              locale,
+            ),
           live,
         )}
         aria-hidden

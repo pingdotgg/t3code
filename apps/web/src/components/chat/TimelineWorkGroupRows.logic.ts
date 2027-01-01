@@ -7,7 +7,12 @@ export function formatWorkingTimerNow(
   startIso: string,
   environmentId: EnvironmentId,
   m: M,
+  locale?: string,
 ): string {
   const startedAtMs = Date.parse(startIso);
-  return formatWholeSecondsDuration(toServerClock(environmentId, Date.now()) - startedAtMs, m);
+  return formatWholeSecondsDuration(
+    toServerClock(environmentId, Date.now()) - startedAtMs,
+    m,
+    locale,
+  );
 }

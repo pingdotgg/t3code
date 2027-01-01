@@ -131,11 +131,12 @@ export function MetaElapsed(props: {
 
 function SettledMetaElapsed(props: { readonly timing: ElapsedTiming }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const elapsedMs = deriveSubagentElapsedMs(props.timing, 0);
   return elapsedMs === null || elapsedMs === 0 ? null : (
     <>
       <MetaSeparator />
-      <MetaText>{formatDuration(elapsedMs, m)}</MetaText>
+      <MetaText>{formatDuration(elapsedMs, m, locale)}</MetaText>
     </>
   );
 }
