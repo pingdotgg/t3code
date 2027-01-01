@@ -78,6 +78,15 @@ export function importPastedComposerText(
 ): string {
   const rewrittenIds =
     fragment && fragment.records.length > 0 ? importContextFragment?.(fragment) : null;
+  // A removed key line can take a file's chip with it, and a file without one leaves the draft.
+  const keptIds = new Set<string>(
+    collectComposerContextReferences(pastedText).map((occurrence) => occurrence.contextId),
+  );
+  for (const record of fragment?.records ?? []) {
+    if (record.kind !== "file" || keptIds.has(record.contextId)) continue;
+    const separator = !pastedText || /\s$/.test(pastedText) ? "" : "\n";
+    pastedText += `${separator}${formatComposerContextReference({ ...record, kind: "file" })} `;
+  }
   if (!rewrittenIds || rewrittenIds.size === 0) return pastedText;
   const nextId = (contextId: string) => {
     const id = rewrittenIds.get(contextId);

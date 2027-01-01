@@ -1,5 +1,6 @@
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -64,6 +65,36 @@ describe("importPastedComposerText", () => {
       "text/plain": String.raw`[Fix \[login\]](https://app.t3.codes/threads/env-1/thread-1)`,
     });
     expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
+  });
+
+  it("gives a file a chip again when its line was removed from the paste as a key", () => {
+    const file = (name: string) => ({
+      version: 1 as const,
+      kind: "file" as const,
+      contextId: ComposerContextId.make(`file_${name}`),
+      label: name,
+      attachmentId: name,
+      name,
+      mimeType: "text/plain",
+      sizeBytes: 5,
+    });
+    const fileChip = (name: string) => `[${name}](t3-context://v1/file/file_${name})`;
+    const paste = clipboard({
+      "text/plain": `KEY=value # ${fileChip("a")}\nRead ${fileChip("b")}`,
+      [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment({
+        version: 1,
+        source: { environmentId: thread.environmentId },
+        records: [file("a"), file("b")],
+      })!,
+    });
+    expect(importPastedComposerText(paste, importAll([]))).toBe(paste.text);
+    const afterKey = { ...paste, text: `Read ${fileChip("b")}` };
+    expect(importPastedComposerText(afterKey, importAll([]))).toBe(
+      `Read ${fileChip("b")}\n${fileChip("a")} `,
+    );
+    expect(importPastedComposerText({ ...paste, text: "" }, importAll([]))).toBe(
+      `${fileChip("a")} ${fileChip("b")} `,
+    );
   });
 
   it("imports CRLF and CR clipboard text with LF line breaks", () => {
