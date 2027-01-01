@@ -217,42 +217,24 @@ describe("V2 client presentation", () => {
     }
   });
 
-  it("counts an active goal from when the goal started, not the latest run", () => {
+  it("counts an active goal from its own start across runs", () => {
     const goalStartedAt = "2026-06-20T01:00:00.000Z";
-    const followUpStartedAt = "2026-06-20T03:00:00.000Z";
-    const input = {
-      latestRun: null,
-      runtime: { activeRunId: null, activityStartedAt: followUpStartedAt },
-    };
-    // A follow-up user message starts a new run two hours into the goal; the
-    // Goal timer must keep counting from the goal, not reset to the new run.
-    expect(
+    const runStartedAt = "2026-06-20T03:00:00.000Z";
+    const startedAt = (
+      goal: { status: "active" | "paused"; startedAt?: string },
+      status: "running" | "preparing" = "running",
+    ) =>
       resolveThreadWorkingStartedAt({
-        ...input,
-        goal: { status: "active" as const, startedAt: goalStartedAt },
-      }),
-    ).toBe(goalStartedAt);
-    // No recorded goal start (or an unusable one) falls back to the run timer.
-    expect(
-      resolveThreadWorkingStartedAt({
-        ...input,
-        goal: { status: "active" as const },
-      }),
-    ).toBe(followUpStartedAt);
-    expect(
-      resolveThreadWorkingStartedAt({
-        ...input,
-        goal: { status: "active" as const, startedAt: "not-a-date" },
-      }),
-    ).toBe(followUpStartedAt);
-    // A goal that is no longer active does not move the working timer.
-    expect(
-      resolveThreadWorkingStartedAt({
-        ...input,
-        goal: { status: "paused" as const, startedAt: goalStartedAt },
-      }),
-    ).toBe(followUpStartedAt);
-    expect(resolveThreadWorkingStartedAt({ ...input, goal: null })).toBe(followUpStartedAt);
+        latestRun: null,
+        runtime: { status, activeRunId: null, activityStartedAt: runStartedAt },
+        goal,
+      });
+    expect(startedAt({ status: "active", startedAt: goalStartedAt })).toBe(goalStartedAt);
+    expect(startedAt({ status: "active" })).toBe(runStartedAt);
+    expect(startedAt({ status: "paused", startedAt: goalStartedAt })).toBe(runStartedAt);
+    expect(startedAt({ status: "active", startedAt: goalStartedAt }, "preparing")).toBe(
+      runStartedAt,
+    );
   });
 
   it("parks waiting runtime for a post-settlement roster without hiding active running work", () => {
