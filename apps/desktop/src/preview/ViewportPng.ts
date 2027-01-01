@@ -6,9 +6,11 @@ import * as Semaphore from "effect/Semaphore";
 import type { ViewportBitmap } from "./ViewportPngWorker.ts";
 
 // A 5600 × 3600 frame already needs 77 MiB just for the transferred pixels.
-// Limit concurrent copies across all tabs and collect each worker's heap on exit.
-const MAX_WORKERS = 4;
-const MAX_PIXELS = 24 * 1024 * 1024;
+// Bound the pixels being copied across all tabs and collect each worker's heap on exit.
+// A frame costs at least a quarter, so at most four workers run, and one over budget runs alone.
+const PIXEL_BUDGET = 96 * 1024 * 1024;
+// Only for a worker that hangs. The main thread would take longer than a slow one, and block the app.
+const WORKER_HUNG = "10 seconds";
 
 class ViewportPngEncodeError extends Schema.TaggedError<ViewportPngEncodeError>()(
   "ViewportPngEncodeError",
@@ -41,11 +43,11 @@ const encode = (workerPath: string, bitmap: ViewportBitmap, signal: AbortSignal)
 export const makeViewportEncoder = Effect.fn("ViewportPng.makeEncoder")(function* (
   workerPath: string,
 ) {
-  const capacity = yield* Semaphore.make(MAX_WORKERS);
+  const capacity = yield* Semaphore.make(PIXEL_BUDGET);
   return Effect.fn("ViewportPng.encode")(
     function* (image: Electron.NativeImage) {
       const { width, height } = image.getSize();
-      if (width * height > MAX_PIXELS) return undefined;
+      const cost = Math.min(Math.max(width * height, PIXEL_BUDGET / 4), PIXEL_BUDGET);
       return yield* Effect.tryPromise({
         try: (signal) => {
           // Preserve the display profile. Electron's default toBitmap converts to sRGB.
@@ -61,10 +63,8 @@ export const makeViewportEncoder = Effect.fn("ViewportPng.makeEncoder")(function
           return encode(workerPath, { width, height, pixels, sample }, signal);
         },
         catch: (cause) => new ViewportPngEncodeError({ width, height, cause }),
-      });
+      }).pipe(Effect.timeout(WORKER_HUNG), capacity.withPermits(cost));
     },
-    Effect.timeout("1500 millis"),
-    capacity.withPermits(1),
     Effect.catch((cause) =>
       Effect.logWarning("Preview screenshot worker failed; encoding on the main thread.", {
         cause,
