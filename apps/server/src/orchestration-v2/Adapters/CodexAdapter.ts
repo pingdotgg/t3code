@@ -7807,6 +7807,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.orDie),
         );
 
+        let nextMcpElicitationSeq = 0;
         yield* client.handleServerRequest("mcpServer/elicitation/request", (payload) =>
           Effect.gen(function* () {
             const acceptance = toMcpElicitationResponse(payload, "accept");
@@ -7850,7 +7851,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const nativeRequestId =
               payload.mode === "url"
                 ? payload.elicitationId
-                : `mcp-elicitation:${payload.serverName}`;
+                : `mcp-elicitation:${payload.serverName}:${++nextMcpElicitationSeq}`;
             const described = describeMcpElicitation(payload);
             const tool = persistableCodexMcpTool(payload);
             const server = payload.serverName;

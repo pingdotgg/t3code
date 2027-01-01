@@ -1324,6 +1324,78 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "assigns increasing ordinals to repeated MCP form approvals from the same server in one turn",
+    () =>
+      Effect.gen(function* () {
+        const firstPrompt = "Push branch-a and run .husky/pre-push?";
+        const secondPrompt = "Push branch-b and run .husky/pre-push?";
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "mcp-approval-repeated-same-server",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                  threadId,
+                  turnId,
+                  serverName: "t3-code",
+                  mode: "form",
+                  message: firstPrompt,
+                  requestedSchema: { type: "object", properties: {} },
+                });
+                yield* controller.emitItem({
+                  phase: "completed",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "agentMessage",
+                    id: "msg-between-approvals",
+                    text: "Pushed branch-a; pushing branch-b next.",
+                  },
+                });
+                yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                  threadId,
+                  turnId,
+                  serverName: "t3-code",
+                  mode: "form",
+                  message: secondPrompt,
+                  requestedSchema: { type: "object", properties: {} },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.recordApprovalRequest(harness.defaultThreadId, { message: firstPrompt });
+        yield* sessions.recordApprovalRequest(harness.defaultThreadId, { message: secondPrompt });
+
+        const turn = yield* thread.startTurn("Push both branches.");
+        const firstRequest = yield* turn.awaitRequest();
+        yield* turn.respond({ requestId: firstRequest.id, decision: "accept" });
+        const secondRequest = yield* turn.awaitRequest((r) => r.id !== firstRequest.id);
+        yield* turn.respond({ requestId: secondRequest.id, decision: "accept" });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+
+        const items = harness.turnItems();
+        const firstApproval = items.findLast(
+          (item) => item.type === "approval_request" && item.requestId === firstRequest.id,
+        );
+        const middleMessage = items.findLast(
+          (item) =>
+            item.type === "assistant_message" &&
+            item.nativeItemRef?.nativeId === "msg-between-approvals",
+        );
+        const secondApproval = items.findLast(
+          (item) => item.type === "approval_request" && item.requestId === secondRequest.id,
+        );
+        assert.isDefined(firstApproval);
+        assert.isDefined(middleMessage);
+        assert.isDefined(secondApproval);
+        assert.isAbove(middleMessage.ordinal, firstApproval.ordinal);
+        assert.isAbove(secondApproval.ordinal, middleMessage.ordinal);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "dangerous command", networkApprovalContext: undefined, asks: false },
     {
