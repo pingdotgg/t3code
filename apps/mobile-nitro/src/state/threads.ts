@@ -319,11 +319,12 @@ function updateComposerSettings(
   patch: (current: ComposerSettings) => ComposerSettings,
 ) {
   const atom = composerSettingsAtom(ref);
-  const next = patch(appAtomRegistry.get(atom));
+  const current = appAtomRegistry.get(atom);
+  const next = patch(current);
   appAtomRegistry.set(atom, next);
-  // A new chat has no thread yet and saves its picks with its draft.
-  const listed = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref)) !== null;
-  setComposerDraftModel(scopedThreadKey(ref), listed ? next.modelSelection : undefined);
+  if (next.modelSelection !== current.modelSelection) {
+    setComposerDraftModel(scopedThreadKey(ref), next.modelSelection);
+  }
 }
 
 /** Gives the composer back the pick saved before a relaunch, unless the thread has it by now. */
@@ -371,8 +372,8 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
   );
 }
 
-// A successful answer may have steered a running turn instead of consuming the pick.
-// Wait for its commit in the live shell, even if the user has left the thread.
+// A successful answer may have steered a running turn instead of consuming the pick, so the pick
+// stays until the live shell has it, from this client or another, even if the user left the thread.
 export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence: number) {
   const outcome = Atom.make((get) => {
     if (get(composerSettingsAtom(ref)).modelSelection !== pick) return "superseded";
@@ -386,7 +387,7 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
     )
       return "pending";
     const saved = snapshot.threads.find((thread) => thread.id === ref.threadId)?.modelSelection;
-    return saved && draftModelPickMatchesThread(pick, saved) ? "saved" : "unused";
+    return saved && draftModelPickMatchesThread(pick, saved) ? "saved" : "pending";
   });
   const reconcile = () => {
     const state = appAtomRegistry.get(outcome);

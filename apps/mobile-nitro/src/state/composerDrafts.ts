@@ -81,7 +81,7 @@ export interface ComposerDraft {
   readonly newChatFromCache?: true;
   readonly newChatPicks?: typeof NewChatPicks.Type;
   /** An existing thread's model pick that waits for its next message. */
-  readonly modelSelection?: ModelSelection;
+  readonly modelSelection?: ModelSelection | undefined;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
 }
@@ -215,9 +215,17 @@ function load() {
           };
         }
       }
-      // Edits made before the file was read win over what it holds.
+      // Edits made before the file was read win over what it holds, field by field.
       const current = appAtomRegistry.get(state).drafts;
       const drafts = { ...saved, ...current };
+      for (const [key, draft] of Object.entries(current)) {
+        const read = saved[key];
+        if (!read) continue;
+        drafts[key] = {
+          ...read,
+          ...(draft.text === "" ? putAhead(draft, read.text, read.records) : draft),
+        };
+      }
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
@@ -355,7 +363,7 @@ export function setNewChatTarget(
   picks: typeof NewChatPicks.Type,
 ): void {
   const key = `${target.environmentId}:${target.threadId}`;
-  update(key, ({ files: _files, ...draft }) => ({
+  update(key, ({ files: _files, modelSelection: _modelSelection, ...draft }) => ({
     ...draft,
     newChat: target,
     newChatPicks: picks,
@@ -381,14 +389,12 @@ export function setComposerDraftFiles(
 /** Saves an existing thread's model pick until a message takes it, as apps/mobile does. */
 export function setComposerDraftModel(key: string, pick: ModelSelection | undefined): void {
   if (readComposerDraft(key).modelSelection === pick) return;
-  update(key, ({ modelSelection: _modelSelection, ...draft }) =>
-    pick ? { ...draft, modelSelection: pick } : draft,
-  );
+  update(key, (draft) => ({ ...draft, modelSelection: pick }));
 }
 
 export function forgetNewChatTarget(key: string): void {
-  const { newChat, newChatPicks } = readComposerDraft(key);
-  if (newChat === undefined && newChatPicks === undefined) return;
+  const { newChat, newChatPicks, modelSelection } = readComposerDraft(key);
+  if (!newChat && !newChatPicks && !modelSelection) return;
   update(key, ({ text, records }) => ({ text, records }));
 }
 
@@ -451,7 +457,7 @@ export function keepUnsentMessage(
  */
 export function moveComposerDraft(from: string, to: string): void {
   const { modelSelection: _modelSelection, ...draft } = readComposerDraft(from);
-  update(to, ({ modelSelection }) => ({ ...draft, ...(modelSelection ? { modelSelection } : {}) }));
+  update(to, ({ modelSelection }) => ({ ...draft, modelSelection }));
   clearComposerDraft(from);
 }
 
